@@ -22,10 +22,16 @@ version_is() {
 paused_then_back() {
   local slot=$1 reason=$2
   "$CVL_SSH" "${addresses[slot]}" sudo -n systemctl stop canaveral-core.service >/dev/null || return 1
+  if ((slot >= 3)); then
+    "$CVL_SSH" "${addresses[slot]}" sudo -n systemctl stop canaveral-executor.service </dev/null || return
+  fi
   start_upgrade
   local outcome=0
   wait_for 80 upgrade_line "$reason" || outcome=1
   "$CVL_SSH" "${addresses[slot]}" sudo -n systemctl start canaveral-core.service >/dev/null || outcome=1
+  if ((slot >= 3)); then
+    "$CVL_SSH" "${addresses[slot]}" sudo -n systemctl start canaveral-executor.service </dev/null || outcome=1
+  fi
   wait_for 90 install_ready 0 || outcome=1
   upgrade_stop
   ((outcome == 0)) && printf 'pause_observed=1 resumed=1'
@@ -97,13 +103,14 @@ record_rollout() {
   awk -v count="$count" '{requests++;if(!$2)failed++} END {printf "updated_nodes=%d requests=%d failed=%d\n",count,requests,failed; exit !(count==6&&requests>0)}' "$scratch/requests"
 }
 resume_upgrade() {
-  upgrade_stop
+  kill -0 "$updater" 2>/dev/null && upgrade_stop || return 1
   start_upgrade
   wait_for 80 install_ready 3 || return 1
   printf 'stops=1 resumes=1'
 }
 scenario() {
-  local build=$RUNNER_TEMP/cvl-upgrade-build binary slot old installed_count
+  local build=$RUNNER_TEMP/cvl-upgrade-build binary slot old installed_count maintenance id address
+  step='read the upgrade build and prepare the traffic service'
   binary=$build/canaverald-next
   [[ -f $binary ]]
   next_version=$(cat "$build/version")
@@ -112,14 +119,19 @@ scenario() {
   jq -cn --arg image "$CVL_IMAGE" --arg script "$app_start" '{stack:"upgrade",services:{web:{architecture:"x86_64",replicas:3,
     containers:{web:{image:$image,memory:"32MiB",cpu:"0.2",command:["/bin/sh","-ec"],args:[$script],ports:{http:8080},clients:["http"]}}}}}' >"$app"
   apply "$app" >/dev/null
-  wait_for 80 replicas_ready web 3
+  wait_for 150 replicas_ready web 3
   connect web
   wait_for 40 visit / >/dev/null
+  step='stage the new binary in upgrade order'
+  maintenance=$(api --output json node maintenance)
+  jq -e '(.items | length) == 6 and ([.items[].control] == [true,true,true,false,false,false])' <<<"$maintenance" >/dev/null
   for slot in 0 1 2 3 4 5; do
-    read -r address id < <(awk -v line="$((slot+1))" 'NR == line {print $1, $2}' "$CVL_TEST_TMP/nodes.tsv")
+    id=$(jq -er --argjson slot "$slot" '.items[$slot].nodeId' <<<"$maintenance")
+    address=$(awk -v node="$id" '$2 == node {print $1; exit}' "$CVL_TEST_TMP/nodes.tsv")
+    [[ -n $address ]]
     addresses[slot]=$address
     nodes[slot]=$id
-    names[slot]=$(api --output json node show "$id" | jq -er .name)
+    names[slot]=$(jq -er --argjson slot "$slot" '.items[$slot].name' <<<"$maintenance")
     "$CVL_SSH" "$address" sudo -n tee /opt/cvl-acceptance/canaverald-next <"$binary" >/dev/null
     "$CVL_SSH" "$address" sudo -n chmod 0755 /opt/cvl-acceptance/canaverald-next
   done
@@ -140,12 +152,14 @@ scenario() {
   }
   traffic >"$scratch/requests" &
   record_visitor=$!
-  check 'missing node pause and resume' paused_then_back 5 'does not report' || true
+  check 'missing node pause and resume' paused_then_back 5 "\"${names[5]}\" does not report" || true
   check 'majority at risk pause and resume' paused_then_back 2 'too few control machines' || true
   check 'first installation fails and rolls back' rollback "$old" || true
+  step='limit spare capacity before the first host upgrade'
   capacity_block
   start_upgrade
   for slot in 0 1 2; do
+    step="upgrade control node $((slot+1))"
     wait_for 90 install_ready "$slot"
     installed_count=$(nodes_on_new)
     [[ $installed_count == "$slot" ]]
@@ -155,12 +169,14 @@ scenario() {
   check 'insufficient capacity pause and resume' capacity_pause || true
   check 'stop and resume' resume_upgrade || true
   for slot in 3 4 5; do
+    step="upgrade container host $((slot-2))"
     wait_for 90 install_ready "$slot"
     installed_count=$(nodes_on_new)
     [[ $installed_count == "$slot" ]]
     installer "$slot" >"$scratch/install-$slot.log" 2>&1
     wait_for 80 version_is "${nodes[slot]}" "$next_version"
   done
+  step='wait for the upgrade to finish'
   wait_for 90 upgrade_line 'Every machine runs'
   check 'one node at a time with continuous requests' record_rollout || true
   check 'chosen setting survives' probe_limit 1 16 || true

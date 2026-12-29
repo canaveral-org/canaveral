@@ -1,21 +1,21 @@
 import { closeSync, existsSync, fstatSync, openSync, readSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-// Only accept an allowlisted .log source, and print neither auth-related lines
-// nor encoded material. Prefix every line so guest text cannot issue commands.
+// Generated values are masked by the workflow. Omit key blocks and encoded
+// text here too, and prefix lines so guest text cannot issue commands.
 export function safeTail(input, limit = 18) {
-  return input.split(/\r?\n/).slice(-limit - 1).filter(Boolean).map(line => {
+  const withoutKeys = input.replace(/-----BEGIN [^\r\n-]*PRIVATE KEY-----[\s\S]*?(?:-----END [^\r\n-]*PRIVATE KEY-----|$)/g, '[private key omitted]');
+  return withoutKeys.split(/\r?\n/).filter(Boolean).slice(-limit).map(line => {
     const plain = line.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').replace(/[\x00-\x1f\x7f]/g, ' ');
-    if (/(?:password|passphrase|authorization|credential|joinString|secret|ssh[_ -]?key|user.data|private key|token)/i.test(plain)) {
-      return '| [sensitive line omitted]';
-    }
-    return '| ' + plain.replace(/[A-Za-z0-9+/_=-]{32,}/g, '[encoded text omitted]').slice(0, 360);
+    const redacted = plain.replace(/[A-Za-z0-9+/_=-]{32,}/g, word =>
+      /^[a-z]+(?:_[a-z]+)+$/.test(word) ? word : '[encoded text omitted]');
+    return '| ' + redacted.slice(0, 360);
   }).join('\n');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   for (const path of process.argv.slice(2)) {
-    if (!existsSync(path) || !/(?:^|\/)(?:qemu|serial|ssh|apt|cloud-init|cluster|registry|group-(?:[A-H]|promotion))\.log$/.test(path)) continue;
+    if (!existsSync(path) || !/(?:^|\/)(?:qemu|serial|ssh|apt|cloud-init|cluster|registry|daemon|check|connect|upgrade|rollback|install-[0-5]|psql-[1-4]|group-(?:[A-H]|promotion))\.log$/.test(path)) continue;
     const fd = openSync(path, 'r');
     try {
       const size = fstatSync(fd).size;

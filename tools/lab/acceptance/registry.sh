@@ -6,7 +6,7 @@ world=$1
 mkdir -p "$world/root/bin" "$world/root/www/cgi-bin"
 busybox=$(command -v busybox)
 install -m 0755 "$busybox" "$world/root/bin/busybox"
-for name in sh httpd sleep mkdir cat test sha256sum cut printf hostname nc; do ln -s busybox "$world/root/bin/$name"; done
+for name in sh httpd sleep mkdir cat test sha256sum cut printf hostname nc timeout true; do ln -s busybox "$world/root/bin/$name"; done
 cat >"$world/root/www/cgi-bin/value" <<'CGI'
 #!/bin/sh
 printf 'Content-Type: text/plain\r\n\r\n'
@@ -23,7 +23,7 @@ case "$QUERY_STRING" in
   node1|node2|node3|node4|node5|node6) address="172.30.57.1${QUERY_STRING#node}"; port=22 ;;
   *) exit 1 ;;
 esac
-if nc -w 2 "$address" "$port" </dev/null >/dev/null 2>&1; then
+if timeout 3 nc -w 2 -e /bin/true "$address" "$port" </dev/null >/dev/null 2>&1; then
   printf 'reachable\n'
 else
   printf 'closed\n'
@@ -39,7 +39,7 @@ for name in authority registry; do
   openssl x509 -req -in "$world/$name.csr" -CA "$world/ca.pem" -CAkey "$world/ca.key" -days 2 \
     -extfile <(printf 'subjectAltName=DNS:%s.example.com\n' "$name") -out "$world/$name.pem" 2>/dev/null
 done
-if [[ ${CVL_CHOICE:-all} == E || ${CVL_CHOICE:-all} == applications ]]; then
+if [[ ${CVL_CHOICE:-} == E ]]; then
   pg=/usr/lib/postgresql/16
   mkdir -p "$world/root/usr/lib/postgresql" "$world/root/usr/share/postgresql" "$world/root/etc"
   cp -a "$pg" "$world/root/usr/lib/postgresql/"
@@ -52,6 +52,8 @@ if [[ ${CVL_CHOICE:-all} == E || ${CVL_CHOICE:-all} == applications ]]; then
   while IFS= read -r library; do
     install -D -m 0755 "$library" "$world/root$library"
   done <"$world/postgres-libraries"
+  chmod 0644 "$world/root/etc/passwd" "$world/root/etc/group"
+  find "$world/root" -type d -exec chmod 0755 {} +
 fi
 chmod 0755 "$world/root"
 tar --owner=0 --group=0 --numeric-owner --mtime=@0 -C "$world/root" -cf "$world/layer.tar" .

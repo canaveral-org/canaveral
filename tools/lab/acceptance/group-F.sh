@@ -25,7 +25,7 @@ setup_authority() {
       jq ". + {acme_directory:\"https://authority.example.com:14000/directory\",acme_accept_terms:true}" \
         /tmp/acceptance-config >/etc/canaveral-core/config.json
       rm -f /tmp/acceptance-config
-      printf "172.30.57.1 authority.example.com\n" >>/etc/hosts
+      grep -Fqx "172.30.57.1 authority.example.com" /etc/hosts || printf "172.30.57.1 authority.example.com\n" >>/etc/hosts
       ln -sf /etc/canaveral-core/acceptance-resolv.conf /etc/resolv.conf
       printf "nameserver 172.30.57.1\n" >/etc/canaveral-core/acceptance-resolv.conf
       systemctl restart canaveral-core.service
@@ -47,6 +47,7 @@ serial() {
 }
 renewal() {
   local first current attempt
+  wait_for 150 page_secure || return
   first=$(serial) || return
   for ((attempt=1; attempt<=330; attempt++)); do
     [[ $(https_answer) == acceptance ]] || { printf 'requests=%d failures=1' "$attempt"; return 1; }
@@ -61,11 +62,14 @@ refuse_duplicate() {
   other=$(api --output json project --organisation "$org" create second-hostname | jq -er .id) || return
   ( project=$other
     grant_ingress && apply "$app" >/dev/null && id=$(cli service show web | jq -er .id) || exit 1
-    route_spec "$id" second >"$second"
-    id=$(cat /proc/sys/kernel/random/uuid)
+    route_spec "$id" second >"$second" || exit 1
+    id=$(cat /proc/sys/kernel/random/uuid) || exit 1
     cli route create "$id" --spec "$second" >/dev/null || exit 1
     hostname_cli claim "$id" --generation 1 --node "$host_node" >"$scratch/duplicate-claim" 2>"$scratch/duplicate-error" || result=$?
-    [[ $result == 5 ]] || exit 1
+    local problem
+    problem=$(error_code <"$scratch/duplicate-error") || exit 1
+    printf 'cli_exit=%d problem=%s\n' "$result" "$problem"
+    [[ $result == 5 && $problem == hostname_unavailable ]] || exit 1
   ) || return
   project=$previous
   printf 'projects=2 conflicting_claims_refused=1'
@@ -75,9 +79,12 @@ withdraw() {
   local attempt
   for ((attempt=0;attempt<45;attempt++)); do
     if hostname_cli status "$route" | jq -e '.state == "released" and .readyNodes == []' >/dev/null; then
-      if ! timeout 4 bash -c 'exec 9<>"/dev/tcp/$1/443"' bash "$host_address"; then
-        printf 'published_endpoints=0'
-        return
+      if "$CVL_SSH" "$host_address" true </dev/null; then
+        if ! LC_ALL=C timeout 4 bash -c 'exec 9<>"/dev/tcp/$1/443"' bash "$host_address" 2>"$scratch/withdraw.err" &&
+          grep -Fq 'Connection refused' "$scratch/withdraw.err"; then
+          printf 'published_endpoints=0'
+          return
+        fi
       fi
     fi
     sleep 2
@@ -86,13 +93,16 @@ withdraw() {
 }
 verified() {
   hostname_cli verify "$route" --generation "$generation" >"$scratch/verification" &&
-    jq -e '.state != "pending"' "$scratch/verification" >/dev/null
+    jq -e '(.state == "verified" or .state == "active") and .verification.result == "matched"' "$scratch/verification" >/dev/null
 }
 page_secure() { [[ $(https_answer) == acceptance ]]; }
 scenario() {
+  step='configure the local authority and resolver on the control nodes'
   setup_authority
   local service txt
   read -r host_address host_node < <(awk 'NR == 4 {print $1, $2}' "$CVL_TEST_TMP/nodes.tsv")
+  step='grant ingress and publish the web route'
+  api --output json ingress operator set-addresses "$host_node" --address "$host_address" >/dev/null
   api --output json ingress operator set-shared-web-listeners "$host_node" --address "$host_address" --port 80 --port 443 >/dev/null
   grant_ingress
   jq -cn --arg image "$CVL_IMAGE" --arg script "$app_start" '{stack:"tls",services:{web:{architecture:"x86_64",replicas:2,
@@ -105,9 +115,13 @@ scenario() {
   generation=$(hostname_cli claim "$route" --generation 1 --node "$host_node" | jq -er .generation)
   txt=$(hostname_cli txt "$route" | jq -ce --arg address "$host_address" '{(.name):{TXT:[.value]},"acceptance.example.com":{A:[$address]}}')
   outside_dns "$txt"
-  wait_for 50 verified
-  wait_for 100 page_secure
+  step='verify the TXT record'
+  wait_for 75 verified
   check 'forced renewal without interruption' renewal || true
   check 'hostname claim by another project refused' refuse_duplicate || true
-  check 'withdrawal closes address' withdraw || true
+  if page_secure; then
+    check 'withdrawal closes address' withdraw || true
+  else
+    skip_check 'withdrawal closes address' 'the verified hostname did not serve HTTPS before withdrawal'
+  fi
 }

@@ -20,8 +20,8 @@ elif ((status != 0)); then
   exit "$status"
 fi
 step apt
-packages=(jq)
-if ((slot >= 4)); then packages+=(ca-certificates iproute2 iputils-arping wireguard-tools conntrack nftables e2fsprogs util-linux); fi
+packages=(jq ca-certificates iproute2 wireguard-tools)
+if ((slot >= 4)); then packages+=(iputils-arping conntrack nftables e2fsprogs mount util-linux); fi
 "$CVL_SSH" "$address" timeout 240 sudo -n bash -euc '
   export DEBIAN_FRONTEND=noninteractive
   apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 update -qq

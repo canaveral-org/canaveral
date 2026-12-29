@@ -10,30 +10,13 @@ export LC_ALL=C
 here=$(cd "$(dirname "$0")" && pwd -P)
 : "${RUNNER_TEMP:?}"
 report=$RUNNER_TEMP/cvl-acceptance-results.jsonl
+choice=${CVL_CHOICE:?}
+case "$choice" in A|B|C|D|E|F|G|H|promotion|guests) ;; *) exit 2 ;; esac
 quick=false
-[[ ${CVL_BRANCH:-} != *-guests ]] || quick=true
-choice=${CVL_CHOICE:-}
-if [[ -z $choice ]]; then
-  case "${CVL_BRANCH:-}" in
-    *-a|*-b|*-c|*-d|*-e|*-f|*-g|*-h) choice=${CVL_BRANCH##*-}; choice=${choice^^} ;;
-    *-promotion) choice=promotion ;;
-    *) choice=all ;;
-  esac
-fi
-case "$choice" in all|applications|A|B|C|D|E|F|G|H|promotion) ;; *) exit 2 ;; esac
-if [[ $choice == all ]] && ! $quick; then
-  # The loss, HTTPS configuration and upgrade all mutate their clusters.
-  # Use fresh guests for the upgrade and promotion, with the same two builds.
-  : >"$report"
-  result=0
-  for batch in applications H promotion; do
-    CVL_CHOICE=$batch CVL_APPEND=1 bash "$0" || result=1
-  done
-  exit "$result"
-fi
+[[ $choice != guests ]] || quick=true
 export CVL_CHOICE=$choice
 scratch=$(mktemp -d "$RUNNER_TEMP/cvl-acceptance.XXXXXXXX")
-if [[ ${CVL_APPEND:-0} == 0 ]]; then : >"$report"; fi
+: >"$report"
 exec 3>>"$report" 4>&1
 phase=kvm
 bridge=cvlacc0
@@ -66,6 +49,12 @@ cleanup() {
       if [[ $phase == guests ]] || ! $alive; then
         node "$here/diagnostics.mjs" "$guest"/{qemu,serial,ssh,cloud-init,apt}.log >&2
       fi
+      if $alive && [[ $phase == cluster || $phase == groups ]]; then
+        timeout 15 "$CVL_SSH" "$subnet.$((slot+10))" sudo -n journalctl --no-pager -n 50 \
+          -u canaveral-core.service -u canaveral-executor.service -u canaveral-containerd.service \
+          </dev/null >"$guest/daemon.log" 2>&1
+        node "$here/diagnostics.mjs" "$guest/daemon.log" >&2
+      fi
     done
     node "$here/diagnostics.mjs" "$scratch"/{registry,cluster}.log "$scratch"/group-*.log >&2
   fi
@@ -96,9 +85,13 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 [[ -c /dev/kvm ]]
 if ! $quick; then
-  [[ -x target/debug/canaverald && -x target/debug/canaveral ]]
-  # The installer refuses a file of more than 256 MiB.
-  strip --strip-debug target/debug/canaverald target/debug/canaveral
+  phase='staged binaries'
+  : "${CVL_BUILD_DIR:?}"
+  [[ -x $CVL_BUILD_DIR/canaverald && -x $CVL_BUILD_DIR/canaveral ]]
+  if [[ $choice == H || $choice == promotion ]]; then
+    [[ -x $RUNNER_TEMP/cvl-upgrade-build/canaverald-next && -s $RUNNER_TEMP/cvl-upgrade-build/version ]]
+  fi
+  phase=kvm
 fi
 # udev sets the device back to its own rule on the next event, so a plain ACL
 # is gone after the first guest. This machine is thrown away afterwards.
@@ -122,7 +115,9 @@ bash "$CVL_MASK" <"$scratch/key"
 export CVL_SSH_KEY=$scratch/key CVL_SSH_HOSTS=$scratch/known-hosts
 export CVL_SSH=$here/ssh.sh CVL_POWER=$here/power.sh CVL_TEST_TMP=$scratch CVL_RESULTS=$report
 export CVL_NODES="$subnet.11 $subnet.12 $subnet.13 $subnet.14 $subnet.15 $subnet.16"
-export CVL_CLI=$PWD/target/debug/canaveral CVL_DAEMON=$PWD/target/debug/canaverald
+if ! $quick; then
+  export CVL_CLI=$CVL_BUILD_DIR/canaveral CVL_DAEMON=$CVL_BUILD_DIR/canaverald
+fi
 
 phase=bridge
 wan=$(ip -4 route show default | awk 'NR == 1 {print $5}')
@@ -141,11 +136,7 @@ sudo -n iptables -I FORWARD -i "$bridge" -o "$bridge" -s "$subnet.0/24" -d "$sub
 sudo -n iptables -t nat -A POSTROUTING -s "$subnet.0/24" -o "$wan" -j MASQUERADE
 
 if ! $quick; then
-  if [[ $choice == H || $choice == promotion ]]; then
-    phase='build upgrade'
-    if [[ ! -x $RUNNER_TEMP/cvl-upgrade-build/canaverald-next ]]; then node "$here/build-next.mjs"; fi
-  fi
-  if [[ $choice == E || $choice == applications ]]; then
+  if [[ $choice == E ]]; then
     phase='PostgreSQL packages'
     sudo -n apt-get install -y --no-install-recommends postgresql-16 postgresql-client-16
   fi
@@ -174,7 +165,8 @@ for address in $CVL_NODES; do
   guest=$scratch/n$slot
   mkdir "$guest"
   memory=3072
-  if ((slot <= 3)); then memory=1100; fi
+  cpus=2
+  if ((slot <= 3)); then memory=1100; cpus=1; fi
   tap=cvlacc$slot
   sudo -n ip tuntap add "$tap" mode tap user "$(id -un)"
   taps+=("$tap")
@@ -212,7 +204,7 @@ CLOUD
   } >"$guest/user-data"
   cloud-localds --network-config="$guest/network-config" "$guest/seed.img" "$guest/user-data" "$guest/meta-data" >"$guest/seed.log" 2>&1
   qemu-img create -q -f qcow2 -F qcow2 -b "$scratch/$image" "$guest/root.qcow2" 16G
-  qemu-system-x86_64 -enable-kvm -cpu host -smp 1 -m "$memory" -display none -monitor none -serial "file:$guest/serial.log" \
+  qemu-system-x86_64 -enable-kvm -cpu host -smp "$cpus" -m "$memory" -display none -monitor none -serial "file:$guest/serial.log" \
     -drive "file=$guest/root.qcow2,if=virtio,format=qcow2,discard=unmap" \
     -drive "file=$guest/seed.img,if=virtio,format=raw,readonly=on" \
     -netdev "tap,id=nic,ifname=$tap,script=no,downscript=no" -device "virtio-net-pci,netdev=nic,mac=$mac" >"$guest/qemu.log" 2>&1 &
@@ -261,10 +253,4 @@ pids+=("$!")
 bash "$here/cluster.sh" >"$scratch/cluster.log" 2>&1
 printf '{"preflight":"installed cluster","status":"pass","voters":3,"containerHosts":3}\n' >&3
 phase=groups
-status=0
-groups=(A B C D E F G)
-if [[ $choice != applications ]]; then groups=("$choice"); fi
-for group in "${groups[@]}"; do
-  bash "$here/groups.sh" "$group" >"$scratch/group-$group.log" 2>&1 || status=1
-done
-exit "$status"
+bash "$here/groups.sh" "$choice" >"$scratch/group-$choice.log" 2>&1

@@ -15,9 +15,10 @@ case $1 in
     [[ -f $guest/root.qcow2 && -f $guest/seed.img ]] || exit 2
     if [[ -f $guest/qemu.pid ]] && kill -0 "$(cat "$guest/qemu.pid")" 2>/dev/null; then exit 2; fi
     memory=3072
-    if ((slot <= 3)); then memory=1100; fi
+    cpus=2
+    if ((slot <= 3)); then memory=1100; cpus=1; fi
     printf -v mac '52:54:00:57:00:%02x' "$slot"
-    qemu-system-x86_64 -enable-kvm -cpu host -smp 1 -m "$memory" -display none -monitor none -serial "file:$guest/serial.log" \
+    qemu-system-x86_64 -enable-kvm -cpu host -smp "$cpus" -m "$memory" -display none -monitor none -serial "file:$guest/serial.log" \
       -drive "file=$guest/root.qcow2,if=virtio,format=qcow2,discard=unmap" \
       -drive "file=$guest/seed.img,if=virtio,format=raw,readonly=on" \
       -netdev "tap,id=nic,ifname=cvlacc$slot,script=no,downscript=no" -device "virtio-net-pci,netdev=nic,mac=$mac" \

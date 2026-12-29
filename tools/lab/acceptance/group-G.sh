@@ -10,16 +10,17 @@ watch_requests() {
     sleep .25
   done
 }
-placed_on() {
-  cli service show "$1" | jq -e --arg node "$2" 'any(.replicaSteps[]; .remotePlacement.nodeId == $node)' >/dev/null
+replaced_elsewhere() {
+  replicas_ready "$1" 3 && cli service show "$1" | jq -e --arg node "$lost_node" '
+    (.replicaSteps | length) == 3 and all(.replicaSteps[];
+      .remotePlacement.state == "placed" and .remotePlacement.nodeId != $node)' >/dev/null
 }
 recovered() {
-  replicas_ready high 3 && replicas_ready low 3 &&
-    ! placed_on high "$lost_node" && ! placed_on low "$lost_node"
+  replaced_elsewhere high && replaced_elsewhere low
 }
 no_running_tasks() {
   "$CVL_SSH" "$lost_address" sudo -n bash -euc '
-    ctr=$(find /var/lib/canaveral-containers -name ctr -type f | head -1)
+    ctr=$(find /var/lib/canaveral-containers -name ctr -type f -print -quit)
     [[ -x $ctr ]]
     ctl=("$ctr" --address /run/canaveral-containerd/containerd.sock)
     all=$("${ctl[@]}" namespaces list -q)
@@ -31,8 +32,9 @@ no_running_tasks() {
 }
 scenario() {
   : "${CVL_POWER:?}"
-  local high low levels highest lowest now version seen_high=0 seen_low=0
-  local remove_at restored=0 power_at end_at attempt high_was_lost low_was_lost
+  local high low levels highest lowest now version seen_high=0 seen_low=0 high_nodes low_nodes
+  local remove_at restored=0 power_at end_at attempt lost_slot
+  step='apply both priorities and confirm initial placement'
   jq -cn --arg image "$CVL_IMAGE" --arg program "$app_start" '
     {stack:"loss",services:(["high","low"]|map({key:.,value:{architecture:"x86_64",replicas:3,containers:{
       web:{image:$image,memory:"32MiB",command:["/bin/sh","-ec"],args:[$program],ports:{http:8080},clients:["http"]}}}})|from_entries)}' >"$app"
@@ -47,12 +49,13 @@ scenario() {
   for setting in "$high:$highest" "$low:$lowest"; do
     api --output json priority set --organisation "$org" --project "$project" --app "${setting%:*}" --level "${setting##*:}" >/dev/null
   done
-  wait_for 80 replicas_ready high 3
-  wait_for 80 replicas_ready low 3
-  read -r lost_address lost_node < <(awk 'NR == 4 {print $1, $2}' "$CVL_TEST_TMP/nodes.tsv")
-  high_was_lost=$(cli service show high | jq -er --arg n "$lost_node" '[.replicaSteps[]|select(.remotePlacement.nodeId==$n)]|length')
-  low_was_lost=$(cli service show low | jq -er --arg n "$lost_node" '[.replicaSteps[]|select(.remotePlacement.nodeId==$n)]|length')
-  [[ $high_was_lost != 0 && $low_was_lost != 0 ]]
+  wait_for 150 replicas_ready high 3
+  wait_for 150 replicas_ready low 3
+  high_nodes=$(cli service show high | jq -er '[.replicaSteps[].remotePlacement.nodeId] | unique[]')
+  low_nodes=$(cli service show low | jq -er '[.replicaSteps[].remotePlacement.nodeId] | unique[]')
+  read -r lost_slot lost_address lost_node < <(awk -v high="$high_nodes" -v low="$low_nodes" '
+    NR >= 4 && index("\n" high "\n", "\n" $2 "\n") && index("\n" low "\n", "\n" $2 "\n") {print NR, $1, $2; exit}' "$CVL_TEST_TMP/nodes.tsv")
+  step='start continuous requests and force-remove the powered-off host'
   connect high
   wait_for 20 visit / >/dev/null
   watch_requests >"$scratch/requests" &
@@ -60,18 +63,26 @@ scenario() {
   record_visitor=$visitor
   sleep 2
   power_at=$(now_ms)
-  bash "$CVL_POWER" off 4
+  bash "$CVL_POWER" off "$lost_slot"
   sleep 5
-  version=$(api --output json node show "$lost_node" | jq -er .version)
-  remove_at=$(now_ms)
-  api --output json node remove "$lost_node" --version "$version" --force >/dev/null
-  for ((attempt=0;attempt<220;attempt++)); do
-    now=$(now_ms)
-    if ((seen_high == 0)) && replicas_ready high 3 && ! placed_on high "$lost_node"; then seen_high=$now; fi
-    if ((seen_low == 0)) && replicas_ready low 3 && ! placed_on low "$lost_node"; then seen_low=$now; fi
-    if recovered; then restored=$(now_ms); break; fi
-    sleep 1
-  done
+  force_remove() {
+    version=$(api --output json node show "$lost_node" | jq -er .version) || return
+    remove_at=$(now_ms)
+    api --output json node remove "$lost_node" --version "$version" --force >/dev/null || return
+    for ((attempt=0;attempt<220;attempt++)); do
+      now=$(now_ms)
+      if ((seen_high == 0)) && replaced_elsewhere high; then seen_high=$now; fi
+      if ((seen_low == 0)) && replaced_elsewhere low; then seen_low=$now; fi
+      if ((seen_high > 0 && seen_low > 0)); then
+        restored=$(now_ms)
+        printf 'after_force_remove_ms=%d replicas=6' "$((restored-remove_at))"
+        return
+      fi
+      sleep 1
+    done
+    return 1
+  }
+  check 'force removal and replacement elsewhere' force_remove || true
   end_at=$(now_ms)
   kill "$visitor" 2>/dev/null || true
   wait "$visitor" 2>/dev/null || true
@@ -81,7 +92,6 @@ scenario() {
       samples++; if ($2 == 0) {failed++; if (!since) since=$1} else if (since) {gap=$1-since;if(gap>max)max=gap;since=0}
     } END {if (since && up-since>max)max=up-since; printf "requests=%d failed=%d longest_gap_ms=%d\n",samples,failed,max; exit !samples}' "$scratch/requests"
   }
-  record_replaced() { ((restored > remove_at)) && printf 'after_force_remove_ms=%d replicas=6' "$((restored-remove_at))"; }
   record_priority() {
     if ((seen_high == 0 || seen_low == 0)); then
       printf 'high_ready=%d low_ready=%d' "$((seen_high > 0))" "$((seen_low > 0))"
@@ -91,7 +101,7 @@ scenario() {
     ((seen_high > 0 && seen_low > seen_high))
   }
   returns() {
-    bash "$CVL_POWER" on 4 && wait_for 100 "$CVL_SSH" "$lost_address" true &&
+    bash "$CVL_POWER" on "$lost_slot" && wait_for 150 "$CVL_SSH" "$lost_address" true &&
       wait_for 60 "$CVL_SSH" "$lost_address" sudo -n systemctl is-active --quiet canaveral-containerd.service || return 1
     printf 'returned_guests=1'
   }
@@ -103,8 +113,18 @@ scenario() {
     printf 'samples=5 copies_on_removed_node=0 ready_replicas=6'
   }
   check 'abrupt loss with continuous requests' traffic_window || true
-  check 'force removal and replacement elsewhere' record_replaced || true
-  check 'highest priority starts first' record_priority || true
-  check 'lost node returns' returns || true
-  check 'no duplicate execution' no_duplicates || true
+  if ((restored > 0)); then
+    check 'highest priority starts first' record_priority || true
+  else
+    skip_check 'highest priority starts first' 'both replacement sets did not become ready'
+  fi
+  if check 'lost node returns' returns; then
+    if ((restored > 0)); then
+      check 'no duplicate execution' no_duplicates || true
+    else
+      skip_check 'no duplicate execution' 'replacement copies were not established'
+    fi
+  else
+    skip_check 'no duplicate execution' 'removed guest did not return to run the task inventory'
+  fi
 }
