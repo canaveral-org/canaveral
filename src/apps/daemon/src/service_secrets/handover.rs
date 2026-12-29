@@ -456,6 +456,10 @@ impl Custody {
             .await
             .map_err(unavailable)?;
         let configuration = self.membership().await?;
+        // The voters of a change that is not committed yet were not asked.
+        if configuration.revision != Some(leader.membership) {
+            return Err(ErrorCode::Unavailable);
+        }
         let local = self.store.identity().node_id;
         let voters = configuration.voter_sets.iter().flatten().copied();
         let mut ready = voters.collect::<BTreeSet<_>>();
