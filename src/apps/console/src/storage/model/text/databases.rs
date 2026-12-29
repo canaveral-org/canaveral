@@ -49,7 +49,7 @@ pub const STOP_INTRO: &str = "Services cannot use the database until it is start
 pub const DELETE: &str = "Delete";
 pub const DELETE_TITLE: &str = "Delete the database";
 pub const DELETE_INTRO: &str =
-    "This deletes the database and all its data. It cannot be undone, and Canaveral keeps no copy.";
+    "This deletes the database and all its data. It cannot be undone. Snapshots made of it stay.";
 pub const DELETE_NAME: &str = "Type the name of the database to delete it";
 pub const DELETE_SUBMIT: &str = "Delete database and data";
 
@@ -160,7 +160,8 @@ fn reason(reason: &str) -> Option<String> {
         "volume_writer_busy" => "its volume is still in use",
         "replica_unready" => "it does not answer",
         "execution_unconfirmed" => "its machine has not said what it does",
-        "node_unreachable" => "its machine is out of reach",
+        "execution_unreported" => "its machine has not reported about it lately",
+        "host_unreachable" => "its machine is out of reach",
         _ => {
             return Some(match PlacementBlockReason::from(reason) {
                 PlacementBlockReason::Unknown(other) => other.replace('_', " "),
@@ -277,7 +278,7 @@ mod tests {
             "PostgreSQL 18.7, Starting (no machine has enough room left), Not connected"
         );
         assert_eq!(
-            shown(Phase::NotReady, "node_unreachable"),
+            shown(Phase::NotReady, "host_unreachable"),
             "PostgreSQL 18.7, Not ready (its machine is out of reach), Not connected"
         );
         // A reason without words of its own is still shown.
@@ -295,6 +296,15 @@ mod tests {
                 shown(phase, reason),
                 format!("PostgreSQL 18.7, {words}, Not connected")
             );
+        }
+    }
+
+    #[test]
+    fn only_a_name_with_room_for_its_server_can_be_started() {
+        let mut database = database(None);
+        for (length, offered) in [(60, Some(true)), (61, None)] {
+            database.spec.name = "a".repeat(length);
+            assert_eq!(crate::model::databases::can_run(&database), offered);
         }
     }
 

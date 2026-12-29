@@ -101,8 +101,7 @@ pub fn database(name: &str, engine: Option<usize>) -> Result<DatabaseEntry, Word
         .and_then(|index| ENGINES.get(index))
         .cloned()
         .ok_or(errors::ENGINE_MISSING)?;
-    // Its server is a service named after it, with "-db" at the end.
-    if engine == DatabaseEngine::Postgresql && name.len() > NAME_MAX - "-db".len() {
+    if engine == DatabaseEngine::Postgresql && !can_name_server(name) {
         return Err(errors::DATABASE_NAME_LONG);
     }
     Ok(DatabaseEntry {
@@ -111,13 +110,21 @@ pub fn database(name: &str, engine: Option<usize>) -> Result<DatabaseEntry, Word
     })
 }
 
+/// Whether a server can have its name after this database: the server is a
+/// service, with "-db" at the end.
+fn can_name_server(name: &str) -> bool {
+    name.len() <= NAME_MAX - "-db".len()
+}
+
 /// Whether the Console offers to start or to stop a database: `Some(true)` to
 /// start it, and nothing for one that cannot have a server or is being
 /// deleted. A PostgreSQL database that was saved before Canaveral ran servers
-/// gets one when it is started.
+/// gets one when it is started, unless its name is too long for a server.
 pub fn can_run(database: &DatabaseResource) -> Option<bool> {
     let Some(runtime) = &database.runtime else {
-        return (database.spec.engine == DatabaseEngine::Postgresql).then_some(true);
+        return (database.spec.engine == DatabaseEngine::Postgresql
+            && can_name_server(&database.spec.name))
+        .then_some(true);
     };
     match runtime.state {
         DatabaseRuntimeState::Running => Some(false),

@@ -783,10 +783,8 @@ async fn a_database_is_stopped_and_started_again(cx: &mut TestAppContext) {
     let run = format!("run-{ORDERS}");
     click(cx, window, run.clone());
     let stop = dialog(cx, &shell);
-    let tree = spoken(cx, window);
-    for expected in [words::STOP_INTRO, "orders"] {
-        assert!(tree.contains(expected), "lacks {expected}: {tree}");
-    }
+    cx.update(|cx| assert_eq!(stop.read(cx).note(), ["orders"]));
+    assert!(spoken(cx, window).contains(words::STOP_INTRO));
     // Opening the dialog changes nothing, and a refusal keeps it open.
     assert_eq!(count(&fixture, "setDatabaseRunning"), 0);
     fixture.api.reply(
@@ -863,10 +861,11 @@ async fn a_database_is_deleted_only_after_its_name_is_typed(cx: &mut TestAppCont
     let (window, shell) = on_database(cx, &fixture, running).await;
     click(cx, window, format!("delete-{ORDERS}"));
     let delete = dialog(cx, &shell);
-    let tree = spoken(cx, window);
-    for expected in [words::DELETE_INTRO, "orders"] {
-        assert!(tree.contains(expected), "lacks {expected}: {tree}");
-    }
+    cx.update(|cx| {
+        assert!(delete.read(cx).is_destructive());
+        assert_eq!(delete.read(cx).note(), ["orders"]);
+    });
+    assert!(spoken(cx, window).contains(words::DELETE_INTRO));
     // Nothing is sent without the name, or with another one.
     let name = cx.update(|cx| delete.read(cx).fields()[0].clone());
     for typed in ["", "order"] {
