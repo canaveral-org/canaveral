@@ -1851,6 +1851,17 @@ impl Validate for GetOrganisationParams {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GetPriorityLevelsParams {
+}
+
+impl Validate for GetPriorityLevelsParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct GetProjectCanvasParams {
     pub organisation_id: Id,
     pub project_id: Id,
@@ -1921,6 +1932,21 @@ pub struct GetProjectParams {
 }
 
 impl Validate for GetProjectParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GetProjectPriorityParams {
+    pub organisation_id: Id,
+    pub project_id: Id,
+}
+
+impl Validate for GetProjectPriorityParams {
     fn validate(&self) -> Result<(), Invalid> {
         self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
         self.project_id.validate().map_err(|e| e.within("projectId"))?;
@@ -3623,6 +3649,19 @@ pub type SetOrganisationEphemeralPolicyRequest = EphemeralPolicy;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SetPriorityLevelsParams {
+}
+
+impl Validate for SetPriorityLevelsParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+pub type SetPriorityLevelsRequest = PriorityLevelsPut;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SetProjectEphemeralPolicyParams {
     pub organisation_id: Id,
     pub project_id: Id,
@@ -3637,6 +3676,23 @@ impl Validate for SetProjectEphemeralPolicyParams {
 }
 
 pub type SetProjectEphemeralPolicyRequest = EphemeralPolicy;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SetProjectPriorityMaximumParams {
+    pub organisation_id: Id,
+    pub project_id: Id,
+}
+
+impl Validate for SetProjectPriorityMaximumParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        Ok(())
+    }
+}
+
+pub type SetProjectPriorityMaximumRequest = PriorityMaximumPut;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -3671,6 +3727,23 @@ impl Validate for SetVolumeSnapshotScheduleParams {
 }
 
 pub type SetVolumeSnapshotScheduleRequest = VolumeSnapshotScheduleInput;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SetWorkPriorityParams {
+    pub organisation_id: Id,
+    pub project_id: Id,
+}
+
+impl Validate for SetWorkPriorityParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        Ok(())
+    }
+}
+
+pub type SetWorkPriorityRequest = WorkPriorityPut;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -6693,6 +6766,75 @@ impl SetIngressPermissionResponse {
     }
 }
 
+/// The successes of `getProjectPriority`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum GetProjectPriorityResponse {
+    /// 200
+    Ok(ProjectPriority),
+}
+
+impl GetProjectPriorityResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
+/// The successes of `setProjectPriorityMaximum`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SetProjectPriorityMaximumResponse {
+    /// 204
+    NoContent,
+}
+
+impl SetProjectPriorityMaximumResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::NoContent => 204,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::NoContent => Ok(None),
+        }
+    }
+}
+
+/// The successes of `setWorkPriority`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SetWorkPriorityResponse {
+    /// 204
+    NoContent,
+}
+
+impl SetWorkPriorityResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::NoContent => 204,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::NoContent => Ok(None),
+        }
+    }
+}
+
 /// The successes of `listProjectRoleChanges`, one variant per status.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ListProjectRoleChangesResponse {
@@ -7997,6 +8139,52 @@ pub enum ExplainPlacementResponse {
 }
 
 impl ExplainPlacementResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
+/// The successes of `getPriorityLevels`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum GetPriorityLevelsResponse {
+    /// 200
+    Ok(PriorityLevels),
+}
+
+impl GetPriorityLevelsResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
+/// The successes of `setPriorityLevels`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SetPriorityLevelsResponse {
+    /// 200
+    Ok(PriorityLevels),
+}
+
+impl SetPriorityLevelsResponse {
     /// The HTTP status.
     pub fn status(&self) -> u16 {
         match self {

@@ -232,6 +232,24 @@ crate::operations::operations! {
     get_node_usage: GET_NODE_USAGE
         (node_id)
         -> crate::types::NodeUsage;
+    /// Read the priority levels a project may choose.
+    ///
+    /// `getProjectPriority`: `GET /organisations/{organisationId}/projects/{projectId}/priority`
+    get_project_priority: GET_PROJECT_PRIORITY
+        (organisation_id, project_id)
+        -> crate::types::ProjectPriority;
+    /// Set the highest priority level a project may choose.
+    ///
+    /// `setProjectPriorityMaximum`: `PUT /organisations/{organisationId}/projects/{projectId}/priority/maximum`
+    set_project_priority_maximum: SET_PROJECT_PRIORITY_MAXIMUM
+        (organisation_id, project_id) json [body: crate::types::PriorityMaximumPut]
+        -> ();
+    /// Set the priority level of an app, virtual machine or database.
+    ///
+    /// `setWorkPriority`: `PUT /organisations/{organisationId}/projects/{projectId}/priority/work`
+    set_work_priority: SET_WORK_PRIORITY
+        (organisation_id, project_id) json [body: crate::types::WorkPriorityPut]
+        -> ();
     /// Read what runs and what waits for room in a project.
     ///
     /// `getProjectWorkQueue`: `GET /organisations/{organisationId}/projects/{projectId}/work-queue`
@@ -244,6 +262,18 @@ crate::operations::operations! {
     explain_placement: EXPLAIN_PLACEMENT
         () query [options: ExplainPlacementOptions]
         -> crate::types::PlacementExplanation;
+    /// Read the priority levels.
+    ///
+    /// `getPriorityLevels`: `GET /priority-levels`
+    get_priority_levels: GET_PRIORITY_LEVELS
+        ()
+        -> crate::types::PriorityLevels;
+    /// Replace the priority levels.
+    ///
+    /// `setPriorityLevels`: `PUT /priority-levels`
+    set_priority_levels: SET_PRIORITY_LEVELS
+        () if_match [version] json [body: crate::types::PriorityLevelsPut]
+        -> crate::types::PriorityLevels;
     /// Read what runs and what waits for room.
     ///
     /// `getWorkQueue`: `GET /work-queue`

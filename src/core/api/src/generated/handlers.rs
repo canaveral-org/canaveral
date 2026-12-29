@@ -1876,6 +1876,29 @@ pub fn register_get_organisation_member<R: Registrar + ?Sized>(registrar: &mut R
     registrar.add(operation(OperationId::GetOrganisationMember), call);
 }
 
+/// `getPriorityLevels`: GET /priority-levels.
+pub trait GetPriorityLevels: Send + Sync {
+    fn get_priority_levels(&self, cx: &Context, params: GetPriorityLevelsParams) -> impl Future<Output = Result<GetPriorityLevelsResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `getPriorityLevels`: decodes and validates its parameters, calls it and encodes the result.
+pub fn register_get_priority_levels<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl GetPriorityLevels + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.get_priority_levels(&cx, params).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::GetPriorityLevels), call);
+}
+
 /// `getProject`: GET /organisations/{organisationId}/projects/{projectId}.
 pub trait GetProject: Send + Sync {
     fn get_project(&self, cx: &Context, params: GetProjectParams) -> impl Future<Output = Result<GetProjectResponse, Problem>> + Send;
@@ -1989,6 +2012,29 @@ pub fn register_get_project_member<R: Registrar + ?Sized>(registrar: &mut R, han
         })
     });
     registrar.add(operation(OperationId::GetProjectMember), call);
+}
+
+/// `getProjectPriority`: GET /organisations/{organisationId}/projects/{projectId}/priority.
+pub trait GetProjectPriority: Send + Sync {
+    fn get_project_priority(&self, cx: &Context, params: GetProjectPriorityParams) -> impl Future<Output = Result<GetProjectPriorityResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `getProjectPriority`: decodes and validates its parameters, calls it and encodes the result.
+pub fn register_get_project_priority<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl GetProjectPriority + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.get_project_priority(&cx, params).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::GetProjectPriority), call);
 }
 
 /// `getProjectWorkQueue`: GET /organisations/{organisationId}/projects/{projectId}/work-queue.
@@ -4136,6 +4182,33 @@ pub fn register_set_organisation_ephemeral_policy<R: Registrar + ?Sized>(registr
     registrar.add(operation(OperationId::SetOrganisationEphemeralPolicy), call);
 }
 
+/// `setPriorityLevels`: PUT /priority-levels.
+pub trait SetPriorityLevels: Send + Sync {
+    fn set_priority_levels(&self, cx: &Context, params: SetPriorityLevelsParams, body: SetPriorityLevelsRequest) -> impl Future<Output = Result<SetPriorityLevelsResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `setPriorityLevels`: decodes and validates its parameters and body, calls it and encodes the result.
+pub fn register_set_priority_levels<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl SetPriorityLevels + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            let body = match server::body(&request) {
+                Ok(body) => body,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.set_priority_levels(&cx, params, body).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::SetPriorityLevels), call);
+}
+
 /// `setProjectEphemeralPolicy`: PUT /organisations/{organisationId}/projects/{projectId}/ephemeral-policy.
 pub trait SetProjectEphemeralPolicy: Send + Sync {
     fn set_project_ephemeral_policy(&self, cx: &Context, params: SetProjectEphemeralPolicyParams, body: SetProjectEphemeralPolicyRequest) -> impl Future<Output = Result<SetProjectEphemeralPolicyResponse, Problem>> + Send;
@@ -4161,6 +4234,33 @@ pub fn register_set_project_ephemeral_policy<R: Registrar + ?Sized>(registrar: &
         })
     });
     registrar.add(operation(OperationId::SetProjectEphemeralPolicy), call);
+}
+
+/// `setProjectPriorityMaximum`: PUT /organisations/{organisationId}/projects/{projectId}/priority/maximum.
+pub trait SetProjectPriorityMaximum: Send + Sync {
+    fn set_project_priority_maximum(&self, cx: &Context, params: SetProjectPriorityMaximumParams, body: SetProjectPriorityMaximumRequest) -> impl Future<Output = Result<SetProjectPriorityMaximumResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `setProjectPriorityMaximum`: decodes and validates its parameters and body, calls it and encodes the result.
+pub fn register_set_project_priority_maximum<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl SetProjectPriorityMaximum + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            let body = match server::body(&request) {
+                Ok(body) => body,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.set_project_priority_maximum(&cx, params, body).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::SetProjectPriorityMaximum), call);
 }
 
 /// `setSharedWebListeners`: PUT /nodes/{nodeId}/shared-web-listeners.
@@ -4215,6 +4315,33 @@ pub fn register_set_volume_snapshot_schedule<R: Registrar + ?Sized>(registrar: &
         })
     });
     registrar.add(operation(OperationId::SetVolumeSnapshotSchedule), call);
+}
+
+/// `setWorkPriority`: PUT /organisations/{organisationId}/projects/{projectId}/priority/work.
+pub trait SetWorkPriority: Send + Sync {
+    fn set_work_priority(&self, cx: &Context, params: SetWorkPriorityParams, body: SetWorkPriorityRequest) -> impl Future<Output = Result<SetWorkPriorityResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `setWorkPriority`: decodes and validates its parameters and body, calls it and encodes the result.
+pub fn register_set_work_priority<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl SetWorkPriority + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            let body = match server::body(&request) {
+                Ok(body) => body,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.set_work_priority(&cx, params, body).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::SetWorkPriority), call);
 }
 
 /// `showApp`: PUT /organisations/{organisationId}/projects/{projectId}/apps/{resourceId}.
@@ -4483,9 +4610,9 @@ pub fn register_access<R: Registrar + ?Sized, H: AccessApi + 'static>(registrar:
 
 /// Every `cluster` operation the API registers: implement each trait and
 /// pass the handler to [`register_cluster`].
-pub trait ClusterApi: CreateJoinToken + EditInstallation + EditNode + ExplainPlacement + GetControlSet + GetInstallation + GetInstallationDiagnostics + GetJoinMaterial + GetNode + GetNodeDefaults + GetNodeHardware + GetNodeMaintenance + GetNodeMetrics + GetNodeNetwork + GetNodeSystem + GetNodeUsage + GetProjectWorkQueue + GetRecoveryKey + GetWorkQueue + GoBackNodeSystem + KeepNodeNetwork + ListJoinTokens + ListNodeMetrics + ListNodeServices + ListNodes + ManageControlMembership + ReadNodeLog + RegisterRecoveryKey + RemoveNode + RestartNode + RestartNodeService + RevokeJoinToken + RotateNodeIdentity + RotateRecoveryKey + SetNodeDefaults + SetNodeNetwork + SetNodePlacement + SetNodeUpdateSettings + ShutDownNode + UpdateNodeSystem {}
+pub trait ClusterApi: CreateJoinToken + EditInstallation + EditNode + ExplainPlacement + GetControlSet + GetInstallation + GetInstallationDiagnostics + GetJoinMaterial + GetNode + GetNodeDefaults + GetNodeHardware + GetNodeMaintenance + GetNodeMetrics + GetNodeNetwork + GetNodeSystem + GetNodeUsage + GetPriorityLevels + GetProjectPriority + GetProjectWorkQueue + GetRecoveryKey + GetWorkQueue + GoBackNodeSystem + KeepNodeNetwork + ListJoinTokens + ListNodeMetrics + ListNodeServices + ListNodes + ManageControlMembership + ReadNodeLog + RegisterRecoveryKey + RemoveNode + RestartNode + RestartNodeService + RevokeJoinToken + RotateNodeIdentity + RotateRecoveryKey + SetNodeDefaults + SetNodeNetwork + SetNodePlacement + SetNodeUpdateSettings + SetPriorityLevels + SetProjectPriorityMaximum + SetWorkPriority + ShutDownNode + UpdateNodeSystem {}
 
-impl<T: ?Sized + CreateJoinToken + EditInstallation + EditNode + ExplainPlacement + GetControlSet + GetInstallation + GetInstallationDiagnostics + GetJoinMaterial + GetNode + GetNodeDefaults + GetNodeHardware + GetNodeMaintenance + GetNodeMetrics + GetNodeNetwork + GetNodeSystem + GetNodeUsage + GetProjectWorkQueue + GetRecoveryKey + GetWorkQueue + GoBackNodeSystem + KeepNodeNetwork + ListJoinTokens + ListNodeMetrics + ListNodeServices + ListNodes + ManageControlMembership + ReadNodeLog + RegisterRecoveryKey + RemoveNode + RestartNode + RestartNodeService + RevokeJoinToken + RotateNodeIdentity + RotateRecoveryKey + SetNodeDefaults + SetNodeNetwork + SetNodePlacement + SetNodeUpdateSettings + ShutDownNode + UpdateNodeSystem> ClusterApi for T {}
+impl<T: ?Sized + CreateJoinToken + EditInstallation + EditNode + ExplainPlacement + GetControlSet + GetInstallation + GetInstallationDiagnostics + GetJoinMaterial + GetNode + GetNodeDefaults + GetNodeHardware + GetNodeMaintenance + GetNodeMetrics + GetNodeNetwork + GetNodeSystem + GetNodeUsage + GetPriorityLevels + GetProjectPriority + GetProjectWorkQueue + GetRecoveryKey + GetWorkQueue + GoBackNodeSystem + KeepNodeNetwork + ListJoinTokens + ListNodeMetrics + ListNodeServices + ListNodes + ManageControlMembership + ReadNodeLog + RegisterRecoveryKey + RemoveNode + RestartNode + RestartNodeService + RevokeJoinToken + RotateNodeIdentity + RotateRecoveryKey + SetNodeDefaults + SetNodeNetwork + SetNodePlacement + SetNodeUpdateSettings + SetPriorityLevels + SetProjectPriorityMaximum + SetWorkPriority + ShutDownNode + UpdateNodeSystem> ClusterApi for T {}
 
 /// Registers every `cluster` operation of `handler`.
 pub fn register_cluster<R: Registrar + ?Sized, H: ClusterApi + 'static>(registrar: &mut R, handler: Arc<H>) {
@@ -4505,6 +4632,8 @@ pub fn register_cluster<R: Registrar + ?Sized, H: ClusterApi + 'static>(registra
     register_get_node_network(registrar, Arc::clone(&handler));
     register_get_node_system(registrar, Arc::clone(&handler));
     register_get_node_usage(registrar, Arc::clone(&handler));
+    register_get_priority_levels(registrar, Arc::clone(&handler));
+    register_get_project_priority(registrar, Arc::clone(&handler));
     register_get_project_work_queue(registrar, Arc::clone(&handler));
     register_get_recovery_key(registrar, Arc::clone(&handler));
     register_get_work_queue(registrar, Arc::clone(&handler));
@@ -4527,6 +4656,9 @@ pub fn register_cluster<R: Registrar + ?Sized, H: ClusterApi + 'static>(registra
     register_set_node_network(registrar, Arc::clone(&handler));
     register_set_node_placement(registrar, Arc::clone(&handler));
     register_set_node_update_settings(registrar, Arc::clone(&handler));
+    register_set_priority_levels(registrar, Arc::clone(&handler));
+    register_set_project_priority_maximum(registrar, Arc::clone(&handler));
+    register_set_work_priority(registrar, Arc::clone(&handler));
     register_shut_down_node(registrar, Arc::clone(&handler));
     register_update_node_system(registrar, Arc::clone(&handler));
 }

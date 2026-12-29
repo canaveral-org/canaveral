@@ -1228,6 +1228,36 @@ pub(crate) const SET_INGRESS_PERMISSION: Route = Route {
     body: true,
 };
 
+/// `getProjectPriority`: `GET /organisations/{organisationId}/projects/{projectId}/priority`
+pub(crate) const GET_PROJECT_PRIORITY: Route = Route {
+    operation_id: "getProjectPriority",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/priority",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
+/// `setProjectPriorityMaximum`: `PUT /organisations/{organisationId}/projects/{projectId}/priority/maximum`
+pub(crate) const SET_PROJECT_PRIORITY_MAXIMUM: Route = Route {
+    operation_id: "setProjectPriorityMaximum",
+    method: "PUT",
+    path: "/organisations/{organisationId}/projects/{projectId}/priority/maximum",
+    query: &[],
+    versioned: false,
+    body: true,
+};
+
+/// `setWorkPriority`: `PUT /organisations/{organisationId}/projects/{projectId}/priority/work`
+pub(crate) const SET_WORK_PRIORITY: Route = Route {
+    operation_id: "setWorkPriority",
+    method: "PUT",
+    path: "/organisations/{organisationId}/projects/{projectId}/priority/work",
+    query: &[],
+    versioned: false,
+    body: true,
+};
+
 /// `listProjectRoleChanges`: `GET /organisations/{organisationId}/projects/{projectId}/role-changes`
 pub(crate) const LIST_PROJECT_ROLE_CHANGES: Route = Route {
     operation_id: "listProjectRoleChanges",
@@ -1798,6 +1828,26 @@ pub(crate) const EXPLAIN_PLACEMENT: Route = Route {
     body: false,
 };
 
+/// `getPriorityLevels`: `GET /priority-levels`
+pub(crate) const GET_PRIORITY_LEVELS: Route = Route {
+    operation_id: "getPriorityLevels",
+    method: "GET",
+    path: "/priority-levels",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
+/// `setPriorityLevels`: `PUT /priority-levels`
+pub(crate) const SET_PRIORITY_LEVELS: Route = Route {
+    operation_id: "setPriorityLevels",
+    method: "PUT",
+    path: "/priority-levels",
+    query: &[],
+    versioned: true,
+    body: true,
+};
+
 /// `listGrantCandidates`: `GET /projects/{projectId}/grant-candidates`
 pub(crate) const LIST_GRANT_CANDIDATES: Route = Route {
     operation_id: "listGrantCandidates",
@@ -1952,6 +2002,9 @@ pub(crate) const ROUTES: &[Route] = &[
     DELETE_PROJECT_MEMBER,
     GET_INGRESS_PERMISSION,
     SET_INGRESS_PERMISSION,
+    GET_PROJECT_PRIORITY,
+    SET_PROJECT_PRIORITY_MAXIMUM,
+    SET_WORK_PRIORITY,
     LIST_PROJECT_ROLE_CHANGES,
     LIST_ROUTES,
     GET_ROUTE,
@@ -2009,6 +2062,8 @@ pub(crate) const ROUTES: &[Route] = &[
     GET_SETUP_AUDIT,
     ISSUE_SETUP_CREDENTIAL,
     EXPLAIN_PLACEMENT,
+    GET_PRIORITY_LEVELS,
+    SET_PRIORITY_LEVELS,
     LIST_GRANT_CANDIDATES,
     WATCH_RESOURCES,
     GET_WORK_QUEUE,
