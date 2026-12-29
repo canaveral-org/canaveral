@@ -247,7 +247,7 @@ async fn a_service_with_several_copies_cannot_have_a_volume(cx: &mut TestAppCont
         &[
             "Without a machine",
             "2 copies cannot be placed: no machine has enough room left.",
-            "1 copy cannot be placed: the machine is draining.",
+            "1 copy cannot be placed: the machine is being emptied.",
         ],
     );
     // It has three copies, and says why it cannot have one.

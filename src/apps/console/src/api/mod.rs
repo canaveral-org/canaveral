@@ -66,13 +66,13 @@ pub use map::{all_work, cluster_work, machine_hour, node_metrics, node_usages, s
 pub use mutations::{MutationId, MutationState, Mutations};
 pub use nodes::{
     create_join_token, edit_node, manage_control, remove_node, revoke_join_token, rotate_identity,
-    set_node_defaults, Membership,
+    set_draining, set_node_defaults, Membership,
 };
 pub use outlines::{project_lists, Look, ProjectLists};
 pub use permanent::{
-    create_from_json, create_route, create_service, create_vm, delete, edit_container,
-    edit_from_json, edit_route, edit_size, edit_vm, edit_volumes, manage, set_stopped, spec_text,
-    Kind, Place,
+    change_volumes, create_from_json, create_route, create_service, create_vm, delete,
+    edit_container, edit_from_json, edit_route, edit_size, edit_vm, edit_volumes, manage,
+    set_stopped, spec_text, Kind, Place,
 };
 pub use project_canvas::place_blocks;
 pub use volumes::{create_volume, grow_volume};

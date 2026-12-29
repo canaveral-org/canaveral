@@ -230,6 +230,7 @@ fn service_spec(entry: &ServiceEntry) -> ServiceSpec {
                 replicas: entry.copies,
                 containers: vec![container],
                 stopped: None,
+                internet_access: None,
             },
         },
     }
@@ -555,6 +556,45 @@ pub fn edit_size(
     edit_service(place, version, read, spec, reload, cx)
 }
 
+/// The spec of the service `read` after volumes came and went. One comes with
+/// the name of its container and a folder there, and goes without. The rest
+/// of the service stays as it is.
+fn with_volumes(read: &Value, changes: &[(Id, Option<(String, String)>)]) -> Value {
+    let mut spec = read.clone();
+    let containers = spec.pointer_mut("/workload/config/containers");
+    let containers = containers.and_then(Value::as_array_mut);
+    for container in containers.into_iter().flatten() {
+        let name = container["name"].as_str().unwrap_or_default().to_owned();
+        let volumes = container.get("volumes").and_then(Value::as_array);
+        let mut volumes = volumes.cloned().unwrap_or_default();
+        let before = volumes.clone();
+        for (volume, to) in changes {
+            let id = volume.to_string();
+            volumes.retain(|used| used["id"] != id.as_str());
+            if let Some((_, path)) = to.as_ref().filter(|(at, _)| *at == name) {
+                volumes.push(json!({ "id": id, "destination": path }));
+            }
+        }
+        if volumes != before {
+            container["volumes"] = json!(volumes);
+        }
+    }
+    spec
+}
+
+/// Attaches volumes to a service and detaches them from it, in one edit.
+pub fn change_volumes(
+    place: Place,
+    version: u64,
+    read: &Value,
+    changes: &[(Id, Option<(String, String)>)],
+    reload: impl Fn(&mut App) + 'static,
+    cx: &mut App,
+) -> Result<MutationId, Wording> {
+    let spec = with_volumes(read, changes);
+    edit_service(place, version, read, spec, reload, cx)
+}
+
 /// Stops a service, or starts it again. An edit keeps what it leaves out, so
 /// a start says that the service is not stopped.
 pub fn set_stopped(
@@ -711,6 +751,62 @@ mod tests {
                 "volumes": [],
             } },
         })
+    }
+
+    #[test]
+    fn volumes_come_and_go_without_touching_the_rest_of_a_service() {
+        let id = |number: u8| format!("3c000000-0000-4000-8000-0000000000{number:02x}");
+        let (stays, goes, comes) = (id(1), id(2), id(3));
+        let service = |first: Value, second: Value| {
+            json!({ "name": "api", "later": 1, "workload": { "kind": "service", "config": {
+                "replicas": 1, "containers": [
+                    { "name": "api", "burst": 2, "volumes": first },
+                    { "name": "side", "volumes": second },
+                ],
+            } } })
+        };
+        let read = service(
+            json!([{ "id": stays, "destination": "/data", "later": true }]),
+            json!([{ "id": goes, "destination": "/data" }]),
+        );
+        let changes = [
+            (goes.parse().unwrap(), None),
+            (
+                comes.parse().unwrap(),
+                Some(("side".into(), "/files".into())),
+            ),
+        ];
+        let wanted = service(
+            json!([{ "id": stays, "destination": "/data", "later": true }]),
+            json!([{ "id": comes, "destination": "/files" }]),
+        );
+        assert_eq!(with_volumes(&read, &changes), wanted);
+        assert_eq!(with_volumes(&read, &[]), read);
+        // What is there already goes to its new folder, and is not there twice.
+        let old = Some(("api".into(), "/old".into()));
+        let moved = [(goes.parse().unwrap(), old)];
+        let first = json!([{ "id": stays, "destination": "/data", "later": true },
+                           { "id": goes, "destination": "/old" }]);
+        assert_eq!(with_volumes(&read, &moved), service(first, json!([])));
+    }
+
+    #[test]
+    fn a_container_that_names_no_volumes_can_get_one() {
+        let service = |container: Value| {
+            json!({ "workload": { "config": {
+                "containers": [container, { "name": "side" }],
+            } } })
+        };
+        let id = "3c000000-0000-4000-8000-000000000001";
+        let to = Some(("api".into(), "/data".into()));
+        let wanted = json!({ "name": "api", "volumes": [{ "id": id, "destination": "/data" }] });
+        assert_eq!(
+            with_volumes(
+                &service(json!({ "name": "api" })),
+                &[(id.parse().unwrap(), to)]
+            ),
+            service(wanted),
+        );
     }
 
     fn entry(platform: Platform) -> VmEntry {
