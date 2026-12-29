@@ -46,8 +46,8 @@ Before the screen is drawn, in the order given:
   --keys <key,key>       Press keys, such as tab,down
   --click <name>         Click the control with this name
   --right-click <x>,<y>  Open the menu of what is there, in points
-  --create               Create the service that the form beside the canvas
-                         holds, which the fake API then has
+  --create               Apply the changes in the review, which make one service
+                         that the fake API then has
   --type <text>          Type into the field with the focus, or @file for
                          what that file holds";
 
