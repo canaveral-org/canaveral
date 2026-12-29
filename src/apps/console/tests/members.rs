@@ -487,3 +487,7 @@ async fn a_role_is_chosen_from_the_keyboard(cx: &mut TestAppContext) {
     press(cx, window, &["escape"]);
     assert!(!dialog_open(cx, window));
 }
+
+#[cfg(feature = "daemon-integration")]
+#[path = "members/installed.rs"]
+mod installed;

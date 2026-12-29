@@ -1488,3 +1488,7 @@ async fn the_use_of_a_service_is_not_read_while_another_screen_is_open(cx: &mut 
     expect(&spoken(cx, window), &[number]);
     assert_eq!(reads(), 4);
 }
+
+#[cfg(feature = "daemon-integration")]
+#[path = "services/installed.rs"]
+mod installed;

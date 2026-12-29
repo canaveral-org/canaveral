@@ -929,3 +929,7 @@ async fn a_database_warns_that_its_disk_is_nearly_full(cx: &mut TestAppContext) 
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
 }
+
+#[cfg(feature = "daemon-integration")]
+#[path = "databases/installed.rs"]
+mod installed;

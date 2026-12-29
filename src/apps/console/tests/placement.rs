@@ -374,3 +374,7 @@ async fn an_older_installation_that_explains_no_placement_says_so(cx: &mut TestA
     assert!(texts[0].contains("is older than the Console"));
     assert!(texts.iter().all(|text| said.contains(text)), "{said}");
 }
+
+#[cfg(feature = "daemon-integration")]
+#[path = "placement/installed.rs"]
+mod installed;

@@ -9029,6 +9029,7 @@ coverage:
     checks:
       - job: core/console
         tests:
+          - settings::installed::cluster_settings_reject_a_value_then_follow_changes_from_both_clients
           - settings::a_setting_shows_up_with_only_what_the_api_says_of_it
           - settings::a_change_sends_only_what_changed_and_reads_again
           - settings::setting_a_budget_keeps_exact_amounts_and_names_bad_fields
@@ -9065,6 +9066,7 @@ coverage:
     checks:
       - job: core/console
         tests:
+          - cluster_map::installed::the_map_keeps_the_control_node_current_while_its_panel_is_open
           - nodes::an_operator_lists_the_nodes_and_opens_one
           - nodes::only_an_operator_reads_the_nodes
           - nodes::an_edit_sends_only_what_changed
@@ -9145,6 +9147,7 @@ coverage:
     checks:
       - job: core/console
         tests:
+          - nodes::installed::the_control_node_can_be_renamed_and_join_defaults_changed
           - control::an_operator_reads_and_sets_the_defaults
           - control::an_operator_rotates_a_node_identity
           - canaveral_console::model::forms::tests::the_small_fields_check_what_the_tool_checks
@@ -9163,6 +9166,7 @@ coverage:
     checks:
       - job: core/console
         tests:
+          - join::installed::an_operator_issues_and_withdraws_a_real_join_token
           - join::the_tokens_are_listed_with_what_the_schema_has
           - join::a_new_token_shows_its_join_string_once
           - join::a_new_token_checks_its_fields_first
@@ -9173,6 +9177,7 @@ coverage:
     checks:
       - job: core/console
         tests:
+          - placement::installed::placement_explains_that_a_control_only_installation_cannot_run_a_vm
           - placement::a_query_is_sent_as_the_contract_encodes_it
           - placement::work_for_a_while_cannot_ask_for_the_failover_reserve
           - placement::a_chosen_node_that_is_no_longer_listed_is_still_shown
@@ -9187,6 +9192,7 @@ coverage:
     checks:
       - job: core/console
         tests:
+          - members::installed::an_owner_invites_a_person_and_changes_their_project_and_organisation_access
           - members::an_owner_sees_the_members_and_the_audit
           - members::someone_who_is_not_an_owner_reads_no_members
           - members::a_new_member_gets_a_setup_credential_shown_once
@@ -9211,6 +9217,7 @@ coverage:
     checks:
       - job: core/console
         tests:
+          - projects::installed::a_real_project_opens_and_follows_changes_until_it_is_deleted
           - projects::an_organisation_is_chosen_and_its_projects_are_listed
           - projects::a_card_says_what_is_in_its_project
           - projects::a_card_says_that_its_project_could_not_be_read
@@ -9301,6 +9308,7 @@ coverage:
     checks:
       - job: core/console
         tests:
+          - vms::installed::vm_specs_can_be_created_edited_and_deleted_without_booting
           - vms::the_virtual_machines_of_a_project_are_listed
           - vms::a_virtual_machine_shows_its_spec_in_plain_labels
           - vms::a_virtual_machine_is_created_from_the_form
@@ -9322,6 +9330,7 @@ coverage:
     checks:
       - job: core/console
         tests:
+          - services::installed::service_changes_persist_without_an_executor
           - services::the_services_of_a_project_are_listed_with_how_their_copies_do
           - services::the_bar_above_the_services_stays_on_one_line_in_a_small_window
           - services::someone_who_is_not_an_admin_learns_who_sees_the_services
@@ -9468,6 +9477,7 @@ coverage:
     checks:
       - job: core/console
         tests:
+          - queue::installed::the_queue_explains_a_request_refused_without_an_executor
           - queue::an_operator_sees_the_installation_queue_and_the_ceiling
           - queue::a_project_lists_its_requests_and_its_policies
           - queue::a_request_that_is_cleaned_up_is_not_over_yet
@@ -9486,6 +9496,7 @@ coverage:
     checks:
       - job: core/console
         tests:
+          - routes::installed::a_route_record_can_be_changed_without_publishing_it
           - routes::the_routes_of_a_project_are_listed
           - routes::a_route_whose_service_is_gone_says_so_and_one_unread_too
           - routes::a_route_to_a_port_that_its_service_lacks_says_so
@@ -9512,6 +9523,7 @@ coverage:
     checks:
       - job: core/console
         tests:
+          - databases::installed::sqlite_database_records_follow_creation_and_deletion
           - databases::the_databases_of_a_project_are_listed_with_their_service_by_name
           - databases::the_volumes_of_a_project_show_who_uses_them_and_how_they_do
           - databases::the_bar_above_stays_on_one_line_in_a_small_window
@@ -20482,6 +20494,8 @@ coverage:
     checks:
       - job: core/console
         tests:
+          - project_canvas::installed::a_secret_can_be_saved_replaced_and_deleted_from_the_canvas
+          - project_canvas::installed::the_canvas_follows_volume_records_and_explains_the_missing_machine
           - project_canvas::changing::a_line_can_start_at_the_service_too
           - project_canvas::changing::a_drawn_line_becomes_real_once_it_is_applied
           - project_canvas::changing::an_applied_edit_does_not_touch_the_next_draft
