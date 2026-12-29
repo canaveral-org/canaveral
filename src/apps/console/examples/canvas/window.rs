@@ -1,7 +1,9 @@
 //! Times a fixed interaction script in a native window using GPUI's frame clock.
 
 use std::{
-    cell::{Cell, RefCell},
+    cell::Cell,
+    io::{self, Write as _},
+    process,
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -33,136 +35,144 @@ const PHASES: [(&str, f32); 4] = [
 ];
 
 type PointInWindow = Point<Pixels>;
-type Outcome = Rc<RefCell<Option<Result<()>>>>;
+const WARM_UP: Duration = Duration::from_millis(750);
+const TARGET_DEADLINE: Duration = Duration::from_millis(25);
 
-pub fn run() -> Result<()> {
-    let outcome: Outcome = Rc::default();
-    let result = outcome.clone();
-    gpui_kit::application()
-        .with_assets(kit::Assets)
-        .run(move |cx| {
-            kit::init(cx);
-            cx.on_window_closed(|cx, _| cx.quit()).detach();
-            let wanted = size(px(WIDTH), px(HEIGHT));
-            let options = WindowOptions {
-                window_bounds: Some(WindowBounds::centered(None, wanted, cx)),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("Canvas measurement".into()),
-                    ..Default::default()
-                }),
-                is_resizable: false,
-                ..Default::default()
-            };
-            let open = gpui_kit::open_window(options, cx, |window, cx| {
-                let sample = crate::samples::many(BLOCKS, LINES);
-                cx.new(|cx| CanvasView::new(sample.canvas, window, cx))
-            });
-            let started = Rc::new(Cell::new(false));
-            let watchdog_result = result.clone();
-            let watchdog_started = started.clone();
-            cx.spawn(async move |cx| {
-                cx.background_executor().timer(Duration::from_secs(5)).await;
-                if !watchdog_started.get() {
-                    cx.update(|cx| {
-                        *watchdog_result.borrow_mut() = Some(Err(std::io::Error::other(
-                            "The canvas window did not become visible and draw a frame.",
-                        )
-                        .into()));
-                        cx.quit();
-                    });
-                    return;
-                }
-                cx.background_executor()
-                    .timer(Duration::from_secs(15))
-                    .await;
-                cx.update(|cx| {
-                    *watchdog_result.borrow_mut() = Some(Err(std::io::Error::other(
-                        "The canvas window stopped delivering frame callbacks.",
-                    )
-                    .into()));
-                    cx.quit();
-                });
-            })
-            .detach();
-            cx.spawn(async move |cx| {
-                let opened = match open.await {
-                    Ok((window, view)) => window.update(cx, |_, window, _| {
-                        wait_until_drawn(view, window, result.clone(), started);
-                    }),
-                    Err(error) => Err(error),
-                };
-                if let Err(error) = opened {
-                    *result.borrow_mut() = Some(Err(error));
-                    cx.update(|cx| cx.quit());
-                }
-            })
-            .detach();
-            cx.activate(true);
-        });
-    let outcome = outcome.borrow_mut().take();
-    outcome.unwrap_or_else(|| {
-        Err(
-            std::io::Error::other("The canvas window closed before the measurement finished.")
-                .into(),
-        )
-    })
+fn exit_status(result: Result<()>, stderr: &mut impl io::Write) -> i32 {
+    match result {
+        Ok(()) => 0,
+        Err(error) => {
+            let _ = writeln!(stderr, "Canvas measurement failed: {error:#}");
+            1
+        }
+    }
 }
 
-fn wait_until_drawn(
-    view: Entity<CanvasView>,
-    window: &Window,
-    outcome: Outcome,
-    started: Rc<Cell<bool>>,
-) {
+fn finish(result: Result<()>) -> ! {
+    let result = result.and_then(|()| Ok(io::stdout().flush()?));
+    process::exit(exit_status(result, &mut io::stderr().lock()));
+}
+
+fn failed(message: &str) -> ! {
+    finish(Err(io::Error::other(message).into()));
+}
+
+pub fn run() -> ! {
+    if cfg!(debug_assertions) {
+        eprintln!("Debug build. Run with --release to measure performance.");
+    }
+    gpui_kit::application().with_assets(kit::Assets).run(|cx| {
+        kit::init(cx);
+        cx.on_window_closed(|_, _| {
+            failed("The canvas window closed before the measurement finished.");
+        })
+        .detach();
+        cx.on_app_quit(|_| -> std::future::Ready<()> {
+            failed("The application quit before the measurement finished.");
+        })
+        .detach();
+        let wanted = size(px(WIDTH), px(HEIGHT));
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::centered(None, wanted, cx)),
+            titlebar: Some(TitlebarOptions {
+                title: Some("Canvas measurement".into()),
+                ..Default::default()
+            }),
+            inactive_frame_interval: None,
+            low_power_frame_interval: None,
+            thermal_frame_interval: None,
+            is_resizable: false,
+            ..Default::default()
+        };
+        let open = gpui_kit::open_window(options, cx, |window, cx| {
+            let sample = crate::samples::many(BLOCKS, LINES);
+            cx.new(|cx| CanvasView::new(sample.canvas, window, cx))
+        });
+        let started = Rc::new(Cell::new(false));
+        let watchdog_started = started.clone();
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(Duration::from_secs(5)).await;
+            if !watchdog_started.get() {
+                failed("The canvas window did not become visible and draw a frame.");
+            }
+            cx.background_executor()
+                .timer(Duration::from_secs(15))
+                .await;
+            failed("The canvas window stopped delivering frame callbacks.");
+        })
+        .detach();
+        cx.spawn(async move |cx| {
+            let opened = match open.await {
+                Ok((window, view)) => window.update(cx, |_, window, _| {
+                    wait_until_drawn(view, window, started);
+                }),
+                Err(error) => Err(error),
+            };
+            if let Err(error) = opened {
+                finish(Err(error));
+            }
+        })
+        .detach();
+        cx.activate(true);
+    });
+    failed("The application quit before the measurement finished.");
+}
+
+fn wait_until_drawn(view: Entity<CanvasView>, window: &Window, started: Rc<Cell<bool>>) {
     window.on_next_frame(move |window, cx| {
         // The first paint fits the scene. The starting camera is at 100%.
         if !window.is_visible() || block(view.read(cx), COUNTER).size.width >= px(BLOCK_WIDTH) {
-            wait_until_drawn(view, window, outcome, started);
+            wait_until_drawn(view, window, started);
             return;
         }
         let viewport = window.viewport_size();
         if viewport != size(px(WIDTH), px(HEIGHT)) {
-            *outcome.borrow_mut() = Some(Err(std::io::Error::other(format!(
+            failed(&format!(
                 "The canvas viewport is {viewport:?}. The measurement needs 1280×800 points."
-            ))
-            .into()));
-            window.remove_window();
-            return;
+            ));
         }
         started.set(true);
-        let hidden = outcome.clone();
         window
-            .observe_window_visibility(move |visibility, window, _| {
-                if !visibility.is_visible() && hidden.borrow().is_none() {
-                    *hidden.borrow_mut() = Some(Err(std::io::Error::other(
-                        "The canvas window became hidden during the measurement.",
-                    )
-                    .into()));
-                    window.remove_window();
+            .observe_window_visibility(|visibility, _, _| {
+                if !visibility.is_visible() {
+                    failed("The canvas window became hidden during the measurement.");
                 }
             })
             .detach();
-        let run = Script::new(&view, Instant::now(), window, cx);
-        next_frame(view, window, outcome, run);
+        let motion = Motion::for_phase(0, view.read(cx), window);
+        warm_up(view, window, Instant::now(), motion, 0.);
     });
 }
 
-fn next_frame(view: Entity<CanvasView>, window: &Window, outcome: Outcome, mut script: Script) {
+fn warm_up(
+    view: Entity<CanvasView>,
+    window: &Window,
+    began: Instant,
+    motion: Motion,
+    progress: f32,
+) {
     window.on_next_frame(move |window, cx| {
-        if outcome.borrow().is_some() {
-            return;
-        }
-        if !window.is_visible() {
-            *outcome.borrow_mut() = Some(Err(std::io::Error::other(
-                "The canvas window became hidden during the measurement.",
-            )
-            .into()));
-            window.remove_window();
-        } else if script.tick(&view, Instant::now(), window, cx) {
-            next_frame(view, window, outcome, script);
+        let now = Instant::now();
+        if progress == 1. {
+            let script = Script::new(&view, now, window, cx);
+            next_frame(view, window, script);
         } else {
-            *outcome.borrow_mut() = Some(script.report(view.read(cx)));
-            window.remove_window();
+            let next = ((now - began).as_secs_f32() / WARM_UP.as_secs_f32()).min(1.);
+            motion.advance(progress, next, window, cx);
+            warm_up(view, window, began, motion, next);
+        }
+    });
+}
+
+fn next_frame(view: Entity<CanvasView>, window: &Window, mut script: Script) {
+    window.on_next_frame(move |window, cx| {
+        if !window.is_visible() {
+            failed("The canvas window became hidden during the measurement.");
+        }
+        if script.tick(&view, Instant::now(), window, cx) {
+            next_frame(view, window, script);
+        } else {
+            finish(script.report(view.read(cx)));
         }
     });
 }
@@ -252,10 +262,13 @@ impl Script {
             .into());
         }
         println!("{BLOCKS} blocks, {LINES} lines, 1280×800 points.");
-        println!("Timing samples are intervals between GPUI window frame callbacks.");
+        println!("Timing uses GPUI callbacks before drawing and cannot detect a frame drawn without being shown.");
         match self.refresh {
-            Some(refresh) => println!("Display refresh: {:.2} Hz", 1. / refresh.as_secs_f64()),
-            None => println!("Display refresh unavailable or changed during the run."),
+            Some(refresh) => println!(
+                "Maximum display refresh: {:.2} Hz",
+                1. / refresh.as_secs_f64()
+            ),
+            None => println!("Maximum display refresh unavailable or changed during the run."),
         }
         for ((phase, _), times) in PHASES.iter().zip(&mut self.times) {
             println!("{phase}: {}", summary(times, self.refresh));
@@ -383,19 +396,18 @@ fn summary(times: &mut [Duration], refresh: Option<Duration>) -> String {
     let ms = |index: usize| times[index].as_secs_f64() * 1_000.;
     let median = (ms((frames - 1) / 2) + ms(frames / 2)) / 2.;
     let at = |percent: usize| ms((frames * percent).div_ceil(100) - 1);
-    let late = refresh.map_or_else(
-        || "n/a".into(),
-        |interval| {
-            let count = times.iter().filter(|&&time| time > interval).count();
-            format!(
-                "{:.1}% ({count}/{frames})",
-                count as f64 * 100. / frames as f64
-            )
-        },
-    );
+    let late = |interval: Duration| {
+        let count = times.iter().filter(|&&time| time > interval).count();
+        format!(
+            "{:.1}% ({count}/{frames})",
+            count as f64 * 100. / frames as f64
+        )
+    };
+    let missed_refresh =
+        refresh.map_or_else(|| "n/a".into(), |interval| late(interval.mul_f64(1.5)));
     format!(
-        "{frames} frames, median {median:.2} ms, p95 {:.2} ms, p99 {:.2} ms, worst {:.2} ms, later than one refresh {late}",
-        at(95), at(99), at(100),
+        "{frames} frames, median {median:.2} ms, p95 {:.2} ms, p99 {:.2} ms, worst {:.2} ms, over 1.5 intervals at maximum refresh {missed_refresh}, over 25 ms (60 fps) {}",
+        at(95), at(99), at(100), late(TARGET_DEADLINE),
     )
 }
 

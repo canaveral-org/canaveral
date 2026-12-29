@@ -39,7 +39,7 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
         return Ok(measure::run()?);
     }
     if file == "window" {
-        return Ok(window::run()?);
+        window::run();
     }
     let mut moment = Moment::Rest;
     let mut appearance = Appearance::Light;
