@@ -626,6 +626,7 @@ async fn a_moved_volume_gets_its_writer_only_after_the_last_half_ended() {
             epoch: 2,
             attachment: None,
             dispatch: None,
+            no_room: false,
         },
         floor,
     };
