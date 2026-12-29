@@ -105,7 +105,15 @@ async fn an_operator_reads_and_sets_the_defaults(cx: &mut TestAppContext) {
     let fields = fields(cx, &shell);
     assert_eq!(common::value(cx, &fields[0]), "container");
     retype(cx, window, &fields[0], "vm, container");
-    retype(cx, window, &fields[1], "8000, 16 GB, 200 GB, 0");
+    retype(cx, window, &fields[2], "many");
+    common::press(cx, window, &["enter"]);
+    assert!(spoken(cx, window).contains("Room for permanent work — Memory needs a size"));
+    for (field, value) in fields[1..4]
+        .iter()
+        .zip(["8000", "16 GB", "214748364801 bytes"])
+    {
+        retype(cx, window, field, value);
+    }
     let mut changed = common::node_defaults();
     changed["version"] = json!(3);
     fixture
@@ -114,13 +122,13 @@ async fn an_operator_reads_and_sets_the_defaults(cx: &mut TestAppContext) {
     fixture
         .api
         .reply("getNodeDefaults", FakeResponse::new(200, changed));
-    click(cx, window, "submit");
+    common::press(cx, window, &["enter"]);
 
     let set = request(&fixture, "setNodeDefaults");
     assert_eq!(set.expected_version, Some(2));
     let mut budgets = common::budgets();
     budgets["permanent"] = json!({
-        "cpuMillicores": 8000, "memoryBytes": 16_u64 << 30, "diskBytes": 200_u64 << 30,
+        "cpuMillicores": 8000, "memoryBytes": 16_u64 << 30, "diskBytes": (200_u64 << 30) + 1,
         "gpuMemoryBytes": 0,
     });
     assert_eq!(

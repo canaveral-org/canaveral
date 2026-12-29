@@ -329,7 +329,7 @@ async fn the_form_is_checked_before_anything_is_sent(cx: &mut TestAppContext) {
     let (window, shell) = on_placement(cx, &fixture).await;
     for (values, wording) in [
         (["two", "0", "0", "0"], errors::CPU_INVALID),
-        (["1", "4 G", "0", "0"], errors::SIZE_INVALID),
+        (["1", "4 G", "0", "0"], errors::invalid_amount("Memory")),
     ] {
         fill(cx, window, &shell, &values);
         click_far(cx, window, "explain");

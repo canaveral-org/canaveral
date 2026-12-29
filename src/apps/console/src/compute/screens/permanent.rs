@@ -33,7 +33,7 @@ pub fn field(id: &'static str, label: &'static str, value: String) -> FieldSpec 
     FieldSpec {
         id,
         label,
-        multiline: false,
+        kind: Default::default(),
         secret: false,
         value,
     }
@@ -41,7 +41,7 @@ pub fn field(id: &'static str, label: &'static str, value: String) -> FieldSpec 
 
 fn json_field(value: String) -> FieldSpec {
     FieldSpec {
-        multiline: true,
+        kind: crate::screens::change_dialog::FieldKind::Multiline,
         ..field("spec-json", words::SPEC_JSON, value)
     }
 }

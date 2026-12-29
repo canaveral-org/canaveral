@@ -395,9 +395,9 @@ pub const EDIT_TITLE: &str = "Edit the machine";
 pub const EDIT_INTRO: &str = "Change the name, the roles or the room for work. A role or room that work still uses cannot be taken away.";
 pub const NAME: &str = "Name of the machine";
 pub const ROLES: &str = "Roles: control and host roles, separated by commas";
-pub const PERMANENT: &str = "Room for permanent work: CPU millicores, memory, disk, GPU memory";
-pub const EPHEMERAL: &str = "Room for temporary work: CPU millicores, memory, disk, GPU memory";
-pub const HEADROOM: &str = "Headroom: CPU millicores, memory, disk, GPU memory";
+pub const PERMANENT: &str = "Room for permanent work";
+pub const EPHEMERAL: &str = "Room for temporary work";
+pub const HEADROOM: &str = "Headroom";
 pub const SAVE: &str = "Save";
 
 pub const ROTATE: &str = "Rotate identity";

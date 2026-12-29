@@ -144,6 +144,55 @@ async fn a_change_sends_only_what_changed_and_reads_again(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
+async fn setting_a_budget_keeps_exact_amounts_and_names_bad_fields(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_operator();
+    let setting = common::budget_setting();
+    let before = json!({ "version": 7, "items": [setting] });
+    fixture
+        .api
+        .reply(CLUSTER.0, FakeResponse::new(200, before.clone()));
+    fixture.api.reply(
+        "listSettingChanges",
+        FakeResponse::new(200, common::setting_changes()),
+    );
+    let (window, shell) = on_settings(cx, &fixture).await;
+    click_far(cx, window, "change-example.budgets");
+    let screen = screen(cx, &shell);
+    let fields = cx.update(|cx| {
+        let dialog = screen.read(cx).dialog().unwrap();
+        dialog.read(cx).fields().to_vec()
+    });
+    assert_eq!(fields.len(), 12);
+    assert_eq!(common::value(cx, &fields[1]), "8589934593 bytes");
+    retype(cx, window, &fields[11], "many");
+    common::press(cx, window, &["enter"]);
+    assert!(spoken(cx, window).contains("Headroom — GPU memory needs a size"));
+    assert!(!operations(&fixture).contains(&"changeSetting".to_owned()));
+
+    retype(cx, window, &fields[11], "0");
+    let mut after = before.clone();
+    after["version"] = json!(8);
+    after["items"][0]["chosen"] = before["items"][0]["value"].clone();
+    fixture
+        .api
+        .reply("changeSetting", FakeResponse::new(200, after.clone()));
+    fixture.api.reply(CLUSTER.0, FakeResponse::new(200, after));
+    fixture.api.reply(
+        "listSettingChanges",
+        FakeResponse::new(200, common::setting_changes()),
+    );
+    common::press(cx, window, &["enter"]);
+    assert_eq!(
+        sent(&fixture, "changeSetting"),
+        (
+            json!({ "key": "example.budgets", "value": before["items"][0]["value"] }),
+            Some(7)
+        ),
+    );
+}
+
+#[gpui_kit::test]
 async fn one_action_goes_back_to_our_default(cx: &mut TestAppContext) {
     let (fixture, window, _) = as_operator(cx).await;
     click_far(cx, window, "reset-example.days");

@@ -34,8 +34,6 @@ pub const WINDOWS_MEDIA: &str =
 pub const WINDOWS_ARCHITECTURE_REQUIRED: &str =
     "Windows needs Intel or AMD, 64-bit. Change the architecture to continue.";
 pub const OPEN_WINDOWS_ISO: &str = "Open Microsoft’s Windows 11 ISO page";
-pub const RESOURCES: &str =
-    "Resources: CPU millicores, memory, disk and GPU memory, separated by commas";
 pub const SECRETS: &str = "Secret IDs (optional), separated by commas";
 pub const VOLUMES: &str = "Volume IDs (optional), separated by commas";
 

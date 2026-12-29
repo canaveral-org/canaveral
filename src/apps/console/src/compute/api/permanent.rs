@@ -899,7 +899,7 @@ mod tests {
             architecture: PermanentVmConfigArchitecture::X8664,
             platform,
             image: IMAGE.parse().unwrap(),
-            resources: forms::amounts("2000, 1 bytes, 1 bytes, 0").unwrap(),
+            resources: forms::placement_amounts(["2000", "1 bytes", "1 bytes", "0"]).unwrap(),
             secrets: vec![SECRET.parse().unwrap()],
             volumes: Vec::new(),
         }

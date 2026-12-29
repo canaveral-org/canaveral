@@ -193,12 +193,6 @@ pub const SETTING_NUMBER_INVALID: Wording = w(
     "Enter only the number, without its unit.",
 );
 
-/// Resource amounts that are not CPU millicores and three sizes.
-pub const AMOUNTS_INVALID: Wording = w(
-    "The amounts are not in the expected form.",
-    "Write CPU millicores, memory, disk and GPU memory, separated by commas, such as 4000, 8 GB, 100 GB, 0 bytes.",
-);
-
 /// An edit that changes nothing, which the command line tool refuses too.
 pub const NOTHING_CHANGED: Wording = w(
     "Nothing was changed.",
@@ -614,11 +608,14 @@ pub const CPU_INVALID: Wording = w(
     "Enter millicores, such as 2000 for two CPUs.",
 );
 
-/// A size that is not a number of bytes, with or without a binary unit.
-pub const SIZE_INVALID: Wording = w(
-    "A size is not one the Console can read.",
-    "Write a whole number of bytes, or a number with KB, MB, GB or TB, such as 8 GB.",
-);
+/// The byte field that could not be read, with the supported units.
+pub fn invalid_amount(field: &str) -> Wording {
+    Wording {
+        what: format!("{field} needs a size the Console can read.").into(),
+        then: "Write a whole number of bytes, or a number with KB, MB, GB or TB, such as 8 GB."
+            .into(),
+    }
+}
 
 /// A new project key that may do nothing.
 pub const KEY_ACTION_MISSING: Wording = w(

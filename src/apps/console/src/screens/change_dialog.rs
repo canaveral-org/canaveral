@@ -13,7 +13,7 @@
 
 use std::{cell::RefCell, ops::Deref, rc::Rc};
 
-use canaveral_sdk::{Error, ErrorCode, Secret};
+use canaveral_sdk::{types::NodeBudgets, Error, ErrorCode, Secret};
 use gpui_kit::{
     div, prelude::FluentBuilder as _, AnyElement, App, AppContext as _, ClickEvent, Context,
     Entity, FocusHandle, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
@@ -27,7 +27,7 @@ use crate::{
     kit::{self, Field},
     model::{
         errors::{self, Wording},
-        text,
+        forms, text,
     },
 };
 
@@ -35,11 +35,46 @@ use crate::{
 pub struct FieldSpec {
     pub id: &'static str,
     pub label: &'static str,
-    pub multiline: bool,
+    pub kind: FieldKind,
     /// Hides what is typed, as for a credential.
     pub secret: bool,
     /// What the field holds when the dialog opens, such as the current name.
     pub value: String,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum FieldKind {
+    #[default]
+    Line,
+    Multiline,
+    Grouped(&'static str),
+}
+
+pub fn amount_fields(group: &'static str, values: [String; 4]) -> impl Iterator<Item = FieldSpec> {
+    forms::AMOUNT_FIELDS
+        .into_iter()
+        .zip(values)
+        .map(move |((id, label), value)| grouped_field(group, id, label, value))
+}
+
+pub fn budget_fields(budgets: &NodeBudgets) -> impl Iterator<Item = FieldSpec> {
+    forms::budget_entries(budgets)
+        .map(|(group, id, label, value)| grouped_field(group, id, label, value))
+}
+
+pub fn grouped_field(
+    group: &'static str,
+    id: &'static str,
+    label: &'static str,
+    value: String,
+) -> FieldSpec {
+    FieldSpec {
+        id,
+        label,
+        value,
+        kind: FieldKind::Grouped(group),
+        secret: false,
+    }
 }
 
 /// One choice of the form, such as a role.
@@ -186,6 +221,7 @@ pub struct ChangeDialog {
     clear_on_refusal: bool,
     outcome: Option<Outcome>,
     fields: Vec<Field>,
+    field_kinds: Vec<FieldKind>,
     choices: Vec<ChoiceSpec>,
     choice_help: Option<ChoiceHelp>,
     preview: Option<Preview>,
@@ -293,7 +329,7 @@ impl ChangeDialog {
             .fields
             .iter()
             .map(|spec| {
-                let field = if spec.multiline {
+                let field = if spec.kind == FieldKind::Multiline {
                     Field::multiline(spec.id, spec.label, window, cx)
                 } else {
                     Field::new(spec.id, spec.label, spec.secret, window, cx)
@@ -341,6 +377,7 @@ impl ChangeDialog {
             clear_on_refusal: change.clear_on_refusal,
             outcome: change.outcome,
             fields,
+            field_kinds: change.fields.iter().map(|spec| spec.kind).collect(),
             choices: form.choices,
             choice_help: form.choice_help,
             preview: form.preview,
@@ -410,6 +447,32 @@ impl ChangeDialog {
 
     pub fn fields(&self) -> &[Field] {
         &self.fields
+    }
+
+    fn render_fields(&self, cx: &App) -> Vec<AnyElement> {
+        let mut elements = Vec::new();
+        let mut fields = self.fields.iter();
+        for group in self.field_kinds.chunk_by(|a, b| a == b) {
+            let children = fields
+                .by_ref()
+                .take(group.len())
+                .map(|field| field.render(cx).into_any_element());
+            if let FieldKind::Grouped(title) = group[0] {
+                let columns = div()
+                    .grid()
+                    .grid_cols(2)
+                    .items_end()
+                    .gap_2()
+                    .children(children);
+                elements.push(
+                    kit::group(title, title, vec![columns.into_any_element()], cx)
+                        .into_any_element(),
+                );
+            } else {
+                elements.extend(children);
+            }
+        }
+        elements
     }
 
     fn values(&self, cx: &App) -> Values {
@@ -631,7 +694,7 @@ impl Render for ChangeDialog {
             .when(!self.note.is_empty(), |this| {
                 this.child(kit::note("note", self.note.clone(), cx))
             })
-            .children(self.fields.iter().map(|field| field.render(cx)))
+            .children(self.render_fields(cx))
             .children(content)
             .children(choices)
             .children(self.choice_help.and_then(|help| help(&self.choices, cx)))

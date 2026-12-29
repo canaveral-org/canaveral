@@ -224,20 +224,27 @@ fn card(vm: &VmResource, open: OnSelect, cx: &App) -> AnyElement {
 pub(super) struct VmText {
     pub name: String,
     pub image: String,
-    pub resources: String,
+    pub resources: [String; 4],
     pub secrets: String,
     pub volumes: String,
 }
 
 /// The text fields of the form of a virtual machine, in order.
 pub(super) fn vm_fields(text: VmText) -> Vec<change_dialog::FieldSpec> {
-    vec![
+    [
         field("vm-name", text::NAME, text.name),
         field("vm-image", words::IMAGE, text.image),
-        field("vm-resources", words::RESOURCES, text.resources),
+    ]
+    .into_iter()
+    .chain(change_dialog::amount_fields(
+        words::RESOURCES_LABEL,
+        text.resources,
+    ))
+    .chain([
         field("vm-secrets", words::SECRETS, text.secrets),
         field("vm-volumes", words::VOLUMES, text.volumes),
-    ]
+    ])
+    .collect()
 }
 
 /// The choices of the form of a virtual machine: its architecture and its
@@ -316,9 +323,9 @@ pub(super) fn vm_form(values: &Values) -> VmForm<'_> {
     VmForm {
         name: &values.text[0],
         image: &values.text[1],
-        resources: &values.text[2],
-        secrets: &values.text[3],
-        volumes: &values.text[4],
+        resources: [&values[2], &values[3], &values[4], &values[5]],
+        secrets: &values[6],
+        volumes: &values[7],
         architecture: values.choices[0],
         platform: values.choices[1],
     }

@@ -180,14 +180,23 @@ async fn an_edit_sends_only_what_changed(cx: &mut TestAppContext) {
         [
             "Node One",
             "control, vm, container",
-            "4000, 8 GB, 100 GB, 0 bytes",
-            "2000, 4 GB, 50 GB, 0 bytes",
-            "500, 1 GB, 10 GB, 0 bytes",
+            "4000",
+            "8 GB",
+            "100 GB",
+            "0 bytes",
+            "2000",
+            "4 GB",
+            "50 GB",
+            "0 bytes",
+            "500",
+            "1 GB",
+            "10 GB",
+            "0 bytes",
         ]
     );
 
     // Nothing changed is refused before anything is sent.
-    click(cx, window, "submit");
+    press(cx, window, &["enter"]);
     assert_eq!(
         stage(cx, &shell),
         Stage::Editing(Some(errors::NOTHING_CHANGED))
@@ -267,7 +276,7 @@ async fn an_edit_on_an_old_version_says_so_and_reads_again(cx: &mut TestAppConte
     fixture
         .api
         .reply("getNodeUsage", FakeResponse::new(200, common::node_usage()));
-    click(cx, window, "submit");
+    press(cx, window, &["enter"]);
     assert_eq!(stage(cx, &shell), Stage::Stale);
     let sent = request(&fixture, "editNode");
     assert_eq!(sent.expected_version, Some(5));
@@ -289,7 +298,7 @@ async fn an_edit_on_an_old_version_says_so_and_reads_again(cx: &mut TestAppConte
         "editNode",
         FakeResponse::problem(409, "role_has_reservations"),
     );
-    click(cx, window, "submit");
+    press(cx, window, &["enter"]);
     assert_eq!(
         stage(cx, &shell),
         Stage::Editing(Some(errors::code(&ErrorCode::RoleHasReservations)))
@@ -297,7 +306,7 @@ async fn an_edit_on_an_old_version_says_so_and_reads_again(cx: &mut TestAppConte
     // A role the API does not define is refused before anything is sent.
     retype(cx, window, &roles, "control, gpu");
     let sent = operations(&fixture).len();
-    click(cx, window, "submit");
+    press(cx, window, &["enter"]);
     assert_eq!(
         stage(cx, &shell),
         Stage::Editing(Some(errors::ROLES_INVALID))

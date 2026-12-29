@@ -1822,6 +1822,20 @@ impl Fixture {
     }
 }
 
+/// A budget setting with a memory amount that does not divide into GiB.
+pub fn budget_setting() -> Value {
+    let mut budget = budgets();
+    budget["permanent"]["memoryBytes"] = json!(8_589_934_593_u64);
+    json!({
+        "key": "example.budgets", "name": "Example budgets",
+        "explanation": "How much work a machine can take.",
+        "type": "node_budgets", "unit": "none", "levels": ["cluster"],
+        "takesEffect": "new_joins", "default": budget, "allowed": "Resource amounts",
+        "minimum": null, "maximum": null, "value": budget, "source": "default",
+        "limited": false, "chosen": null, "limits": null,
+    })
+}
+
 /// Two made-up settings, as the API lists them: a number that was chosen,
 /// with limits, and addresses that follow our default. The Console knows
 /// neither.

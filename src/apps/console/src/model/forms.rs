@@ -63,31 +63,22 @@ fn millicores(text: &str) -> Option<u64> {
         .filter(|millicores| *millicores <= format::MAX_AMOUNT)
 }
 
-/// Resource amounts as a person types them: CPU millicores, memory, disk and
-/// GPU memory, separated by commas, such as "4000, 8 GB, 100 GB, 0 bytes".
-pub fn amounts(text: &str) -> Result<ResourceAmounts, Wording> {
-    let parts: Vec<_> = text.split(',').collect();
-    let [cpu, memory, disk, gpu] = parts.as_slice() else {
-        return Err(errors::AMOUNTS_INVALID);
-    };
-    let size = |text: &str| format::parse_bytes(text).ok_or(errors::AMOUNTS_INVALID);
-    Ok(ResourceAmounts {
-        cpu_millicores: millicores(cpu).ok_or(errors::AMOUNTS_INVALID)?,
-        memory_bytes: size(memory)?,
-        disk_bytes: size(disk)?,
-        gpu_memory_bytes: size(gpu)?,
-    })
-}
+/// The four fields of a resource amount, in their keyboard order.
+pub const AMOUNT_FIELDS: [(&str, &str); 4] = [
+    ("cpu", super::text::cluster::CPU),
+    ("memory", super::text::cluster::MEMORY),
+    ("disk", super::text::cluster::DISK),
+    ("gpu-memory", super::text::cluster::GPU_MEMORY),
+];
 
-/// Resource amounts as a person types them, which [`amounts`] reads back.
-pub fn amounts_entry(amounts: &ResourceAmounts) -> String {
-    format!(
-        "{}, {}, {}, {}",
-        amounts.cpu_millicores,
+/// Resource amounts as a person types them, preserving every byte.
+pub fn amounts_entry(amounts: &ResourceAmounts) -> [String; 4] {
+    [
+        amounts.cpu_millicores.to_string(),
         format::exact_bytes(amounts.memory_bytes),
         format::exact_bytes(amounts.disk_bytes),
-        format::exact_bytes(amounts.gpu_memory_bytes)
-    )
+        format::exact_bytes(amounts.gpu_memory_bytes),
+    ]
 }
 
 /// A node's new mesh public key and endpoints. The command line tool needs
@@ -123,11 +114,45 @@ pub fn optional_name(text: &str) -> Option<String> {
 }
 
 /// What the budget fields hold: the permanent and ephemeral budgets and the
-/// headroom, as [`amounts`] reads them.
+/// headroom, as [`placement_amounts`] reads them.
 pub struct BudgetForm<'a> {
-    pub permanent: &'a str,
-    pub ephemeral: &'a str,
-    pub headroom: &'a str,
+    permanent: [&'a str; 4],
+    ephemeral: [&'a str; 4],
+    headroom: [&'a str; 4],
+}
+
+impl<'a> BudgetForm<'a> {
+    pub fn from_fields(fields: &'a [String]) -> Result<Self, Wording> {
+        let (groups, remainder) = fields.as_chunks::<4>();
+        let ([permanent, ephemeral, headroom], []) = (groups, remainder) else {
+            return Err(errors::NOT_LOADED);
+        };
+        Ok(Self {
+            permanent: permanent.each_ref().map(String::as_str),
+            ephemeral: ephemeral.each_ref().map(String::as_str),
+            headroom: headroom.each_ref().map(String::as_str),
+        })
+    }
+}
+
+const BUDGET_HEADINGS: [&str; 3] = [
+    super::text::nodes::PERMANENT,
+    super::text::nodes::EPHEMERAL,
+    super::text::nodes::HEADROOM,
+];
+
+pub fn budget_entries(
+    budgets: &NodeBudgets,
+) -> impl Iterator<Item = (&'static str, &'static str, &'static str, String)> {
+    BUDGET_HEADINGS
+        .into_iter()
+        .zip([&budgets.permanent, &budgets.ephemeral, &budgets.headroom].map(amounts_entry))
+        .flat_map(|(group, amounts)| {
+            AMOUNT_FIELDS
+                .into_iter()
+                .zip(amounts)
+                .map(move |((id, label), value)| (group, id, label, value))
+        })
 }
 
 /// The budgets typed into `form`, with the failover reserve and the volume
@@ -137,9 +162,9 @@ pub(super) fn budgets(
     form: &BudgetForm<'_>,
 ) -> Result<NodeBudgets, Wording> {
     Ok(NodeBudgets {
-        permanent: amounts(form.permanent)?,
-        ephemeral: amounts(form.ephemeral)?,
-        headroom: amounts(form.headroom)?,
+        permanent: budget_amounts(BUDGET_HEADINGS[0], form.permanent)?,
+        ephemeral: budget_amounts(BUDGET_HEADINGS[1], form.ephemeral)?,
+        headroom: budget_amounts(BUDGET_HEADINGS[2], form.headroom)?,
         failover_reserve: current.failover_reserve.clone(),
         volume_bytes: current.volume_bytes,
     })
@@ -167,6 +192,13 @@ pub fn node_edit(
         return Err(errors::NOTHING_CHANGED);
     }
     Ok(patch)
+}
+
+fn budget_amounts(group: &str, values: [&str; 4]) -> Result<ResourceAmounts, Wording> {
+    placement_amounts(values).map_err(|mut wording| {
+        wording.what = format!("{group} — {}", wording.what).into();
+        wording
+    })
 }
 
 /// New defaults for joining nodes. The API takes the roles and budgets
@@ -214,12 +246,13 @@ pub struct PlacementQuery {
 pub fn placement_amounts(
     [cpu, memory, disk, gpu_memory]: [&str; 4],
 ) -> Result<ResourceAmounts, Wording> {
-    let size = |text: &str| format::parse_bytes(text).ok_or(errors::SIZE_INVALID);
+    let size =
+        |text: &str, field| format::parse_bytes(text).ok_or_else(|| errors::invalid_amount(field));
     Ok(ResourceAmounts {
         cpu_millicores: millicores(cpu).ok_or(errors::CPU_INVALID)?,
-        memory_bytes: size(memory)?,
-        disk_bytes: size(disk)?,
-        gpu_memory_bytes: size(gpu_memory)?,
+        memory_bytes: size(memory, "Memory")?,
+        disk_bytes: size(disk, "Disk")?,
+        gpu_memory_bytes: size(gpu_memory, "GPU memory")?,
     })
 }
 
@@ -299,22 +332,18 @@ mod tests {
     }
 
     #[test]
-    fn amounts_are_millicores_and_three_sizes() {
-        let amounts = amounts("4000, 8 GB, 100 GB, 0").unwrap();
-        assert_eq!(amounts.cpu_millicores, 4000);
-        assert_eq!(amounts.memory_bytes, 8 << 30);
-        assert_eq!(amounts.disk_bytes, 100 << 30);
-        assert_eq!(amounts.gpu_memory_bytes, 0);
-        assert_eq!(amounts_entry(&amounts), "4000, 8 GB, 100 GB, 0 bytes");
-        assert_eq!(super::amounts(&amounts_entry(&amounts)), Ok(amounts));
-        for text in [
-            "4000, 8 GB, 100 GB",
-            "4 CPUs, 8 GB, 1 GB, 0",
-            "1, 2, 3, 4, 5",
-            "",
-        ] {
-            assert_eq!(super::amounts(text), Err(errors::AMOUNTS_INVALID), "{text}");
-        }
+    fn each_amount_field_round_trips_exactly() {
+        let amounts = ResourceAmounts {
+            cpu_millicores: 1703,
+            memory_bytes: (8 << 30) + 1,
+            disk_bytes: format::MAX_AMOUNT,
+            gpu_memory_bytes: 4097,
+        };
+        let entry = amounts_entry(&amounts);
+        assert_eq!(
+            placement_amounts(entry.each_ref().map(String::as_str)),
+            Ok(amounts)
+        );
     }
 
     #[test]
@@ -345,8 +374,8 @@ mod tests {
         );
         for (wrong, wording) in [
             (["2 CPUs", "0", "0", "0"], errors::CPU_INVALID),
-            (["1", "4 G", "0", "0"], errors::SIZE_INVALID),
-            (["1", "0", "0", ""], errors::SIZE_INVALID),
+            (["1", "4 G", "0", "0"], errors::invalid_amount("Memory")),
+            (["1", "0", "0", ""], errors::invalid_amount("GPU memory")),
         ] {
             assert_eq!(placement_amounts(wrong), Err(wording));
         }

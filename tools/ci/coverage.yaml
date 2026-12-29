@@ -9029,6 +9029,7 @@ coverage:
         tests:
           - settings::a_setting_shows_up_with_only_what_the_api_says_of_it
           - settings::a_change_sends_only_what_changed_and_reads_again
+          - settings::setting_a_budget_keeps_exact_amounts_and_names_bad_fields
           - settings::one_action_goes_back_to_our_default
           - settings::only_an_operator_reads_the_settings_of_the_cluster
           - settings::a_machine_changes_only_itself
@@ -9134,7 +9135,7 @@ coverage:
           - canaveral_console::model::format::tests::processors_are_counted_in_cpus
           - canaveral_console::model::format::tests::exact_sizes_read_back
           - canaveral_console::model::forms::tests::roles_are_known_kept_once_and_in_order
-          - canaveral_console::model::forms::tests::amounts_are_millicores_and_three_sizes
+          - canaveral_console::model::forms::tests::each_amount_field_round_trips_exactly
   - capabilities:
       - feature:console-node-defaults
     checks:

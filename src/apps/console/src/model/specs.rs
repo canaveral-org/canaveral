@@ -63,8 +63,8 @@ pub struct VmForm<'a> {
     /// The index in [`PLATFORMS`].
     pub platform: Option<usize>,
     pub image: &'a str,
-    /// As [`forms::amounts`] reads them.
-    pub resources: &'a str,
+    /// As [`forms::placement_amounts`] reads them.
+    pub resources: [&'a str; 4],
     pub secrets: &'a str,
     pub volumes: &'a str,
 }
@@ -98,7 +98,7 @@ pub fn vm(form: &VmForm<'_>) -> Result<VmEntry, Wording> {
         architecture,
         platform,
         image,
-        resources: forms::amounts(form.resources)?,
+        resources: forms::placement_amounts(form.resources)?,
         secrets: ids(form.secrets)?,
         volumes: ids(form.volumes)?,
     })
@@ -111,7 +111,7 @@ pub struct VmFill {
     pub architecture: Option<usize>,
     pub platform: Option<usize>,
     pub image: String,
-    pub resources: String,
+    pub resources: [String; 4],
     pub secrets: String,
     pub volumes: String,
 }
@@ -369,7 +369,7 @@ mod tests {
     const NODE: &str = "4d000000-0000-4000-8000-000000000001";
     const OTHER: &str = "4d000000-0000-4000-8000-000000000002";
 
-    fn vm_form<'a>(image: &'a str, resources: &'a str, secrets: &'a str) -> VmForm<'a> {
+    fn vm_form<'a>(image: &'a str, resources: [&'a str; 4], secrets: &'a str) -> VmForm<'a> {
         VmForm {
             name: " build ",
             architecture: Some(1),
@@ -383,7 +383,7 @@ mod tests {
 
     #[test]
     fn a_virtual_machine_form_is_checked_before_it_is_sent() {
-        let entry = vm(&vm_form(IMAGE, "2000, 4 GB, 20 GB, 0", IMAGE)).unwrap();
+        let entry = vm(&vm_form(IMAGE, ["2000", "4 GB", "20 GB", "0"], IMAGE)).unwrap();
         assert_eq!(entry.name, "build");
         assert_eq!(entry.architecture, PermanentVmConfigArchitecture::Aarch64);
         assert_eq!(entry.platform, Platform::Linux);
@@ -393,15 +393,18 @@ mod tests {
 
         let refused = |form: VmForm<'_>| vm(&form).unwrap_err();
         assert_eq!(
-            refused(vm_form("image", "2000, 4 GB, 20 GB, 0", "")),
+            refused(vm_form("image", ["2000", "4 GB", "20 GB", "0"], "")),
             errors::IMAGE_ID_INVALID
         );
-        assert_eq!(refused(vm_form(IMAGE, "2000", "")), errors::AMOUNTS_INVALID);
         assert_eq!(
-            refused(vm_form(IMAGE, "2000, 4 GB, 20 GB, 0", "one, two")),
+            refused(vm_form(IMAGE, ["2000", "1 GB", "x", "0"], "")),
+            errors::invalid_amount("Disk")
+        );
+        assert_eq!(
+            refused(vm_form(IMAGE, ["2000", "4 GB", "20 GB", "0"], "one, two")),
             errors::IDS_INVALID
         );
-        let mut unchosen = vm_form(IMAGE, "2000, 4 GB, 20 GB, 0", "");
+        let mut unchosen = vm_form(IMAGE, ["2000", "4 GB", "20 GB", "0"], "");
         unchosen.platform = None;
         assert_eq!(refused(unchosen), errors::CHOICE_MISSING);
     }
