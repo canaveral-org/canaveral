@@ -219,7 +219,7 @@ paths:
       summary: List databases
       x-authorization:
         - action: read_database
-          actors: [project_admin, member]
+          actors: [project_admin]
           scope: project
       security:
         - sessionCookie: []
@@ -257,7 +257,7 @@ paths:
       summary: Read a database
       x-authorization:
         - action: read_database
-          actors: [project_admin, member]
+          actors: [project_admin]
           scope: project
       security:
         - sessionCookie: []
@@ -459,9 +459,11 @@ paths:
       x-domain-binding: "Mutation::CreateSecret"
       summary: Create a secret
       description: |-
-        Stores a value under a name that is unique in the project. Services cannot use secrets yet: this version stores and manages them only.
+        Stores a value under a name that is unique in the project. A container of a service that names the secret reads the value from the file `/run/secrets/<name>`. The file is in memory, belongs to the user of the container and is mounted read-only.
 
         The control node that receives the value seals it before it stores or replicates anything, so the cluster's state holds only ciphertext. These limits remain. A control node that holds the secrets key can open every secret, so whoever takes over its API process can read them all. Ciphertext of a replaced or deleted value can remain in replication logs, snapshots and backups. A backup that includes the secrets key opens everything in it.
+
+        A machine that runs the service receives the value, and its administrator can read it. The cluster records which machines received which version. A stolen machine that is powered on and reconnects before you remove it can still be given new work, and with it new secrets. After you remove a machine, replace the secrets of the services that ran on it. Do not let a machine that runs such a service hibernate: hibernation writes its memory, with the values, to disk.
 
         Needs a cluster with one control node for now.
       x-authorization:
@@ -505,7 +507,7 @@ paths:
       operationId: replaceSecret
       x-domain-binding: "Mutation::ReplaceSecret"
       summary: Replace the value of a secret
-      description: The name and ID stay. Running copies of a service keep the old value until they start again.
+      description: The name and ID stay. Running copies of a service keep the old value until they start again. Stop the service and start it to give all of them the new value.
       x-authorization:
         - action: write_secret
           actors: [project_admin, secret_key]
@@ -590,7 +592,7 @@ paths:
       summary: List volume snapshots
       x-authorization:
         - action: read_volume
-          actors: [project_admin, member, project_key]
+          actors: [project_admin, project_key]
           scope: project
       security:
         - sessionCookie: []
@@ -629,7 +631,7 @@ paths:
       summary: Read a volume snapshot
       x-authorization:
         - action: read_volume
-          actors: [project_admin, member, project_key]
+          actors: [project_admin, project_key]
           scope: project
       security:
         - sessionCookie: []
@@ -757,7 +759,7 @@ paths:
       summary: List volumes
       x-authorization:
         - action: read_volume
-          actors: [project_admin, member, project_key]
+          actors: [project_admin, project_key]
           scope: project
       security:
         - sessionCookie: []
@@ -796,7 +798,7 @@ paths:
       summary: Read volume
       x-authorization:
         - action: read_volume
-          actors: [project_admin, member, project_key]
+          actors: [project_admin, project_key]
           scope: project
       security:
         - sessionCookie: []
@@ -875,7 +877,8 @@ paths:
       summary: Rename or grow a volume
       description: >-
         A volume grows in place, also while a service uses it. The larger size is committed at once and
-        growth_pending is set until the host has grown the filesystem. volume_writer_busy means that a service
+        growth_pending is set until the host has grown the filesystem. node_full means
+        that its disk has no room for that yet. volume_writer_busy means that a service
         is starting or stopping with the volume, or that its host is working on it. Try again then. A volume
         never becomes smaller. A stack assertion requires a project owner.
       x-authorization:
@@ -1509,8 +1512,8 @@ components:
       enum: [desired, deleting]
     VolumeCondition:
       type: string
-      description: Allocation pending waits for the storage host allocator to plan and commit a copy. Engine refused and stale copy are recovery conditions. Nearly full means that less than a tenth is free. Restore pending means that the snapshot is not in the volume yet.
-      enum: [allocation_pending, provision_pending, growth_pending, deletion_pending, attachment_pending, detach_unconfirmed, unavailable, engine_refused, stale_copy, management_drift, nearly_full, restore_pending]
+      description: Allocation pending waits for the storage host allocator to plan and commit a copy. Engine refused and stale copy are recovery conditions. Nearly full means that less than a tenth is free. Restore pending means that the snapshot is not in the volume yet. Node full means that the disk of its host has no room for the volume or for its growth. The host tries again until there is, and the data already in the volume is safe.
+      enum: [allocation_pending, provision_pending, growth_pending, deletion_pending, attachment_pending, detach_unconfirmed, unavailable, engine_refused, stale_copy, management_drift, nearly_full, node_full, restore_pending]
     VolumeObservation:
       type: object
       additionalProperties: false

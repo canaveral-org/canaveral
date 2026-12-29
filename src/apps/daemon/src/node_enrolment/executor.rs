@@ -58,12 +58,40 @@ pub(super) struct Intent {
     requires: BTreeSet<String>,
 }
 
-/// Tells the daemon beside this executor which features it carries out.
+/// Every feature this executor carries out, whether the machine has a checked
+/// way to the internet now, and what the executor runs itself.
 #[cfg(any(target_os = "linux", test))]
-pub(super) fn publish_features(queue: &std::path::Path) -> Result<(), Failure> {
+fn features(internet: bool) -> BTreeSet<String> {
+    let follows = traces_disks(std::path::Path::new("/sys/block"));
+    #[cfg(target_os = "linux")]
+    let follows = follows && !canaveral_volume::linux::locked_down();
+    SERVICE_FEATURES
+        .into_iter()
+        .chain([VOLUME_SNAPSHOT_FEATURE])
+        .chain(follows.then_some(VOLUME_SNAPSHOT_FOLLOW_FEATURE))
+        .chain(internet.then_some(INTERNET_READY_FEATURE))
+        .map(String::from)
+        .chain(canaverald::software::feature_names(NodeSoftware::EXECUTOR))
+        .collect()
+}
+
+/// The kernel can say what is written to a disk. Not every kernel is built
+/// with that.
+#[cfg(any(target_os = "linux", test))]
+fn traces_disks(disks: &std::path::Path) -> bool {
+    std::fs::read_dir(disks).is_ok_and(|disks| {
+        disks
+            .flatten()
+            .any(|disk| disk.path().join("trace").is_dir())
+    })
+}
+
+/// Tells the daemon beside this executor which features it has.
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn publish_features(queue: &std::path::Path, internet: bool) -> Result<(), Failure> {
     save(
         &queue.join(canaverald::EXECUTOR_FEATURES_FILE),
-        &SERVICE_FEATURES,
+        &features(internet),
         true,
     )
 }
@@ -1210,6 +1238,16 @@ pub(super) mod tests {
     use crate::node_enrolment::private_scratch;
 
     #[test]
+    fn only_a_kernel_that_traces_disks_can_follow_a_volume() {
+        let disks = private_scratch();
+        assert!(!traces_disks(&disks.path().join("none")));
+        std::fs::create_dir_all(disks.path().join("loop0/queue")).unwrap();
+        assert!(!traces_disks(disks.path()));
+        std::fs::create_dir(disks.path().join("loop0/trace")).unwrap();
+        assert!(traces_disks(disks.path()));
+    }
+
+    #[test]
     fn a_namespace_clear_needs_the_stopped_executor_and_names_each_refusal() {
         use canaveral_container::ClearRefusal::*;
         let directory = private_scratch();
@@ -2075,7 +2113,7 @@ pub(super) mod tests {
         save(&queue.path(dispatch.work, "intent"), &later, true).unwrap();
         assert_eq!(queue.queued_intents().unwrap().len(), 1);
 
-        publish_features(&queue.root).unwrap();
+        publish_features(&queue.root, false).unwrap();
         let published: BTreeSet<String> = serde_json::from_slice(
             &std::fs::read(queue.root.join(canaverald::EXECUTOR_FEATURES_FILE)).unwrap(),
         )

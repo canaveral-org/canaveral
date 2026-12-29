@@ -19,7 +19,8 @@ use uuid::Uuid;
 pub(super) struct Connect {
     #[command(flatten)]
     place: Place,
-    /// The service's name or ID.
+    /// The service's name or ID. For an app that is shown to you, the ID that
+    /// `canaveral app list` gives, and the name of the port after it.
     #[arg(add = completion::resources())]
     service: String,
     /// The name of the port. Leave it out when the service has one port that
@@ -154,9 +155,10 @@ impl Connect {
         };
         let service = match (found, id, &self.port) {
             (Ok(service), _, _) => service,
-            // A key may reach a port without the right to read the service.
+            // A key, or a member who is shown the service, may reach a port
+            // without the right to read the service.
             (Err(Failure::Api(refusal)), Some(id), Some(port))
-                if self.key_file.is_some() && matches!(refusal.status, 403 | 404) =>
+                if matches!(refusal.status, 403 | 404) =>
             {
                 return Ok(Target {
                     address: address(id, port),
@@ -164,13 +166,14 @@ impl Connect {
                     number: None,
                 });
             }
-            (Err(Failure::Api(refusal)), _, _)
-                if self.key_file.is_some() && matches!(refusal.status, 403 | 404) =>
-            {
-                return Err(crate::local(
+            (Err(Failure::Api(refusal)), _, _) if matches!(refusal.status, 403 | 404) => {
+                return Err(crate::local(if self.key_file.is_some() {
                     "this key cannot look up the service; give the service's ID and the name \
-                     of the port",
-                ));
+                     of the port"
+                } else {
+                    "there is no such service, or you may not look it up; for an app that is \
+                     shown to you, give its ID from `canaveral app list` and the name of the port"
+                }));
             }
             (Err(failure), _, _) => return Err(failure),
         };

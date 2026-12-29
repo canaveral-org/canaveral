@@ -16,6 +16,8 @@ mod secrets;
 mod simulator_host;
 #[path = "durable/state_backup.rs"]
 mod state_backup;
+#[path = "durable/upgrade.rs"]
+mod upgrade;
 #[path = "durable/voter_ports.rs"]
 mod voter_ports;
 
@@ -1448,14 +1450,43 @@ fn state_format_version_is_a_standalone_probe() {
         canaveral_store::STATE_FORMAT_VERSION,
         canaveral_store::RAFT_FORMAT_VERSION,
     );
-    assert_eq!((schema, raft), (73, 47));
+    assert_eq!((schema, raft), (76, 47));
     let snapshot = canaveral_store::SNAPSHOT_FORMAT;
-    assert_eq!(snapshot, "CNVSNP61");
+    assert_eq!(snapshot, "CNVSNP64");
     assert_eq!(
         output.stdout,
         format!("schema={schema} raft={raft} snapshot={snapshot}\n").as_bytes()
     );
     assert_eq!(std::fs::read_dir(work.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn only_a_mac_that_joined_as_a_worker_lends_simulators() {
+    let state = tempfile::tempdir().unwrap();
+    let run = |action: &[&str]| {
+        std::process::Command::new(BIN)
+            .args(["--output", "json", "simulators", "--state-dir"])
+            .arg(state.path())
+            .args(action)
+            .output()
+            .unwrap()
+    };
+    let refusal = if cfg!(target_os = "macos") {
+        "has to join a cluster as a worker first"
+    } else {
+        "simulators need a Mac with Xcode"
+    };
+    // Accepting the risk does not replace the enrolment.
+    for action in [&["enable", "--accept-risk"][..], &["status"]] {
+        let output = run(action);
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{action:?}");
+        assert!(said.contains(refusal), "{action:?}: {said}");
+    }
+    // The owner may always turn them off, also without a cluster.
+    let output = run(&["disable"]);
+    assert_eq!(output.status.success(), cfg!(target_os = "macos"));
+    assert_eq!(std::fs::read_dir(state.path()).unwrap().count(), 0);
 }
 
 #[test]
@@ -3335,10 +3366,14 @@ async fn three_daemons_grow_and_fence_lost_quorum() {
 }
 
 async fn wait_for_raft_leader(work: &WorkingDirectory, matches: impl Fn(&Value) -> bool) -> Value {
+    let mut seen = Vec::new();
     timeout(TIMEOUT, async {
         loop {
             let status = work.local_status().await;
             let leader = &status["raftLeader"];
+            if seen.last() != Some(leader) {
+                seen.push(leader.clone());
+            }
             if status["raftRunning"] == true && matches(leader) {
                 return leader.clone();
             }
@@ -3346,7 +3381,9 @@ async fn wait_for_raft_leader(work: &WorkingDirectory, matches: impl Fn(&Value) 
         }
     })
     .await
-    .expect("local status did not report the expected Raft leadership")
+    .unwrap_or_else(|_| {
+        panic!("local status did not report the expected Raft leadership: {seen:?}")
+    })
 }
 
 // Runs only while the control daemon is stopped. Fixture daemons run without
@@ -3755,6 +3792,24 @@ async fn joined_daemon_reports_over_mtls_and_survives_restart() {
                 control_set["current"]
             );
         }
+        // Both machines say what they run, and the member is not taken for back
+        // before older reports about its apps have lapsed.
+        let machines = daemon.cli(&control, &["node", "maintenance"]).await;
+        let machines = [local_id, node_id].map(|id| {
+            let mut items = machines["items"].as_array().unwrap().iter();
+            items.find(|machine| machine["nodeId"] == id).unwrap()
+        });
+        for machine in machines {
+            let program = &machine["software"]["daemon"];
+            assert_eq!(program["version"], env!("CARGO_PKG_VERSION"));
+            assert_eq!(
+                program["stateFormat"],
+                canaveral_store::STATE_FORMAT_VERSION
+            );
+            assert_eq!(program["build"], machines[0]["software"]["daemon"]["build"]);
+            assert_eq!(program["build"].as_str().unwrap().len(), 16);
+        }
+        assert_eq!(machines[1]["notBack"], json!(["just_started"]));
         let pid = child.id().unwrap().to_string();
         assert!(Command::new("/bin/kill")
             .args(["-TERM", &pid])
@@ -3919,7 +3974,7 @@ async fn first_release_exchanges_survive_sigkill_and_restart() {
     let actors = corpus::accounts_and_tenancy(&mut driver, setup.trim()).await;
     let query = corpus::project_query();
     let (mut watch, status, _) =
-        corpus::open_watch(&daemon.origin(), &query, &actors.engineer).await;
+        corpus::open_watch(&daemon.origin(), &query, &actors.operator).await;
     assert_eq!(status, 101);
     let checkpoint = corpus::next_frame(&mut watch).await;
     assert_eq!(checkpoint["type"], "checkpoint");
@@ -3962,7 +4017,7 @@ async fn first_release_exchanges_survive_sigkill_and_restart() {
     let (mut watch, status, _) = corpus::open_watch(
         &daemon.origin(),
         &format!("{query}&cursor={cursor}"),
-        &actors.engineer,
+        &actors.operator,
     )
     .await;
     assert_eq!(status, 101);
@@ -3979,7 +4034,7 @@ async fn first_release_exchanges_survive_sigkill_and_restart() {
                 Method::GET,
                 format!("{}/services", corpus::project_path()),
             )
-            .auth(&actors.engineer),
+            .auth(&actors.operator),
         )
         .await;
     assert_eq!(listed.status, 200);
@@ -3988,7 +4043,7 @@ async fn first_release_exchanges_survive_sigkill_and_restart() {
     let (mut watch, status, _) = corpus::open_watch(
         &daemon.origin(),
         &format!("{query}&cursor={relisted}"),
-        &actors.engineer,
+        &actors.operator,
     )
     .await;
     assert_eq!(status, 101);

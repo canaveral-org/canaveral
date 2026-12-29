@@ -20,17 +20,18 @@ mod images;
 mod ingress;
 mod internet;
 mod routed;
+mod secrets;
 mod takeover;
 mod volumes;
 use driver::{ContainerDriver, Phase};
 use member::host_trust::Identity;
 use recovery::{ArmedDeadline, NaturalExit};
-use socket::{Daemon, Served};
+use socket::Served;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// A launch milestone: `taken` when the worker takes a queued intent (with
 /// how long it was queued), then `authorized`, `images_pulled`,
-/// `images_ready`, `created`, `network_attached` and `task_started`, each
+/// `images_ready`, `secrets_ready` when it has any, `created`, `network_attached` and `task_started`, each
 /// with the milliseconds since it was taken.
 const LAUNCH_PHASE: &str = "host_executor_launch_phase";
 /// How an execution's end was reported: `exited` for a natural exit, which
@@ -283,7 +284,8 @@ struct Host {
     state_dir: PathBuf,
     config: PathBuf,
     identity: member::host_trust::Identity,
-    daemon: Option<Daemon>,
+    /// The socket for a daemon with an account of its own.
+    served: Option<Served>,
     queue: Queue,
     runtime: Arc<Mutex<containers::Runtime>>,
     writers: Option<Arc<canaverald::member_volumes::ServiceWriters>>,
@@ -303,6 +305,7 @@ struct Host {
     project_reads: Arc<Mutex<project_endpoints::Projects>>,
     project_exchange: Arc<project_endpoints::Exchange>,
     mesh_prefixes: routed::Installed,
+    internet: Arc<internet::Access>,
     settings: Arc<Settings>,
     io: Arc<tokio::runtime::Runtime>,
     #[cfg(all(test, feature = "native-host-fixture"))]
@@ -606,6 +609,7 @@ pub(crate) struct FixtureControl {
     pub(crate) parked: std::sync::atomic::AtomicBool,
     pub(crate) first_cutoff_ms: std::sync::atomic::AtomicU64,
     pub(crate) extended_leases: Mutex<BTreeMap<u64, u64>>,
+    pub(crate) writers: std::sync::OnceLock<Arc<canaverald::member_volumes::ServiceWriters>>,
 }
 
 impl Worker {
@@ -616,11 +620,14 @@ impl Worker {
     }
 
     fn run_separately(self) -> Result<(), Failure> {
+        // This process handles the values of service secrets.
+        crate::service_secrets::keep_out_of_dumps()
+            .map_err(|_| local("host_executor_dumps_not_disabled"))?;
         let served = match (&self.socket, &self.daemon_account) {
             (Some(socket), Some(account)) => Some(Served::new(socket.clone(), account)?),
             _ => None,
         };
-        let (host, _owner) = self.build_host(served.as_ref().map(|served| served.daemon))?;
+        let (host, _owner) = self.build_host(served.clone())?;
         let _door = served
             .map(|served| served.open(&host.io, host.queue.clone()))
             .transpose()?;
@@ -640,7 +647,7 @@ impl Worker {
         control: Arc<FixtureControl>,
     ) -> Result<(), Failure> {
         // The fixture has one account, so it stands for both sides here.
-        let own = Daemon {
+        let own = socket::Daemon {
             account: nix::unistd::geteuid().as_raw(),
             group: nix::unistd::getegid().as_raw(),
         };
@@ -653,6 +660,10 @@ impl Worker {
                 false,
             )?;
         }
+        let served = socket.map(|socket| Served {
+            socket,
+            daemon: own,
+        });
         let (mut host, _owner) = Self {
             state_dir,
             queue,
@@ -660,26 +671,24 @@ impl Worker {
             socket: None,
             daemon_account: None,
         }
-        .build_host(socket.as_ref().map(|_| own))?;
-        let _door = socket
-            .map(|socket| {
-                Served {
-                    socket,
-                    daemon: own,
-                }
-                .open(&host.io, host.queue.clone())
-            })
+        .build_host(served.clone())?;
+        let _door = served
+            .map(|served| served.open(&host.io, host.queue.clone()))
             .transpose()?;
         host.registry_ca = Some(ca);
         host.fixture_control = Some(control.clone());
+        if let Some(writers) = &host.writers {
+            let _ = control.writers.set(writers.clone());
+        }
         control
             .opened
             .store(true, std::sync::atomic::Ordering::Release);
         host.run_loop(|| control.stop.load(std::sync::atomic::Ordering::Acquire))
     }
 
-    /// `daemon` is set when the daemon has an account of its own.
-    fn build_host(self, daemon: Option<Daemon>) -> Result<(Host, File), Failure> {
+    /// `served` is set when the daemon has an account of its own.
+    fn build_host(self, served: Option<Served>) -> Result<(Host, File), Failure> {
+        let daemon = served.as_ref().map(|served| served.daemon);
         let mut settings: Settings =
             load(&self.config)?.ok_or_else(|| local("host_executor_configuration_missing"))?;
         let owner = own_queue(&self.queue)?;
@@ -714,7 +723,7 @@ impl Worker {
         let queue = Queue::open(self.queue, subject)?;
         // A daemon with an account of its own reads them beside the socket.
         if daemon.is_none() {
-            super::publish_features(&queue.root)?;
+            super::publish_features(&queue.root, false)?;
         }
         let mut network_floors = network_floors();
         if let Some(record) = load::<FenceFloor>(&queue.root.join("fence-floor.json"))? {
@@ -764,7 +773,7 @@ impl Worker {
             nft: settings.nft.network()?,
             conntrack: settings.conntrack.network()?,
             // Named in the rules of a project only once a workload of it asks
-            // for the internet, and none can ask yet.
+            // for the internet.
             uplink: routed.then(|| network::INTERNET_LINK.to_owned()),
             denied: Vec::new(),
             upstream: network::PUBLIC_RESOLVERS
@@ -833,7 +842,7 @@ impl Worker {
             state_dir: self.state_dir,
             config: self.config,
             identity,
-            daemon,
+            served,
             queue,
             writers: settings
                 .volume_mount
@@ -855,6 +864,7 @@ impl Worker {
             project_reads: Arc::default(),
             project_exchange: Arc::default(),
             mesh_prefixes: Arc::new(threads::Fresh::new(threads::MESH_PREFIX_FRESHNESS)),
+            internet: Arc::default(),
             network: Arc::new(Mutex::new(networks)),
             #[cfg(all(test, feature = "native-host-fixture"))]
             registry_ca: None,
@@ -1703,6 +1713,8 @@ impl Host {
                 execution,
                 clock: BootClock::open().ok_or_else(crypto_error)?,
                 runtime: Arc::clone(&self.runtime),
+                writers: self.writers.clone(),
+                work: intent.dispatch.work,
                 owner,
                 watchdog: Mutex::new(None),
                 kept: self.kept(&intent),
@@ -1866,9 +1878,13 @@ impl Host {
         if let Some(armed) = self.queue.renewed_deadline(&intent) {
             cut.armed_deadline = armed;
         }
+        // Held until this copy has ended, as after a launch.
+        let asking = (internet::egress(&intent.dispatch.spec) == network::Egress::Outbound)
+            .then(|| self.internet.still_asks());
         let ran = self.resume(
             &intent, network_id, assignment, &private, &cut_file, &mut cut, takeover,
         );
+        drop(asking);
         let cleanup = self.cleanup(
             &intent, execution, network_id, assignment, &private, &cut_file, &mut cut, true,
         );
@@ -1936,6 +1952,8 @@ impl Host {
             execution: settled::execution(work, intent.dispatch.assignment_id)?,
             clock: BootClock::open().ok_or_else(crypto_error)?,
             runtime: Arc::clone(&self.runtime),
+            writers: self.writers.clone(),
+            work,
             owner: record.supervisor_token,
             watchdog: Mutex::new(Some(guard)),
             kept: self.kept(intent),
@@ -2010,16 +2028,41 @@ impl Host {
         trust: HostRenewalTrust,
         launch: &LaunchClock,
     ) -> Result<(), Failure> {
-        let (spec, images) = self
-            .io
-            .block_on(self.pull(intent, scope, driver.execution))?;
+        let egress = internet::egress(&intent.dispatch.spec);
+        // Held until this copy has ended.
+        let asking = match egress {
+            network::Egress::Outbound => Some(self.internet.ask()?),
+            network::Egress::None => None,
+        };
+        let PermanentConfig::Service(service) = &intent.dispatch.spec.workload else {
+            return Err(local("host_executor_workload_unsupported"));
+        };
+        let (secrets, secret_mounts) = self
+            .secrets_directory(service, scope, driver.execution, private)?
+            .unzip();
+        let (spec, images) = self.io.block_on(self.pull(
+            intent,
+            service,
+            scope,
+            driver.execution,
+            secret_mounts.unwrap_or_default(),
+        ))?;
         launch.reached("images_pulled");
         // Unpack before taking the runtime that every other execution needs
         // to observe its task: create then finds the images ready. The first
         // replica of an organisation on this host still unpacks inside create.
         self.prepare_images(intent.dispatch.work, driver.execution, &images)?;
         launch.reached("images_ready");
+        if let Some(asking) = &asking {
+            asking.opened(internet::OPENING)?;
+        }
         let work = intent.dispatch.work;
+        // As late as possible, so a slow image download does not start the
+        // containers with a value that was replaced meanwhile.
+        if let Some(directory) = &secrets {
+            self.fill_secrets(directory, work, service)?;
+            launch.reached("secrets_ready");
+        }
         let op = |offset| driver.operation(offset).operation;
         let attachment = intent.generation.try_into().map_err(engine_unavailable)?;
         let subnet = {
@@ -2109,7 +2152,7 @@ impl Host {
             replica: format!("svc-{}-{}", work.object.id, work.replica)
                 .try_into()
                 .map_err(engine_unavailable)?,
-            egress: network::Egress::None,
+            egress,
             deadline: Some(installed),
         };
         let attachment = if let Some(binding) = network_binding {
@@ -2639,12 +2682,11 @@ impl Host {
     async fn pull(
         &self,
         intent: &Intent,
+        service: &ServiceSpec,
         scope: registry::RegistryProject,
         execution: containers::Execution,
+        secrets: secrets::Mounts,
     ) -> Result<(containers::ReplicaSpec, Vec<registry::PulledImage>), Failure> {
-        let PermanentConfig::Service(service) = &intent.dispatch.spec.workload else {
-            return Err(local("host_executor_workload_unsupported"));
-        };
         // Only the local storage host can supply these pins. Release the
         // shared runtime before registry I/O and keep the IDs across retries.
         let mounted = if service
@@ -2672,11 +2714,12 @@ impl Host {
         // not yet pulled, so each image is pulled only once every earlier
         // member has been checked.
         let replica = loop {
-            match containers::launch::replica_spec_with_volumes(
+            match containers::launch::replica_spec_with_inputs(
                 service,
                 &pulled,
                 self.settings.process_limit,
                 mounted.clone(),
+                secrets.clone(),
             ) {
                 Ok(replica) => break replica,
                 Err(containers::launch::LaunchRefusal::ImageMissing(image)) => {
@@ -3004,6 +3047,9 @@ impl Cleanup<'_> {
 
 impl recovery::Cleanup<network::AttachmentHandle> for Cleanup<'_> {
     fn fence_tasks(&mut self, need_proof: bool) -> Result<bool, Failure> {
+        if let Some(writers) = &self.host.writers {
+            writers.let_go(self.intent.dispatch.work);
+        }
         let mut runtime = self.host.runtime.try_lock().map_err(engine_unavailable)?;
         // Stop and destroy receipts allow replay after the cgroup is gone.
         // A refusal still needs fresh positive containment and inventory proof.
@@ -3151,7 +3197,14 @@ impl recovery::Cleanup<network::AttachmentHandle> for Cleanup<'_> {
             }
             private_file::remove_durable(&namespace).map_err(engine_unavailable)?;
         }
-        Ok(())
+        // A start that was refused before create still pins its directories.
+        self.host
+            .runtime
+            .try_lock()
+            .map_err(engine_unavailable)?
+            .discard_unused_directory_bindings(self.execution)
+            .map_err(engine_unavailable)?;
+        secrets::remove(self.private)
     }
 }
 

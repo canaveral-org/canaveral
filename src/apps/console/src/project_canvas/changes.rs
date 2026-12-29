@@ -121,6 +121,12 @@ impl Changes {
         self.0.contains_key(&line)
     }
 
+    /// Whether a service is about to get this volume.
+    pub fn attaches(&self, volume: Id) -> bool {
+        let mut changes = self.0.iter();
+        changes.any(|((_, of), (change, _))| *of == volume && matches!(change, Change::Attach(_)))
+    }
+
     /// The services that change, each once.
     pub fn services(&self) -> BTreeSet<Id> {
         self.0.keys().map(|(service, _)| *service).collect()
@@ -344,6 +350,8 @@ mod tests {
         changes.add((api, id(12)), Change::Detach);
         changes.add((web, id(13)), at("/data"));
         assert_eq!(changes.services(), BTreeSet::from([api, web]));
+        assert!(changes.attaches(id(11)));
+        assert!(!changes.attaches(id(12)), "it is taken away");
         let of_api = [(id(11), &at("/data")), (id(12), &Change::Detach)];
         assert_eq!(changes.of(api), of_api);
 

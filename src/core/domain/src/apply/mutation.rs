@@ -220,6 +220,11 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
                 path: String::new(),
             })
         }
+        ShowApp { .. }
+        | HideApp { .. }
+        | SetAppFavourite { .. }
+        | ReportApp { .. }
+        | ClearAppReport { .. } => return apps::access(mutation),
         CreateDatabase { object, .. } => {
             return database::access(object, route(OperationId::CreateDatabase), true)
         }
@@ -688,16 +693,25 @@ pub(super) fn prepare_under(
             controller,
             time,
             action,
+            secret_files,
         } => container::placement::prepare(
             reader,
             &environment::Quota,
             &environment::Holds,
             identity,
             command,
+            *secret_files,
             *controller,
             *time,
             action,
         ),
+        Mutation::ShowApp { .. }
+        | Mutation::HideApp { .. }
+        | Mutation::SetAppFavourite { .. }
+        | Mutation::ReportApp { .. }
+        | Mutation::ClearAppReport { .. } => {
+            super::compose::apps::prepare(reader, identity, command)
+        }
         Mutation::AddModel { .. }
         | Mutation::SetModelNodes { .. }
         | Mutation::RemoveModel { .. }
