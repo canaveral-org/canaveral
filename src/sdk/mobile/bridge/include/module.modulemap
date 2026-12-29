@@ -1,0 +1,4 @@
+module CanaveralBridge {
+    header "CanaveralBridge.h"
+    export *
+}

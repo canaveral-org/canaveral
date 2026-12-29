@@ -36,6 +36,7 @@
     "src/core/networking/workloads": "library network",
     "src/core/storage/domain": "library storage",
     "src/core/storage/volumes": "library storage",
+    "src/sdk/mobile/bridge": "client",
     "src/sdk/rust": "sdk",
     "tools/build/api-gen": "tool",
     "tools/build/sdk-codegen": "tool"

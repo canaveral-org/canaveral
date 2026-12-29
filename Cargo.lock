@@ -789,6 +789,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "canaveral-mobile-bridge"
+version = "0.10.0"
+dependencies = [
+ "canaveral-sdk",
+ "canaveral-sdk-codegen",
+ "hyper",
+ "hyper-util",
+ "rcgen",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-rustls",
+ "zeroize",
+]
+
+[[package]]
 name = "canaveral-mobile-control"
 version = "0.10.0"
 dependencies = [
@@ -851,6 +869,8 @@ dependencies = [
  "reqwest",
  "rustix",
  "rustls",
+ "security-framework",
+ "security-framework-sys",
  "serde",
  "serde_ignored",
  "serde_json",

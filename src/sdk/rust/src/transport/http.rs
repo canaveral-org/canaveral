@@ -21,6 +21,9 @@ use tokio_tungstenite::{
 };
 use url::form_urlencoded;
 
+#[cfg(all(target_os = "ios", feature = "ios-system-trust"))]
+mod ios_trust;
+
 fn sending(error: reqwest::Error) -> Failure {
     Failure {
         status: None,
@@ -98,6 +101,12 @@ impl Http {
             .tls_built_in_native_certs(origin.is_https() && ca_certificate.is_none())
             .redirect(reqwest::redirect::Policy::none())
             .timeout(timeout);
+        #[cfg(all(target_os = "ios", feature = "ios-system-trust"))]
+        if origin.is_https() && ca_certificate.is_none() && machine.is_none() {
+            builder = builder
+                .tls_built_in_native_certs(false)
+                .use_preconfigured_tls(ios_trust::config()?);
+        }
         // Cleartext carries the credential, so `localhost` must reach this
         // machine, whatever a resolver or a hosts file says.
         let pins = loopback_pins(origin);
