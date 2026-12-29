@@ -52,17 +52,6 @@ pub fn roles_entry(roles: &NodeRoles) -> String {
         .join(", ")
 }
 
-/// A whole number of CPU millicores.
-fn millicores(text: &str) -> Option<u64> {
-    let text = text.trim();
-    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    text.parse()
-        .ok()
-        .filter(|millicores| *millicores <= format::MAX_AMOUNT)
-}
-
 /// The four fields of a resource amount, in their keyboard order.
 pub const AMOUNT_FIELDS: [(&str, &str); 4] = [
     ("cpu", super::text::cluster::CPU),
@@ -73,11 +62,18 @@ pub const AMOUNT_FIELDS: [(&str, &str); 4] = [
 
 /// Resource amounts as a person types them, preserving every byte.
 pub fn amounts_entry(amounts: &ResourceAmounts) -> [String; 4] {
+    let size = |bytes| {
+        if bytes == 0 {
+            "0".into()
+        } else {
+            format::exact_bytes(bytes)
+        }
+    };
     [
-        amounts.cpu_millicores.to_string(),
-        format::exact_bytes(amounts.memory_bytes),
-        format::exact_bytes(amounts.disk_bytes),
-        format::exact_bytes(amounts.gpu_memory_bytes),
+        format::exact_cpus(amounts.cpu_millicores),
+        size(amounts.memory_bytes),
+        size(amounts.disk_bytes),
+        size(amounts.gpu_memory_bytes),
     ]
 }
 
@@ -246,14 +242,20 @@ pub struct PlacementQuery {
 pub fn placement_amounts(
     [cpu, memory, disk, gpu_memory]: [&str; 4],
 ) -> Result<ResourceAmounts, Wording> {
-    let size =
-        |text: &str, field| format::parse_bytes(text).ok_or_else(|| errors::invalid_amount(field));
     Ok(ResourceAmounts {
-        cpu_millicores: millicores(cpu).ok_or(errors::CPU_INVALID)?,
-        memory_bytes: size(memory, "Memory")?,
-        disk_bytes: size(disk, "Disk")?,
-        gpu_memory_bytes: size(gpu_memory, "GPU memory")?,
+        cpu_millicores: amount_at(0, cpu)?,
+        memory_bytes: amount_at(1, memory)?,
+        disk_bytes: amount_at(2, disk)?,
+        gpu_memory_bytes: amount_at(3, gpu_memory)?,
     })
+}
+
+pub fn amount_at(index: usize, value: &str) -> Result<u64, Wording> {
+    if index == 0 {
+        return format::parse_cpus(value).ok_or(errors::CPU_INVALID);
+    }
+    let field = ["Memory", "Disk", "GPU memory"][index - 1];
+    format::parse_bytes(value).ok_or_else(|| errors::invalid_amount(field))
 }
 
 /// The account ID that a person typed, as `canaveral login` reads it.
@@ -367,7 +369,7 @@ mod tests {
 
     #[test]
     fn the_amounts_of_a_placement_query_are_checked() {
-        let read = placement_amounts(["2000", "4 GB", "20 GiB", "0"]).unwrap();
+        let read = placement_amounts(["2", "4 GB", "20 GiB", "0"]).unwrap();
         assert_eq!(
             (read.cpu_millicores, read.memory_bytes, read.disk_bytes),
             (2000, 4 << 30, 20 << 30)

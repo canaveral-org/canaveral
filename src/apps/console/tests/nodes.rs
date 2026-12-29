@@ -180,18 +180,18 @@ async fn an_edit_sends_only_what_changed(cx: &mut TestAppContext) {
         [
             "Node One",
             "control, vm, container",
-            "4000",
+            "4",
             "8 GB",
             "100 GB",
-            "0 bytes",
-            "2000",
+            "0",
+            "2",
             "4 GB",
             "50 GB",
-            "0 bytes",
-            "500",
+            "0",
+            "0.5",
             "1 GB",
             "10 GB",
-            "0 bytes",
+            "0",
         ]
     );
 
@@ -236,6 +236,52 @@ async fn an_edit_sends_only_what_changed(cx: &mut TestAppContext) {
     );
     assert!(!dialog_open(cx, window));
     assert!(spoken(cx, window).contains("Rack One"));
+}
+
+#[gpui_kit::test]
+async fn a_machine_form_reveals_its_problem_and_actions_at_large_text(cx: &mut TestAppContext) {
+    use gpui_kit::{
+        px, size,
+        test::{TestQueryExt as _, TestWindowExt as _},
+        AppContext as _, VisualTestContext,
+    };
+
+    let fixture = Fixture::signed_in();
+    let (window, shell) = on_node_one(cx, &fixture).await;
+    click(cx, window, "edit");
+    VisualTestContext::from_window(window, cx).simulate_resize(size(px(720.), px(480.)));
+    cx.update(|cx| canaveral_console::kit::text_size::set(200, cx));
+    let node = screen(cx, &shell);
+    let gpu = cx.update(|cx| node.read(cx).dialog().unwrap().read(cx).fields()[13].clone());
+    retype(cx, window, &gpu, "many");
+    press(cx, window, &["enter"]);
+    assert_eq!(common::focused(cx, window), "GPU memory, such as 8 GB");
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let problem = window.find("problem");
+        let body = window
+            .elements()
+            .into_iter()
+            .find(|element| {
+                element.path().last() == Some(&"scroll-area".into())
+                    && problem.path().starts_with(element.path())
+            })
+            .expect("problem is inside the scrolling body");
+        assert!(problem.visible());
+        assert!(problem.bounds().top() >= body.bounds().top() - px(1.));
+        assert!(problem.bounds().bottom() <= body.bounds().bottom() + px(1.));
+        assert!(window.find("submit").visible());
+        assert!(window.find("cancel").visible());
+    })
+    .unwrap();
+    assert_eq!(common::walk::hidden_focus(cx, window), None);
+    assert_eq!(
+        common::said_aloud(cx, window)
+            .iter()
+            .filter(|text| text.contains("GPU memory needs a size"))
+            .count(),
+        1
+    );
 }
 
 #[gpui_kit::test]

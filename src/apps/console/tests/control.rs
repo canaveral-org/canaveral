@@ -110,7 +110,7 @@ async fn an_operator_reads_and_sets_the_defaults(cx: &mut TestAppContext) {
     assert!(spoken(cx, window).contains("Room for permanent work — Memory needs a size"));
     for (field, value) in fields[1..4]
         .iter()
-        .zip(["8000", "16 GB", "214748364801 bytes"])
+        .zip(["8", "16 GB", "214748364801 bytes"])
     {
         retype(cx, window, field, value);
     }

@@ -441,7 +441,16 @@ impl Field {
         window: &mut Window,
         cx: &mut App,
     ) -> Self {
-        let state = cx.new(|cx| TextareaState::new(window, cx).rows(5));
+        let rows = |window: &Window| {
+            ((f32::from(window.viewport_size().height) / 80.).floor() as usize).clamp(5, 16)
+        };
+        let state = cx.new(|cx| {
+            cx.observe_window_bounds(window, move |state: &mut TextareaState, window, cx| {
+                state.set_rows(rows(window), cx);
+            })
+            .detach();
+            TextareaState::new(window, cx).rows(rows(window))
+        });
         Self {
             id,
             label,
@@ -607,6 +616,14 @@ impl Field {
     }
 
     pub fn render(&self, cx: &App) -> impl IntoElement {
+        self.render_in(false, cx)
+    }
+
+    pub fn id(&self) -> &'static str {
+        self.id
+    }
+
+    pub fn render_in(&self, full: bool, cx: &App) -> impl IntoElement {
         let note = self.note(cx);
         let input = match &self.state {
             FieldState::Line { input, secret, .. } => Input::new(input)
@@ -622,6 +639,7 @@ impl Field {
                 })
                 .into_any_element(),
             FieldState::Multiline(input) => Textarea::new(input)
+                .font_family(theme::mono(cx))
                 .aria_label(self.label)
                 .into_any_element(),
         };
@@ -630,7 +648,8 @@ impl Field {
             .flex()
             .flex_col()
             .gap_1()
-            .max_w_96()
+            .min_w_0()
+            .when(!full, |field| field.max_w_96())
             .when(matches!(self.state, FieldState::Multiline(_)), |field| {
                 field
                     .capture_action(|_: &IndentInline, window, cx| {
@@ -1191,6 +1210,18 @@ pub fn open_dialog_while(
     window: &mut Window,
     cx: &mut App,
 ) {
+    open_dialog_with_footer(title, content, dismissable, |_| None, None, window, cx);
+}
+
+pub fn open_dialog_with_footer(
+    title: &'static str,
+    content: gpui_kit::AnyView,
+    dismissable: impl Fn(&App) -> bool + 'static,
+    footer: impl Fn(&App) -> Option<AnyElement> + 'static,
+    scroll: Option<gpui_kit::ScrollHandle>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     window.open_dialog(cx, move |dialog, _, cx| {
         let dismissable = dismissable(cx);
         dialog
@@ -1207,7 +1238,28 @@ pub fn open_dialog_while(
                 cx.propagate();
                 false
             })
-            .child(content.clone())
+            .map(|dialog| match &scroll {
+                Some(scroll) => {
+                    let scroll = scroll.clone();
+                    let view = content.clone();
+                    dialog.content(move |body, _, _| {
+                        body.min_h_0().child(
+                            div()
+                                .id("scroll-area")
+                                .test_support()
+                                .flex()
+                                .flex_col()
+                                .min_h_0()
+                                .overflow_y_scroll()
+                                .track_scroll(&scroll)
+                                .vertical_scrollbar(&scroll)
+                                .child(view.clone()),
+                        )
+                    })
+                }
+                None => dialog.child(content.clone()),
+            })
+            .when_some(footer(cx), |dialog, footer| dialog.footer(footer))
     });
 }
 
@@ -1260,11 +1312,6 @@ pub fn group(
         .flex()
         .flex_col()
         .gap_2()
-        .child(
-            Label::new(name)
-                .id("label")
-                .text_sm()
-                .text_color(cx.theme().muted_foreground),
-        )
+        .child(heading(name, cx))
         .children(children)
 }

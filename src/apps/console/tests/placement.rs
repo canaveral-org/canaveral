@@ -85,7 +85,7 @@ async fn a_query_is_sent_as_the_contract_encodes_it(cx: &mut TestAppContext) {
     choose(cx, window, "architecture", "ARM, 64-bit");
     choose(cx, window, "organisation", "Example Lab");
     choose(cx, window, "required-node", "Node Two");
-    fill(cx, window, &shell, &["2000", "4 GB", "20 GiB", "0"]);
+    fill(cx, window, &shell, &["2", "4 GB", "20 GiB", "0"]);
     click_far(cx, window, "failover");
     fixture.api.reply(
         "explainPlacement",
@@ -177,7 +177,7 @@ async fn work_for_a_while_cannot_ask_for_the_failover_reserve(cx: &mut TestAppCo
     choose(cx, window, "bucket", "For a while");
     // The API refuses the two together.
     assert!(!spoken(cx, window).contains(words));
-    fill(cx, window, &shell, &["1000", "1 GiB", "0", "0"]);
+    fill(cx, window, &shell, &["1", "1 GiB", "0", "0"]);
     no_node(&fixture);
     click_far(cx, window, "explain");
     let query = last_query(&fixture);
@@ -282,7 +282,7 @@ async fn another_installation_starts_without_the_choices_of_the_last(cx: &mut Te
 async fn no_node_selected_says_why(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, shell) = on_placement(cx, &fixture).await;
-    fill(cx, window, &shell, &["64000", "1 TiB", "0", "0"]);
+    fill(cx, window, &shell, &["64", "1 TiB", "0", "0"]);
     fixture.api.reply(
         "explainPlacement",
         FakeResponse::new(

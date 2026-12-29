@@ -21,7 +21,7 @@ use crate::{
 /// The fields of the form, in order, with what they start with. They are made
 /// on the first draw.
 const FIELDS: [(&str, &str, &str); 4] = [
-    ("cpu", cluster::CPU, "1000"),
+    ("cpu", cluster::CPU, "1"),
     ("memory", cluster::MEMORY, "1 GB"),
     ("disk", cluster::DISK, "0"),
     ("gpu-memory", cluster::GPU_MEMORY, "0"),

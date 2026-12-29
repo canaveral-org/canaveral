@@ -11,13 +11,17 @@
 //! one whose outcome stays unknown, never shows a credential that the API may
 //! not know.
 
-use std::{cell::RefCell, ops::Deref, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    ops::Deref,
+    rc::Rc,
+};
 
 use canaveral_sdk::{types::NodeBudgets, Error, ErrorCode, Secret};
 use gpui_kit::{
     div, prelude::FluentBuilder as _, AnyElement, App, AppContext as _, ClickEvent, Context,
-    Entity, FocusHandle, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
-    WeakEntity, Window,
+    Entity, FocusHandle, IntoElement, ParentElement as _, Render, ScrollHandle, Styled as _,
+    Subscription, WeakEntity, Window,
 };
 use serde_json::Value;
 
@@ -222,6 +226,9 @@ pub struct ChangeDialog {
     outcome: Option<Outcome>,
     fields: Vec<Field>,
     field_kinds: Vec<FieldKind>,
+    problem_field: Option<usize>,
+    reveal_problem: Rc<Cell<bool>>,
+    scroll: ScrollHandle,
     choices: Vec<ChoiceSpec>,
     choice_help: Option<ChoiceHelp>,
     preview: Option<Preview>,
@@ -289,13 +296,21 @@ pub fn open_form(
     let title = change.title;
     let dialog = cx.new(|cx| ChangeDialog::new(change, form, on_done, window, cx));
     let weak = dialog.downgrade();
-    kit::open_dialog_while(
+    let footer = weak.clone();
+    let scroll = dialog.read(cx).scroll.clone();
+    kit::open_dialog_with_footer(
         title,
         dialog.clone().into(),
         move |cx| {
             weak.upgrade()
                 .is_none_or(|dialog| dialog.read(cx).can_close())
         },
+        move |cx| {
+            footer
+                .upgrade()
+                .map(|dialog| dialog.read(cx).footer(&dialog, cx))
+        },
+        Some(scroll),
         window,
         cx,
     );
@@ -378,6 +393,9 @@ impl ChangeDialog {
             outcome: change.outcome,
             fields,
             field_kinds: change.fields.iter().map(|spec| spec.kind).collect(),
+            problem_field: None,
+            reveal_problem: Rc::default(),
+            scroll: ScrollHandle::new(),
             choices: form.choices,
             choice_help: form.choice_help,
             preview: form.preview,
@@ -451,18 +469,53 @@ impl ChangeDialog {
 
     fn render_fields(&self, cx: &App) -> Vec<AnyElement> {
         let mut elements = Vec::new();
-        let mut fields = self.fields.iter();
+        let mut index = 0;
         for group in self.field_kinds.chunk_by(|a, b| a == b) {
-            let children = fields
-                .by_ref()
-                .take(group.len())
-                .map(|field| field.render(cx).into_any_element());
+            let children = (index..index + group.len()).map(|field_index| {
+                let input = self.fields[field_index].render_in(true, cx);
+                div()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .when(self.problem_field == Some(field_index), |field| {
+                        let scroll = self.scroll.clone();
+                        let reveal = self.reveal_problem.clone();
+                        field
+                            .col_span_full()
+                            .children(
+                                self.problem()
+                                    .map(|wording| kit::problem("problem", &wording, cx)),
+                            )
+                            .on_children_prepainted(move |children, window, cx| {
+                                if !reveal.replace(false) {
+                                    return;
+                                }
+                                let Some(bounds) = children.into_iter().reduce(|a, b| a.union(&b))
+                                else {
+                                    return;
+                                };
+                                let scroll = scroll.clone();
+                                let offset = scroll.offset();
+                                let top = bounds.top() - offset.y;
+                                window.defer(cx, move |window, _| {
+                                    let mut offset = scroll.offset();
+                                    offset.y = (scroll.bounds().top() - top)
+                                        .clamp(-scroll.max_offset().y, gpui_kit::px(0.));
+                                    scroll.set_offset(offset);
+                                    window.refresh();
+                                });
+                            })
+                    })
+                    .child(input)
+                    .into_any_element()
+            });
             if let FieldKind::Grouped(title) = group[0] {
                 let columns = div()
                     .grid()
                     .grid_cols(2)
                     .items_end()
-                    .gap_2()
+                    .gap_4()
                     .children(children);
                 elements.push(
                     kit::group(title, title, vec![columns.into_any_element()], cx)
@@ -471,6 +524,7 @@ impl ChangeDialog {
             } else {
                 elements.extend(children);
             }
+            index += group.len();
         }
         elements
     }
@@ -510,6 +564,7 @@ impl ChangeDialog {
         }
         // The change sent before has settled: a new one replaces it.
         self.forget_settled(cx);
+        self.problem_field = None;
         let values = self.values(cx);
         match (self.send)(&values, cx) {
             Ok(id) => {
@@ -520,6 +575,8 @@ impl ChangeDialog {
                 self.stage = Stage::Stale;
             }
             Err(wording) => {
+                self.problem_field = self.validation_field(&wording, &values);
+                self.reveal_problem.set(self.problem_field.is_some());
                 self.stage = Stage::Editing(Some(wording));
                 self.refused(window, cx);
             }
@@ -612,23 +669,69 @@ impl ChangeDialog {
                 field.clear(window, cx);
             }
         }
-        if let Some(first) = self.fields.first() {
-            first.focus(window, cx);
+        if let Some(field) = self.problem_field.and_then(|index| self.fields.get(index)) {
+            field.focus(window, cx);
+        } else if self.clear_on_refusal {
+            if let Some(first) = self.fields.first() {
+                first.focus(window, cx);
+            }
         }
     }
-}
+    fn validation_field(&self, wording: &Wording, values: &Values) -> Option<usize> {
+        if wording == &errors::CHANGE_NOT_JSON || wording == &errors::SPEC_NOT_JSON {
+            return self
+                .field_kinds
+                .iter()
+                .position(|kind| *kind == FieldKind::Multiline);
+        }
+        let mut index = 0;
+        for group in self.field_kinds.chunk_by(|a, b| a == b) {
+            if let (FieldKind::Grouped(title), [cpu, memory, disk, gpu]) =
+                (group[0], &values[index..index + group.len()])
+            {
+                for (offset, value) in [cpu, memory, disk, gpu].into_iter().enumerate() {
+                    if let Err(mut problem) = forms::amount_at(offset, value) {
+                        let ungrouped = &problem == wording;
+                        problem.what = format!("{title} — {}", problem.what).into();
+                        if ungrouped || &problem == wording {
+                            return Some(index + offset);
+                        }
+                        break;
+                    }
+                }
+            }
+            index += group.len();
+        }
+        let ends_with = if wording == &errors::NAME_MISSING {
+            "-name"
+        } else if wording == &errors::ROLES_INVALID {
+            "-roles"
+        } else if wording == &errors::IMAGE_ID_INVALID {
+            "-image"
+        } else {
+            return None;
+        };
+        self.fields
+            .iter()
+            .position(|field| field.id().ends_with(ends_with))
+    }
 
-impl Render for ChangeDialog {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let problem = match &self.stage {
+    fn problem(&self) -> Option<Wording> {
+        match &self.stage {
             Stage::Editing(Some(wording)) | Stage::Uncertain(wording) => Some(wording.clone()),
             Stage::Stale => Some(errors::REOPEN_CHANGED),
             _ => None,
-        };
+        }
+    }
+
+    fn footer(&self, dialog: &Entity<Self>, cx: &App) -> AnyElement {
         let sending = self.stage == Stage::Sending;
+        let dialog = dialog.downgrade();
         let primary = if matches!(self.stage, Stage::Uncertain(_)) {
-            let retry = cx.listener(|this, _, _, cx| this.retry(cx));
-            self.main_action("retry", text::TRY_AGAIN, true, retry)
+            let retry = dialog.clone();
+            self.main_action("retry", text::TRY_AGAIN, true, move |_, _, cx| {
+                let _ = retry.update(cx, |this, cx| this.retry(cx));
+            })
         } else {
             let label = if sending {
                 text::dialogs::SENDING
@@ -636,21 +739,43 @@ impl Render for ChangeDialog {
                 self.submit
             };
             let ready = matches!(self.stage, Stage::Editing(_));
-            let submit = cx.listener(|this, _, window, cx| this.submit(window, cx));
-            self.main_action("submit", label, ready, submit)
+            let submit = dialog.clone();
+            self.main_action("submit", label, ready, move |_, window, cx| {
+                let _ = submit.update(cx, |this, cx| this.submit(window, cx));
+            })
         };
         let cancel = kit::focus_action(
             "cancel",
             text::CANCEL,
             self.can_close(),
             &self.cancel,
-            cx.listener(|this, _, window, cx| {
-                if this.can_close() {
+            move |_, window, cx| {
+                if dialog
+                    .upgrade()
+                    .is_some_and(|dialog| dialog.read(cx).can_close())
+                {
                     kit::close_dialog(window, cx);
                 }
-            }),
+            },
         )
         .into_any_element();
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .when(self.problem_field.is_none(), |footer| {
+                footer.children(
+                    self.problem()
+                        .map(|wording| kit::problem("problem", &wording, cx)),
+                )
+            })
+            .child(kit::row("actions", vec![primary, cancel]))
+            .into_any_element()
+    }
+}
+
+impl Render for ChangeDialog {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let editing = matches!(self.stage, Stage::Editing(_));
         let content = self.content.as_ref().map(|content| content.draw.clone());
         let content = content.map(|draw| draw(editing, cx));
@@ -702,10 +827,6 @@ impl Render for ChangeDialog {
                 this.child(kit::group("checks", checks_name, checks, cx))
             })
             .children(self.preview.as_ref().map(|draw| draw(&self.values(cx), cx)))
-            .when_some(problem, |this, wording| {
-                this.child(kit::problem("problem", &wording, cx))
-            })
-            .child(kit::row("actions", vec![primary, cancel]))
     }
 }
 

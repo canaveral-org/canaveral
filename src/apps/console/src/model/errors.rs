@@ -604,16 +604,15 @@ pub const NO_CHECKPOINT_REQUIRED: Wording = w(
 
 /// A placement query whose CPU is not a whole number of millicores.
 pub const CPU_INVALID: Wording = w(
-    "The CPU is not a whole number of millicores.",
-    "Enter millicores, such as 2000 for two CPUs.",
+    "The CPU amount is invalid.",
+    "Enter CPUs, such as 2 or 0.5, with up to three decimal places.",
 );
 
 /// The byte field that could not be read, with the supported units.
 pub fn invalid_amount(field: &str) -> Wording {
     Wording {
         what: format!("{field} needs a size the Console can read.").into(),
-        then: "Write a whole number of bytes, or a number with KB, MB, GB or TB, such as 8 GB."
-            .into(),
+        then: "Enter bytes or a size such as 8 GB.".into(),
     }
 }
 

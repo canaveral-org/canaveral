@@ -337,20 +337,8 @@ pub struct ServiceEntry {
     pub variables: Vec<EnvironmentVariable>,
 }
 
-/// CPUs that a person typed, such as "0.25" or "2", in thousandths.
 fn millicores(text: &str) -> Option<u64> {
-    let text = text.trim();
-    let (whole, part) = text.split_once('.').unwrap_or((text, ""));
-    let digits = |text: &str| text.bytes().all(|byte| byte.is_ascii_digit());
-    if whole.is_empty() || text.ends_with('.') || part.len() > 3 || !digits(whole) || !digits(part)
-    {
-        return None;
-    }
-    let part: u64 = format!("{part:0<3}").parse().ok()?;
-    let millicores = whole.parse::<u64>().ok()?.checked_mul(1000)? + part;
-    (1..=format::MAX_AMOUNT)
-        .contains(&millicores)
-        .then_some(millicores)
+    format::parse_cpus(text).filter(|amount| *amount > 0)
 }
 
 /// Memory that a person typed, such as "256 MB".
@@ -448,12 +436,7 @@ fn variables(rows: &[(String, String)]) -> Result<Vec<EnvironmentVariable>, Word
 /// Thousandths of a CPU and bytes as a person would type them, exactly.
 /// [`size`] reads them back.
 pub fn typed((cpu, memory): (u64, u64)) -> [String; 2] {
-    let part = format!("{:03}", cpu % 1000);
-    let cpu = match part.trim_end_matches('0') {
-        "" => (cpu / 1000).to_string(),
-        part => format!("{}.{part}", cpu / 1000),
-    };
-    [cpu, format::exact_bytes(memory)]
+    [format::exact_cpus(cpu), format::exact_bytes(memory)]
 }
 
 /// The CPUs and the memory that a person typed for each copy.
