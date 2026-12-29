@@ -977,3 +977,7 @@ async fn the_empty_place_adds_a_machine(cx: &mut TestAppContext) {
     assert!(dialog_open(cx, window));
     assert_eq!(operations(&fixture).len(), asked);
 }
+
+#[cfg(feature = "daemon-integration")]
+#[path = "cluster_map/installed.rs"]
+mod installed;
