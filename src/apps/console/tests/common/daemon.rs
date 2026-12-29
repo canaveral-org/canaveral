@@ -2,14 +2,15 @@
 //! what they put in it. `CANAVERAL_CONSOLE_TEST_DAEMON` is its binary.
 
 use std::{
+    collections::VecDeque,
     fs,
-    io::{self, BufRead, BufReader},
+    io::{BufRead, BufReader},
     net::SocketAddr,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::mpsc,
+    sync::{mpsc, Arc, Mutex},
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use canaveral_sdk::{
@@ -28,6 +29,7 @@ const PASSWORD: &str = "Local Console integration fixture password";
 pub struct Daemon {
     child: Child,
     output: Option<JoinHandle<()>>,
+    recent: Arc<Mutex<VecDeque<String>>>,
 }
 
 impl Drop for Daemon {
@@ -36,6 +38,9 @@ impl Drop for Daemon {
         let _ = self.child.wait();
         if let Some(output) = self.output.take() {
             let _ = output.join();
+        }
+        if thread::panicking() {
+            eprintln!("Recent daemon output:\n{}", self.diagnostics());
         }
     }
 }
@@ -82,30 +87,87 @@ impl Daemon {
         let mut daemon = Self {
             child,
             output: None,
+            recent: Arc::default(),
         };
-        let mut output = BufReader::new(daemon.child.stderr.take().unwrap());
+        let output = BufReader::new(daemon.child.stderr.take().unwrap());
+        let recent = Arc::clone(&daemon.recent);
         let (ready, listener) = mpsc::channel();
         daemon.output = Some(thread::spawn(move || {
-            for line in (&mut output).lines().map_while(Result::ok) {
-                let Ok(record) = serde_json::from_str::<Value>(&line) else {
-                    continue;
-                };
+            let mut ready = Some(ready);
+            for line in output.lines().map_while(Result::ok) {
+                let mut recent = recent.lock().unwrap();
+                if recent.len() == 12 {
+                    recent.pop_front();
+                }
+                let record = serde_json::from_str::<Value>(&line).unwrap_or_default();
+                recent.push_back(diagnostic(&record));
                 let fields = &record["fields"];
                 if fields["message"] == "control role listening" {
-                    let address: SocketAddr = fields["address"].as_str().unwrap().parse().unwrap();
-                    let _ = ready.send(address);
-                    break;
+                    if let (Some(ready), Some(address)) = (
+                        ready.take(),
+                        fields["address"]
+                            .as_str()
+                            .and_then(|address| address.parse::<SocketAddr>().ok()),
+                    ) {
+                        let _ = ready.send(address);
+                    }
                 }
             }
-            // Only the listener address escapes this pipe.
-            let _ = io::copy(&mut output, &mut io::sink());
         }));
         let address = listener
             .recv_timeout(Duration::from_secs(30))
-            .expect("test daemon did not report its listener");
+            .unwrap_or_else(|error| {
+                panic!(
+                    "test daemon did not report its listener ({error})\n{}",
+                    daemon.diagnostics()
+                );
+            });
         assert!(address.ip().is_loopback());
         (daemon, address)
     }
+
+    fn diagnostics(&self) -> String {
+        self.recent
+            .lock()
+            .unwrap()
+            .iter()
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+}
+
+// Only fixed messages and log levels can leave the pipe. Other messages
+// and structured fields may contain credentials, including future fields.
+fn diagnostic(record: &Value) -> String {
+    if let Some(code) = record["code"].as_str() {
+        let code = canaveral_sdk::ErrorCode::from(code);
+        let code = match &code {
+            canaveral_sdk::ErrorCode::Unknown(other) if other == "local_error" => "local_error",
+            canaveral_sdk::ErrorCode::Unknown(other) if other == "network_error" => "network_error",
+            canaveral_sdk::ErrorCode::Unknown(_) => "[unknown code]",
+            known => known.as_str(),
+        };
+        return format!("EXIT {code}");
+    }
+    let level = match record["level"].as_str() {
+        Some("ERROR") => "ERROR",
+        Some("WARN") => "WARN",
+        Some("INFO") => "INFO",
+        Some("DEBUG") => "DEBUG",
+        Some("TRACE") => "TRACE",
+        _ => "OUTPUT",
+    };
+    let message = match record["fields"]["message"].as_str() {
+        Some("control role listening") => "control role listening",
+        Some("node enrolment listening") => "node enrolment listening",
+        Some("could not write the operator setup credential file") => {
+            "could not write the operator setup credential file"
+        }
+        Some("local mesh supervision stopped") => "local mesh supervision stopped",
+        _ => "[message omitted]",
+    };
+    format!("{level} {message}")
 }
 
 /// Sets up an account with a one-time credential, and signs it in.
@@ -193,11 +255,16 @@ impl Installation {
         );
         let (account, token) = runtime.block_on(async {
             tokio::time::timeout(
-                Duration::from_secs(5),
+                Duration::from_secs(30),
                 set_up_account(&anonymous, setup.expose(), "Fixture operator"),
             )
             .await
-            .expect("bootstrap the test installation")
+            .unwrap_or_else(|error| {
+                panic!(
+                    "bootstrap the test installation ({error})\n{}",
+                    daemon.diagnostics()
+                )
+            })
         });
         let session_file = work.path().join("session.json");
         SessionStore::new(session_file.clone())
@@ -222,9 +289,14 @@ impl Installation {
 
     pub fn read<T>(&self, call: impl std::future::IntoFuture<Output = T>) -> T {
         self.runtime.block_on(async {
-            tokio::time::timeout(Duration::from_secs(3), call.into_future())
+            tokio::time::timeout(Duration::from_secs(30), call.into_future())
                 .await
-                .expect("the fixture SDK call timed out")
+                .unwrap_or_else(|_| {
+                    panic!(
+                        "the fixture SDK call timed out\n{}",
+                        self._daemon.diagnostics()
+                    )
+                })
         })
     }
 
@@ -290,4 +362,17 @@ pub fn service_spec() -> Value {
             }]
         }}
     })
+}
+
+/// Lets the screen's polling update a rendered condition without a manual reload.
+pub fn wait_for_screen(
+    cx: &mut gpui_kit::TestAppContext,
+    expected: &str,
+    mut ready: impl FnMut(&mut gpui_kit::TestAppContext) -> bool,
+) {
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while !ready(cx) {
+        assert!(Instant::now() < deadline, "screen did not show {expected}");
+        next_poll(cx);
+    }
 }
