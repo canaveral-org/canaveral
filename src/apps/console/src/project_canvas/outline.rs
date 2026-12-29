@@ -11,7 +11,10 @@ use super::{
 use crate::{
     api::ProjectLists,
     canvas::BlockVisual,
-    model::look::{Kind, Miniature, MiniatureBlock, Tone},
+    model::{
+        look::{Kind, Miniature, MiniatureBlock, Tone},
+        text::volumes,
+    },
 };
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -176,7 +179,7 @@ fn short(thing: Thing, block: &BlockVisual) -> String {
     let label = block.label.as_str();
     let named = match thing {
         Thing::Volume(_) if label.starts_with('/') => label.rsplit('/').next(),
-        Thing::Volume(_) => {
+        Thing::Volume(id) if label == volumes::unnamed(id) => {
             let detail = block.detail.as_deref();
             detail.and_then(|detail| Some(detail.split_once(", ")?.1))
         }

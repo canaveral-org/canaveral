@@ -914,16 +914,14 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
             }
         };
         let inventory = async {
-            if host {
-                let node = bootstrap.node;
-                node.report(&*store, &state, change_signal.clone(), !local_volumes, async || {
-                    host_role.is_none()
-                        || node_enrolment::reports_from_its_store(&store, node.actor()).await
-                })
-                .await;
-                return Err(local("host role stopped"));
-            }
-            std::future::pending::<Result<(), Failure>>().await
+            let node = bootstrap.node;
+            let volumes = host && !local_volumes;
+            node.report(&*store, &state, change_signal.clone(), volumes, async || {
+                host_role.is_none()
+                    || node_enrolment::reports_from_its_store(&store, node.actor()).await
+            })
+            .await;
+            Err(local("node report stopped"))
         };
         let control_plane = async {
             if let Some(listener) = listener {
