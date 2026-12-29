@@ -5213,6 +5213,32 @@ coverage:
           - canaveral-bin::cli::os::medium::tests::another_image_is_not_written
           - canaveral-bin::cli::os::medium::tests::a_disk_is_written_only_when_it_is_the_one_that_was_agreed_to
   - capabilities:
+      - cli:os machines
+      - cli:os install
+    checks:
+      - job: core/foundation
+        tests:
+          - canaveral-bin::cli::os::link::tests::a_machine_is_found_by_the_medium_that_it_started_from
+          - canaveral-bin::cli::os::machine::tests::the_machine_gets_exactly_what_was_approved
+          - canaveral-bin::cli::os::machine::tests::nothing_is_asked_of_a_machine_that_changed_or_whose_disk_is_not_empty
+          - canaveral-bin::cli::os::machine::tests::a_refusal_of_the_machine_is_shown
+          - canaveral-bin::cli::os::machine::tests::an_approval_fits_one_disk_in_one_state
+          - canaveral-bin::cli::os::machine::tests::a_machine_with_another_key_is_not_seen
+          - canaveral-bin::cli::os::machine::tests::a_machine_with_a_chip_gets_a_key_that_was_saved_first
+          - canaveral-bin::cli::os::machine::tests::data_is_kept_with_the_keys_of_this_disk
+          - canaveral-bin::cli::os::recovery::tests::a_key_is_saved_for_its_user_only_and_stays_the_same_for_one_order
+          - canaveral-bin::cli::os::recovery::tests::a_disk_gets_only_its_own_keys_and_the_newest_first
+          - canaveral-bin::cli::os::recovery::tests::a_key_can_come_from_a_file_with_only_the_key
+          - canaveral-bin::cli::os::machine::tests::the_key_of_a_machine_is_kept_also_when_nobody_sees_the_end
+          - canaveral-bin::cli::os::machine::tests::strangers_who_dawdle_do_not_hide_a_machine
+          - canaveral-bin::cli::os::machine::tests::a_machine_that_needs_long_for_its_disks_can_get_more_time
+          - canaveral-bin::cli::os::machine::tests::a_machine_that_cannot_answer_says_why_and_does_not_steer_the_terminal
+          - canaveral-bin::cli::os::machine::tests::an_order_without_an_answer_does_not_claim_that_it_arrived
+          - canaveral-bin::cli::os::reach::tests::a_key_is_saved_before_its_machine_is_known_and_opens_that_machine_only
+          - canaveral-bin::cli::os::reach::tests::a_machine_that_keeps_its_data_keeps_its_name_and_the_key_before_stays
+          - canaveral-bin::cli::os::reach::tests::the_key_still_works_when_saving_the_next_one_stops_halfway
+          - canaveral-bin::cli::os::reach::tests::what_a_machine_says_does_not_choose_another_file
+  - capabilities:
       - command:ReplaceNodeEnrolmentKey
     checks:
       - job: core/foundation-store
