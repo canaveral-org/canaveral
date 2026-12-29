@@ -8,7 +8,7 @@ use canaveral_console::model::{
     palette::{Appearance, Contrast},
     route::Route,
 };
-use render::{render, render_pieces, FakeService, FakeSession, Snapshot, Step};
+use render::{render, render_pieces, FakeApp, FakeService, FakeSession, Snapshot, Step};
 
 const USAGE: &str = "\
 Usage: cargo run --example snapshot -- <file.png> [options]
@@ -22,6 +22,7 @@ Usage: cargo run --example snapshot -- <file.png> [options]
                          on for a real one
                          [connection]
   --appearance <name>    light or dark [light]
+  --private-app <state>  Show one dashboard app, closed, connecting, open or failed
   --contrast <name>      usual or more [usual]
   --session <name>       signed-out, signed-in, member, project-admin,
                          connecting, expired or unreachable, from a fake API, or saved for the
@@ -42,6 +43,7 @@ Usage: cargo run --example snapshot -- <file.png> [options]
                          work
   --vms <number>         The virtual machines beside those blocks [0]
   --lone <true|false>    A service and a volume that nothing uses as well [false]
+  --canvas-databases     A canvas with two databases and a managed service
   --machines <number>    So many made-up machines on the Cluster screen
   --projects <number>    So many made-up projects on the Projects screen
 
@@ -86,6 +88,7 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
         reported: false,
         vms: 0,
         lone: false,
+        canvas_databases: false,
     };
     while let Some(argument) = arguments.next() {
         if !argument.starts_with("--") {
@@ -98,6 +101,10 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
         }
         if argument == "--reported" {
             snapshot.reported = true;
+            continue;
+        }
+        if argument == "--canvas-databases" {
+            snapshot.canvas_databases = true;
             continue;
         }
         let value = arguments
@@ -138,6 +145,16 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
                     "saved" => FakeSession::Saved,
                     _ => return Err(unknown().into()),
                 }
+            }
+            "--private-app" => {
+                snapshot.session = FakeSession::PrivateApp(match value.as_str() {
+                    "closed" => FakeApp::Closed,
+                    "connecting" => FakeApp::Connecting,
+                    "open" => FakeApp::Open,
+                    "failed" => FakeApp::Failed,
+                    _ => return Err(unknown().into()),
+                });
+                snapshot.route = Route::Dashboard;
             }
             "--service" | "--panel" => {
                 snapshot.service = match value.as_str() {

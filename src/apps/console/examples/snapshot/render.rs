@@ -13,6 +13,8 @@ mod shop;
 #[path = "pieces.rs"]
 mod pieces;
 
+#[cfg(test)]
+use canaveral_console::project_canvas::map::Thing;
 use canaveral_console::{
     api::Connection,
     bridge, init, kit,
@@ -26,7 +28,7 @@ use canaveral_console::{
     window_options,
 };
 use canaveral_sdk::{
-    testing::{FakeResponse, FakeStream},
+    testing::{FakeNetworkStream, FakeResponse, FakeStream},
     types::Id,
 };
 use fixture::Fixture;
@@ -49,6 +51,7 @@ pub enum FakeSession {
     SignedIn,
     /// Ben Example, who only uses apps.
     Member,
+    PrivateApp(FakeApp),
     /// Ben Example, as an admin of one of the two projects.
     ProjectAdmin,
     /// The API is still answering.
@@ -62,16 +65,32 @@ pub enum FakeSession {
     Saved,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FakeApp {
+    Closed,
+    Connecting,
+    Open,
+    Failed,
+}
+
 /// One thing that a person does on the screen before it is drawn.
 #[derive(Clone, Debug)]
 pub enum Step {
     Press(String),
     /// Clicks the last control with this name.
     Click(String),
+    #[cfg(test)]
+    Focus(String),
     /// Opens the menu of what is at this point.
     RightClick(f32, f32),
     /// Applies the changes in the review, which make one service.
     Create,
+    #[cfg(test)]
+    SelectDatabase,
+    #[cfg(test)]
+    SelectManagedService,
+    #[cfg(test)]
+    RecheckAccess,
     /// Types into what has the focus. `@file` types what the file holds, so
     /// that a password is on no command line.
     Type(String),
@@ -169,6 +188,8 @@ pub struct Snapshot {
     pub vms: usize,
     /// Also a service without a volume, and a volume that nothing uses.
     pub lone: bool,
+    /// Two databases, one saved connection, and a service kept by a stack.
+    pub canvas_databases: bool,
 }
 
 /// Call this on the main thread, where GPUI expects the code for macOS to run.
@@ -237,6 +258,21 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
     if snapshot.blocks > 0 {
         shop = shop.with_secrets();
     }
+    if snapshot.canvas_databases {
+        shop = shop.with_databases();
+        let stack = shop::id(0x7c, 1);
+        shop.services[0]["managedBy"] = serde_json::json!({ "kind": "stack", "id": stack });
+        for (kind, id, x, y) in [
+            ("route", &shop.routes[0]["id"], -340, 0),
+            ("service", &shop.services[0]["id"], 0, 0),
+            ("volume", &shop.volumes[0]["id"], 340, -140),
+            ("database", &shop.databases[0]["id"], 340, 24),
+            ("volume", &shop.volumes[1]["id"], 680, 24),
+        ] {
+            shop.places
+                .push(serde_json::json!({ "kind": kind, "id": id, "x": x, "y": y }));
+        }
+    }
     if snapshot.reported {
         shop.report(1.min(shop.services.len() - 1));
     }
@@ -268,6 +304,7 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
                 .reply("getServiceLogs", FakeResponse::new(200, page));
         }
     }
+    let mut private_connection: Option<FakeNetworkStream> = None;
     match snapshot.session {
         // Two made-up profiles, one of them signed in.
         FakeSession::SignedOut => {
@@ -436,10 +473,45 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
                 ),
             );
         }
-        FakeSession::Member => fixture.answer_member([
-            fixture::shown_apps(false),
-            fixture::no_apps(&["Ada Example", "Lin Example"]),
-        ]),
+        FakeSession::Member => {
+            fixture.answer_member([
+                fixture::shown_apps(false),
+                fixture::no_apps(&["Ada Example", "Lin Example"]),
+            ]);
+            if matches!(snapshot.route, Route::ProjectCanvas(..)) {
+                fixture
+                    .api
+                    .reply("getProject", FakeResponse::new(200, fixture::project()));
+                for _ in 0..2 {
+                    fixture.answer_apps([fixture::shown_apps(false), fixture::other_apps()]);
+                }
+                for operation in ["listProjectMembers", "listRoutes", "getProjectCanvas"] {
+                    fixture
+                        .api
+                        .reply(operation, FakeResponse::problem(403, "forbidden"));
+                }
+                fixture.api.reply(
+                    "listShownApps",
+                    FakeResponse::new(200, fixture::shown_apps(false)),
+                );
+            }
+        }
+        FakeSession::PrivateApp(state) => {
+            fixture.answer_member([fixture::private_apps(), fixture::no_apps(&[])]);
+            match state {
+                FakeApp::Closed => {}
+                FakeApp::Connecting => fixture.api.hang("connectService"),
+                FakeApp::Open => {
+                    let stream = fixture.api.accept_service_connection();
+                    stream.open();
+                    private_connection = Some(stream);
+                }
+                FakeApp::Failed => fixture.api.reply(
+                    "connectService",
+                    FakeResponse::problem(503, "client_no_healthy_copy"),
+                ),
+            }
+        }
         FakeSession::ProjectAdmin => {
             let mut apps = fixture::shown_apps(true);
             apps["items"][2]["reportedAt"] = serde_json::json!(1_880);
@@ -480,6 +552,17 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
         window.render_frame(cx);
     })?;
     settle(&mut cx);
+    if let FakeSession::PrivateApp(state) = snapshot.session {
+        if state != FakeApp::Closed {
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                window.click(format!("open-{}", fixture::BOARD), cx);
+            })?;
+            if state != FakeApp::Connecting {
+                settle(&mut cx);
+            }
+        }
+    }
     if snapshot.logs {
         if !snapshot.panel && matches!(snapshot.route, Route::ProjectCanvas(..)) {
             for action in [
@@ -512,7 +595,48 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
         settle(&mut cx);
     }
     // A step acts on what is on screen, such as a button that a read brought.
+    #[cfg(test)]
+    let mut access = None;
     for step in &snapshot.steps {
+        #[cfg(test)]
+        if matches!(
+            step,
+            Step::RecheckAccess | Step::SelectDatabase | Step::SelectManagedService
+        ) {
+            let Route::ProjectCanvas(organisation, project) = snapshot.route else {
+                panic!("this step needs a project canvas");
+            };
+            if matches!(step, Step::RecheckAccess) {
+                access = Some(fixture.api.reply_later("listProjectMembers"));
+            }
+            cx.update(|cx| {
+                let canvas = drawn
+                    .read(cx)
+                    .shell
+                    .read(cx)
+                    .screens()
+                    .project_canvas(organisation, project)
+                    .expect("canvas is open")
+                    .clone();
+                canvas.update(cx, |canvas, cx| match step {
+                    Step::SelectDatabase => {
+                        canvas.select(Thing::Database(fixture::ORDERS.parse().unwrap()), cx)
+                    }
+                    Step::SelectManagedService => {
+                        canvas.select(Thing::Service(fixture::SERVICE.parse().unwrap()), cx)
+                    }
+                    Step::RecheckAccess => canvas.reopened(cx),
+                    _ => unreachable!(),
+                });
+            });
+            cx.update_window(window, |_, window, cx| window.render_frame(cx))?;
+            if access.is_some() {
+                cx.run_until_parked();
+            } else {
+                settle(&mut cx);
+            }
+            continue;
+        }
         let created =
             matches!(step, Step::Create).then(|| fixture.api.reply_later("createService"));
         act(&mut cx, window, step)?;
@@ -547,7 +671,11 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
     cx.advance_clock(Duration::from_secs(1));
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| window.render_frame(cx))?;
-    cx.capture_screenshot(window)
+    let picture = cx.capture_screenshot(window);
+    #[cfg(test)]
+    drop(access);
+    drop(private_connection);
+    picture
 }
 
 fn act(cx: &mut HeadlessAppContext, window: AnyWindowHandle, step: &Step) -> Result<()> {
@@ -689,6 +817,7 @@ fn open<V: Render>(
         init(connection, cx)?;
         // A dialog is drawn as it is after its entrance.
         cx.set_reduce_motion(true);
+        kit::text_size::set(snapshot.text_size, cx);
         let (width, height) = snapshot.size;
         let mut options = window_options();
         options.window_bounds = Some(WindowBounds::Windowed(Bounds {
@@ -716,6 +845,8 @@ fn open<V: Render>(
 
 fn take(step: &Step, window: &mut Window, cx: &mut App) {
     match step {
+        #[cfg(test)]
+        Step::SelectDatabase | Step::SelectManagedService | Step::RecheckAccess => unreachable!(),
         Step::Press(key) => window.press(key, cx),
         Step::Type(text) => match text.strip_prefix('@') {
             None => window.input(text, cx),
@@ -728,6 +859,20 @@ fn take(step: &Step, window: &mut Window, cx: &mut App) {
             click(MouseButton::Right, point(px(*x), px(*y)), window, cx);
         }
         Step::Create => take(&Step::Click("Apply".into()), window, cx),
+        #[cfg(test)]
+        Step::Focus(name) => {
+            for _ in 0..100 {
+                window.render_frame(cx);
+                let focused = window.elements().into_iter().any(|element| {
+                    element.label() == Some(name) && element.focused() == Some(true)
+                });
+                if focused {
+                    return;
+                }
+                window.press("tab", cx);
+            }
+            panic!("Tab did not reach {name}");
+        }
         Step::Click(name) => {
             let target = window
                 .elements()

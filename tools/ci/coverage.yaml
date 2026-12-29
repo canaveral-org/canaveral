@@ -5185,6 +5185,13 @@ coverage:
           - canaveral-bin::cli::upgrade::tests::control_machines_that_store_the_state_differently_are_never_mixed
           - canaveral-bin::cli::upgrade::tests::the_plan_names_apps_that_feel_it
           - canaveral-bin::cli::upgrade::tests::a_machine_that_someone_else_drained_stays_empty
+          - canaveral-bin::cli::upgrade::tests::a_matching_receipt_resumes_an_installed_node_and_is_removed
+          - canaveral-bin::cli::upgrade::tests::a_broken_or_mismatched_receipt_does_not_authorize_undraining
+          - canaveral-bin::cli::upgrade::tests::a_running_target_with_a_pending_installer_is_not_done
+          - canaveral-bin::cli::upgrade::tests::a_lost_drain_reply_does_not_leave_the_update_waiting_for_itself
+          - canaveral-bin::cli::upgrade::tests::an_old_version_drain_picked_up_from_another_run_leaves_a_receipt
+          - canaveral-bin::cli::upgrade::tests::a_blocked_receipt_path_warns_once_and_lets_the_upgrade_finish
+          - canaveral-bin::cli::upgrade::tests::an_operator_who_drains_or_undrains_a_node_takes_it_from_the_upgrade
           - canaveral-bin::cli::upgrade::tests::a_control_machine_without_work_is_not_drained
           - canaveral-bin::cli::upgrade::tests::a_machine_is_done_only_when_both_its_programs_are_new
           - canaveral-bin::cli::upgrade::tests::a_program_file_is_compared_by_its_contents
@@ -7757,6 +7764,16 @@ coverage:
           - canaveral_install::tests::interrupted_install_retry
           - canaveral_install::tests::interrupted_upgrade_and_purge_retry
   - capabilities:
+      - feature:installer-pending-report
+    checks:
+      - job: core/installer
+        tests:
+          - canaveral_install::tests::interrupted_upgrade_and_purge_retry
+          - canaveral_install::tests::a_verified_install_clears_a_marker_left_after_journal_commit
+      - job: core/foundation
+        tests:
+          - canaveral-bin::cli::upgrade::tests::a_running_target_with_a_pending_installer_is_not_done
+  - capabilities:
       - installer-error:Mounted
     checks:
       - job: core/installer
@@ -8264,6 +8281,7 @@ coverage:
           - client::a_display_refuses_an_image_that_its_manifest_does_not_describe
           - client::a_display_yields_complete_images_and_grants_credit_for_each
           - client::a_response_keeps_unknown_fields_and_reports_its_headers
+          - client::the_fake_api_answers_by_what_is_asked_after_its_queued_replies
           - client::a_terminal_is_followed_to_its_end
           - client::a_watch_ends_without_access_and_on_a_message_it_cannot_read
           - client::a_watch_relists_resumes_and_reports_its_state
@@ -8771,6 +8789,7 @@ coverage:
           - start::the_project_that_was_open_last_opens_again
           - start::the_screen_and_the_project_chosen_last_open_again
           - start::a_last_project_that_is_gone_is_a_start_at_all_projects
+          - start::a_remembered_project_with_lost_access_starts_at_apps
           - start::where_someone_else_was_is_no_place_to_start
           - start::a_last_place_that_is_gone_is_a_start_at_home
           - start::only_the_window_of_the_application_keeps_the_place
@@ -8799,6 +8818,7 @@ coverage:
           - accessibility::every_screen_works_with_only_a_keyboard
           - accessibility::every_signed_out_screen_works_with_only_a_keyboard
           - accessibility::every_dialog_and_menu_works_and_closes_with_only_a_keyboard
+          - accessibility::the_apps_stay_while_two_screens_read_them
           - accessibility::every_screen_works_with_the_largest_text
           - accessibility::every_signed_out_screen_works_with_the_largest_text
           - accessibility::every_dialog_and_menu_works_with_the_largest_text
@@ -9048,6 +9068,7 @@ coverage:
     checks:
       - job: core/console
         tests:
+          - settings::installed::cluster_settings_reject_a_value_then_follow_changes_from_both_clients
           - settings::a_setting_shows_up_with_only_what_the_api_says_of_it
           - settings::a_change_sends_only_what_changed_and_reads_again
           - settings::setting_a_budget_keeps_exact_amounts_and_names_bad_fields
@@ -9084,6 +9105,7 @@ coverage:
     checks:
       - job: core/console
         tests:
+          - cluster_map::installed::the_map_keeps_the_control_node_current_while_its_panel_is_open
           - nodes::an_operator_lists_the_nodes_and_opens_one
           - nodes::only_an_operator_reads_the_nodes
           - nodes::an_edit_sends_only_what_changed
@@ -9164,6 +9186,7 @@ coverage:
     checks:
       - job: core/console
         tests:
+          - nodes::installed::the_control_node_can_be_renamed_and_join_defaults_changed
           - control::an_operator_reads_and_sets_the_defaults
           - control::an_operator_rotates_a_node_identity
           - canaveral_console::model::forms::tests::the_small_fields_check_what_the_tool_checks
@@ -9182,6 +9205,7 @@ coverage:
     checks:
       - job: core/console
         tests:
+          - join::installed::an_operator_issues_and_withdraws_a_real_join_token
           - join::the_tokens_are_listed_with_what_the_schema_has
           - join::a_new_token_shows_its_join_string_once
           - join::a_new_token_checks_its_fields_first
@@ -9192,6 +9216,7 @@ coverage:
     checks:
       - job: core/console
         tests:
+          - placement::installed::placement_explains_that_a_control_only_installation_cannot_run_a_vm
           - placement::a_query_is_sent_as_the_contract_encodes_it
           - placement::work_for_a_while_cannot_ask_for_the_failover_reserve
           - placement::a_chosen_node_that_is_no_longer_listed_is_still_shown
@@ -9206,6 +9231,7 @@ coverage:
     checks:
       - job: core/console
         tests:
+          - members::installed::an_owner_invites_a_person_and_changes_their_project_and_organisation_access
           - members::an_owner_sees_the_members_and_the_audit
           - members::someone_who_is_not_an_owner_reads_no_members
           - members::a_new_member_gets_a_setup_credential_shown_once
@@ -9230,6 +9256,7 @@ coverage:
     checks:
       - job: core/console
         tests:
+          - projects::installed::a_real_project_opens_and_follows_changes_until_it_is_deleted
           - projects::an_organisation_is_chosen_and_its_projects_are_listed
           - projects::a_card_says_what_is_in_its_project
           - projects::a_card_says_that_its_project_could_not_be_read
@@ -9320,6 +9347,7 @@ coverage:
     checks:
       - job: core/console
         tests:
+          - vms::installed::vm_specs_can_be_created_edited_and_deleted_without_booting
           - vms::the_virtual_machines_of_a_project_are_listed
           - vms::a_virtual_machine_shows_its_spec_in_plain_labels
           - vms::a_virtual_machine_is_created_from_the_form
@@ -9341,6 +9369,7 @@ coverage:
     checks:
       - job: core/console
         tests:
+          - services::installed::service_changes_persist_without_an_executor
           - services::the_services_of_a_project_are_listed_with_how_their_copies_do
           - services::the_bar_above_the_services_stays_on_one_line_in_a_small_window
           - services::someone_who_is_not_an_admin_learns_who_sees_the_services
@@ -9487,6 +9516,7 @@ coverage:
     checks:
       - job: core/console
         tests:
+          - queue::installed::the_queue_explains_a_request_refused_without_an_executor
           - queue::an_operator_sees_the_installation_queue_and_the_ceiling
           - queue::a_project_lists_its_requests_and_its_policies
           - queue::a_request_that_is_cleaned_up_is_not_over_yet
@@ -9505,6 +9535,7 @@ coverage:
     checks:
       - job: core/console
         tests:
+          - routes::installed::a_route_record_can_be_changed_without_publishing_it
           - routes::the_routes_of_a_project_are_listed
           - routes::a_route_whose_service_is_gone_says_so_and_one_unread_too
           - routes::a_route_to_a_port_that_its_service_lacks_says_so
@@ -9531,6 +9562,7 @@ coverage:
     checks:
       - job: core/console
         tests:
+          - databases::installed::sqlite_database_records_follow_creation_and_deletion
           - databases::the_databases_of_a_project_are_listed_with_their_service_by_name
           - databases::the_volumes_of_a_project_show_who_uses_them_and_how_they_do
           - databases::the_bar_above_stays_on_one_line_in_a_small_window
@@ -9574,6 +9606,14 @@ coverage:
         tests:
           - dashboard::a_member_lands_on_the_dashboard_and_gets_no_technical_screen
           - dashboard::an_app_opens_at_its_address_and_becomes_a_favourite
+          - dashboard::a_private_app_connects_retries_reuses_and_closes_by_keyboard
+          - dashboard::a_private_app_keeps_live_connections_when_a_new_one_waits
+          - dashboard::a_private_app_that_is_updating_says_when_its_connection_ends
+          - dashboard::closing_or_hiding_a_private_app_cancels_the_connection_in_progress
+          - dashboard::signing_out_cancels_a_private_app_connection_in_progress
+          - dashboard::private_app_listeners_close_when_the_tile_or_project_goes
+          - dashboard::a_private_app_connection_ends_when_the_console_quits
+          - dashboard::a_private_app_connection_ends_at_sign_out_and_account_switch
           - dashboard::a_member_tells_the_admins_that_an_app_does_not_work
           - dashboard::someone_in_no_project_is_told_what_to_do
           - dashboard::an_admin_of_one_project_gets_the_canvas_and_the_tiles_of_the_other
@@ -14548,7 +14588,11 @@ coverage:
       - feature:local-volume-writer-handoff
     checks:
       - job: core/storage-local
-        tests: [canaveral_volume::local::tests::writer_handoff_preserves_data_and_requires_stop_proof]
+        tests:
+          - canaveral_volume::local::tests::writer_handoff_preserves_data_and_requires_stop_proof
+          - canaveral_volume::local::tests::a_busy_detach_or_resolution_can_finish_with_the_same_operation
+          - canaveral_volume::local::tests::a_busy_proven_detach_can_be_resolved_after_executor_restart
+          - canaveral_volume::local::tests::an_interrupted_busy_detach_retry_stays_recoverable
   - capabilities:
       - volume-exposure:Path
       - volume-attachment:path
@@ -20274,6 +20318,7 @@ coverage:
       - job: core/foundation-store
         tests:
           - canaveral_domain::apply::cluster_tests::permanent_tests::apps_tests::an_app_works_until_its_service_stops_and_says_since_when
+          - canaveral_domain::apply::cluster_tests::permanent_tests::apps_tests::a_shown_app_lists_its_port_only_while_it_accepts_clients
           - canaveral_domain::apply::cluster_tests::permanent_tests::apps_tests::an_app_on_a_silent_host_stopped_when_the_host_was_last_heard
           - canaveral_domain::apply::cluster_tests::permanent_tests::apps_tests::a_new_version_is_an_update_for_a_while_and_then_broken
           - canaveral_domain::apply::cluster_tests::permanent_tests::apps_tests::a_new_version_that_does_not_help_keeps_saying_since_when
@@ -20295,6 +20340,7 @@ coverage:
           - http::tenant_matrix
           - http::apps::members_use_shown_apps_and_only_admins_choose_them
           - http::apps::an_app_opens_a_port_or_public_address_of_its_own_service
+          - http::apps::hiding_an_app_or_removing_a_member_closes_a_live_connection
           - http::apps::a_member_tells_the_admins_that_an_app_does_not_work
           - http::apps::tiles_follow_a_persons_role_in_each_project
           - http::apps::a_member_cannot_tell_a_hidden_resource_from_a_missing_one
@@ -20413,6 +20459,7 @@ coverage:
           - canaveral_console::canvas::tests::view::the_selected_block_stays_in_sight_when_the_view_gets_smaller
           - canaveral_console::canvas::tests::view::a_block_is_brought_into_sight_for_the_application
           - canaveral_console::canvas::tests::view::a_port_without_a_line_shows_when_its_block_is_in_use
+          - canaveral_console::canvas::tests::lines_leave_a_side_in_the_order_of_their_destinations
           - canaveral_console::canvas::tests::view::an_unanswered_start_shows_a_disabled_port_with_a_reason
           - canaveral_console::canvas::tests::view::no_line_starts_at_a_block_that_does_not_offer_it
           - canaveral_console::canvas::tests::view::a_line_starts_only_at_a_port_that_its_provider_accepts
@@ -20426,6 +20473,10 @@ coverage:
       - job: core/console
         tests:
           - canaveral_console::project_canvas::tests::a_project_becomes_blocks_with_the_lines_that_exist
+          - canaveral_console::project_canvas::tests::access_depends_on_this_persons_project_role
+          - canaveral_console::project_canvas::tests::database_lines_follow_the_saved_connection_and_backing_volume
+          - canaveral_console::project_canvas::tests::new_marks_follow_saved_places_only
+          - canaveral_console::project_canvas::tests::managed_blocks_offer_but_refuse_every_change
           - canaveral_console::project_canvas::tests::a_secret_has_a_line_from_every_service_that_uses_it
           - canaveral_console::project_canvas::tests::what_is_gone_is_said_and_gets_no_line
           - canaveral_console::project_canvas::tests::an_address_says_whether_it_takes_traffic
@@ -20453,6 +20504,8 @@ coverage:
     checks:
       - job: core/console
         tests:
+          - project_canvas::installed::a_secret_can_be_saved_replaced_and_deleted_from_the_canvas
+          - project_canvas::installed::the_canvas_follows_volume_records_and_explains_the_missing_machine
           - project_canvas::changing::a_line_can_start_at_the_service_too
           - project_canvas::changing::a_drawn_line_becomes_real_once_it_is_applied
           - project_canvas::changing::an_applied_edit_does_not_touch_the_next_draft
@@ -20485,6 +20538,23 @@ coverage:
           - canaveral_console::api::permanent::tests::a_container_that_names_no_volumes_can_get_one
           - project_canvas::an_admin_sees_the_canvas_first_and_the_list_one_click_away
           - project_canvas::only_an_admin_gets_the_canvas
+          - project_canvas::an_organisation_owner_without_a_project_role_cannot_open_it
+          - project_canvas::a_failed_role_read_says_access_is_unknown
+          - project_canvas::managed_blocks_leave_changes_off_and_can_be_taken_over
+          - project_canvas::databases::database_blocks_show_only_saved_connections_and_reuse_storage
+          - project_canvas::databases::only_blocks_with_a_project_arrangement_can_be_new
+          - project_canvas::databases::a_failed_database_read_keeps_the_blocks_and_protects_volumes
+          - project_canvas::databases::databases_stay_on_the_canvas_when_the_connection_is_lost
+          - project_canvas::databases::disconnecting_a_database_keeps_its_details_open
+          - project_canvas::returning_to_the_project_keeps_the_selection_while_access_is_checked
+          - project_canvas::app_and_service_changes_wait_for_project_access
+          - service_panel::the_head_keeps_its_buttons_in_place_and_its_words_whole_at_large_text
+          - project_canvas::an_unknown_project_role_closes_the_canvas
+          - project_canvas::returning_to_a_project_keeps_logs_open_without_reading_before_access
+          - project_canvas::an_open_takeover_waits_for_access_and_checks_the_latest_version
+          - project_canvas::an_offline_move_returns_after_opening_another_project
+          - project_canvas::adding::planned_services_return_when_the_admin_role_returns
+          - project_canvas::changing::losing_access_blocks_apply_and_keeps_the_local_draft
           - project_canvas::a_selected_service_has_its_panel_beside_the_canvas
           - project_canvas::a_selected_address_is_there_to_copy_and_opens
           - project_canvas::a_selected_volume_says_how_full_it_is_and_grows
@@ -20495,7 +20565,7 @@ coverage:
           - project_canvas::what_was_seen_stays_when_the_api_stops_answering
           - project_canvas::a_lost_connection_leaves_everything_where_it_was
           - project_canvas::a_session_that_ends_leaves_nothing_of_the_project
-          - project_canvas::an_admin_who_is_one_no_more_gets_the_list
+          - project_canvas::a_lost_project_role_closes_both_views
           - project_canvas::a_new_admin_gets_the_canvas_when_they_open_the_project_again
           - project_canvas::someone_removed_from_the_project_sees_nothing_of_it
           - project_canvas::the_panel_stops_reading_when_the_list_is_shown
@@ -20508,7 +20578,7 @@ coverage:
           - project_canvas::a_cluster_that_keeps_no_places_says_so_after_a_move
           - project_canvas::secrets::a_secret_says_who_uses_it_and_gets_a_new_value
           - project_canvas::secrets::only_a_secret_that_no_service_uses_is_deleted
-          - project_canvas::secrets::a_moved_secret_is_not_saved_and_says_so
+          - project_canvas::secrets::a_moved_secret_saves_its_place
           - project_canvas::secrets::a_new_value_from_a_service_is_known_on_the_canvas_at_once
           - project_canvas::secrets::the_canvas_works_where_secrets_are_not_shown
           - canaveral_console::project_canvas::places::tests::the_first_move_saves_every_block_and_a_later_one_only_itself
@@ -20521,6 +20591,7 @@ coverage:
           - canaveral_console::project_canvas::places::tests::a_saved_place_keeps_the_part_of_a_point
           - canaveral_console::project_canvas::places::tests::whoever_leaves_sends_only_what_is_not_on_its_way
           - canaveral_console::project_canvas::places::tests::a_cluster_that_keeps_no_places_gets_no_save
+          - canaveral_console::project_canvas::places::tests::a_local_move_draft_respects_the_latest_shared_place
           - project_canvas::an_empty_project_says_so
           - project_canvas::adding::a_new_service_goes_to_the_spot_that_was_chosen
           - project_canvas::adding::closing_the_form_keeps_what_was_typed_and_the_canvas

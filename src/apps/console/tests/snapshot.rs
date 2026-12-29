@@ -52,6 +52,7 @@ fn main() {
             reported: false,
             vms: 0,
             lone: false,
+            canvas_databases: false,
         })
         .unwrap();
         let pixels = scale as u32;
@@ -90,6 +91,7 @@ fn main() {
             reported: false,
             vms: 0,
             lone: false,
+            canvas_databases: false,
         })
         .unwrap();
         let shown: HashSet<_> = image.pixels().map(|pixel| pixel.0).collect();
@@ -127,6 +129,7 @@ fn main() {
             reported: false,
             vms: 0,
             lone: false,
+            canvas_databases: false,
         })
         .unwrap();
         *image.get_pixel(999, 400)
@@ -144,6 +147,7 @@ fn main() {
             logs,
             offline_logs: false,
             text_size: 200,
+            canvas_databases: false,
             size: (720, 480),
             scale: 1.,
             machines: None,
@@ -175,6 +179,157 @@ fn main() {
     images.push(logs);
     println!("snapshot: drew {} images", images.len() + 2);
     canvas_pictures();
+    project_pictures();
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn project_pictures() {
+    use canaveral_console::model::palette::{Appearance, Contrast};
+    use render::{render, FakeService, FakeSession, Snapshot, Step};
+
+    let output = std::env::var_os("CANAVERAL_CANVAS_SNAPSHOTS").map(std::path::PathBuf::from);
+    if let Some(output) = &output {
+        std::fs::create_dir_all(output).unwrap();
+    }
+    for (appearance, theme) in [(Appearance::Light, "light"), (Appearance::Dark, "dark")] {
+        let mut images = Vec::new();
+        for (session, name, size, text_size, steps) in [
+            (
+                FakeSession::SignedIn,
+                "databases",
+                (1100, 720),
+                100,
+                Vec::new(),
+            ),
+            (
+                FakeSession::SignedIn,
+                "databases-200",
+                (720, 480),
+                200,
+                Vec::new(),
+            ),
+            (
+                FakeSession::Member,
+                "project-refused",
+                (720, 480),
+                200,
+                Vec::new(),
+            ),
+            (
+                FakeSession::SignedIn,
+                "database-details",
+                (1100, 720),
+                100,
+                vec![Step::SelectDatabase],
+            ),
+            (
+                FakeSession::SignedIn,
+                "database-details-200",
+                (1000, 800),
+                200,
+                vec![Step::SelectDatabase],
+            ),
+            (
+                FakeSession::SignedIn,
+                "managed-service",
+                (1100, 720),
+                100,
+                vec![Step::SelectManagedService],
+            ),
+            (
+                FakeSession::SignedIn,
+                "service-head-200",
+                (720, 480),
+                200,
+                vec![Step::SelectManagedService],
+            ),
+            (
+                FakeSession::SignedIn,
+                "managed-service-200",
+                (1000, 800),
+                200,
+                vec![Step::SelectManagedService],
+            ),
+            (
+                FakeSession::SignedIn,
+                "take-over",
+                (1100, 720),
+                100,
+                vec![
+                    Step::SelectManagedService,
+                    Step::Focus("Take over by hand".into()),
+                    Step::Press("enter".into()),
+                ],
+            ),
+            (
+                FakeSession::SignedIn,
+                "take-over-200",
+                (1000, 800),
+                200,
+                vec![
+                    Step::SelectManagedService,
+                    Step::Focus("Take over by hand".into()),
+                    Step::Press("enter".into()),
+                ],
+            ),
+            (
+                FakeSession::SignedIn,
+                "checking-access",
+                (1100, 720),
+                100,
+                vec![Step::RecheckAccess],
+            ),
+            (
+                FakeSession::SignedIn,
+                "checking-access-200",
+                (720, 480),
+                200,
+                vec![Step::RecheckAccess],
+            ),
+        ] {
+            let image = render(&Snapshot {
+                route: render::detail("canvas").unwrap(),
+                appearance,
+                contrast: Contrast::Usual,
+                session,
+                service: FakeService::Mixed,
+                panel: false,
+                logs: false,
+                offline_logs: false,
+                size,
+                scale: 1.,
+                machines: None,
+                projects: None,
+                steps,
+                blocks: 3,
+                reported: false,
+                vms: 0,
+                lone: false,
+                canvas_databases: true,
+                text_size,
+            })
+            .unwrap();
+            assert_eq!(image.dimensions(), (size.0.into(), size.1.into()));
+            assert!(
+                image
+                    .pixels()
+                    .collect::<std::collections::HashSet<_>>()
+                    .len()
+                    > 50
+            );
+            if let Some(output) = &output {
+                image
+                    .save(output.join(format!("{name}-{theme}.png")))
+                    .unwrap();
+            }
+            images.push(image);
+        }
+        assert_ne!(
+            images[1], images[2],
+            "the member sees the admin view in {theme}"
+        );
+    }
+    println!("snapshot: drew projects with databases and member access in both appearances");
 }
 
 /// Two kinds of block and their lines, drawn by the canvas itself.

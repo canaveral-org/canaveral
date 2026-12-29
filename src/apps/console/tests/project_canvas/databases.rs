@@ -1,0 +1,251 @@
+use canaveral_console::canvas::{ConnectionState, DisplayNode, Endpoint};
+
+use super::*;
+
+fn block(cx: &mut TestAppContext, screen: &Entity<ProjectCanvas>, name: &str) -> BlockId {
+    cx.update(|cx| {
+        let view = screen.read(cx).view().unwrap().read(cx);
+        view.canvas()
+            .display_nodes(Zoom::Normal)
+            .find_map(|block| match block {
+                DisplayNode::Block {
+                    id,
+                    view: BlockView::Known(visual),
+                    ..
+                } if visual.label == name => Some(id),
+                _ => None,
+            })
+            .expect("block is shown")
+    })
+}
+
+#[gpui_kit::test]
+async fn database_blocks_show_only_saved_connections_and_reuse_storage(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let shop = Shop::new(3).with_databases();
+    let (window, shell, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    let (web, orders, cache, storage) = (
+        block(cx, &screen, "web"),
+        block(cx, &screen, "orders"),
+        block(cx, &screen, "cache"),
+        block(cx, &screen, "orders-data"),
+    );
+    cx.update(|cx| {
+        let canvas = screen.read(cx).view().unwrap().read(cx).canvas();
+        let lines: Vec<_> = canvas
+            .visible_connections()
+            .map(|(_, line)| {
+                assert_eq!(line.state, ConnectionState::Real);
+                (line.start.block, line.end.block)
+            })
+            .collect();
+        assert!(lines.contains(&(web, orders)));
+        assert!(lines.contains(&(orders, storage)));
+        assert!(lines
+            .iter()
+            .all(|(from, to)| *from != cache && *to != cache));
+        let from = Endpoint {
+            block: web,
+            port: "connects to".into(),
+        };
+        let to = Endpoint {
+            block: cache,
+            port: "connected to".into(),
+        };
+        assert!(canvas
+            .check_connection(&from, &to)
+            .unwrap_err()
+            .reason
+            .contains("Open Storage"));
+    });
+    let tree = spoken(cx, window);
+    for text in ["PostgreSQL", "Running", "SQLite", "Holds data for: orders"] {
+        assert!(tree.contains(text), "{text}: {tree}");
+    }
+    // Reading another project cannot replace the shared read of this one.
+    let other = id(0x9b, 2);
+    fixture.api.reply(
+        "listDatabases",
+        FakeResponse::new(200, json!({ "items": [], "nextCursor": null })),
+    );
+    let _other = cx.update(|cx| api::live::databases(parsed(LAB), parsed(&other), cx));
+    settle(cx);
+    let orders_id = parsed(common::ORDERS);
+    shop.answer_lists(&fixture);
+    assert!(!spoken(cx, window).contains("orders-primary.storage.example"));
+    let details = choose(cx, window, &screen, Thing::Database(orders_id));
+    for text in [
+        "Running at orders-primary.storage.example:5432",
+        "Change service",
+        "Disconnect",
+        "Stop",
+        "Delete",
+        "Open orders in Storage",
+    ] {
+        assert!(details.contains(text), "{text}: {details}");
+    }
+    click(cx, window, format!("disconnect-{orders_id}"));
+    assert!(spoken(cx, window).contains("Disconnect the service"));
+    click(cx, window, "cancel");
+    click(cx, window, format!("open-{orders_id}"));
+    let route = Route::Database(parsed(LAB), parsed(PROJECT), orders_id);
+    cx.update(|cx| assert_eq!(shell.read(cx).route(), route));
+    assert!(spoken(cx, window).contains("Disconnect"));
+    let reads = volume_changes(&fixture, "listDatabases");
+    assert_eq!(
+        reads
+            .iter()
+            .filter(|read| read.path.contains(PROJECT))
+            .count(),
+        1
+    );
+    assert_eq!(
+        reads
+            .iter()
+            .filter(|read| read.path.contains(&other))
+            .count(),
+        1
+    );
+}
+
+#[gpui_kit::test]
+async fn only_blocks_with_a_project_arrangement_can_be_new(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(3).with_databases();
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    assert!(!spoken(cx, window).contains("New: No saved place"));
+
+    shop.places
+        .push(json!({ "kind": "service", "id": shop.services[0]["id"], "x": 20, "y": 30 }));
+    answer_again(&fixture, &shop);
+    wait(cx);
+    let cache_id = parsed(common::CACHE);
+    assert!(spoken(cx, window).contains("New: No saved place"));
+    shop.answer_lists(&fixture);
+    choose(cx, window, &screen, Thing::Database(cache_id));
+    cx.update_window(window, |_, window, cx| {
+        let view = screen.read(cx).view().unwrap().clone();
+        window.focus(&view.focus_handle(cx), cx);
+    })
+    .unwrap();
+    press(cx, window, &["alt-shift-up"]);
+    for _ in 0..2 {
+        answer_places(&fixture, &Value::Array(shop.places.clone()));
+    }
+    fixture
+        .api
+        .reply("placeCanvasBlocks", FakeResponse::new(204, Value::Null));
+    stop_moving(cx);
+    assert!(saves(&fixture)[0]["places"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|place| { place["id"] == json!(common::CACHE) && place["kind"] == "database" }));
+    let saved = saves(&fixture).remove(0);
+    shop.places
+        .extend(saved["places"].as_array().unwrap().clone());
+    shop.answer_lists(&fixture);
+    answer_again(&fixture, &shop);
+    wait(cx);
+    assert!(!spoken(cx, window).contains("New: No saved place"));
+}
+
+#[gpui_kit::test]
+async fn a_failed_database_read_keeps_the_blocks_and_protects_volumes(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(3).with_databases();
+    let free = parsed(&shop.free_volume());
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    let orders = block(cx, &screen, "orders");
+    let storage = block(cx, &screen, "orders-data");
+    let databases = cx.update(|cx| api::live::databases(parsed(LAB), parsed(PROJECT), cx));
+    fixture.api.reply(
+        "getOpenApi",
+        FakeResponse::new(200, common::contract(common::known(""))),
+    );
+    fixture.api.reply(
+        "listDatabases",
+        FakeResponse::problem(503, "service_unavailable"),
+    );
+    cx.update(|cx| databases.update(cx, |databases, cx| databases.reload(cx)));
+    settle(cx);
+
+    assert_eq!(block(cx, &screen, "orders"), orders);
+    assert_eq!(block(cx, &screen, "orders-data"), storage);
+    assert!(spoken(cx, window).contains("Showing the last known databases"));
+    let details = choose(cx, window, &screen, Thing::Volume(free));
+    assert!(
+        details.contains("unknown whether a database uses this volume"),
+        "{details}"
+    );
+    cx.update_window(window, |_, window, _| {
+        for action in ["grow", "rename", "remove"] {
+            assert_eq!(window.find(action).disabled(), Some(true), "{action}");
+        }
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn databases_stay_on_the_canvas_when_the_connection_is_lost(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(3).with_databases();
+    shop.services.clear();
+    shop.volumes.clear();
+    shop.routes.clear();
+    shop.secrets.clear();
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    let orders = block(cx, &screen, "orders");
+    fixture.api.disconnect("getMe");
+    ask_who(cx);
+    let tree = spoken(cx, window);
+    assert!(tree.contains("Showing the last known databases"), "{tree}");
+    assert_eq!(block(cx, &screen, "orders"), orders);
+}
+
+#[gpui_kit::test]
+async fn disconnecting_a_database_keeps_its_details_open(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let shop = Shop::new(3).with_databases();
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    let orders = parsed(common::ORDERS);
+    shop.answer_lists(&fixture);
+    choose(cx, window, &screen, Thing::Database(orders));
+    click(cx, window, format!("disconnect-{orders}"));
+    fixture.api.reply(
+        "bindDatabase",
+        FakeResponse::new(200, json!({ "version": 5 })),
+    );
+    let later = fixture.api.reply_later("listDatabases");
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("submit", cx);
+    })
+    .unwrap();
+    for _ in 0..5_000 {
+        cx.run_until_parked();
+        if volume_changes(&fixture, "listDatabases").len() == 2 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(volume_changes(&fixture, "listDatabases").len(), 2);
+    let pending = spoken(cx, window);
+    assert!(pending.contains("Open orders in Storage"), "{pending}");
+    let mut items = shop.databases;
+    items[0]["version"] = json!(5);
+    items[0]["serviceId"] = Value::Null;
+    later.send(FakeResponse::new(
+        200,
+        json!({ "items": items, "nextCursor": null, "watchCursor": null }),
+    ));
+    settle(cx);
+    assert_eq!(volume_changes(&fixture, "bindDatabase").len(), 1);
+    let finished = spoken(cx, window);
+    assert!(finished.contains("Open orders in Storage"), "{finished}");
+    assert!(finished.contains("Not connected"), "{finished}");
+    cx.update_window(window, |_, window, _| {
+        assert!(window.try_find(format!("disconnect-{orders}")).is_none());
+    })
+    .unwrap();
+}

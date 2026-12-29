@@ -195,6 +195,9 @@ impl Screens {
 
     /// The screen of `route`, made now if this is its first visit.
     pub fn content(&mut self, route: Route, window: &mut Window, cx: &mut App) -> AnyElement {
+        if !matches!(route, Route::ProjectCanvas(..)) {
+            change_dialog::canvas_owner(window, None, cx);
+        }
         if let (Some((_, form)), false) =
             (&self.new_service, matches!(route, Route::NewService(..)))
         {
@@ -294,9 +297,11 @@ impl Screens {
                     .clone()
                     .into_any_element()
             }
-            Route::ProjectCanvas(organisation, project) => self
-                .open_canvas(organisation, project, cx)
-                .into_any_element(),
+            Route::ProjectCanvas(organisation, project) => {
+                let canvas = self.open_canvas(organisation, project, cx);
+                change_dialog::canvas_owner(window, Some(canvas.clone()), cx);
+                canvas.into_any_element()
+            }
             Route::Project(organisation, project) => {
                 // Another project replaces the one kept, which stops reading.
                 let key = (organisation, project);
@@ -401,11 +406,17 @@ impl Screens {
                 let (_, screen) = self.route.as_ref().expect("just kept");
                 screen.clone().into_any_element()
             }
-            Route::Databases => self
-                .databases
-                .get_or_insert_with(|| cx.new(DatabasesScreen::new))
-                .clone()
-                .into_any_element(),
+            Route::Databases | Route::Database(..) => {
+                let screen = self
+                    .databases
+                    .get_or_insert_with(|| cx.new(DatabasesScreen::new));
+                let target = match route {
+                    Route::Database(organisation, project, id) => Some((organisation, project, id)),
+                    _ => None,
+                };
+                screen.update(cx, |screen, cx| screen.show(target, cx));
+                screen.clone().into_any_element()
+            }
         }
     }
 
@@ -655,7 +666,7 @@ impl Screens {
             Route::Services => ServicesScreen::tools(self.services()?, cx),
             Route::VirtualMachines => VmsScreen::tools(self.vms()?, cx),
             Route::Routes => RoutesScreen::tools(self.routes()?, cx),
-            Route::Databases => DatabasesScreen::tools(self.databases()?, cx),
+            Route::Databases | Route::Database(..) => DatabasesScreen::tools(self.databases()?, cx),
             Route::Dashboard => {
                 let screen = self.dashboard()?.clone();
                 screen.update(cx, |screen, cx| screen.tools(cx))

@@ -204,6 +204,7 @@ async fn a_card_says_that_its_project_could_not_be_read(cx: &mut TestAppContext)
     fixture.answer_project();
     fixture.answer_empty_projects();
     fixture.answer_secrets();
+    fixture.api.reply("listDatabases", page(&[]));
     click(cx, window, format!("open-{PROJECT}"));
     let canvas = Route::ProjectCanvas(LAB.parse().unwrap(), PROJECT.parse().unwrap());
     assert_eq!(route(cx, &shell), canvas);
@@ -844,7 +845,13 @@ async fn the_other_screens_follow_the_project_that_was_opened(cx: &mut TestAppCo
     fixture.answer_project();
     let empty = json!({ "items": [], "nextCursor": null, "watchCursor": "v" });
     // A project opens on its canvas, which reads all that is in it.
-    for operation in ["listRoutes", "listServices", "listVms", "listVolumes"] {
+    for operation in [
+        "listRoutes",
+        "listServices",
+        "listVms",
+        "listVolumes",
+        "listDatabases",
+    ] {
         fixture
             .api
             .reply(operation, FakeResponse::new(200, empty.clone()));
@@ -894,6 +901,10 @@ async fn the_other_screens_follow_the_project_that_was_opened(cx: &mut TestAppCo
     fixture.answer_empty_projects();
     fixture.answer_empty_projects();
     visit(cx, window, &shell, Route::Projects);
+    fixture.api.reply(
+        "listProjectMembers",
+        FakeResponse::new(200, common::project_members()),
+    );
     click(cx, window, format!("open-{DOCS}"));
     visit(cx, window, &shell, Route::VirtualMachines);
     assert!(spoken(cx, window).contains("Project, Example Docs"));
@@ -937,3 +948,7 @@ async fn with_access_for_everyone_nobody_is_offered(cx: &mut TestAppContext) {
     assert!(tree.contains(words::CANDIDATES_EMPTY), "{tree}");
     assert!(!tree.contains(words::GRANT), "{tree}");
 }
+
+#[cfg(feature = "daemon-integration")]
+#[path = "projects/installed.rs"]
+mod installed;

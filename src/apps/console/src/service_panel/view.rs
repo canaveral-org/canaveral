@@ -127,6 +127,7 @@ impl ServicePanel {
         let size = if large { 20. } else { 14. };
         div()
             .id("glance")
+            .test_support()
             .role(Role::Group)
             .aria_label(SharedString::from(name.clone()))
             .flex()
@@ -677,8 +678,10 @@ impl ServicePanel {
         if volumes.is_empty() && adding.is_empty() {
             return None;
         }
-        let enabled =
-            self.service.read(cx).signed_in(cx) && service.state != PermanentState::Deleting;
+        let enabled = self.change_unavailable.is_none()
+            && self.service.read(cx).signed_in(cx)
+            && service.state != PermanentState::Deleting
+            && self.managed_on_canvas(service).is_none();
         let colors = colors(cx);
         let rows = volumes.iter().enumerate().map(|(index, volume)| {
             let resource = read.and_then(|read| read.iter().find(|one| one.id == volume.id));
@@ -781,7 +784,7 @@ impl ServicePanel {
             };
             screens::volume::grow(subject, window, cx);
         };
-        let enabled = self.service.read(cx).signed_in(cx);
+        let enabled = self.change_unavailable.is_none() && self.service.read(cx).signed_in(cx);
         let id = ElementId::Name(format!("grow-{id}").into());
         let button = kit::action(id, space_words::GROW, Some(label), enabled, grow);
         Some(button.into_any_element())
@@ -795,7 +798,10 @@ impl ServicePanel {
     }
 
     fn actions(&self, service: &ServiceResource, cx: &Context<Self>) -> AnyElement {
-        let enabled = service.state != PermanentState::Deleting;
+        let management = self.managed_on_canvas(service);
+        let enabled = service.state != PermanentState::Deleting
+            && management.is_none()
+            && self.change_unavailable.is_none();
         let toggle: Act = |this, window, cx| {
             this.changing = !this.changing;
             this.change_button = window.focused(cx);
@@ -813,13 +819,26 @@ impl ServicePanel {
             this.service
                 .update(cx, |service, cx| service.restart(window, cx))
         };
-        let act = |id, label, act| self.act(id, label, enabled, act, cx);
+        let act = |id, label, act: Act| {
+            let name = management
+                .as_deref()
+                .or(self.change_unavailable)
+                .map(|why| format!("{label}. {why}"));
+            kit::action(
+                id,
+                label,
+                name,
+                enabled,
+                cx.listener(move |this, _, window, cx| act(this, window, cx)),
+            )
+            .into_any_element()
+        };
         let change = act("change", words::CHANGE, toggle);
         let remove = act("remove", list_words::REMOVE, remove);
         // Stop and Start are one button, so that the focus stays on it when
         // its word changes.
         let stop_or_start = |label| act("stop-or-start", label, stop_or_start);
-        let actions = match services::rest(service) {
+        let mut actions = match services::rest(service) {
             None => vec![
                 change,
                 act("restart", list_words::RESTART, restart),
@@ -829,7 +848,30 @@ impl ServicePanel {
             // Nothing runs that a restart could replace.
             Some(_) => vec![stop_or_start(list_words::START), change, remove],
         };
-        kit::row("actions", actions).into_any_element()
+        if management.is_some() {
+            if let Some(take_over) = self.take_over.clone() {
+                actions.push(
+                    kit::action(
+                        "take-over",
+                        crate::project_canvas::text::TAKE_OVER,
+                        self.change_unavailable.map(|why| {
+                            format!("{}. {why}", crate::project_canvas::text::TAKE_OVER)
+                        }),
+                        service.state == PermanentState::Desired
+                            && self.change_unavailable.is_none(),
+                        move |_, window, cx| take_over(window, cx),
+                    )
+                    .into_any_element(),
+                );
+            }
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .children(management.map(|why| kit::paragraphs("managed-reason", vec![why], cx)))
+            .child(kit::row("actions", actions))
+            .into_any_element()
     }
 
     /// Hides what can be changed. The dialog that opens now gives the focus
@@ -843,15 +885,22 @@ impl ServicePanel {
 
     /// What can be changed, with how it is now.
     fn changes(&self, service: &ServiceResource, cx: &Context<Self>) -> Option<AnyElement> {
-        if !self.changing || service.state == PermanentState::Deleting {
+        if !self.changing
+            || service.state == PermanentState::Deleting
+            || self.managed_on_canvas(service).is_some()
+        {
             return None;
         }
+        let disabled = self.change_unavailable.is_some();
         let colors = colors(cx);
         let tile = hsla(kit::palette(cx).tile);
         let config = &service.spec.workload.config;
         let several = config.containers.len() > 1;
         let change = |what: String, now: String| {
-            let name = format!("{what}. {now}");
+            let mut name = format!("{what}. {now}");
+            if let Some(why) = self.change_unavailable {
+                name = format!("{}. {why}", name.trim_end_matches('.'));
+            }
             let surface = div()
                 .flex()
                 .flex_col()
@@ -861,7 +910,8 @@ impl ServicePanel {
                 .border_1()
                 .border_color(gpui_kit::transparent_black())
                 .rounded(px(8.))
-                .hover(|this| this.bg(tile))
+                .when(disabled, |this| this.opacity(kit::system::faded(0.5, cx)))
+                .when(!disabled, |this| this.hover(|this| this.bg(tile)))
                 .child(what)
                 .child(
                     div()
@@ -877,18 +927,24 @@ impl ServicePanel {
             words::size_now(config.replicas, (needs.cpu_millicores, needs.memory_bytes)),
         );
         let press = cx.listener(|this: &mut Self, _: &ClickEvent, window, cx| {
+            if this.change_unavailable.is_some() {
+                return;
+            }
             this.chosen(window, cx);
             this.service
                 .update(cx, |service, cx| service.change_size(window, cx));
             cx.notify();
         });
-        let size = kit::pressable("change-size", name, surface, press);
+        let size = kit::pressable("change-size", name, surface, press).disabled(disabled);
         let containers = config.containers.iter().enumerate().map(|(index, one)| {
             let (name, surface) = change(
                 words::container_change(&one.name, several),
                 list_words::container_row(one),
             );
             let press = cx.listener(move |this: &mut Self, _: &ClickEvent, window, cx| {
+                if this.change_unavailable.is_some() {
+                    return;
+                }
                 this.chosen(window, cx);
                 this.service.update(cx, |service, cx| {
                     service.change_container(index, window, cx);
@@ -896,19 +952,22 @@ impl ServicePanel {
                 cx.notify();
             });
             let id = ElementId::Name(format!("change-container-{index}").into());
-            kit::pressable(id, name, surface, press)
+            kit::pressable(id, name, surface, press).disabled(disabled)
         });
         let (name, surface) = change(
             form::INTERNET.into(),
             form::internet(services::internet(&service.spec)).into(),
         );
         let press = cx.listener(|this: &mut Self, _: &ClickEvent, window, cx| {
+            if this.change_unavailable.is_some() {
+                return;
+            }
             this.chosen(window, cx);
             this.service
                 .update(cx, |service, cx| service.change_internet(window, cx));
             cx.notify();
         });
-        let internet = kit::pressable("change-internet", name, surface, press);
+        let internet = kit::pressable("change-internet", name, surface, press).disabled(disabled);
         let choices = self
             .surface("change-choices", cx)
             .p(kit::points(4.))
@@ -920,7 +979,9 @@ impl ServicePanel {
 
     /// What only a few people need. [`kit::technical_in`] keeps it closed.
     fn technical(&self, service: &ServiceResource, cx: &Context<Self>) -> AnyElement {
-        let enabled = service.state != PermanentState::Deleting;
+        let enabled = service.state != PermanentState::Deleting
+            && self.managed_on_canvas(service).is_none()
+            && self.change_unavailable.is_none();
         let edit: Act = |this, window, cx| {
             this.service
                 .update(cx, |service, cx| service.edit_as_json(window, cx))
@@ -967,66 +1028,84 @@ impl ServicePanel {
     pub(super) fn head(
         &self,
         known: Option<(&ServiceResource, &[Copy])>,
+        low: bool,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let name = known.map(|(service, _)| service.spec.name.clone());
-        div()
+        let compact = low && kit::text_size::percent(cx) > 100;
+        let title = known.map(|(service, _)| {
+            let name = SharedString::from(service.spec.name.clone());
+            div()
+                .id("name")
+                .test_support()
+                .role(Role::Heading)
+                .aria_level(2)
+                .aria_label(name.clone())
+                .min_w_0()
+                .when(!compact, |name| name.truncate())
+                .text_size(kit::points(20.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(name)
+        });
+        let glance = known.map(|(service, copies)| self.glance(service, copies, false, cx));
+        let actions = div()
             .flex_none()
             .flex()
-            .items_start()
+            // Without a name, while it is read, they stay on the right.
+            .ml_auto()
+            .child(kit::icon_button_sized(
+                "own-screen",
+                Icon::Maximize,
+                words::OWN_SCREEN,
+                true,
+                &self.buttons[0],
+                compact,
+                cx.listener(|this, _, window, cx| {
+                    let (organisation, project, id) = this.place;
+                    let to = Route::Service(organisation, project, id);
+                    (this.navigate.clone())(to, window, cx);
+                }),
+            ))
+            .child(kit::icon_button_sized(
+                "close",
+                Icon::Close,
+                words::CLOSE,
+                true,
+                &self.buttons[1],
+                compact,
+                cx.listener(|this, _, window, cx| this.close(window, cx)),
+            ));
+        let head = div().flex_none().flex().px(kit::points(16.));
+        if compact {
+            return head
+                .flex_col()
+                .gap(kit::points(4.))
+                .py(kit::points(8.))
+                .child(
+                    div()
+                        .flex()
+                        .items_start()
+                        .justify_between()
+                        .gap(kit::points(4.))
+                        .children(title)
+                        .child(actions),
+                )
+                .children(glance)
+                .into_any_element();
+        }
+        let details = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(kit::points(4.))
+            .children(title)
+            .children(glance);
+        head.items_start()
             .gap(kit::points(12.))
-            .px(kit::points(16.))
-            .pt(kit::points(16.))
-            .pb(kit::points(16.))
+            .py(kit::points(16.))
             .child(kit::symbol_tile(Symbol::Kind(Kind::Service), cx))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(kit::points(4.))
-                    .children(name.map(|name| {
-                        let name = SharedString::from(name);
-                        div()
-                            .id("name")
-                            .role(Role::Heading)
-                            .aria_level(2)
-                            .aria_label(name.clone())
-                            .truncate()
-                            .text_size(kit::points(20.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(name)
-                    }))
-                    .children(
-                        known.map(|(service, copies)| self.glance(service, copies, false, cx)),
-                    ),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .child(kit::icon_button(
-                        "own-screen",
-                        Icon::Maximize,
-                        words::OWN_SCREEN,
-                        true,
-                        &self.buttons[0],
-                        cx.listener(|this, _, window, cx| {
-                            let (organisation, project, id) = this.place;
-                            let to = Route::Service(organisation, project, id);
-                            (this.navigate.clone())(to, window, cx);
-                        }),
-                    ))
-                    .child(kit::icon_button(
-                        "close",
-                        Icon::Close,
-                        words::CLOSE,
-                        true,
-                        &self.buttons[1],
-                        cx.listener(|this, _, window, cx| this.close(window, cx)),
-                    )),
-            )
+            .child(details)
+            .child(actions)
             .into_any_element()
     }
 
@@ -1039,7 +1118,7 @@ impl ServicePanel {
     ) -> AnyElement {
         let mut name = SharedString::from(list_words::PANEL);
         let (head, body, foot) = match content {
-            Loaded::Not(state) => (self.head(None, cx), vec![state], None),
+            Loaded::Not(state) => (self.head(None, low, cx), vec![state], None),
             Loaded::Service(service, copies) => {
                 name = service.spec.name.clone().into();
                 let mut body = vec![];
@@ -1075,7 +1154,11 @@ impl ServicePanel {
                     .border_color(hsla(kit::palette(cx).edge))
                     .children(self.changes(&service, cx))
                     .child(self.actions(&service, cx));
-                (self.head(Some((&service, &copies)), cx), body, Some(foot))
+                (
+                    self.head(Some((&service, &copies)), low, cx),
+                    body,
+                    Some(foot),
+                )
             }
         };
         let switch = foot.as_ref().map(|_| self.switch_row(cx));

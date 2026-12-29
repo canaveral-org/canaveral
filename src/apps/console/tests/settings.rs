@@ -316,3 +316,7 @@ async fn who_may_only_see_a_project_gets_no_buttons_and_no_history(cx: &mut Test
         assert_eq!(tree.contains(words::HISTORY), admin, "{tree}");
     }
 }
+
+#[cfg(feature = "daemon-integration")]
+#[path = "settings/installed.rs"]
+mod installed;

@@ -32,7 +32,8 @@ use common::{
     window_options, Fixture, LAB, PROJECT, SERVICE,
 };
 use gpui_kit::{
-    test::TestWindowExt as _, AnyWindowHandle, AppContext as _, ElementId, TestAppContext,
+    px, size, test::TestWindowExt as _, AnyWindowHandle, AppContext as _, ElementId,
+    TestAppContext, VisualTestContext,
 };
 use serde_json::{json, Value};
 
@@ -192,6 +193,44 @@ async fn the_panel_says_of_a_service_what_its_block_says(cx: &mut TestAppContext
     assert!(words.starts_with("1 of 4 healthy. "), "{words}");
     let (window, _) = beside(cx, &fixture, service).await;
     expect(&said(cx, window), &[&words]);
+}
+
+#[gpui_kit::test]
+async fn the_head_keeps_its_buttons_in_place_and_its_words_whole_at_large_text(
+    cx: &mut TestAppContext,
+) {
+    let fixture = Fixture::signed_in();
+    fixture.api.reply(
+        "getService",
+        FakeResponse::problem(503, "service_unavailable"),
+    );
+    fixture.api.reply(
+        "getOpenApi",
+        FakeResponse::new(200, common::contract(common::known(""))),
+    );
+    let (window, _) = beside(cx, &fixture, common::healthy_service()).await;
+    cx.update(|cx| canaveral_console::kit::text_size::set(200, cx));
+    VisualTestContext::from_window(window, cx).simulate_resize(size(px(720.), px(480.)));
+    let place = |cx: &mut TestAppContext, id: &'static str| {
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.find(id).bounds()
+        })
+        .unwrap()
+    };
+    let (own_screen, close) = (place(cx, "own-screen"), place(cx, "close"));
+    assert!(close.right() > px(660.), "{close:?}");
+
+    assert!(!said(cx, window).contains("example-api"));
+    click(cx, window, "reload");
+    settle(cx);
+    assert_eq!(place(cx, "own-screen"), own_screen);
+    assert_eq!(place(cx, "close"), close);
+    let (name, glance) = (place(cx, "name"), place(cx, "glance"));
+    assert!(name.right() <= own_screen.left(), "{name:?}");
+    // The state has the whole width, below the buttons.
+    assert!(glance.top() >= close.bottom(), "{glance:?}");
+    assert!(glance.right() > own_screen.right(), "{glance:?}");
 }
 
 #[gpui_kit::test]

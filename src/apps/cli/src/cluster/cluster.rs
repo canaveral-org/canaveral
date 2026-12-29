@@ -773,6 +773,10 @@ impl Node {
     async fn run_over(self, api: &Api, moved: Option<&Api>) -> Result<Value, Failure> {
         let client = &api.client;
         let removes = matches!(self, Self::Remove { .. });
+        let placed = match self {
+            Self::Drain { node_id, .. } | Self::Undrain { node_id, .. } => Some(node_id),
+            _ => None,
+        };
         let call = match self {
             Self::Maintenance => client.get_node_maintenance().untyped(),
             Self::Upgrade(upgrade) => return upgrade.run(api).await,
@@ -957,7 +961,13 @@ impl Node {
                 .set_node_placement(node_id, version, Body::raw(json!({"draining": false})))
                 .untyped(),
         };
-        let reply = api.send(call).await?;
+        let reply = api.send(call).await;
+        if let Some(node_id) = placed {
+            if matches!(reply, Ok(_) | Err(Failure::Uncertain { .. })) {
+                super::upgrade::forget_manual_drain(api, node_id);
+            }
+        }
+        let reply = reply?;
         if removes {
             eprintln!("{SECRETS_LEFT}");
         }

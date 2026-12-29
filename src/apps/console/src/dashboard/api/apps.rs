@@ -39,7 +39,7 @@ pub fn shown_apps(cx: &mut App) -> Entity<Live<Vec<ProjectApps>>> {
     }
     let live = cx.new(|cx| {
         let read = |client: &CanaveralClient| -> Answer<_> { Box::pin(read(client.clone())) };
-        Live::new(Arc::new(read), Vec::is_empty, cx)
+        Live::new(Arc::new(read), Vec::is_empty, cx).always_there()
     });
     cx.default_global::<Reads>().every = Some(live.downgrade());
     live

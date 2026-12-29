@@ -774,16 +774,7 @@ pub fn manage(
     cx: &mut App,
 ) -> Result<MutationId, Wording> {
     let client = client(cx)?;
-    let manager = match manager {
-        Manager::Direct => PermanentWriteManager::Direct(PermanentWriteManagerDirect {
-            kind: "direct".into(),
-        }),
-        Manager::Stack(id) => PermanentWriteManager::Stack(PermanentWriteManagerStack {
-            id,
-            kind: "stack".into(),
-        }),
-    };
-    let body = PermanentManagement { manager };
+    let body = management(manager);
     let call: Call = match kind {
         Kind::Vm => client
             .manage_vm(organisation, project, id, version, body)
@@ -796,6 +787,19 @@ pub fn manage(
             .untyped(),
     };
     Ok(send(call, true, reload, cx))
+}
+
+pub(in crate::api) fn management(manager: Manager) -> PermanentManagement {
+    let manager = match manager {
+        Manager::Direct => PermanentWriteManager::Direct(PermanentWriteManagerDirect {
+            kind: "direct".into(),
+        }),
+        Manager::Stack(id) => PermanentWriteManager::Stack(PermanentWriteManagerStack {
+            id,
+            kind: "stack".into(),
+        }),
+    };
+    PermanentManagement { manager }
 }
 
 /// Marks a resource for deletion: `deleteVm`, `deleteService` or

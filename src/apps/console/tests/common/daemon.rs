@@ -2,14 +2,15 @@
 //! what they put in it. `CANAVERAL_CONSOLE_TEST_DAEMON` is its binary.
 
 use std::{
+    collections::VecDeque,
     fs,
-    io::{self, BufRead, BufReader},
+    io::{BufRead, BufReader},
     net::SocketAddr,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::mpsc,
+    sync::{mpsc, Arc, Mutex},
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use canaveral_sdk::{
@@ -28,6 +29,7 @@ const PASSWORD: &str = "Local Console integration fixture password";
 pub struct Daemon {
     child: Child,
     output: Option<JoinHandle<()>>,
+    recent: Arc<Mutex<VecDeque<String>>>,
 }
 
 impl Drop for Daemon {
@@ -37,11 +39,18 @@ impl Drop for Daemon {
         if let Some(output) = self.output.take() {
             let _ = output.join();
         }
+        if thread::panicking() {
+            eprintln!("Recent daemon output:\n{}", self.diagnostics());
+        }
     }
 }
 
 impl Daemon {
     pub fn start(work: &Path) -> (Self, SocketAddr) {
+        Self::start_with(work, &[])
+    }
+
+    fn start_with(work: &Path, args: &[&str]) -> (Self, SocketAddr) {
         let binary = PathBuf::from(
             std::env::var_os("CANAVERAL_CONSOLE_TEST_DAEMON")
                 .expect("daemon-integration requires CANAVERAL_CONSOLE_TEST_DAEMON"),
@@ -69,6 +78,7 @@ impl Daemon {
                 "--control=true",
                 "--host=false",
             ])
+            .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
@@ -77,30 +87,87 @@ impl Daemon {
         let mut daemon = Self {
             child,
             output: None,
+            recent: Arc::default(),
         };
-        let mut output = BufReader::new(daemon.child.stderr.take().unwrap());
+        let output = BufReader::new(daemon.child.stderr.take().unwrap());
+        let recent = Arc::clone(&daemon.recent);
         let (ready, listener) = mpsc::channel();
         daemon.output = Some(thread::spawn(move || {
-            for line in (&mut output).lines().map_while(Result::ok) {
-                let Ok(record) = serde_json::from_str::<Value>(&line) else {
-                    continue;
-                };
+            let mut ready = Some(ready);
+            for line in output.lines().map_while(Result::ok) {
+                let mut recent = recent.lock().unwrap();
+                if recent.len() == 12 {
+                    recent.pop_front();
+                }
+                let record = serde_json::from_str::<Value>(&line).unwrap_or_default();
+                recent.push_back(diagnostic(&record));
                 let fields = &record["fields"];
                 if fields["message"] == "control role listening" {
-                    let address: SocketAddr = fields["address"].as_str().unwrap().parse().unwrap();
-                    let _ = ready.send(address);
-                    break;
+                    if let (Some(ready), Some(address)) = (
+                        ready.take(),
+                        fields["address"]
+                            .as_str()
+                            .and_then(|address| address.parse::<SocketAddr>().ok()),
+                    ) {
+                        let _ = ready.send(address);
+                    }
                 }
             }
-            // Only the listener address escapes this pipe.
-            let _ = io::copy(&mut output, &mut io::sink());
         }));
         let address = listener
             .recv_timeout(Duration::from_secs(30))
-            .expect("test daemon did not report its listener");
+            .unwrap_or_else(|error| {
+                panic!(
+                    "test daemon did not report its listener ({error})\n{}",
+                    daemon.diagnostics()
+                );
+            });
         assert!(address.ip().is_loopback());
         (daemon, address)
     }
+
+    fn diagnostics(&self) -> String {
+        self.recent
+            .lock()
+            .unwrap()
+            .iter()
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+}
+
+// Only fixed messages and log levels can leave the pipe. Other messages
+// and structured fields may contain credentials, including future fields.
+fn diagnostic(record: &Value) -> String {
+    if let Some(code) = record["code"].as_str() {
+        let code = canaveral_sdk::ErrorCode::from(code);
+        let code = match &code {
+            canaveral_sdk::ErrorCode::Unknown(other) if other == "local_error" => "local_error",
+            canaveral_sdk::ErrorCode::Unknown(other) if other == "network_error" => "network_error",
+            canaveral_sdk::ErrorCode::Unknown(_) => "[unknown code]",
+            known => known.as_str(),
+        };
+        return format!("EXIT {code}");
+    }
+    let level = match record["level"].as_str() {
+        Some("ERROR") => "ERROR",
+        Some("WARN") => "WARN",
+        Some("INFO") => "INFO",
+        Some("DEBUG") => "DEBUG",
+        Some("TRACE") => "TRACE",
+        _ => "OUTPUT",
+    };
+    let message = match record["fields"]["message"].as_str() {
+        Some("control role listening") => "control role listening",
+        Some("node enrolment listening") => "node enrolment listening",
+        Some("could not write the operator setup credential file") => {
+            "could not write the operator setup credential file"
+        }
+        Some("local mesh supervision stopped") => "local mesh supervision stopped",
+        _ => "[message omitted]",
+    };
+    format!("{level} {message}")
 }
 
 /// Sets up an account with a one-time credential, and signs it in.
@@ -148,4 +215,174 @@ pub async fn create_organisation(operator: &CanaveralClient, owner: Id, name: &s
         .await
         .expect("create the fixture organisation");
     id
+}
+
+/// A signed-in operator and a separate Console session on a private installation.
+pub struct Installation {
+    pub client: CanaveralClient,
+    pub account: Id,
+    pub connection: canaveral_console::api::Connection,
+    runtime: tokio::runtime::Runtime,
+    _daemon: Daemon,
+    _work: tempfile::TempDir,
+}
+
+impl Installation {
+    pub fn new() -> Self {
+        Self::start(&[])
+    }
+
+    pub fn with_enrolment() -> Self {
+        Self::start(&["--enrolment-bind=127.0.0.1:0"])
+    }
+
+    fn start(args: &[&str]) -> Self {
+        use canaveral_console::api::{Connection, Settings};
+        use canaveral_sdk::{stored::SessionStore, ApiOrigin, ClientOptions, Credentials};
+
+        let work = super::private_folder();
+        let (daemon, address) = Daemon::start_with(work.path(), args);
+        let origin = ApiOrigin::new(format!("http://{address}").parse().unwrap()).unwrap();
+        let anonymous =
+            CanaveralClient::new(ClientOptions::new(origin.clone(), Credentials::anonymous()))
+                .unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let setup = Secret::new(
+            fs::read_to_string(work.path().join("state/operator-setup.token")).unwrap(),
+        );
+        let (account, token) = runtime.block_on(async {
+            tokio::time::timeout(
+                Duration::from_secs(30),
+                set_up_account(&anonymous, setup.expose(), "Fixture operator"),
+            )
+            .await
+            .unwrap_or_else(|error| {
+                panic!(
+                    "bootstrap the test installation ({error})\n{}",
+                    daemon.diagnostics()
+                )
+            })
+        });
+        let session_file = work.path().join("session.json");
+        SessionStore::new(session_file.clone())
+            .save(&origin, token.expose())
+            .unwrap();
+        let client =
+            anonymous.with_credentials(Credentials::bearer(token.expose().to_owned()).unwrap());
+        let connection = Connection::from_settings(Settings {
+            api: Some(origin.to_string().into()),
+            session_file: Some(session_file),
+            ..Settings::default()
+        });
+        Self {
+            client,
+            account,
+            connection,
+            runtime,
+            _daemon: daemon,
+            _work: work,
+        }
+    }
+
+    pub fn read<T>(&self, call: impl std::future::IntoFuture<Output = T>) -> T {
+        self.runtime.block_on(async {
+            tokio::time::timeout(Duration::from_secs(30), call.into_future())
+                .await
+                .unwrap_or_else(|_| {
+                    panic!(
+                        "the fixture SDK call timed out\n{}",
+                        self._daemon.diagnostics()
+                    )
+                })
+        })
+    }
+
+    pub fn organisation(&self) -> Id {
+        self.read(create_organisation(
+            &self.client,
+            self.account,
+            "Fixture organisation",
+        ))
+    }
+
+    pub fn project(&self, organisation: Id) -> Id {
+        let project = Uuid::new_v4();
+        self.read(self.client.create_project(
+            organisation,
+            project,
+            canaveral_sdk::types::ProjectPut {
+                first_owner_id: Uuid::new_v4(),
+                name: "Fixture project".into(),
+            },
+        ))
+        .expect("create the fixture project");
+        project
+    }
+
+    pub fn service(&self, organisation: Id, project: Id) -> Id {
+        let id = Uuid::new_v4();
+        self.read(self.client.create_service(
+            organisation,
+            project,
+            id,
+            canaveral_sdk::types::ServiceWrite {
+                manager: None,
+                spec: serde_json::from_value(service_spec()).unwrap(),
+            },
+        ))
+        .expect("create the fixture service");
+        id
+    }
+}
+
+/// Advances polling timers without making the daemon wait for a polling interval.
+pub fn next_poll(cx: &mut gpui_kit::TestAppContext) {
+    cx.executor().advance_clock(Duration::from_secs(20));
+    super::settle(cx);
+}
+
+pub fn shows(cx: &mut gpui_kit::TestAppContext, window: gpui_kit::AnyWindowHandle, expected: &str) {
+    let tree = super::spoken(cx, window);
+    assert!(tree.contains(expected), "missing {expected:?} in {tree}");
+}
+
+pub fn service_spec() -> Value {
+    serde_json::json!({
+        "name": "fixture-web", "schemaVersion": 1,
+        "workload": { "kind": "service", "config": {
+            "architecture": "aarch64", "replicas": 1,
+            "containers": [{
+                "name": "web", "image": { "id": "00000000-0000-4000-8000-000000000001" },
+                "resources": { "cpuMillicores": 250, "memoryBytes": 268435456, "diskBytes": 0, "gpuMemoryBytes": 0 },
+                "ports": [{ "name": "http", "port": 8080 }],
+                "restartPolicy": "always", "volumes": [], "secrets": []
+            }]
+        }}
+    })
+}
+
+/// Waits until nothing on the screen carries `name` any more, except a message about it.
+pub fn leaves(cx: &mut gpui_kit::TestAppContext, window: gpui_kit::AnyWindowHandle, name: &str) {
+    wait_for_screen(cx, &format!("that {name} is gone"), |cx| {
+        !super::walk::Tree::read(cx, window)
+            .nodes
+            .iter()
+            .any(|node| node.role != "Status" && node.name.contains(name))
+    });
+}
+
+/// Lets the screen's polling update a rendered condition without a manual reload.
+pub fn wait_for_screen(
+    cx: &mut gpui_kit::TestAppContext,
+    expected: &str,
+    mut ready: impl FnMut(&mut gpui_kit::TestAppContext) -> bool,
+) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !ready(cx) {
+        assert!(Instant::now() < deadline, "screen did not show {expected}");
+        next_poll(cx);
+    }
 }

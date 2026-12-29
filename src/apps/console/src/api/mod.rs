@@ -71,6 +71,7 @@ pub use ingress::{
     Published,
 };
 pub use live::{change_setting, Live, WithSpec};
+pub(crate) use local_ports::open_app_port;
 pub use local_ports::{close_local_port, open_local_port, LocalPortState, LocalPorts};
 pub use map::{all_work, cluster_work, machine_hour, node_metrics, node_usages, service_uses};
 pub use mutations::{MutationId, MutationState, Mutations};
@@ -87,6 +88,7 @@ pub use permanent::{
 pub use project_canvas::place_blocks;
 pub use secrets::{create_secret, delete_secret, replace_secret};
 pub use simulator_screen::{SimulatorPicture, SimulatorScreen, SimulatorState};
+pub(crate) use volumes::manage_volume;
 pub use volumes::{create_volume, delete_volume, edit_volume};
 
 use crate::{
