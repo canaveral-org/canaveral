@@ -3,6 +3,7 @@
 
 use super::stop::{drive, execution, held, only, report, runnable, start, stop, tick, work};
 use super::*;
+use crate::container::{plan_visit, VisitAction};
 
 /// A VM whose disk is a volume on SECOND, and hosts that can both run VMs.
 pub(super) fn vm_with_disk() -> ServiceWithVolume {
@@ -416,16 +417,135 @@ fn a_linux_vm_leaves_a_draining_host_at_once() {
     };
     assert!(runnable(&f.tx, first));
     assert_eq!(floor(&f.tx), View::ContainerFenceFloor(Vec::new()));
+    set_draining(&mut f, 60, true);
+    assert_eq!(floor(&f.tx), View::ContainerFenceFloor(vec![id(33)]));
+    assert!(!runnable(&f.tx, first));
+}
+
+fn set_draining(f: &mut ServiceWithVolume, at: u64, draining: bool) {
     let version = fixture_node(&f.tx, SECOND).version;
     let drain = Mutation::SetNodeDraining {
         node: SECOND,
-        draining: true,
+        draining,
     };
     let drained = run(
         &mut f.tx,
-        command(Actor::Session(verifier(1)), 60, Some(version), drain),
+        command(Actor::Session(verifier(1)), at, Some(version), drain),
     );
     assert!(matches!(drained, Applied::Resource(Resource::Node(_))));
-    assert_eq!(floor(&f.tx), View::ContainerFenceFloor(vec![id(33)]));
-    assert!(!runnable(&f.tx, first));
+    // The host stays in contact.
+    attest(&mut f.tx, SECOND);
+}
+
+/// What an upgrade waits for before it takes the machine down.
+fn still_leaving(f: &ServiceWithVolume) -> usize {
+    let View::NodeMaintenance(report) = read_as(
+        &f.tx,
+        Actor::Session(verifier(1)),
+        QueryKind::NodeMaintenance,
+    )
+    .unwrap() else {
+        panic!("not a maintenance report")
+    };
+    let host = report
+        .items
+        .iter()
+        .find(|entry| entry.node_id == SECOND.node_id);
+    host.unwrap().leaving.len()
+}
+
+/// The first offer after the VM ended, or never started, only clears its old
+/// permit, and control asks for it by itself.
+fn clear_permit(f: &mut ServiceWithVolume, old: PermanentWork) {
+    let next = plan_visit(&execution(&f.tx, old.object, 0), None, 0);
+    assert!(matches!(next, VisitAction::CleanupOffer { .. }), "{next:?}");
+    assert!(matches!(offer_again(f, old), Applied::Resource(_)));
+}
+
+fn offer_again(f: &mut ServiceWithVolume, old: PermanentWork) -> Applied {
+    let offer = RemotePlacement::Offer {
+        object: old.object,
+        replica: 0,
+        generation: old.permit.generation,
+        node: old.node(),
+    };
+    remote(&mut f.tx, CONTROL, offer)
+}
+
+/// A host reports only on work that control still hands it.
+fn handed_out(f: &ServiceWithVolume, work: PermanentWork) -> bool {
+    let next = dispatch(&f.tx, work.node(), None).0;
+    next.is_some_and(|next| next.work == work)
+}
+
+/// The VM is off and nothing of it holds the host back. Its disk keeps it
+/// there, and the host takes nothing new.
+fn assert_drained(f: &mut ServiceWithVolume, old: PermanentWork) {
+    assert_eq!(still_leaving(f), 0, "the machine can go down now");
+    assert_eq!(
+        offer_again(f, old),
+        Applied::Rejected(ErrorCode::PermanentReportAuthority)
+    );
+    assert_eq!(dispatch(&f.tx, SECOND, None).0, None);
+}
+
+fn assert_back(f: &mut ServiceWithVolume, old: PermanentWork, disk: Uuid) {
+    drive(&mut f.tx, old.object);
+    let next = work(&f.tx, old.object, 0);
+    assert_eq!(next.node(), SECOND);
+    assert!(next.permit.id > old.permit.id);
+    assert_eq!(f.copy().id, disk);
+}
+
+/// The host says that the VM ended while it drains or only afterwards. Either
+/// way the VM stays off during the drain and comes back beside its disk.
+#[test]
+fn a_linux_vm_comes_back_after_its_host_was_drained() {
+    for ended_during_the_drain in [true, false] {
+        let (mut f, first) = running_vm();
+        let disk = f.copy().id;
+        set_draining(&mut f, 60, true);
+        assert_eq!(still_leaving(&f), 1);
+        assert!(handed_out(&f, first));
+        if ended_during_the_drain {
+            report(&mut f.tx, first, 3, RemoteResult::Absent);
+            assert!(retired_lease(&f.tx, first));
+            f.detach(first);
+            clear_permit(&mut f, first);
+            assert_drained(&mut f, first);
+        }
+        set_draining(&mut f, 61, false);
+        if !ended_during_the_drain {
+            assert!(!runnable(&f.tx, first));
+            assert!(handed_out(&f, first));
+            report(&mut f.tx, first, 3, RemoteResult::Absent);
+            assert!(retired_lease(&f.tx, first));
+            f.detach(first);
+        }
+        assert_back(&mut f, first, disk);
+    }
+}
+
+/// The drain can begin before the host took the VM, which can take a while
+/// when its disk is prepared first.
+#[test]
+fn a_linux_vm_that_a_drain_caught_before_its_start_comes_back() {
+    for cleared_during_the_drain in [true, false] {
+        let mut f = vm_with_disk();
+        for host in [HOST, SECOND] {
+            report_features(&mut f.tx, host, &[LINUX_VM_FEATURE]);
+        }
+        drive(&mut f.tx, f.service);
+        let first = work(&f.tx, f.service, 0);
+        let disk = f.copy().id;
+        set_draining(&mut f, 60, true);
+        assert_eq!(still_leaving(&f), 1);
+        assert!(!handed_out(&f, first));
+        if cleared_during_the_drain {
+            clear_permit(&mut f, first);
+            assert_drained(&mut f, first);
+        }
+        set_draining(&mut f, 61, false);
+        assert_back(&mut f, first, disk);
+    }
 }
