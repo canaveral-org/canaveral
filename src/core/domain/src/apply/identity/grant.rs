@@ -225,12 +225,16 @@ pub(in crate::apply) fn authorize<'r>(
                                 | Collection::Secrets { .. } => {
                                     project_role == Some(ProjectRole::Admin)
                                 }
+                                // Who does not build gets the answer of a
+                                // missing one. The rule is the entry's own, so
+                                // an earlier member's edit replays as it was.
                                 Collection::Permanent { .. }
                                 | Collection::Volumes { .. }
                                 | Collection::Databases { .. }
                                 | Collection::OwnImages { .. }
-                                | Collection::VolumeSnapshots { .. }
-                                | Collection::Ephemeral { .. } => project_role.is_some(),
+                                | Collection::VolumeSnapshots { .. } => project_role
+                                    .is_some_and(|role| identity.rules().may_build(role)),
+                                Collection::Ephemeral { .. } => project_role.is_some(),
                                 Collection::LiveVolumes { .. }
                                 | Collection::VolumeReferences { .. }
                                 | Collection::VolumeEngineFloors { .. }
@@ -239,7 +243,8 @@ pub(in crate::apply) fn authorize<'r>(
                                 | Collection::PermanentLive { .. }
                                 | Collection::PermanentReconcile
                                 | Collection::HostnameReconcile
-                                | Collection::PermanentRuns { .. } => false,
+                                | Collection::PermanentRuns { .. }
+                                | Collection::ShownApps { .. } => false,
                                 Collection::Nodes
                                 | Collection::Operators
                                 | Collection::JoinTokens
@@ -318,6 +323,46 @@ pub(in crate::apply) fn project_membership(
         return Err(ErrorCode::NotFound.into());
     };
     Ok((object, member))
+}
+
+/// Whether the account is a member of the project, in any role.
+pub(in crate::apply) fn in_project(
+    reader: &impl Reader,
+    account: Uuid,
+    project: ProjectScope,
+) -> StorageResult<bool> {
+    let Some(Resource::OrganisationMember(member)) = grant(
+        reader,
+        OrganisationGrantKey::new(project.organisation_id, account),
+    )?
+    else {
+        return Ok(false);
+    };
+    Ok(grant(reader, ProjectGrantKey::new(project, member.id))?.is_some())
+}
+
+/// The names of the project's admins, in order.
+pub(in crate::apply) fn project_admin_names(
+    reader: &impl Reader,
+    project: ProjectScope,
+) -> Decision<Vec<String>> {
+    let mut names = Vec::new();
+    tenant::any_object(
+        reader,
+        Collection::ProjectMembers { project },
+        |_, resource| {
+            if let Resource::ProjectMember(member) = resource {
+                if member.role == ProjectRole::Admin {
+                    if let Some(account) = project_member_account(reader, &member)? {
+                        names.push(account_name(reader, account)?);
+                    }
+                }
+            }
+            Ok(false)
+        },
+    )?;
+    names.sort();
+    Ok(names)
 }
 
 /// Whether the organisation exists and is active.

@@ -23,14 +23,10 @@ impl Socket<'_> {
         method: &str,
         message: impl Message,
     ) -> Result<Option<T>, Error> {
-        match self
-            .invoke_stream(namespace, service, method, message)
-            .await?
-        {
-            None => Ok(None),
-            Some(mut records) if records.len() == 1 => Ok(records.pop()),
-            _ => Err(Error::EngineUnavailable),
-        }
+        single(
+            self.invoke_stream(namespace, service, method, message)
+                .await?,
+        )
     }
 
     pub(super) async fn invoke_stream<T: Message + Default>(
@@ -41,20 +37,26 @@ impl Socket<'_> {
         message: impl Message,
     ) -> Result<Option<Vec<T>>, Error> {
         let run = async {
-            let (mut client, _driver) = self.connect().await?;
-            let request = request(namespace, service, method, message, Some("8S"))?;
-            decode(client.send_request(request).await, service, method).await
+            let (client, _driver) = self.connect().await?;
+            exchange(client, namespace, service, method, message).await
         };
-        tokio::time::timeout(Duration::from_secs(8), run)
-            .await
-            .map_err(|_| Error::EngineUnavailable)?
+        bounded(run).await
+    }
+
+    /// One verified connection for several calls. A new connection costs the
+    /// engine and this process more than a call on it, so a look at a running
+    /// replica, which happens several times a second, opens only one.
+    pub(super) async fn open(&self) -> Result<Connection, Error> {
+        let (client, driver) = bounded(self.connect()).await?;
+        Ok(Connection {
+            client,
+            _driver: driver,
+        })
     }
 
     pub(super) async fn watch_exit(&self, namespace: &str, id: &str) -> Result<ExitWatch, Error> {
         use super::wire as w;
-        let (mut client, driver) = tokio::time::timeout(Duration::from_secs(8), self.connect())
-            .await
-            .map_err(|_| Error::EngineUnavailable)??;
+        let (mut client, driver) = bounded(self.connect()).await?;
         let request = request(namespace, w::TASKS, "Wait", w::Name::from(id), None)?;
         // Queue the Wait before the caller can send Start. Hyper dispatches
         // synchronously here and returns a future for the eventual response.
@@ -102,11 +104,75 @@ impl Socket<'_> {
         }
         self.cgroups.require_outside(&pid.to_string())?;
         self.cgroups.require_outside("self")?;
-        let (client, connection) = http2::handshake(TokioExecutor::new(), TokioIo::new(stream))
-            .await
-            .map_err(|_| Error::EngineUnavailable)?;
-        let driver = AbortOnDrop(tokio::spawn(connection).abort_handle());
-        Ok((client, driver))
+        handshake(stream).await
+    }
+}
+
+async fn handshake(
+    stream: UnixStream,
+) -> Result<(http2::SendRequest<Full<Bytes>>, AbortOnDrop), Error> {
+    let (client, connection) = http2::handshake(TokioExecutor::new(), TokioIo::new(stream))
+        .await
+        .map_err(|_| Error::EngineUnavailable)?;
+    let driver = AbortOnDrop(tokio::spawn(connection).abort_handle());
+    Ok((client, driver))
+}
+
+/// A connection whose peer was verified when it opened. It ends with that peer:
+/// later calls fail and never reach another engine.
+pub(super) struct Connection {
+    client: http2::SendRequest<Full<Bytes>>,
+    _driver: AbortOnDrop,
+}
+
+impl Connection {
+    pub(super) async fn invoke<T: Message + Default>(
+        &self,
+        namespace: &str,
+        service: &str,
+        method: &str,
+        message: impl Message,
+    ) -> Result<Option<T>, Error> {
+        single(
+            self.invoke_stream(namespace, service, method, message)
+                .await?,
+        )
+    }
+
+    pub(super) async fn invoke_stream<T: Message + Default>(
+        &self,
+        namespace: &str,
+        service: &str,
+        method: &str,
+        message: impl Message,
+    ) -> Result<Option<Vec<T>>, Error> {
+        let client = self.client.clone();
+        bounded(exchange(client, namespace, service, method, message)).await
+    }
+}
+
+async fn bounded<T>(work: impl std::future::Future<Output = Result<T, Error>>) -> Result<T, Error> {
+    tokio::time::timeout(Duration::from_secs(8), work)
+        .await
+        .map_err(|_| Error::EngineUnavailable)?
+}
+
+async fn exchange<T: Message + Default>(
+    mut client: http2::SendRequest<Full<Bytes>>,
+    namespace: &str,
+    service: &str,
+    method: &str,
+    message: impl Message,
+) -> Result<Option<Vec<T>>, Error> {
+    let request = request(namespace, service, method, message, Some("8S"))?;
+    decode(client.send_request(request).await, service, method).await
+}
+
+fn single<T>(records: Option<Vec<T>>) -> Result<Option<T>, Error> {
+    match records {
+        None => Ok(None),
+        Some(mut records) if records.len() == 1 => Ok(records.pop()),
+        _ => Err(Error::EngineUnavailable),
     }
 }
 
@@ -228,6 +294,80 @@ async fn decode<T: Message + Default>(
             } else {
                 Err(Error::EngineUnavailable)
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::native::wire as w;
+    use hyper::{body::Incoming, service::service_fn, Response};
+    use std::convert::Infallible;
+    use std::sync::{Arc, Mutex};
+
+    /// Answers a namespace listing and a missing container on one stream.
+    async fn engine(stream: UnixStream, asked: Arc<Mutex<Vec<String>>>) {
+        let answer = service_fn(move |request: Request<Incoming>| {
+            let path = request.uri().path().to_owned();
+            asked.lock().unwrap().push(path.clone());
+            async move {
+                let reply = Response::builder().header("content-type", "application/grpc");
+                let (status, body) = if path.ends_with("Namespaces/List") {
+                    // A message of 9 bytes: one namespace with the name "org-1".
+                    let mut body = vec![0, 0, 0, 0, 9, 0x0a, 7, 0x0a, 5];
+                    body.extend(b"org-1");
+                    ("0", body)
+                } else {
+                    ("5", Vec::new())
+                };
+                let reply = reply.header("grpc-status", status);
+                Ok::<_, Infallible>(reply.body(Full::new(Bytes::from(body))).unwrap())
+            }
+        });
+        let _ = hyper::server::conn::http2::Builder::new(TokioExecutor::new())
+            .serve_connection(TokioIo::new(stream), answer)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn a_look_asks_everything_on_one_connection_and_never_reaches_another_engine() {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let server = tokio::spawn(engine(theirs, Arc::clone(&asked)));
+        let (client, driver) = handshake(ours).await.unwrap();
+        let connection = Connection {
+            client,
+            _driver: driver,
+        };
+        let list = || connection.invoke::<w::Namespaces>("o", w::NAMESPACES, "List", w::Empty {});
+        let get = || {
+            let name = w::Name::from("web");
+            connection.invoke::<w::ContainerReply>("o", w::CONTAINERS, "Get", name)
+        };
+        // Answers and refusals both leave the connection usable.
+        for _ in 0..3 {
+            let listing = list().await.unwrap().unwrap();
+            assert_eq!(listing.namespaces[0].name, "org-1");
+            assert!(get().await.unwrap().is_none());
+        }
+        assert_eq!(asked.lock().unwrap().len(), 6);
+        // Once that engine is gone, a call fails. It is not asked elsewhere.
+        server.abort();
+        let _ = server.await;
+        assert!(matches!(list().await, Err(Error::EngineUnavailable)));
+        assert_eq!(asked.lock().unwrap().len(), 6);
+    }
+
+    #[test]
+    fn a_call_with_one_answer_refuses_several() {
+        assert_eq!(single::<u8>(None).unwrap(), None);
+        assert_eq!(single(Some(vec![7])).unwrap(), Some(7));
+        for records in [vec![], vec![1, 2]] {
+            assert!(matches!(
+                single(Some(records)),
+                Err(Error::EngineUnavailable)
+            ));
         }
     }
 }

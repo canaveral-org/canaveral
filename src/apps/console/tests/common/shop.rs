@@ -3,10 +3,13 @@
 
 use std::{thread, time::Duration};
 
-use canaveral_sdk::testing::{FakeReply, FakeResponse};
+use canaveral_sdk::testing::{FakeReply, FakeRequest, FakeResponse};
 use serde_json::{json, Value};
 
-use super::fixture::{no_use, Fixture, IMAGE, LAB, NODE_ONE, NODE_TWO, PROJECT};
+use super::fixture::{
+    app, no_use, secret, with_secrets, Fixture, DATABASE_PASSWORD, IMAGE, LAB, MAIL_KEY, NODE_ONE,
+    NODE_TWO, PROJECT,
+};
 
 /// What a service of the shop has besides itself.
 struct Part {
@@ -96,14 +99,17 @@ pub fn id(kind: u8, number: usize) -> String {
 }
 
 /// The things of a shop, as each of them is read alone.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Shop {
     pub services: Vec<Value>,
     pub vms: Vec<Value>,
     pub volumes: Vec<Value>,
     pub routes: Vec<Value>,
+    pub secrets: Vec<Value>,
     /// Where the project keeps its blocks.
     pub places: Vec<Value>,
+    /// What the project shows to its members, for someone who chooses that.
+    pub apps: Option<Value>,
 }
 
 impl Shop {
@@ -119,6 +125,19 @@ impl Shop {
         }
         assert_eq!(shop.len(), blocks, "the shop has no more parts");
         shop
+    }
+
+    /// With a password that the first two services read, and a key that none
+    /// does.
+    pub fn with_secrets(mut self) -> Self {
+        for service in self.services.iter_mut().take(2) {
+            *service = with_secrets(service.take(), &[DATABASE_PASSWORD]);
+        }
+        self.secrets = vec![
+            secret(DATABASE_PASSWORD, "database-password", 3),
+            secret(MAIL_KEY, "mail-key", 1),
+        ];
+        self
     }
 
     /// Adds a service without a volume or an address. Answers its ID.
@@ -233,15 +252,24 @@ impl Shop {
                 }] } } },
         }));
         if let Some((_, size)) = folder {
+            // The third is nearly full, and the others have room.
+            let percent = if number == 3 {
+                95
+            } else {
+                20 + number as u64 * 3 % 50
+            };
+            let used = (size << 30) / 100 * percent;
             self.volumes.push(json!({
                 "id": volume, "version": 1, "generation": 1, "state": "desired",
                 "project": scope,
-                "managedBy": { "kind": "direct" }, "drift": null, "usage": null,
-                "spec": { "name": part.name, "sizeBytes": size << 30,
+                "managedBy": { "kind": "direct" }, "drift": null,
+                "usage": { "totalBytes": size << 30, "usedBytes": used,
+                           "availableBytes": (size << 30) - used },
+                "spec": { "name": format!("{}-data", part.name), "sizeBytes": size << 30,
                           "placement": { "kind": "local", "nodeId": node(0) } },
                 "observed": { "attached": true, "copyId": id(0x4c, number),
                               "sizeBytes": size << 30 },
-                "conditions": [],
+                "conditions": if number == 3 { json!(["nearly_full"]) } else { json!([]) },
             }));
         }
         if let Some(hostname) = hostname {
@@ -292,10 +320,33 @@ impl Shop {
         }
         fixture.api.reply("listVms", page(&self.vms));
         fixture.api.reply("listVolumes", page(&self.volumes));
+        fixture.api.reply("listSecrets", page(&self.secrets));
         let places = json!({ "places": self.places });
         fixture
             .api
             .reply("getProjectCanvas", FakeResponse::new(200, places));
+        self.answer_apps(fixture);
+    }
+
+    fn answer_apps(&self, fixture: &Fixture) {
+        match &self.apps {
+            Some(apps) => {
+                let apps = FakeResponse::new(200, apps.clone());
+                fixture.api.reply("listShownApps", apps);
+            }
+            None => fixture.answer_no_choice(),
+        }
+    }
+
+    /// Shows a service to the members, of whom one says that it does not work.
+    pub fn report(&mut self, service: usize) {
+        let id = self.services[service]["id"].as_str().expect("an ID");
+        let mut app = app(id, "Lunch list", "works");
+        app["reportedAt"] = json!(1_880);
+        app["reportedBy"] = json!("Lin Example");
+        self.apps = Some(json!({
+            "items": [app], "manages": true, "admins": ["Ada Example"], "clock": 2_000,
+        }));
     }
 
     /// Takes in the service that the Console asked for, healthy at once.
@@ -312,7 +363,14 @@ impl Shop {
             thread::sleep(Duration::from_millis(1));
             request()
         });
-        let request = request.expect("a service is created");
+        let service = self.take_in(&request.expect("a service is created"));
+        self.answer(fixture);
+        self.answer_panel(fixture, self.services.len() - 1);
+        answer.send(FakeResponse::new(201, service));
+    }
+
+    /// Takes in the service of this request, healthy at once.
+    pub fn take_in(&mut self, request: &FakeRequest) -> Value {
         let id = request.path.rsplit('/').next().unwrap().to_owned();
         let asked = &request.body["spec"];
         let mut service = Self::new(1).services.remove(0);
@@ -329,9 +387,7 @@ impl Shop {
             all.truncate(copies.unwrap() as usize);
         }
         self.services.push(service.clone());
-        self.answer(fixture);
-        self.answer_panel(fixture, self.services.len() - 1);
-        answer.send(FakeResponse::new(201, service));
+        service
     }
 
     /// Answers the reads of the panel of one service, which are its own.
@@ -351,6 +407,7 @@ impl Shop {
             fixture.api.reply("getServiceMetrics", used);
         }
         self.answer_lists(fixture);
+        self.answer_apps(fixture);
     }
 
     /// Answers the lists that the panel shares with other screens. The Console
@@ -361,6 +418,7 @@ impl Shop {
             ("listRoutes", &self.routes),
             ("listVms", &self.vms),
             ("listVolumes", &self.volumes),
+            ("listSecrets", &self.secrets),
         ] {
             let page = json!({ "items": items, "nextCursor": null, "watchCursor": "c1" });
             fixture.api.reply(operation, FakeResponse::new(200, page));

@@ -440,7 +440,9 @@
                         "volume_snapshot_in_progress",
                         "volume_snapshot_in_use",
                         "volume_snapshot_not_ready",
-                        "volume_snapshot_unsupported"
+                        "volume_snapshot_unsupported",
+                        "app_limit",
+                        "app_target_invalid"
                       ]
                     },
                     "status": {
@@ -1086,6 +1088,40 @@
         ],
         "type": "object"
       },
+      "AppFavourite": {
+        "additionalProperties": false,
+        "properties": {
+          "favourite": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "favourite"
+        ],
+        "type": "object"
+      },
+      "AppIcon": {
+        "description": "A drawing from Canaveral's own set.",
+        "enum": [
+          "app",
+          "book",
+          "calendar",
+          "camera",
+          "chart",
+          "chat",
+          "checklist",
+          "code",
+          "document",
+          "folder",
+          "game",
+          "home",
+          "mail",
+          "music",
+          "shop",
+          "video"
+        ],
+        "type": "string"
+      },
       "AppId": {
         "additionalProperties": false,
         "properties": {
@@ -1256,6 +1292,87 @@
         ],
         "type": "object"
       },
+      "AppState": {
+        "description": "starting is an app that has not worked yet, updating is one whose new version has not worked yet, and broken is one that stopped or did not come up in ten minutes.",
+        "enum": [
+          "works",
+          "starting",
+          "updating",
+          "broken"
+        ],
+        "type": "string"
+      },
+      "AppTarget": {
+        "description": "What opens. A port opens through Canaveral; an address is a public route of the project.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "port"
+              },
+              "port": {
+                "maxLength": 63,
+                "minLength": 1,
+                "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "port"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "address"
+              },
+              "routeId": {
+                "$ref": "#/components/schemas/Id"
+              }
+            },
+            "required": [
+              "kind",
+              "routeId"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "AppTile": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "description": "One sentence that says what the app is for.",
+            "maxLength": 160,
+            "minLength": 1,
+            "pattern": "[^\\s]",
+            "type": "string"
+          },
+          "icon": {
+            "$ref": "#/components/schemas/AppIcon"
+          },
+          "name": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "[^\\s]",
+            "type": "string"
+          },
+          "opens": {
+            "$ref": "#/components/schemas/AppTarget"
+          }
+        },
+        "required": [
+          "name",
+          "icon",
+          "description",
+          "opens"
+        ],
+        "type": "object"
+      },
       "BearerSession": {
         "additionalProperties": false,
         "properties": {
@@ -1324,7 +1441,8 @@
           "vm",
           "route",
           "volume",
-          "database"
+          "database",
+          "secret"
         ],
         "type": "string"
       },
@@ -4363,6 +4481,8 @@
           "membership_fanout_exceeded",
           "last_owner",
           "last_admin",
+          "app_limit",
+          "app_target_invalid",
           "last_operator",
           "cursor_expired",
           "version_conflict",
@@ -5912,6 +6032,41 @@
         ],
         "type": "string"
       },
+      "LeavingHow": {
+        "description": "moves: another copy serves elsewhere before this one stops. waits_with_data: its data is on this node, so it stops last and starts again when the node is back. stops: a virtual machine, which stops at once. ends: borrowed work, which ends by itself.",
+        "enum": [
+          "moves",
+          "waits_with_data",
+          "stops",
+          "ends"
+        ],
+        "type": "string"
+      },
+      "LeavingWork": {
+        "additionalProperties": false,
+        "description": "Borrowed work ends at the latest at the time in until, unless it is renewed.",
+        "properties": {
+          "how": {
+            "$ref": "#/components/schemas/LeavingHow"
+          },
+          "onlyCopy": {
+            "description": "The app has no other copy.",
+            "type": "boolean"
+          },
+          "until": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "work": {
+            "$ref": "#/components/schemas/WorkRef"
+          }
+        },
+        "required": [
+          "work",
+          "how",
+          "onlyCopy"
+        ],
+        "type": "object"
+      },
       "LifecycleSnapshot": {
         "additionalProperties": false,
         "description": "Reserved. lifecycle.snapshot returns capability_unsupported.",
@@ -5935,6 +6090,35 @@
         },
         "required": [
           "snapshot"
+        ],
+        "type": "object"
+      },
+      "MaintenanceBlockReason": {
+        "description": "other_node_down: another node is not back. other_node_draining: another node is being emptied. control_majority: too few nodes with the control role would be left. app_not_ready: a copy of an app on another node, or on none, does not serve. no_room: a copy that runs here fits on no other node.",
+        "enum": [
+          "other_node_down",
+          "other_node_draining",
+          "control_majority",
+          "app_not_ready",
+          "no_room"
+        ],
+        "type": "string"
+      },
+      "MaintenanceBlocker": {
+        "additionalProperties": false,
+        "properties": {
+          "nodeId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/MaintenanceBlockReason"
+          },
+          "work": {
+            "$ref": "#/components/schemas/WorkRef"
+          }
+        },
+        "required": [
+          "reason"
         ],
         "type": "object"
       },
@@ -7236,6 +7420,92 @@
           "unknown"
         ]
       },
+      "NodeMaintenance": {
+        "additionalProperties": false,
+        "properties": {
+          "blockers": {
+            "description": "Empty when nothing outside this node stops it from going down.",
+            "items": {
+              "$ref": "#/components/schemas/MaintenanceBlocker"
+            },
+            "type": "array"
+          },
+          "control": {
+            "description": "The node has the control role.",
+            "type": "boolean"
+          },
+          "draining": {
+            "type": "boolean"
+          },
+          "host": {
+            "description": "The node has a host role. One without runs no work, so it is never drained.",
+            "type": "boolean"
+          },
+          "leaving": {
+            "description": "What still runs on this node. A draining node can go down once this is empty.",
+            "items": {
+              "$ref": "#/components/schemas/LeavingWork"
+            },
+            "type": "array"
+          },
+          "name": {
+            "$ref": "#/components/schemas/Name"
+          },
+          "nodeId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "notBack": {
+            "description": "Empty once the node is back.",
+            "items": {
+              "$ref": "#/components/schemas/NotBackReason"
+            },
+            "type": "array"
+          },
+          "pausesControl": {
+            "description": "While this node is down the cluster decides nothing, because it has one or two nodes with the control role. Running apps go on.",
+            "type": "boolean"
+          },
+          "software": {
+            "$ref": "#/components/schemas/NodeSoftware"
+          },
+          "starting": {
+            "description": "Copies on this node that do not serve yet.",
+            "items": {
+              "$ref": "#/components/schemas/WorkRef"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "nodeId",
+          "name",
+          "control",
+          "host",
+          "draining",
+          "software",
+          "notBack",
+          "starting",
+          "blockers",
+          "leaving",
+          "pausesControl"
+        ],
+        "type": "object"
+      },
+      "NodeMaintenanceReport": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/NodeMaintenance"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "NodeMetrics": {
         "additionalProperties": false,
         "properties": {
@@ -7310,6 +7580,70 @@
         ],
         "type": "object"
       },
+      "NodeNetwork": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "description": "What a person should know when outcome is not answered.",
+            "type": "string"
+          },
+          "network": {
+            "$ref": "#/components/schemas/NodeNetworkReport"
+          },
+          "nodeId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/NodeLookOutcome"
+          }
+        },
+        "required": [
+          "nodeId",
+          "outcome"
+        ],
+        "type": "object"
+      },
+      "NodeNetworkChange": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id",
+            "description": "The Operation-Id of the setNodeNetwork that started it."
+          },
+          "message": {
+            "description": "Why the machine went back.",
+            "maxLength": 512,
+            "type": "string"
+          },
+          "state": {
+            "description": "trying means that the machine finds out whether the settings work. waiting means that they seem to work and that it goes back in at most two minutes, unless somebody sends keepNodeNetwork. kept means that they stay, also after a restart. undone means that the machine went back.",
+            "enum": [
+              "trying",
+              "waiting",
+              "kept",
+              "undone"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "state"
+        ],
+        "type": "object"
+      },
+      "NodeNetworkKeepRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "changeId": {
+            "$ref": "#/components/schemas/Id",
+            "description": "The id of the change that getNodeNetwork returned. When the machine tries another one by now, or went back, it does nothing."
+          }
+        },
+        "required": [
+          "changeId"
+        ],
+        "type": "object"
+      },
       "NodeNetworkPort": {
         "additionalProperties": false,
         "properties": {
@@ -7364,6 +7698,70 @@
           "addresses",
           "gateways",
           "nameServers"
+        ],
+        "type": "object"
+      },
+      "NodeNetworkReport": {
+        "additionalProperties": false,
+        "properties": {
+          "change": {
+            "$ref": "#/components/schemas/NodeNetworkChange",
+            "description": "The last change since the machine started."
+          },
+          "settings": {
+            "$ref": "#/components/schemas/NodeNetworkSettings",
+            "description": "The settings in use. Absent when every port asks its network for an address."
+          }
+        },
+        "type": "object"
+      },
+      "NodeNetworkRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "bootId": {
+            "$ref": "#/components/schemas/Id",
+            "description": "The bootId that getNodeSystem returned."
+          },
+          "settings": {
+            "$ref": "#/components/schemas/NodeNetworkSettings",
+            "description": "Without it, every port asks its network for an address again. That also drops a Wi-Fi network that somebody chose on the machine."
+          }
+        },
+        "required": [
+          "bootId"
+        ],
+        "type": "object"
+      },
+      "NodeNetworkSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "description": "With the length of the prefix, for example 192.0.2.5/24. Without it, the network gives one.",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "nameServers": {
+            "description": "The DNS servers. Without any, those of the network count. With an address of its own, a machine without any finds no names.",
+            "items": {
+              "maxLength": 64,
+              "type": "string"
+            },
+            "maxItems": 3,
+            "type": "array"
+          },
+          "port": {
+            "description": "The hardwareAddress that getNodeHardware returned.",
+            "pattern": "^[0-9a-f]{2}(:[0-9a-f]{2}){5}$",
+            "type": "string"
+          },
+          "router": {
+            "description": "The way out of the network. Only with an address.",
+            "maxLength": 64,
+            "type": "string"
+          }
+        },
+        "required": [
+          "port"
         ],
         "type": "object"
       },
@@ -7568,6 +7966,19 @@
         ],
         "type": "object"
       },
+      "NodeSoftware": {
+        "additionalProperties": false,
+        "description": "What runs on a node. A node from before these reports has neither program.",
+        "properties": {
+          "daemon": {
+            "$ref": "#/components/schemas/RunningProgram"
+          },
+          "executor": {
+            "$ref": "#/components/schemas/RunningProgram"
+          }
+        },
+        "type": "object"
+      },
       "NodeState": {
         "enum": [
           "joining",
@@ -7619,7 +8030,7 @@
             "type": "string"
           },
           "outcome": {
-            "description": "What became of this request. An earlier one with the same Operation-Id may have ended differently. accepted means that the machine does it. changed means that what the request names is not there any more, for example because the machine restarted, and it did nothing. unsupported means that its system cannot do this. busy means that it is about to restart or shut down already. refused means that it could not start it. undelivered means that it did not get this request, because it is silent or did not collect it. unknown means that it collected the request and did not answer, so that it may do it.",
+            "description": "What became of this request. An earlier one with the same Operation-Id may have ended differently. accepted means that the machine does it. changed means that what the request names is not there any more, for example because the machine restarted, and it did nothing. unsupported means that its system cannot do this. busy means that it is about to restart or shut down, or still tries other network settings. refused means that it could not start it. undelivered means that it did not get this request, because it is silent or did not collect it. unknown means that it collected the request and did not answer, so that it may do it.",
             "enum": [
               "accepted",
               "changed",
@@ -7858,6 +8269,16 @@
           "headroom"
         ],
         "type": "object"
+      },
+      "NotBackReason": {
+        "description": "fenced: the cluster took it for lost and shut it out. no_contact: it has not reported for 45 seconds, or it has the control role and its own copy of the stored state is older than that. unhealthy: it reports a fault, such as a full disk. just_started: it started less than 20 seconds ago, so what is known about its apps can still be from before that.",
+        "enum": [
+          "fenced",
+          "no_contact",
+          "unhealthy",
+          "just_started"
+        ],
+        "type": "string"
       },
       "Operator": {
         "additionalProperties": false,
@@ -8567,7 +8988,7 @@
           "secrets": {
             "description": "Secrets of this project. Naming one, or changing a service that names one, needs a project admin or a key with secret:use. Whoever can change the image can read them.",
             "items": {
-              "$ref": "#/components/schemas/SecretRef"
+              "$ref": "#/components/schemas/ServiceSecretRef"
             },
             "maxItems": 8,
             "minItems": 0,
@@ -10256,6 +10677,34 @@
         ],
         "type": "object"
       },
+      "RunningProgram": {
+        "additionalProperties": false,
+        "description": "The start time is by the node's own clock and changes with every start.",
+        "properties": {
+          "build": {
+            "description": "The first 16 hexadecimal digits of the SHA-256 of the program file.",
+            "pattern": "^[0-9a-f]{16}$",
+            "type": "string"
+          },
+          "startedAt": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "stateFormat": {
+            "description": "The version of the stored state this program reads and writes. Nodes with the control role and different versions cannot copy it to each other.",
+            "maximum": 4294967295,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "startedAt"
+        ],
+        "type": "object"
+      },
       "RunningWork": {
         "additionalProperties": false,
         "properties": {
@@ -10351,7 +10800,7 @@
         "type": "object"
       },
       "SecretRef": {
-        "description": "A secret by ID. Services cannot use secrets yet, so a service that names one does not start.",
+        "description": "A secret by ID. The container reads its value from `/run/secrets/<name>`.",
         "properties": {
           "id": {
             "$ref": "#/components/schemas/Id"
@@ -10368,6 +10817,15 @@
         "properties": {
           "id": {
             "$ref": "#/components/schemas/Id"
+          },
+          "leftOn": {
+            "description": "The machines that received the current value for a service and that an operator has since removed. A stolen or lost machine is named only after that. Whoever has such a machine may know the value: withdraw it where it is used and store a new one. Only a new value clears this. A machine that was ever a control node may have been able to read every secret, also those that do not name it: replace all of them. Absent when there is no such machine, and in events.",
+            "items": {
+              "$ref": "#/components/schemas/Id"
+            },
+            "minItems": 1,
+            "type": "array",
+            "uniqueItems": true
           },
           "name": {
             "$ref": "#/components/schemas/SecretName"
@@ -10808,6 +11266,25 @@
         ],
         "type": "object"
       },
+      "ServiceSecretRef": {
+        "description": "A secret by ID. The container reads its value from `/run/secrets/<name>`. With environmentVariable it also gets the value as that variable.",
+        "properties": {
+          "environmentVariable": {
+            "description": "For programs that read a password only from their environment. Every process that the program starts inherits it, so prefer the file where the program can read one. The name must not be in environment too, and it replaces a variable of the image. The value must not contain a zero byte, or the container does not start.",
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+            "type": "string"
+          },
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
       "ServiceSpec": {
         "properties": {
           "name": {
@@ -11190,6 +11667,117 @@
         "required": [
           "addresses",
           "ports"
+        ],
+        "type": "object"
+      },
+      "ShownApp": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "favourite": {
+            "description": "Whether the caller chose it.",
+            "type": "boolean"
+          },
+          "icon": {
+            "$ref": "#/components/schemas/AppIcon"
+          },
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "name": {
+            "type": "string"
+          },
+          "opens": {
+            "$ref": "#/components/schemas/AppTarget"
+          },
+          "reportedAt": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the admins were told that the app does not work."
+          },
+          "reportedBy": {
+            "description": "Who told the admins. Only for an admin.",
+            "type": "string"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Since when a broken app does not work, when that is known."
+          },
+          "state": {
+            "$ref": "#/components/schemas/AppState"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "format": "uri",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The public address that opens the app. An app that opens a port has none."
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "icon",
+          "description",
+          "state",
+          "since",
+          "url",
+          "favourite",
+          "reportedAt"
+        ],
+        "type": "object"
+      },
+      "ShownApps": {
+        "additionalProperties": false,
+        "description": "The apps of a project. clock is the installation clock at the time of the answer. Compare since and reportedAt of an app with it.",
+        "properties": {
+          "admins": {
+            "description": "The names of the project's admins.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "clock": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ShownApp"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "manages": {
+            "description": "Whether the caller chooses what the project shows. Only its admins do.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "manages",
+          "admins",
+          "clock"
         ],
         "type": "object"
       },
@@ -11818,7 +12406,7 @@
         "type": "integer"
       },
       "VolumeCondition": {
-        "description": "Allocation pending waits for the storage host allocator to plan and commit a copy. Engine refused and stale copy are recovery conditions. Nearly full means that less than a tenth is free. Restore pending means that the snapshot is not in the volume yet.",
+        "description": "Allocation pending waits for the storage host allocator to plan and commit a copy. Engine refused and stale copy are recovery conditions. Nearly full means that less than a tenth is free. Restore pending means that the snapshot is not in the volume yet. Node full means that the disk of its host has no room for the volume or for its growth. The host tries again until there is, and the data already in the volume is safe.",
         "enum": [
           "allocation_pending",
           "provision_pending",
@@ -11831,6 +12419,7 @@
           "stale_copy",
           "management_drift",
           "nearly_full",
+          "node_full",
           "restore_pending"
         ],
         "type": "string"
@@ -15368,6 +15957,70 @@
         "x-domain-binding": "Mutation::AddModel"
       }
     },
+    "/node-maintenance": {
+      "get": {
+        "description": "Lists the active nodes in the order to update them, which is first those with the control role. For each node it says what runs there, whether the node is back after a restart, what outside the node stops it from going down, and what still runs on it. Drain a node, wait until its leaving list is empty, and only then stop it. This read changes nothing. Work of a project the operator has no role in is listed without its project, ID and name.",
+        "operationId": "getNodeMaintenance",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeMaintenanceReport"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Read whether each node can go down now, and whether it is back",
+        "x-authorization": [
+          {
+            "action": "read_node",
+            "actors": [
+              "operator"
+            ],
+            "scope": "installation"
+          }
+        ],
+        "x-domain-binding": "QueryKind::NodeMaintenance"
+      }
+    },
     "/node-metrics": {
       "get": {
         "description": "The newest measured use of every machine in one answer, without pages. The answering control node keeps these numbers in memory only.",
@@ -16664,6 +17317,227 @@
           "$ref": "#/components/parameters/nodeId"
         }
       ]
+    },
+    "/nodes/{nodeId}/system/network": {
+      "get": {
+        "description": "The settings that somebody chose for a machine that runs Canaveral OS, and what happened to the last change, asked from the machine now. getNodeHardware shows the ports with their present addresses.",
+        "operationId": "getNodeNetwork",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeNetwork"
+                }
+              }
+            },
+            "description": "What the machine said. Read outcome, because only answered comes with the rest."
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Read the network settings of one machine",
+        "x-authorization": [
+          {
+            "action": "read_node",
+            "actors": [
+              "operator"
+            ],
+            "scope": "visible"
+          }
+        ],
+        "x-domain-binding": "NodeLocal::NodeSystem"
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/nodeId"
+        }
+      ],
+      "put": {
+        "description": "Tries settings for one network port of a machine that runs Canaveral OS, in place of the ones that somebody chose earlier. Every other port asks its network for an address. The machine goes back to the earlier settings by itself when the new ones do not work, when it restarts, or when nobody sends keepNodeNetwork within two minutes after they start to work. Read getNodeNetwork to see how far it is. A Wi-Fi port stays with its Wi-Fi network.",
+        "operationId": "setNodeNetwork",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NodeNetworkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeSystemReceipt"
+                }
+              }
+            },
+            "description": "What became of the request. Read outcome, because only accepted means that the machine does it."
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Try new network settings on one machine",
+        "x-authorization": [
+          {
+            "action": "manage_cluster",
+            "actors": [
+              "operator"
+            ],
+            "scope": "installation"
+          }
+        ],
+        "x-domain-binding": "NodeLocal::NodeSystem"
+      }
+    },
+    "/nodes/{nodeId}/system/network/keep": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/nodeId"
+        }
+      ],
+      "post": {
+        "description": "Keeps the settings that setNodeNetwork started to try. Send it only after getNodeNetwork showed the state waiting, because this request then shows that the machine can still be reached.",
+        "operationId": "keepNodeNetwork",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NodeNetworkKeepRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeSystemReceipt"
+                }
+              }
+            },
+            "description": "What became of the request. Read outcome, because only accepted means that the machine does it."
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Keep the new network settings of one machine",
+        "x-authorization": [
+          {
+            "action": "manage_cluster",
+            "actors": [
+              "operator"
+            ],
+            "scope": "installation"
+          }
+        ],
+        "x-domain-binding": "NodeLocal::NodeSystem"
+      }
     },
     "/nodes/{nodeId}/system/restart": {
       "parameters": [
@@ -19303,6 +20177,518 @@
         "x-domain-binding": "Mutation::CreateProject"
       }
     },
+    "/organisations/{organisationId}/projects/{projectId}/apps": {
+      "get": {
+        "description": "Returns every shown app with its current state and the names of the project's admins. It says nothing about the project's other services. Only an admin receives what an app opens and who reported it.",
+        "operationId": "listShownApps",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShownApps"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "List the apps a project shows to its members",
+        "x-authorization": [
+          {
+            "action": "read_apps",
+            "actors": [
+              "project_admin",
+              "member"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "QueryKind::ShownApps"
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "organisationId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        },
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        }
+      ]
+    },
+    "/organisations/{organisationId}/projects/{projectId}/apps/{resourceId}": {
+      "delete": {
+        "description": "Forgets the tile, its favourites and its report. The service keeps running, and a public address stays open to anyone who knows it.",
+        "operationId": "hideApp",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Members no longer see the app"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Stop showing a service to the project's members",
+        "x-authorization": [
+          {
+            "action": "manage_apps",
+            "actors": [
+              "project_admin"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "Mutation::HideApp"
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "organisationId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        },
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        },
+        {
+          "in": "path",
+          "name": "resourceId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        }
+      ],
+      "put": {
+        "description": "Creates or replaces the tile of the service with this ID. Favourites and a standing report are kept. A public address must be a public route of the same project to this service. A project can show 50 apps.",
+        "operationId": "showApp",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppTile"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Members see the app"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Show a service to the project's members",
+        "x-authorization": [
+          {
+            "action": "manage_apps",
+            "actors": [
+              "project_admin"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "Mutation::ShowApp"
+      }
+    },
+    "/organisations/{organisationId}/projects/{projectId}/apps/{resourceId}/favourite": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "organisationId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        },
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        },
+        {
+          "in": "path",
+          "name": "resourceId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        }
+      ],
+      "put": {
+        "description": "Changes the caller's own choice only.",
+        "operationId": "setAppFavourite",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppFavourite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Accepted"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Choose whether an app is one of your favourites",
+        "x-authorization": [
+          {
+            "action": "use_apps",
+            "actors": [
+              "project_admin",
+              "member"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "Mutation::SetAppFavourite"
+      }
+    },
+    "/organisations/{organisationId}/projects/{projectId}/apps/{resourceId}/report": {
+      "delete": {
+        "operationId": "clearAppReport",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The report is gone"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Clear the report about an app",
+        "x-authorization": [
+          {
+            "action": "manage_apps",
+            "actors": [
+              "project_admin"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "Mutation::ClearAppReport"
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "organisationId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        },
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        },
+        {
+          "in": "path",
+          "name": "resourceId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        }
+      ],
+      "put": {
+        "description": "One report stands for an hour, whoever made it. Another report within that hour changes nothing.",
+        "operationId": "reportApp",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The admins see the report"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Tell the project's admins that an app does not work",
+        "x-authorization": [
+          {
+            "action": "use_apps",
+            "actors": [
+              "project_admin",
+              "member"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "Mutation::ReportApp"
+      }
+    },
     "/organisations/{organisationId}/projects/{projectId}/canvas": {
       "get": {
         "operationId": "getProjectCanvas",
@@ -19362,7 +20748,6 @@
             "action": "read_permanent",
             "actors": [
               "project_admin",
-              "member",
               "project_key"
             ],
             "scope": "project"
@@ -19537,8 +20922,7 @@
           {
             "action": "read_database",
             "actors": [
-              "project_admin",
-              "member"
+              "project_admin"
             ],
             "scope": "project"
           }
@@ -19634,8 +21018,7 @@
           {
             "action": "read_database",
             "actors": [
-              "project_admin",
-              "member"
+              "project_admin"
             ],
             "scope": "project"
           }
@@ -23157,7 +24540,6 @@
             "action": "read_permanent",
             "actors": [
               "project_admin",
-              "member",
               "project_key"
             ],
             "scope": "project"
@@ -23364,7 +24746,6 @@
             "action": "read_permanent",
             "actors": [
               "project_admin",
-              "member",
               "project_key"
             ],
             "scope": "project"
@@ -23765,7 +25146,6 @@
             "action": "read_permanent",
             "actors": [
               "project_admin",
-              "member",
               "project_key"
             ],
             "scope": "project"
@@ -24292,7 +25672,6 @@
             "action": "read_permanent",
             "actors": [
               "project_admin",
-              "member",
               "project_key"
             ],
             "scope": "project"
@@ -24424,7 +25803,7 @@
     },
     "/organisations/{organisationId}/projects/{projectId}/secrets": {
       "get": {
-        "description": "Returns names and versions. No request returns a value. Only a project admin and a key with the secret:write action see that a secret exists.",
+        "description": "Returns names and versions, and which removed machines received the current value. A stolen or lost machine counts only once an operator has removed it. No request returns a value. Only a project admin and a key with the secret:write action see that a secret exists.",
         "operationId": "listSecrets",
         "parameters": [
           {
@@ -24717,7 +26096,7 @@
         }
       ],
       "patch": {
-        "description": "The name and ID stay. Running copies of a service keep the old value until they start again.",
+        "description": "The name and ID stay. Running copies of a service keep the old value until they start again. Stop the service and start it to give all of them the new value.",
         "operationId": "replaceSecret",
         "parameters": [
           {
@@ -24827,7 +26206,7 @@
         "x-domain-binding": "Mutation::ReplaceSecret"
       },
       "put": {
-        "description": "Stores a value under a name that is unique in the project. Services cannot use secrets yet: this version stores and manages them only.\n\nThe control node that receives the value seals it before it stores or replicates anything, so the cluster's state holds only ciphertext. These limits remain. A control node that holds the secrets key can open every secret, so whoever takes over its API process can read them all. Ciphertext of a replaced or deleted value can remain in replication logs, snapshots and backups. A backup that includes the secrets key opens everything in it.\n\nNeeds a cluster with one control node for now.",
+        "description": "Stores a value under a name that is unique in the project. A container of a service that names the secret reads the value from the file `/run/secrets/<name>`. The file is in memory, belongs to the user of the container and is mounted read-only.\n\nThe control node that receives the value seals it before it stores or replicates anything, so the cluster's state holds only ciphertext. These limits remain. A control node that holds the secrets key can open every secret, so whoever takes over its API process can read them all. Ciphertext of a replaced or deleted value can remain in replication logs, snapshots and backups. A backup that includes the secrets key opens everything in it.\n\nA machine that runs the service receives the value, and its administrator can read it. The cluster records which machines received which version. A stolen machine that is powered on and reconnects before you remove it can still be given new work, and with it new secrets. After you remove a machine, replace the secrets of the services that ran on it. Do not let a machine that runs such a service hibernate: hibernation writes its memory, with the values, to disk.\n\nNeeds a cluster with one control node for now.",
         "operationId": "createSecret",
         "parameters": [
           {
@@ -25007,7 +26386,6 @@
             "action": "read_permanent",
             "actors": [
               "project_admin",
-              "member",
               "project_key"
             ],
             "scope": "project"
@@ -25228,7 +26606,6 @@
             "action": "read_permanent",
             "actors": [
               "project_admin",
-              "member",
               "project_key"
             ],
             "scope": "project"
@@ -25853,7 +27230,7 @@
     },
     "/organisations/{organisationId}/projects/{projectId}/services/{resourceId}/ports/{portName}/connect": {
       "get": {
-        "description": "Negotiate canaveral.connect.v1. Each WebSocket carries one TCP connection to one\nhealthy copy of exactly this service, on a port whose clients field is true. The API\nchecks access, picks a copy and connects to it before it accepts the upgrade, so\nevery refusal is a plain HTTP problem: client_port_closed, client_no_healthy_copy,\nclient_host_unreachable, client_connection_refused or client_connection_limit.\n\nThere is no first request. An open event confirms readiness. Binary frames contain\nbetween 1 and 32768 bytes and must fit within available send credit. A half_close\nevent ends only its sender's direction. A close control cancels the connection, and a\nclose event reports that both directions ended.\n\nThe connection ends as soon as the caller may no longer use the port, the port or the\nservice goes, or the copy is no longer healthy. A problem frame then precedes Close.\nCode 4400 means correct the framing. Codes 4401, 4403 and 4404 mean stop. Code 1013\nmeans open a new connection, which can reach another copy. A connection cannot be\nresumed. The server sends pings and closes a connection that stops answering them.\n",
+        "description": "Negotiate canaveral.connect.v1. Each WebSocket carries one TCP connection to one\nhealthy copy of exactly this service, on a port whose clients field is true. The API\nchecks access, picks a copy and connects to it before it accepts the upgrade, so\nevery refusal is a plain HTTP problem: client_port_closed, client_no_healthy_copy,\nclient_host_unreachable, client_connection_refused or client_connection_limit.\nA project member reaches only a service that the project shows to its members. Any\nother service is not_found to them.\n\nThere is no first request. An open event confirms readiness. Binary frames contain\nbetween 1 and 32768 bytes and must fit within available send credit. A half_close\nevent ends only its sender's direction. A close control cancels the connection, and a\nclose event reports that both directions ended.\n\nThe connection ends as soon as the caller may no longer use the port, the port or the\nservice goes, or the copy is no longer healthy. A problem frame then precedes Close.\nCode 4400 means correct the framing. Codes 4401, 4403 and 4404 mean stop. Code 1013\nmeans open a new connection, which can reach another copy. A connection cannot be\nresumed. The server sends pings and closes a connection that stops answering them.\n",
         "operationId": "connectService",
         "parameters": [
           {
@@ -26182,7 +27559,6 @@
             "action": "read_permanent",
             "actors": [
               "project_admin",
-              "member",
               "project_key"
             ],
             "scope": "project"
@@ -26492,7 +27868,6 @@
             "action": "read_permanent",
             "actors": [
               "project_admin",
-              "member",
               "project_key"
             ],
             "scope": "project"
@@ -26699,7 +28074,6 @@
             "action": "read_permanent",
             "actors": [
               "project_admin",
-              "member",
               "project_key"
             ],
             "scope": "project"
@@ -27161,7 +28535,6 @@
             "action": "read_volume",
             "actors": [
               "project_admin",
-              "member",
               "project_key"
             ],
             "scope": "project"
@@ -27361,7 +28734,6 @@
             "action": "read_volume",
             "actors": [
               "project_admin",
-              "member",
               "project_key"
             ],
             "scope": "project"
@@ -27578,7 +28950,6 @@
             "action": "read_volume",
             "actors": [
               "project_admin",
-              "member",
               "project_key"
             ],
             "scope": "project"
@@ -27788,7 +29159,6 @@
             "action": "read_volume",
             "actors": [
               "project_admin",
-              "member",
               "project_key"
             ],
             "scope": "project"
@@ -27818,7 +29188,7 @@
         }
       ],
       "patch": {
-        "description": "A volume grows in place, also while a service uses it. The larger size is committed at once and growth_pending is set until the host has grown the filesystem. volume_writer_busy means that a service is starting or stopping with the volume, or that its host is working on it. Try again then. A volume never becomes smaller. A stack assertion requires a project owner.",
+        "description": "A volume grows in place, also while a service uses it. The larger size is committed at once and growth_pending is set until the host has grown the filesystem. node_full means that its disk has no room for that yet. volume_writer_busy means that a service is starting or stopping with the volume, or that its host is working on it. Try again then. A volume never becomes smaller. A stack assertion requires a project owner.",
         "operationId": "editVolume",
         "parameters": [
           {
@@ -28649,7 +30019,6 @@
             "action": "read_permanent",
             "actors": [
               "project_admin",
-              "member",
               "project_key"
             ],
             "scope": "project"

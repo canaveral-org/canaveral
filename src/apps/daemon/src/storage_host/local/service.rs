@@ -19,10 +19,12 @@ pub use filesystem::not_held;
 #[cfg(target_os = "linux")]
 pub(crate) use linux::unpin;
 #[cfg(target_os = "linux")]
+pub(crate) use linux::MountedAt;
+#[cfg(target_os = "linux")]
 pub use linux::{release_mount, ServiceMount, ServiceVolume};
 
 /// Match a node-scoped committed floor and dispatch before handing a service
-/// any disk capability. The operation must belong to this exact execution.
+/// or a virtual machine any disk capability. The operation must belong to this exact execution.
 fn request(
     node: NodeActor,
     work: PermanentWork,
@@ -33,7 +35,7 @@ fn request(
         || !matches!(
             work.object.collection,
             Collection::Permanent {
-                resource_kind: PermanentKind::Service,
+                resource_kind: PermanentKind::Service | PermanentKind::Vm,
                 ..
             }
         )
@@ -356,6 +358,23 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn a_virtual_machine_gets_its_disk_and_a_route_gets_none() {
+        let (node, mut work, mut dispatch, floor) = fixture();
+        for (kind, admitted) in [(PermanentKind::Vm, true), (PermanentKind::Route, false)] {
+            let Collection::Permanent { resource_kind, .. } = &mut work.object.collection else {
+                unreachable!()
+            };
+            *resource_kind = kind;
+            dispatch.consumer = Some(work);
+            dispatch.engine_consumer = volume_consumer_id(work);
+            assert_eq!(
+                attach_request(node, work, dispatch, floor).is_ok(),
+                admitted
+            );
+        }
+    }
+
+    #[test]
     fn stale_cleanup_cannot_unmount_a_new_writer() {
         let (node, work, mut dispatch, floor) = fixture();
         let writer = attach_request(node, work, dispatch, floor)
@@ -454,6 +473,7 @@ pub(super) mod tests {
                 .unwrap(),
             ),
             dispatch: None,
+            no_room: false,
         }
     }
 
