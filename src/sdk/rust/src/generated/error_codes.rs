@@ -236,6 +236,8 @@ pub enum ErrorCode {
     ModelPublisherUnavailable,
     /// `model_removing`
     ModelRemoving,
+    /// `model_unresolved`
+    ModelUnresolved,
     /// `no_eligible_node`
     NoEligibleNode,
     /// `no_role`
@@ -364,6 +366,12 @@ pub enum ErrorCode {
     VolumeContribution,
     /// `volume_detach_held`
     VolumeDetachHeld,
+    /// `volume_move_finished`
+    VolumeMoveFinished,
+    /// `volume_move_refused`
+    VolumeMoveRefused,
+    /// `volume_moving`
+    VolumeMoving,
     /// `volume_name_taken`
     VolumeNameTaken,
     /// `volume_not_ready`
@@ -514,6 +522,7 @@ impl ErrorCode {
         Self::ModelNotFound,
         Self::ModelPublisherUnavailable,
         Self::ModelRemoving,
+        Self::ModelUnresolved,
         Self::NoEligibleNode,
         Self::NoRole,
         Self::NodeAffinityMismatch,
@@ -578,6 +587,9 @@ impl ErrorCode {
         Self::VersionConflict,
         Self::VolumeContribution,
         Self::VolumeDetachHeld,
+        Self::VolumeMoveFinished,
+        Self::VolumeMoveRefused,
+        Self::VolumeMoving,
         Self::VolumeNameTaken,
         Self::VolumeNotReady,
         Self::VolumeQuota,
@@ -711,6 +723,7 @@ impl ErrorCode {
             Self::ModelNotFound => "model_not_found",
             Self::ModelPublisherUnavailable => "model_publisher_unavailable",
             Self::ModelRemoving => "model_removing",
+            Self::ModelUnresolved => "model_unresolved",
             Self::NoEligibleNode => "no_eligible_node",
             Self::NoRole => "no_role",
             Self::NodeAffinityMismatch => "node_affinity_mismatch",
@@ -775,6 +788,9 @@ impl ErrorCode {
             Self::VersionConflict => "version_conflict",
             Self::VolumeContribution => "volume_contribution",
             Self::VolumeDetachHeld => "volume_detach_held",
+            Self::VolumeMoveFinished => "volume_move_finished",
+            Self::VolumeMoveRefused => "volume_move_refused",
+            Self::VolumeMoving => "volume_moving",
             Self::VolumeNameTaken => "volume_name_taken",
             Self::VolumeNotReady => "volume_not_ready",
             Self::VolumeQuota => "volume_quota",
@@ -911,6 +927,7 @@ impl From<&str> for ErrorCode {
             "model_not_found" => Self::ModelNotFound,
             "model_publisher_unavailable" => Self::ModelPublisherUnavailable,
             "model_removing" => Self::ModelRemoving,
+            "model_unresolved" => Self::ModelUnresolved,
             "no_eligible_node" => Self::NoEligibleNode,
             "no_role" => Self::NoRole,
             "node_affinity_mismatch" => Self::NodeAffinityMismatch,
@@ -975,6 +992,9 @@ impl From<&str> for ErrorCode {
             "version_conflict" => Self::VersionConflict,
             "volume_contribution" => Self::VolumeContribution,
             "volume_detach_held" => Self::VolumeDetachHeld,
+            "volume_move_finished" => Self::VolumeMoveFinished,
+            "volume_move_refused" => Self::VolumeMoveRefused,
+            "volume_moving" => Self::VolumeMoving,
             "volume_name_taken" => Self::VolumeNameTaken,
             "volume_not_ready" => Self::VolumeNotReady,
             "volume_quota" => Self::VolumeQuota,

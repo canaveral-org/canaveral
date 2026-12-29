@@ -112,7 +112,9 @@ ID. Without an answer from the cluster within 1.5 seconds there are no names.
 | `permanent`, `service`, `ingress` | VMs, services and routes (preview) |
 | `connect` | Reach a private service, or an app that is shown to you, from this computer (preview), as in `canaveral connect web` |
 | `stack` | A whole app from one file (preview) |
+| `vm` | A terminal in a VM, and its files (preview) |
 | `database`, `volume` | Storage (preview) |
+| `model` | AI models, and `model serve` to give a project one (preview) |
 | `secret` | Passwords and keys (preview) |
 | `mcp` | [MCP server](src/mcp/README.md) |
 
@@ -237,6 +239,9 @@ A file cannot name secrets for a container yet.
 | 8 | Outcome unknown: the change may have been applied |
 | 9 | Upgrade preview incomplete |
 | 10 | `--wait` ended before the change was finished, or could not see it. The change itself stays |
+
+`vm ssh` and `vm copy` exit as `ssh` and `scp` do: with the code of the command
+in the VM, or 255 when they can't reach it.
 
 `environment run` exits with the code of its command, or 124 when the command
 ran out of time. A signal such as Ctrl-C ends it with 128 plus the number of the

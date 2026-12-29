@@ -9,7 +9,7 @@ use canaveral_sdk::{
         PermanentWriteManager, PermanentWriteManagerDirect, PermanentWriteManagerStack,
         VolumeCreate, VolumePlacement,
     },
-    Body,
+    Body, PreviewVolumeMoveOptions, RemoveVolumeMoveCopyOptions,
 };
 use clap::Subcommand;
 use serde_json::{json, Value};
@@ -64,6 +64,44 @@ pub(super) enum Command {
         id: Uuid,
         #[arg(long)]
         version: u64,
+    },
+    /// Show what a move to another node would do: whether it can start,
+    /// which services stop and for how long.
+    MovePreview {
+        id: Uuid,
+        #[arg(long)]
+        node: Uuid,
+    },
+    /// Move the volume to another node. Its services keep running for the
+    /// first copy and stop for the last changes.
+    Move {
+        id: Uuid,
+        #[arg(long)]
+        node: Uuid,
+        #[arg(long)]
+        version: u64,
+        /// How long to keep the previous copy. Seven days by default.
+        #[arg(long)]
+        keep_seconds: Option<u64>,
+        /// The ID of the move, to repeat a request whose answer was lost.
+        #[arg(long)]
+        move_id: Option<Uuid>,
+    },
+    /// Stop a move that has not switched yet. The volume stays where it is.
+    CancelMove {
+        id: Uuid,
+        #[arg(long)]
+        move_id: Uuid,
+    },
+    /// Remove the copy that a move left on the other node.
+    RemovePreviousCopy {
+        id: Uuid,
+        #[arg(long)]
+        move_id: Uuid,
+        /// Remove it even when the node with the volume is away or lost. The
+        /// copy may then hold the only data that is left.
+        #[arg(long)]
+        even_if_last: bool,
     },
     /// Keep what a volume holds now, and see what is kept
     Snapshot {
@@ -200,6 +238,7 @@ fn cost(preview: &Value) -> Option<String> {
                 "Nothing has used the volume yet, so there is no data to keep.".into()
             }
             "snapshot_in_progress" => "Another snapshot of the volume is being made.".into(),
+            "move_in_progress" => "The volume is on its way to another machine.".into(),
             "node_unavailable" => "The machine that has the volume is not available.".into(),
             "node_outdated" => "The machine that has the volume needs newer software.".into(),
             "node_full" => format!("The machine has no room for {reserved} MiB more."),
@@ -325,6 +364,43 @@ impl Command {
                 }),
             ),
             Self::Delete { id, version } => client.delete_volume(org, project, id, version),
+            Self::MovePreview { id, node } => {
+                let options = PreviewVolumeMoveOptions { node_id: node };
+                client
+                    .preview_volume_move(org, project, id, options)
+                    .untyped()
+            }
+            Self::Move {
+                id,
+                node,
+                version,
+                keep_seconds,
+                move_id,
+            } => {
+                let mut body = json!({"nodeId": node});
+                if let Some(seconds) = keep_seconds {
+                    body["keepSeconds"] = json!(seconds);
+                }
+                let move_id = move_id.unwrap_or_else(Uuid::new_v4);
+                client
+                    .start_volume_move(org, project, id, move_id, version, Body::raw(body))
+                    .untyped()
+            }
+            Self::CancelMove { id, move_id } => client
+                .cancel_volume_move(org, project, id, move_id)
+                .untyped(),
+            Self::RemovePreviousCopy {
+                id,
+                move_id,
+                even_if_last,
+            } => {
+                let options = RemoveVolumeMoveCopyOptions {
+                    even_if_last: Some(even_if_last),
+                };
+                client
+                    .remove_volume_move_copy(org, project, id, move_id, options)
+                    .untyped()
+            }
             Self::Snapshot { command } => return command.run(api, org, project).await,
             Self::Restore { id, snapshot, name } => {
                 let source = client.get_volume_snapshot(org, project, snapshot);
@@ -425,6 +501,8 @@ mod tests {
         );
         preview["block"] = json!("volume_unused");
         assert!(cost(&preview).unwrap().starts_with("Nothing has used"));
+        preview["block"] = json!("move_in_progress");
+        assert!(cost(&preview).unwrap().contains("another machine"));
         preview["block"] = json!("something_new");
         assert_eq!(cost(&preview), None);
     }

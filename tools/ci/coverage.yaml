@@ -2405,6 +2405,18 @@ coverage:
           - exchanges::project_admin_and_member_commands_send_public_wire_roles
           - exchanges::member_history_reads_role_changes_and_passes_paging_options
   - capabilities:
+      - cli:vm
+      - cli:vm ssh
+      - cli:vm copy
+      - cli:vm stream
+    checks:
+      - job: core/foundation
+        tests:
+          - vm::ssh_and_scp_reach_the_machine_through_the_api
+          - vm::a_machine_that_cannot_be_reached_says_why
+          - vm::the_connection_ends_when_the_machine_closes_it
+          - canaveral-bin::cli::vm::tests::a_copy_has_one_side_in_the_machine
+  - capabilities:
       - cli:connect
       - feature:local-service-port
     checks:
@@ -4291,6 +4303,15 @@ coverage:
       - job: core/host-executor-vm
         tests:
           - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::machine::the_engine_and_the_system_image_are_on_this_host
+  - capabilities:
+      - feature:host-knows-the-own-image-of-a-linux-vm
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::vm::a_vm_brings_the_address_of_its_own_image_to_its_host
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::executor::worker::machine::tests::an_own_image_is_known_only_to_the_project_that_added_it
   - capabilities:
       - feature:linux-vm-runs-on-an-enrolled-host
       - feature:linux-vm-keeps-its-disk
@@ -13763,6 +13784,31 @@ coverage:
         tests:
           - contract_lint::contract_lint
   - capabilities:
+      - cli:model serve
+      - error:model_unresolved
+      - feature:service-names-an-installation-model
+      - feature:service-http-health-check
+      - feature:service-placed-where-its-model-is-complete
+    checks:
+      - job: core/foundation
+        tests:
+          - canaveral-bin::cli::serve::tests::the_service_reads_the_model_and_asks_for_the_projects_keys
+          - canaveral-bin::cli::serve::tests::the_first_file_is_chosen_only_when_there_is_one
+          - canaveral-bin::cli::serve::tests::memory_counts_the_file_it_starts_with_and_its_later_parts
+          - canaveral-bin::cli::serve::tests::machines_of_two_architectures_need_a_choice
+          - canaverald-bin::node_enrolment::executor::probes::tests::an_http_check_asks_for_its_path_and_wants_a_success
+      - job: core/foundation-store
+        tests:
+          - contract_lint::contract_lint
+          - canaveral_domain_container::tests::a_health_path_is_one_request_line_and_a_model_has_an_id
+          - canaveral_domain::apply::cluster_tests::model_tests::a_service_names_a_model_that_is_there_to_stay
+          - canaveral_domain::apply::cluster_tests::model_tests::a_service_whose_model_is_gone_still_takes_other_edits
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::every_placement_block_reason_is_reachable_and_shown
+          - canaveral_store::tests::old_readers::service_health_path_edits_replay_the_rule_of_the_original_entry
+      - job: core/container
+        tests:
+          - canaveral_container::launch::tests::a_member_with_a_model_needs_exactly_its_own_directory
+  - capabilities:
       - command:AddModel
       - command:SetModelNodes
       - command:RemoveModel
@@ -13839,6 +13885,29 @@ coverage:
       - job: core/foundation-store
         tests:
           - contract_lint::contract_lint
+  - capabilities:
+      - api:previewVolumeMove
+      - api:startVolumeMove
+      - api:cancelVolumeMove
+      - api:removeVolumeMoveCopy
+    checks:
+      - job: core/foundation
+        tests:
+          - http::volume_move::a_volume_moves_and_its_previous_copy_is_removed_over_http
+          - http::volume_move::a_volume_move_is_for_those_who_may_change_the_volume
+          - http::volume_move::every_volume_move_state_is_in_the_contract
+      - job: core/foundation-store
+        tests:
+          - contract_lint::contract_lint
+  - capabilities:
+      - cli:volume move-preview
+      - cli:volume move
+      - cli:volume cancel-move
+      - cli:volume remove-previous-copy
+    checks:
+      - job: core/foundation
+        tests:
+          - http::volume_move::volume_move_cli_previews_moves_and_removes_the_previous_copy
   - capabilities:
       - cli:volume
       - cli:volume list
@@ -14044,6 +14113,71 @@ coverage:
           - canaveral_domain::apply::cluster_tests::storage_tests::ready_observation_preserves_an_undispatched_attachment_grant
           - canaveral_domain::apply::cluster_tests::storage_tests::volume_attachment_requires_exact_committed_dispatch_and_detach_proof
           - canaveral_store::snapshot::volume_dispatch_and_ledger_survive_restart_and_snapshot
+  - capabilities:
+      - command:StartVolumeMove
+      - command:ReportVolumeMove
+      - command:AdvanceVolumeMove
+      - query:VolumeMoveWork
+      - query:VolumeMoves
+      - feature:volume-move-one-valid-place
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_move::a_volume_moves_with_every_write_and_its_old_copy_is_kept_for_a_while
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_move::a_volume_can_return_to_the_node_it_left
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_move::a_move_that_takes_too_long_anywhere_ends_with_one_whole_volume
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_move::a_node_that_goes_away_anywhere_and_returns_does_not_lose_the_move
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_move::a_target_that_is_replaced_anywhere_never_takes_the_volume_with_it
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_move::a_source_that_is_replaced_keeps_both_copies_for_a_person
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_move::losing_the_volume_anywhere_never_removes_the_other_copy
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_move::a_removal_that_was_already_ordered_is_withheld_once_the_volume_is_lost
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_move::the_old_copy_stays_while_the_new_node_is_away
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_move::an_operator_can_write_off_both_copies_when_both_nodes_are_lost
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_move::a_copy_that_does_not_match_is_never_used
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_move::a_full_target_ends_the_move_at_once
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_move::a_target_without_room_for_the_copy_ends_the_move
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_move::a_move_that_is_cancelled_while_its_copy_waits_for_room_ends
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_move::a_service_that_is_started_anywhere_runs_where_the_volume_ends
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_move::a_service_that_is_stopped_anywhere_stays_stopped_until_a_person_starts_it
+  - capabilities:
+      - command:CancelVolumeMove
+      - command:RemoveVolumeMoveCopy
+      - error:volume_moving
+      - error:volume_move_finished
+      - feature:volume-move-previous-copy
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_move::a_move_that_is_cancelled_anywhere_ends_with_one_whole_volume
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_move::a_moving_volume_neither_grows_nor_moves_again
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_move::a_person_can_remove_the_old_copy_early_but_not_while_it_may_be_the_last
+  - capabilities:
+      - query:VolumeMovePreview
+      - error:volume_move_refused
+      - feature:volume-move-downtime-estimate
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_move::a_preview_says_what_stops_and_what_is_in_the_way
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_move::the_service_is_not_stopped_while_the_target_cannot_take_it
+  - capabilities:
+      - feature:volume-move-and-snapshot-exclude-each-other
+      - feature:volume-move-of-a-restored-volume
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_move::a_volume_does_not_move_while_a_snapshot_of_it_is_made_nor_the_other_way_round
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_move::a_restored_volume_moves_without_its_snapshot
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_move::a_moved_volume_can_have_a_snapshot_after_another_move_was_cancelled
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_move::a_full_node_costs_a_moved_volume_no_snapshot_of_the_node_it_left
+  - capabilities:
+      - feature:volume-move-snapshot-and-restart
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_store::tests::volume_moves::a_volume_move_survives_snapshot_install_and_restart
+          - canaveral_store::tests::replay::schema_upgrade_reseals_the_first_release_snapshot
+          - command_roundtrip::command_roundtrip
   - capabilities:
       - command:RefreshPermanentVolumes
       - error:volume_not_ready
@@ -14917,19 +15051,27 @@ coverage:
           - canaverald-bin::remote_placement::lost::tests::a_deleted_service_leaves_a_removed_node_when_its_lease_has_ended
           - canaverald-bin::remote_placement::lost::tests::a_controller_that_starts_again_waits_again_for_a_removed_node
           - canaverald-bin::remote_placement::lost::tests::a_replica_on_a_live_node_still_waits_for_its_own_host
+          - canaverald-bin::remote_placement::lost::tests::a_wanted_copy_of_a_removed_node_starts_elsewhere_after_its_lease
+          - canaverald-bin::remote_placement::lost::tests::a_copy_that_had_ended_on_a_removed_node_starts_elsewhere_at_once
           - canaverald-bin::remote_placement::lost::tests::an_extra_copy_on_a_removed_node_makes_room_for_another
       - job: core/foundation-store
         tests:
           - canaveral_domain_container::visit::tests::a_lost_permit_of_a_deleted_service_gives_its_room_back_before_the_service_goes
           - canaveral_domain_container::visit::tests::a_lost_permit_of_a_retiring_slot_ends_the_span_from_the_top
-          - canaveral_domain_container::visit::tests::a_lost_permit_waits_while_it_is_wanted_replaced_or_attached
+          - canaveral_domain_container::visit::tests::a_lost_permit_of_a_wanted_copy_is_forgotten_after_its_room_is_back
+          - canaveral_domain_container::visit::tests::a_lost_permit_waits_while_it_is_replaced_or_attached
+          - canaveral_domain_container::visit::tests::a_reservation_on_a_removed_node_goes_back_before_the_next_start
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::lost_node::a_permit_is_lost_only_once_its_node_was_removed
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::lost_node::a_node_that_comes_back_cannot_revive_a_service_that_control_settled
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::lost_node::a_container_that_had_ended_before_the_removal_is_cleaned_up_as_usual
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::lost_node::a_stopped_service_lets_go_of_a_removed_node_and_starts_elsewhere
-          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::lost_node::a_scale_down_ends_on_a_removed_node_and_leaves_the_wanted_replicas
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::lost_node::a_copy_that_is_still_wanted_starts_on_another_node
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::lost_node::a_copy_that_had_ended_before_the_removal_starts_on_another_node
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::lost_node::a_scale_down_ends_on_a_removed_node_and_moves_the_wanted_replicas
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::moves::a_dead_machine_that_was_drained_first_gives_its_copy_a_new_home
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::lost_node::a_volume_on_a_removed_node_holds_its_service_until_the_copy_is_given_up
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::lost_node::a_linux_vm_on_a_removed_node_is_settled_once_its_disk_is_given_up
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::lost_node::a_wanted_linux_vm_never_leaves_a_removed_node_by_itself
   - capabilities:
       - container-operation:record_attested_exclusion
       - container-outcome:ExclusionRecorded
@@ -14973,6 +15115,14 @@ coverage:
     checks:
       - job: core/container-native
         tests: [containerd_native::pinned_containerd_replica_lifecycle]
+
+  - capabilities:
+      - container-operation:Runtime.bind_model_directory
+    checks:
+      - job: core/host-executor-native
+        tests:
+          - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_exit
+          - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_an_executor_restart
 
   - capabilities:
       - container-operation:Runtime.bind_directory
@@ -15564,6 +15714,8 @@ coverage:
           - canaveral_image_cache::system::node::tests::a_listed_image_is_fetched_once_and_shared_as_a_plain_disk
           - canaveral_image_cache::system::node::tests::an_image_in_use_stays_across_a_restart_and_goes_when_unused
           - canaveral_image_cache::system::node::tests::an_own_image_is_invisible_to_other_projects
+          - canaveral_image_cache::system::node::tests::an_own_image_never_comes_from_this_machine_or_its_network
+          - canaveral_image_cache::system::node::tests::a_project_id_counts_only_within_its_organisation
           - canaveral_image_cache::system::node::tests::a_new_image_takes_the_room_of_unused_ones_only
           - canaveral_image_cache::system::node::tests::an_unusable_file_says_why_and_is_not_fetched_in_a_loop
           - canaveral_image_cache::system::node::tests::a_checksum_gives_a_project_nothing_of_another_project
@@ -18662,6 +18814,7 @@ coverage:
           - canaverald-bin::remote_placement::tests::copies_that_keep_ending_do_not_keep_the_controller_scanning
           - canaverald-bin::node_enrolment::placement::tests::replacements_are_quick_at_first_and_never_speed_up_the_host_for_long
           - canaverald::storage_host::member::disk::tests::extra_requests_end_and_come_back_slowly
+          - canaverald::storage_host::member::disk::tests::moves_wait_longer_while_a_volume_changes_hands
           - canaverald::storage_host::member::disk::tests::extra_requests_leave_room_for_every_container
           - canaverald::storage_host::member::writer::tests::a_receipt_finds_its_run_behind_one_that_got_a_step_meanwhile
           - canaverald-bin::node_enrolment::placement::tests::host_budget::all_senders_of_a_busy_host_stay_within_its_limit_while_containers_are_replaced
@@ -20209,6 +20362,27 @@ coverage:
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_cleanup::withdrawn_offer_keeps_the_permit_until_its_volume_detaches
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_cleanup::a_host_that_takes_no_new_volumes_still_detaches_and_deletes_its_own
 
+  - capabilities:
+      - feature:volume-move-between-hosts
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald::storage_host::member::moving::tests::a_volume_reaches_the_other_node_and_both_name_the_same_content
+          - canaverald::storage_host::member::moving::tests::a_restored_volume_keeps_the_id_of_its_filesystem_when_it_moves
+          - canaverald::storage_host::member::moving::tests::either_node_can_restart_at_any_turn
+          - canaverald::storage_host::member::moving::tests::a_caller_without_the_secret_learns_nothing
+          - canaverald::storage_host::member::moving::tests::only_the_address_of_the_target_is_heard
+          - canaverald::storage_host::member::moving::tests::a_slow_caller_holds_the_port_only_for_a_moment
+          - canaverald::storage_host::member::moving::tests::a_source_does_not_wait_on_a_port_that_closed
+          - canaverald::storage_host::member::moving::tests::a_half_that_cannot_stop_yet_holds_up_only_its_own_volume
+          - canaverald::storage_host::member::moving::tests::a_moved_volume_gets_its_writer_only_after_the_last_half_ended
+          - canaverald::storage_host::member::moving::tests::the_engine_gets_a_copy_back_from_a_half_that_waits
+          - canaverald::storage_host::member::moving::tests::an_unfinished_filesystem_is_not_copied
+          - canaverald::storage_host::member::moving::tests::only_a_nodes_own_disk_counts_against_the_move
+          - canaverald-bin::node_enrolment::control::tests::a_volume_moves_between_enrolled_hosts_and_keeps_its_data
+      - job: core/host-executor-native
+        tests:
+          - canaverald-bin::node_enrolment::control::tests::a_volume_moves_over_the_cluster_network
   - capabilities:
       - feature:enrolled-host-local-volume
     checks:

@@ -318,8 +318,10 @@ fn receipt_budget(
         } => ReceiptBudget::Observation(node),
         Mutation::AllocateVolume { .. }
         | Mutation::GrantVolumeAttachments { .. }
-        | Mutation::RefreshPermanentVolumes { .. } => ReceiptBudget::Scheduler(node),
-        Mutation::ReportPermanent { .. }
+        | Mutation::RefreshPermanentVolumes { .. }
+        | Mutation::AdvanceVolumeMove { .. } => ReceiptBudget::Scheduler(node),
+        Mutation::ReportVolumeMove { .. }
+        | Mutation::ReportPermanent { .. }
         | Mutation::ReportServiceProbe { .. }
         | Mutation::RefreshServiceReadiness { .. }
         | Mutation::UpdatePermanentRun {
@@ -451,6 +453,7 @@ pub enum Record {
     VolumeCopyOwner(Object),
     VolumeRecoveryAudit(VolumeRecoveryAudit),
     VolumeEngineFloor(VolumeEngineFloor),
+    VolumeMove(Box<VolumeMove>),
     VolumeSnapshotData(Box<VolumeSnapshotData>),
     VolumeBytes(u64),
     VolumeObjects(Vec<Object>),
@@ -703,6 +706,7 @@ impl CollectionAccess for Collection {
             Self::LiveVolumes { .. }
             | Self::VolumeReferences { .. }
             | Self::VolumeEngineFloors { .. }
+            | Self::VolumeMoves
             | Self::LiveVolumeSnapshots { .. }
             | Self::VolumeSnapshotWork { .. } => return Action::Internal,
             Self::PermanentLive { .. }
@@ -746,6 +750,7 @@ impl CollectionAccess for Collection {
             Self::LiveVolumes { .. }
             | Self::VolumeReferences { .. }
             | Self::VolumeEngineFloors { .. }
+            | Self::VolumeMoves
             | Self::LiveVolumeSnapshots { .. }
             | Self::VolumeSnapshotWork { .. } => return Action::Internal,
             Self::PermanentLive { .. }
@@ -939,10 +944,12 @@ pub enum CommandRules {
     /// Also accepts nested volume paths, temporary folders and commands given
     /// by name.
     ServiceFolders,
+    /// Also recognizes a service's AI model and HTTP health path in an edit.
+    ServiceModels,
 }
 
 impl CommandRules {
-    pub const CURRENT: Self = Self::ServiceFolders;
+    pub const CURRENT: Self = Self::ServiceModels;
 
     fn service_folders(self) -> bool {
         match self {
@@ -961,7 +968,7 @@ impl CommandRules {
             | Self::SecretVariables
             | Self::LevelOrder
             | Self::Settings => false,
-            Self::ServiceFolders => true,
+            Self::ServiceFolders | Self::ServiceModels => true,
         }
     }
 
@@ -981,7 +988,8 @@ impl CommandRules {
             | Self::SecretVariables
             | Self::LevelOrder
             | Self::Settings
-            | Self::ServiceFolders => true,
+            | Self::ServiceFolders
+            | Self::ServiceModels => true,
         }
     }
 
@@ -999,7 +1007,8 @@ impl CommandRules {
             | Self::SecretVariables
             | Self::LevelOrder
             | Self::Settings
-            | Self::ServiceFolders => true,
+            | Self::ServiceFolders
+            | Self::ServiceModels => true,
         }
     }
 
@@ -1019,7 +1028,7 @@ impl CommandRules {
             | Self::ServiceInternet
             | Self::SecretVariables
             | Self::LevelOrder => false,
-            Self::Settings | Self::ServiceFolders => true,
+            Self::Settings | Self::ServiceFolders | Self::ServiceModels => true,
         }
     }
 
@@ -1040,7 +1049,8 @@ impl CommandRules {
             | Self::SecretVariables
             | Self::LevelOrder
             | Self::Settings
-            | Self::ServiceFolders => true,
+            | Self::ServiceFolders
+            | Self::ServiceModels => true,
         }
     }
 
@@ -1061,7 +1071,8 @@ impl CommandRules {
             | Self::SecretVariables
             | Self::LevelOrder
             | Self::Settings
-            | Self::ServiceFolders => true,
+            | Self::ServiceFolders
+            | Self::ServiceModels => true,
         }
     }
 
@@ -1083,7 +1094,8 @@ impl CommandRules {
             | Self::SecretVariables
             | Self::LevelOrder
             | Self::Settings
-            | Self::ServiceFolders => true,
+            | Self::ServiceFolders
+            | Self::ServiceModels => true,
         }
     }
 
@@ -1104,7 +1116,8 @@ impl CommandRules {
             | Self::SecretVariables
             | Self::LevelOrder
             | Self::Settings
-            | Self::ServiceFolders => true,
+            | Self::ServiceFolders
+            | Self::ServiceModels => true,
         }
     }
 
@@ -1125,7 +1138,8 @@ impl CommandRules {
             | Self::SecretVariables
             | Self::LevelOrder
             | Self::Settings
-            | Self::ServiceFolders => true,
+            | Self::ServiceFolders
+            | Self::ServiceModels => true,
         }
     }
 
@@ -1146,7 +1160,8 @@ impl CommandRules {
             | Self::SecretVariables
             | Self::LevelOrder
             | Self::Settings
-            | Self::ServiceFolders => true,
+            | Self::ServiceFolders
+            | Self::ServiceModels => true,
         }
     }
 
@@ -1167,7 +1182,8 @@ impl CommandRules {
             | Self::SecretVariables
             | Self::LevelOrder
             | Self::Settings
-            | Self::ServiceFolders => true,
+            | Self::ServiceFolders
+            | Self::ServiceModels => true,
         }
     }
 
@@ -1185,9 +1201,11 @@ impl CommandRules {
             | Self::VmSettings
             | Self::HostDrain
             | Self::ServiceInternet => false,
-            Self::SecretVariables | Self::LevelOrder | Self::Settings | Self::ServiceFolders => {
-                true
-            }
+            Self::SecretVariables
+            | Self::LevelOrder
+            | Self::Settings
+            | Self::ServiceFolders
+            | Self::ServiceModels => true,
         }
     }
 
@@ -1206,7 +1224,29 @@ impl CommandRules {
             | Self::HostDrain
             | Self::ServiceInternet
             | Self::SecretVariables => false,
-            Self::LevelOrder | Self::Settings | Self::ServiceFolders => true,
+            Self::LevelOrder | Self::Settings | Self::ServiceFolders | Self::ServiceModels => true,
+        }
+    }
+
+    fn service_models(self) -> bool {
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::VmSettings
+            | Self::HostDrain
+            | Self::ServiceInternet
+            | Self::SecretVariables
+            | Self::LevelOrder
+            | Self::Settings
+            | Self::ServiceFolders => false,
+            Self::ServiceModels => true,
         }
     }
 
@@ -1226,7 +1266,8 @@ impl CommandRules {
             | Self::SecretVariables
             | Self::LevelOrder
             | Self::Settings
-            | Self::ServiceFolders => ProjectRules::AdminsBuild,
+            | Self::ServiceFolders
+            | Self::ServiceModels => ProjectRules::AdminsBuild,
         }
     }
 }
@@ -2312,6 +2353,11 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
         QueryKind::VolumeRecovery { object } => storage::recovery(reader, identity, object)?,
         QueryKind::VolumeCopy { object } => storage::copy_view(reader, identity, object)?,
         QueryKind::VolumeScan { after } => storage::volume_scan(reader, identity, after)?,
+        QueryKind::VolumeMovePreview { object, node_id } => {
+            storage::moving::preview(reader, identity, object, node_id)?
+        }
+        QueryKind::VolumeMoveWork { after } => storage::moving::work(reader, identity, after)?,
+        QueryKind::VolumeMoves { after } => storage::moving::moves(reader, identity, after)?,
         QueryKind::VolumeEngineFloor { volume_id } => {
             storage::engine_floor(reader, identity, volume_id)?
         }
@@ -2476,6 +2522,7 @@ fn list(
         | Collection::VolumeReferences { .. }
         | Collection::PermanentLive { .. }
         | Collection::VolumeEngineFloors { .. }
+        | Collection::VolumeMoves
         | Collection::LiveVolumeSnapshots { .. }
         | Collection::VolumeSnapshotWork { .. }
         | Collection::PermanentReconcile

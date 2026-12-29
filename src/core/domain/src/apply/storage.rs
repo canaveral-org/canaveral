@@ -7,6 +7,7 @@ pub(super) mod database;
 mod images;
 pub(in crate::apply) mod keys;
 pub(super) mod models;
+pub(in crate::apply) mod moving;
 pub(super) mod own_images;
 pub(in crate::apply) mod schedule;
 pub(super) mod secrets;
@@ -49,9 +50,19 @@ pub(super) fn internal_access(object: Object, step: &str) -> Decision<Access> {
     Ok(access)
 }
 
+/// A change to a volume's move, by whoever may change the volume.
+pub(super) fn move_access(object: Object, method: &'static str, step: &str) -> Decision<Access> {
+    let mut access = access(object, route(OperationId::EditVolume), false)?;
+    access.method = Some(method);
+    access.path.push_str(step);
+    Ok(access)
+}
+
 pub(super) fn guard(reader: &impl Reader, identity: Identity, mutation: &Mutation) -> Decision<()> {
     match mutation {
-        Mutation::AllocateVolume { .. } => scheduler_control(reader, identity),
+        Mutation::AllocateVolume { .. } | Mutation::AdvanceVolumeMove { .. } => {
+            scheduler_control(reader, identity)
+        }
         Mutation::GrantVolumeAttachments { .. } | Mutation::RefreshPermanentVolumes { .. } => {
             host(reader, identity).map(|_| ())
         }
@@ -61,7 +72,8 @@ pub(super) fn guard(reader: &impl Reader, identity: Identity, mutation: &Mutatio
         Mutation::ReportVolume { .. }
         | Mutation::ReportVolumeUsage { .. }
         | Mutation::BeginVolumeOperation { .. }
-        | Mutation::RunVolumeSnapshotSchedule { .. } => host(reader, identity).map(|_| ()),
+        | Mutation::RunVolumeSnapshotSchedule { .. }
+        | Mutation::ReportVolumeMove { .. } => host(reader, identity).map(|_| ()),
         _ => Ok(()),
     }
 }
@@ -83,7 +95,12 @@ fn host(reader: &impl Reader, identity: Identity) -> Decision<NodeActor> {
 pub(super) fn recovery(reader: &impl Reader, identity: Identity, object: Object) -> Decision<View> {
     check(reader, identity, Action::EditNode, Target::Installation)?;
     scope(object)?;
-    let copy = copy(reader, object)?.ok_or(ErrorCode::NotFound)?;
+    // A lost second copy waits for an operator as the volume itself would. It
+    // goes first, because the volume's own copy stays while there is another.
+    let copy = match moving::other(reader, object)? {
+        Some((_, second)) if second.stale => second,
+        _ => copy(reader, object)?.ok_or(ErrorCode::NotFound)?,
+    };
     Ok(View::VolumeRecovery(VolumeRecovery {
         copy_id: copy.id,
         epoch: copy.epoch,
@@ -140,9 +157,13 @@ pub(in crate::apply) fn mark_node_copies_stale(
             snapshots::mark_lost(plan, reader, object, node)?;
             continue;
         }
-        let mut copy = copy(reader, object)?.ok_or(StoreError::Corrupt)?;
-        if copy.id != copy_id || copy.node != node {
+        let (mut copy, moved) = copy_named(reader, object, copy_id)?;
+        if copy.node != node {
             return Err(StoreError::Corrupt.into());
+        }
+        if let Some(record) = moved {
+            moving::mark_stale(plan, reader, object, record, copy)?;
+            continue;
         }
         copy.stale = true;
         copy.observed_bytes = None;
@@ -175,8 +196,8 @@ pub(in crate::apply) fn live_node_copies(
             }
             continue;
         }
-        let copy = copy(reader, object)?.ok_or(StoreError::Corrupt)?;
-        if copy.id != copy_id || (!copy.stale && copy.node != node) {
+        let (copy, _) = copy_named(reader, object, copy_id)?;
+        if !copy.stale && copy.node != node {
             return Err(StoreError::Corrupt.into());
         }
         if !copy.stale {
@@ -198,6 +219,22 @@ fn copy(reader: &impl Reader, object: Object) -> StorageResult<Option<VolumeCopy
     Ok(view(reader).get(&VolumeCopyKey::new(object))?.flatten())
 }
 
+/// The copy `copy_id` of the volume, with the move that holds it when it is
+/// the second one.
+fn copy_named(
+    reader: &impl Reader,
+    object: Object,
+    copy_id: Uuid,
+) -> StorageResult<(VolumeCopy, Option<VolumeMove>)> {
+    if let Some(copy) = copy(reader, object)?.filter(|copy| copy.id == copy_id) {
+        return Ok((copy, None));
+    }
+    match moving::other(reader, object)? {
+        Some((record, copy)) if copy.id == copy_id => Ok((copy, Some(record))),
+        _ => Err(StoreError::Corrupt),
+    }
+}
+
 pub(super) fn copy_view(
     reader: &impl Reader,
     identity: Identity,
@@ -205,11 +242,20 @@ pub(super) fn copy_view(
 ) -> Decision<View> {
     let actor = host(reader, identity)?;
     let copy = copy(reader, object)?;
+    let value = row(reader, object)?;
     if !copy.is_some_and(|copy| copy.node == actor) {
+        if let Some((record, second)) =
+            moving::other(reader, object)?.filter(|(_, second)| second.node == actor)
+        {
+            return Ok(View::VolumeCopy {
+                volume: Box::new(moving::other_row(reader, &value, &record, &second)?),
+                copy: Some(Box::new(moving::other_copy(reader, &record, second)?)),
+            });
+        }
         scheduler_control(reader, identity)?;
     }
     Ok(View::VolumeCopy {
-        volume: Box::new(row(reader, object)?),
+        volume: Box::new(value),
         copy: copy.map(Box::new),
     })
 }
@@ -250,15 +296,14 @@ pub(super) fn volume_scan(
         else {
             return Err(StoreError::Corrupt.into());
         };
-        let copy = copy(reader, object)?.ok_or(StoreError::Corrupt)?;
-        if volume_engine_id(object) != floor.volume_id
-            || copy.id != floor.copy_id
-            || copy.node.node_id != node.node_id
-        {
+        let (copy, second) = copy_named(reader, object, floor.copy_id)?;
+        if copy.engine_volume(object) != floor.volume_id || copy.node.node_id != node.node_id {
             return Err(StoreError::Corrupt.into());
         }
         let live = !copy.stale && copy.node == node;
-        (live && !snapshots::out_of_reach(reader, object, copy)?).then_some(object)
+        // The second copy of a move is filled from the first, not from a snapshot.
+        let reachable = second.is_some() || !snapshots::out_of_reach(reader, object, copy)?;
+        (live && reachable).then_some(object)
     };
     Ok(View::VolumeScan {
         object,
@@ -328,7 +373,7 @@ fn bump_floor_revision(plan: &mut Plan, reader: &impl Reader, node_id: Uuid) -> 
 }
 
 fn write_floor(plan: &mut Plan, object: Object, copy: VolumeCopy, deleted: bool) {
-    let volume_id = volume_engine_id(object);
+    let volume_id = copy.engine_volume(object);
     stage(
         plan,
         FloorKey {
@@ -765,6 +810,19 @@ fn waits_for_room(copy: &VolumeCopy) -> bool {
             .is_some_and(|bytes| bytes < copy.reserved_bytes)
 }
 
+/// What waits for room must not hold up a delete. The host changed nothing
+/// yet. If it did since, the delete finds and removes that.
+fn gives_way(copy: &VolumeCopy, operation: VolumeOperation) -> bool {
+    operation == VolumeOperation::Delete
+        && copy.no_room
+        && copy.dispatch.is_some_and(|dispatch| {
+            matches!(
+                dispatch.operation,
+                VolumeOperation::Provision | VolumeOperation::Grow
+            )
+        })
+}
+
 /// Whether one of these volumes is smaller than was asked for.
 pub(super) fn growing(reader: &impl Reader, grants: &[Object]) -> Decision<bool> {
     for &object in grants {
@@ -864,6 +922,7 @@ pub(super) fn requirements(
         if row.state != VolumeState::Desired
             || copy.stale
             || (copy.observed_bytes != Some(row.spec.size_bytes) && !growing)
+            || moving::holds_writer(reader, volume)?
             || result.node.is_some_and(|node| node != copy.node)
             || permit.is_some_and(|permit| permit.node != copy.node)
         {
@@ -1001,12 +1060,16 @@ fn publish_write(
     copy: Option<VolumeCopy>,
 ) -> Decision<()> {
     publish(plan, object, value, copy)?;
+    redact_write(plan, identity);
+    Ok(())
+}
+
+fn redact_write(plan: &mut Plan, identity: Identity) {
     if let (true, Applied::Resource(resource)) = (identity.write_only(), &plan.outcome) {
         plan.outcome = Applied::PermanentReceipt {
             version: resource.version(),
         };
     }
-    Ok(())
 }
 
 pub(super) fn prepare(
@@ -1030,7 +1093,12 @@ pub(super) fn prepare(
         | BeginVolumeOperation { object, .. }
         | ReportVolume { object, .. }
         | ClearVolumeHold { object, .. }
-        | DiscardVolumeCopy { object, .. } => object,
+        | DiscardVolumeCopy { object, .. }
+        | StartVolumeMove { object, .. }
+        | CancelVolumeMove { object, .. }
+        | RemoveVolumeMoveCopy { object, .. }
+        | ReportVolumeMove { object, .. }
+        | AdvanceVolumeMove { object, .. } => object,
         _ => return Err(StoreError::Corrupt.into()),
     };
     let project = scope(object)?;
@@ -1102,10 +1170,37 @@ pub(super) fn prepare(
                 restored_from: *snapshot_id,
                 snapshot_schedule: None,
                 conditions: Vec::new(),
+                relocation: None,
             },
             None,
         )?;
         return Ok(plan);
+    }
+    match command.mutation {
+        CancelVolumeMove { id, .. } => {
+            let mut plan = moving::cancel(reader, command.at, object, id)?;
+            redact_write(&mut plan, identity);
+            return Ok(plan);
+        }
+        RemoveVolumeMoveCopy {
+            id, even_if_last, ..
+        } => {
+            let mut plan = moving::remove_copy(reader, object, id, even_if_last)?;
+            redact_write(&mut plan, identity);
+            return Ok(plan);
+        }
+        ReportVolumeMove { id, report, .. } => {
+            return moving::report(reader, identity, command.at, object, id, report)
+        }
+        AdvanceVolumeMove { id, give_up, .. } => {
+            return moving::advance(reader, command.at, object, id, give_up)
+        }
+        BeginVolumeOperation { .. } | ReportVolume { .. } => {
+            if let Some(plan) = moving::engine_step(reader, identity, command)? {
+                return Ok(plan);
+            }
+        }
+        _ => {}
     }
     let stored_copy = copy(reader, object)?;
     if matches!(
@@ -1124,6 +1219,7 @@ pub(super) fn prepare(
             | ManageVolume { .. }
             | DeleteVolume { .. }
             | AllocateVolume { .. }
+            | StartVolumeMove { .. }
     ) {
         let expected = command.if_match.ok_or(ErrorCode::PreconditionRequired)?;
         if expected != value.version {
@@ -1133,6 +1229,22 @@ pub(super) fn prepare(
         }
     }
     match &command.mutation {
+        &StartVolumeMove {
+            id,
+            copy_id,
+            node_id,
+            keep_seconds,
+            ..
+        } => {
+            let request = moving::Request {
+                id,
+                copy_id,
+                node_id,
+                keep_seconds,
+            };
+            plan = moving::start(reader, command.at, object, value, stored_copy, request)?;
+            redact_write(&mut plan, identity);
+        }
         &AllocateVolume {
             copy_id,
             node,
@@ -1175,6 +1287,7 @@ pub(super) fn prepare(
                     incarnation: node.cluster.incarnation,
                 },
                 reserved_bytes: bytes,
+                engine_id: None,
                 engine_generation,
                 engine_consumer: copy_id,
                 provision_started: false,
@@ -1281,6 +1394,7 @@ pub(super) fn prepare(
             }
         }
         DeleteVolume { .. } => {
+            moving::ensure_single(reader, object)?;
             snapshots::ensure_idle(reader, object)?;
             if !reader
                 .objects(references(project, object.id), None, 1)?
@@ -1334,6 +1448,13 @@ pub(super) fn prepare(
             plan.outcome = Applied::Empty;
         }
         &DiscardVolumeCopy { copy_id, epoch, .. } => {
+            if let Some((record, second)) = moving::other(reader, object)? {
+                if second.id != copy_id {
+                    // The other copy may be all that is left of the data.
+                    return Err(ErrorCode::VolumeMoving.into());
+                }
+                return moving::discard(reader, identity, command, object, epoch, record);
+            }
             let mut copy = stored_copy.ok_or(ErrorCode::NotFound)?;
             if copy.id != copy_id || copy.epoch != epoch {
                 return Err(ErrorCode::VolumeReportStale.into());
@@ -1405,17 +1526,7 @@ pub(super) fn prepare(
             {
                 copy.dispatch = None;
             }
-            // What waits for room must not hold up a delete. The host changed
-            // nothing yet. If it did since, the delete finds and removes that.
-            if operation == VolumeOperation::Delete
-                && copy.no_room
-                && copy.dispatch.is_some_and(|dispatch| {
-                    matches!(
-                        dispatch.operation,
-                        VolumeOperation::Provision | VolumeOperation::Grow
-                    )
-                })
-            {
+            if gives_way(&copy, operation) {
                 copy.dispatch = None;
             }
             if let Some(dispatch) = copy.dispatch {
@@ -1485,6 +1596,7 @@ fn grow(
     if in_use && size_bytes == value.spec.size_bytes {
         return Ok(copy);
     }
+    moving::ensure_settled(reader, volume_object(value.project, value.id))?;
     if value.state != VolumeState::Desired || copy.is_some_and(|copy| copy.stale) {
         return Err(ErrorCode::VolumeNotReady.into());
     }

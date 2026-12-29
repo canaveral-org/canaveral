@@ -370,11 +370,15 @@ fn contract_lint() {
                 method != "get" && id != "invokeCapability",
                 "{id}"
             );
+            // A move changes its volume's version at every step, so a version
+            // would refuse most requests to end it. The move's ID is exact.
+            let ends_a_move = matches!(id, "cancelVolumeMove" | "removeVolumeMoveCopy");
             assert_eq!(
                 params.contains(&"#/components/parameters/IfMatch"),
                 method == "patch"
                     || (method == "delete"
-                        && !matches!(id, "signOut" | "hideApp" | "clearAppReport"))
+                        && !matches!(id, "signOut" | "hideApp" | "clearAppReport")
+                        && !ends_a_move)
                     || matches!(
                         id,
                         "manageVm"
@@ -384,6 +388,7 @@ fn contract_lint() {
                             | "manageRoute"
                             | "verifyHostname"
                             | "setNodePlacement"
+                            | "startVolumeMove"
                             | "setPriorityLevels"
                     ),
                 "{id}"

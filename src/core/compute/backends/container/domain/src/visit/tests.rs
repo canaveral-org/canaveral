@@ -35,6 +35,7 @@ fn view() -> ServiceSlot<Vec<PermanentRun>> {
         stopped: false,
         permit: None,
         reservation: None,
+        stranded: false,
         runs: Vec::new(),
         restart_blocked: false,
         restart_reserved: false,
@@ -128,7 +129,7 @@ fn a_withdrawn_slot_cleans_up_its_permit_then_releases() {
 fn an_older_generation_permit_is_cleaned_up_before_a_start() {
     let mut view = view();
     view.permit = Some(permit(2));
-    assert_eq!(plan_visit(&view, None, 0), VisitAction::Done);
+    assert_eq!(plan_visit(&view, None, 0), VisitAction::AwaitReport);
     view.runs.push(unstarted(permit(2)));
     assert_eq!(
         plan_visit(&view, None, 0),
@@ -156,6 +157,26 @@ fn an_unused_reservation_is_released() {
     // A timed back-off keeps its reservation for the restart.
     view.restart_reserved = true;
     assert_eq!(plan_visit(&view, None, 0), VisitAction::Done);
+}
+
+#[test]
+fn a_reservation_on_a_removed_node_goes_back_before_the_next_start() {
+    let mut view = view();
+    view.reservation = Some(reservation(3));
+    view.stranded = true;
+    assert_eq!(plan_visit(&view, None, 0), VisitAction::Replace);
+    // A back-off is no reason to keep it.
+    view.restart_blocked = true;
+    view.restart_reserved = true;
+    assert_eq!(plan_visit(&view, None, 0), VisitAction::Replace);
+    // Control withdraws an extra copy first.
+    view.standin = true;
+    assert_eq!(plan_visit(&view, None, 0), VisitAction::Done);
+    view.withdrawn = true;
+    assert_eq!(
+        plan_visit(&view, None, 0),
+        VisitAction::Release { withdrawing: true }
+    );
 }
 
 #[test]
@@ -333,13 +354,27 @@ fn a_lost_permit_of_a_retiring_slot_ends_the_span_from_the_top() {
 }
 
 #[test]
-fn a_lost_permit_waits_while_it_is_wanted_replaced_or_attached() {
+fn a_lost_permit_of_a_wanted_copy_is_forgotten_after_its_room_is_back() {
     let mut view = view();
     view.permit = Some(permit(3));
     view.reservation = Some(reservation(3));
-    // A service that nobody withdrew keeps its slot.
-    assert_eq!(plan_lost(&view, &lost(), 0), LostAction::Wait);
-    view.state = PermanentState::Deleting;
+    assert_eq!(plan_visit(&view, None, 0), VisitAction::AwaitReport);
+    assert_eq!(
+        plan_lost(&view, &lost(), 0),
+        LostAction::Release { node: HOST }
+    );
+    view.reservation = None;
+    assert_eq!(plan_lost(&view, &lost(), 0), LostAction::Replace);
+    // Without the permit the slot starts again like a new one.
+    view.permit = None;
+    assert_eq!(plan_visit(&view, None, 0), VisitAction::ReadPlacement);
+}
+
+#[test]
+fn a_lost_permit_waits_while_it_is_replaced_or_attached() {
+    let mut view = view();
+    view.permit = Some(permit(3));
+    view.reservation = Some(reservation(3));
     let attached = LostPermit {
         attached: true,
         ..lost()

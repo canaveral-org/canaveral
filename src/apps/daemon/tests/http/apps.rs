@@ -441,15 +441,18 @@ async fn a_member_cannot_tell_a_hidden_resource_from_a_missing_one() {
         let mut case = route_case(template, name, "member", &f);
         for query in operation["parameters"].as_array().into_iter().flatten() {
             if query["in"] == "query" && query["required"] == true {
-                case.path.push_str("?output=running");
+                case.path.push_str(&match query["name"].as_str() {
+                    Some("nodeId") => format!("?nodeId={}", id(996)),
+                    _ => "?output=running".to_owned(),
+                });
             }
         }
         // Some cases name another ID so that the operation could succeed.
         let named = case.path.split('/').nth(6).unwrap().to_owned();
         let version = (matches!(method, Method::PATCH | Method::DELETE)
             || name.starts_with("manage")
-            || name == "verifyHostname")
-            .then_some(1);
+            || matches!(name, "verifyHostname" | "startVolumeMove"))
+        .then_some(1);
         let real = case
             .path
             .replace(named.split('?').next().unwrap(), &id(995).to_string());

@@ -126,6 +126,61 @@ impl Validate for CancelEphemeralParams {
 
 pub type CancelEphemeralRequest = EphemeralGeneration;
 
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CancelVolumeMoveOkBody {
+    VolumeResource(VolumeResource),
+    PermanentWriteReceipt(PermanentWriteReceipt),
+}
+
+impl<'de> Deserialize<'de> for CancelVolumeMoveOkBody {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        let mut fallback = None;
+        if let Some((variant, valid)) = validate::variant::<VolumeResource>(&value) {
+            if valid {
+                return Ok(Self::VolumeResource(variant));
+            }
+            fallback.get_or_insert(Self::VolumeResource(variant));
+        }
+        if let Some((variant, valid)) = validate::variant::<PermanentWriteReceipt>(&value) {
+            if valid {
+                return Ok(Self::PermanentWriteReceipt(variant));
+            }
+            fallback.get_or_insert(Self::PermanentWriteReceipt(variant));
+        }
+        fallback.ok_or_else(|| serde::de::Error::custom("the value matches no variant of CancelVolumeMoveOkBody"))
+    }
+}
+
+impl Validate for CancelVolumeMoveOkBody {
+    fn validate(&self) -> Result<(), Invalid> {
+        match self {
+            Self::VolumeResource(value) => value.validate(),
+            Self::PermanentWriteReceipt(value) => value.validate(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CancelVolumeMoveParams {
+    pub move_id: Id,
+    pub organisation_id: Id,
+    pub project_id: Id,
+    pub resource_id: Id,
+}
+
+impl Validate for CancelVolumeMoveParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.move_id.validate().map_err(|e| e.within("moveId"))?;
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        self.resource_id.validate().map_err(|e| e.within("resourceId"))?;
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ChangeNodeSettingParams {
@@ -3342,6 +3397,25 @@ pub type PlaceCanvasBlocksRequest = ProjectCanvas;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewVolumeMoveParams {
+    pub node_id: Id,
+    pub organisation_id: Id,
+    pub project_id: Id,
+    pub resource_id: Id,
+}
+
+impl Validate for PreviewVolumeMoveParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.node_id.validate().map_err(|e| e.within("nodeId"))?;
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        self.resource_id.validate().map_err(|e| e.within("resourceId"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PreviewVolumeSnapshotParams {
     pub organisation_id: Id,
     pub project_id: Id,
@@ -3494,6 +3568,64 @@ pub struct RemoveSystemImageParams {
 
 impl Validate for RemoveSystemImageParams {
     fn validate(&self) -> Result<(), Invalid> {
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        self.resource_id.validate().map_err(|e| e.within("resourceId"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum RemoveVolumeMoveCopyOkBody {
+    VolumeResource(VolumeResource),
+    PermanentWriteReceipt(PermanentWriteReceipt),
+}
+
+impl<'de> Deserialize<'de> for RemoveVolumeMoveCopyOkBody {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        let mut fallback = None;
+        if let Some((variant, valid)) = validate::variant::<VolumeResource>(&value) {
+            if valid {
+                return Ok(Self::VolumeResource(variant));
+            }
+            fallback.get_or_insert(Self::VolumeResource(variant));
+        }
+        if let Some((variant, valid)) = validate::variant::<PermanentWriteReceipt>(&value) {
+            if valid {
+                return Ok(Self::PermanentWriteReceipt(variant));
+            }
+            fallback.get_or_insert(Self::PermanentWriteReceipt(variant));
+        }
+        fallback.ok_or_else(|| serde::de::Error::custom("the value matches no variant of RemoveVolumeMoveCopyOkBody"))
+    }
+}
+
+impl Validate for RemoveVolumeMoveCopyOkBody {
+    fn validate(&self) -> Result<(), Invalid> {
+        match self {
+            Self::VolumeResource(value) => value.validate(),
+            Self::PermanentWriteReceipt(value) => value.validate(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RemoveVolumeMoveCopyParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub even_if_last: Option<bool>,
+    pub move_id: Id,
+    pub organisation_id: Id,
+    pub project_id: Id,
+    pub resource_id: Id,
+}
+
+impl Validate for RemoveVolumeMoveCopyParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.even_if_last.validate().map_err(|e| e.within("evenIfLast"))?;
+        self.move_id.validate().map_err(|e| e.within("moveId"))?;
         self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
         self.project_id.validate().map_err(|e| e.within("projectId"))?;
         self.resource_id.validate().map_err(|e| e.within("resourceId"))?;
@@ -4036,6 +4168,63 @@ impl Validate for SignOutParams {
         Ok(())
     }
 }
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum StartVolumeMoveOkBody {
+    VolumeResource(VolumeResource),
+    PermanentWriteReceipt(PermanentWriteReceipt),
+}
+
+impl<'de> Deserialize<'de> for StartVolumeMoveOkBody {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        let mut fallback = None;
+        if let Some((variant, valid)) = validate::variant::<VolumeResource>(&value) {
+            if valid {
+                return Ok(Self::VolumeResource(variant));
+            }
+            fallback.get_or_insert(Self::VolumeResource(variant));
+        }
+        if let Some((variant, valid)) = validate::variant::<PermanentWriteReceipt>(&value) {
+            if valid {
+                return Ok(Self::PermanentWriteReceipt(variant));
+            }
+            fallback.get_or_insert(Self::PermanentWriteReceipt(variant));
+        }
+        fallback.ok_or_else(|| serde::de::Error::custom("the value matches no variant of StartVolumeMoveOkBody"))
+    }
+}
+
+impl Validate for StartVolumeMoveOkBody {
+    fn validate(&self) -> Result<(), Invalid> {
+        match self {
+            Self::VolumeResource(value) => value.validate(),
+            Self::PermanentWriteReceipt(value) => value.validate(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StartVolumeMoveParams {
+    pub move_id: Id,
+    pub organisation_id: Id,
+    pub project_id: Id,
+    pub resource_id: Id,
+}
+
+impl Validate for StartVolumeMoveParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.move_id.validate().map_err(|e| e.within("moveId"))?;
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        self.resource_id.validate().map_err(|e| e.within("resourceId"))?;
+        Ok(())
+    }
+}
+
+pub type StartVolumeMoveRequest = VolumeMoveRequest;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -8486,6 +8675,98 @@ pub enum ManageVolumeResponse {
 }
 
 impl ManageVolumeResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
+/// The successes of `previewVolumeMove`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PreviewVolumeMoveResponse {
+    /// 200
+    Ok(VolumeMovePreview),
+}
+
+impl PreviewVolumeMoveResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
+/// The successes of `cancelVolumeMove`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CancelVolumeMoveResponse {
+    /// 200
+    Ok(CancelVolumeMoveOkBody),
+}
+
+impl CancelVolumeMoveResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
+/// The successes of `startVolumeMove`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum StartVolumeMoveResponse {
+    /// 200
+    Ok(StartVolumeMoveOkBody),
+}
+
+impl StartVolumeMoveResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
+/// The successes of `removeVolumeMoveCopy`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum RemoveVolumeMoveCopyResponse {
+    /// 200
+    Ok(RemoveVolumeMoveCopyOkBody),
+}
+
+impl RemoveVolumeMoveCopyResponse {
     /// The HTTP status.
     pub fn status(&self) -> u16 {
         match self {

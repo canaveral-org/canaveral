@@ -643,3 +643,52 @@ fn a_linux_vm_that_a_drain_caught_with_its_disk_attached_comes_back() {
     set_draining(&mut f, 61, false);
     assert_back(&mut f, first, disk);
 }
+
+/// The host cannot look an own image up, so it comes with the work.
+#[test]
+fn a_vm_brings_the_address_of_its_own_image_to_its_host() {
+    let mut f = vm_with_disk();
+    let project = f.service.collection.project().unwrap();
+    let elsewhere = ProjectScope {
+        project_id: id(1_411),
+        ..project
+    };
+    let Some(Resource::Permanent(vm)) = object_resource(&f.tx, f.service).unwrap() else {
+        panic!("expected the VM");
+    };
+    let PermanentConfig::Vm(settings) = &vm.spec.workload else {
+        unreachable!()
+    };
+    let image = settings.boot.image().id;
+    let spec = OwnImageSpec {
+        name: "Our base".into(),
+        architecture: "aarch64".into(),
+        source: "https://images.example.com/base.qcow2".into(),
+        checksum: format!("sha256:{}", "ab".repeat(32)),
+        download_bytes: None,
+        format: OwnImageFormat::Qcow2,
+    };
+    for host in [HOST, SECOND] {
+        report_features(&mut f.tx, host, &[LINUX_VM_FEATURE]);
+    }
+    drive(&mut f.tx, f.service);
+    f.attach_to(work(&f.tx, f.service, 0));
+    // The same ID in another project says nothing about this one.
+    for (project, expected) in [(elsewhere, None), (project, Some(&spec))] {
+        put_resource(
+            &mut f.tx,
+            Subject::Object(own_image_object(project, image)),
+            Resource::OwnImage(Box::new(OwnImage {
+                id: image,
+                project,
+                version: 1,
+                spec: spec.clone(),
+            })),
+        );
+        let offered = dispatch(&f.tx, SECOND, None).0.unwrap();
+        assert_eq!(offered.own_image.as_deref(), expected);
+        // An executor from before this field reads the work without it.
+        let written = serde_json::to_value(&offered).unwrap();
+        assert_eq!(written.get("ownImage").is_some(), expected.is_some());
+    }
+}

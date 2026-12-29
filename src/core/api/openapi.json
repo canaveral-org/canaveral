@@ -357,6 +357,7 @@
                       "enum": [
                         "model_in_use",
                         "model_removing",
+                        "model_unresolved",
                         "image_access_denied",
                         "image_unsupported",
                         "volume_shrink",
@@ -447,7 +448,10 @@
                         "volume_snapshot_unsupported",
                         "app_limit",
                         "app_target_invalid",
-                        "setting_level"
+                        "setting_level",
+                        "volume_moving",
+                        "volume_move_refused",
+                        "volume_move_finished"
                       ]
                     },
                     "status": {
@@ -4485,6 +4489,9 @@
           "volume_not_ready",
           "volume_writer_busy",
           "volume_detach_held",
+          "volume_moving",
+          "volume_move_refused",
+          "volume_move_finished",
           "volume_report_stale",
           "volume_report_authority",
           "system_image_quota",
@@ -4620,6 +4627,7 @@
           "internal",
           "model_in_use",
           "model_removing",
+          "model_unresolved",
           "model_not_found",
           "model_publisher_unavailable",
           "unavailable",
@@ -9037,6 +9045,10 @@
           "image": {
             "$ref": "#/components/schemas/ServiceImage"
           },
+          "model": {
+            "$ref": "#/components/schemas/ServiceModelRef",
+            "description": "An AI model of this installation. The container finds its files read-only in `/run/model`, under the paths of the model's record. The service runs only on a machine that has all of them."
+          },
           "name": {
             "maxLength": 63,
             "minLength": 1,
@@ -9109,6 +9121,13 @@
             "maximum": 3600,
             "minimum": 1,
             "type": "integer"
+          },
+          "path": {
+            "description": "Ask this path with an HTTP GET. The container is healthy while it answers with a 2xx status. Omit it to only open a connection. Visible ASCII without a fragment, at most 256 bytes.",
+            "maxLength": 256,
+            "minLength": 1,
+            "pattern": "^/[!\"$-~]*$",
+            "type": "string"
           },
           "port": {
             "maxLength": 63,
@@ -9691,6 +9710,7 @@
           "host_project_network_limit",
           "project_network_cleanup_pending",
           "volume_host_mismatch",
+          "model_not_ready",
           "capacity_held",
           "architecture_mismatch",
           "insufficient_budget",
@@ -11374,6 +11394,18 @@
         "required": [
           "now",
           "copies"
+        ],
+        "type": "object"
+      },
+      "ServiceModelRef": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          }
+        },
+        "required": [
+          "id"
         ],
         "type": "object"
       },
@@ -13223,6 +13255,218 @@
         },
         "type": "object"
       },
+      "VolumeMove": {
+        "additionalProperties": false,
+        "description": "The last move of the volume to another node.",
+        "properties": {
+          "downtimeSeconds": {
+            "description": "How long the services are expected to be down.",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "failure": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VolumeMoveFailure"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "firstCopy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VolumeMoveFirstCopy"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fromNodeId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "keepSeconds": {
+            "maximum": 31536000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "moved": {
+            "description": "Whether the volume is on its new node.",
+            "type": "boolean"
+          },
+          "phase": {
+            "$ref": "#/components/schemas/VolumeMovePhase"
+          },
+          "removeAt": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the previous copy is removed, on the cluster's clock in seconds."
+          },
+          "toNodeId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "waiting": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VolumeMoveBlock"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "fromNodeId",
+          "toNodeId",
+          "phase",
+          "moved",
+          "failure",
+          "waiting",
+          "firstCopy",
+          "downtimeSeconds",
+          "keepSeconds",
+          "removeAt"
+        ],
+        "type": "object"
+      },
+      "VolumeMoveBlock": {
+        "description": "Why the volume cannot move to the node, or why its services were not stopped for it yet.",
+        "enum": [
+          "move_in_progress",
+          "snapshot_in_progress",
+          "volume_not_ready",
+          "placement_unsupported",
+          "same_node",
+          "node_not_found",
+          "node_unsuitable",
+          "node_unavailable",
+          "source_unavailable",
+          "node_outdated",
+          "node_full",
+          "several_volumes",
+          "service_does_not_fit"
+        ],
+        "type": "string"
+      },
+      "VolumeMoveFailure": {
+        "description": "Why the volume stayed where it was.",
+        "enum": [
+          "cancelled",
+          "source_failed",
+          "target_failed",
+          "target_full",
+          "checksum_mismatch",
+          "timed_out"
+        ],
+        "type": "string"
+      },
+      "VolumeMoveFirstCopy": {
+        "additionalProperties": false,
+        "properties": {
+          "seconds": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sentBytes": {
+            "maximum": 1099511627776,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sentBytes",
+          "seconds"
+        ],
+        "type": "object"
+      },
+      "VolumeMovePhase": {
+        "description": "Copying runs beside the services. They are stopped while the move is finishing. Keeping means that the volume is on its new node and the previous copy is kept. Removing waits while the node with the volume itself is away.",
+        "enum": [
+          "copying",
+          "finishing",
+          "keeping",
+          "removing",
+          "ended"
+        ],
+        "type": "string"
+      },
+      "VolumeMovePreview": {
+        "additionalProperties": false,
+        "properties": {
+          "block": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VolumeMoveBlock"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "copySeconds": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "downtimeSeconds": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "services": {
+            "description": "The services that stop for the move. A key that cannot read the project gets neither these nor sizeBytes.",
+            "items": {
+              "$ref": "#/components/schemas/Id"
+            },
+            "type": "array"
+          },
+          "sizeBytes": {
+            "$ref": "#/components/schemas/VolumeBytes"
+          }
+        },
+        "required": [
+          "block",
+          "copySeconds",
+          "downtimeSeconds"
+        ],
+        "type": "object"
+      },
+      "VolumeMoveRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "keepSeconds": {
+            "default": 604800,
+            "description": "How long the previous copy is kept after the move. Seven days by default.",
+            "maximum": 31536000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "nodeId": {
+            "$ref": "#/components/schemas/Id"
+          }
+        },
+        "required": [
+          "nodeId"
+        ],
+        "type": "object"
+      },
       "VolumeName": {
         "description": "Unique among the volumes of the project, including one that is being deleted.",
         "maxLength": 63,
@@ -13424,6 +13668,9 @@
           "managedBy": {
             "$ref": "#/components/schemas/PermanentManager"
           },
+          "move": {
+            "$ref": "#/components/schemas/VolumeMove"
+          },
           "observed": {
             "anyOf": [
               {
@@ -13502,6 +13749,7 @@
           "volume_not_ready",
           "volume_unused",
           "snapshot_in_progress",
+          "move_in_progress",
           "node_unavailable",
           "node_outdated",
           "node_full",
@@ -29836,7 +30084,7 @@
         }
       ],
       "put": {
-        "description": "Stores where the image is and its checksum. Nothing is downloaded until a node needs it, and a node refuses a file with another checksum. An image can't be changed: add a changed file under a new ID. Everybody who can list the project's VMs sees the address, so don't put a password in it.",
+        "description": "Stores where the image is and its checksum. Nothing is downloaded until a node needs it, and a node refuses a file with another checksum and an address that is not on the public internet. An image can't be changed: add a changed file under a new ID. Everybody who can list the project's VMs sees the address, so don't put a password in it.",
         "operationId": "addSystemImage",
         "parameters": [
           {
@@ -32151,6 +32399,501 @@
         ],
         "x-domain-binding": "Mutation::ManageVolume"
       }
+    },
+    "/organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/move-preview": {
+      "get": {
+        "description": "Says whether the volume can move to a node now, which services stop for it and for how long. The times are estimates from the size of the volume.",
+        "operationId": "previewVolumeMove",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "nodeId",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VolumeMovePreview"
+                }
+              }
+            },
+            "description": "What the move would do"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "410": {
+            "$ref": "#/components/responses/Problem410"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          },
+          {
+            "projectKey": []
+          }
+        ],
+        "summary": "Preview a volume move",
+        "x-authorization": [
+          {
+            "action": "write_volume",
+            "actors": [
+              "project_admin",
+              "permanent_key"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "QueryKind::VolumeMovePreview"
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/organisationId"
+        },
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        },
+        {
+          "in": "path",
+          "name": "resourceId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        }
+      ]
+    },
+    "/organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/moves/{moveId}": {
+      "delete": {
+        "description": "Keeps the volume where it is and removes the unfinished copy. Repeating it changes nothing. Returns volume_move_finished once the volume has switched.",
+        "operationId": "cancelVolumeMove",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/VolumeResource"
+                    },
+                    {
+                      "$ref": "#/components/schemas/PermanentWriteReceipt"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The move was cancelled",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "pattern": "^\"[1-9][0-9]*\"$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "410": {
+            "$ref": "#/components/responses/Problem410"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          },
+          {
+            "projectKey": []
+          }
+        ],
+        "summary": "Cancel a volume move",
+        "x-authorization": [
+          {
+            "action": "write_volume",
+            "actors": [
+              "project_admin",
+              "permanent_key"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "Mutation::CancelVolumeMove"
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/organisationId"
+        },
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        },
+        {
+          "in": "path",
+          "name": "resourceId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        },
+        {
+          "in": "path",
+          "name": "moveId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        }
+      ],
+      "put": {
+        "description": "Copies the volume while its services run, stops them for the last changes and starts them on the new node. The caller chooses the ID of the move. Until the volume has switched, every failure leaves it where it was. Read the volume to follow the move.",
+        "operationId": "startVolumeMove",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VolumeMoveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/VolumeResource"
+                    },
+                    {
+                      "$ref": "#/components/schemas/PermanentWriteReceipt"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The move was recorded",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "pattern": "^\"[1-9][0-9]*\"$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "410": {
+            "$ref": "#/components/responses/Problem410"
+          },
+          "412": {
+            "$ref": "#/components/responses/Problem412"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "428": {
+            "$ref": "#/components/responses/Problem428"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          },
+          {
+            "projectKey": []
+          }
+        ],
+        "summary": "Move a volume to another node",
+        "x-authorization": [
+          {
+            "action": "write_volume",
+            "actors": [
+              "project_admin",
+              "permanent_key"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "Mutation::StartVolumeMove"
+      }
+    },
+    "/organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/moves/{moveId}/previous-copy": {
+      "delete": {
+        "description": "Removes the second copy before its time, also one that a cancelled move could not remove yet. Returns volume_not_ready while the node with the volume itself is away or lost, because this copy may then be all that is left. Set evenIfLast to give it up anyway.",
+        "operationId": "removeVolumeMoveCopy",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          },
+          {
+            "description": "Remove the copy even when it may hold the only data that is left.",
+            "in": "query",
+            "name": "evenIfLast",
+            "schema": {
+              "default": false,
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/VolumeResource"
+                    },
+                    {
+                      "$ref": "#/components/schemas/PermanentWriteReceipt"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The removal was recorded",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "pattern": "^\"[1-9][0-9]*\"$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "410": {
+            "$ref": "#/components/responses/Problem410"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          },
+          {
+            "projectKey": []
+          }
+        ],
+        "summary": "Remove the copy a move left behind",
+        "x-authorization": [
+          {
+            "action": "write_volume",
+            "actors": [
+              "project_admin",
+              "permanent_key"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "Mutation::RemoveVolumeMoveCopy"
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/organisationId"
+        },
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        },
+        {
+          "in": "path",
+          "name": "resourceId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        },
+        {
+          "in": "path",
+          "name": "moveId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        }
+      ]
     },
     "/organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/recovery": {
       "get": {

@@ -21,6 +21,7 @@ mod images;
 mod ingress;
 mod internet;
 mod machine;
+mod models;
 mod routed;
 mod secrets;
 mod takeover;
@@ -41,6 +42,10 @@ const LAUNCH_PHASE: &str = "host_executor_launch_phase";
 /// such as containment after an executor restart, which it does not, or
 /// `refused` when nothing started.
 const EXIT_CLASSIFIED: &str = "host_executor_exit_classified";
+
+/// What each container gets for its secrets, and the folder of its AI model,
+/// by its name.
+type Inputs = (secrets::Mounts, models::Mounts);
 
 /// The milestones of one launch.
 struct LaunchClock {
@@ -124,6 +129,11 @@ struct Tool {
 }
 
 impl Settings {
+    /// A volume moves over the cluster network, from one root to another.
+    fn moves_volumes(&self) -> bool {
+        self.routed_network.is_some() && self.volume_root.is_some()
+    }
+
     fn cgroups(&self) -> containers::CgroupBudget {
         containers::CgroupBudget {
             parent: self.cgroup_parent.clone(),
@@ -606,6 +616,9 @@ fn launch_refused(refusal: containers::launch::LaunchRefusal) -> Failure {
 }
 
 #[cfg(all(test, feature = "native-host-fixture"))]
+pub(crate) use volumes::native::networks as move_networks;
+
+#[cfg(all(test, feature = "native-host-fixture"))]
 #[derive(Default)]
 pub(crate) struct FixtureControl {
     pub(crate) opened: std::sync::atomic::AtomicBool,
@@ -735,7 +748,8 @@ impl Worker {
         );
         // A daemon with an account of its own reads them beside the socket.
         if daemon.is_none() {
-            super::publish_features(&queue.root, false, machines.get().is_some())?;
+            let running = machines.get().is_some();
+            super::publish_features(&queue.root, false, running, settings.moves_volumes())?;
         }
         let mut network_floors = network_floors();
         if let Some(record) = load::<FenceFloor>(&queue.root.join("fence-floor.json"))? {
@@ -859,6 +873,7 @@ impl Worker {
                 queue: queue.root.clone(),
                 machines: Arc::clone(&machines),
                 internet: Mutex::default(),
+                moves: settings.moves_volumes(),
             }),
             queue,
             writers: settings
@@ -1043,6 +1058,9 @@ struct Offers {
     queue: PathBuf,
     machines: Arc<std::sync::OnceLock<machine::Machines>>,
     internet: Mutex<bool>,
+    /// Whether this executor can move volumes. That stays the same while it
+    /// runs.
+    moves: bool,
 }
 
 impl Offers {
@@ -1053,9 +1071,9 @@ impl Offers {
         let machines = self.machines.get().is_some();
         match &self.served {
             Some(served) => served
-                .publish_features(*told, machines)
+                .publish_features(*told, machines, self.moves)
                 .map_err(engine_unavailable),
-            None => super::publish_features(&self.queue, *told, machines),
+            None => super::publish_features(&self.queue, *told, machines, self.moves),
         }
     }
 }
@@ -1069,7 +1087,7 @@ impl Host {
             .offers
             .served
             .clone()
-            .map(|served| served.open(machines, &self.io, self.queue.clone()))
+            .map(|served| served.open(machines, self.offers.moves, &self.io, self.queue.clone()))
             .transpose()?;
         if machines || self.settings.virtual_machines.is_none() {
             return Ok((door, None));
@@ -1784,7 +1802,7 @@ impl Host {
             };
 
             private_file::private_state_dir(&private).map_err(engine_unavailable)?;
-            let engine = match self.machine(&intent, project, assignment)? {
+            let engine = match self.machine(&intent, assignment)? {
                 Some(machine) => {
                     launch.reached("disk_ready");
                     Engine::Machine(machine)
@@ -2157,12 +2175,13 @@ impl Host {
                 let (directory, mounts) = self
                     .secrets_directory(service, scope, driver.execution, private)?
                     .unzip();
+                let models = self.mount_models(service, scope, driver.execution, private)?;
                 let ready = self.ready_images(
                     intent,
                     service,
                     scope,
                     driver.execution,
-                    mounts.unwrap_or_default(),
+                    (mounts.unwrap_or_default(), models),
                     launch,
                 )?;
                 (Some(ready), directory.map(|directory| (directory, service)))
@@ -2776,12 +2795,12 @@ impl Host {
         service: &ServiceSpec,
         scope: registry::RegistryProject,
         execution: containers::Execution,
-        secrets: secrets::Mounts,
+        inputs: Inputs,
         launch: &LaunchClock,
     ) -> Result<(containers::ReplicaSpec, Vec<registry::PulledImage>), Failure> {
         let (spec, images) = self
             .io
-            .block_on(self.pull(intent, service, scope, execution, secrets))?;
+            .block_on(self.pull(intent, service, scope, execution, inputs))?;
         launch.reached("images_pulled");
         // Unpack before taking the runtime that every other execution needs
         // to observe its task: create then finds the images ready. The first
@@ -2834,7 +2853,7 @@ impl Host {
         service: &ServiceSpec,
         scope: registry::RegistryProject,
         execution: containers::Execution,
-        secrets: secrets::Mounts,
+        (secrets, models): Inputs,
     ) -> Result<(containers::ReplicaSpec, Vec<registry::PulledImage>), Failure> {
         // Only the local storage host can supply these pins. Release the
         // shared runtime before registry I/O and keep the IDs across retries.
@@ -2869,6 +2888,7 @@ impl Host {
                 self.settings.process_limit,
                 mounted.clone(),
                 secrets.clone(),
+                models.clone(),
             ) {
                 Ok(replica) => break replica,
                 Err(containers::launch::LaunchRefusal::ImageMissing(image)) => {
@@ -3388,7 +3408,8 @@ impl recovery::Cleanup<network::AttachmentHandle> for Cleanup<'_> {
             .map_err(engine_unavailable)?
             .discard_unused_directory_bindings(self.execution)
             .map_err(engine_unavailable)?;
-        secrets::remove(self.private)
+        secrets::remove(self.private)?;
+        self.host.release_models(self.execution, self.private)
     }
 }
 

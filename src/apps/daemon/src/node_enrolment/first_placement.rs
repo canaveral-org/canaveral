@@ -751,6 +751,7 @@ mod tests {
             command: Some(vec!["/bin/sh".into()]),
             args: None,
             environment: None,
+            model: None,
             temporary_folders: None,
         });
         grant.admission.binding = LeaseBinding::Container {
@@ -844,6 +845,7 @@ mod tests {
             protection: PermanentProtection::FailoverProtected,
             runs: vec![],
             restart_blocked: false,
+            stranded: false,
             restart_reserved: false,
             refresh_service_readiness: false,
             retiring_replica: None,

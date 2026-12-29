@@ -32,6 +32,9 @@ pub struct ServiceSlot<R> {
     pub drained: bool,
     pub permit: Option<ReportPermit>,
     pub reservation: Option<PermanentReservation>,
+    /// The reservation is on a node that was removed for good, and there is no
+    /// permit: nothing of this slot runs there.
+    pub stranded: bool,
     pub runs: R,
     pub restart_blocked: bool,
     pub restart_reserved: bool,
@@ -58,9 +61,12 @@ pub enum VisitAction {
     Release {
         withdrawing: bool,
     },
-    /// The slot is being withdrawn, but its permit may still run. Its host
-    /// says when it no longer does. A node that was removed for good never
-    /// will; [`plan_lost`] is for that one.
+    /// Take a wanted copy's reservation back from a node that was removed for
+    /// good, so that it starts on another one.
+    Replace,
+    /// The permit of this slot may still run. Its host says when it no longer
+    /// does. A node that was removed for good never will; [`plan_lost`] is
+    /// for that one.
     AwaitReport,
     /// The next decision needs the slot's placement facts.
     ReadPlacement,
@@ -179,7 +185,7 @@ pub fn plan_visit(
                 withdrawing,
             };
         }
-        return VisitAction::Done;
+        return VisitAction::AwaitReport;
     }
     // An older generation's reservation, one on a host this copy must
     // leave, or one the restart policy leaves unused, goes back to the host's budget
@@ -192,6 +198,14 @@ pub fn plan_visit(
             && (view.withdrawn || (view.restart_blocked && !view.restart_reserved)))
     {
         return VisitAction::Release { withdrawing };
+    }
+    if view.stranded {
+        // Control withdraws an extra copy itself.
+        return if view.standin {
+            VisitAction::Done
+        } else {
+            VisitAction::Replace
+        };
     }
     if view.restart_blocked {
         return VisitAction::Done;
@@ -250,8 +264,11 @@ pub enum LostAction {
     /// Commit that the permit can run nothing any more, then give the slot's
     /// room on `node` back.
     Release { node: NodeActor },
-    /// Forget an extra copy, which has given its room back.
+    /// Forget the permit of an extra copy, which has given its room back.
     Forget,
+    /// Forget the permit of a copy that is still wanted and has given its room
+    /// back, so that it starts on another node.
+    Replace,
     /// End the highest slot of a service that was scaled down or stopped.
     FinishScaleDown,
     /// Remove the deleted service.
@@ -260,18 +277,21 @@ pub enum LostAction {
     Wait,
 }
 
-/// What to do with a withdrawn slot that lost its permit with its node. Only
-/// for a caller that has waited until every lease the node could still hold
-/// has ended: losing the node does not stop its containers.
+/// What to do with a slot that lost its permit with its node. A copy that the
+/// service still wants then starts on another node. Only for a caller that has
+/// waited until every lease the node could still hold has ended: losing the
+/// node does not stop its containers.
 pub fn plan_lost(
     view: &ServiceSlot<impl AsRef<[PermanentRun]>>,
     lost: &LostPermit,
     replica: u16,
 ) -> LostAction {
-    if slot_withdrawing(view, replica) != Some(true)
-        || view.permit != Some(lost.permit)
-        || lost.attached
-    {
+    let Some(withdrawing) = slot_withdrawing(view, replica) else {
+        return LostAction::Wait;
+    };
+    // Control withdraws an extra copy itself, and covers the service again.
+    let needed = view.standin && !withdrawing;
+    if needed || view.permit != Some(lost.permit) || lost.attached {
         return LostAction::Wait;
     }
     if let Some(reservation) = view.reservation {
@@ -281,6 +301,8 @@ pub fn plan_lost(
     }
     if view.standin {
         LostAction::Forget
+    } else if !withdrawing {
+        LostAction::Replace
     } else if view.retiring_replica == Some(replica) {
         LostAction::FinishScaleDown
     } else if view.state == PermanentState::Deleting && replica + 1 == view.replicas {

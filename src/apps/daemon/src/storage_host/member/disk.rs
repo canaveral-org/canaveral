@@ -6,8 +6,10 @@ use super::super::{
 };
 use super::{
     copies::{Copies, Filling},
-    Reply, Request, Work,
+    Moves, Reply, Request, Work,
 };
+#[cfg(target_os = "linux")]
+use super::{WriterJob, WriterReceipt};
 use canaveral_domain::{ErrorCode, Version, VolumeEngineFloor, VolumeEvent, VolumeRefusal};
 use canaveral_volume::snapshot::{SnapshotError, Target};
 use std::path::PathBuf;
@@ -72,6 +74,8 @@ pub struct Haste {
     started: VecDeque<Instant>,
     sent: VecDeque<Instant>,
     writer_turns: u32,
+    /// Ordinary calls since the last one for moves.
+    since_moves: u32,
     /// The last ordinary turn went to the disks, so usage may follow.
     after_disk: bool,
 }
@@ -89,6 +93,7 @@ impl Default for Haste {
             started: VecDeque::new(),
             sent: VecDeque::new(),
             writer_turns: 0,
+            since_moves: 0,
             after_disk: false,
         }
     }
@@ -135,11 +140,24 @@ impl Haste {
         true
     }
 
-    /// An ordinary call without haste gives one extra request back.
-    pub fn begin(&mut self, now: Instant) {
-        if !std::mem::take(&mut self.early) && !self.active(now) {
+    /// An ordinary call without haste gives one extra request back. Returns
+    /// whether this one is ordinary; an early one is for writers alone.
+    pub fn begin(&mut self, now: Instant) -> bool {
+        let ordinary = !std::mem::take(&mut self.early);
+        if ordinary && !self.active(now) {
             self.allowance = EXTRA_REQUESTS.min(self.allowance + 1);
         }
+        ordinary
+    }
+
+    /// Whether this ordinary call is for moves on a node that takes part in
+    /// them: every third one, and every sixth while a volume is about to
+    /// change hands.
+    pub fn move_turn(&mut self, now: Instant) -> bool {
+        let others = if self.active(now) { 5 } else { 2 };
+        let turn = self.since_moves >= others;
+        self.since_moves = if turn { 0 } else { self.since_moves + 1 };
+        turn
     }
 
     /// Whether this ordinary call is for disks and not for writers. They take
@@ -175,21 +193,22 @@ impl Haste {
 type RestoreTarget<D> = fn(&D, &VolumeCall, &VolumeEngineFloor) -> Result<Target, SnapshotError>;
 
 pub struct MemberDisk<D = LocalVolumeDriver> {
-    driver: D,
+    pub(super) driver: D,
     restore_target: RestoreTarget<D>,
     copies: Copies,
-    recovery: Option<Recovery>,
+    pub(super) recovery: Option<Recovery>,
     after: Option<Uuid>,
+    moves: Option<Moves>,
     /// The last fault, so that the log names it once and not on every sweep.
     fault: Option<(Uuid, VolumeFault)>,
     #[cfg(target_os = "linux")]
-    writer_after: Option<Uuid>,
+    pub(super) writer_after: Option<Uuid>,
     #[cfg(target_os = "linux")]
     haste: Haste,
 }
 
 #[derive(Default)]
-struct Recovery {
+pub(super) struct Recovery {
     revision: Option<Version>,
     floors: Vec<VolumeEngineFloor>,
 }
@@ -202,11 +221,30 @@ impl MemberDisk {
             restore_target: LocalVolumeDriver::restore_target,
             recovery: Some(Recovery::default()),
             after: None,
+            moves: None,
             fault: None,
             #[cfg(target_os = "linux")]
             writer_after: None,
             #[cfg(target_os = "linux")]
             haste: Haste::default(),
+        }
+    }
+
+    /// Take part in moves over this network. A node without one never asks
+    /// for a move, so no service stops for a copy that it cannot make.
+    pub fn with_moves(self, moves: Option<Moves>) -> Self {
+        Self { moves, ..self }
+    }
+
+    /// Start, watch and finish this node's halves of moves. The copies run
+    /// on their own threads.
+    pub async fn move_step(
+        &mut self,
+        exchange: impl AsyncFnMut(Request) -> Result<Reply, ErrorCode>,
+    ) -> Result<(), ErrorCode> {
+        match &mut self.moves {
+            Some(moves) if self.recovery.is_none() => moves.step(&self.driver, exchange).await,
+            _ => Ok(()),
         }
     }
 
@@ -218,12 +256,12 @@ impl MemberDisk {
         self.haste.containers(running, ended, Instant::now())
     }
 
-    /// With the optional mount port installed, alternate disk work, writer
-    /// work and reports of the used space. Snapshots go beside the disk work,
-    /// and wait while a volume changes hands. Never use a partial recovery
-    /// snapshot or hold a runtime lock while waiting for the controller. While
-    /// a volume changes hands the worker goes on for a few requests instead of
-    /// waiting for its turn.
+    /// With the optional mount port installed, take turns between disk work,
+    /// writer work, moves and reports of the used space. Snapshots go beside the
+    /// disk work, and wait while a volume changes hands. Never use a partial
+    /// recovery snapshot or hold a runtime lock while waiting for the
+    /// controller. While a volume changes hands the worker goes on for a few
+    /// requests instead of waiting for its turn.
     #[cfg(target_os = "linux")]
     pub async fn worker_step(
         &mut self,
@@ -240,7 +278,11 @@ impl MemberDisk {
             return disk.and(copies);
         };
         let now = Instant::now();
-        self.haste.begin(now);
+        let ordinary = self.haste.begin(now);
+        let moves = ordinary && self.moves.is_some() && self.recovery.is_none();
+        if moves && self.haste.move_turn(now) {
+            return self.move_step(exchange).await;
+        }
         if self.recovery.is_some() {
             self.step(&mut exchange).await?;
             if self.recovery.is_some() || !self.haste.spend(Instant::now()) {
@@ -288,11 +330,37 @@ impl MemberDisk {
         runtime: &std::sync::Mutex<canaveral_container::Runtime>,
         exchange: &mut impl AsyncFnMut(Request) -> Result<Reply, ErrorCode>,
     ) -> Result<bool, ErrorCode> {
-        let after = self.writer_after;
-        let Some(job) = self.next_writer(exchange).await? else {
+        let apply = |driver: &_, job: &_| writers.apply(driver, runtime, job);
+        let Some(job) = self.writer_turn(apply, exchange).await? else {
             return Ok(self.writer_after.is_some());
         };
-        let receipt = writers.apply(&self.driver, runtime, &job)?;
+        writers.reported(&job)?;
+        self.haste.arm(Instant::now());
+        Ok(true)
+    }
+
+    /// The next attach or detach. Returns the one that control has recorded.
+    #[cfg(target_os = "linux")]
+    pub(super) async fn writer_turn(
+        &mut self,
+        apply: impl FnOnce(&LocalVolumeDriver, &WriterJob) -> Result<WriterReceipt, ErrorCode>,
+        mut exchange: impl AsyncFnMut(Request) -> Result<Reply, ErrorCode>,
+    ) -> Result<Option<WriterJob>, ErrorCode> {
+        let after = self.writer_after;
+        let Some(job) = self.next_writer(&mut exchange).await? else {
+            return Ok(None);
+        };
+        // A copy that is still being filled is locked. The engine would keep
+        // that refusal for good, so the job waits for a later turn.
+        let volume = job.floor.volume_id;
+        if self
+            .moves
+            .as_mut()
+            .is_some_and(|moves| !moves.unlocked(volume))
+        {
+            return Ok(None);
+        }
+        let receipt = apply(&self.driver, &job)?;
         let waits = receipt.no_room();
         // The report counts too, but it is never left out.
         self.haste.spend(Instant::now());
@@ -309,9 +377,7 @@ impl MemberDisk {
         if waits {
             return Err(ErrorCode::VolumeNotReady);
         }
-        writers.reported(&job)?;
-        self.haste.arm(Instant::now());
-        Ok(true)
+        Ok(Some(*job))
     }
 
     #[cfg(target_os = "linux")]
@@ -367,6 +433,10 @@ impl<D: VolumeDriver> MemberDisk<D> {
             recovery.floors.extend(items);
             if next_after.is_none() {
                 let snapshot = std::mem::take(recovery);
+                // The check reads every copy, also one that is being filled.
+                if let Some(moves) = &mut self.moves {
+                    moves.release_all();
+                }
                 self.driver.open(&snapshot.floors).map_err(|_| held)?;
                 self.recovery = None;
             }
@@ -399,6 +469,15 @@ impl<D: VolumeDriver> MemberDisk<D> {
             return Err(held);
         }
         if self.copies.filling(call.volume, restore.is_none()) {
+            self.after = next_after;
+            return Ok(());
+        }
+        // What still runs on this volume must not hold up the others.
+        if self
+            .moves
+            .as_mut()
+            .is_some_and(|moves| !moves.release(call.volume))
+        {
             self.after = next_after;
             return Ok(());
         }
@@ -534,6 +613,7 @@ mod tests {
                 copies: Copies::new(PathBuf::new()),
                 recovery: None,
                 after: None,
+                moves: None,
                 fault: None,
                 #[cfg(target_os = "linux")]
                 writer_after: None,
@@ -602,6 +682,31 @@ mod tests {
             .await;
         assert_eq!(result, Err(ErrorCode::VolumeNotReady));
         disk.step(first).await.unwrap();
+    }
+
+    /// Moves get their share at rest, a smaller one while a service waits for
+    /// its volume, and never none.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn moves_wait_longer_while_a_volume_changes_hands() {
+        let mut haste = Haste::default();
+        let mut now = Instant::now();
+        let mut turns = |haste: &mut Haste, count: usize| {
+            let mut turns = 0;
+            for _ in 0..count {
+                assert!(haste.begin(now));
+                turns += usize::from(haste.move_turn(now));
+                now += Duration::from_millis(100);
+            }
+            turns
+        };
+        assert_eq!(turns(&mut haste, 30), 10);
+        haste.arm(Instant::now() + Duration::from_secs(3));
+        assert_eq!(turns(&mut haste, 30), 5);
+        // A call that a container's end brought forward is not theirs.
+        let mut haste = Haste::default();
+        assert!(haste.containers(0, 1, Instant::now()));
+        assert!(!haste.begin(Instant::now()));
     }
 
     /// A volume that never moves on: a hurried call looks for it until the

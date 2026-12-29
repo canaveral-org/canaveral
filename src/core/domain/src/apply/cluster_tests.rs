@@ -2023,6 +2023,11 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::ReportVolumeUsage { .. }
         | Mutation::ClearVolumeHold { .. }
         | Mutation::DiscardVolumeCopy { .. }
+        | Mutation::StartVolumeMove { .. }
+        | Mutation::CancelVolumeMove { .. }
+        | Mutation::RemoveVolumeMoveCopy { .. }
+        | Mutation::ReportVolumeMove { .. }
+        | Mutation::AdvanceVolumeMove { .. }
         | Mutation::CreatePermanent { .. }
         | Mutation::CreateClusterVm { .. }
         | Mutation::WithdrawUnadmittedVm { .. }

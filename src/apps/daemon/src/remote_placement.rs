@@ -1,6 +1,7 @@
 mod images;
 mod lost;
 mod routes;
+pub(crate) mod volume_moves;
 
 use crate::{local, local_cli::Failure};
 use canaveral_domain::*;
@@ -11,6 +12,7 @@ use images::{bounded_image_lookup, ImageLookup, ImageResolutions, ImageWork, Unr
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     future::Future,
+    ops::ControlFlow,
     time::Duration,
 };
 use uuid::Uuid;
@@ -244,7 +246,9 @@ async fn propose_command(
 /// A report that a copy still runs is not one: those come all the time.
 fn prompts_placement(action: &RemotePlacement) -> bool {
     match action {
-        RemotePlacement::Reserve { .. } | RemotePlacement::Release { .. } => true,
+        RemotePlacement::Reserve { .. }
+        | RemotePlacement::Release { .. }
+        | RemotePlacement::Replace { .. } => true,
         RemotePlacement::Report { progress, .. } => matches!(
             progress.result,
             RemoteResult::Exited { .. } | RemoteResult::Absent | RemoteResult::Refused { .. }
@@ -1062,10 +1066,10 @@ impl PlacementReconciler {
                         .settle_lost(store, signal, &view, object, replica, now)
                         .await
                         .map_err(Failure::Api)?;
-                    if let Some(visit) = settled {
-                        return Ok(visit);
+                    match settled {
+                        ControlFlow::Break(visit) => return Ok(visit),
+                        ControlFlow::Continue(action) => action,
                     }
-                    RemotePlacement::Release { object, replica }
                 }
                 VisitAction::CleanupOffer {
                     permit,
@@ -1104,14 +1108,13 @@ impl PlacementReconciler {
                     );
                     return Ok(Visit::CleanedUp);
                 }
-                VisitAction::Release { withdrawing: false } => {
-                    self.submit(
-                        store,
-                        replicated,
-                        RemotePlacement::Release { object, replica },
-                        signal,
-                    )
-                    .await?;
+                step @ (VisitAction::Release { withdrawing: false } | VisitAction::Replace) => {
+                    let action = if step == VisitAction::Replace {
+                        RemotePlacement::Replace { object, replica }
+                    } else {
+                        RemotePlacement::Release { object, replica }
+                    };
+                    self.submit(store, replicated, action, signal).await?;
                     return Ok(Visit::Done);
                 }
                 VisitAction::ReadPlacement => {
@@ -1297,11 +1300,16 @@ pub(crate) async fn run(
 ) {
     let mut reconciler = PlacementReconciler::new(controller);
     let mut turns = ScanTurns::new();
+    let mut moves = volume_moves::Moves::default();
     loop {
         turns.next(signal).await;
         // The other voters cannot place anything.
         if replicated && store.leader_command_authority().await.is_err() {
+            moves = volume_moves::Moves::default();
             continue;
+        }
+        if let Err(error) = moves.step(store, controller, replicated, signal).await {
+            tracing::debug!(?error, "volume moves are held");
         }
         for _ in 0..64 {
             if !matches!(
@@ -1664,6 +1672,7 @@ mod tests {
                 command: None,
                 args: None,
                 environment: None,
+                model: None,
                 temporary_folders: None,
             }],
             stopped: false,

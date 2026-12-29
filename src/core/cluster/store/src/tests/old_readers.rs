@@ -185,6 +185,29 @@ async fn service_internet_edits_replay_the_rule_of_the_original_entry() {
     .await;
 }
 
+/// The same for the HTTP health path that schema 88 added. An AI model has the
+/// same rule, and naming one needs a model.
+#[tokio::test]
+async fn service_health_path_edits_replay_the_rule_of_the_original_entry() {
+    service_edits_replay("service_folders", before_gate::SCHEMA_VERSION, |service| {
+        let container = &mut service.containers[0];
+        container.ports = vec![canaveral_domain::ServicePort {
+            name: "http".into(),
+            port: 8080,
+            clients: None,
+        }];
+        container.health_check = Some(canaveral_domain::HealthCheck {
+            port: "http".into(),
+            path: Some("/health".into()),
+            interval_seconds: 5,
+            timeout_seconds: 2,
+            failure_threshold: 3,
+            success_threshold: 1,
+        });
+    })
+    .await;
+}
+
 /// `envelope` is the log encoding of a raw patch at `schema`, the last
 /// format that refused what `change` writes.
 async fn service_edits_replay(
