@@ -100,7 +100,6 @@ pub fn nodes(ids: &BTreeSet<Id>, known: &[Node]) -> Option<String> {
 // Lines that are drawn or taken away, and applied later.
 
 pub const ATTACH: &str = "Attach a volume";
-pub const FOLDER: &str = "Folder";
 pub const CONTAINER: &str = "Container";
 pub const ADD_TO_CHANGES: &str = "Add to the changes";
 pub const CANCEL: &str = "Cancel";
