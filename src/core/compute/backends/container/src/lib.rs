@@ -53,7 +53,7 @@ pub use output::{
     read_runs, MemberOutput, RunLog, StreamTail, CONTAINER_LOG_BYTES, STREAM_TAIL_BYTES,
 };
 #[cfg(any(target_os = "linux", test))]
-pub use pinned::{install_pinned_runtime, PinnedRuntime};
+pub use pinned::{fetch_pinned, install_pinned_runtime, use_set, PinnedRuntime};
 #[cfg(any(target_os = "linux", test))]
 pub use runtime::{ImagePreparer, Runtime, UnusedImages};
 pub use spec::*;

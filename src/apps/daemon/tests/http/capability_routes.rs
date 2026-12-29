@@ -2319,7 +2319,7 @@ async fn network_streams_end_on_live_revocation() {
         let request =
             json!({"operation":"network.tunnel","port":service.local_addr().unwrap().port()});
         let mut streams = Vec::new();
-        for marker in 1..=4 {
+        for marker in 1..=12 {
             let mut socket = network_ws(&server, &path, &key, ad.channel, request.clone()).await;
             network_opened(&mut socket, true).await;
             let mut peer = timeout(WAIT, service.accept()).await.unwrap().unwrap().0;
@@ -2332,7 +2332,7 @@ async fn network_streams_end_on_live_revocation() {
         let Err(tokio_tungstenite::tungstenite::Error::Http(refused)) =
             ws_protocol(&server, &path, &key, NETWORK_PROTOCOL).await
         else {
-            panic!("fifth lease socket was admitted")
+            panic!("a thirteenth network stream was admitted")
         };
         assert_eq!(refused.status(), 429);
         if let Some(end) = case {

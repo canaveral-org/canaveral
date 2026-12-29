@@ -41,16 +41,18 @@ impl Host {
         host
     }
 
-    fn bind(&self) -> std::io::Result<UnixListener> {
+    fn door(&self) -> Served {
         Served {
             socket: self.socket.clone(),
             daemon: Daemon {
                 account: own(),
                 group: rustix::process::getegid().as_raw(),
             },
-            machines: false,
         }
-        .bind()
+    }
+
+    fn bind(&self) -> std::io::Result<UnixListener> {
+        self.door().bind(false)
     }
 
     fn serve(&mut self, account: u32) {
@@ -410,6 +412,11 @@ async fn the_daemon_learns_the_features_of_the_executor_on_its_socket() {
     drop(host.bind().unwrap());
     assert_eq!(features(own()), all);
     assert!(features(own() + 1).is_empty());
+    // It can start to run machines while its socket stays open.
+    host.door().publish_features(true).unwrap();
+    let with_machines = features(own());
+    assert!(with_machines.is_superset(&all));
+    assert!(with_machines.contains(canaveral_domain::LINUX_VM_FEATURE));
     // An older executor opens the socket again and leaves the newer file.
     std::fs::remove_file(&host.socket).unwrap();
     assert!(features(own()).is_empty());
@@ -471,9 +478,12 @@ async fn only_the_daemons_account_gets_through() {
             account: DAEMON,
             group: DAEMON,
         },
-        machines: false,
     };
-    let served = tokio::spawn(serve(served.bind().unwrap(), DAEMON, host.queue.clone()));
+    let served = tokio::spawn(serve(
+        served.bind(false).unwrap(),
+        DAEMON,
+        host.queue.clone(),
+    ));
     let start = |account, group| {
         let client = host.client();
         let call = Call::StartV1 {

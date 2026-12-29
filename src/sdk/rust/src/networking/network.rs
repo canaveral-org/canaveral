@@ -26,7 +26,10 @@ use std::{
     task::{Context, Poll},
 };
 #[cfg(feature = "local-port")]
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::{
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
+    time::{sleep_until, Duration, Instant},
+};
 use uuid::Uuid;
 
 const NETWORK_PROTOCOL: &str = "canaveral.network.v1";
@@ -324,8 +327,21 @@ impl NetworkStream {
     /// When `local` itself fails, the stream ends without an error.
     #[cfg(feature = "local-port")]
     pub async fn relay(
+        self,
+        local: &mut (impl AsyncRead + AsyncWrite + Unpin),
+    ) -> Result<(), Error> {
+        self.relay_until_quiet(local, None).await
+    }
+
+    /// Like [`NetworkStream::relay`]. With `quiet`, the stream also ends once
+    /// `local` has the peer's last and nothing moved for that long. A peer that
+    /// closed its connection looks the same as one that only sends no more, and
+    /// `local` can keep its own side open for hours.
+    #[cfg(feature = "local-port")]
+    pub(crate) async fn relay_until_quiet(
         mut self,
         local: &mut (impl AsyncRead + AsyncWrite + Unpin),
+        quiet: Option<Duration>,
     ) -> Result<(), Error> {
         let (mut read, mut write) = tokio::io::split(local);
         let mut buffer = vec![0; MAX_FRAME_BYTES];
@@ -333,6 +349,7 @@ impl NetworkStream {
         let mut front = Vec::new();
         let mut written = 0;
         let mut local_told = false;
+        let mut moved = Instant::now();
         loop {
             if written == front.len() {
                 front = self.pending.pop_front().unwrap_or_default();
@@ -343,6 +360,7 @@ impl NetworkStream {
             }
             if front.is_empty() && self.peer_done && !local_told {
                 local_told = true;
+                moved = Instant::now();
                 if write.shutdown().await.is_err() {
                     return self.close().await;
                 }
@@ -353,16 +371,25 @@ impl NetworkStream {
             let room = self.credit.min(MAX_FRAME_BYTES);
             let waiting: usize = self.pending.iter().map(Vec::len).sum();
             tokio::select! {
-                stepped = self.step(), if waiting < MAX_WAITING_BYTES && !self.finished => stepped?,
+                stepped = self.step(), if waiting < MAX_WAITING_BYTES && !self.finished => {
+                    stepped?;
+                    moved = Instant::now();
+                }
                 read = read.read(&mut buffer[..room]), if room > 0 && !self.half_closed && !self.finished => match read {
                     Ok(0) => self.half_close().await?,
-                    Ok(bytes) => self.write(&buffer[..bytes]).await?,
+                    Ok(bytes) => {
+                        self.write(&buffer[..bytes]).await?;
+                        moved = Instant::now();
+                    }
                     Err(_) => return self.close().await,
                 },
                 wrote = write.write(&front[written..]), if !front.is_empty() => match wrote {
                     Ok(bytes) if bytes > 0 => written += bytes,
                     _ => return self.close().await,
                 },
+                () = sleep_until(moved + quiet.unwrap_or_default()), if local_told && quiet.is_some() => {
+                    return self.close().await;
+                }
             }
         }
     }

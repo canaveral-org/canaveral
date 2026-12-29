@@ -55,7 +55,7 @@ export const rustRuns = [
     platformJob: true,
     explicitIgnored: [
       'node_enrolment::control::renewal_tests::host_executor_native::enrolled_vm_keeps_its_disk_and_reaches_its_project',
-      'node_enrolment::control::renewal_tests::host_executor_native::machine::the_system_image_is_on_this_host',
+      'node_enrolment::control::renewal_tests::host_executor_native::machine::the_engine_and_the_system_image_are_on_this_host',
     ],
   },
   {
