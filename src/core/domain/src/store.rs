@@ -224,6 +224,8 @@ pub enum QueryKind {
     ServiceArchitectures {
         project: ProjectScope,
     },
+    /// The earlier settings that a service can go back to.
+    ServiceVersions(Object),
     /// The service, for a caller about to be shown its container output.
     ServiceOutput(Object),
     List {
@@ -500,6 +502,7 @@ pub enum View {
     },
     SharedWebListeners(crate::SharedWebListeners),
     ServiceArchitectures(std::collections::BTreeSet<String>),
+    ServiceVersions(Box<crate::ServiceVersions>),
     ServicePlacement {
         images_pinned: bool,
         registry_allowed: bool,

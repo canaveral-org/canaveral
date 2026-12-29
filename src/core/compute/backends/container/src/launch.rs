@@ -4,8 +4,10 @@
 
 use crate::registry::{ImageProcessRefusal, PulledImage};
 use crate::spec::{is_launcher, is_model, is_secrets};
-use crate::{ContainerSpec, Limits, Port, Protocol, ReplicaSpec, VolumeMount};
-use canaveral_domain::{service_volume_destination_valid, ServiceContainer, ServiceSpec};
+use crate::{ContainerSpec, Limits, Port, Profile, Protocol, ReplicaSpec, VolumeMount};
+use canaveral_domain::{
+    service_volume_destination_valid, ServiceContainer, ServiceEngine, ServiceSpec,
+};
 use std::{borrow::Cow, collections::BTreeMap};
 use uuid::Uuid;
 
@@ -133,8 +135,14 @@ pub fn replica_spec_with_inputs(
         let image = images
             .get(&member.image.key())
             .ok_or(LaunchRefusal::ImageMissing(member.image.key()))?;
-        let launch = match image.checked_process() {
-            Ok(process) => Ok(Cow::Borrowed(process)),
+        // An engine has its own command, volume and health check, so what the
+        // image declares for them does not apply.
+        let process = match service.engine {
+            Some(_) => image.process_without_defaults().map(Cow::Owned),
+            None => image.checked_process().map(Cow::Borrowed),
+        };
+        let launch = match process {
+            Ok(process) => Ok(process),
             Err(ImageProcessRefusal::Volumes) => image
                 .process_for_mounts(&volumes, temporary_folders)
                 .map(Cow::Owned),
@@ -202,6 +210,10 @@ pub fn replica_spec_with_inputs(
                 .collect(),
             temporary_folders: temporary_folders.to_vec(),
             secrets: Vec::new(),
+            profile: match service.engine {
+                Some(ServiceEngine::Postgresql) => Profile::Postgresql,
+                None => Profile::Standard,
+            },
         });
     }
     if !mounted.is_empty() || !secrets.is_empty() || !models.is_empty() {
@@ -252,6 +264,7 @@ mod tests {
             architecture: "x86_64".into(),
             containers,
             replicas: 1,
+            engine: None,
             stopped: false,
             internet_access: false,
         }

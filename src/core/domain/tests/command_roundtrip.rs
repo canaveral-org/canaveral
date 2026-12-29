@@ -1299,6 +1299,7 @@ fn samples() -> Golden {
         workload: PermanentConfig::Service(ServiceSpec {
             architecture: "aarch64".into(),
             replicas: 3,
+            engine: None,
             containers: vec![
                 ServiceContainer {
                     name: "web".into(),
@@ -1499,6 +1500,14 @@ fn samples() -> Golden {
         ),
         (
             Actor::Session(verifier),
+            Mutation::RollBackService {
+                object: permanent_object,
+                generation: 1,
+                manager: PermanentManager::Stack { id },
+            },
+        ),
+        (
+            Actor::Session(verifier),
             Mutation::DeletePermanent {
                 object: permanent_object,
             },
@@ -1690,6 +1699,7 @@ fn samples() -> Golden {
     let database_spec = DatabaseSpec {
         name: "fixture-db".into(),
         engine: DatabaseEngine::Postgresql,
+        server: None,
     };
     let model_spec = ModelSpec {
         repository: "example/tiny".into(),
@@ -1803,7 +1813,43 @@ fn samples() -> Golden {
             Mutation::CreateDatabase {
                 object: database,
                 spec: database_spec.clone(),
+                launch: None,
             },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::CreateDatabase {
+                object: database,
+                spec: DatabaseSpec {
+                    server: Some(DatabaseServer {
+                        node_id: Some(id),
+                        ..DatabaseServer::default()
+                    }),
+                    ..database_spec.clone()
+                },
+                launch: Some(Box::new(postgresql_launch())),
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::SetDatabaseRunning {
+                object: database,
+                start: Some(Box::new(DatabaseStart {
+                    server: DatabaseServer::default(),
+                    launch: postgresql_launch(),
+                })),
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::SetDatabaseRunning {
+                object: database,
+                start: None,
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::DeleteDatabase { object: database },
         ),
         (
             Actor::Session(verifier),
@@ -2192,6 +2238,8 @@ fn samples() -> Golden {
             version,
             spec: database_spec,
             service_id: Some(id),
+            runtime: None,
+            status: None,
         })),
         Resource::VolumeSnapshot(Box::new(VolumeSnapshot {
             id,
@@ -2200,6 +2248,7 @@ fn samples() -> Golden {
             volume: VolumeSnapshotSource {
                 id,
                 name: "fixture-volume".into(),
+                database: false,
             },
             node_id: id,
             size_bytes: 4096,

@@ -107,6 +107,7 @@ pub fn run(
             ports: Vec::new(),
             volumes,
             secrets: Vec::new(),
+            profile: canaveral_container::Profile::Standard,
         }],
     };
     assert_eq!(
@@ -299,6 +300,7 @@ pub fn recover(
             ports: Vec::new(),
             volumes: vec![mounted],
             secrets: Vec::new(),
+            profile: canaveral_container::Profile::Standard,
         }],
     };
     assert_eq!(

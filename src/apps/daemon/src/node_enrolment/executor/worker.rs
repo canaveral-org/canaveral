@@ -3013,8 +3013,8 @@ impl Host {
     }
 
     /// Gives a task that control ends on purpose the time to end by itself:
-    /// SIGTERM, then a wait of at most [`liveness::CLEAN_END_NS`] while its
-    /// lease still runs. It decides nothing. Whatever happens here, the caller
+    /// the signal of its [`liveness::EndRequest`], then a wait of at most its
+    /// limit while its lease still runs. It decides nothing. Whatever happens here, the caller
     /// goes on to contain and remove the task, and its supervisor still stops
     /// it when the lease runs out.
     ///
@@ -3042,10 +3042,13 @@ impl Host {
         {
             return;
         }
+        let request = liveness::EndRequest::of(&ending.intent.dispatch.spec.workload);
         // From here an exit is the answer to the request, not one of its own.
         driver.ending();
         let asked = match self.runtime.lock() {
-            Ok(mut runtime) => runtime.request_exit(driver.execution).unwrap_or_default(),
+            Ok(mut runtime) => runtime
+                .request_exit(driver.execution, request.signal)
+                .unwrap_or_default(),
             Err(_) => return,
         };
         // Another execution can have held the runtime, so count from the request.
@@ -3057,7 +3060,7 @@ impl Host {
             let Some((_, now)) = self.queue.sample() else {
                 break;
             };
-            if !liveness::may_end_cleanly(began, now, lease_due) {
+            if !liveness::may_end_cleanly(request, began, now, lease_due) {
                 break;
             }
             // Another execution can hold the runtime. The next look follows.

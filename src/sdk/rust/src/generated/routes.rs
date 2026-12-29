@@ -998,6 +998,26 @@ pub(crate) const BIND_DATABASE: Route = Route {
     body: true,
 };
 
+/// `deleteDatabase`: `DELETE /organisations/{organisationId}/projects/{projectId}/databases/{resourceId}`
+pub(crate) const DELETE_DATABASE: Route = Route {
+    operation_id: "deleteDatabase",
+    method: "DELETE",
+    path: "/organisations/{organisationId}/projects/{projectId}/databases/{resourceId}",
+    query: &[],
+    versioned: true,
+    body: false,
+};
+
+/// `setDatabaseRunning`: `PUT /organisations/{organisationId}/projects/{projectId}/databases/{resourceId}/running`
+pub(crate) const SET_DATABASE_RUNNING: Route = Route {
+    operation_id: "setDatabaseRunning",
+    method: "PUT",
+    path: "/organisations/{organisationId}/projects/{projectId}/databases/{resourceId}/running",
+    query: &[],
+    versioned: true,
+    body: true,
+};
+
 /// `listEphemeralChoices`: `GET /organisations/{organisationId}/projects/{projectId}/ephemeral-choices`
 pub(crate) const LIST_EPHEMERAL_CHOICES: Route = Route {
     operation_id: "listEphemeralChoices",
@@ -1618,6 +1638,26 @@ pub(crate) const RESTART_SERVICE: Route = Route {
     body: false,
 };
 
+/// `rollBackService`: `PUT /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/rollback`
+pub(crate) const ROLL_BACK_SERVICE: Route = Route {
+    operation_id: "rollBackService",
+    method: "PUT",
+    path: "/organisations/{organisationId}/projects/{projectId}/services/{resourceId}/rollback",
+    query: &[],
+    versioned: true,
+    body: true,
+};
+
+/// `listServiceVersions`: `GET /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/versions`
+pub(crate) const LIST_SERVICE_VERSIONS: Route = Route {
+    operation_id: "listServiceVersions",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/services/{resourceId}/versions",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
 /// `listProjectSettingChanges`: `GET /organisations/{organisationId}/projects/{projectId}/setting-changes`
 pub(crate) const LIST_PROJECT_SETTING_CHANGES: Route = Route {
     operation_id: "listProjectSettingChanges",
@@ -2159,6 +2199,8 @@ pub(crate) const ROUTES: &[Route] = &[
     GET_DATABASE,
     CREATE_DATABASE,
     BIND_DATABASE,
+    DELETE_DATABASE,
+    SET_DATABASE_RUNNING,
     LIST_EPHEMERAL_CHOICES,
     GET_PROJECT_EPHEMERAL_POLICY,
     SET_PROJECT_EPHEMERAL_POLICY,
@@ -2221,6 +2263,8 @@ pub(crate) const ROUTES: &[Route] = &[
     GET_SERVICE_METRICS,
     CONNECT_SERVICE,
     RESTART_SERVICE,
+    ROLL_BACK_SERVICE,
+    LIST_SERVICE_VERSIONS,
     LIST_PROJECT_SETTING_CHANGES,
     LIST_PROJECT_SETTINGS,
     CHANGE_PROJECT_SETTING,

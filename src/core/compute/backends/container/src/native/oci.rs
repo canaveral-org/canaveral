@@ -1,5 +1,5 @@
 use crate::attached_volumes::{self, DirectoryMount};
-use crate::{spec::is_launcher, AttachedNetwork, ContainerSpec, Error};
+use crate::{spec::is_launcher, AttachedNetwork, ContainerSpec, Error, Profile};
 use serde_json::json;
 
 #[cfg(target_os = "linux")]
@@ -41,6 +41,11 @@ const X86_FIXED_CLONES: &[(&str, u64)] = &[
     ("fork", 0x11),    // SIGCHLD
     ("vfork", 0x4111), // CLONE_VFORK | CLONE_VM | SIGCHLD
 ];
+
+// What PostgreSQL calls on top of the common list, from a trace of the pinned
+// image: it writes out its own data files early. Without it, it logs a warning
+// and leaves that to the kernel.
+const POSTGRESQL_CALL: &str = "sync_file_range";
 
 // SOCK_NONBLOCK and SOCK_CLOEXEC may accompany either socket type.
 const SOCKET_TYPE_MASK: u64 = 0xffff_ffff & !(0x800 | 0x8_0000);
@@ -459,6 +464,9 @@ fn render(
         rules.push(json!({"names":["prctl"],"action":"SCMP_ACT_ALLOW",
             "args":[{"index":0,"value":1,"op":"SCMP_CMP_EQ"}]}));
     }
+    if member.profile == Profile::Postgresql {
+        rules.push(json!({"names":[POSTGRESQL_CALL],"action":"SCMP_ACT_ALLOW"}));
+    }
     // The directory pilot has only its own loopback interface. The .NET
     // network-change listener and libc getifaddrs use NETLINK_ROUTE. Allow
     // those two socket forms only in an isolated lab namespace, never on a
@@ -519,6 +527,7 @@ mod tests {
             volumes: Vec::new(),
             ports: Vec::new(),
             secrets: Vec::new(),
+            profile: crate::Profile::Standard,
         }
     }
 
@@ -977,6 +986,46 @@ mod tests {
                 !unfiltered(&x86, name),
                 "unexpected x86-64 admission of {name}"
             );
+        }
+    }
+
+    #[test]
+    fn only_a_postgresql_container_gets_its_extra_calls() {
+        let ordinary = member();
+        let mut engine = member();
+        engine.profile = Profile::Postgresql;
+        for arch in ["x86_64", "aarch64"] {
+            let of = |member: &ContainerSpec| -> Value {
+                let bytes = render(
+                    member,
+                    "/group",
+                    "owner",
+                    None,
+                    &[],
+                    arch,
+                    Rendering::CURRENT,
+                )
+                .unwrap();
+                serde_json::from_slice(&bytes).unwrap()
+            };
+            let plain = of(&ordinary);
+            let mut extended = of(&engine);
+            let rules = extended["linux"]["seccomp"]["syscalls"]
+                .as_array_mut()
+                .unwrap();
+            let added = rules.pop().unwrap();
+            assert_eq!(
+                added,
+                json!({"names":[POSTGRESQL_CALL],"action":"SCMP_ACT_ALLOW"})
+            );
+            // Nothing else about the sandbox differs.
+            assert_eq!(extended, plain);
+            for rule in plain["linux"]["seccomp"]["syscalls"].as_array().unwrap() {
+                assert!(!rule["names"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!(POSTGRESQL_CALL)));
+            }
         }
     }
 

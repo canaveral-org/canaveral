@@ -2623,10 +2623,14 @@ pub struct DatabaseResource {
     pub id: Id,
     #[serde(rename = "project")]
     pub project: ProjectScope,
+    #[serde(rename = "runtime", default, skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<DatabaseRuntime>,
     #[serde(rename = "serviceId")]
     pub service_id: Option<Id>,
     #[serde(rename = "spec")]
     pub spec: DatabaseSpec,
+    #[serde(rename = "status", default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<DatabaseStatus>,
     #[serde(rename = "version")]
     pub version: Version,
 }
@@ -2636,9 +2640,76 @@ impl Fits for DatabaseResource {
         true
             && self.id.fits()
             && self.project.fits()
+            && self.runtime.fits()
             && self.service_id.fits()
             && self.spec.fits()
+            && self.status.fits()
             && self.version.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DatabaseRunning {
+    #[serde(rename = "running")]
+    pub running: bool,
+}
+
+impl Fits for DatabaseRunning {
+    fn fits(&self) -> bool {
+        true
+            && self.running.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DatabaseRuntime {
+    #[serde(rename = "engineVersion")]
+    pub engine_version: String,
+    #[serde(rename = "nodeId")]
+    pub node_id: Id,
+    #[serde(rename = "serviceId")]
+    pub service_id: Id,
+    #[serde(rename = "state")]
+    pub state: DatabaseRuntimeState,
+}
+
+impl Fits for DatabaseRuntime {
+    fn fits(&self) -> bool {
+        true
+            && self.engine_version.fits()
+            && self.node_id.fits()
+            && self.service_id.fits()
+            && self.state.fits()
+    }
+}
+
+string_enum! {
+    DatabaseRuntimeState {
+        Running => "running",
+        Stopped => "stopped",
+        Deleting => "deleting",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DatabaseServer {
+    #[serde(rename = "cpuMillicores")]
+    pub cpu_millicores: u64,
+    #[serde(rename = "memoryBytes")]
+    pub memory_bytes: u64,
+    #[serde(rename = "nodeId", default, skip_serializing_if = "Option::is_none")]
+    pub node_id: Option<Id>,
+    #[serde(rename = "sizeBytes")]
+    pub size_bytes: u64,
+}
+
+impl Fits for DatabaseServer {
+    fn fits(&self) -> bool {
+        true
+            && self.cpu_millicores.fits()
+            && self.memory_bytes.fits()
+            && self.node_id.fits()
+            && self.size_bytes.fits()
     }
 }
 
@@ -2648,6 +2719,8 @@ pub struct DatabaseSpec {
     pub engine: DatabaseEngine,
     #[serde(rename = "name")]
     pub name: String,
+    #[serde(rename = "server", default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<DatabaseServer>,
 }
 
 impl Fits for DatabaseSpec {
@@ -2655,6 +2728,45 @@ impl Fits for DatabaseSpec {
         true
             && self.engine.fits()
             && self.name.fits()
+            && self.server.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DatabaseStatus {
+    #[serde(rename = "address", default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+    #[serde(rename = "phase")]
+    pub phase: DatabaseStatusPhase,
+    #[serde(rename = "reason", default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+impl Fits for DatabaseStatus {
+    fn fits(&self) -> bool {
+        true
+            && self.address.fits()
+            && self.phase.fits()
+            && self.reason.fits()
+    }
+}
+
+string_enum! {
+    DatabaseStatusPhase {
+        Declared => "declared",
+        Starting => "starting",
+        Running => "running",
+        NotReady => "not_ready",
+        Stopping => "stopping",
+        Stopped => "stopped",
+        Deleting => "deleting",
+    }
+}
+
+union! {
+    DeleteDatabaseResponse {
+        DatabaseResource(DatabaseResource),
+        PermanentWriteReceipt(PermanentWriteReceipt),
     }
 }
 
@@ -7656,6 +7768,8 @@ pub struct PermanentServiceConfig {
     pub architecture: PermanentServiceConfigArchitecture,
     #[serde(rename = "containers")]
     pub containers: Vec<PermanentContainer>,
+    #[serde(rename = "engine", default, skip_serializing_if = "Option::is_none")]
+    pub engine: Option<PermanentServiceConfigEngine>,
     #[serde(rename = "internetAccess", default, skip_serializing_if = "Option::is_none")]
     pub internet_access: Option<bool>,
     #[serde(rename = "replicas")]
@@ -7669,6 +7783,7 @@ impl Fits for PermanentServiceConfig {
         true
             && self.architecture.fits()
             && self.containers.fits()
+            && self.engine.fits()
             && self.internet_access.fits()
             && self.replicas.fits()
             && self.stopped.fits()
@@ -7679,6 +7794,12 @@ string_enum! {
     PermanentServiceConfigArchitecture {
         Aarch64 => "aarch64",
         X8664 => "x86_64",
+    }
+}
+
+string_enum! {
+    PermanentServiceConfigEngine {
+        Postgresql => "postgresql",
     }
 }
 
@@ -8838,6 +8959,13 @@ impl Fits for ResourceAmounts {
     }
 }
 
+union! {
+    RollBackServiceResponse {
+        ServiceResource(ServiceResource),
+        PermanentWriteReceipt(PermanentWriteReceipt),
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RoutePage {
     #[serde(rename = "items")]
@@ -9108,6 +9236,48 @@ impl Fits for SecretResource {
 }
 
 pub type SecretValue = String;
+
+union! {
+    ServiceChangeActor {
+        Person(ServiceChangeActorPerson),
+        ProjectKey(ServiceChangeActorProjectKey),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ServiceChangeActorPerson {
+    #[serde(rename = "accountId")]
+    pub account_id: Id,
+    #[serde(rename = "displayName")]
+    pub display_name: String,
+    #[serde(rename = "kind")]
+    pub kind: String,
+}
+
+impl Fits for ServiceChangeActorPerson {
+    fn fits(&self) -> bool {
+        true
+            && self.account_id.fits()
+            && self.display_name.fits()
+            && crate::generated_support::is_const(&self.kind, "\"person\"")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ServiceChangeActorProjectKey {
+    #[serde(rename = "keyId")]
+    pub key_id: Id,
+    #[serde(rename = "kind")]
+    pub kind: String,
+}
+
+impl Fits for ServiceChangeActorProjectKey {
+    fn fits(&self) -> bool {
+        true
+            && self.key_id.fits()
+            && crate::generated_support::is_const(&self.kind, "\"project_key\"")
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ServiceCopyMetrics {
@@ -9452,6 +9622,22 @@ impl Fits for ServiceResource {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ServiceRollback {
+    #[serde(rename = "generation")]
+    pub generation: Version,
+    #[serde(rename = "manager", default, skip_serializing_if = "Option::is_none")]
+    pub manager: Option<PermanentWriteManager>,
+}
+
+impl Fits for ServiceRollback {
+    fn fits(&self) -> bool {
+        true
+            && self.generation.fits()
+            && self.manager.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ServiceSecretRef {
     #[serde(rename = "environmentVariable", default, skip_serializing_if = "Option::is_none")]
     pub environment_variable: Option<String>,
@@ -9515,6 +9701,59 @@ impl Fits for ServiceStreamTail {
         true
             && self.text.fits()
             && self.truncated.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ServiceVersion {
+    #[serde(rename = "changedAt", default, skip_serializing_if = "Option::is_none")]
+    pub changed_at: Option<Timestamp>,
+    #[serde(rename = "changedBy", default, skip_serializing_if = "Option::is_none")]
+    pub changed_by: Option<ServiceChangeActor>,
+    #[serde(rename = "generation")]
+    pub generation: Version,
+    #[serde(rename = "missingVolumes")]
+    pub missing_volumes: Vec<Id>,
+    #[serde(rename = "spec")]
+    pub spec: ServiceSpec,
+    #[serde(rename = "wasReady")]
+    pub was_ready: bool,
+}
+
+impl Fits for ServiceVersion {
+    fn fits(&self) -> bool {
+        true
+            && self.changed_at.fits()
+            && self.changed_by.fits()
+            && self.generation.fits()
+            && self.missing_volumes.fits()
+            && self.spec.fits()
+            && self.was_ready.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ServiceVersions {
+    #[serde(rename = "changedAt", default, skip_serializing_if = "Option::is_none")]
+    pub changed_at: Option<Timestamp>,
+    #[serde(rename = "changedBy", default, skip_serializing_if = "Option::is_none")]
+    pub changed_by: Option<ServiceChangeActor>,
+    #[serde(rename = "generation")]
+    pub generation: Version,
+    #[serde(rename = "versions")]
+    pub versions: Vec<ServiceVersion>,
+    #[serde(rename = "wasReady")]
+    pub was_ready: bool,
+}
+
+impl Fits for ServiceVersions {
+    fn fits(&self) -> bool {
+        true
+            && self.changed_at.fits()
+            && self.changed_by.fits()
+            && self.generation.fits()
+            && self.versions.fits()
+            && self.was_ready.fits()
     }
 }
 
@@ -9616,6 +9855,13 @@ string_enum! {
 }
 
 pub type SessionToken = String;
+
+union! {
+    SetDatabaseRunningResponse {
+        DatabaseResource(DatabaseResource),
+        PermanentWriteReceipt(PermanentWriteReceipt),
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Setting {
@@ -11235,6 +11481,8 @@ impl Fits for VolumeSnapshotScheduleInput {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct VolumeSnapshotSource {
+    #[serde(rename = "database")]
+    pub database: bool,
     #[serde(rename = "id")]
     pub id: Id,
     #[serde(rename = "name")]
@@ -11244,6 +11492,7 @@ pub struct VolumeSnapshotSource {
 impl Fits for VolumeSnapshotSource {
     fn fits(&self) -> bool {
         true
+            && self.database.fits()
             && self.id.fits()
             && self.name.fits()
     }
@@ -11978,7 +12227,14 @@ pub fn round_trip(
         "DatabaseEngine" => again::<DatabaseEngine>(value),
         "DatabasePage" => again::<DatabasePage>(value),
         "DatabaseResource" => again::<DatabaseResource>(value),
+        "DatabaseRunning" => again::<DatabaseRunning>(value),
+        "DatabaseRuntime" => again::<DatabaseRuntime>(value),
+        "DatabaseRuntimeState" => again::<DatabaseRuntimeState>(value),
+        "DatabaseServer" => again::<DatabaseServer>(value),
         "DatabaseSpec" => again::<DatabaseSpec>(value),
+        "DatabaseStatus" => again::<DatabaseStatus>(value),
+        "DatabaseStatusPhase" => again::<DatabaseStatusPhase>(value),
+        "DeleteDatabaseResponse" => again::<DeleteDatabaseResponse>(value),
         "DeleteRouteResponse" => again::<DeleteRouteResponse>(value),
         "DeleteServiceResponse" => again::<DeleteServiceResponse>(value),
         "DeleteVmResponse" => again::<DeleteVmResponse>(value),
@@ -12279,6 +12535,7 @@ pub fn round_trip(
         "PermanentRouteConfigListenerTcp" => again::<PermanentRouteConfigListenerTcp>(value),
         "PermanentServiceConfig" => again::<PermanentServiceConfig>(value),
         "PermanentServiceConfigArchitecture" => again::<PermanentServiceConfigArchitecture>(value),
+        "PermanentServiceConfigEngine" => again::<PermanentServiceConfigEngine>(value),
         "PermanentServicePort" => again::<PermanentServicePort>(value),
         "PermanentState" => again::<PermanentState>(value),
         "PermanentVmBoot" => again::<PermanentVmBoot>(value),
@@ -12346,6 +12603,7 @@ pub fn round_trip(
         "RemotePlacementStepPlaced" => again::<RemotePlacementStepPlaced>(value),
         "RemoveVolumeMoveCopyResponse" => again::<RemoveVolumeMoveCopyResponse>(value),
         "ResourceAmounts" => again::<ResourceAmounts>(value),
+        "RollBackServiceResponse" => again::<RollBackServiceResponse>(value),
         "RoutePage" => again::<RoutePage>(value),
         "RouteResource" => again::<RouteResource>(value),
         "RouteSpec" => again::<RouteSpec>(value),
@@ -12361,6 +12619,9 @@ pub fn round_trip(
         "SecretRef" => again::<SecretRef>(value),
         "SecretResource" => again::<SecretResource>(value),
         "SecretValue" => again::<SecretValue>(value),
+        "ServiceChangeActor" => again::<ServiceChangeActor>(value),
+        "ServiceChangeActorPerson" => again::<ServiceChangeActorPerson>(value),
+        "ServiceChangeActorProjectKey" => again::<ServiceChangeActorProjectKey>(value),
         "ServiceCopyMetrics" => again::<ServiceCopyMetrics>(value),
         "ServiceImage" => again::<ServiceImage>(value),
         "ServiceLogLine" => again::<ServiceLogLine>(value),
@@ -12381,10 +12642,13 @@ pub fn round_trip(
         "ServiceReplicaOutputVariant2State" => again::<ServiceReplicaOutputVariant2State>(value),
         "ServiceReplicaSteps" => again::<ServiceReplicaSteps>(value),
         "ServiceResource" => again::<ServiceResource>(value),
+        "ServiceRollback" => again::<ServiceRollback>(value),
         "ServiceSecretRef" => again::<ServiceSecretRef>(value),
         "ServiceSpec" => again::<ServiceSpec>(value),
         "ServiceSpecWorkload" => again::<ServiceSpecWorkload>(value),
         "ServiceStreamTail" => again::<ServiceStreamTail>(value),
+        "ServiceVersion" => again::<ServiceVersion>(value),
+        "ServiceVersions" => again::<ServiceVersions>(value),
         "ServiceVolumeRef" => again::<ServiceVolumeRef>(value),
         "ServiceWrite" => again::<ServiceWrite>(value),
         "Session" => again::<Session>(value),
@@ -12392,6 +12656,7 @@ pub fn round_trip(
         "SessionPut" => again::<SessionPut>(value),
         "SessionPutDelivery" => again::<SessionPutDelivery>(value),
         "SessionToken" => again::<SessionToken>(value),
+        "SetDatabaseRunningResponse" => again::<SetDatabaseRunningResponse>(value),
         "Setting" => again::<Setting>(value),
         "SettingChange" => again::<SettingChange>(value),
         "SettingChangeChangedBy" => again::<SettingChangeChangedBy>(value),

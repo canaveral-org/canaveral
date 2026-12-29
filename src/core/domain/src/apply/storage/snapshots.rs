@@ -141,6 +141,10 @@ pub(super) fn obstacle(
     }) else {
         return Ok(Err(VolumeNotReady));
     };
+    // Its data leaves once the server is gone, which no copy may hold up.
+    if super::database::deleting(reader, value.project, value.id)? {
+        return Ok(Err(VolumeNotReady));
+    }
     // The first epoch is that of a volume without a writer until now. A moved
     // one starts over with the data it had. Only its copy has an engine ID.
     let moved = current.engine_id.is_some();
@@ -190,6 +194,8 @@ pub(in crate::apply) fn preview(
     let project = super::scope(object)?;
     let action = route(OperationId::CreateVolumeSnapshot).action();
     check(reader, identity, action, Target::Project(project))?;
+    let database = super::database::of_data(reader, project, object.id)?.is_some();
+    may_copy(reader, identity, project, database)?;
     let value = super::row(reader, object)?;
     let current = copy(reader, object)?;
     let size = value.spec.size_bytes;
@@ -299,6 +305,21 @@ pub(in crate::apply) fn prepare(
     }
 }
 
+/// The data of a database is not for everyone who may write volumes, such as
+/// a deploy key. Neither is a copy of it.
+pub(super) fn may_copy(
+    reader: &impl Reader,
+    identity: Identity,
+    project: ProjectScope,
+    database: bool,
+) -> Decision<()> {
+    if database {
+        let action = route(OperationId::CreateDatabase).action();
+        check(reader, identity, action, Target::Project(project))?;
+    }
+    Ok(())
+}
+
 /// `asker` is None when the schedule of the volume makes it.
 pub(super) fn create(
     reader: &impl Reader,
@@ -320,6 +341,10 @@ pub(super) fn create(
     }
     let volume = volume_object(project, volume_id);
     let value = super::row(reader, volume)?;
+    let database = super::database::of_data(reader, project, volume_id)?.is_some();
+    if let Some(identity) = asker {
+        may_copy(reader, identity, project, database)?;
+    }
     let (copy, node) = obstacle(reader, volume, &value, copy(reader, volume)?)?.map_err(refusal)?;
     let mut plan = Plan::new(Applied::Empty);
     let engine_id = volume_snapshot_engine_id(object);
@@ -346,6 +371,7 @@ pub(super) fn create(
         volume: VolumeSnapshotSource {
             id: volume_id,
             name: value.spec.name,
+            database,
         },
         node_id: node.id,
         size_bytes: bytes,
@@ -601,11 +627,13 @@ pub(super) fn is_lost(reader: &impl Reader, object: Object) -> Decision<bool> {
 pub(super) fn claim(
     plan: &mut Plan,
     reader: &impl Reader,
+    identity: Identity,
     snapshot: Object,
     volume: Uuid,
     spec: &mut VolumeSpec,
 ) -> Decision<()> {
     let value = row(reader, snapshot)?;
+    may_copy(reader, identity, value.project, value.volume.database)?;
     let kept = data(reader, snapshot)?;
     let (VolumeSnapshotState::Ready, Some(mut kept)) = (value.state, kept) else {
         return Err(ErrorCode::VolumeSnapshotNotReady.into());

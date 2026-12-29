@@ -14,7 +14,7 @@ const MAX_RESOLUTION_FAILURE_BYTES: usize = 512;
 /// Whether the software this node reports carries out the whole spec.
 /// `secret_files` is false only for an entry from before hosts delivered
 /// secrets, which was answered without asking for that.
-fn supported(node: &Node, spec: &PermanentSpec, secret_files: bool) -> bool {
+pub(in crate::apply) fn supported(node: &Node, spec: &PermanentSpec, secret_files: bool) -> bool {
     match &spec.workload {
         PermanentConfig::Service(service) => service
             .required_features()

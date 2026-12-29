@@ -251,7 +251,12 @@ impl Engine for Native {
     fn fence_execution(&mut self, target: &Target<'_>) -> Result<(), Error> {
         self.cgroups.fence_replica(target.root, target.execution)
     }
-    fn request_exit(&mut self, target: &Target<'_>, member: &MemberName) -> Result<bool, Error> {
+    fn request_exit(
+        &mut self,
+        target: &Target<'_>,
+        member: &MemberName,
+        signal: u32,
+    ) -> Result<bool, Error> {
         self.executor.block_on(async {
             let (org, id) = (target.execution.namespace(), target.object(member));
             let Some(task) = self.task(&org, &id).await? else {
@@ -263,10 +268,10 @@ impl Engine for Native {
             let read = |file| {
                 std::fs::read_to_string(format!("/proc/{}/{file}", task.pid)).unwrap_or_default()
             };
-            if !crate::stop_task::acts_on_term(&read("status"), &read("wchan")) {
+            if !crate::stop_task::acts_on(signal, &read("status"), &read("wchan")) {
                 return Ok(false);
             }
-            self.signal(&org, &id, 15, false).await?;
+            self.signal(&org, &id, signal, false).await?;
             Ok(true)
         })
     }

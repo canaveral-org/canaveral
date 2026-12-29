@@ -1048,6 +1048,7 @@ fn finish_delete(
     }
     stage(plan, VolumeCopyKey::new(object), None);
     plan.delete(object, value.version)?;
+    database::data_removed(plan, reader, value.project, object.id)?;
     plan.outcome = Applied::Empty;
     Ok(())
 }
@@ -1072,10 +1073,161 @@ fn redact_write(plan: &mut Plan, identity: Identity) {
     }
 }
 
+fn create(
+    plan: &mut Plan,
+    reader: &impl Reader,
+    identity: Identity,
+    object: Object,
+    mut spec: VolumeSpec,
+    manager: PermanentManager,
+    restored_from: Option<Uuid>,
+) -> Decision<()> {
+    let project = scope(object)?;
+    required(reader, project_object(project))?;
+    validate_size(spec.size_bytes)?;
+    if object.id.is_nil()
+        || matches!(spec.placement, VolumePlacement::Local { node_id } if node_id.is_nil())
+    {
+        return Err(ErrorCode::InvalidRequest.into());
+    }
+    if matches!(spec.placement, VolumePlacement::Replicated { .. }) {
+        return Err(ErrorCode::VolumeTopologyUnsupported.into());
+    }
+    if view(reader).contains(&VolumeKey(object))? {
+        return Err(ErrorCode::AlreadyExists.into());
+    }
+    quota(plan, reader, project, 0, spec.size_bytes)?;
+    if spec.name.is_empty() {
+        // An entry from before names, or the data of a database. Neither
+        // writes a name row, so a replay must not write one.
+        spec.name = default_volume_name(object.id);
+    } else {
+        claim_name(plan, reader, object, project, None, &spec.name)?;
+    }
+    if let Some(snapshot) = restored_from {
+        let snapshot = volume_snapshot_object(project, snapshot);
+        snapshots::claim(plan, reader, identity, snapshot, object.id, &mut spec)?;
+    }
+    publish_write(
+        plan,
+        identity,
+        object,
+        Volume {
+            id: object.id,
+            project,
+            spec,
+            generation: 1,
+            version: 0,
+            state: VolumeState::Desired,
+            managed_by: manager,
+            drift: None,
+            observed: None,
+            usage: None,
+            restored_from,
+            snapshot_schedule: None,
+            conditions: Vec::new(),
+            relocation: None,
+        },
+        None,
+    )
+}
+
+/// Stages the volume that holds a database's data on `node_id`.
+pub(in crate::apply) fn create_data(
+    reader: &impl Reader,
+    object: Object,
+    size_bytes: u64,
+    node_id: Uuid,
+) -> Decision<Plan> {
+    if referenced(reader, scope(object)?, object.id)? {
+        return Err(ErrorCode::VolumeReferenced.into());
+    }
+    let mut plan = Plan::new(Applied::Empty);
+    let spec = VolumeSpec {
+        name: String::new(),
+        size_bytes,
+        placement: VolumePlacement::Local { node_id },
+    };
+    create(
+        &mut plan,
+        reader,
+        Identity::Internal,
+        object,
+        spec,
+        PermanentManager::Direct,
+        None,
+    )?;
+    Ok(plan)
+}
+
+/// Starts the removal of a deleted database's data. The caller made sure
+/// that no service refers to it any more. The database's record leaves with
+/// the volume's.
+pub(in crate::apply) fn delete_data(
+    reader: &impl Reader,
+    object: Object,
+    at: Timestamp,
+) -> Decision<Plan> {
+    match resource(reader, Subject::Object(object))? {
+        Some(Resource::Volume(value)) => {
+            begin_delete(reader, Identity::Internal, object, *value, at)
+        }
+        None => {
+            let mut plan = Plan::new(Applied::Empty);
+            database::data_removed(&mut plan, reader, scope(object)?, object.id)?;
+            Ok(plan)
+        }
+        Some(_) => Err(StoreError::Corrupt.into()),
+    }
+}
+
+/// Whether a node of this cluster still has the current copy of a volume.
+/// One on a removed node is stale.
+pub(in crate::apply) fn has_current_copy(
+    reader: &impl Reader,
+    object: Object,
+) -> StorageResult<bool> {
+    Ok(copy(reader, object)?.is_some_and(|copy| !copy.stale))
+}
+
+fn begin_delete(
+    reader: &impl Reader,
+    identity: Identity,
+    object: Object,
+    mut value: Volume,
+    at: Timestamp,
+) -> Decision<Plan> {
+    let mut plan = Plan::new(Applied::Empty);
+    let Some(copy) = copy(reader, object)? else {
+        finish_delete(&mut plan, reader, object, &value)?;
+        return Ok(plan);
+    };
+    if !copy.stale {
+        if copy.attachment.is_some() {
+            return Err(ErrorCode::VolumeWriterBusy.into());
+        }
+        if !copy.provision_started && !copy.ownership_uncertain && copy.dispatch.is_none() {
+            plan = release_copy(reader, copy, at)?;
+            finish_delete(&mut plan, reader, object, &value)?;
+            return Ok(plan);
+        }
+    }
+    value.state = VolumeState::Deleting;
+    publish_write(&mut plan, identity, object, value, Some(copy))?;
+    Ok(plan)
+}
+
+fn referenced(reader: &impl Reader, project: ProjectScope, volume_id: Uuid) -> StorageResult<bool> {
+    Ok(!reader
+        .objects(references(project, volume_id), None, 1)?
+        .is_empty())
+}
+
 pub(super) fn prepare(
     reader: &impl Reader,
     identity: Identity,
     command: &CommandV2,
+    rules: CommandRules,
 ) -> Decision<Plan> {
     use Mutation::*;
     let object = match command.mutation {
@@ -1126,53 +1278,14 @@ pub(super) fn prepare(
         ..
     } = &command.mutation
     {
-        required(reader, project_object(project))?;
-        validate_size(spec.size_bytes)?;
-        if object.id.is_nil()
-            || matches!(spec.placement, VolumePlacement::Local { node_id } if node_id.is_nil())
-        {
-            return Err(ErrorCode::InvalidRequest.into());
-        }
-        if matches!(spec.placement, VolumePlacement::Replicated { .. }) {
-            return Err(ErrorCode::VolumeTopologyUnsupported.into());
-        }
-        if view(reader).contains(&VolumeKey(object))? {
-            return Err(ErrorCode::AlreadyExists.into());
-        }
-        quota(&mut plan, reader, project, 0, spec.size_bytes)?;
-        let mut spec = spec.clone();
-        if spec.name.is_empty() {
-            // An entry from before names. It wrote no name row then, so it
-            // must not write one when it is replayed.
-            spec.name = default_volume_name(object.id);
-        } else {
-            claim_name(&mut plan, reader, object, project, None, &spec.name)?;
-        }
-        if let Some(snapshot) = *snapshot_id {
-            let snapshot = volume_snapshot_object(project, snapshot);
-            snapshots::claim(&mut plan, reader, snapshot, object.id, &mut spec)?;
-        }
-        publish_write(
+        create(
             &mut plan,
+            reader,
             identity,
             object,
-            Volume {
-                id: object.id,
-                project,
-                spec,
-                generation: 1,
-                version: 0,
-                state: VolumeState::Desired,
-                managed_by: *manager,
-                drift: None,
-                observed: None,
-                usage: None,
-                restored_from: *snapshot_id,
-                snapshot_schedule: None,
-                conditions: Vec::new(),
-                relocation: None,
-            },
-            None,
+            spec.clone(),
+            *manager,
+            *snapshot_id,
         )?;
         return Ok(plan);
     }
@@ -1193,7 +1306,7 @@ pub(super) fn prepare(
             return moving::report(reader, identity, command.at, object, id, report)
         }
         AdvanceVolumeMove { id, give_up, .. } => {
-            return moving::advance(reader, command.at, object, id, give_up)
+            return moving::advance(reader, command.at, object, id, give_up, rules)
         }
         BeginVolumeOperation { .. } | ReportVolume { .. } => {
             if let Some(plan) = moving::engine_step(reader, identity, command)? {
@@ -1227,6 +1340,16 @@ pub(super) fn prepare(
                 version: value.version,
             }));
         }
+    }
+    if matches!(
+        command.mutation,
+        GrowVolume { .. }
+            | EditVolume { .. }
+            | ManageVolume { .. }
+            | DeleteVolume { .. }
+            | StartVolumeMove { .. }
+    ) {
+        database::require_not_data(reader, project, object.id)?;
     }
     match &command.mutation {
         &StartVolumeMove {
@@ -1396,34 +1519,13 @@ pub(super) fn prepare(
         DeleteVolume { .. } => {
             moving::ensure_single(reader, object)?;
             snapshots::ensure_idle(reader, object)?;
-            if !reader
-                .objects(references(project, object.id), None, 1)?
-                .is_empty()
-            {
+            if referenced(reader, project, object.id)? {
                 return Err(ErrorCode::VolumeReferenced.into());
             }
             if !value.managed_by.is_direct() || value.drift.is_some() {
                 return Err(ErrorCode::PermanentManagementConflict.into());
             }
-            if let Some(copy) = stored_copy {
-                if copy.stale {
-                    value.state = VolumeState::Deleting;
-                    publish_write(&mut plan, identity, object, value, Some(copy))?;
-                    return Ok(plan);
-                }
-                if copy.attachment.is_some() {
-                    return Err(ErrorCode::VolumeWriterBusy.into());
-                }
-                if !copy.provision_started && !copy.ownership_uncertain && copy.dispatch.is_none() {
-                    plan = release_copy(reader, copy, command.at)?;
-                    finish_delete(&mut plan, reader, object, &value)?;
-                } else {
-                    value.state = VolumeState::Deleting;
-                    publish_write(&mut plan, identity, object, value, Some(copy))?;
-                }
-            } else {
-                finish_delete(&mut plan, reader, object, &value)?;
-            }
+            plan = begin_delete(reader, identity, object, value, command.at)?;
         }
         &ClearVolumeHold { copy_id, epoch, .. } => {
             let mut copy = stored_copy.ok_or(ErrorCode::VolumeReportStale)?;
@@ -1475,6 +1577,14 @@ pub(super) fn prepare(
                 copy,
                 VolumeRecoveryAction::Discard,
             )?;
+            // Nobody can delete a database's volume directly, so the last copy
+            // of a deleted one takes the volume and the database with it.
+            if database::deleting(reader, project, object.id)?
+                && !referenced(reader, project, object.id)?
+            {
+                finish_delete(&mut plan, reader, object, &value)?;
+                return Ok(plan);
+            }
             stage(&mut plan, CopyIdentityKey::new(copy.id), CopyOwner::Retired);
             stage(&mut plan, VolumeCopyKey::new(object), None);
             write_floor(&mut plan, object, copy, true);

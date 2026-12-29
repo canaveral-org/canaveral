@@ -162,6 +162,21 @@ pub(super) enum Command {
         #[command(flatten)]
         wait: Wait,
     },
+    /// Show the earlier settings that a service can go back to.
+    Versions {
+        /// Name in this project, or ID.
+        #[arg(value_name = "NAME_OR_ID", add = completion::resources())]
+        id: Reference,
+    },
+    /// Give a service the settings and images it had before. The number of
+    /// copies stays, and so does the data in its volumes.
+    Rollback {
+        /// Name in this project, or ID.
+        #[arg(value_name = "NAME_OR_ID", add = completion::resources())]
+        id: Reference,
+        #[command(flatten)]
+        options: super::rollback::Options,
+    },
     /// Replace every copy of a service. It does not answer for a moment.
     Restart {
         /// Name in this project, or ID.
@@ -492,6 +507,7 @@ impl Command {
             | Self::Start { id, .. }
             | Self::Restart { id }
             | Self::InternetAccess { id, .. }
+            | Self::Rollback { id, .. }
                 if matches!(kind, Kind::Service) =>
             {
                 id.pin(api, org, project, kind).await?
@@ -672,6 +688,18 @@ impl Command {
                 client
                     .edit_service(org, project, id, version, Body::raw(body))
                     .untyped()
+            }
+            Self::Versions { .. } | Self::Rollback { .. } if !matches!(kind, Kind::Service) => {
+                return Err(crate::local("only services keep earlier versions"));
+            }
+            Self::Versions { id } => {
+                let id = find(id).await?;
+                let versions = super::rollback::versions(api, org, project, id).await?;
+                return serde_json::to_value(versions).map_err(|_| Failure::Network);
+            }
+            Self::Rollback { id, options } => {
+                let id = find(id).await?;
+                return super::rollback::run(api, org, project, id, named, options).await;
             }
             Self::Restart { id } => {
                 if !matches!(kind, Kind::Service) {

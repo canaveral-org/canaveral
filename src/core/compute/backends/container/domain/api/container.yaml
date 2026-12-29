@@ -352,6 +352,95 @@ paths:
         "429": {$ref: "#/components/responses/Problem429"}
         "500": {$ref: "#/components/responses/Problem500"}
         "503": {$ref: "#/components/responses/Problem503"}
+  /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/versions:
+    parameters:
+      - {$ref: "#/components/parameters/organisationId"}
+      - {in: path, name: projectId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+      - {in: path, name: resourceId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+    get:
+      operationId: listServiceVersions
+      x-domain-binding: "QueryKind::ServiceVersions"
+      summary: List the earlier settings of a service
+      description: Every edit that changes a service's settings keeps the settings before it, at most 10. A change of the number of copies, a stop and a start keep none. The settings include variables that were removed since, so this asks for the same access as the output of the service.
+      x-authorization:
+        - action: read_service_output
+          actors: [project_admin, project_key]
+          scope: project
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+        - projectKey: []
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ServiceVersions"}
+        "400": {$ref: "#/components/responses/Problem400"}
+        "401": {$ref: "#/components/responses/Problem401"}
+        "403": {$ref: "#/components/responses/Problem403"}
+        "404": {$ref: "#/components/responses/Problem404"}
+        "405": {$ref: "#/components/responses/Problem405"}
+        "408": {$ref: "#/components/responses/Problem408"}
+        "409": {$ref: "#/components/responses/Problem409"}
+        "413": {$ref: "#/components/responses/Problem413"}
+        "415": {$ref: "#/components/responses/Problem415"}
+        "429": {$ref: "#/components/responses/Problem429"}
+        "500": {$ref: "#/components/responses/Problem500"}
+        "503": {$ref: "#/components/responses/Problem503"}
+  /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/rollback:
+    parameters:
+      - {$ref: "#/components/parameters/organisationId"}
+      - {in: path, name: projectId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+      - {in: path, name: resourceId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+    put:
+      operationId: rollBackService
+      x-domain-binding: "Mutation::RollBackService"
+      summary: Give a service earlier settings again
+      description: The service gets the settings and the exact images of the version, as a new generation. It keeps the number of copies it has now, stays stopped if it is stopped, and leaves each port it has now as open to clients as it is. Data in volumes does not go back. A version whose volume no longer exists is refused with service_version_volume_missing, and one that is no longer kept with service_version_not_kept.
+      x-authorization:
+        - action: write_permanent
+          actors: [project_admin, permanent_key]
+          scope: project
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+        - projectKey: []
+      parameters:
+        - {$ref: "#/components/parameters/OperationId"}
+        - {$ref: "#/components/parameters/IfMatch"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ServiceRollback"}
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - {$ref: "#/components/schemas/ServiceResource"}
+                  - {$ref: "#/components/schemas/PermanentWriteReceipt"}
+          headers:
+            ETag:
+              schema: {type: string, pattern: '^"[1-9][0-9]*"$'}
+        "400": {$ref: "#/components/responses/Problem400"}
+        "401": {$ref: "#/components/responses/Problem401"}
+        "403": {$ref: "#/components/responses/Problem403"}
+        "404": {$ref: "#/components/responses/Problem404"}
+        "405": {$ref: "#/components/responses/Problem405"}
+        "408": {$ref: "#/components/responses/Problem408"}
+        "409": {$ref: "#/components/responses/Problem409"}
+        "410": {$ref: "#/components/responses/Problem410"}
+        "412": {$ref: "#/components/responses/Problem412"}
+        "413": {$ref: "#/components/responses/Problem413"}
+        "415": {$ref: "#/components/responses/Problem415"}
+        "428": {$ref: "#/components/responses/Problem428"}
+        "429": {$ref: "#/components/responses/Problem429"}
+        "500": {$ref: "#/components/responses/Problem500"}
+        "503": {$ref: "#/components/responses/Problem503"}
   /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/logs:
     parameters:
       - {$ref: "#/components/parameters/organisationId"}
@@ -715,6 +804,10 @@ components:
         stopped:
           type: boolean
           description: While true no replica runs and nothing is reserved. Every setting, volume and the number of replicas stay. Omitted or false means the service runs; reads omit it then.
+        engine:
+          description: Set by Canaveral on the service that runs a database. Such a service is changed through its database and refused in a write.
+          readOnly: true
+          enum: [ postgresql ]
         internetAccess:
           type: boolean
           description: While true the containers of this service may open connections to the internet (TCP and UDP over IPv4). It gives no access to a host, a private network or another project. A replica is placed only on a host with a verified internet connection. A change replaces the replicas. Omitted or false means no internet access; reads omit it then.
@@ -744,6 +837,66 @@ components:
       properties:
         spec: { $ref: "#/components/schemas/ServiceSpec" }
         manager: { $ref: "#/components/schemas/PermanentWriteManager" }
+    ServiceRollback:
+      type: object
+      additionalProperties: false
+      required: [ generation ]
+      properties:
+        generation:
+          description: The version to go back to, as listServiceVersions names it.
+          $ref: "#/components/schemas/Version"
+        manager: { $ref: "#/components/schemas/PermanentWriteManager" }
+    ServiceVersions:
+      type: object
+      required: [ generation, wasReady, versions ]
+      properties:
+        generation:
+          description: The generation of the current settings.
+          $ref: "#/components/schemas/Version"
+        changedAt:
+          description: When the current settings were made. Absent for settings from before versions were kept.
+          $ref: "#/components/schemas/Timestamp"
+        changedBy:
+          description: Who made the current settings. Absent when nobody is known, and for a project key when it was a person.
+          $ref: "#/components/schemas/ServiceChangeActor"
+        wasReady: { type: boolean, description: "Whether every copy is ready with the current settings, or was when the service was last stopped or scaled." }
+        versions:
+          description: The earlier settings, newest first.
+          type: array
+          items: { $ref: "#/components/schemas/ServiceVersion" }
+          maxItems: 10
+    ServiceVersion:
+      type: object
+      required: [ generation, wasReady, spec, missingVolumes ]
+      properties:
+        generation: { $ref: "#/components/schemas/Version" }
+        changedAt:
+          description: When these settings were made. Absent for settings from before versions were kept.
+          $ref: "#/components/schemas/Timestamp"
+        changedBy:
+          description: Who made these settings. Absent when nobody is known, and for a project key when it was a person.
+          $ref: "#/components/schemas/ServiceChangeActor"
+        wasReady: { type: boolean, description: "Whether every copy was ready with these settings when they were replaced, or when the service was stopped or scaled before that." }
+        spec: { $ref: "#/components/schemas/ServiceSpec" }
+        missingVolumes:
+          description: The volumes of this version that no longer exist. The service cannot go back to it while there are any.
+          type: array
+          items: { $ref: "#/components/schemas/Id" }
+          maxItems: 256
+          uniqueItems: true
+    ServiceChangeActor:
+      oneOf:
+        - type: object
+          required: [ kind, accountId, displayName ]
+          properties:
+            kind: { const: person }
+            accountId: { $ref: "#/components/schemas/Id" }
+            displayName: { type: string }
+        - type: object
+          required: [ kind, keyId ]
+          properties:
+            kind: { const: project_key }
+            keyId: { $ref: "#/components/schemas/Id" }
     ServiceResource:
       type: object
       required: [ id, project, spec, version, generation, state, managedBy, drift, observed, conditions ]

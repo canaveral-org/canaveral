@@ -411,6 +411,9 @@ fn the_controller_must_find_a_local_pin_to_a_member() {
     }
 }
 
+#[path = "remote_service_tests/databases.rs"]
+mod databases;
+
 #[path = "remote_service_tests/vm.rs"]
 mod vm;
 
@@ -426,6 +429,9 @@ mod service_secrets;
 mod stop;
 #[path = "remote_service_tests/volume_move.rs"]
 mod volume_move;
+
+#[path = "remote_service_tests/rollback.rs"]
+mod rollback;
 
 #[path = "remote_service_tests/internet.rs"]
 mod internet;

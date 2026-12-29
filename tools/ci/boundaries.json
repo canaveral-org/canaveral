@@ -120,6 +120,7 @@
     "canaveral-domain::recovery_approval": "cluster",
     "canaveral-domain::recovery_key": "cluster",
     "canaveral-domain::remote_service": "composition converted",
+    "canaveral-domain::service_history": "container converted",
     "canaveral-domain::store": "foundation converted",
     "canaveral-domain::testing": "foundation converted",
     "canaveral-domain::wire": "foundation converted",

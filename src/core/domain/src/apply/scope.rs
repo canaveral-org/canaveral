@@ -287,7 +287,9 @@ pub(crate) fn key_owner(key: &RecordKey) -> Owner {
         | K::VolumeOperationSequence(_)
         | K::VolumeSnapshotData(_)
         | K::VolumeSnapshotActive(_) => Owner::Storage,
-        K::RemoteProgress(..) | K::ServiceHealth(_) | K::ServiceMoves(_) => Owner::Container,
+        K::RemoteProgress(..) | K::ServiceHealth(_) | K::ServiceMoves(_) | K::ServiceHistory(_) => {
+            Owner::Container
+        }
         K::CapacityLedger(_)
         | K::AssignmentNode(_)
         | K::PermanentUsage(_)
@@ -460,6 +462,12 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::WithdrawIngress { .. }
         | M::ConfirmIngressWithdrawal { .. } => Owner::Network,
         M::RemotePlacement { .. } => Owner::Container,
+        // These stage a database with its volume and its service.
+        M::CreateDatabase {
+            launch: Some(_), ..
+        }
+        | M::SetDatabaseRunning { .. }
+        | M::DeleteDatabase { .. } => Owner::Composition,
         M::AddModel { .. }
         | M::SetModelNodes { .. }
         | M::RemoveModel { .. }
@@ -498,6 +506,7 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         M::CreatePermanent { object, .. }
         | M::CreateClusterVm { object, .. }
         | M::EditPermanent { object, .. }
+        | M::RollBackService { object, .. }
         | M::DeletePermanent { object }
         | M::ManagePermanent { object, .. }
         | M::ReportPermanent { object, .. }
@@ -628,6 +637,16 @@ pub(crate) fn check_plan(
         ported,
         LEGACY_FOREIGN_WRITES,
     );
+}
+
+/// Checks a part of a composed plan against the owner that staged it.
+#[cfg(any(test, feature = "testing"))]
+pub(crate) fn check_staged(
+    owner: Owner,
+    writes: &[(RecordKey, super::Record)],
+    ported: &[RecordKey],
+) {
+    check_writes(owner, writes, ported, LEGACY_FOREIGN_WRITES);
 }
 
 #[cfg(any(test, feature = "testing"))]

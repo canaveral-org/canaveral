@@ -1,7 +1,8 @@
 //! What a service container runs: its image and its environment variables.
 
 use crate::{
-    HealthCheck, RegistryImageDescriptor, ServiceContainer, ServiceSpec, SERVICE_FOLDERS_FEATURE,
+    HealthCheck, RegistryImageDescriptor, ServiceContainer, ServiceEngine, ServiceSpec,
+    SERVICE_FOLDERS_FEATURE,
 };
 use canaveral_domain_foundation::{Fingerprint, ImageRef};
 use serde::{Deserialize, Serialize};
@@ -23,6 +24,8 @@ pub const MAX_ENVIRONMENT_BYTES: usize = 16 * 1024;
 pub const SERVICE_IMAGE_FEATURE: &str = "service_image";
 /// A host with this feature passes a service's own environment variables.
 pub const SERVICE_ENVIRONMENT_FEATURE: &str = "service_environment";
+/// A host with this feature runs the server of a PostgreSQL database.
+pub const POSTGRESQL_FEATURE: &str = "postgresql";
 /// A host with this feature gives a service internet access when it asks.
 pub const SERVICE_INTERNET_FEATURE: &str = "service_internet";
 /// A host reports this only while it has a checked internet connection ready
@@ -46,8 +49,9 @@ pub const EXECUTOR_CONTROL_CHANGE_FEATURE: &str = "executor_control_change";
 /// processes serve one volume.
 pub const EXECUTOR_VOLUMES_FEATURE: &str = "executor_volumes";
 /// The features this version's host executor carries out in full.
-pub const SERVICE_FEATURES: [&str; 9] = [
+pub const SERVICE_FEATURES: [&str; 10] = [
     EXECUTOR_CONTROL_CHANGE_FEATURE,
+    POSTGRESQL_FEATURE,
     SERVICE_ENVIRONMENT_FEATURE,
     SERVICE_FOLDERS_FEATURE,
     SERVICE_HTTP_CHECK_FEATURE,
@@ -381,6 +385,9 @@ impl ServiceSpec {
                 ]
             })
             .flatten()
+            .chain(self.engine.map(|engine| match engine {
+                ServiceEngine::Postgresql => POSTGRESQL_FEATURE,
+            }))
             .chain(self.internet_access.then_some(SERVICE_INTERNET_FEATURE))
             .collect()
     }
@@ -404,6 +411,7 @@ impl ServiceSpec {
     /// and launches nothing from this spec.
     pub fn for_earlier_host(&self) -> Self {
         let mut service = self.clone();
+        service.engine = None;
         service.internet_access = false;
         for container in &mut service.containers {
             container.image = ImageRef {

@@ -6,13 +6,47 @@ use super::*;
 pub(super) const DEADLINE_RETRY_MARGIN_NS: u64 = 4_000_000_000;
 /// How long a `Started` receipt outlives the sample that wrote it.
 pub(super) const RECEIPT_NS: u64 = 3_000_000_000;
-/// How long a task that control ends on purpose may take to end by itself.
-pub(super) const CLEAN_END_NS: u64 = 10_000_000_000;
+/// How a task that control ends on purpose is asked to end by itself.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct EndRequest {
+    pub(super) signal: u32,
+    /// How long it may take.
+    pub(super) limit_ns: u64,
+}
+
+impl EndRequest {
+    /// SIGTERM, for a program that Canaveral knows nothing about.
+    const PROGRAM: Self = Self {
+        signal: 15,
+        limit_ns: 10_000_000_000,
+    };
+    /// SIGINT is PostgreSQL's fast shutdown: end the sessions, then write
+    /// everything. SIGTERM would wait for the sessions instead.
+    const POSTGRESQL: Self = Self {
+        signal: 2,
+        limit_ns: 60_000_000_000,
+    };
+
+    pub(super) fn of(workload: &PermanentConfig) -> Self {
+        match workload {
+            PermanentConfig::Service(service) => match service.engine {
+                Some(ServiceEngine::Postgresql) => Self::POSTGRESQL,
+                None => Self::PROGRAM,
+            },
+            _ => Self::PROGRAM,
+        }
+    }
+}
 
 /// Whether a task asked to end at `began` may still take its time. It never
 /// outlives its lease: from then on another host may run the replica.
-pub(super) fn may_end_cleanly(began: Instant, now: Instant, lease_due: Instant) -> bool {
-    now < lease_due && now.0.saturating_sub(began.0) < CLEAN_END_NS
+pub(super) fn may_end_cleanly(
+    request: EndRequest,
+    began: Instant,
+    now: Instant,
+    lease_due: Instant,
+) -> bool {
+    now < lease_due && now.0.saturating_sub(began.0) < request.limit_ns
 }
 
 /// What the loop does after the attachment deadline was not replaced.
@@ -184,11 +218,26 @@ mod tests {
 
     #[test]
     fn a_clean_end_is_bounded_by_its_time_and_by_the_lease() {
+        let (_, mut dispatch) = super::super::tests::fixture();
+        let program = EndRequest::of(&dispatch.spec.workload);
+        let PermanentConfig::Service(service) = &mut dispatch.spec.workload else {
+            panic!("not a service");
+        };
+        service.engine = Some(ServiceEngine::Postgresql);
+        let postgresql = EndRequest::of(&dispatch.spec.workload);
+        // SIGTERM and SIGINT.
+        assert_eq!((program.signal, postgresql.signal), (15, 2));
+        let may_end_cleanly = |began, now, due| super::may_end_cleanly(program, began, now, due);
         let began = Instant(100 * SEC);
         let long = Instant(190 * SEC);
         assert!(may_end_cleanly(began, began, long));
         assert!(may_end_cleanly(began, Instant(110 * SEC - 1), long));
         assert!(!may_end_cleanly(began, Instant(110 * SEC), long));
+        // A database gets a minute to write its last pages.
+        let database = |now, due| super::may_end_cleanly(postgresql, began, now, due);
+        assert!(database(Instant(160 * SEC - 1), long));
+        assert!(!database(Instant(160 * SEC), long));
+        assert!(!database(Instant(103 * SEC), Instant(103 * SEC)));
         // A lease that is nearly or already over cuts the wait short.
         let short = Instant(103 * SEC);
         assert!(may_end_cleanly(began, Instant(103 * SEC - 1), short));

@@ -204,6 +204,7 @@ enum Endpoint {
     Model,
     Databases,
     Database,
+    DatabaseRunning,
     Volumes,
     Volume,
     VolumeManagement,
@@ -231,6 +232,8 @@ enum Endpoint {
     ServiceRestart,
     ImageLookup,
     SystemImages,
+    ServiceVersions,
+    ServiceRollback,
     SystemImage,
     ControlSet,
     ControlMembership,
@@ -706,7 +709,10 @@ impl Endpoint {
                 project: ids.project()?,
                 resource_kind,
             },
-            Self::ServiceLogs | Self::ServiceConnection => Collection::Permanent {
+            Self::ServiceLogs
+            | Self::ServiceConnection
+            | Self::ServiceVersions
+            | Self::ServiceRollback => Collection::Permanent {
                 project: ids.project()?,
                 resource_kind: PermanentKind::Service,
             },
@@ -714,7 +720,7 @@ impl Endpoint {
                 project: ids.project()?,
                 resource_kind: PermanentKind::Vm,
             },
-            Self::Database | Self::Databases => Collection::Databases {
+            Self::Database | Self::Databases | Self::DatabaseRunning => Collection::Databases {
                 project: ids.project()?,
             },
             Self::Volume
@@ -778,6 +784,7 @@ impl Endpoint {
     fn object(self, ids: &Ids) -> ApiResult<Object> {
         let id = match self {
             Self::Database
+            | Self::DatabaseRunning
             | Self::Volume
             | Self::VolumeManagement
             | Self::VolumeRecovery
@@ -796,7 +803,9 @@ impl Endpoint {
             | Self::PermanentManagement(_)
             | Self::ServiceLogs
             | Self::ServiceConnection
-            | Self::VmConnection(_) => ids.resource_id,
+            | Self::VmConnection(_)
+            | Self::ServiceVersions
+            | Self::ServiceRollback => ids.resource_id,
             Self::Node => ids.node_id,
             Self::Model => ids.model_id,
             Self::EphemeralRequest => ids.request_id,
@@ -934,9 +943,11 @@ async fn dispatch<S: Store + 'static>(
         endpoint,
         Endpoint::PermanentManagement(_)
             | Endpoint::VolumeManagement
+            | Endpoint::ServiceRollback
             | Endpoint::VolumeSnapshotSchedule
             | Endpoint::HostnameVerification
             | Endpoint::NodePlacement
+            | Endpoint::DatabaseRunning
             | Endpoint::PriorityLevels
     ) || expected == Method::PATCH
         || (expected == Method::PUT && matches!(endpoint, Endpoint::VolumeMove))
@@ -1026,8 +1037,11 @@ async fn dispatch<S: Store + 'static>(
             Ok(response)
         }
         Applied::PermanentReceipt { version } => {
-            // A move changes the volume that is there.
-            let changes = matches!(endpoint, Endpoint::VolumeMove);
+            // These change what is there.
+            let changes = matches!(
+                endpoint,
+                Endpoint::VolumeMove | Endpoint::DatabaseRunning | Endpoint::ServiceRollback
+            );
             let status = if expected == Method::PUT && !changes {
                 StatusCode::CREATED
             } else {
@@ -1045,6 +1059,8 @@ async fn dispatch<S: Store + 'static>(
                         endpoint,
                         Endpoint::PermanentManagement(_)
                             | Endpoint::VolumeManagement
+                            | Endpoint::ServiceRollback
+                            | Endpoint::DatabaseRunning
                             | Endpoint::VolumeMove
                             | Endpoint::VolumeSnapshotSchedule
                     )) {
@@ -1805,6 +1821,7 @@ mod tests {
                     "createSecret",
                     "createVolume",
                     "createVolumeSnapshot",
+                    "deleteDatabase",
                     "deleteSecret",
                     "deleteVolume",
                     "deleteVolumeSnapshot",
@@ -1829,6 +1846,7 @@ mod tests {
                     "removeVolumeMoveCopy",
                     "removeVolumeSnapshotSchedule",
                     "replaceSecret",
+                    "setDatabaseRunning",
                     "setModelNodes",
                     "setVolumeSnapshotSchedule",
                     "startVolumeMove",
@@ -1860,10 +1878,12 @@ mod tests {
                     "getService",
                     "getServiceLogs",
                     "getServiceMetrics",
+                    "listServiceVersions",
                     "listServices",
                     "lookupImage",
                     "manageService",
                     "restartService",
+                    "rollBackService",
                 ],
             ),
             (

@@ -413,7 +413,9 @@ async fn a_member_cannot_tell_a_hidden_resource_from_a_missing_one() {
             spec: DatabaseSpec {
                 name: "ledger".into(),
                 engine: DatabaseEngine::Sqlite,
+                server: None,
             },
+            launch: None,
         },
         Mutation::CreateVolume {
             snapshot_id: None,

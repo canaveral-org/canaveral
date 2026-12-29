@@ -34,6 +34,7 @@ pub(crate) fn create_service(project: ProjectScope, id: u128) -> Mutation {
             workload: PermanentConfig::Service(ServiceSpec {
                 architecture: "aarch64".into(),
                 replicas: 1,
+                engine: None,
                 containers: vec![ServiceContainer {
                     name: "web".into(),
                     image: ImageRef {
@@ -480,7 +481,7 @@ async fn an_acknowledged_build_survives_an_upgrade_that_lost_its_rows() {
     );
     let upgraded = committed_rows(&store).await;
     store.shutdown().await.unwrap();
-    assert!(logged(&lost, 822).unwrap().contains("service_models"));
+    assert!(logged(&lost, 822).unwrap().contains("service_history"));
 
     // Both kinds of entry replayed together, after a cut on schema 58.
     keep_only_the_log(&lost_again, &lost);

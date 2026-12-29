@@ -245,7 +245,22 @@ pub fn check_snapshot_row(
             && !id.is_nil()
             && database.version > 0
             && database.service_id.is_none_or(|id| !id.is_nil())
+            && database.status.is_none()
+            && database.runtime.as_ref().is_none_or(|runtime| {
+                database.spec.server.is_some()
+                    && !runtime.node_id.is_nil()
+                    && runtime.service_id
+                        == crate::database_service_id(crate::database_object(*project, *id))
+            })
             && canaveral_domain_foundation::label(&database.spec.name) => {}
+        // A deleted database keeps its ID reserved.
+        (
+            RecordKey::Subject(Subject::Object(Object {
+                collection: Collection::Databases { .. },
+                ..
+            })),
+            Record::Tombstone,
+        ) => {}
         (
             RecordKey::Subject(Subject::Object(Object {
                 collection: Collection::Databases { .. },

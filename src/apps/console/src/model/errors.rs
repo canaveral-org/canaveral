@@ -1427,6 +1427,14 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "Who manages this resource is not settled.",
             "Settle its management first.",
         ),
+        ServiceVersionNotKept => w(
+            "This earlier version of the service is no longer kept.",
+            "Choose another version.",
+        ),
+        ServiceVersionVolumeMissing => w(
+            "A volume that this version uses no longer exists.",
+            "Choose another version, or change the settings yourself.",
+        ),
         PermanentReportAuthority | PermanentReportStale | PermanentPlacementStale => w(
             "The resource moved or changed while this was sent.",
             "Load it again, then try again.",

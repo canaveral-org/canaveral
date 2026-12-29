@@ -1734,6 +1734,7 @@ fn permanent_spec(kind: PermanentKind) -> PermanentSpec {
                 model: None,
                 temporary_folders: None,
             }],
+            engine: None,
             stopped: false,
             internet_access: false,
         }),
@@ -1787,6 +1788,34 @@ async fn seed_permanent_matrix(f: &mut Fixture, kind: PermanentKind) {
         time(),
     )
     .await;
+}
+
+/// An edited service for each actor that may go back.
+async fn seed_service_versions(f: &Fixture) {
+    let owner = session_actor(f.auth("project_admin"));
+    for actor in ["project_admin", "permanent_key"] {
+        let object = Object {
+            collection: Collection::Permanent {
+                project: f.project,
+                resource_kind: PermanentKind::Service,
+            },
+            id: volume_actor_id(actor),
+        };
+        if actor != "project_admin" {
+            let create = Mutation::CreatePermanent {
+                object,
+                spec: Box::new(permanent_spec(PermanentKind::Service)),
+                manager: PermanentManager::Direct,
+            };
+            proposal(&f.s, owner, create, None, time()).await;
+        }
+        let edit = Mutation::EditPermanent {
+            object,
+            patch: json!({"name": "later"}),
+            manager: PermanentManager::Direct,
+        };
+        proposal(&f.s, owner, edit, Some(1), time()).await;
+    }
 }
 
 fn own_image_spec() -> OwnImageSpec {
@@ -1903,7 +1932,15 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
         "createDatabase" => {
             let resource = volume_actor_id(actor);
             ids.insert("resourceId", resource);
-            Some(json!({"name":format!("db-{resource}"),"engine":"postgresql"}))
+            Some(json!({"name":format!("db-{resource}"),"engine":"sqlite"}))
+        }
+        "setDatabaseRunning" => {
+            ids.insert("resourceId", volume_actor_id(actor));
+            Some(json!({"running":false}))
+        }
+        "deleteDatabase" => {
+            ids.insert("resourceId", volume_actor_id(actor));
+            None
         }
         "bindDatabase" => {
             ids.insert("resourceId", volume_actor_id(actor));
@@ -1971,6 +2008,14 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
             let mut spec = permanent_spec(permanent_kind(template).unwrap());
             spec.name = "updated".into();
             Some(json!({"spec": spec}))
+        }
+        "rollBackService" => {
+            // The key goes back too, so it needs a service of its own. All
+            // others ask for one that exists.
+            if actor == "permanent_key" {
+                ids.insert("resourceId", volume_actor_id(actor));
+            }
+            Some(json!({"generation": 1}))
         }
         "manageVm" | "manageService" | "manageRoute" => {
             Some(json!({"manager": {"kind": "stack", "id": id(996)}}))
@@ -2120,7 +2165,11 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
     Case {
         path,
         body,
-        version: operation.starts_with("manage").then_some(1),
+        version: match operation {
+            // The service was edited once, so it has a version to go back to.
+            "rollBackService" => Some(2),
+            _ => operation.starts_with("manage").then_some(1),
+        },
     }
 }
 
@@ -2619,6 +2668,9 @@ async fn tenant_matrix() {
         } else if let Some(kind) = kind {
             seed_permanent_matrix(&mut f, kind).await;
         }
+        if name == "rollBackService" {
+            seed_service_versions(&f).await;
+        }
         let shown = template.contains("/apps");
         if shown || name == "setWorkPriority" {
             seed_permanent_matrix(&mut f, PermanentKind::Service).await;
@@ -2672,7 +2724,9 @@ async fn tenant_matrix() {
                             spec: DatabaseSpec {
                                 name: format!("database-{number}"),
                                 engine: DatabaseEngine::Sqlite,
+                                server: None,
                             },
+                            launch: None,
                         },
                         None,
                         time(),
@@ -2956,7 +3010,10 @@ async fn tenant_matrix() {
                 if (matches!(method, Method::PATCH | Method::DELETE) && name != "signOut" && !shown)
                     || matches!(
                         name,
-                        "setNodePlacement" | "setPriorityLevels" | "setVolumeSnapshotSchedule"
+                        "setDatabaseRunning"
+                            | "setNodePlacement"
+                            | "setPriorityLevels"
+                            | "setVolumeSnapshotSchedule"
                     )
                 {
                     // Confirm the current version independently using the correct
@@ -2985,6 +3042,7 @@ async fn tenant_matrix() {
                             .path
                             .strip_suffix("/identity")
                             .or_else(|| case.path.strip_suffix("/placement"))
+                            .or_else(|| case.path.strip_suffix("/running"))
                             .or_else(|| case.path.strip_suffix("/snapshot-schedule"))
                             .unwrap_or(&case.path);
                         let current = server
@@ -6221,6 +6279,27 @@ async fn permanent_cli_and_project_watch_use_the_same_resource_versions() {
                     verb == "stop"
                 );
                 version = changed["version"].as_u64().unwrap();
+                if verb == "stop" {
+                    let args = call(&["versions", object]);
+                    let args = args.iter().map(String::as_str).collect::<Vec<_>>();
+                    let kept = cli(&server, &session, &args).await;
+                    assert_eq!(kept["versions"].as_array().unwrap().len(), 1);
+                    assert_eq!(kept["versions"][0]["generation"], 1);
+                    assert_eq!(kept["versions"][0]["wasReady"], false);
+                    assert_eq!(kept["versions"][0]["changedBy"]["kind"], "person");
+                    assert!(kept["versions"][0]["changedAt"].is_u64());
+                    let earlier = kept["versions"][0]["spec"]["name"].clone();
+                    assert_ne!(earlier, "edited-fixture");
+                    let args = call(&["rollback", object, "--to", "1", "--data-stays"]);
+                    let args = args.iter().map(String::as_str).collect::<Vec<_>>();
+                    let back = cli(&server, &session, &args).await;
+                    assert_eq!(back["spec"]["name"], earlier);
+                    let config = &back["spec"]["workload"]["config"];
+                    assert_eq!(
+                        (&config["replicas"], &config["stopped"]),
+                        (&json!(1), &json!(true))
+                    );
+                }
             }
             version
         } else {
@@ -7297,7 +7376,7 @@ async fn database_http_replay_scope_and_binding_versions() {
             Method::PUT,
             &path,
             owner,
-            Some(json!({"name":"library","engine":"postgresql"})),
+            Some(json!({"name":"library","engine":"sqlite"})),
             None,
             id(6061),
         )
@@ -7311,7 +7390,9 @@ async fn database_http_replay_scope_and_binding_versions() {
         .send(Method::GET, &base, owner, None, None)
         .await
         .json();
-    assert_eq!(list["items"][0], result.json());
+    let mut read = result.json();
+    read["status"] = json!({"phase":"declared"});
+    assert_eq!(list["items"][0], read);
     server
         .send(Method::GET, &base, f.auth("viewer"), None, None)
         .await
@@ -7996,8 +8077,10 @@ async fn database_cli_connects_and_disconnects_the_project_service() {
     ]))
     .await;
     assert_eq!(created["spec"]["engine"], "sqlite");
-    assert_eq!(invoke(call(&["show", &object])).await, created);
-    assert_eq!(invoke(call(&["list"])).await["items"][0], created);
+    let mut read = created.clone();
+    read["status"] = json!({"phase":"declared"});
+    assert_eq!(invoke(call(&["show", &object])).await, read);
+    assert_eq!(invoke(call(&["list"])).await["items"][0], read);
     let service = id(995).to_string();
     let connected = invoke(call(&[
         "connect",
@@ -8012,6 +8095,223 @@ async fn database_cli_connects_and_disconnects_the_project_service() {
     let disconnected = invoke(call(&["disconnect", &object, "--version", "2"])).await;
     assert_eq!(disconnected["version"], 3);
     assert_eq!(disconnected["serviceId"], Value::Null);
+
+    // A PostgreSQL database gets a server on a node that can hold it.
+    let host = seed_database_host(&f).await.node_id.to_string();
+    let object = id(6021).to_string();
+    let created = invoke(call(&[
+        "create",
+        &object,
+        "--name",
+        "orders",
+        "--engine",
+        "postgresql",
+        "--disk-mib",
+        "1024",
+        "--memory-mib",
+        "256",
+        "--node",
+        &host,
+    ]))
+    .await;
+    assert_eq!(
+        created["spec"]["server"],
+        json!({"sizeBytes":1_073_741_824_u64,"memoryBytes":268_435_456,"cpuMillicores":500,"nodeId":host})
+    );
+    assert_eq!(created["runtime"]["nodeId"], json!(host));
+    let stopped = invoke(call(&["stop", &object, "--version", "1"])).await;
+    assert_eq!(stopped["runtime"]["state"], "stopped");
+    let deleting = invoke(call(&["delete", &object, "--version", "2"])).await;
+    assert_eq!(deleting["runtime"]["state"], "deleting");
+    server.stop().await;
+}
+
+/// A host whose offered memory and disk hold a small database.
+async fn seed_database_host(f: &Fixture) -> NodeActor {
+    let local = volume_matrix_node(f, f.node).await;
+    let control = NodeActor {
+        node_id: f.node,
+        incarnation: local.cluster.incarnation,
+    };
+    let ca = local.cluster.control_ca.expect("fixture control CA");
+    let token = verifier(CredentialKind::Join, &credential(CredentialKind::Join));
+    proposal(
+        &f.s,
+        f.operator,
+        Mutation::CreateJoinToken {
+            id: id(9050),
+            verifier: token,
+            ttl_seconds: None,
+            name: None,
+            roles: Some(NodeRoles {
+                control: false,
+                host: [HostRole::Container, HostRole::Volume]
+                    .into_iter()
+                    .collect(),
+            }),
+        },
+        None,
+        time(),
+    )
+    .await;
+    let host = NodeActor {
+        node_id: id(9051),
+        incarnation: 1,
+    };
+    proposal(
+        &f.s,
+        Actor::Join(token),
+        Mutation::EnrolNode {
+            node_id: host.node_id,
+            previous_incarnation: None,
+            name: "Fixture database host".into(),
+            inventory: NodeInventory {
+                platform: HostPlatform::Linux,
+                architecture: "aarch64".into(),
+                logical_cpus: 8,
+                memory_bytes: 8 << 30,
+                disk: Some(DiskInventory {
+                    total_bytes: 64 << 30,
+                    available_bytes: 64 << 30,
+                }),
+                features: SERVICE_FEATURES.map(String::from).into(),
+                ..local.inventory
+            },
+            mesh_public_key: "database-fixture-key".into(),
+            enrolment_public_key: Some("database-fixture-host".into()),
+            endpoints: vec![],
+        },
+        None,
+        time(),
+    )
+    .await;
+    let Applied::Resource(Resource::Node(active)) = proposal(
+        &f.s,
+        Actor::Node(control),
+        Mutation::ActivateNode {
+            node: host,
+            certificate_fingerprint: "database-fixture-cert".into(),
+            certificate_issuer: ControlCaIssuer {
+                node_id: f.node,
+                ca_fingerprint: ca.fingerprint().to_owned(),
+            },
+            control_ca: None,
+        },
+        None,
+        time(),
+    )
+    .await
+    else {
+        panic!("host did not activate")
+    };
+    proposal(
+        &f.s,
+        f.operator,
+        Mutation::ConfigureNode {
+            node: host,
+            name: None,
+            roles: None,
+            budgets: Some(NodeBudgets {
+                permanent: Resources {
+                    cpu_millicores: 4_000,
+                    memory_bytes: 4 << 30,
+                    ..Resources::default()
+                },
+                volume_bytes: 32 << 30,
+                ..NodeBudgets::default()
+            }),
+            tenancy: Some(NodeTenancy::Dedicated {
+                organisation_id: f.org,
+            }),
+        },
+        Some(active.version),
+        time(),
+    )
+    .await;
+    host
+}
+
+#[tokio::test]
+async fn database_http_creates_starts_stops_and_deletes_a_server() {
+    let f = Fixture::build().await;
+    let server = f.serve().await;
+    let owner = f.auth("project_admin");
+    let path = format!("{}/databases/{}", f.project_path(), id(6070));
+    let running = format!("{path}/running");
+    let create = json!({"name":"orders","engine":"postgresql"});
+    let put = |body: &Value| server.send(Method::PUT, &path, owner, Some(body.clone()), None);
+    put(&create).await.code(ErrorCode::NoEligibleNode);
+    server
+        .send(Method::GET, &path, owner, None, None)
+        .await
+        .code(ErrorCode::NotFound);
+
+    let host = seed_database_host(&f).await;
+    for server in [
+        json!({"sizeBytes":4096,"cpuMillicores":500,"memoryBytes":536_870_912}),
+        json!({"sizeBytes":1_073_741_824,"cpuMillicores":500,"memoryBytes":4096}),
+        json!({"sizeBytes":1_073_741_824}),
+    ] {
+        let mut bad = create.clone();
+        bad["server"] = server;
+        put(&bad).await.code(ErrorCode::InvalidRequest);
+    }
+    let mut sqlite = create.clone();
+    sqlite["engine"] = json!("sqlite");
+    sqlite["server"] =
+        json!({"sizeBytes":1_073_741_824,"cpuMillicores":500,"memoryBytes":536_870_912});
+    put(&sqlite).await.code(ErrorCode::InvalidRequest);
+
+    // Absent settings become the ordinary size, and the reply shows them.
+    let created = put(&create).await;
+    created.assert_status(201);
+    let created = created.json();
+    assert_eq!(
+        created["spec"]["server"],
+        json!({"sizeBytes":10_737_418_240_u64,"cpuMillicores":500,"memoryBytes":536_870_912})
+    );
+    assert_eq!(created["runtime"]["nodeId"], json!(host.node_id));
+    let read = || async {
+        let reply = server.send(Method::GET, &path, owner, None, None).await;
+        reply.assert_status(200);
+        reply.json()
+    };
+    let now = read().await;
+    assert_eq!(now["status"]["phase"], "starting");
+    assert_eq!(now["status"]["address"], "orders-db.cvl");
+    let service = |database: &Value| {
+        let id = database["runtime"]["serviceId"].as_str().unwrap();
+        format!("{}/services/{id}", f.project_path())
+    };
+    let shown = server
+        .send(Method::GET, &service(&created), owner, None, None)
+        .await;
+    let config = &shown.json()["spec"]["workload"]["config"];
+    assert_eq!(config["engine"], "postgresql");
+    server
+        .send(Method::DELETE, &service(&created), owner, None, Some(1))
+        .await
+        .code(ErrorCode::PermanentManagementConflict);
+
+    let set = |on: bool, version| {
+        let body = json!({"running": on});
+        server.send(Method::PUT, &running, owner, Some(body), version)
+    };
+    set(false, None).await.code(ErrorCode::PreconditionRequired);
+    set(false, Some(9)).await.code(ErrorCode::VersionConflict);
+    let stopped = set(false, Some(1)).await;
+    stopped.assert_status(200);
+    assert_eq!(stopped.json()["runtime"]["state"], "stopped");
+    assert_eq!(read().await["status"]["phase"], "stopping");
+    let started = set(true, Some(2)).await;
+    started.assert_status(200);
+    assert_eq!(started.json()["runtime"], created["runtime"]);
+    let deleting = server
+        .send(Method::DELETE, &path, owner, None, Some(3))
+        .await;
+    deleting.assert_status(200);
+    assert_eq!(deleting.json()["runtime"]["state"], "deleting");
+    assert_eq!(read().await["status"]["phase"], "deleting");
     server.stop().await;
 }
 
@@ -9411,7 +9711,7 @@ async fn volume_snapshots_are_made_by_a_key_and_deleted_by_an_owner() {
     let made = server.send(Method::GET, &path, owner, None, None).await;
     let made = made.json();
     assert_eq!(made["state"], "creating");
-    let source = json!({"id": volume, "name": "orders-6060"});
+    let source = json!({"id": volume, "name": "orders-6060", "database": false});
     assert_eq!(made["volume"], source);
     assert_eq!(made["result"], Value::Null);
     let second = format!("{project}/volume-snapshots/{}", id(6062));

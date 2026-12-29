@@ -5,12 +5,13 @@
 //!
 //! Container reads and stages its own records only through the typed keys
 //! below: a service's tracked runs, restart state, protection class, restart
-//! streaks and retiring replica span through [`ServiceView`], which is built
+//! streaks, retiring replica span and earlier settings through [`ServiceView`], which is built
 //! for a service object only, and the remote placement progress and probe
 //! health that Container owns for every permanent object through
 //! [`progress`] and [`health`]. The keys and encodings are the stored ones,
 //! so rows and snapshots are unchanged.
 
+pub(in crate::apply) mod history;
 pub(in crate::apply) mod images;
 pub(in crate::apply) mod moves;
 pub(in crate::apply) mod placement;
@@ -57,6 +58,7 @@ container_value!(PermanentRestart => PermanentRestart);
 container_value!(PermanentProtection => PermanentProtection);
 container_value!(u16 => ServiceReplicaSpan);
 container_value!(RemoteProgress => RemoteProgress);
+container_value!(ServiceHistory => ServiceHistory);
 container_value!(ServiceMoves => ServiceMoves);
 
 impl ContainerValue for Health {
@@ -135,6 +137,10 @@ container_key!(
 container_key!(
     /// The replica span a scaled-down service still retires.
     ReplicaSpanKey(object: Object) => ServiceReplicaSpan, u16
+);
+container_key!(
+    /// The earlier settings of a service.
+    HistoryKey(object: Object) => ServiceHistory, ServiceHistory
 );
 container_key!(
     /// Remote placement progress of one replica slot.
@@ -227,6 +233,19 @@ impl ServiceView {
     /// Stages the retiring replica span; `None` prunes it.
     pub(in crate::apply) fn stage_replica_span(self, span: Option<u16>) -> Staged {
         Staged::new(ReplicaSpanKey(self.object), span)
+    }
+
+    /// The service's earlier settings, if any edit recorded them.
+    pub(in crate::apply) fn history(
+        self,
+        view: &OwnerView<'_>,
+    ) -> StorageResult<Option<ServiceHistory>> {
+        Ok(view.get(&HistoryKey(self.object))?.flatten())
+    }
+
+    /// Stages the service's earlier settings; `None` prunes them.
+    pub(in crate::apply) fn stage_history(self, history: Option<ServiceHistory>) -> Staged {
+        Staged::new(HistoryKey(self.object), history)
     }
 
     /// The service's extra copies and withdrawn slots.
@@ -335,6 +354,7 @@ mod tests {
             view.protection(Some(PermanentProtection::Local)),
             view.stage_restart_streak(1, Some(streak)),
             view.stage_replica_span(Some(3)),
+            view.stage_history(None),
             view.stage_moves(moves.clone()),
             stage_health(9, None),
             stage_progress(service, 1, None),
@@ -363,6 +383,7 @@ mod tests {
                     RecordKey::ServiceReplicaSpan(service),
                     Record::ServiceReplicaSpan(3)
                 ),
+                (RecordKey::ServiceHistory(service), Record::Pruned),
                 (
                     RecordKey::ServiceMoves(service),
                     Record::ServiceMoves(moves)

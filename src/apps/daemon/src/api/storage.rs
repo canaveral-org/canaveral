@@ -27,6 +27,8 @@ pub(super) const BINDINGS: &[Binding] = &[
     (OperationId::GetDatabase, Endpoint::Database),
     (OperationId::CreateDatabase, Endpoint::Database),
     (OperationId::BindDatabase, Endpoint::Database),
+    (OperationId::DeleteDatabase, Endpoint::Database),
+    (OperationId::SetDatabaseRunning, Endpoint::DatabaseRunning),
     (OperationId::ListVolumes, Endpoint::Volumes),
     (OperationId::GetVolume, Endpoint::Volume),
     (OperationId::CreateVolume, Endpoint::Volume),
@@ -80,6 +82,7 @@ struct DatabaseBinding {
     service_id: Option<Uuid>,
 }
 
+input!(DatabaseRunningInput { running: bool });
 // A missing licence must not read as "the publisher states none".
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -257,7 +260,8 @@ pub(super) async fn mutation(
     use Endpoint::*;
     match (endpoint, method) {
         (ClearVolumeHold | DiscardVolumeCopy | VolumeManagement, &Method::PUT)
-        | (Database, &Method::PUT | &Method::PATCH)
+        | (Database, &Method::PUT | &Method::PATCH | &Method::DELETE)
+        | (DatabaseRunning, &Method::PUT)
         | (VolumeMove, &Method::PUT | &Method::DELETE)
         | (VolumeMoveCopy, &Method::DELETE)
         | (VolumeSnapshot | VolumeSnapshotSchedule, &Method::PUT | &Method::DELETE)
@@ -341,9 +345,32 @@ async fn decode(
                 even_if_last,
             }
         }
-        (Database, &Method::PUT) => Mutation::CreateDatabase {
+        (Database, &Method::PUT) => {
+            let mut spec: DatabaseSpec = body(request).await?;
+            let served = spec.engine == DatabaseEngine::Postgresql;
+            if served {
+                spec.server.get_or_insert_default();
+            }
+            Mutation::CreateDatabase {
+                object: endpoint.object(ids)?,
+                spec,
+                launch: served.then(|| Box::new(postgresql_launch())),
+            }
+        }
+        (Database, &Method::DELETE) => Mutation::DeleteDatabase {
             object: endpoint.object(ids)?,
-            spec: body::<DatabaseSpec>(request).await?,
+        },
+        (DatabaseRunning, &Method::PUT) => Mutation::SetDatabaseRunning {
+            object: endpoint.object(ids)?,
+            start: body::<DatabaseRunningInput>(request)
+                .await?
+                .running
+                .then(|| {
+                    Box::new(DatabaseStart {
+                        server: DatabaseServer::default(),
+                        launch: postgresql_launch(),
+                    })
+                }),
         },
         (Database, &Method::PATCH) => Mutation::BindDatabase {
             object: endpoint.object(ids)?,

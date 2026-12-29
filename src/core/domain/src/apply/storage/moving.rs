@@ -279,6 +279,10 @@ fn start_obstacle(
     if other(reader, object)?.is_some() {
         return Ok(Some(VolumeMoveBlock::MoveInProgress));
     }
+    // Its record names the node that its server runs on.
+    if database::of_data(reader, value.project, value.id)?.is_some() {
+        return Ok(Some(VolumeMoveBlock::PlacementUnsupported));
+    }
     if snapshots::in_progress(reader, object)? {
         return Ok(Some(VolumeMoveBlock::SnapshotInProgress));
     }
@@ -952,6 +956,7 @@ pub(super) fn advance(
     object: Object,
     id: Uuid,
     give_up: bool,
+    rules: CommandRules,
 ) -> Decision<Plan> {
     let mut record = named(reader, object, id)?;
     let mut plan = Plan::new(Applied::Empty);
@@ -974,7 +979,7 @@ pub(super) fn advance(
                 record.status.phase = VolumeMovePhase::Finishing;
                 record.failures = 0;
                 for consumer in consumers(reader, value.project, value.id)? {
-                    permanent::replace_execution(&mut plan, reader, consumer)?;
+                    permanent::replace_execution(&mut plan, reader, consumer, rules)?;
                 }
             }
         }
