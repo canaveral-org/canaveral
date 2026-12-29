@@ -38,6 +38,7 @@ pub use https::{
     AdmittedSocket, Certificates, HostnameWorker, HttpWorker, HttpsHostnameStatus, HttpsRefusal,
     HttpsStatus,
 };
+use upstream::Rotation;
 pub use upstream::{Activity, DialError, Lease, Tracked, Upstream};
 #[cfg(test)]
 mod tests;
