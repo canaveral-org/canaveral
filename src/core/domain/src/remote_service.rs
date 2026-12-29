@@ -3,7 +3,7 @@ use canaveral_domain_cluster::{NodeActor, PermanentWork};
 use canaveral_domain_container::ServiceImages;
 pub use canaveral_domain_container::{PlacementTime, RemoteProgress, RemoteRefusal, RemoteResult};
 use canaveral_domain_foundation::{Object, ProjectScope, Version};
-use serde::{Deserialize, Serialize};
+use serde::{de::Error, Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
@@ -63,9 +63,27 @@ pub enum RemoteVolumeWork {
 #[serde(deny_unknown_fields)]
 pub struct ServiceMoves {
     /// Extra copies by their own slot number, above the desired slots.
+    #[serde(deserialize_with = "by_slot")]
     pub standins: BTreeMap<u16, StandIn>,
     /// Slots whose copy must stop, with the exact reservation it holds.
+    #[serde(deserialize_with = "by_slot")]
     pub withdrawn: BTreeMap<u16, WithdrawnSlot>,
+}
+
+/// Snapshot rows buffer nested fields and hand the slot numbers over as
+/// strings, which is also how they are stored.
+fn by_slot<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    decoder: D,
+) -> Result<BTreeMap<u16, T>, D::Error> {
+    BTreeMap::<String, T>::deserialize(decoder)?
+        .into_iter()
+        .map(|(slot, value)| {
+            let slot = slot
+                .parse()
+                .map_err(|_| D::Error::custom("invalid slot number"))?;
+            Ok((slot, value))
+        })
+        .collect()
 }
 
 /// An extra copy that serves next to a desired slot, so that slot can stop.

@@ -10,6 +10,7 @@ use super::*;
 
 pub(super) mod apps;
 pub(super) mod cluster;
+pub(super) mod maintenance_check;
 mod rejoin;
 mod replace_vm;
 mod restore;

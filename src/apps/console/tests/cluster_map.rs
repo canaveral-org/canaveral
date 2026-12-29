@@ -57,9 +57,8 @@ async fn the_map_says_how_full_each_machine_is_and_what_runs_there(cx: &mut Test
             words::NO_ROOM_SET,
             "orders data, 10 GB, healthy",
             "render, 2 copies. No machine has enough room left.",
-            // The API does not say where a virtual machine is.
-            // It may be on the one that is away.
-            "Example Builder, virtual machine, state not known",
+            // A virtual machine is on its machine too.
+            "Runs Example Builder, virtual machine, healthy; api, has a problem",
             "1 machine is away · 1 app needs attention · 1 app waits for a machine",
         ],
     );
@@ -291,15 +290,20 @@ async fn emptying_a_machine_says_what_moves_and_what_stops(cx: &mut TestAppConte
     spoken(cx, window);
     click(cx, window, "empty");
     let tree = spoken(cx, window);
-    assert_spoken(&tree, &[nodes_words::EMPTY_INTRO, nodes_words::VMS_STOP]);
+    assert_spoken(&tree, &[nodes_words::EMPTY_INTRO]);
+    // The virtual machine on it is known by name.
+    assert_eq!(listed(&tree, nodes_words::RESTARTS), ["Example"]);
+    assert!(!tree.contains(nodes_words::VMS_STOP), "{tree}");
     assert!(!tree.contains(nodes_words::STOPS), "{tree}");
+    assert!(!tree.contains(nodes_words::ADDRESSES_STAY), "{tree}");
     assert_eq!(listed(&tree, nodes_words::MOVES), ["web"]);
     // Nothing promises that an app that is down keeps running.
     assert_eq!(listed(&tree, nodes_words::MOVES_UNWELL), ["api"]);
     click(cx, window, "cancel");
     cx.executor().advance_clock(Duration::from_secs(1));
 
-    // The data of one app is on this one, so that app cannot go.
+    // The data of one app is on this one, so that app cannot go. This one has
+    // public addresses too.
     fixture.answer_machine(5, &machine_id(2));
     click(cx, window, format!("open-{}", machine_id(2)));
     spoken(cx, window);
@@ -307,6 +311,7 @@ async fn emptying_a_machine_says_what_moves_and_what_stops(cx: &mut TestAppConte
     let tree = spoken(cx, window);
     assert_eq!(listed(&tree, nodes_words::MOVES), ["mailer"]);
     assert_eq!(listed(&tree, nodes_words::STOPS), ["orders"]);
+    assert_spoken(&tree, &[nodes_words::ADDRESSES_STAY]);
 }
 
 #[gpui_kit::test]
@@ -679,8 +684,9 @@ async fn a_machine_that_only_runs_the_cluster_says_so(cx: &mut TestAppContext) {
     fixture.answer_cluster(4);
     let (window, _) = on_map(cx, &fixture).await;
     let tree = spoken(cx, window);
+    assert!(!tree.contains("does not say how it is"), "{tree}");
     // It reported ten hours before the others, and it is what answered.
-    let whole = "Birch. Runs the cluster · 8 CPUs · 16 GB. Health not reported. Takes no apps. Processor 21% in use. Memory 44% in use";
+    let whole = "Birch. Runs the cluster · 8 CPUs · 16 GB. Takes no apps. Processor 21% in use. Memory 44% in use";
     assert_spoken(
         &tree,
         &[
@@ -688,6 +694,10 @@ async fn a_machine_that_only_runs_the_cluster_says_so(cx: &mut TestAppContext) {
             "Volume, 5 GB, being removed",
         ],
     );
+    fixture.answer_machine(4, &machine_id(0));
+    click(cx, window, format!("open-{}", machine_id(0)));
+    let tree = spoken(cx, window);
+    assert_spoken(&tree, &[r#""label": "Runs the cluster. 8 CPUs · 16 GB""#]);
 }
 
 #[gpui_kit::test]

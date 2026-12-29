@@ -187,6 +187,7 @@ async fn a_service_is_created_from_an_image_and_watched(cx: &mut TestAppContext)
             detail,
             "Size: 1 copy, 0.25 CPU, 256 MB",
             "Ports: http 8080",
+            "Internet access: Off. It reaches only its own project.",
             r#"Command: The image starts: /docker-entrypoint.sh nginx -g \"daemon off;\""#,
             "Environment variables: None",
             "On the canvas: nginx, nginx:1.29, 1 copy, not created yet",
@@ -284,6 +285,37 @@ async fn a_service_is_created_from_an_image_and_watched(cx: &mut TestAppContext)
     visit(cx, window, &shell, Route::NewService(id(LAB), id(PROJECT)));
     assert_eq!(fields(cx, &screen), [""; 6]);
     assert!(cx.update(|cx| screen.read(cx).variables().is_empty()));
+}
+
+#[gpui_kit::test]
+async fn a_service_gets_internet_access_only_when_someone_asks(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let (window, _, screen) = on_form(cx, &fixture).await;
+    let config = |index: usize| {
+        let body = &sent(&fixture, "createService")[index].body;
+        body["spec"]["workload"]["config"].clone()
+    };
+    for (index, asks) in [true, false].into_iter().enumerate() {
+        answer_image(&fixture, json!([version("x86_64", true, &[], json!([]))]));
+        look_up(cx, window, &screen, "nginx:1.29");
+        expect(&spoken(cx, window), &["Internet access: Off."]);
+        if asks {
+            click_far(cx, window, "internet");
+            let help = [words::INTERNET_HELP, words::INTERNET_WAITS];
+            expect(&spoken(cx, window), &help);
+            click_far(cx, window, "service-internet");
+            expect(&spoken(cx, window), &["Internet access: On"]);
+        }
+        // It is refused, so the form stays.
+        let refused = FakeResponse::problem(409, "permanent_quota");
+        fixture.api.reply("createService", refused);
+        click_far(cx, window, "create");
+        let asked = asks.then_some(json!(true));
+        assert_eq!(config(index).get("internetAccess"), asked.as_ref());
+        if asks {
+            click_far(cx, window, "service-internet");
+        }
+    }
 }
 
 #[gpui_kit::test]
