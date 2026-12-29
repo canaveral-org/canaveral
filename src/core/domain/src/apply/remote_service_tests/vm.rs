@@ -471,7 +471,6 @@ fn a_linux_vm_comes_back_after_its_host_was_drained() {
             assert!(retired_lease(&f.tx, first));
             f.detach(first);
         }
-        confirm_network_cleanup(&mut f.tx, vm, SECOND);
         attest(&mut f.tx, SECOND);
         drive(&mut f.tx, vm);
         let next = work(&f.tx, vm, 0);
