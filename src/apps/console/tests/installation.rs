@@ -12,8 +12,8 @@ use canaveral_console::{
 };
 use canaveral_sdk::{testing::FakeResponse, ErrorCode};
 use common::{
-    click, click_within, dialog_open, open, operations, retype, settle, spoken, state, visit,
-    Fixture,
+    click, click_far, click_within, dialog_open, open, operations, retype, settle, spoken, state,
+    visit, Fixture,
 };
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
 use serde_json::{json, Value};
@@ -36,27 +36,44 @@ fn renamed(name: &str, version: u64) -> Value {
 }
 
 #[gpui_kit::test]
-async fn an_operator_sees_the_settings_and_the_diagnostics(cx: &mut TestAppContext) {
+async fn operator_status_is_plain_and_technical_details_are_closed(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     fixture.answer_operator();
     let (window, _) = on_installation(cx, &fixture).await;
     let tree = spoken(cx, window);
     for expected in [
         "Example Installation",
-        "1a000000-0000-4000-8000-000000000001",
         "15 December 2025",
-        words::REVISION,
         words::RENAME,
         words::DIAGNOSTICS_INTRO,
-        "4d000000-0000-4000-8000-000000000001",
-        "Control, Host",
+        "Manages the installation. Runs apps and other workloads",
+        "Canaveral version",
         "0.10.0",
         "1 day 2 hours",
         "2 MB",
-        "412",
-        "Not held",
+        "No extra history is being kept for recovery.",
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
+    }
+    let technical = [
+        "1a000000-0000-4000-8000-000000000001",
+        words::REVISION,
+        "4d000000-0000-4000-8000-000000000001",
+        "Control, Host",
+        "Store schema",
+        "Last applied entry",
+        "Not held",
+    ];
+    for label in technical {
+        assert!(
+            !tree.contains(label),
+            "details shown before asking: {label}"
+        );
+    }
+    click_far(cx, window, "toggle");
+    let tree = spoken(cx, window);
+    for label in technical.into_iter().chain(["412"]) {
+        assert!(tree.contains(label), "lacks {label}: {tree}");
     }
     let mut asked = operations(&fixture);
     asked.sort();
@@ -95,7 +112,7 @@ async fn a_refused_read_says_why_and_reads_again(cx: &mut TestAppContext) {
     let tree = spoken(cx, window);
     assert!(tree.contains(wording.what.as_ref()), "{tree}");
     // The other read stands on its own.
-    assert!(tree.contains("Control, Host"), "{tree}");
+    assert!(tree.contains("Manages the installation"), "{tree}");
     assert!(matches!(state(cx), model::Session::SignedIn(_)));
 
     fixture.api.reply(
