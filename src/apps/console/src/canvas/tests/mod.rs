@@ -623,31 +623,86 @@ fn missing_and_failing_providers_do_not_break_other_blocks() {
 #[test]
 fn engine_sources_do_not_name_application_features() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/canvas");
+    // A route is the path of a line, a node is a scene or accessibility
+    // item, and project is the camera's coordinate transform.
     let banned = [
         "api",
         "canaveral",
         "canaveral_sdk",
         "cluster",
         "compute",
+        "container",
+        "dashboard",
         "storage",
         "networking",
         "service",
+        "service_panel",
         "database",
         "simulator",
         "vm",
+        "machine",
+        "hypervisor",
+        "sandbox",
+        "volume",
+        "secret",
+        "ingress",
+        "replica",
+        "project_canvas",
+        "workload",
         "counter",
         "readout",
     ];
-    for entry in fs::read_dir(root).unwrap() {
-        let path = entry.unwrap().path();
-        if path.extension().is_none_or(|extension| extension != "rs") {
-            continue;
-        }
-        let source = fs::read_to_string(&path).unwrap().to_ascii_lowercase();
-        for word in
-            source.split(|character: char| !character.is_ascii_alphanumeric() && character != '_')
-        {
-            assert!(!banned.contains(&word), "{} names {word}", path.display());
+    let mut directories = vec![root];
+    while let Some(dir) = directories.pop() {
+        for entry in fs::read_dir(dir).unwrap() {
+            let entry = entry.unwrap();
+            let path = entry.path();
+            if entry.file_type().unwrap().is_dir() {
+                if entry.file_name() != "tests" {
+                    directories.push(path);
+                }
+                continue;
+            }
+            if entry.file_name() == "tests.rs"
+                || path.extension().is_none_or(|extension| extension != "rs")
+            {
+                continue;
+            }
+            let source = fs::read_to_string(&path).unwrap();
+            let tokens = source
+                .split(|character: char| !character.is_ascii_alphanumeric() && character != '_');
+            for token in tokens {
+                // The public example imports the engine through its own crate.
+                if token == "canaveral_console" {
+                    continue;
+                }
+                // Check type names such as PascalCase as well as snake_case.
+                let mut normalized = String::new();
+                let mut previous = None::<char>;
+                let mut letters = token.chars().peekable();
+                while let Some(letter) = letters.next() {
+                    if letter.is_ascii_uppercase()
+                        && previous.is_some_and(|before| {
+                            before.is_ascii_lowercase()
+                                || (before.is_ascii_uppercase()
+                                    && letters.peek().is_some_and(char::is_ascii_lowercase))
+                        })
+                    {
+                        normalized.push('_');
+                    }
+                    normalized.push(letter.to_ascii_lowercase());
+                    previous = Some(letter);
+                }
+                let words = std::iter::once(normalized.as_str()).chain(normalized.split('_'));
+                for word in words {
+                    let singular = word.strip_suffix('s').unwrap_or(word);
+                    assert!(
+                        !banned.contains(&word) && !banned.contains(&singular),
+                        "{} names {token}",
+                        path.display()
+                    );
+                }
+            }
         }
     }
 }
