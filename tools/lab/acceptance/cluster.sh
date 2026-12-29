@@ -102,7 +102,7 @@ membership "$(jq -cn --argjson voters "$voters" '{Transition:{voters:$voters,dep
 control_set | jq -e --argjson expected "$voters" '(.current.voterSets | length) == 1 and (.current.voterSets[0] | sort) == ($expected | sort) and .pending == null' >/dev/null
 note 'three control voters'
 
-org=$(cli org create acceptance --self-owner | jq -er .id)
+org=$(cli org create acceptance --self-owner | jq -er .organisation.id)
 printf '%s\n' "$org" >"$CVL_TEST_TMP/org"
 tenancy=$(jq -cn --arg org "$org" '{kind:"dedicated",organisationId:$org}')
 budgets=$(jq -cn '{cpuMillicores:0,memoryBytes:0,diskBytes:0,gpuMemoryBytes:0} as $zero | {permanent:($zero + {cpuMillicores:2000,memoryBytes:2147483648,diskBytes:1073741824}),ephemeral:$zero,headroom:$zero,failoverReserve:null,volumeBytes:1073741824}')
