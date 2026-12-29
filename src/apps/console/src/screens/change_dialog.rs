@@ -656,9 +656,10 @@ impl ChangeDialog {
     }
 
     /// After a refusal: empty the fields that should not be sent again, and
-    /// put the focus in the field that it is about. When it is about none, the
-    /// focus stays in its field, or goes to the first one. A field that is not
-    /// drawn, such as a size of one's own while another is chosen, never gets it.
+    /// start at the first one. Otherwise put the focus in the field that it is
+    /// about. When it is about none, the focus stays in its field, or goes to
+    /// the first one. A field that is not drawn, such as a size of one's own
+    /// while another is chosen, never gets it.
     fn refused(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.clear_on_refusal {
             for field in &self.fields {
@@ -670,14 +671,13 @@ impl ChangeDialog {
             .enumerate()
             .filter(|(_, field)| field.is_drawn(window, cx))
             .collect();
-        let about = drawn
-            .iter()
-            .find(|(index, _)| Some(*index) == self.problem_field);
-        // Fields that were emptied are filled in from the first one.
-        let current = drawn
-            .iter()
-            .find(|(_, field)| !self.clear_on_refusal && field.is_focused(window, cx));
-        let Some(&(index, field)) = about.or(current).or(drawn.first()) else {
+        let about = |(index, _): &&(usize, &Field)| Some(*index) == self.problem_field;
+        let current = |(_, field): &&(usize, &Field)| field.is_focused(window, cx);
+        let kept = match self.clear_on_refusal {
+            true => None,
+            false => drawn.iter().find(about).or(drawn.iter().find(current)),
+        };
+        let Some(&(index, field)) = kept.or(drawn.first()) else {
             return;
         };
         field.focus(window, cx);
@@ -739,7 +739,8 @@ impl ChangeDialog {
                 id == name
                     || id
                         .strip_suffix(name)
-                        .is_some_and(|prefix| prefix.ends_with('-'))
+                        // Memory is not the memory of a GPU.
+                        .is_some_and(|prefix| prefix.ends_with('-') && !prefix.ends_with("gpu-"))
             });
             let position = match name {
                 "cpu" | "memory" if self.content.is_some() => container.unwrap_or_default(),

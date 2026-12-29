@@ -734,8 +734,11 @@ pub fn scroll_to(
         let y = if first || top + offset.y < seen.top() {
             seen.top() - top
         } else {
-            offset.y.min(seen.bottom() - bottom)
+            offset.y
         };
+        // The end counts most where not all of it fits: a field is below its
+        // name and what is wrong with it.
+        let y = y.min(seen.bottom() - bottom);
         let y = y.clamp(-area.max_offset().y, px(0.));
         if offset.y != y {
             offset.y = y;

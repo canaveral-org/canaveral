@@ -289,7 +289,7 @@ async fn a_machine_form_reveals_its_problem_and_actions_at_large_text(cx: &mut T
 
 #[gpui_kit::test]
 async fn a_refusal_of_a_machine_leaves_the_focus_in_its_field(cx: &mut TestAppContext) {
-    use gpui_kit::{px, size, VisualTestContext};
+    use gpui_kit::{px, size, AppContext as _, VisualTestContext};
 
     let fixture = Fixture::signed_in();
     let (window, shell) = on_node_one(cx, &fixture).await;
@@ -308,6 +308,21 @@ async fn a_refusal_of_a_machine_leaves_the_focus_in_its_field(cx: &mut TestAppCo
         request(&fixture, "editNode");
         assert!(dialog_open(cx, window));
         assert_eq!(common::focused(cx, window), "GPU memory, such as 8 GB");
+        assert_eq!(common::walk::hidden_focus(cx, window), None);
+    }
+
+    // One amount of one group, whose name is also in that of another amount.
+    for (group, index) in [("permanent", 3), ("ephemeral", 7), ("headroom", 11)] {
+        let mut refusal = FakeResponse::problem(422, "invalid_request");
+        refusal.body["field"] = json!(format!("/budgets/{group}/memoryBytes"));
+        fixture.api.reply("editNode", refusal);
+        click(cx, window, "submit");
+        let memory =
+            cx.update(|cx| node.read(cx).dialog().unwrap().read(cx).fields()[index].clone());
+        cx.update_window(window, |_, window, cx| {
+            assert!(memory.is_focused(window, cx), "{group}");
+        })
+        .unwrap();
         assert_eq!(common::walk::hidden_focus(cx, window), None);
     }
 }
