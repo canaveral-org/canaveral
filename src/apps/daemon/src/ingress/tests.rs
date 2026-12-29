@@ -364,8 +364,9 @@ fn ingress_descriptor_budget_counts_both_stream_ends_and_listeners() {
     assert!(descriptor_budget_allows(Some(1416), 2, 10));
     assert!(!descriptor_budget_allows(Some(1416), 3, 10));
     assert!(descriptor_budget_allows(None, 512, u16::MAX));
-    assert!(!tunnel_descriptor_budget_allows(Some(1448), 2, 10));
-    assert!(tunnel_descriptor_budget_allows(Some(1449), 2, 10));
+    assert!(!tunnel_descriptor_budget_allows(Some(1450), 2, 10));
+    assert!(tunnel_descriptor_budget_allows(Some(1451), 2, 10));
+    assert!(!tunnel_descriptor_budget_allows(Some(1451), 3, 10));
 }
 
 #[tokio::test]

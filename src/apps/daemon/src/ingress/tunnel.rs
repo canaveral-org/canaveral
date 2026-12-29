@@ -26,8 +26,11 @@ use tokio::{
 };
 
 const QUEUE: usize = 32;
-// An accepted connection can be held if freshness expires during admission.
-pub(super) const WAITING: usize = QUEUE + 1;
+// Each listener can hold one accepted connection while the queue is full.
+pub(super) fn waiting(listeners: u16) -> usize {
+    // The reactor can hold one extra socket while it waits for fresh policy.
+    QUEUE + 1 + usize::from(listeners)
+}
 #[cfg(any(target_os = "linux", test))]
 pub(in crate::ingress) const DIRECTORY_MODE: u32 = if cfg!(target_os = "linux") {
     0o2710
@@ -174,6 +177,13 @@ pub(super) fn admit_grants(
             Some((project(publication.route)?, publication.project_connections))
         })
         .collect();
+    for grant in &projection.hostname_https {
+        if let Some(scope) = project(grant.listener.route) {
+            project_shares
+                .entry(scope)
+                .or_insert(grant.project_connections);
+        }
+    }
     let mut admitted = 0;
     grants.retain(|grant| {
         let publication = &grant.upstream;
@@ -333,13 +343,12 @@ impl Front {
                 .uid;
             let accept = tokio::spawn(async move {
                 loop {
-                    let Ok(slot) = sender.reserve().await else {
-                        break;
-                    };
                     let (stream, _) =
                         reactor::accept_with_backoff(|| socket.listener.accept()).await;
-                    if connector_peer(&stream, uid) {
-                        slot.send(Accepted(origin.clone(), stream));
+                    if connector_peer(&stream, uid)
+                        && sender.send(Accepted(origin.clone(), stream)).await.is_err()
+                    {
+                        break;
                     }
                 }
             });

@@ -71,7 +71,7 @@ pub fn tunnel_descriptor_budget_allows(
     connections: u16,
 ) -> bool {
     descriptor_budget_allows(
-        limit.map(|limit| limit.saturating_sub(tunnel::WAITING as u64)),
+        limit.map(|limit| limit.saturating_sub(tunnel::waiting(listeners) as u64)),
         listeners,
         connections,
     )

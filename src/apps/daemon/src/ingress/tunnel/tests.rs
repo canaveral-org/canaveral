@@ -401,3 +401,123 @@ async fn origin_rejects_a_socket_peer_with_the_wrong_user_id() {
     .await
     .unwrap();
 }
+
+#[tokio::test]
+async fn idle_origins_do_not_take_accept_queue_slots() {
+    for count in [40, 64] {
+        tokio::time::timeout(LIMIT, async {
+            let dir = tempfile::tempdir().unwrap();
+            let directory = directory(dir.path(), rustix::process::geteuid().as_raw());
+            let (node, _, clock, horizon, mut projection) = fixture(443);
+            let upstream = projection.publications.pop().unwrap();
+            let grants: Vec<_> = (0..count)
+                .map(|index| {
+                    let origin = crate::tunnel::Origin::new(Uuid::new_v4()).unwrap();
+                    grants_for(
+                        &upstream,
+                        &format!("site-{index}.example.com"),
+                        100 + index as u128,
+                        &origin,
+                    )
+                })
+                .collect();
+            let path = dir.path().join(grants.last().unwrap().origin.filename());
+            let routes: Vec<_> = grants.iter().map(|grant| grant.upstream.route).collect();
+            let engine = Engine::spawn_with_tunnel(
+                node,
+                clock,
+                Arc::new(TestConnector),
+                Box::new(HttpWorker::new(Arc::new(Certificates::default()))),
+                directory,
+            )
+            .unwrap();
+            let report = engine
+                .reconcile_with_tunnels(
+                    horizon,
+                    projection,
+                    PreparedPorts {
+                        ports: Vec::new(),
+                        gates: gates(&routes, horizon),
+                        address_in_use: BTreeSet::new(),
+                    },
+                    grants,
+                )
+                .await
+                .unwrap();
+            assert_eq!(report.hostnames.len(), count);
+            assert!(report
+                .hostnames
+                .iter()
+                .all(|(_, state)| *state == IngressRuntimeState::Listening));
+
+            let mut client = BufReader::new(UnixStream::connect(path).await.unwrap());
+            client
+                .write_all(b"GET / HTTP/1.1\r\nHost: wrong.example.com\r\n\r\n")
+                .await
+                .unwrap();
+            assert!(header(&mut client).await.starts_with("HTTP/1.1 404 "));
+        })
+        .await
+        .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn conflicting_tunnel_share_preserves_direct_https_without_an_upstream() {
+    use canaveral_domain::{HostnameCertificate, HostnameCertificateLifetime, HostnameHttpsGrant};
+
+    let dir = tempfile::tempdir().unwrap();
+    let directory = directory(dir.path(), rustix::process::geteuid().as_raw());
+    let (node, route, clock, horizon, mut projection) = fixture(443);
+    let upstream = projection.publications.pop().unwrap();
+    let direct = IngressRetirement {
+        route,
+        generation: 1,
+    };
+    projection.hostname_https.push(HostnameHttpsGrant {
+        listener: direct,
+        hostname: "direct.example.com".into(),
+        addresses: vec!["192.0.2.1".parse().unwrap()],
+        certificate: HostnameCertificate {
+            attempt_id: Uuid::from_u128(410),
+            lifetime: HostnameCertificateLifetime {
+                not_before: 10,
+                expires_at: 300,
+            },
+        },
+        hostname_connections: 1,
+        project_connections: 1,
+    });
+    let origin = crate::tunnel::Origin::new(Uuid::new_v4()).unwrap();
+    let path = dir.path().join(origin.filename());
+    let grant = grants_for(&upstream, NAME, 415, &origin);
+    let refused = grant.listener();
+    let engine = Engine::spawn_with_tunnel(
+        node,
+        clock,
+        Arc::new(TestConnector),
+        Box::new(HttpWorker::new(Arc::new(Certificates::default()))),
+        directory,
+    )
+    .unwrap();
+    let report = engine
+        .reconcile_with_tunnels(
+            horizon,
+            projection,
+            PreparedPorts {
+                ports: Vec::new(),
+                gates: gates(&[refused.route], horizon),
+                address_in_use: BTreeSet::new(),
+            },
+            vec![grant],
+        )
+        .await
+        .unwrap();
+    assert!(report
+        .hostnames
+        .contains(&(direct, IngressRuntimeState::CertificatePending)));
+    assert!(report
+        .hostnames
+        .contains(&(refused, IngressRuntimeState::ListenerPending)));
+    assert!(!path.exists());
+}
