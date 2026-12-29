@@ -1022,7 +1022,7 @@ async fn an_accepted_start_receives_its_secrets_once_they_are_on_record() {
     let PermanentConfig::Service(service) = &mut spec.workload else {
         panic!("not a service");
     };
-    service.containers[0].secrets = vec![SecretRef { id: secret.id }];
+    service.containers[0].secrets = vec![SecretRef { id: secret.id }.into()];
     let work = offer_spec(
         &store,
         operator,

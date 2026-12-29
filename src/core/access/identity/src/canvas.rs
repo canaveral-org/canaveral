@@ -18,6 +18,7 @@ pub enum CanvasKind {
     Route,
     Volume,
     Database,
+    Secret,
 }
 
 /// The place of one block, by its top left corner.
