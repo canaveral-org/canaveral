@@ -13,15 +13,16 @@ use crate::{
     canvas::{BlockState, BlockVisual, Refusal, Tone},
     model::{
         errors::Wording,
-        format,
+        format, look,
         services::Copy,
         text::{permanent, services, vms, volumes},
     },
 };
 
-pub use crate::model::text::{routes::audience, volumes::name as volume_name};
+pub use crate::model::text::routes::audience;
 
 pub const NODE: &str = "Machine";
+pub const FOLDER: &str = "Folder";
 pub const PORT: &str = "Port";
 pub const PROCESSOR: &str = "Processor";
 pub const AUDIENCE: &str = "Open to";
@@ -99,7 +100,6 @@ pub fn nodes(ids: &BTreeSet<Id>, known: &[Node]) -> Option<String> {
 // Lines that are drawn or taken away, and applied later.
 
 pub const ATTACH: &str = "Attach a volume";
-pub const FOLDER: &str = "Folder";
 pub const CONTAINER: &str = "Container";
 pub const ADD_TO_CHANGES: &str = "Add to the changes";
 pub const CANCEL: &str = "Cancel";
@@ -172,6 +172,14 @@ pub fn no_line(service: &str, why: &str) -> String {
     format!("{service} cannot have this volume. {why}")
 }
 
+/// Of a volume elsewhere, for someone who may not see the machines.
+pub const MACHINE_NOT_SEEN: &str =
+    "Only an operator can see whether the service can run on the machine that has it.";
+
+/// Of the last volume of a service, for someone who may not see the machines.
+pub const MAY_STRAY: &str =
+    "Without a volume it may start on another machine. Then only an operator can give this one back.";
+
 pub const TWO_MACHINES: &str =
     "All volumes of a service have to be on one machine, and another change gives it one elsewhere.";
 
@@ -233,6 +241,11 @@ pub fn vm_facts(vm: &VmResource) -> Vec<(&'static str, String)> {
 /// Where a service runs.
 pub fn on(nodes: String) -> String {
     format!("On {nodes}")
+}
+
+/// How full a volume is, for its block.
+pub fn volume_used(share: f32) -> String {
+    format!("{} used", look::percent(share))
 }
 
 fn state(tone: Tone, text: impl Into<String>) -> BlockState {

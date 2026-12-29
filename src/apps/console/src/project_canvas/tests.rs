@@ -16,7 +16,7 @@ use super::{
 use crate::{
     api::ProjectLists,
     canvas::{Action, BlockPosition, BlockRow, Canvas, ConnectionState, Tone},
-    model::look,
+    model::{look, text::volumes},
 };
 
 const NODE: &str = "4d000000-0000-4000-8000-000000000001";
@@ -162,7 +162,9 @@ fn state(map: &Map, thing: Thing) -> (Tone, &str) {
 
 fn value<'a>(map: &'a Map, thing: Thing, name: &str) -> Option<&'a str> {
     let rows = map.blocks[&thing].rows.iter().filter_map(|row| match row {
-        BlockRow::Text { name, value } => Some((name.as_str(), value)),
+        BlockRow::Text { name, value } | BlockRow::Meter { name, value, .. } => {
+            Some((name.as_str(), value))
+        }
         _ => None,
     });
     let facts = map.facts[&thing].iter().map(|(name, value)| (*name, value));
@@ -204,7 +206,10 @@ fn a_project_becomes_blocks_with_the_lines_that_exist() {
     assert_eq!(state(&map, volume), (Tone::Active, "In use"));
     let detail = map.blocks[&volume].detail.as_deref();
     assert_eq!(detail, Some("Volume, 10 GB"));
-    assert_eq!(map.blocks[&volume].label, "/data-1");
+    assert_eq!(map.blocks[&volume].label, "volume-1");
+    assert_eq!(value(&map, volume, "Folder"), Some("/data-1"));
+    // Nobody measured it yet.
+    assert!(map.blocks[&volume].rows.is_empty());
 }
 
 #[test]
@@ -468,6 +473,33 @@ fn a_service_that_someone_stopped_is_not_shown_as_broken() {
 }
 
 #[test]
+fn a_volume_shows_how_full_it_is() {
+    let mut project = Project::default();
+    for free in [12, 0] {
+        let nearly_full = if free == 0 {
+            json!(["nearly_full"])
+        } else {
+            json!([])
+        };
+        let volume = project.volume(nearly_full);
+        let usage = json!({ "totalBytes": 100, "usedBytes": 36, "availableBytes": free });
+        volume.usage = serde_json::from_value(usage).unwrap();
+    }
+    // One that nobody gave a name goes by the folder it is in.
+    let unnamed = project.volume(json!([]));
+    unnamed.spec.name = volumes::unnamed(unnamed.id);
+    project.service("web", &[3]);
+    let map = project.map();
+    let (some, full) = (Thing::Volume(id(3, 1)), Thing::Volume(id(3, 2)));
+    assert_eq!(value(&map, some, "Space"), Some("75% used"));
+    assert_eq!(value(&map, full, "Space"), Some("100% used"));
+    assert_eq!(state(&map, full), (Tone::Danger, "Full"));
+    let unnamed = Thing::Volume(id(3, 3));
+    assert_eq!(map.blocks[&unnamed].label, "/data-3");
+    assert_eq!(value(&map, unnamed, "Folder"), None);
+}
+
+#[test]
 fn a_volume_says_the_worst_of_what_is_wrong_with_it() {
     let mut project = Project::default();
     project.volume(json!(["growth_pending", "unavailable", "stale_copy"]));
@@ -477,6 +509,7 @@ fn a_volume_says_the_worst_of_what_is_wrong_with_it() {
     project.volume(json!(["being_mirrored"]));
     // Who manages it says nothing about how it does.
     project.volume(json!(["management_drift", "nearly_full"]));
+    project.volume(json!(["provision_pending", "restore_pending"]));
     let map = project.map();
     assert_eq!(
         state(&map, Thing::Volume(id(3, 1))),
@@ -493,6 +526,10 @@ fn a_volume_says_the_worst_of_what_is_wrong_with_it() {
     assert_eq!(
         state(&map, Thing::Volume(id(3, 4))),
         (Tone::Warning, "Nearly full")
+    );
+    assert_eq!(
+        state(&map, Thing::Volume(id(3, 5))),
+        (Tone::Busy, "Being filled from a snapshot")
     );
 }
 
@@ -929,8 +966,13 @@ fn a_card_says_how_a_project_does() {
 #[test]
 fn a_miniature_is_the_canvas_in_small() {
     let mut project = Project::default();
-    project.volume(json!([]));
-    project.volume(json!([]));
+    for _ in 0..3 {
+        project.volume(json!([]));
+    }
+    // Only the last one has a name that someone gave it.
+    for volume in &mut project.volumes[..2] {
+        volume.spec.name = volumes::unnamed(volume.id);
+    }
     project.service("web", &[1]);
     project.route("shop.example", 1, "http");
     let outline = outline(&project);
@@ -939,7 +981,7 @@ fn a_miniature_is_the_canvas_in_small() {
         .into_iter()
         .map(|(.., words)| words)
         .collect();
-    assert_eq!(counts, ["1 service", "2 volumes", "1 address"]);
+    assert_eq!(counts, ["1 service", "3 volumes", "1 address"]);
 
     let miniature = outline.miniature;
     let places = arrange(&project.map(), &BTreeMap::new());
@@ -955,8 +997,9 @@ fn a_miniature_is_the_canvas_in_small() {
     let place = places[&Thing::Service(id(2, 1))];
     let block = &miniature.blocks[web];
     assert_eq!((block.x, block.y), (place.x, place.y));
-    // A volume that nothing uses has no folder, so it goes by its size.
+    // One without a name or a folder goes by its size.
     named("10 GB");
+    named("volume-3");
 }
 
 /// The picture on the card of a project is of the canvas that opens from it.

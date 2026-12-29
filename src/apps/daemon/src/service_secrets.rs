@@ -136,6 +136,16 @@ impl Custody {
         Ok((sealed, key.fingerprint(intent)))
     }
 
+    /// Whether this control node can open what is stored. Asked before a
+    /// delivery goes on record, so a node without the key records none.
+    pub(crate) async fn can_open(&self) -> Result<(), ErrorCode> {
+        let mut ready = self.ready.lock().await;
+        if let Some(committed) = self.committed().await.map_err(unavailable)? {
+            self.key(&mut ready, committed)?;
+        }
+        Ok(())
+    }
+
     /// Open the values of a delivery that is on record. Nothing else in a
     /// running installation opens one.
     pub(crate) async fn open(

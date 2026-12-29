@@ -304,13 +304,17 @@ impl Drop for FixtureProcess {
     }
 }
 
-fn all_features() -> std::collections::BTreeSet<String> {
+/// Whether the executor has told this daemon what it can run. It then says
+/// all of it, and what it runs itself.
+fn reports_executor(inventory: &NodeInventory) -> bool {
+    let software = NodeSoftware::from_features(&inventory.features);
+    assert!(software.daemon.is_some());
+    let reported = software.executor.is_some();
     let daemon = [canaverald::CONTROL_CHANGE_FEATURE];
-    SERVICE_FEATURES
-        .iter()
-        .chain(&daemon)
-        .map(|name| (*name).to_owned())
-        .collect()
+    for feature in SERVICE_FEATURES.into_iter().chain(daemon) {
+        assert_eq!(inventory.features.contains(feature), reported, "{feature}");
+    }
+    reported
 }
 
 fn restart_child(root: &Path, local: &Path) {
@@ -634,6 +638,12 @@ async fn enrolled_container_sees_its_managed_volume_grow() {
     run(Case::VolumeGrowth).await;
 }
 
+#[tokio::test]
+#[ignore = "requires the prepared Linux host executor fixture and a private mount root"]
+async fn enrolled_container_fills_its_managed_volume_and_goes_on() {
+    run(Case::VolumeFull).await;
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Case {
     Renewal,
@@ -650,6 +660,8 @@ enum Case {
     /// Grows once under the running service, and once while its executor is
     /// dead.
     VolumeGrowth,
+    /// Fills its volume and goes on once there is room again.
+    VolumeFull,
 }
 
 impl Case {
@@ -1258,6 +1270,7 @@ async fn run(case: Case) {
                                     Case::VolumeAfterStop => "persist-term",
                                     Case::Restart => "count",
                                     Case::VolumeGrowth => "persist-grow",
+                                    Case::VolumeFull => "persist-full",
                                     _ => "persist",
                                 }
                                 .into()]
@@ -1270,6 +1283,7 @@ async fn run(case: Case) {
                             }),
                         }],
                         stopped: false,
+                        internet_access: false,
                     }),
                 }),
             },
@@ -1314,6 +1328,7 @@ async fn run(case: Case) {
                 None,
                 fixture.operator,
                 Mutation::CreateVolume {
+                    snapshot_id: None,
                     manager: Default::default(),
                     object: pin,
                     spec: VolumeSpec {
@@ -1432,7 +1447,7 @@ async fn run(case: Case) {
         let mut unreported = true;
         let mut pass = async |host: &mut RestartedHost<'_>| {
             let inventory = canaverald::inventory(&daemon, true).await.unwrap();
-            if unreported && !inventory.features.is_empty() {
+            if unreported && reports_executor(&inventory) {
                 unreported = false;
                 let report = Mutation::ReportInventory {
                     node_id: subject.node_id,
@@ -1524,6 +1539,7 @@ async fn run(case: Case) {
         if case != Case::VolumeAfterStop {
             asks.clear();
         }
+        let mut told_full = false;
         let mut exited = Vec::new();
         let mut writers = std::collections::BTreeSet::new();
         let mut copy_id = None;
@@ -1567,6 +1583,15 @@ async fn run(case: Case) {
             change(pin, edit).await
         };
         let delete_volume = || change(pin, Mutation::DeleteVolume { object: pin });
+        let volume_state = async || {
+            let kind = QueryKind::Get(Subject::Object(pin));
+            let actor = fixture.operator;
+            let query = Query { actor, at: 0, kind };
+            match fixture.store.read(query).await.unwrap().unwrap().value {
+                View::Resource(Resource::Volume(volume)) => volume.state,
+                _ => panic!("expected a volume"),
+            }
+        };
         let mut refused_in_use = false;
         let observed = std::cell::Cell::new(None);
         let mut exchange = |request, probe| {
@@ -1596,7 +1621,7 @@ async fn run(case: Case) {
                 // The service is not placed before the executor says that it
                 // passes variables and pulls an image named by digest.
                 let inventory = canaverald::inventory(&daemon, true).await.unwrap();
-                if unreported && !inventory.features.is_empty() {
+                if unreported && reports_executor(&inventory) {
                     unreported = false;
                     let service = fixture
                         .store
@@ -1611,7 +1636,6 @@ async fn run(case: Case) {
                         .value;
                     assert!(matches!(service,
                         View::PermanentExecution(view) if view.reservation.is_none()));
-                    assert_eq!(inventory.features, all_features());
                     propose(
                         fixture.store.as_ref(),
                         None,
@@ -1727,9 +1751,14 @@ async fn run(case: Case) {
                     .unwrap()
                     .value;
                 if let View::VolumeCopy {
-                    copy: Some(copy), ..
+                    copy: Some(copy),
+                    volume,
                 } = view
                 {
+                    if holds("full") && volume.conditions.contains(&VolumeCondition::NearlyFull) {
+                        let bulk = mounted_volume(&root).unwrap().join("bulk");
+                        told_full |= std::fs::remove_file(bulk).is_ok();
+                    }
                     assert_eq!(*copy_id.get_or_insert(copy.id), copy.id);
                     assert_eq!(copy.node, subject.actor());
                     confirmed_bytes = copy.observed_bytes;
@@ -1796,7 +1825,9 @@ async fn run(case: Case) {
         })
         .await
         .expect("service did not restart, reread the marker and release its writer");
-        assert_eq!(writers.len(), 2, "each run needs a writer of its own");
+        assert_eq!(told_full, case == Case::VolumeFull);
+        let runs = if case == Case::VolumeFull { 1 } else { 2 };
+        assert_eq!(writers.len(), runs, "each run needs a writer of its own");
         let reader = exited.last().unwrap();
         let slot = Slot {
             object,
@@ -1857,6 +1888,7 @@ async fn run(case: Case) {
             stopped(worker.take().unwrap()).await;
             let kept = disk_blocks(local.path());
             assert!(kept > 0, "the volume went with its service");
+            assert_eq!(volume_state().await, VolumeState::Desired);
             let reply = delete_volume().await;
             assert!(matches!(reply, Applied::Resource(_)), "{reply:?}");
             assert_eq!(disk_blocks(local.path()), kept);
@@ -1870,7 +1902,7 @@ async fn run(case: Case) {
         drop(stop);
         server.await.unwrap();
         clock_worker.abort();
-        println!("enrolled host recovered the marker on one managed copy with two permits");
+        println!("enrolled host kept the marker on one managed copy with {runs} permits");
         return;
     }
 
@@ -2212,7 +2244,7 @@ async fn run(case: Case) {
     }
 
     let shared = canaverald::inventory(&daemon, true).await.unwrap();
-    assert_eq!(shared.features, all_features());
+    assert!(reports_executor(&shared));
     let intent = queue.intent(&dispatch).unwrap().unwrap();
     let namespace_pin = local
         .path()
@@ -2267,6 +2299,7 @@ async fn run(case: Case) {
                     environment: None,
                 }],
                 stopped: false,
+                internet_access: false,
             }),
         }),
     };

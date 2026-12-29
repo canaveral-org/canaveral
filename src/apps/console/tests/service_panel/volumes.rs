@@ -1,7 +1,5 @@
 //! How a service gets a volume in its panel, and loses it.
 
-use canaveral_console::model::errors;
-use canaveral_sdk::testing::FakeRequest;
 use common::{single_service as one_copy, NODE_ONE, NODE_TWO, UPLOADS};
 use gpui_kit::{test::TestWindowExt as _, AppContext as _};
 
@@ -11,10 +9,11 @@ const GB: u64 = 1 << 30;
 const FREE: &str = "7a000000-0000-4000-8000-000000000003";
 const TAKEN: &str = "7a000000-0000-4000-8000-000000000004";
 
-/// A volume of 10 GB, once its machine has made it.
+/// A volume of 10 GB that nobody named, once its machine has made it.
 fn volume(id: &str, node: &str, made: bool) -> Value {
     let mut volume = common::volumes()["items"][0].clone();
     volume["id"] = json!(id);
+    volume["spec"]["name"] = json!(format!("volume-{}", id.replace('-', "")));
     volume["spec"]["placement"]["nodeId"] = json!(node);
     volume["observed"]["attached"] = json!(false);
     if !made {
@@ -205,9 +204,12 @@ async fn a_volume_of_the_project_is_given_and_taken_away(cx: &mut TestAppContext
     click(cx, window, "use-volume");
     // Only the one that nothing uses, and it is on another machine.
     let tree = said(cx, window);
-    let offer = "volume-000000000003, 10 GB, on Node Two";
+    let offer = "volume-7a000000000040008000000000000003, 10 GB, on Node Two";
     expect(&tree, &[offer, volume_words::FOLLOWS, volume_words::HIDES]);
-    assert!(!tree.contains("volume-000000000001"), "{tree}");
+    assert!(
+        !tree.contains("volume-7a000000000040008000000000000001"),
+        "{tree}"
+    );
     let given = json!([{ "id": FREE, "destination": "/data" }]);
     let after = (one_copy(given.clone()), &volumes[..]);
     let edit = change(cx, window, &fixture, after);
@@ -240,8 +242,14 @@ async fn a_volume_that_something_else_got_is_not_given(cx: &mut TestAppContext) 
     let window = with_volumes(cx, &fixture, (service.clone(), &volumes), nodes).await;
     click(cx, window, "use-volume");
     let tree = said(cx, window);
-    expect(&tree, &["volume-000000000003, 10 GB, on Node One"]);
-    assert!(!tree.contains("volume-000000000004"), "{tree}");
+    expect(
+        &tree,
+        &["volume-7a000000000040008000000000000003, 10 GB, on Node One"],
+    );
+    assert!(
+        !tree.contains("volume-7a000000000040008000000000000004"),
+        "{tree}"
+    );
 
     // Meanwhile someone gives it to a service that does not run either.
     let mut others = services(&service);
@@ -292,8 +300,11 @@ async fn who_does_not_see_the_machines_is_offered_what_is_where_the_service_runs
     let window = with_volumes(cx, &fixture, read, machines(&[])).await;
     click(cx, window, "use-volume");
     let tree = said(cx, window);
-    expect(&tree, &["volume-000000000003, 10 GB"]);
-    assert!(!tree.contains("volume-000000000004"), "{tree}");
+    expect(&tree, &["volume-7a000000000040008000000000000003, 10 GB"]);
+    assert!(
+        !tree.contains("volume-7a000000000040008000000000000004"),
+        "{tree}"
+    );
     assert!(!tree.contains(volume_words::FOLLOWS), "{tree}");
     assert!(sent(&fixture, "listNodes").is_empty());
 }

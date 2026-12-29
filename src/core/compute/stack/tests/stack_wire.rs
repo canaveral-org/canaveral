@@ -30,6 +30,7 @@ services:
         args: []
         environment: {{ LOG_LEVEL: info, EMPTY: "" }}
         ports: {{ http: 8080, admin: 9090 }}
+        clients: [admin]
         health: {{ port: http, successes: 1 }}
         restart: on-failure
         volumes: {{ uploads: /data }}
@@ -274,6 +275,7 @@ fn a_stopped_service_is_started_only_with_consent() {
         images: true,
         volumes: true,
         environment: true,
+        clients: true,
         internet: false,
         secrets: false,
     };
@@ -298,6 +300,33 @@ fn a_stopped_service_is_started_only_with_consent() {
     let patch = change_body(&shop().stack, plan.stack_id, &item("service/web"), &ids()).unwrap();
     merge(&mut merged, &patch["spec"]["workload"]["config"]);
     assert_eq!(merged.get("stopped"), None);
+}
+
+/// A file that leaves internet access out takes it away, as its plan shows.
+#[test]
+fn internet_access_is_sent_and_read_back_and_taken_away() {
+    let owner = stack_id(PROJECT, "shop");
+    let web = item("service/web");
+    let mut stack = shop().stack;
+    let without = body("service/web");
+    assert_eq!(
+        without.pointer("/spec/workload/config/internetAccess"),
+        None
+    );
+    stack.services.get_mut("web").unwrap().internet = true;
+    let with = create_body(&stack, owner, &web, &ids()).unwrap();
+    PermanentSpec::decode_write(with["spec"].clone()).unwrap();
+    let (volume, mut service, route) = stored();
+    service["spec"] = with["spec"].clone();
+    let live = Live::from_api(&[volume], &[service], &[route]).unwrap();
+    assert_eq!(live.services[0].spec.as_ref(), Ok(&stack.services["web"]));
+
+    for (stack, before, after) in [(&stack, &without, &with), (&shop().stack, &with, &without)] {
+        let mut merged = before["spec"].clone();
+        let patch = change_body(stack, owner, &web, &ids()).unwrap();
+        merge(&mut merged, &patch["spec"]);
+        assert_eq!(merged, after["spec"]);
+    }
 }
 
 /// A hostname passes a file exactly when the API takes it as it is.
@@ -409,13 +438,72 @@ fn a_cluster_says_what_it_can_do_in_its_contract() {
     let current = json!({"components": {"schemas": {
         "RegistryImageRef": {},
         "PermanentContainer": {"properties": {"environment": {}}},
+        "PermanentServicePort": {"properties": {"clients": {}}},
         "VolumeSpec": {"properties": {"name": {}}},
         "VolumeResource": {"properties": {"managedBy": {}}},
+        "PermanentServiceConfig": {"properties": {"internetAccess": {}}},
     }}});
     let all = Support::of(&current);
     assert!(all.images && all.environment && all.volumes);
+    assert!(all.clients && all.internet);
     let older =
         Support::of(&json!({"components": {"schemas": {"VolumeSpec": {"properties": {}}}}}));
     assert!(!older.images && !older.environment && !older.volumes);
-    assert!(!all.internet && !all.secrets);
+    assert!(!older.clients && !older.internet);
+    assert!(!all.secrets);
+    // The names above are those of the contract that the daemon serves.
+    let served = include_str!("../../../api/openapi.json");
+    let served = Support::of(&serde_json::from_str(served).unwrap());
+    assert!(served.images && served.environment);
+    assert!(served.clients && served.internet);
+}
+
+/// A port that somebody opened by hand is a change that the plan names, not a
+/// reason to replace the whole service.
+#[test]
+fn a_port_that_is_open_to_clients_is_one_setting() {
+    let ports = |service: &Value| {
+        let config = &service["spec"]["workload"]["config"];
+        config["containers"][1]["ports"].clone()
+    };
+    let (volume, mut service, route) = stored();
+    assert_eq!(
+        ports(&service),
+        json!([
+            {"name": "admin", "port": 9090, "clients": true}, {"name": "http", "port": 8080},
+        ])
+    );
+    let containers = &mut service["spec"]["workload"]["config"]["containers"];
+    containers[1]["ports"] = json!([
+        {"name": "admin", "port": 9090, "clients": false},
+        {"name": "http", "port": 8080, "clients": true},
+    ]);
+    service["drift"] = json!({"kind": "direct"});
+    let live = Live::from_api(&[volume], &[service], &[route]).unwrap();
+    let support = Support {
+        images: true,
+        volumes: true,
+        environment: true,
+        clients: true,
+        internet: false,
+        secrets: false,
+    };
+    let plan = plan(&shop(), PROJECT, &live, support, &Choices::default());
+    let step = &plan.steps[0];
+    assert!(step.replaces.is_none() && !step.stops && step.lost_volumes.is_empty());
+    let changes: Vec<_> = step
+        .changes
+        .iter()
+        .map(|change| {
+            let setting = change.setting.as_str();
+            (setting, change.from.as_deref(), change.to.as_deref())
+        })
+        .collect();
+    assert_eq!(
+        changes,
+        [
+            ("containers.web.clients.admin", None, Some("open")),
+            ("containers.web.clients.http", Some("open"), None),
+        ]
+    );
 }
