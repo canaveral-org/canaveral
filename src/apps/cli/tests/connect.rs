@@ -310,6 +310,7 @@ async fn connect_says_which_service_or_port_it_needs() {
         (&["none"][..], "no service with that name"),
         (&["same"], "several services have that name"),
         (&["closed"], "\"clients\": true"),
+        (&["closed"], "under clients in its stack file"),
         (&["two"], "several ports"),
         (&["two", "https"], "no port with that name"),
     ] {

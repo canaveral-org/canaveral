@@ -327,6 +327,48 @@ async fn saved_data_grows_with_the_file_and_stays_until_it_is_named() {
     assert!(left.iter().all(|volume| volume["state"] == "deleting"));
 }
 
+/// The file has a name. The service gets the secret, and holds on to it.
+#[tokio::test]
+async fn a_service_gets_a_stored_secret_by_its_name() {
+    let f = Fixture::build().await;
+    secret_cases::register_key(&f).await;
+    let server = f.serve().await;
+    let stack = Stack::new(&f, &server);
+    let owner = f.auth("project_admin");
+    let file = format!(
+        "stack: mailer\nservices:\n  worker:\n    architecture: aarch64\n    containers:\n      \
+         worker: {{ image: \"ghcr.io/example/worker@{DIGEST}\", memory: 64MiB, \
+         secrets: [mail-password] }}\n"
+    );
+    let (code, plan) = stack.run("apply", &file, &[]).await;
+    assert_eq!((code, &plan["state"]), (5, &json!("blocked")));
+    assert_eq!(plan["blockers"][0]["reason"], "no_secret");
+
+    for (number, name) in [(981, "api-key"), (982, "mail-password")] {
+        let path = format!("{}/secrets/{}", f.project_path(), id(number));
+        let body = Some(secret_cases::body(name));
+        let answer = server.send(Method::PUT, &path, owner, body, None);
+        answer.await.assert_status(201);
+    }
+    let (code, report) = stack.run("apply", &file, &[]).await;
+    assert_eq!(code, 0, "{report:#}");
+    let service = stack.list("services").await.remove(0);
+    let container = &service["spec"]["workload"]["config"]["containers"][0];
+    assert_eq!(container["secrets"], json!([{"id": id(982)}]));
+    let (code, plan) = stack.run("plan", &file, &[]).await;
+    assert_eq!((code, &plan["state"]), (0, &json!("matches")), "{plan:#}");
+    let (code, exported) = stack.call(&["export", "mailer"]).await;
+    let text = exported["file"].as_str().unwrap();
+    assert!(code == 0 && text.contains("secrets: [mail-password]"));
+
+    let without = file.replace(", secrets: [mail-password]", "");
+    let (code, report) = stack.run("apply", &without, &[]).await;
+    assert_eq!(code, 0, "{report:#}");
+    let path = format!("{}/secrets/{}", f.project_path(), id(982));
+    let answer = server.send(Method::DELETE, &path, owner, None, Some(1));
+    answer.await.assert_status(204);
+}
+
 /// From an empty project to a changed app and back, with a change by hand
 /// in between.
 #[tokio::test]

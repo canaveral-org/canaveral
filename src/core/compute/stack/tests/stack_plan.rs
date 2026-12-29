@@ -2,7 +2,7 @@
 
 use canaveral_stack::{
     export, plan, read, resource_id, stack_id, Action, Choices, Consent, File, Item, Kind, Live,
-    Manager, Plan, Reason, Resource, Support,
+    Manager, Plan, Reason, Resource, Secret, Support,
 };
 use uuid::Uuid;
 
@@ -77,6 +77,7 @@ fn applied(file: &File) -> Live {
         volumes: rows(Kind::Volume, &file.stack.volumes),
         services: rows(Kind::Service, &file.stack.services),
         routes: rows(Kind::Route, &file.stack.routes),
+        secrets: Some(Vec::new()),
     }
 }
 
@@ -598,6 +599,7 @@ fn a_setting_the_cluster_cannot_give_is_refused_with_its_line() {
     let mut text = canaveral_stack::write(&shop().stack);
     text = text.replacen("aarch64\n", "aarch64\n    internet: true\n", 1);
     text = text.replacen("http: 8080\n", "http: 8080\n        clients: [http]\n", 1);
+    text = text.replacen("/data\n", "/data\n        secrets: [mail-password]\n", 1);
     let none = Support {
         images: false,
         volumes: false,
@@ -639,6 +641,10 @@ fn a_setting_the_cluster_cannot_give_is_refused_with_its_line() {
             (
                 line("clients"),
                 "service \"web\" asks for ports that are open to clients, which this cluster cannot give yet"
+            ),
+            (
+                line("secrets"),
+                "service \"web\" asks for secrets, which this cluster cannot give yet"
             ),
             (
                 volumes + 2,
@@ -850,13 +856,13 @@ fn an_export_says_what_applying_it_does_to_what_it_leaves_out() {
 
     // A service that a file cannot hold.
     let mut live = applied(&shop);
-    live.services[1].spec = Err("secrets, which a file cannot name yet".into());
+    live.services[1].spec = Err("an image by its ID".into());
     let rest = export("shop", id, &live, &[]);
     assert_eq!(
         rest.left_out,
         [format!(
-            "service \"worker\" with the ID {} is not in the file, because it has secrets, which a \
-             file cannot name yet. Applying the file removes it",
+            "service \"worker\" with the ID {} is not in the file, because it has an image by its \
+             ID. Applying the file removes it",
             live.services[1].id
         )]
     );
@@ -888,4 +894,90 @@ fn an_export_takes_its_own_of_two_with_the_same_name() {
     assert_eq!(neither.left_out.len(), 2);
     assert!(neither.left_out[0].ends_with("an image by its ID. Applying the file removes it"));
     assert_eq!(neither.left_out[1], other);
+
+    // The second is of this stack too, and no name in the file keeps it.
+    live.services[0].manager = mine();
+    live.services[0].spec = Err("an image by its ID".into());
+    let neither = export("shop", id, &live, &[]);
+    let removed = |note: &String| note.ends_with("Applying the file removes it");
+    assert!(neither.left_out.iter().all(removed), "{neither:#?}");
+    let plan = compare(&file(&neither.text), &live);
+    let gone = steps(&plan).into_iter();
+    assert_eq!(gone.filter(|step| step.0 == Action::Remove).count(), 2);
+}
+
+/// The file of the shop, in which the worker reads two secrets.
+fn with_secrets() -> File {
+    let text = canaveral_stack::write(&shop().stack);
+    let (before, after) = text.split_once("worker:1.4@").unwrap();
+    let after = after.replacen("256MiB\n", "256MiB\n        secrets: [api-key, mail]\n", 1);
+    file(&format!("{before}worker:1.4@{after}"))
+}
+
+fn stored(names: &[&str]) -> Option<Vec<Secret>> {
+    let secrets = names.iter().zip(50..).map(|(name, id)| Secret {
+        id: Uuid::from_u128(id),
+        name: (*name).into(),
+    });
+    Some(secrets.collect())
+}
+
+#[test]
+fn a_secret_that_is_not_stored_yet_blocks_the_plan_at_its_line() {
+    let file = with_secrets();
+    let mut live = applied(&shop());
+    live.secrets = stored(&["mail"]);
+    let blocked = compare(&file, &live);
+    let [blocker] = blocked.blockers.as_slice() else {
+        panic!("{blocked:#?}");
+    };
+    assert_eq!((blocker.reason, blocker.consent), (Reason::NoSecret, None));
+    assert_eq!(
+        blocker.message,
+        "service \"worker\" names the secret \"api-key\", which this project does not have. Store \
+         its value first"
+    );
+    let row = canaveral_stack::write(&file.stack);
+    let row = row.lines().position(|row| row.contains("secrets:"));
+    assert_eq!(blocker.line, row.map(|row| row + 1));
+
+    live.secrets = stored(&["mail", "other", "api-key"]);
+    let plan = compare(&file, &live);
+    assert!(plan.ready() && !plan.interrupts(), "{plan:#?}");
+    let changes: Vec<_> = plan.steps[0].changes.iter().collect();
+    let settings: Vec<_> = changes.iter().map(|change| &change.setting).collect();
+    assert_eq!(
+        settings,
+        [
+            "containers.worker.secrets.api-key",
+            "containers.worker.secrets.mail"
+        ]
+    );
+    let mut live = applied(&file);
+    live.secrets = stored(&["mail", "api-key"]);
+    assert!(compare(&file, &live).matches());
+}
+
+/// Somebody who may not see secrets can still use a file without them.
+#[test]
+fn hidden_secrets_block_only_what_names_one() {
+    let mut live = applied(&shop());
+    live.secrets = None;
+    assert!(compare(&shop(), &live).matches());
+    let blocked = compare(&with_secrets(), &live);
+    assert_eq!(reasons(&blocked), [Reason::SecretsHidden]);
+    assert!(blocked.blockers[0].message.contains("you may not see"));
+}
+
+#[test]
+fn an_export_names_secrets_and_says_that_their_values_are_not_in_it() {
+    let app = with_secrets();
+    let mut live = applied(&app);
+    live.secrets = stored(&["mail", "api-key"]);
+    let exported = export("shop", stack_id(PROJECT, "shop"), &live, &[]);
+    assert_eq!(file(&exported.text).stack, app.stack);
+    assert_eq!(
+        exported.left_out,
+        ["service \"worker\" uses secrets, and the file has only their names: api-key, mail"]
+    );
 }

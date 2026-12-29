@@ -4,7 +4,7 @@
 use canaveral_sdk::{
     stack::{
         read, resource_id, stack_id, Action, ApplyFailure, Choices, Done, File, Finish, Kind,
-        StackProject,
+        Reason, StackProject,
     },
     testing::{FakeApi, FakeRequest, FakeResponse},
     Uuid,
@@ -617,4 +617,59 @@ async fn a_plan_with_blockers_or_for_another_stack_changes_nothing() {
         assert!(matches!(error.cause, ApplyFailure::Refused), "{error}");
     }
     assert!(fixture.sent().is_empty());
+}
+
+fn mailer() -> File {
+    let text = canaveral_sdk::stack::write(&shop().stack);
+    read(&text.replacen("256MiB\n", "256MiB\n        secrets: [mail-password]\n", 1)).unwrap()
+}
+
+/// A project without services on a cluster that keeps secrets.
+async fn with_secrets(fixture: &Fixture, answer: FakeResponse) -> StackProject {
+    let contract = json!({"components": {"schemas": {
+        "RegistryImageRef": {}, "SecretResource": {"properties": {"name": {}}},
+    }}});
+    let contract = FakeResponse::new(200, contract);
+    fixture.api.reply("getOpenApi", contract);
+    fixture.lists(vec![], vec![]);
+    fixture.api.reply("listSecrets", answer);
+    let client = fixture.api.client();
+    client.stack_project(ORGANISATION, PROJECT).await.unwrap()
+}
+
+#[tokio::test]
+async fn a_service_gets_the_secret_that_has_the_name_in_the_file() {
+    let fixture = Fixture::new();
+    let secret = |id: u128, name: &str| {
+        json!({
+            "id": Uuid::from_u128(id), "name": name, "version": 1,
+            "project": {"organisationId": ORGANISATION, "projectId": PROJECT},
+        })
+    };
+    let items = [secret(20, "api-key"), secret(21, "mail-password")];
+    let page = json!({"items": items, "nextCursor": null, "watchCursor": null});
+    let on = with_secrets(&fixture, FakeResponse::new(200, page)).await;
+    for operation in ["createService", "createRoute"] {
+        let answer = FakeResponse::new(201, json!({"version": 1}));
+        fixture.api.reply(operation, answer);
+    }
+    apply(&on, &mailer()).await.1.unwrap();
+    let containers = &fixture.sent()[0].body["spec"]["workload"]["config"]["containers"];
+    assert_eq!(
+        containers[0]["secrets"],
+        json!([{"id": Uuid::from_u128(21)}])
+    );
+}
+
+/// A viewer can plan everything that names no secret.
+#[tokio::test]
+async fn who_may_not_see_secrets_can_plan_the_rest() {
+    for (status, code) in [(403, "forbidden"), (404, "not_found")] {
+        let fixture = Fixture::new();
+        let on = with_secrets(&fixture, FakeResponse::problem(status, code)).await;
+        assert!(on.plan(&shop(), &Choices::default()).ready());
+        let plan = on.plan(&mailer(), &Choices::default());
+        let reasons: Vec<_> = plan.blockers.iter().map(|row| row.reason).collect();
+        assert_eq!(reasons, [Reason::SecretsHidden]);
+    }
 }

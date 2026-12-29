@@ -37,6 +37,17 @@ pub fn export(name: &str, id: Uuid, live: &Live, items: &[Item]) -> Exported {
     left_out.extend(fixed.map(|(name, _)| {
         format!("volume {name:?} is on a chosen node, which the file does not say")
     }));
+    left_out.extend(stack.services.iter().filter_map(|(name, service)| {
+        let containers = service.containers.values();
+        let names: BTreeSet<_> = containers.flat_map(|row| &row.secrets).collect();
+        let names: Vec<_> = names.into_iter().map(String::as_str).collect();
+        (!names.is_empty()).then(|| {
+            format!(
+                "service {name:?} uses secrets, and the file has only their names: {}",
+                names.join(", ")
+            )
+        })
+    }));
     let text = write(&stack);
     // What the API accepts and a file refuses, such as two services on one
     // volume, is said here instead of when someone applies the file.
@@ -81,7 +92,8 @@ fn kept<T: Clone>(
             missing = false;
             "it is being removed".into()
         } else if !names.insert(name) {
-            missing = false;
+            // A name that is in the file keeps both.
+            missing = mine(row) && !kept.contains_key(name);
             format!("there is another {kind} with that name")
         } else {
             match &row.spec {

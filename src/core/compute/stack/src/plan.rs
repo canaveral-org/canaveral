@@ -103,6 +103,10 @@ pub enum Reason {
     Duplicate,
     BeingRemoved,
     Published,
+    /// The project does not have a secret that the file names.
+    NoSecret,
+    /// The caller may not see which secrets there are.
+    SecretsHidden,
     CannotShrink,
     StillInFile,
     /// A volume has another name than the file, which would make a new one.
@@ -231,6 +235,9 @@ pub fn plan(file: &File, project: Uuid, live: &Live, support: Support, choices: 
         },
     };
     planner.unsupported(support);
+    if support.secrets {
+        planner.secrets(live);
+    }
     let stack = &file.stack;
     planner.compare(Kind::Volume, &stack.volumes, &live.volumes, shrinks);
     planner.compare(Kind::Service, &stack.services, &live.services, |_, _| None);
@@ -343,6 +350,39 @@ impl Planner<'_> {
                 let line = Some(file.line(&path));
                 let why = format!("asks for {what}, which this cluster cannot give yet");
                 self.block(Reason::Unsupported, Kind::Service, name, line, &why);
+            }
+        }
+    }
+
+    /// A file has only the names of secrets, so it cannot make one.
+    fn secrets(&mut self, live: &Live) {
+        let file = self.file;
+        for (name, service) in &file.stack.services {
+            let at = section(Kind::Service, name);
+            let mut named = service.containers.iter().flat_map(|(container, spec)| {
+                let at = format!("{at}.containers.{container}.secrets");
+                let secrets = spec.secrets.iter();
+                secrets.map(move |secret| (secret, format!("{at}.{secret}")))
+            });
+            let Some(known) = &live.secrets else {
+                if let Some((_, path)) = named.next() {
+                    let line = Some(file.line(&path));
+                    let why =
+                        "names a secret, and you may not see which secrets this project has. \
+                               A project admin may";
+                    self.block(Reason::SecretsHidden, Kind::Service, name, line, why);
+                }
+                continue;
+            };
+            for (secret, path) in named {
+                if !known.iter().any(|row| row.name == *secret) {
+                    let line = Some(file.line(&path));
+                    let why = format!(
+                        "names the secret {secret:?}, which this project does not have. Store its \
+                         value first"
+                    );
+                    self.block(Reason::NoSecret, Kind::Service, name, line, &why);
+                }
             }
         }
     }

@@ -391,8 +391,9 @@ enum Operation {
     /// Reach one port of a private service from this computer.
     ///
     /// The port has to be open to clients: set "clients": true on it in the
-    /// service's spec. It stays reachable until you stop the command, and
-    /// only for programs on this computer.
+    /// service's spec, or list it under clients in its stack file. It stays
+    /// reachable until you stop the command, and only for programs on this
+    /// computer.
     #[command(after_help = "Example:\n  canaveral connect web")]
     Connect(client_connect::Connect),
     /// Open a terminal in a virtual machine, and copy its files.
