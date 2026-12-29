@@ -2055,6 +2055,15 @@ pub fn shown_apps(manages: bool) -> Value {
     })
 }
 
+/// A project that shows one privately opened app.
+pub fn private_apps() -> Value {
+    let mut apps = shown_apps(false);
+    let mut board = apps["items"][1].clone();
+    board["port"] = json!("web");
+    apps["items"] = json!([board]);
+    apps
+}
+
 /// The apps of Example Docs, for a member.
 pub fn other_apps() -> Value {
     json!({
