@@ -1,5 +1,8 @@
 //! Coupled persistent and replication formats.
 //!
+//! Schema 95 gates the effective settings and pause start time of paused
+//! microVMs. Earlier pause commands keep their original defaults.
+//!
 //! Schema 92 records microVM start times and returns borrowed environments on
 //! forced node removal. Earlier removal commands keep their original rules.
 //!
@@ -124,13 +127,21 @@
 //! entry alone decides, so voters that applied different prefixes before the
 //! upgrade still agree. Older entries are read as they are, so the log keeps
 //! its format number.
-pub(crate) const SCHEMA_VERSION: u32 = 92;
+pub(crate) const SCHEMA_VERSION: u32 = 95;
 pub(crate) const RAFT_FORMAT: u32 = 47;
-pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP80";
+pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP83";
 pub(crate) const FRAME_MAGIC: &[u8; 4] = b"CNVV";
-pub(crate) const ALPN: &[u8] = b"canaveral-store/68";
+pub(crate) const ALPN: &[u8] = b"canaveral-store/71";
 /// The same protocol, offered by a peer that supports protected VM dispatch.
-pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/68-vm-dispatch";
+pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/71-vm-dispatch";
+
+#[cfg(test)]
+pub(crate) mod before_paused_settings {
+    pub(crate) const SCHEMA_VERSION: u32 = 92;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP80";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/68";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/68-vm-dispatch";
+}
 
 #[cfg(test)]
 pub(crate) mod before_startup {

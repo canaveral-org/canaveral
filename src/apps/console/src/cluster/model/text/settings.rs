@@ -164,6 +164,7 @@ pub fn fields(setting: &Setting, place: SettingsPlace) -> Vec<(&'static str, Str
     }
     let works = match setting.takes_effect {
         SettingTakesEffect::NewJoins => Some("For machines that join after a change"),
+        SettingTakesEffect::Live => Some("Without a restart"),
         SettingTakesEffect::NotUsedYet => {
             Some("Later: this version of Canaveral does not use it yet")
         }

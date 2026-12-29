@@ -100,7 +100,7 @@ pub(crate) async fn run(
                 Ok(step) => {
                     let admitted =
                         matches!(step.admission, Admission::Admitted | Admission::Resumed);
-                    if admitted || step.expired > 0 {
+                    if admitted || step.expired > 0 || step.retention_extended > 0 {
                         if let Some(signal) = signal {
                             signal.notify();
                         }

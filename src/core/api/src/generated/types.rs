@@ -14997,17 +14997,20 @@ impl Validate for SettingSource {
 pub enum SettingTakesEffect {
     #[serde(rename = "new_joins")]
     NewJoins,
+    #[serde(rename = "live")]
+    Live,
     #[serde(rename = "not_used_yet")]
     NotUsedYet,
 }
 
 impl SettingTakesEffect {
-    pub const ALL: &'static [Self] = &[Self::NewJoins, Self::NotUsedYet];
+    pub const ALL: &'static [Self] = &[Self::NewJoins, Self::Live, Self::NotUsedYet];
 
     /// The value on the wire.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::NewJoins => "new_joins",
+            Self::Live => "live",
             Self::NotUsedYet => "not_used_yet",
         }
     }

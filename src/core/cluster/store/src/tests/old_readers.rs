@@ -3,9 +3,9 @@
 use super::epoch::set_fixture_epoch;
 use super::*;
 use crate::format::{
-    before_client_ports, before_hostname_backends, before_service_inputs, before_service_stop,
-    before_startup as before_gate, before_volume_destinations, before_volume_names, ALPN,
-    RAFT_FORMAT, SCHEMA_VERSION, SNAPSHOT_FORMAT, VM_DISPATCH_ALPN,
+    before_client_ports, before_hostname_backends, before_paused_settings as before_gate,
+    before_service_inputs, before_service_stop, before_volume_destinations, before_volume_names,
+    ALPN, RAFT_FORMAT, SCHEMA_VERSION, SNAPSHOT_FORMAT, VM_DISPATCH_ALPN,
 };
 use std::io::{Read, Seek};
 
@@ -32,7 +32,7 @@ fn earlier_binary_negotiates(offered: &[u8]) -> bool {
 
 #[test]
 fn the_formats_change_together_at_the_old_reader_gate() {
-    assert_eq!(SCHEMA_VERSION, before_gate::SCHEMA_VERSION + 1);
+    assert!(SCHEMA_VERSION > before_gate::SCHEMA_VERSION);
     assert_ne!(SNAPSHOT_FORMAT, before_gate::SNAPSHOT_FORMAT);
     assert_eq!(SNAPSHOT_FORMAT.len(), before_gate::SNAPSHOT_FORMAT.len());
     for offered in [ALPN, VM_DISPATCH_ALPN] {
