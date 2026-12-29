@@ -323,6 +323,11 @@ fn contract_lint() {
                         | "getJoinMaterial"
                         | "getNodeDefaults"
                         | "setNodeDefaults"
+                        | "listSettings"
+                        | "changeSetting"
+                        | "listNodeSettings"
+                        | "changeNodeSetting"
+                        | "listSettingChanges"
                         | "rotateNodeIdentity"
                         | "setNodePlacement"
                         | "removeNode"
@@ -374,10 +379,12 @@ fn contract_lint() {
                         id,
                         "manageVm"
                             | "manageVolume"
+                            | "setVolumeSnapshotSchedule"
                             | "manageService"
                             | "manageRoute"
                             | "verifyHostname"
                             | "setNodePlacement"
+                            | "setPriorityLevels"
                     ),
                 "{id}"
             );
@@ -605,6 +612,24 @@ fn conforms(root: &Value, schema: &Value, value: &Value) -> bool {
                                 .all(|ch| ch.is_ascii_hexdigit() && !ch.is_ascii_uppercase())
                     })
                 }
+                "^(sha256:[0-9a-f]{64}|sha512:[0-9a-f]{128})$" => value
+                    .as_str()
+                    .and_then(|s| s.split_once(':'))
+                    .is_some_and(|(kind, digits)| {
+                        matches!((kind, digits.len()), ("sha256", 64) | ("sha512", 128))
+                            && digits
+                                .bytes()
+                                .all(|ch| matches!(ch, b'0'..=b'9' | b'a'..=b'f'))
+                    }),
+                "^https://[!-~]+$" => value
+                    .as_str()
+                    .and_then(|s| s.strip_prefix("https://"))
+                    .is_some_and(|s| !s.is_empty() && s.bytes().all(|ch| ch.is_ascii_graphic())),
+                "^[!-~]([ -~]*[!-~])?$" => value.as_str().is_some_and(|s| {
+                    !s.is_empty()
+                        && s.trim() == s
+                        && s.bytes().all(|ch| ch == b' ' || ch.is_ascii_graphic())
+                }),
                 "^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$" => value
                     .as_str()
                     .and_then(|s| s.split_once('/'))
@@ -625,6 +650,9 @@ fn conforms(root: &Value, schema: &Value, value: &Value) -> bool {
                     .is_some_and(|s| {
                         !s.is_empty() && s.bytes().all(|ch| ch.is_ascii_lowercase() || ch == b'_')
                     }),
+                "^[a-z0-9_.]{1,64}$" => value
+                    .as_str()
+                    .is_some_and(canaveral_domain::settings::is_key),
                 "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$" | "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$" => value
                     .as_str()
                     .is_some_and(canaveral_domain_foundation::label),
@@ -677,11 +705,15 @@ fn resource_event_and_problem_samples_match_the_contract() {
             _ => {}
         }
         let (schema, subject) = match &resource {
-            Resource::NodeDefaults(_) | Resource::JoinToken(_) => {
-                let schema = if matches!(resource, Resource::NodeDefaults(_)) {
-                    "NodeDefaults"
-                } else {
-                    "JoinToken"
+            Resource::NodeDefaults(_)
+            | Resource::PriorityLevels(_)
+            | Resource::JoinToken(_)
+            | Resource::SettingChange(_) => {
+                let schema = match resource {
+                    Resource::NodeDefaults(_) => "NodeDefaults",
+                    Resource::PriorityLevels(_) => "PriorityLevels",
+                    Resource::JoinToken(_) => "JoinToken",
+                    _ => "SettingChange",
                 };
                 assert!(seen.insert(schema));
                 assert!(conforms(
@@ -783,6 +815,10 @@ fn resource_event_and_problem_samples_match_the_contract() {
                     Subject::Object(canaveral_domain::secret_object(value.project, value.id)),
                 )
             }
+            Resource::OwnImage(value) => (
+                "OwnSystemImageResource",
+                Subject::Object(canaveral_domain::own_image_object(value.project, value.id)),
+            ),
             Resource::Volume(value) => (
                 "VolumeResource",
                 Subject::Object(canaveral_domain::volume_object(value.project, value.id)),
@@ -867,6 +903,7 @@ fn resource_event_and_problem_samples_match_the_contract() {
             "DatabaseResource",
             "ModelResource",
             "SecretResource",
+            "OwnSystemImageResource",
             "VolumeResource",
             "VolumeSnapshotResource",
             "ServiceResource",
@@ -874,6 +911,8 @@ fn resource_event_and_problem_samples_match_the_contract() {
             "Installation",
             "Node",
             "NodeDefaults",
+            "PriorityLevels",
+            "SettingChange",
             "JoinToken",
             "Organisation",
             "OrganisationMember",

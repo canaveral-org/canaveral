@@ -81,6 +81,7 @@ impl FirecrackerDriver {
                 root: config.root,
                 qemu_system: config.helper.clone(),
                 qemu_img: config.helper.clone(),
+                qemu_bundle: None,
                 helper: config.helper,
                 cgroup_subtree: Some(config.cgroup_subtree),
                 limits: config.limits,

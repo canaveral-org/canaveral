@@ -1,8 +1,27 @@
 //! Coupled persistent and replication formats.
 //!
-//! Schema 79 gates paused environments. An earlier reader knows neither the
+//! Schema 85 gates paused environments. An earlier reader knows neither the
 //! commands nor the marks on a lease, and would run its programs to the end or
 //! give its place away.
+//!
+//! Schema 84 gates the system images a project adds. An earlier reader knows
+//! neither the commands nor their records.
+//!
+//! Schema 83 gates volumes and temporary folders below a directory, and a
+//! service's own command given by its name. An earlier reader would refuse
+//! them or lose the temporary folders, so its rows would differ.
+//!
+//! Schema 82 gates stored settings and the record of their changes. An earlier
+//! reader knows neither the rows nor the commands.
+//!
+//! Schema 81 gates priority levels. An earlier reader would refuse a waiting
+//! environment that names a level, and would admit another one first.
+//!
+//! Schema 80 gates the snapshot schedule of a volume. An earlier reader knows
+//! neither its commands nor the new fields of a volume and of a snapshot.
+//!
+//! Schema 79 gates one secrets key for several control nodes. An earlier
+//! reader refuses the key's identifier unless there is a single voter.
 //!
 //! Schema 78 gates the environment variable of a secret. An earlier reader
 //! would drop it on a typed create and reject it on a raw edit.
@@ -79,17 +98,60 @@
 //! entry alone decides, so voters that applied different prefixes before the
 //! upgrade still agree. Older entries are read as they are, so the log keeps
 //! its format number.
-pub(crate) const SCHEMA_VERSION: u32 = 79;
+pub(crate) const SCHEMA_VERSION: u32 = 85;
 pub(crate) const RAFT_FORMAT: u32 = 47;
-pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP67";
+pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP73";
 pub(crate) const FRAME_MAGIC: &[u8; 4] = b"CNVV";
-pub(crate) const ALPN: &[u8] = b"canaveral-store/55";
+pub(crate) const ALPN: &[u8] = b"canaveral-store/61";
 /// The same protocol, offered by a peer that supports protected VM dispatch.
-pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/55-vm-dispatch";
+pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/61-vm-dispatch";
 
 #[cfg(test)]
 pub(crate) mod before_paused_environments {
-    pub(crate) const SCHEMA_VERSION: u32 = 78;
+    pub(crate) const SCHEMA_VERSION: u32 = 84;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP72";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/60";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/60-vm-dispatch";
+}
+
+#[cfg(test)]
+pub(crate) mod before_own_images {
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP71";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/59";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/59-vm-dispatch";
+}
+
+#[cfg(test)]
+pub(crate) mod before_service_folders {
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP70";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/58";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/58-vm-dispatch";
+}
+
+#[cfg(test)]
+pub(crate) mod before_settings {
+    pub(crate) const SCHEMA_VERSION: u32 = 81;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP69";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/57";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/57-vm-dispatch";
+}
+
+#[cfg(test)]
+pub(crate) mod before_priority_levels {
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP68";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/56";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/56-vm-dispatch";
+}
+
+#[cfg(test)]
+pub(crate) mod before_volume_schedule {
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP67";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/55";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/55-vm-dispatch";
+}
+
+#[cfg(test)]
+pub(crate) mod before_shared_secrets_key {
     pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP66";
     pub(crate) const ALPN: &[u8] = b"canaveral-store/54";
     pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/54-vm-dispatch";

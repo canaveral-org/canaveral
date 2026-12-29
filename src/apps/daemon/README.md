@@ -213,10 +213,11 @@ credentials. To copy it yourself, stop the daemon, copy the whole directory and
 encrypt the copy.
 
 The key that seals project secrets, `service-secrets-wrapping-key`, is in it
-too, so a copy opens every secret. To keep the two apart, leave that file out
-of the copy and back it up separately. When you restore, put it back with the
-daemon's account as its owner and mode 0600. Only the control node that created
-the key has it, until you copy it to the others. **Without the key no secret
+too, so a copy opens every secret. A control node that does not vote yet keeps
+it in `service-secrets-wrapping-key.offered`. To keep the two apart, leave both
+files out of the copy and back the first one up separately. When you restore, put it back with the
+daemon's account as its owner and mode 0600. Every control node gets the key
+from the others and keeps its own file. **When the last file is gone no secret
 can be read again, and no new one can be stored, even after you delete them
 all.**
 

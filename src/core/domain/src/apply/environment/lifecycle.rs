@@ -61,7 +61,7 @@ pub(super) fn put_request(plan: &mut Plan, request: EphemeralRequest) -> Decisio
                 Record::Resource(resource.clone()),
             );
             plan.put(
-                priority_key(value.project, value.spec.priority, value.sequence),
+                priority_key(value.project, class(&value.spec), value.sequence),
                 Record::Resource(resource.clone()),
             );
         }
@@ -301,8 +301,14 @@ pub(in crate::apply) fn prepare(
     reader: &impl Reader,
     identity: Identity,
     command: &CommandV2,
+    rules: CommandRules,
 ) -> Decision<Plan> {
     let at = command.at;
+    let order = if rules.level_order() {
+        Order::Levels
+    } else {
+        Order::Numbers
+    };
     let mut plan = Plan::new(Applied::Empty);
     match &command.mutation {
         Mutation::SetEphemeralCeiling {
@@ -359,8 +365,12 @@ pub(in crate::apply) fn prepare(
                 return Ok(Plan::new(Applied::Resource(Resource::Ephemeral(value))));
             }
             spec.validate(*project)?;
+            if let Some(level) = spec.level.filter(|level| *level != DEFAULT_LEVEL) {
+                let maximum = mutation::levels::project(reader, *project)?.maximum;
+                mutation::levels::levels(reader)?.may_choose(level, maximum)?;
+            }
             let mut queue = queue(reader)?;
-            let scopes = load_scopes(reader, *project, queue)?;
+            let scopes = load_scopes(reader, *project, &queue)?;
             let refusal = if scopes.iter().any(|scope| {
                 !scope.policy.permits(spec)
                     || exceeds_queue_limit(spec.queue_deadline, at, &scope.policy)
@@ -411,6 +421,9 @@ pub(in crate::apply) fn prepare(
                 });
                 index_shape(&mut plan, reader, &value, true)?;
                 queue.waiting = queue.waiting.checked_add(1).ok_or(StoreError::Corrupt)?;
+                if order == Order::Levels {
+                    queue.count(class(&value.spec), value.sequence)?;
+                }
                 for (key, scope) in EphemeralScope::for_project(*project)
                     .into_iter()
                     .zip(scopes)
@@ -434,7 +447,7 @@ pub(in crate::apply) fn prepare(
         Mutation::AdmitEphemeral { expected, lease_id }
         | Mutation::AdmitOfferedEphemeral { expected, lease_id } => {
             let holds = if matches!(command.mutation, Mutation::AdmitEphemeral { .. }) {
-                choose(reader, at)? == Some(*expected)
+                choose(reader, at, order)? == Some(*expected)
             } else {
                 still_admissible(reader, at, expected)?
             };
@@ -448,7 +461,7 @@ pub(in crate::apply) fn prepare(
                 expected.generation,
             )?;
             let queue = queue(reader)?;
-            let max_lifetime = load_scopes(reader, expected.project, queue)?
+            let max_lifetime = load_scopes(reader, expected.project, &queue)?
                 .into_iter()
                 .map(|scope| scope.policy.max_lifetime_seconds)
                 .min()
@@ -568,7 +581,7 @@ pub(in crate::apply) fn prepare(
             if at >= lease.deadline || *deadline <= lease.deadline {
                 return Err(ErrorCode::EphemeralTransition.into());
             }
-            let scopes = load_scopes(reader, *project, queue(reader)?)?;
+            let scopes = load_scopes(reader, *project, &queue(reader)?)?;
             if scopes.iter().any(|scope| {
                 !scope.held_total.fits(scope.policy.held) || !scope.policy.permits(&value.spec)
             }) {
@@ -648,7 +661,7 @@ pub(in crate::apply) fn prepare(
             }
             let until = issuer_deadline(
                 at,
-                crate::cluster::settings::PAUSED_MICROVM_RETENTION.default * 86_400,
+                paused_default(&crate::cluster::settings::PAUSED_MICROVM_RETENTION)? * 86_400,
             )
             .ok_or(ErrorCode::InvalidRequest)?;
             let resumed = lease.resumed_until.take();
@@ -697,7 +710,7 @@ pub(in crate::apply) fn prepare(
                 Err(_) => return Err(ErrorCode::EphemeralAdmissionChanged.into()),
             };
             let before = value.held();
-            let max_lifetime = load_scopes(reader, *project, queue(reader)?)?
+            let max_lifetime = load_scopes(reader, *project, &queue(reader)?)?
                 .into_iter()
                 .map(|scope| scope.policy.max_lifetime_seconds)
                 .min()
@@ -936,6 +949,12 @@ pub(super) fn lease_lapsed(value: &EphemeralRequest, at: Timestamp) -> Decision<
     Ok(at >= lease.kept_until.unwrap_or(lease.deadline))
 }
 
+/// Our default for a setting of paused environments. What people choose for
+/// it does not count yet, and the list of settings says so.
+fn paused_default(setting: &crate::cluster::settings::Setting) -> StorageResult<u64> {
+    setting.default_integer().ok_or(StoreError::Corrupt)
+}
+
 fn pausing_or_paused(value: &EphemeralRequest) -> bool {
     value.state == EphemeralState::Pausing || value.state.paused()
 }
@@ -949,7 +968,9 @@ fn pause_fits(reader: &impl Reader, value: &EphemeralRequest) -> Decision<bool> 
         .capacity()
         .disk_bytes;
     let limit = u128::from(disk)
-        * u128::from(crate::cluster::settings::PAUSED_MICROVM_DISK_BUDGET.default)
+        * u128::from(paused_default(
+            &crate::cluster::settings::PAUSED_MICROVM_DISK_BUDGET,
+        )?)
         / 100;
     let paused = on_node(reader, lease.node)?
         .iter()
@@ -1015,7 +1036,7 @@ pub(super) fn resumption(
         return Ok(Err(ErrorCode::Unavailable));
     }
     let whole = value.spec.resources;
-    for scope in load_scopes(reader, project, queue(reader)?)? {
+    for scope in load_scopes(reader, project, &queue(reader)?)? {
         let others = scope
             .held_total
             .remove(value.held())

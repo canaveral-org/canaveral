@@ -203,6 +203,7 @@ impl Fixture {
                     duration_seconds: 10,
                     access: Default::default(),
                     priority: 1,
+                    level: None,
                     preemptible: true,
                     queue_deadline: 100,
                 },

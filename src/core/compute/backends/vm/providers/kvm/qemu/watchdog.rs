@@ -43,6 +43,8 @@ impl Drop for KillWorkload {
 pub(super) const WATCH: &str = "__canaveral-qemu-watch";
 const TPM_BOOTSTRAP: &str = "__canaveral-tpm-exec";
 const BOOTSTRAP: &str = "__canaveral-qemu-exec";
+/// Where QEMU looks for its modules first.
+const MODULES_ENV: &str = "QEMU_MODULE_DIR";
 const IPC_TIMEOUT: Duration = Duration::from_millis(40);
 const QUIT_GRACE: Duration = Duration::from_millis(150);
 const TERM_GRACE: Duration = Duration::from_millis(150);
@@ -244,6 +246,9 @@ fn bootstrap(arguments: &[OsString]) -> io::Result<()> {
     os_process::umask(Mode::from_raw_mode(0o077));
     let mut command = quiet_command(Path::new(binary));
     command.args(arguments).env(PROCESS_TOKEN_ENV, token);
+    if let Some(modules) = std::env::var_os(MODULES_ENV) {
+        command.env(MODULES_ENV, modules);
+    }
     let _windows_assets = if windows.is_empty() {
         Vec::new()
     } else {
@@ -493,7 +498,11 @@ fn watch(dir: &Path, generation: Uuid, base: File) -> io::Result<()> {
         ));
     }
     let token = Uuid::new_v4();
+    let (program, before) = run.program();
     let mut command = quiet_command(&run.helper);
+    if let Some(bundle) = &run.qemu_bundle {
+        command.env(MODULES_ENV, bundle.join("modules"));
+    }
     command
         .arg(BOOTSTRAP)
         .arg(
@@ -505,7 +514,7 @@ fn watch(dir: &Path, generation: Uuid, base: File) -> io::Result<()> {
         .arg(serde_json::to_string(&run.base_stamp)?)
         .arg(generation.to_string())
         .arg(run.startup_deadline_ns.to_string())
-        .arg(&run.qemu)
+        .arg(program)
         .arg(
             if let Some(windows) = owner.windows.as_ref().zip(run.windows) {
                 serde_json::to_string(&windows)?
@@ -513,6 +522,7 @@ fn watch(dir: &Path, generation: Uuid, base: File) -> io::Result<()> {
                 String::new()
             },
         )
+        .args(before)
         .args(arguments)
         .current_dir(dir)
         .env(PROCESS_TOKEN_ENV, token.to_string())

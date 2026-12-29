@@ -31,6 +31,7 @@ fn view() -> ServiceSlot<Vec<PermanentRun>> {
         retiring_replica: None,
         standin: false,
         withdrawn: false,
+        drained: false,
         stopped: false,
         permit: None,
         reservation: None,
@@ -271,6 +272,11 @@ fn a_permit_is_cleanup_ready_only_when_its_execution_is_done() {
     // Once its generation is replaced it is.
     view.generation = 4;
     assert!(cleanup_ready(&view, current));
+    // So it is once its host drained.
+    view.generation = 3;
+    view.drained = true;
+    assert!(cleanup_ready(&view, current));
+    view.drained = false;
     // Another permit's run says nothing about this one.
     assert!(!cleanup_ready(&view, permit(2)));
     // A retired run is ready once its absence is proven and nothing holds it.

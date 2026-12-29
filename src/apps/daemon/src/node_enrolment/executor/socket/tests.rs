@@ -41,19 +41,18 @@ impl Host {
         host
     }
 
-    fn door(&self, machines: bool) -> Served {
+    fn door(&self) -> Served {
         Served {
             socket: self.socket.clone(),
             daemon: Daemon {
                 account: own(),
                 group: rustix::process::getegid().as_raw(),
             },
-            machines,
         }
     }
 
     fn bind(&self) -> std::io::Result<UnixListener> {
-        self.door(false).bind()
+        self.door().bind(false)
     }
 
     fn serve(&mut self, account: u32) {
@@ -413,6 +412,11 @@ async fn the_daemon_learns_the_features_of_the_executor_on_its_socket() {
     drop(host.bind().unwrap());
     assert_eq!(features(own()), all);
     assert!(features(own() + 1).is_empty());
+    // It can start to run machines while its socket stays open.
+    host.door().publish_features(false, true).unwrap();
+    let with_machines = features(own());
+    assert!(with_machines.is_superset(&all));
+    assert!(with_machines.contains(canaveral_domain::LINUX_VM_FEATURE));
     // An older executor opens the socket again and leaves the newer file.
     std::fs::remove_file(&host.socket).unwrap();
     assert!(features(own()).is_empty());
@@ -440,10 +444,10 @@ async fn the_daemon_learns_the_features_of_the_executor_on_its_socket() {
 async fn a_change_of_the_internet_keeps_the_virtual_machines() {
     let (subject, _) = fixture();
     let host = Host::new(subject);
-    let door = host.door(true);
-    let _listener = door.bind().unwrap();
+    let door = host.door();
+    let _listener = door.bind(true).unwrap();
     for internet in [false, true, false] {
-        door.publish_features(internet).unwrap();
+        door.publish_features(internet, true).unwrap();
         let features = canaverald::executor_features_beside(&host.socket, own());
         assert!(features.contains(LINUX_VM_FEATURE));
         assert_eq!(features.contains(INTERNET_READY_FEATURE), internet);
@@ -490,9 +494,12 @@ async fn only_the_daemons_account_gets_through() {
             account: DAEMON,
             group: DAEMON,
         },
-        machines: false,
     };
-    let served = tokio::spawn(serve(served.bind().unwrap(), DAEMON, host.queue.clone()));
+    let served = tokio::spawn(serve(
+        served.bind(false).unwrap(),
+        DAEMON,
+        host.queue.clone(),
+    ));
     let start = |account, group| {
         let client = host.client();
         let call = Call::StartV1 {

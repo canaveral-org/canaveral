@@ -88,14 +88,6 @@ fn current_node(reader: &impl Reader, node: NodeActor) -> Decision<Node> {
     view::node_at(reader, node)
 }
 
-pub(in crate::apply) fn node_defaults(reader: &impl Reader) -> StorageResult<NodeDefaults> {
-    match reader.get(&RecordKey::NodeDefaults)? {
-        None => Ok(NodeDefaults::default()),
-        Some(Record::Resource(Resource::NodeDefaults(value))) => Ok(value),
-        _ => Err(StoreError::Corrupt),
-    }
-}
-
 /// Cluster's handlers read ledgers here; peers read [`view::ledger`].
 fn node_ledger(reader: &impl Reader, id: Uuid) -> StorageResult<CapacityLedger> {
     view::ledger(&crate::apply::scope::OwnerView::reader(reader), id)
@@ -267,6 +259,7 @@ pub(in crate::apply) fn cluster_guard(
             guard_node(reader, identity, work.node(), true)?;
         }
         Mutation::AssignPermanent { node, .. }
+        | Mutation::NoteWaiting { node, .. }
         | Mutation::Assign { node, .. }
         | Mutation::Unassign { node, .. }
         | Mutation::SetPlacementHold { node, .. } => {
@@ -607,12 +600,23 @@ pub(in crate::apply) fn prepare(
             );
             Ok(plan)
         }
+        Mutation::SetPriorityLevels { edit } => levels::edit(reader, version, edit),
+        Mutation::SetProjectPriorityMaximum { project, maximum } => {
+            levels::set_maximum(reader, *project, *maximum)
+        }
+        Mutation::SetWorkPriority {
+            project,
+            work_kind,
+            id,
+            level,
+        } => levels::choose(reader, *project, *work_kind, *id, *level),
+        Mutation::NoteWaiting { slots, .. } => levels::note_waiting(reader, at, slots),
         Mutation::SetNodeDefaults { roles, budgets } => {
+            // Only for log entries from before settings were stored. A new
+            // change is recorded, as `ChangeJoinDefaults`.
             let previous = node_defaults(reader)?;
             expect_version(previous.version, version)?;
-            crate::cluster::settings::JOIN_BUDGETS
-                .allowed
-                .validate(*budgets)?;
+            budgets.validate(crate::settings::LARGEST_BUDGET)?;
             let resource = bumped(Resource::NodeDefaults(NodeDefaults {
                 roles: roles.clone(),
                 budgets: *budgets,
