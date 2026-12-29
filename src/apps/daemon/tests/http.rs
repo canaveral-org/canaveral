@@ -5616,16 +5616,14 @@ async fn ephemeral_silence_is_only_on_reads_of_held_leases() {
     let get = || server.send(Method::GET, &path, auth, None, None);
     assert!(get().await.json()["lease"].get("silentSince").is_none());
 
-    offers.attend(true, Instant::now() - Duration::from_secs(20));
+    for ago in [21, 12, 3] {
+        offers.attend(true, Instant::now() - Duration::from_secs(ago));
+    }
+    let clock = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs();
     let reply = get().await;
     reply.assert_status(200);
-    let clock: u64 = reply.headers["canaveral-logical-time"]
-        .to_str()
-        .unwrap()
-        .parse()
-        .unwrap();
     let since = reply.json()["lease"]["silentSince"].as_u64().unwrap();
-    assert!(clock - since >= 20);
+    assert!((20..=22).contains(&(clock - since)), "{clock} {since}");
     assert_eq!(reply.json()["state"], "admitted");
     let replies = server
         .send(Method::GET, &list, auth, None, None)
@@ -5782,7 +5780,9 @@ async fn ephemeral_explanations_use_offers_once_control_has_listened() {
     let fits = json!({"fits": true, "reason": null});
     assert_eq!(explain().await, fits);
     offers.attend(false, now);
-    offers.attend(true, now - Duration::from_secs(20));
+    for ago in [21, 12, 3] {
+        offers.attend(true, now - Duration::from_secs(ago));
+    }
     assert_eq!(
         explain().await,
         json!({"fits": false, "reason": "unavailable"})

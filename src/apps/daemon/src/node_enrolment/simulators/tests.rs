@@ -514,11 +514,12 @@ async fn both_kinds_of_poll_count_even_when_the_worker_offers_nothing() {
     let control = Control::new().await;
     let (controller, node) = (control.controller, control.node);
     let now = std::time::Instant::now();
-    let earlier = now - Duration::from_secs(30);
     let offers = &control.offers;
     let microvms = super::super::microvm_agents::MicroVms::default();
     for offers in [offers, microvms.offers.as_ref()] {
-        offers.attend(true, earlier);
+        for ago in [30, 21, 12, 3] {
+            offers.attend(true, now - Duration::from_secs(ago));
+        }
         assert!(offers.silence(node, now).is_some());
     }
     answer(

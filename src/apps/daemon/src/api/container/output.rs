@@ -25,7 +25,7 @@ pub(super) async fn get<S: Store>(
         .map_err(|_| ErrorCode::InvalidRequest)?;
     let Some(output) = output else {
         let service = read(state, actor, QueryKind::Get(Subject::Object(object))).await?;
-        return resource_response(StatusCode::OK, Resource::Permanent(service));
+        return resource_response(StatusCode::OK, Resource::Permanent(service), None);
     };
     let service = read(state, actor, QueryKind::ServiceOutput(object)).await?;
     let (service, mut tails, _permit) = gather(state, actor, object, service, |slot| {

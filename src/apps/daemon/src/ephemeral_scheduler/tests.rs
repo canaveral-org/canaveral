@@ -982,7 +982,13 @@ fn an_offer_counts_until_it_is_withdrawn_or_old() {
     let offers = Offers::default();
     offers.record(offer.clone());
     assert_eq!(offers.for_explanation(), None);
-    offers.attend(true, Instant::now());
+    let now = Instant::now();
+    offers.attend(true, now);
+    assert_eq!(offers.for_explanation(), None, "others may still offer");
+    offers.attend(false, now);
+    for ago in [21, 12, 3] {
+        offers.attend(true, now - Duration::from_secs(ago));
+    }
     assert_eq!(
         offers.for_explanation().as_deref(),
         Some(std::slice::from_ref(&offer))
@@ -1004,6 +1010,14 @@ fn silence_starts_after_fifteen_seconds_of_attending_and_tracks_incarnations() {
         ..NODE
     };
     offers.attend(true, earlier);
+    assert_eq!(
+        offers.silence(next, now),
+        None,
+        "control was stopped itself"
+    );
+    for ago in [30, 21, 12, 3] {
+        offers.attend(true, now - Duration::from_secs(ago));
+    }
     offers.polled(NODE);
     assert_eq!(offers.silence(NODE, now), None);
     assert_eq!(offers.silence(next, now), Some(SILENCE + SILENCE));
@@ -1017,6 +1031,12 @@ fn silence_starts_after_fifteen_seconds_of_attending_and_tracks_incarnations() {
     assert_eq!(restarted.for_explanation(), None);
     assert_eq!(restarted.silence(NODE, now + SILENCE), None);
     let elapsed = SILENCE + Duration::from_nanos(1);
+    restarted.attend(true, now + SILENCE / 2);
     restarted.attend(true, now + SILENCE);
+    assert_eq!(restarted.silence(NODE, now + SILENCE), None);
     assert_eq!(restarted.silence(NODE, now + elapsed), Some(elapsed));
+    // After a stop of its own, control listens again before it says anything.
+    let woken = now + SILENCE + STALLED;
+    restarted.attend(true, woken);
+    assert_eq!(restarted.silence(NODE, woken + SILENCE / 2), None);
 }

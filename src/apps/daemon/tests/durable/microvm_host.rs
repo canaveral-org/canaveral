@@ -360,10 +360,6 @@ impl Drop for Cluster {
 #[ignore = "requires root, KVM and tools/ci/microvm-fixture.sh"]
 async fn a_worker_runs_queued_microvms_and_leaves_nothing_behind() {
     let cluster = Cluster::new().await;
-    let mut config: Value =
-        serde_json::from_slice(&std::fs::read(&cluster.config).unwrap()).unwrap();
-    config["maxMicrovms"] = json!(1);
-    private_file(&cluster.config, config.to_string().as_bytes());
     let host = cluster.host();
 
     // The node has room for one. The second waits for the first to be gone.

@@ -2810,7 +2810,7 @@ components:
           minimum: 0
           type: integer
         silentSince:
-          description: On a read, control has not heard from its machine since this time. The environment cannot be reached and may be gone. If the machine comes back, control learns what happened. Otherwise the environment ends at its deadline.
+          description: On a read, control has not heard from its machine since this time, by the clock of the control machine. The environment cannot be reached and may be gone. If the machine comes back, control learns what happened. Otherwise the environment ends at its deadline.
           maximum: 9007199254740991
           minimum: 0
           type: integer

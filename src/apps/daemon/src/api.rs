@@ -898,10 +898,12 @@ async fn dispatch<S: Store + 'static>(
         }
         let mut response =
             get(&state, endpoint, &ids, credentials.actor, parts.uri.query()).await?;
-        if matches!(
-            endpoint,
-            Endpoint::JoinTokens | Endpoint::SetupCredentials | Endpoint::Operators
-        ) {
+        if environment::times_list(endpoint)
+            || matches!(
+                endpoint,
+                Endpoint::JoinTokens | Endpoint::SetupCredentials | Endpoint::Operators
+            )
+        {
             timing_headers(&state, &mut response, None).await?;
         }
         return Ok(response);
@@ -1101,28 +1103,11 @@ async fn timed_resource_response<S: Store>(
         Resource::SetupAudit(value) => Some(value.expires_at),
         _ => fallback,
     };
-    let at = if expires_at.is_some() {
-        Some(committed_time(state).await?)
-    } else {
-        None
-    };
-    let version = resource.version();
-    let mut body = resource.api_body().map_err(|_| ErrorCode::Internal)?;
-    if let Some(at) = at {
-        environment::annotate(&resource, &mut body, offers, at, std::time::Instant::now());
-    }
-    let mut response = versioned_resource_response(status, version, body);
-    if let Some(at) = at {
-        set_timing_headers(&mut response, expires_at, at);
+    let mut response = resource_response(status, resource, offers)?;
+    if expires_at.is_some() {
+        timing_headers(state, &mut response, expires_at).await?;
     }
     Ok(response)
-}
-
-async fn committed_time<S: Store>(state: &State<S>) -> ApiResult<Timestamp> {
-    let View::Clock(at) = state.read(Actor::Internal, QueryKind::Clock).await?.value else {
-        return Err(ErrorCode::Internal.into());
-    };
-    Ok(at)
 }
 
 pub(crate) async fn timing_headers<S: Store>(
@@ -1130,11 +1115,9 @@ pub(crate) async fn timing_headers<S: Store>(
     response: &mut Response,
     expires_at: Option<Timestamp>,
 ) -> ApiResult<()> {
-    set_timing_headers(response, expires_at, committed_time(state).await?);
-    Ok(())
-}
-
-fn set_timing_headers(response: &mut Response, expires_at: Option<Timestamp>, at: Timestamp) {
+    let View::Clock(at) = state.read(Actor::Internal, QueryKind::Clock).await?.value else {
+        return Err(ErrorCode::Internal.into());
+    };
     response
         .headers_mut()
         .insert("canaveral-logical-time", header::HeaderValue::from(at));
@@ -1148,6 +1131,7 @@ fn set_timing_headers(response: &mut Response, expires_at: Option<Timestamp>, at
             header::HeaderValue::from(expires_at.saturating_sub(at)),
         );
     }
+    Ok(())
 }
 
 fn operation_id(headers: &axum::http::HeaderMap) -> ApiResult<Uuid> {
@@ -1216,20 +1200,17 @@ async fn bounded_bytes(request: Request, limit: usize) -> ApiResult<axum::body::
     Ok(bytes)
 }
 
-fn resource_response(status: StatusCode, resource: Resource) -> ApiResult<Response> {
-    let version = resource.version();
-    let body = resource.api_body().map_err(|_| ErrorCode::Internal)?;
-    Ok(versioned_resource_response(status, version, body))
-}
-
-fn versioned_resource_response(
+fn resource_response(
     status: StatusCode,
-    version: Version,
-    body: serde_json::Value,
-) -> Response {
+    resource: Resource,
+    offers: Option<&crate::ephemeral_scheduler::Offers>,
+) -> ApiResult<Response> {
+    let version = resource.version();
+    let mut body = resource.api_body().map_err(|_| ErrorCode::Internal)?;
+    environment::annotate(&resource, &mut body, offers);
     let mut response = (status, Json(body)).into_response();
     set_etag(&mut response, version);
-    response
+    Ok(response)
 }
 
 fn set_etag(response: &mut Response, version: Version) {
@@ -1415,31 +1396,18 @@ async fn list<S: Store>(
             )
         })
         .transpose()?;
-    let at = if matches!(collection, Collection::Ephemeral { .. }) {
-        Some(committed_time(state).await?)
-    } else {
-        None
-    };
     let offers = state.diagnostics.as_ref().map(|local| &*local.offers);
-    let now = std::time::Instant::now();
     let items = page
         .items
         .iter()
         .map(|resource| {
             let mut body = resource.api_list_body()?;
-            if let Some(at) = at {
-                environment::annotate(resource, &mut body, offers, at, now);
-            }
+            environment::annotate(resource, &mut body, offers);
             Ok(body)
         })
         .collect::<serde_json::Result<Vec<_>>>()
         .map_err(|_| ErrorCode::Internal)?;
-    let mut response =
-        Json(json!({ "items": items, "nextCursor": next, "watchCursor": watch })).into_response();
-    if let Some(at) = at {
-        set_timing_headers(&mut response, None, at);
-    }
-    Ok(response)
+    Ok(Json(json!({ "items": items, "nextCursor": next, "watchCursor": watch })).into_response())
 }
 
 #[cfg(all(test, unix))]
