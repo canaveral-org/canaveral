@@ -279,7 +279,7 @@ fn a_draining_host_gets_the_secrets_of_a_start_until_the_copy_must_leave() {
     // The step that tells a copy to leave, without the extra copy before it.
     let held = WithdrawnSlot {
         node: HOST,
-        revision: work.permit.reservation_revision,
+        revision: work.permit.reservation_revision.unwrap(),
     };
     let moves = ServiceMoves {
         withdrawn: [(0, held)].into(),
@@ -394,7 +394,7 @@ fn logged(tx: &mut MemoryTransaction, action: &RemotePlacement, secret_files: bo
 }
 
 /// The reservation control asks for in this state, and the offer after it.
-fn chosen(tx: &MemoryTransaction, service: Object) -> (NodeActor, [RemotePlacement; 2]) {
+fn asked_by_control(tx: &MemoryTransaction, service: Object) -> (NodeActor, [RemotePlacement; 2]) {
     let View::ServicePlacement {
         decision:
             PlacementDecision::Place {
@@ -429,7 +429,7 @@ fn chosen(tx: &MemoryTransaction, service: Object) -> (NodeActor, [RemotePlaceme
 fn a_service_with_secrets_is_placed_beside_a_host_that_cannot_deliver_them() {
     let (mut tx, _, service, _) = Start::unplaced();
     report_features(&mut tx, SECOND, &SERVICE_FEATURES);
-    let (node, [reserve, offer]) = chosen(&tx, service);
+    let (node, [reserve, offer]) = asked_by_control(&tx, service);
     assert_eq!(node, SECOND);
     assert_eq!(
         logged(&mut tx.clone(), &reserve, false),
@@ -450,7 +450,7 @@ fn an_entry_logged_before_secrets_were_delivered_keeps_its_placement() {
     let (mut tx, _, service, _) = Start::unplaced();
     let mut able = tx.clone();
     report_features(&mut able, HOST, &SERVICE_FEATURES);
-    let (node, [reserve, offer]) = chosen(&able, service);
+    let (node, [reserve, offer]) = asked_by_control(&able, service);
     assert_eq!(node, HOST);
     assert_eq!(
         logged(&mut tx.clone(), &reserve, true),
