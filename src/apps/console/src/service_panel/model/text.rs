@@ -33,6 +33,7 @@ pub const CHANGES: &str = "What do you want to change?";
 pub const COPY: &str = "Copy";
 pub const COPIED: &str = "Copied";
 pub const NO_ADDRESS: &str = "Nothing can reach it: it has no port.";
+pub const INTERNET: &str = "Internet access is on.";
 pub const READING_AGAIN: &str = "Reading how it does now…";
 pub const ADDRESSES_LOADING: &str = "Reading where it is reached…";
 pub const ROUTES_UNREAD: &str = "Its addresses from outside the project could not be read.";

@@ -454,6 +454,7 @@ pub(super) mod tests {
                 .unwrap(),
             ),
             dispatch: None,
+            no_room: false,
         }
     }
 
