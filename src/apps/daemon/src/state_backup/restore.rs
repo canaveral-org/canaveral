@@ -77,11 +77,12 @@ impl Restore {
              - anything created, changed or deleted after that. A service created later is\n  \
                removed from its machine, and a service deleted later runs again;\n\
              - volumes on the lost machine itself. Volumes on other machines keep their data;\n\
-             - the move of a volume to another machine after that. The volume is back on its\n  \
-               old machine, and its service can start there without what was written since the\n  \
-               move. The newer data stays on the other machine. If you moved a volume after\n  \
-               that time, stop here and use a backup made after the move. If there is none,\n  \
-               first read \"If a volume moved after the backup\" in the README of canaverald;\n\
+             - the move of a volume to another machine that finished after that, also one that\n  \
+               had already started. The volume is back on its old machine, and its service can\n  \
+               start there without what was written since the move. What a service wrote since\n  \
+               is still on the other machine. If a move finished after that time, stop here and\n  \
+               use a backup made after it finished. If there is none, first read\n  \
+               \"If a volume moved after the backup\" in the README of canaverald;\n\
              - machines that joined later. Join them again. A machine removed later is back.\n\
              Every service stops on all machines before it starts again. Allow a few minutes.\n\n\
              Once you start this machine, it takes over for good: if the original control node\n\
