@@ -1263,6 +1263,7 @@ async fn run(case: Case) {
                             }),
                         }],
                         stopped: false,
+                        internet_access: false,
                     }),
                 }),
             },
@@ -1275,6 +1276,7 @@ async fn run(case: Case) {
                 None,
                 fixture.operator,
                 Mutation::CreateVolume {
+                    snapshot_id: None,
                     manager: Default::default(),
                     object: pin,
                     spec: VolumeSpec {
@@ -2252,6 +2254,7 @@ async fn run(case: Case) {
                     environment: None,
                 }],
                 stopped: false,
+                internet_access: false,
             }),
         }),
     };
