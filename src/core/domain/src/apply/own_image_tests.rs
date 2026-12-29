@@ -49,7 +49,7 @@ fn create_vm(object: Object, image: Uuid) -> Mutation {
 }
 
 #[test]
-fn who_changes_vms_adds_images_and_who_reads_vms_sees_them() {
+fn who_builds_adds_images_and_sees_them() {
     let mut f = Fixture::new();
     let object = own_image_object(f.project, id(800));
     let get = QueryKind::Get(Subject::Object(object));
@@ -90,19 +90,22 @@ fn who_changes_vms_adds_images_and_who_reads_vms_sees_them() {
         );
     }
     let stored = Resource::OwnImage(Box::new(image));
-    for actor in [f.owner, f.member, f.viewer] {
+    assert_eq!(
+        read_as(&f.tx, f.owner, get.clone()),
+        Ok(View::Resource(stored.clone()))
+    );
+    let View::Page(page) = read_as(&f.tx, f.owner, list.clone()).unwrap() else {
+        panic!("expected a page");
+    };
+    assert_eq!(page.items, [stored]);
+    for actor in refused {
         assert_eq!(
             read_as(&f.tx, actor, get.clone()),
-            Ok(View::Resource(stored.clone())),
+            Err(ErrorCode::NotFound),
             "{actor:?}"
         );
-        let View::Page(page) = read_as(&f.tx, actor, list.clone()).unwrap() else {
-            panic!("expected a page");
-        };
-        assert_eq!(page.items, std::slice::from_ref(&stored), "{actor:?}");
+        assert!(read_as(&f.tx, actor, list.clone()).is_err(), "{actor:?}");
     }
-    assert_eq!(read_as(&f.tx, f.other, get), Err(ErrorCode::NotFound));
-    assert!(read_as(&f.tx, f.other, list).is_err());
 }
 
 #[test]
@@ -206,11 +209,12 @@ fn a_project_with_an_image_stays_until_the_image_is_removed() {
 }
 
 #[test]
-fn only_the_project_hears_of_its_images() {
+fn only_who_builds_in_the_project_hears_of_its_images() {
     let mut f = Fixture::new();
     let object = own_image_object(f.project, id(800));
     let watches = [
-        (f.viewer, f.project, 2),
+        (f.viewer, f.project, 0),
+        (f.member, f.project, 0),
         (f.owner, f.project, 2),
         (f.other, f.foreign_project, 0),
     ]
