@@ -1,7 +1,9 @@
 //! The menus, opened and used with the pointer and with the keyboard.
 
 use gpui_kit::{
-    point, px, test::TestWindowExt as _, App, Modifiers, Pixels, Point, TestAppContext, Window,
+    point, px,
+    test::{TestQueryExt as _, TestWindowExt as _},
+    App, Modifiers, Pixels, Point, TestAppContext, Window,
 };
 
 use super::{
@@ -28,7 +30,7 @@ impl Stage {
         let entries = view.entries(*subject).into_iter().flatten();
         let words = entries.map(|entry| match entry.answer {
             Ok(()) => entry.label,
-            Err(refusal) => format!("{}: {}", entry.label, refusal.reason),
+            Err(refusal) => format!("{}: {}", entry.label, super::super::view::words(&refusal)),
         });
         words.collect()
     }
@@ -68,7 +70,10 @@ impl Stage {
 #[gpui_kit::test]
 fn the_menu_of_a_block_has_what_its_provider_offers(cx: &mut TestAppContext) {
     let events = stage(cx, |stage, window, cx| {
-        let refusal = Refusal::new("Ask an admin.");
+        let refusal = Refusal {
+            reason: "This value is locked.".into(),
+            requirement: Some("Ask an admin.".into()),
+        };
         stage.counter.commands.replace(vec![
             command("Count again", Ok(())),
             command("Reset", Err(refusal.clone())),
@@ -82,13 +87,16 @@ fn the_menu_of_a_block_has_what_its_provider_offers(cx: &mut TestAppContext) {
             stage.menu(cx),
             [
                 "Open",
-                "Change…: Ask an admin.",
+                "Change…: This value is locked. Ask an admin.",
                 "Draw a line",
                 "Count again",
-                "Reset: Ask an admin.",
+                "Reset: This value is locked. Ask an admin.",
                 "Remove…",
             ]
         );
+        let row = window.find_by_label("Change…. This value is locked. Ask an admin.");
+        assert!(row.visible());
+        assert_eq!(row.disabled(), Some(true));
         assert!(!stage.has_focus(window, cx));
         // The entry below the pointer.
         click(at + point(px(40.), px(18.)), Modifiers::none(), window, cx);

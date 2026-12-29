@@ -595,7 +595,7 @@ impl CanvasView {
         }
         words = format!("{words}, {}", self.scene.dot(tip).port.name);
         if let Some(refusal) = self.refusal_of_target() {
-            words = format!("{words}. {}", refusal.reason);
+            words = format!("{words}. {}", super::view::words(refusal));
         }
         self.say(words);
         cx.notify();

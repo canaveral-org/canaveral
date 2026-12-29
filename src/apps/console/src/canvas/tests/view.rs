@@ -430,6 +430,52 @@ fn a_drawn_line_lights_what_fits_and_becomes_a_draft_on_the_drop(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
+fn a_refused_line_shows_what_is_needed_and_reads_it_out(cx: &mut TestAppContext) {
+    stage(cx, |stage, window, cx| {
+        let refusal = Refusal {
+            reason: "Input is locked.".into(),
+            requirement: Some("Unlock the input first.".into()),
+        };
+        stage
+            .readout
+            .rule_override
+            .replace(Some(Some(Err(refusal))));
+        let from = stage.on(COUNTER, 240., 28., cx);
+        let to = stage.on(READOUT, 0., 28., cx);
+        press(from, Modifiers::none(), window, cx);
+        glide(from, to, window, cx);
+
+        let hint = window.find("reason");
+        let text = window.find("requirement");
+        assert!(hint.visible() && text.visible());
+        assert!(hint.bounds().top() >= to.y + px(14.));
+        assert!(text.bounds().size.height > px(0.));
+        assert_eq!(
+            hint.description(),
+            Some("Input is locked. Unlock the input first.")
+        );
+
+        release(to, window, cx);
+        stage
+            .view
+            .update(cx, |view, cx| view.select(Some(COUNTER), cx));
+        keys(&["c"], window, cx);
+        for _ in 0..5 {
+            keys(&["shift-right"], window, cx);
+            if stage.hint(cx).as_deref() == Some("Input is locked.") {
+                break;
+            }
+        }
+        let spoken = &stage.view.read(cx).spoken;
+        assert!(
+            spoken.ends_with("Input is locked. Unlock the input first."),
+            "{spoken}"
+        );
+        assert!(stage.drafts(cx).is_empty());
+    });
+}
+
+#[gpui_kit::test]
 fn answers_that_change_while_drawing_take_effect_at_once(cx: &mut TestAppContext) {
     stage(cx, |stage, window, cx| {
         let from = stage.on(COUNTER, 240., 28., cx);

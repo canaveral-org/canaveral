@@ -1049,6 +1049,8 @@ impl Render for CanvasView {
                 .child(SharedString::from(refusal.reason.clone()))
                 .children(refusal.requirement.clone().map(|requirement| {
                     div()
+                        .id("requirement")
+                        .test_support()
                         .text_color(rgb(palette.quiet.0))
                         .child(SharedString::from(requirement))
                 }))
@@ -1062,7 +1064,10 @@ impl Render for CanvasView {
             let (width, height) = (260. * scale, 90. * scale);
             let left_of_it = after < width && before > after;
             let room = if left_of_it { before } else { after };
-            let hint = reason(refusal).max_w(px(width.min(room)));
+            let hint = reason(refusal)
+                .role(Role::Group)
+                .aria_description(words(refusal))
+                .max_w(px(width.min(room)));
             let hint = if left_of_it {
                 hint.right(px(viewport.x - at.x + 14.))
             } else {
