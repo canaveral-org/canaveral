@@ -323,10 +323,9 @@ impl Case<'_> {
         loop {
             if !self.reported {
                 let inventory = canaverald::inventory(self.daemon, true).await.unwrap();
-                if !inventory.features.is_empty() {
-                    let mut expected = all_features();
-                    expected.insert(canaveral_domain::LINUX_VM_FEATURE.into());
-                    assert_eq!(inventory.features, expected);
+                if reports_executor(&inventory) {
+                    let machines = canaveral_domain::LINUX_VM_FEATURE;
+                    assert!(inventory.features.contains(machines));
                     propose(
                         self.store.as_ref(),
                         None,

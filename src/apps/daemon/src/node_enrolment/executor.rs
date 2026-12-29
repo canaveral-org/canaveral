@@ -59,13 +59,16 @@ pub(super) struct Intent {
 }
 
 /// Every feature this executor carries out: virtual machines where it can run
-/// them, and whether the machine has a checked way to the internet now.
+/// them, whether the machine has a checked way to the internet now, and what
+/// the executor runs itself.
 #[cfg(any(target_os = "linux", test))]
-fn features(internet: bool, machines: bool) -> Vec<&'static str> {
+fn features(internet: bool, machines: bool) -> BTreeSet<String> {
     SERVICE_FEATURES
         .into_iter()
         .chain(internet.then_some(INTERNET_READY_FEATURE))
         .chain(machines.then_some(LINUX_VM_FEATURE))
+        .map(String::from)
+        .chain(canaverald::software::feature_names(NodeSoftware::EXECUTOR))
         .collect()
 }
 
@@ -411,7 +414,7 @@ impl Queue {
                         && intent
                             .requires
                             .iter()
-                            .all(|feature| features(true, true).contains(&feature.as_str()))
+                            .all(|feature| features(true, true).contains(feature.as_str()))
                         && self
                             .intent(&intent.dispatch)
                             .is_ok_and(|saved| saved.as_ref() == Some(&intent)) =>

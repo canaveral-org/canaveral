@@ -904,9 +904,22 @@ fn a_service_with_a_volume_leaves_last_and_waits_for_its_host() {
     cluster.settle(0);
     assert_eq!(cluster.serving(other_service), [(0, SECOND)]);
     assert_eq!(cluster.reserved(SECOND), 2);
+    let leaving = |cluster: &Cluster| -> Vec<_> {
+        let mut how: Vec<_> = cluster
+            .of(0, SECOND)
+            .leaving
+            .iter()
+            .map(|w| w.how)
+            .collect();
+        how.sort();
+        how
+    };
+    use canaveral_domain_cluster::Leaving::{Moves, WaitsWithData};
+    assert_eq!(leaving(&cluster), [Moves, WaitsWithData]);
 
     cluster.drain(SECOND, true);
     cluster.settle(1);
+    assert_eq!(leaving(&cluster), [Moves, WaitsWithData]);
     assert_eq!(
         cluster.next_move(service),
         None,
@@ -921,9 +934,19 @@ fn a_service_with_a_volume_leaves_last_and_waits_for_its_host() {
         steps(&cluster.tx, owner, service),
         [blocked(PlacementBlockReason::HostDraining)]
     );
+    // Only its place is kept, and the wait holds up no other machine.
+    assert_eq!(leaving(&cluster), []);
+    let waits = |cluster: &Cluster| {
+        cluster.of(0, HOST).blockers.iter().any(|blocker| {
+            blocker.reason == canaveral_domain_cluster::MaintenanceBlockReason::AppNotReady
+        })
+    };
+    assert!(!waits(&cluster));
     cluster.drain(SECOND, false);
+    assert!(waits(&cluster), "it has to serve again first");
     cluster.settle(1);
     assert_eq!(steps(&cluster.tx, owner, service), [placed(SECOND)]);
+    assert_eq!(waits(&cluster), cluster.serving(service).is_empty());
 }
 
 /// The machine of an extra copy is removed for good at any moment of a move.
@@ -1006,3 +1029,6 @@ fn an_extra_copy_on_a_removed_machine_holds_up_nothing() {
         "the machine never held the extra copy alone: {lost}"
     );
 }
+
+#[path = "moves/maintenance_check.rs"]
+mod maintenance_check;
