@@ -310,6 +310,7 @@ pub enum QueryKind {
     RecoveryKey,
     ExplainPlacement(crate::PlacementRequest),
     WorkQueue,
+    NodeMaintenance,
     ProjectWorkQueue(crate::ProjectScope),
     ClusterVmWithdrawal {
         work: crate::PermanentWork,
@@ -540,6 +541,7 @@ pub enum View {
     NodeEphemerals(Vec<crate::EphemeralRequest>),
     Placement(crate::PlacementExplanation),
     WorkQueue(Box<canaveral_domain_cluster::WorkQueue>),
+    NodeMaintenance(Box<canaveral_domain_cluster::NodeMaintenanceReport>),
     PlacementDecision(crate::PlacementDecision),
     AssignmentNode(Option<crate::NodeActor>),
     LocalInstallationStatus {

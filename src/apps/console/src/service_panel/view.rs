@@ -1,6 +1,8 @@
 //! How the panel of a service is drawn.
 
-use canaveral_sdk::types::{PermanentState, ServiceResource};
+use std::rc::Rc;
+
+use canaveral_sdk::types::{PermanentState, ServiceResource, VolumeResource};
 use gpui_kit::{
     div, prelude::FluentBuilder as _, px, AnyElement, App, ClickEvent, Context, Div, ElementId,
     FontWeight, Hsla, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
@@ -16,6 +18,7 @@ use super::{
     ServicePanel,
 };
 use crate::{
+    api::live,
     kit::{self, colors, hue, timeline::Line, Icon, Symbol},
     model::{
         errors, format,
@@ -26,9 +29,10 @@ use crate::{
         services::{self, Copy, CopyState, Rest},
         text::{
             new_service as form, permanent as shared, services as list_words,
-            volume_use as volume_words, TECHNICAL, TRY_AGAIN,
+            volume_use as volume_words, volumes as space_words, TECHNICAL, TRY_AGAIN,
         },
         usage::{self, Measure, Usage},
+        volumes::grows,
     },
     screens,
 };
@@ -626,6 +630,9 @@ impl ServicePanel {
         if addresses.is_empty() && notes.is_empty() {
             notes.push(quiet("addresses-loading", words::ADDRESSES_LOADING));
         }
+        if services::internet(&service.spec) {
+            notes.push(quiet("internet", words::INTERNET));
+        }
         let rows = (!addresses.is_empty()).then(|| {
             let rows = addresses.into_iter().enumerate().map(|(index, address)| {
                 let shown = words::address(&address.shown);
@@ -664,7 +671,8 @@ impl ServicePanel {
     fn volumes(&self, service: &ServiceResource, cx: &Context<Self>) -> Option<AnyElement> {
         let state = self.volumes.as_ref();
         let state = state.map(|volumes| volumes.read(cx).state());
-        let volumes = facts::volumes(service, state.and_then(LiveState::items));
+        let read = state.and_then(LiveState::items);
+        let volumes = facts::volumes(service, read);
         let adding = self.add_volume(service, cx);
         if volumes.is_empty() && adding.is_empty() {
             return None;
@@ -673,23 +681,40 @@ impl ServicePanel {
             self.service.read(cx).signed_in(cx) && service.state != PermanentState::Deleting;
         let colors = colors(cx);
         let rows = volumes.iter().enumerate().map(|(index, volume)| {
+            let resource = read.and_then(|read| read.iter().find(|one| one.id == volume.id));
             let (size, state) = match volume.known.clone() {
                 Some((size, tone, state)) => (size, Some((tone, state))),
                 None => (None, None),
             };
+            let folder = words::volume_folder(volume);
+            let called = words::volume(volume);
+            let shown = match &folder {
+                Some(folder) => format!("{called}, {folder}"),
+                None => called.clone(),
+            };
+            let folder = folder.map(|folder| {
+                said("folder", folder)
+                    .truncate()
+                    .text_size(kit::points(12.))
+                    .text_color(colors.quiet)
+            });
             let state = state.map(|(tone, state)| kit::status("state", tone, state, cx).wraps());
-            let text = row(words::volume(volume)).children(state);
+            let text = row(called.clone()).children(folder).children(state);
             let size = said("size", size.map(format::exact_bytes).unwrap_or_default())
                 .flex_none()
                 .text_color(colors.quiet);
-            let (id, folder) = (volume.id, words::volume(volume));
-            let name = Some(volume_words::named(volume_words::TAKE, &folder));
+            let space = resource.and_then(|volume| screens::volume::space(volume, cx));
+            let grow = resource.and_then(|one| self.grow(one, called.clone(), cx));
+            let id = volume.id;
+            let name = Some(volume_words::named(volume_words::TAKE, &called));
             let take = cx.listener(move |this, _, window, cx| {
-                let taken = (id, folder.clone());
+                let taken = (id, shown.clone());
                 this.service
                     .update(cx, |service, cx| service.take_volume(taken, window, cx));
             });
             let take = kit::action("take", volume_words::TAKE, name, enabled, take);
+            let mut actions: Vec<_> = grow.into_iter().collect();
+            actions.push(take.into_any_element());
             div()
                 .id(ElementId::named_usize("volume", index))
                 .role(Role::ListItem)
@@ -697,7 +722,8 @@ impl ServicePanel {
                 .flex_col()
                 .gap(kit::points(8.))
                 .child(headed(Kind::Volume, text, size, cx))
-                .child(kit::row("actions", vec![take.into_any_element()]))
+                .children(space)
+                .child(kit::row("actions", actions))
                 .into_any_element()
         });
         let rows: Vec<_> = rows.collect();
@@ -718,6 +744,36 @@ impl ServicePanel {
             .children(unread)
             .children(adding);
         Some(kit::wide_section("volumes", words::VOLUMES, content, cx).into_any_element())
+    }
+
+    /// Makes a volume, called `name`, larger.
+    fn grow(&self, volume: &VolumeResource, name: String, cx: &App) -> Option<AnyElement> {
+        let volumes = self.volumes.clone().filter(|_| grows(volume))?;
+        let label = space_words::grow_name(&name);
+        let (organisation, project, _) = self.place;
+        let volume = volume.clone();
+        let id = volume.id;
+        let newest: screens::volume::Newest = Rc::new(move |cx| {
+            let volumes = volumes.read(cx).state().items()?;
+            volumes.iter().find(|volume| volume.id == id).cloned()
+        });
+        let grow = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+            let reload = Rc::new(move |cx: &mut App| {
+                live::reload_volumes(organisation, project, cx);
+            });
+            screens::volume::grow(&volume, &name, newest.clone(), reload, window, cx);
+        };
+        let enabled = self.service.read(cx).signed_in(cx);
+        let id = ElementId::Name(format!("grow-{id}").into());
+        let button = kit::action(id, space_words::GROW, Some(label), enabled, grow);
+        Some(button.into_any_element())
+    }
+
+    /// Whether a volume of the service fills up. Then it comes first.
+    fn filling(&self, service: &ServiceResource, cx: &App) -> bool {
+        let volumes = self.volumes.as_ref();
+        let read = volumes.and_then(|volumes| volumes.read(cx).state().items());
+        facts::filling(&facts::volumes(service, read))
     }
 
     fn actions(&self, service: &ServiceResource, cx: &Context<Self>) -> AnyElement {
@@ -824,11 +880,23 @@ impl ServicePanel {
             let id = ElementId::Name(format!("change-container-{index}").into());
             kit::pressable(id, name, surface, press)
         });
+        let (name, surface) = change(
+            form::INTERNET.into(),
+            form::internet(services::internet(&service.spec)).into(),
+        );
+        let press = cx.listener(|this: &mut Self, _: &ClickEvent, window, cx| {
+            this.chosen(window, cx);
+            this.service
+                .update(cx, |service, cx| service.change_internet(window, cx));
+            cx.notify();
+        });
+        let internet = kit::pressable("change-internet", name, surface, press);
         let choices = self
             .surface("change-choices", cx)
             .p(kit::points(4.))
             .child(size)
-            .children(containers.collect::<Vec<_>>());
+            .children(containers.collect::<Vec<_>>())
+            .child(internet);
         Some(kit::wide_section("changes", words::CHANGES, choices, cx).into_any_element())
     }
 
@@ -955,11 +1023,16 @@ impl ServicePanel {
                 name = service.spec.name.clone().into();
                 let mut body = vec![];
                 body.extend(self.conditions(&service, &copies, cx));
+                let (first, last) = match self.filling(&service, cx) {
+                    true => (self.volumes(&service, cx), None),
+                    false => (None, self.volumes(&service, cx)),
+                };
+                body.extend(first);
                 body.push(self.usage(&service, cx));
                 body.push(self.copies(&service, &copies, cx));
                 body.extend(self.last_error(&copies, cx));
                 body.push(self.addresses(&service, cx));
-                body.extend(self.volumes(&service, cx));
+                body.extend(last);
                 body.extend(technical);
                 let foot = div()
                     .flex_none()
@@ -1036,7 +1109,8 @@ impl ServicePanel {
         let mut runs = vec![self.usage(&service, cx), self.copies(&service, &copies, cx)];
         runs.extend(self.last_error(&copies, cx));
         let mut reached = vec![self.addresses(&service, cx)];
-        reached.extend(self.volumes(&service, cx));
+        let first = if self.filling(&service, cx) { 0 } else { 1 };
+        reached.splice(first..first, self.volumes(&service, cx));
         div()
             .id("service-panel")
             .test_support()

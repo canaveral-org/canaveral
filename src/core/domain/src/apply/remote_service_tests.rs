@@ -21,6 +21,7 @@ fn remote(tx: &mut MemoryTransaction, controller: NodeActor, action: RemotePlace
                 controller,
                 time: SAMPLE,
                 action: Box::new(action),
+                secret_files: true,
             },
         }),
     )
@@ -3982,7 +3983,7 @@ fn every_placement_block_reason_is_reachable_and_shown() {
         None,
         clock,
         Gate::Committed,
-        CommandRules::CURRENT,
+        true,
     );
     assert_eq!(
         verdict.ok(),
@@ -4002,7 +4003,7 @@ fn every_placement_block_reason_is_reachable_and_shown() {
             required,
             clock,
             Gate::Committed,
-            CommandRules::CURRENT,
+            true,
         )
         .ok()
         .unwrap()

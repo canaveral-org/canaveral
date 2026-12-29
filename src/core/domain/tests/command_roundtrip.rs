@@ -91,6 +91,8 @@ fn samples() -> Golden {
             Mutation::RemotePlacement {
                 controller,
                 time,
+                // Left out by every command from before hosts delivered secrets.
+                secret_files: matches!(action, RemotePlacement::DeliverSecrets { .. }),
                 action: Box::new(action),
             },
         )

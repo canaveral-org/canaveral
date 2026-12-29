@@ -74,6 +74,8 @@ mod service_image;
 mod simulator;
 #[path = "compute/stack.rs"]
 mod stack;
+#[path = "cluster/upgrade.rs"]
+mod upgrade;
 #[path = "access/upgrade_preview.rs"]
 mod upgrade_preview;
 #[path = "cluster/usage.rs"]
@@ -161,7 +163,7 @@ enum Operation {
         #[command(subcommand)]
         command: cluster::Token,
     },
-    /// Make an install medium for Canaveral OS.
+    /// Install Canaveral OS on a machine.
     Os {
         #[command(subcommand)]
         command: os::Os,

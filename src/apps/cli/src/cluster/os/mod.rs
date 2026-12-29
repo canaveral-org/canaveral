@@ -1,8 +1,12 @@
-//! Makes install media for Canaveral OS. Works without a cluster, because the
-//! first machine of a cluster needs one too.
+//! Installs Canaveral OS on a machine. Works without a cluster, because the
+//! first machine of a cluster needs it too.
 
 mod disks;
+mod link;
+mod machine;
 mod medium;
+mod reach;
+mod recovery;
 
 use super::Failure;
 use canaveral_sdk::stored::state_directory;
@@ -11,7 +15,8 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
     fs,
-    io::{self, ErrorKind, Write},
+    io::{self, ErrorKind, Read, Write},
+    net::IpAddr,
     path::{Path, PathBuf},
 };
 
@@ -38,6 +43,54 @@ pub(super) enum Os {
         #[arg(long)]
         file: Option<PathBuf>,
     },
+    /// List the machines on this network that started from a medium of yours,
+    /// with their disks. This changes nothing on them.
+    Machines {
+        /// Look at this address only, also outside this network.
+        #[arg(long)]
+        address: Option<IpAddr>,
+    },
+    /// Install Canaveral OS on one disk of one machine, and restart it. The
+    /// data of a machine with a security chip (TPM 2.0) is encrypted, and its
+    /// recovery key is saved on this computer. So is a key that reaches the
+    /// machine directly when its cluster is down.
+    Install {
+        /// The approval of the disk, from `canaveral os machines`. It is valid
+        /// until the machine starts again or the disk changes.
+        approval: String,
+        /// What to call the machine.
+        #[arg(long, required_unless_present = "keep_data")]
+        name: Option<String>,
+        /// Agree to lose everything on that disk.
+        #[arg(long)]
+        erase: bool,
+        /// Join a cluster with the code in this file, or - for standard input.
+        /// `canaveral join-token create` makes one.
+        #[arg(long)]
+        join_code_file: Option<PathBuf>,
+        /// The releases that the machine gets its updates from.
+        #[arg(long, value_enum, default_value = "stable")]
+        track: Track,
+        /// Replace only the system on that disk. The machine keeps its name,
+        /// its place in the cluster and all its data.
+        #[arg(long, conflicts_with_all = ["name", "erase", "join_code_file", "track"])]
+        keep_data: bool,
+        /// Open the encrypted data with the key in this file, instead of the
+        /// keys that this computer saved for that disk.
+        #[arg(long, requires = "keep_data")]
+        recovery_key_file: Option<PathBuf>,
+        #[arg(long)]
+        address: Option<IpAddr>,
+    },
+}
+
+/// Which releases a machine installs.
+#[derive(Clone, Copy, Serialize, clap::ValueEnum)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum Track {
+    Dev,
+    Nightly,
+    Stable,
 }
 
 impl Os {
@@ -61,8 +114,60 @@ impl Os {
                 };
                 medium::create(&image, target, &kept("install-media")?)
             }
+            Self::Machines { address } => machine::list(&kept("install-media")?, address),
+            Self::Install {
+                approval,
+                name,
+                erase,
+                join_code_file,
+                track,
+                keep_data: _,
+                recovery_key_file,
+                address,
+            } => {
+                let data = match name {
+                    Some(name) => machine::Data::New {
+                        name,
+                        join: join_code_file.as_deref().map(join_code).transpose()?,
+                        track,
+                    },
+                    None => machine::Data::Keep {
+                        recovery_key: recovery_key_file
+                            .as_deref()
+                            .map(recovery::read)
+                            .transpose()?,
+                    },
+                };
+                let order = machine::Order {
+                    approval,
+                    erase,
+                    data,
+                    address,
+                    recovery_keys: kept("recovery-keys")?,
+                    machines: kept("machines")?,
+                };
+                machine::install(&kept("install-media")?, &order)
+            }
         }
     }
+}
+
+fn join_code(path: &Path) -> Result<String, Failure> {
+    let mut text = String::new();
+    let read = if path == Path::new("-") {
+        std::io::stdin().take(1 << 20).read_to_string(&mut text)
+    } else {
+        std::fs::File::open(path).and_then(|file| file.take(1 << 20).read_to_string(&mut text))
+    };
+    read.map_err(|error| problem(format!("cannot read the join code: {error}")))?;
+    let code = text.trim();
+    if !code.starts_with("cnv1.") {
+        return Err(problem(
+            "this is not a join code. Use the `joinString` of `canaveral join-token create`"
+                .to_owned(),
+        ));
+    }
+    Ok(code.to_owned())
 }
 
 /// Keeps the keys in the place where the user looks for them without sudo.
@@ -137,13 +242,15 @@ fn private_file(path: &Path) -> io::Result<fs::File> {
 
 /// Saves something in a new file that only this user can read.
 fn save_private(path: &Path, contents: &impl Serialize) -> io::Result<()> {
+    save_private_bytes(path, &serde_json::to_vec(contents)?)
+}
+
+fn save_private_bytes(path: &Path, contents: &[u8]) -> io::Result<()> {
     if let Some(folder) = path.parent() {
         private_folder(folder)?;
     }
     let mut file = private_file(path)?;
-    let saved = file
-        .write_all(&serde_json::to_vec(contents)?)
-        .and_then(|()| file.sync_all());
+    let saved = file.write_all(contents).and_then(|()| file.sync_all());
     if saved.is_err() {
         // Half a key helps nobody.
         let _ = fs::remove_file(path);
@@ -151,8 +258,9 @@ fn save_private(path: &Path, contents: &impl Serialize) -> io::Result<()> {
     saved
 }
 
+/// Parts of a message can come from a disk or from another computer.
 fn problem(message: String) -> Failure {
-    Failure::Guide(message)
+    Failure::Guide(super::render::safe(&message))
 }
 
 fn hex(bytes: &[u8]) -> String {

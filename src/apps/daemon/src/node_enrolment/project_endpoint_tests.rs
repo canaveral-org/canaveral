@@ -1031,6 +1031,55 @@ async fn an_accepted_start_receives_its_secrets_once_they_are_on_record() {
     for work in [permit, elsewhere] {
         assert_eq!(ask(work, 0).await, refused);
     }
+    // A control node without the key cannot open the value, so it puts nothing
+    // on record. This server never read the key.
+    let file = directory.path().join("service-secrets-key");
+    let away = directory.path().join("away");
+    std::fs::rename(&file, &away).unwrap();
+    let keyless = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let keyless_dir = directory.path().join("keyless-member");
+    crate::private_file::private_state_dir(&keyless_dir).unwrap();
+    let asks_keyless = member::MemberState::enrolled_fixture(
+        &keyless_dir,
+        &key,
+        host.clone(),
+        &control_proof::current(&store).await.unwrap(),
+        vec![keyless.local_addr().unwrap()],
+    );
+    let (keyless_stop, keyless_server) = serve_renewal_listener(
+        keyless,
+        store.clone(),
+        directory.path().to_owned(),
+        Arc::new(renewal::Lane::new(OrdinaryRenewal::FixedEpoch)),
+    );
+    let request = placement::Request::ServiceSecrets {
+        nonce: Uuid::new_v4(),
+        work,
+        container: 0,
+    };
+    let answer = member::contact_placement(&asks_keyless, &key, request, probe.clone()).await;
+    assert!(matches!(
+        answer,
+        Err(Failure::Api(ErrorCode::SecretsKeyUnavailable))
+    ));
+    let recorded = store
+        .read(Query {
+            actor: Actor::Node(node),
+            at: 0,
+            kind: QueryKind::ServiceSecrets {
+                work,
+                container: 0,
+                enrolment_key: public_key(&key),
+            },
+        })
+        .await
+        .unwrap();
+    assert_eq!(recorded.err(), Some(ErrorCode::PermanentReportStale));
+    drop(keyless_stop);
+    keyless_server.await.unwrap();
+    std::fs::rename(&away, &file).unwrap();
     assert_eq!(ask(work, 1).await, Err(ErrorCode::InvalidRequest));
     assert_eq!(
         ask(work, 0).await,

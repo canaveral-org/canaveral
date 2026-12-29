@@ -1194,6 +1194,19 @@ pub fn volumes() -> Value {
     })
 }
 
+/// The same volumes, of which the first has `free` bytes left and the version
+/// `version`.
+pub fn filling_volumes(free: u64, version: u64) -> Value {
+    let mut volumes = volumes();
+    let filling = &mut volumes["items"][0];
+    filling["version"] = json!(version);
+    filling["conditions"] = json!(["nearly_full"]);
+    let total = 10_464_022_528_u64;
+    filling["usage"] = json!({ "totalBytes": total, "usedBytes": total - 536_870_912 - free,
+                               "availableBytes": free });
+    volumes
+}
+
 fn with_volumes(mut service: Value) -> Value {
     service["spec"]["workload"]["config"]["containers"][0]["volumes"] = json!([
         { "id": UPLOADS, "destination": "/var/lib/uploads" },
@@ -1374,6 +1387,8 @@ pub fn machines(count: usize) -> Value {
                 // It runs apps, and nobody gave it a budget for them.
                 node["cluster"]["budgets"]["permanent"] = amounts(0, 0, 0);
                 node["cluster"]["overCommitted"] = json!(true);
+                // It has public addresses too.
+                node["cluster"]["roles"]["host"] = json!(["vm", "container", "ingress"]);
             }
             node
         })
@@ -1560,6 +1575,16 @@ impl Fixture {
         if count == 40 {
             // The disk of this one keeps it on its machine.
             vms[0]["spec"]["workload"]["config"]["volumes"] = json!([{ "id": UPLOADS }]);
+        }
+        for vm in &vms {
+            let mut vm = vm.clone();
+            if count == 5 {
+                vm["replicaSteps"] = json!([
+                    { "replica": 0,
+                      "remotePlacement": { "state": "placed", "nodeId": machine_id(1) } }
+                ]);
+            }
+            reply("getVm", vm);
         }
         reply("listVms", page(vms));
         let mut volumes = vec![volume(1, 2 % count, 10)];

@@ -404,7 +404,7 @@ async fn the_daemon_learns_the_features_of_the_executor_on_its_socket() {
     let (subject, _) = fixture();
     let host = Host::new(subject);
     let features = |account| canaverald::executor_features_beside(&host.socket, account);
-    let all = SERVICE_FEATURES.map(String::from).into();
+    let all = super::super::features(false);
     assert!(features(own()).is_empty());
     drop(host.bind().unwrap());
     assert_eq!(features(own()), all);
@@ -498,7 +498,7 @@ async fn only_the_daemons_account_gets_through() {
     assert!(as_account(OTHER, OTHER, features.clone()).is_empty());
     assert_eq!(
         as_account(DAEMON, DAEMON, features),
-        SERVICE_FEATURES.map(String::from).into()
+        super::super::features(false)
     );
     // The daemon can ask for a launch but neither read nor replace one, nor
     // change what its executor says it can do.
