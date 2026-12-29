@@ -21,6 +21,7 @@ fn remote(tx: &mut MemoryTransaction, controller: NodeActor, action: RemotePlace
                 controller,
                 time: SAMPLE,
                 action: Box::new(action),
+                secret_files: true,
             },
         }),
     )

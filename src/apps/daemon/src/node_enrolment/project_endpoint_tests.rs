@@ -1031,6 +1031,27 @@ async fn an_accepted_start_receives_its_secrets_once_they_are_on_record() {
     for work in [permit, elsewhere] {
         assert_eq!(ask(work, 0).await, refused);
     }
+    // Control cannot open the value without its key, so it promises nothing.
+    let (file, away) = (
+        directory.path().join("service-secrets-key"),
+        directory.path().join("away"),
+    );
+    std::fs::rename(&file, &away).unwrap();
+    assert_eq!(ask(work, 0).await, Err(ErrorCode::SecretsKeyUnavailable));
+    let recorded = store
+        .read(Query {
+            actor: Actor::Node(node),
+            at: 0,
+            kind: QueryKind::ServiceSecrets {
+                work,
+                container: 0,
+                enrolment_key: public_key(&key),
+            },
+        })
+        .await
+        .unwrap();
+    assert_eq!(recorded.err(), Some(ErrorCode::PermanentReportStale));
+    std::fs::rename(&away, &file).unwrap();
     assert_eq!(ask(work, 1).await, Err(ErrorCode::InvalidRequest));
     assert_eq!(
         ask(work, 0).await,

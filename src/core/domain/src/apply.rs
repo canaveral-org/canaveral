@@ -900,12 +900,10 @@ pub enum CommandRules {
     HostDrain,
     /// Also recognizes the internet access of a service in an edit.
     ServiceInternet,
-    /// Also places a service that names a secret only on a host that delivers it.
-    SecretFiles,
 }
 
 impl CommandRules {
-    pub const CURRENT: Self = Self::SecretFiles;
+    pub const CURRENT: Self = Self::ServiceInternet;
 
     fn service_volume_destinations(self) -> bool {
         match self {
@@ -919,8 +917,7 @@ impl CommandRules {
             | Self::ServiceSecrets
             | Self::VmSettings
             | Self::HostDrain
-            | Self::ServiceInternet
-            | Self::SecretFiles => true,
+            | Self::ServiceInternet => true,
         }
     }
 
@@ -934,8 +931,7 @@ impl CommandRules {
             | Self::ServiceSecrets
             | Self::VmSettings
             | Self::HostDrain
-            | Self::ServiceInternet
-            | Self::SecretFiles => true,
+            | Self::ServiceInternet => true,
         }
     }
 
@@ -952,8 +948,7 @@ impl CommandRules {
             | Self::ServiceSecrets
             | Self::VmSettings
             | Self::HostDrain
-            | Self::ServiceInternet
-            | Self::SecretFiles => true,
+            | Self::ServiceInternet => true,
         }
     }
 
@@ -970,8 +965,7 @@ impl CommandRules {
             | Self::ServiceSecrets
             | Self::VmSettings
             | Self::HostDrain
-            | Self::ServiceInternet
-            | Self::SecretFiles => true,
+            | Self::ServiceInternet => true,
         }
     }
 
@@ -988,7 +982,7 @@ impl CommandRules {
             | Self::ServiceClients
             | Self::ServiceSecrets
             | Self::VmSettings => false,
-            Self::HostDrain | Self::ServiceInternet | Self::SecretFiles => true,
+            Self::HostDrain | Self::ServiceInternet => true,
         }
     }
 
@@ -1005,8 +999,7 @@ impl CommandRules {
             | Self::ServiceSecrets
             | Self::VmSettings
             | Self::HostDrain
-            | Self::ServiceInternet
-            | Self::SecretFiles => true,
+            | Self::ServiceInternet => true,
         }
     }
 
@@ -1020,11 +1013,9 @@ impl CommandRules {
             | Self::ServiceStop
             | Self::RouteRedirects
             | Self::ServiceClients => false,
-            Self::ServiceSecrets
-            | Self::VmSettings
-            | Self::HostDrain
-            | Self::ServiceInternet
-            | Self::SecretFiles => true,
+            Self::ServiceSecrets | Self::VmSettings | Self::HostDrain | Self::ServiceInternet => {
+                true
+            }
         }
     }
 
@@ -1039,7 +1030,7 @@ impl CommandRules {
             | Self::RouteRedirects
             | Self::ServiceClients
             | Self::ServiceSecrets => false,
-            Self::VmSettings | Self::HostDrain | Self::ServiceInternet | Self::SecretFiles => true,
+            Self::VmSettings | Self::HostDrain | Self::ServiceInternet => true,
         }
     }
 
@@ -1056,25 +1047,7 @@ impl CommandRules {
             | Self::ServiceSecrets
             | Self::VmSettings
             | Self::HostDrain => false,
-            Self::ServiceInternet | Self::SecretFiles => true,
-        }
-    }
-
-    fn secret_files(self) -> bool {
-        match self {
-            Self::MembersBuild
-            | Self::OwnersBuild
-            | Self::ServiceEdit
-            | Self::AdminsBuild
-            | Self::ServiceInputs
-            | Self::ServiceStop
-            | Self::RouteRedirects
-            | Self::ServiceClients
-            | Self::ServiceSecrets
-            | Self::VmSettings
-            | Self::HostDrain
-            | Self::ServiceInternet => false,
-            Self::SecretFiles => true,
+            Self::ServiceInternet => true,
         }
     }
 
@@ -1090,8 +1063,7 @@ impl CommandRules {
             | Self::ServiceSecrets
             | Self::VmSettings
             | Self::HostDrain
-            | Self::ServiceInternet
-            | Self::SecretFiles => ProjectRules::AdminsBuild,
+            | Self::ServiceInternet => ProjectRules::AdminsBuild,
         }
     }
 }
