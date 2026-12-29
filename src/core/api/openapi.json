@@ -366,9 +366,6 @@
                         "volume_not_ready",
                         "volume_writer_busy",
                         "volume_detach_held",
-                        "volume_moving",
-                        "volume_move_refused",
-                        "volume_move_finished",
                         "volume_report_stale",
                         "secret_quota",
                         "secret_in_use",
@@ -441,7 +438,10 @@
                         "volume_snapshot_in_progress",
                         "volume_snapshot_in_use",
                         "volume_snapshot_not_ready",
-                        "volume_snapshot_unsupported"
+                        "volume_snapshot_unsupported",
+                        "volume_moving",
+                        "volume_move_refused",
+                        "volume_move_finished"
                       ]
                     },
                     "status": {
@@ -11896,6 +11896,7 @@
         "description": "Why the volume cannot move to the node, or why its services were not stopped for it yet.",
         "enum": [
           "move_in_progress",
+          "snapshot_in_progress",
           "volume_not_ready",
           "placement_unsupported",
           "same_node",
@@ -12223,6 +12224,7 @@
           "volume_not_ready",
           "volume_unused",
           "snapshot_in_progress",
+          "move_in_progress",
           "node_unavailable",
           "node_outdated",
           "node_full",

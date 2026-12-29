@@ -9609,6 +9609,7 @@ impl Fits for VolumeMove {
 string_enum! {
     VolumeMoveBlock {
         MoveInProgress => "move_in_progress",
+        SnapshotInProgress => "snapshot_in_progress",
         VolumeNotReady => "volume_not_ready",
         PlacementUnsupported => "placement_unsupported",
         SameNode => "same_node",
@@ -9858,6 +9859,7 @@ string_enum! {
         VolumeNotReady => "volume_not_ready",
         VolumeUnused => "volume_unused",
         SnapshotInProgress => "snapshot_in_progress",
+        MoveInProgress => "move_in_progress",
         NodeUnavailable => "node_unavailable",
         NodeOutdated => "node_outdated",
         NodeFull => "node_full",
