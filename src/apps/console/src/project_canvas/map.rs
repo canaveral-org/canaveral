@@ -5,9 +5,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use canaveral_sdk::types::{
-    HostnameStatus, Id, IngressStatus, Node, PermanentManager, PermanentRouteConfigBackend,
-    PermanentRouteConfigListener, PermanentState, RouteResource, SecretResource, ServiceResource,
-    ServiceVolumeRef, VmResource, VolumePlacement, VolumeResource, VolumeState,
+    DatabaseResource, HostnameStatus, Id, IngressStatus, Node, PermanentManager,
+    PermanentRouteConfigBackend, PermanentRouteConfigListener, PermanentState, RouteResource,
+    SecretResource, ServiceResource, ServiceVolumeRef, VmResource, VolumePlacement, VolumeResource,
+    VolumeState,
 };
 
 use super::text;
@@ -16,7 +17,7 @@ use crate::{
     model::{
         secrets,
         services::{self, Rest},
-        text::{secrets as words, volumes::SPACE},
+        text::{databases, secrets as words, volumes::SPACE},
         volumes,
     },
 };
@@ -28,6 +29,7 @@ pub enum Thing {
     Service(Id),
     Vm(Id),
     Volume(Id),
+    Database(Id),
     Secret(Id),
 }
 
@@ -48,6 +50,8 @@ pub struct Answers<'a> {
     pub services: &'a [ServiceResource],
     pub vms: &'a [VmResource],
     pub volumes: &'a [VolumeResource],
+    pub databases: &'a [DatabaseResource],
+    pub databases_unknown: bool,
     pub routes: &'a [RouteResource],
     /// Their names. The API never gives a value.
     pub secrets: &'a [SecretResource],
@@ -99,6 +103,8 @@ pub struct Map {
     pub joins: BTreeMap<Thing, Result<(), String>>,
     /// Why the lines of a service to its volumes stay as they are.
     pub fixed: BTreeMap<Thing, String>,
+    /// What manages a block when it cannot be changed here.
+    pub managed: BTreeMap<Thing, &'static str>,
     /// What is only planned here, and not in the project yet.
     pub planned: BTreeSet<Thing>,
 }
@@ -118,6 +124,18 @@ pub fn service_draft(name: &str, image: Option<String>, copies: usize) -> BlockV
 }
 
 impl Map {
+    pub fn mark_new(&mut self, saved: impl IntoIterator<Item = Thing>) {
+        let saved: BTreeSet<_> = saved.into_iter().collect();
+        if !self.blocks.keys().any(|thing| saved.contains(thing)) {
+            return;
+        }
+        for (thing, block) in &mut self.blocks {
+            if !saved.contains(thing) && !self.planned.contains(thing) {
+                block.rows.push(row(text::NEW_BLOCK, text::NO_PLACE.into()));
+            }
+        }
+    }
+
     pub fn new(answers: Answers) -> Self {
         let mut map = Self::default();
         for service in answers.services {
@@ -131,6 +149,9 @@ impl Map {
         }
         for secret in answers.secrets {
             map.secret(secret, &answers);
+        }
+        for database in answers.databases {
+            map.database(database);
         }
         for route in answers.routes {
             let address = Address::of(route);
@@ -207,6 +228,7 @@ impl Map {
                 ..Default::default()
             },
         );
+        self.managed(thing, &service.managed_by);
     }
 
     fn vm(&mut self, vm: &VmResource, answers: &Answers) {
@@ -229,9 +251,8 @@ impl Map {
                 ..Default::default()
             },
         );
-        let mut facts = text::vm_facts(vm);
-        managed(&vm.managed_by, &mut facts);
-        self.facts.insert(thing, facts);
+        self.facts.insert(thing, text::vm_facts(vm));
+        self.managed(thing, &vm.managed_by);
     }
 
     /// Draws a line to each volume that a thing keeps its data in, and gives
@@ -279,10 +300,17 @@ impl Map {
             .find(|service| used_by(service).any(|used| used.id == volume.id))
             .map(|service| &service.spec.name)
             .or(machine.map(|vm| &vm.spec.name));
-        let join = match user {
+        let database = answers
+            .databases
+            .iter()
+            .find(|database| database.id == volume.id && database.runtime.is_some());
+        let join = match (user, text::manager(&volume.managed_by)) {
             _ if volume.state == VolumeState::Deleting => Err(text::BEING_REMOVED.into()),
-            Some(user) => Err(text::already_used(user)),
-            None => Ok(()),
+            _ if database.is_some() => Err(text::DATABASE_DATA.into()),
+            (_, Some(manager)) => Err(text::changed_there(manager)),
+            (Some(user), None) => Err(text::already_used(user)),
+            (None, None) if answers.databases_unknown => Err(text::VOLUME_DATABASE_UNKNOWN.into()),
+            (None, None) => Ok(()),
         };
         self.joins.insert(thing, join);
         let folders: BTreeSet<_> = uses
@@ -299,24 +327,105 @@ impl Map {
             let node = BTreeSet::from([local.node_id]);
             facts.extend(text::nodes(&node, answers.nodes).map(|node| (text::NODE, node)));
         }
-        let state = text::volume_state(volume, user.is_some());
+        let mut state = text::volume_state(volume, user.is_some() || database.is_some());
+        if answers.databases_unknown
+            && user.is_none()
+            && database.is_none()
+            && state.text == crate::model::text::volumes::UNUSED
+        {
+            state.text = text::VOLUME_DATABASE_UNKNOWN.into();
+        }
         let share = volumes::Space::of(volume).and_then(|space| space.share);
-        let rows = share.into_iter().map(|share| BlockRow::Meter {
-            name: SPACE.into(),
-            value: text::volume_used(share),
-            share,
-        });
+        let mut rows: Vec<_> = share
+            .into_iter()
+            .map(|share| BlockRow::Meter {
+                name: SPACE.into(),
+                value: text::volume_used(share),
+                share,
+            })
+            .collect();
+        if let Some(database) = database {
+            rows.push(row(text::DATA_FOR, database.spec.name.clone()));
+            self.fixed.insert(thing, text::DATABASE_DATA.into());
+        } else if answers.databases_unknown {
+            self.fixed
+                .insert(thing, text::VOLUME_DATABASE_UNKNOWN.into());
+        }
         self.blocks.insert(
             thing,
             BlockVisual {
                 label,
                 detail: Some(text::volume_of(volume.spec.size_bytes)),
                 state: Some(state),
-                rows: rows.collect(),
+                rows,
                 ..Default::default()
             },
         );
         self.facts.insert(thing, facts);
+        self.managed(thing, &volume.managed_by);
+    }
+
+    fn database(&mut self, database: &DatabaseResource) {
+        let thing = Thing::Database(database.id);
+        let state = databases::server_phase(database)
+            .map(|(tone, text)| BlockState { tone, text })
+            .unwrap_or_else(|| BlockState {
+                tone: Tone::Idle,
+                text: match database.status.as_ref().map(|status| &status.phase) {
+                    Some(canaveral_sdk::types::DatabaseStatusPhase::Declared) => {
+                        text::DATABASE_DECLARED
+                    }
+                    _ => text::DATABASE_UNKNOWN,
+                }
+                .into(),
+            });
+        let mut rows = Vec::new();
+        match database.service_id {
+            Some(id) if self.blocks.contains_key(&Thing::Service(id)) => {
+                self.lines.insert(Line {
+                    from: Thing::Service(id),
+                    to: thing,
+                });
+            }
+            Some(_) => rows.push(row(text::SERVICE, text::DATABASE_SERVICE_UNKNOWN.into())),
+            None => rows.push(row(text::SERVICE, databases::NOT_CONNECTED.into())),
+        }
+        // The control plane gives a provisioned database's data volume the same ID.
+        if database.runtime.is_some() && self.blocks.contains_key(&Thing::Volume(database.id)) {
+            let volume = Thing::Volume(database.id);
+            rows.push(row(
+                text::DATABASE_VOLUME,
+                self.blocks[&volume].label.clone(),
+            ));
+            self.lines.insert(Line {
+                from: thing,
+                to: volume,
+            });
+        }
+        self.blocks.insert(
+            thing,
+            BlockVisual {
+                label: database.spec.name.clone(),
+                detail: Some(databases::engine(&database.spec.engine)),
+                state: Some(state),
+                rows,
+                ..Default::default()
+            },
+        );
+    }
+
+    fn managed(&mut self, thing: Thing, manager: &PermanentManager) {
+        if let Some(manager) = text::manager(manager) {
+            self.managed.insert(thing, manager);
+            self.fixed
+                .entry(thing)
+                .or_insert_with(|| text::changed_there(manager));
+            self.blocks
+                .get_mut(&thing)
+                .expect("a block")
+                .rows
+                .push(row(text::MANAGED_BY, manager.into()));
+        }
     }
 
     fn secret(&mut self, secret: &SecretResource, answers: &Answers) {
@@ -377,7 +486,6 @@ impl Map {
                 rows.push(row(text::SENDS_TO, text::environment(environment.port)))
             }
         }
-        managed(&route.managed_by, &mut facts);
         let state = match (&route.state, gone) {
             (PermanentState::Deleting, _) => Some(text::removing()),
             (_, Some(text)) => Some(BlockState {
@@ -407,6 +515,7 @@ impl Map {
             },
         );
         self.facts.insert(thing, facts);
+        self.managed(thing, &route.managed_by);
     }
 }
 
@@ -436,10 +545,4 @@ fn has_port(service: &ServiceResource, name: &str) -> bool {
         .iter()
         .flat_map(|container| &container.ports)
         .any(|port| port.name == name)
-}
-
-fn managed(manager: &PermanentManager, facts: &mut Vec<Fact>) {
-    if let Some(manager) = text::manager(manager) {
-        facts.push((text::MANAGED_BY, manager.into()));
-    }
 }

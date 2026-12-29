@@ -104,6 +104,11 @@ impl LogView {
         }
     }
 
+    pub(super) fn set_paused(&self, paused: bool, cx: &mut App) {
+        self.reader
+            .update(cx, |reader, _| reader.set_paused(paused));
+    }
+
     pub(super) fn authorized(&self, cx: &App) -> bool {
         self.reader.read(cx).authorized(cx)
     }
@@ -851,6 +856,7 @@ impl ServicePanel {
                     known
                         .as_ref()
                         .map(|(service, copies)| (service, copies.as_slice())),
+                    false,
                     cx,
                 )
             };
@@ -956,6 +962,9 @@ impl ServicePanel {
                             let sources = Sources::new(&read.resource, service.nodes(cx));
                             let logs = cx.new(|cx| {
                                 LogView::new(this.place, sources, this.beside.clone(), window, cx)
+                            });
+                            logs.update(cx, |logs, cx| {
+                                logs.set_paused(this.change_unavailable.is_some(), cx)
                             });
                             let observe = cx.subscribe(&logs, |this, _, _: &ServiceMissing, cx| {
                                 // The service read supplies the panel's usual missing-service state.

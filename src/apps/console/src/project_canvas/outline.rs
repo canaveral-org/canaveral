@@ -41,6 +41,8 @@ impl Outline {
             services: &things.services,
             vms: &things.vms,
             volumes: &things.volumes,
+            databases: &[],
+            databases_unknown: false,
             routes: &things.routes,
             secrets: &[],
             hostnames: None,
@@ -78,8 +80,8 @@ impl Outline {
                     outline.addresses += 1;
                     Kind::Address
                 }
-                // The lists have no secrets.
-                Thing::Secret(_) => continue,
+                // The project card's lists do not include these.
+                Thing::Database(_) | Thing::Secret(_) => continue,
             };
             if let Some(state) = &block.state {
                 if matches!(tone, Tone::Warning | Tone::Danger) {

@@ -51,6 +51,18 @@ pub fn edit_volume(
     Ok(send(call, true, reload, cx))
 }
 
+pub(crate) fn manage_volume(
+    (organisation, project, id): Place,
+    version: u64,
+    manager: crate::model::specs::Manager,
+    reload: impl Fn(&mut App) + 'static,
+    cx: &mut App,
+) -> Result<MutationId, Wording> {
+    let body = super::permanent::management(manager);
+    let call = client(cx)?.manage_volume(organisation, project, id, version, body);
+    Ok(send(call, true, reload, cx))
+}
+
 /// Removes a volume with everything in it, on the version that was read:
 /// `deleteVolume`. The API refuses it while something uses the volume.
 pub fn delete_volume(

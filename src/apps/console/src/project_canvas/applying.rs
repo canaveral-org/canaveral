@@ -82,6 +82,10 @@ impl ProjectCanvas {
         let Some(ends) = ends.flatten() else {
             return;
         };
+        if !self.can_change(cx) || !self.databases_current(cx) {
+            self.withdraw(ends, cx);
+            return;
+        }
         if let Some(why) = self.misplaced(ends.0, Some(ends.1)) {
             let why = words::no_line(&self.service_name(ends.0), &why);
             if !self.waiting.dropped.contains(&why) {
@@ -97,12 +101,12 @@ impl ProjectCanvas {
         let canvas = cx.weak_entity();
         let done = move |folder, cx: &mut App| {
             let _ = canvas.update(cx, |canvas, cx| match folder {
-                Some(folder) => {
+                Some(folder) if canvas.can_change(cx) && canvas.databases_current(cx) => {
                     canvas.waiting.changes.add(ends, Change::Attach(folder));
 
                     cx.notify();
                 }
-                None => canvas.withdraw(ends, cx),
+                _ => canvas.withdraw(ends, cx),
             });
         };
         attach::open(service, &self.waiting.changes, done, window, cx);
@@ -361,10 +365,16 @@ impl ProjectCanvas {
         }
     }
 
-    /// Sends the changes: each planned service, and one edit for each of the
-    /// others.
+    fn apply_unavailable(&self, cx: &App) -> Option<&'static str> {
+        self.change_unavailable(cx).or_else(|| {
+            (!self.waiting.changes.services().is_empty() && !self.databases_current(cx))
+                .then_some(words::VOLUME_DATABASE_UNKNOWN)
+        })
+    }
+
+    /// Sends each planned service and one edit for each of the others.
     fn apply(&mut self, cx: &mut Context<Self>) {
-        if self.is_lost() {
+        if !self.can_change(cx) || self.apply_unavailable(cx).is_some() {
             return;
         }
         self.waiting.dropped.clear();
@@ -604,7 +614,7 @@ impl ProjectCanvas {
 
     /// What happens to each service, in words.
     fn plan(&self, cx: &App) -> Vec<(String, Vec<String>)> {
-        let map = self.map();
+        let map = self.map(cx);
         let label = |volume| {
             let block = map.blocks.get(&Thing::Volume(volume));
             block.map_or_else(|| words::VOLUME.into(), |block| block.label.clone())
@@ -678,7 +688,11 @@ impl Review {
 
     /// The canvas shows how it goes on.
     fn apply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if std::mem::replace(&mut self.applied, true) {
+        if self.canvas.upgrade().is_none_or(|canvas| {
+            let canvas = canvas.read(cx);
+            !canvas.can_change(cx) || canvas.apply_unavailable(cx).is_some()
+        }) || std::mem::replace(&mut self.applied, true)
+        {
             return;
         }
         kit::close_dialog(window, cx);
@@ -689,9 +703,9 @@ impl Review {
 impl Render for Review {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let canvas = self.canvas.upgrade();
-        let (plan, lost) = canvas.map_or_else(Default::default, |canvas| {
+        let (plan, unavailable) = canvas.map_or_else(Default::default, |canvas| {
             let canvas = canvas.read(cx);
-            (canvas.plan(cx), canvas.is_lost())
+            (canvas.plan(cx), canvas.apply_unavailable(cx))
         });
         let services = plan.into_iter().enumerate().map(|(index, (name, texts))| {
             let texts: Vec<_> = std::iter::once(name).chain(texts).collect();
@@ -703,7 +717,7 @@ impl Render for Review {
             .flex_col()
             .gap_4()
             .children(services)
-            .children(lost.then(|| kit::note("lost", vec![words::STALE.into()], cx)))
+            .children(unavailable.map(|why| kit::note("lost", vec![why.into()], cx)))
             .child(
                 div()
                     .flex()
@@ -711,7 +725,7 @@ impl Render for Review {
                     .child(kit::main_action(
                         "apply",
                         words::APPLY,
-                        !lost && !self.applied,
+                        unavailable.is_none() && !self.applied,
                         cx.listener(|review, _, window, cx| review.apply(window, cx)),
                     ))
                     .child(kit::button("not-yet", words::NOT_YET, |_, window, cx| {

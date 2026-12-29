@@ -140,6 +140,45 @@ pub fn manage(kind: Kind, place: Place, version: Version, reload: Reload) -> (Ch
     (change, form)
 }
 
+/// The same management write, with the direct choice fixed for confirmation.
+pub(crate) fn take_over(
+    target: ManagementTarget,
+    place: Place,
+    version: Version,
+    reload: Reload,
+) -> Change {
+    use crate::{model::specs::Manager, project_canvas::text};
+
+    Change::new(
+        text::TAKE_OVER,
+        text::TAKE_OVER_INTRO,
+        Vec::new(),
+        text::TAKE_OVER,
+        Box::new(move |_, cx| {
+            let (version, reload) = (version(cx)?, reload.clone());
+            match target {
+                ManagementTarget::Workload(kind) => api::manage(
+                    kind,
+                    place,
+                    version,
+                    Manager::Direct,
+                    move |cx| reload(cx),
+                    cx,
+                ),
+                ManagementTarget::Volume => {
+                    api::manage_volume(place, version, Manager::Direct, move |cx| reload(cx), cx)
+                }
+            }
+        }),
+    )
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum ManagementTarget {
+    Workload(Kind),
+    Volume,
+}
+
 /// The dialog that deletes a resource of `kind`, on `version`. Once it is
 /// done, the Console goes back to `back`.
 pub fn delete(
