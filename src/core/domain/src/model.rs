@@ -31,6 +31,7 @@ pub enum Resource {
     VolumeSnapshot(Box<crate::VolumeSnapshot>),
     Model(Box<crate::Model>),
     Secret(Box<crate::Secret>),
+    OwnImage(Box<crate::OwnImage>),
     Organisation(Organisation),
     OrganisationMember(OrganisationMember),
     Project(Project),
@@ -82,6 +83,7 @@ impl Resource {
             Self::VolumeSnapshot(value) => value.version,
             Self::Model(value) => value.version,
             Self::Secret(value) => value.version,
+            Self::OwnImage(value) => value.version,
             Self::Ephemeral(value) => value.version,
             Self::Organisation(value) => value.version,
             Self::OrganisationMember(value) => value.version,
@@ -109,6 +111,7 @@ impl Resource {
             Self::VolumeSnapshot(value) => value.version = version,
             Self::Model(value) => value.version = version,
             Self::Secret(value) => value.version = version,
+            Self::OwnImage(value) => value.version = version,
             Self::Ephemeral(value) => value.version = version,
             Self::Organisation(value) => value.version = version,
             Self::OrganisationMember(value) => value.version = version,
@@ -319,6 +322,13 @@ pub enum Mutation {
         sealed: crate::SealedSecret,
     },
     DeleteSecret {
+        object: Object,
+    },
+    AddOwnImage {
+        object: Object,
+        spec: Box<crate::OwnImageSpec>,
+    },
+    RemoveOwnImage {
         object: Object,
     },
     CreateVolume {
@@ -836,6 +846,33 @@ pub enum Mutation {
         deadline: Timestamp,
     },
     ReleaseEphemeral {
+        project: ProjectScope,
+        request_id: Uuid,
+        generation: u64,
+    },
+    /// Stops the environment and keeps its disk on its node.
+    PauseEphemeral {
+        project: ProjectScope,
+        request_id: Uuid,
+        generation: u64,
+    },
+    /// Starts a paused environment again, once its node has room.
+    ResumeEphemeral {
+        project: ProjectScope,
+        request_id: Uuid,
+        generation: u64,
+    },
+    /// Its node stopped the environment, and only its disk is left there.
+    PausedEphemeral {
+        project: ProjectScope,
+        request_id: Uuid,
+        generation: u64,
+        lease_id: Uuid,
+        /// The node does not find that disk now.
+        files_missing: bool,
+    },
+    /// Gives a resuming environment its room back on the node of its disk.
+    AdmitResumedEphemeral {
         project: ProjectScope,
         request_id: Uuid,
         generation: u64,

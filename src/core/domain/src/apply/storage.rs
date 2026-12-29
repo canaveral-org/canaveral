@@ -8,6 +8,7 @@ mod images;
 pub(in crate::apply) mod keys;
 pub(super) mod models;
 pub(in crate::apply) mod moving;
+pub(super) mod own_images;
 pub(in crate::apply) mod schedule;
 pub(super) mod secrets;
 pub(in crate::apply) mod snapshots;

@@ -33,6 +33,25 @@ impl Validate for AddModelParams {
 
 pub type AddModelRequest = ModelPut;
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AddSystemImageParams {
+    pub organisation_id: Id,
+    pub project_id: Id,
+    pub resource_id: Id,
+}
+
+impl Validate for AddSystemImageParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        self.resource_id.validate().map_err(|e| e.within("resourceId"))?;
+        Ok(())
+    }
+}
+
+pub type AddSystemImageRequest = OwnSystemImageSpec;
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum BindDatabaseOkBody {
@@ -3253,6 +3272,59 @@ pub type ManageVolumeRequest = PermanentManagement;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OpenVmScreenParams {
+    pub organisation_id: Id,
+    pub project_id: Id,
+    pub resource_id: Id,
+}
+
+impl Validate for OpenVmScreenParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        self.resource_id.validate().map_err(|e| e.within("resourceId"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OpenVmSshParams {
+    pub organisation_id: Id,
+    pub project_id: Id,
+    pub resource_id: Id,
+}
+
+impl Validate for OpenVmSshParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        self.resource_id.validate().map_err(|e| e.within("resourceId"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PauseEphemeralParams {
+    pub organisation_id: Id,
+    pub project_id: Id,
+    pub request_id: Id,
+}
+
+impl Validate for PauseEphemeralParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        self.request_id.validate().map_err(|e| e.within("requestId"))?;
+        Ok(())
+    }
+}
+
+pub type PauseEphemeralRequest = EphemeralGeneration;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PlaceCanvasBlocksParams {
     pub organisation_id: Id,
     pub project_id: Id,
@@ -3414,6 +3486,23 @@ impl Validate for RemoveOperatorParams {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RemoveSystemImageParams {
+    pub organisation_id: Id,
+    pub project_id: Id,
+    pub resource_id: Id,
+}
+
+impl Validate for RemoveSystemImageParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        self.resource_id.validate().map_err(|e| e.within("resourceId"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RemoveVolumeSnapshotScheduleParams {
     pub organisation_id: Id,
     pub project_id: Id,
@@ -3530,6 +3619,25 @@ impl Validate for RestartServiceParams {
         Ok(())
     }
 }
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ResumeEphemeralParams {
+    pub organisation_id: Id,
+    pub project_id: Id,
+    pub request_id: Id,
+}
+
+impl Validate for ResumeEphemeralParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        self.request_id.validate().map_err(|e| e.within("requestId"))?;
+        Ok(())
+    }
+}
+
+pub type ResumeEphemeralRequest = EphemeralGeneration;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -6614,6 +6722,29 @@ impl IssueLeaseKeyResponse {
     }
 }
 
+/// The successes of `pauseEphemeral`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PauseEphemeralResponse {
+    /// 200
+    Ok(EphemeralRequest),
+}
+
+impl PauseEphemeralResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
 /// The successes of `explainEphemeral`, one variant per status.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ExplainEphemeralResponse {
@@ -6668,6 +6799,29 @@ pub enum RenewEphemeralResponse {
 }
 
 impl RenewEphemeralResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
+/// The successes of `resumeEphemeral`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ResumeEphemeralResponse {
+    /// 200
+    Ok(EphemeralRequest),
+}
+
+impl ResumeEphemeralResponse {
     /// The HTTP status.
     pub fn status(&self) -> u16 {
         match self {
@@ -7833,6 +7987,52 @@ impl ListSystemImagesResponse {
     }
 }
 
+/// The successes of `removeSystemImage`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum RemoveSystemImageResponse {
+    /// 204
+    NoContent,
+}
+
+impl RemoveSystemImageResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::NoContent => 204,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::NoContent => Ok(None),
+        }
+    }
+}
+
+/// The successes of `addSystemImage`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum AddSystemImageResponse {
+    /// 201
+    Created(OwnSystemImageResource),
+}
+
+impl AddSystemImageResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Created(_) => 201,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Created(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
 /// The successes of `listVms`, one variant per status.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ListVmsResponse {
@@ -7967,6 +8167,52 @@ impl ManageVmResponse {
     pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
         match self {
             Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
+/// The successes of `openVmScreen`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum OpenVmScreenResponse {
+    /// 101
+    SwitchingProtocols,
+}
+
+impl OpenVmScreenResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::SwitchingProtocols => 101,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::SwitchingProtocols => Ok(None),
+        }
+    }
+}
+
+/// The successes of `openVmSsh`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum OpenVmSshResponse {
+    /// 101
+    SwitchingProtocols,
+}
+
+impl OpenVmSshResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::SwitchingProtocols => 101,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::SwitchingProtocols => Ok(None),
         }
     }
 }

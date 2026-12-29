@@ -41,6 +41,7 @@ const CALLERS: &[(&str, &str)] = &[
 /// empty project, which the people and keys of the other project cannot see.
 const ANSWERS: &str = "
 operation                         none  out   xkey  fown  fkey  gone  left  memb  admin owner oper  k0    kread kuse  kbld  kref  ksec  kcon
+addSystemImage                    401   401   401   404   404   404   404   403   ok    403   404   404   403   404   ok    404   404   404
 addModel                          401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 bindDatabase                      401   401   401   404   404   404   404   404   ok    404   404   404   404   404   404   404   404   404
 cancelEphemeral                   401   401   401   404   404   404   404   ok    ok    403   404   404   403   ok    404   404   404   404
@@ -192,6 +193,9 @@ manageService                     401   401   401   404   404   404   404   404 
 manageVolume                      401   401   401   404   404   404   404   404   ok    404   404   404   404   404   404   404   404   404
 manageVm                          401   401   401   404   404   404   404   404   ok    404   404   404   404   404   404   404   404   404
 listShownApps                     401   401   401   404   404   404   404   ok    ok    403   404   404   403   404   404   404   404   404
+openVmScreen                      401   401   401   404   404   404   404   404   ok    404   404   404   404   404   404   404   404   404
+openVmSsh                         401   401   401   404   404   404   404   404   ok    404   404   404   404   404   404   404   404   404
+pauseEphemeral                    401   401   401   404   404   404   404   ok    ok    403   404   404   403   ok    404   404   404   404
 placeCanvasBlocks                 401   401   401   404   404   404   404   403   ok    403   404   404   403   404   ok    404   404   404
 publishIngress                    401   401   401   404   404   404   404   403   ok    403   404   404   403   404   404   404   404   404
 redeemSetup                       401   401   401   ok    401   ok    ok    ok    ok    ok    ok    401   401   401   401   401   401   401
@@ -200,12 +204,14 @@ releaseEphemeral                  401   401   401   404   404   404   404   ok  
 removeModel                       401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 removeNode                        404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 removeOperator                    401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
+removeSystemImage                 401   401   401   404   404   404   404   404   ok    404   404   404   404   404   ok    404   404   404
 removeVolumeSnapshotSchedule      401   401   401   404   404   404   404   404   ok    404   404   404   404   404   404   404   404   404
 renewEphemeral                    401   401   401   404   404   404   404   ok    ok    403   404   404   403   ok    404   404   404   404
 replaceSecret                     401   401   401   404   404   404   404   404   ok    404   404   404   404   404   404   404   ok    404
 restartNode                       404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 restartService                    401   401   401   404   404   404   404   404   ok    404   404   404   404   404   ok    404   404   404
 reportApp                         401   401   401   404   404   404   404   ok    ok    403   404   404   403   404   404   404   404   404
+resumeEphemeral                   401   401   401   404   404   404   404   ok    ok    403   404   404   403   ok    404   404   404   404
 revokeJoinToken                   404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 rotateNodeIdentity                404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 rotateRecoveryKey                 401   401   401   403   403   403   403   403   403   403   ok    403   403   403   403   403   403   403

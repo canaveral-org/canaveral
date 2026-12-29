@@ -88,6 +88,10 @@ pub enum ErrorCode {
     EphemeralClockUnavailable,
     /// `ephemeral_intent_conflict`
     EphemeralIntentConflict,
+    /// `ephemeral_pause_unsupported`
+    EphemeralPauseUnsupported,
+    /// `ephemeral_paused_disk_full`
+    EphemeralPausedDiskFull,
     /// `ephemeral_policy_denied`
     EphemeralPolicyDenied,
     /// `ephemeral_quota`
@@ -340,6 +344,10 @@ pub enum ErrorCode {
     SshHostKeyChanged,
     /// `stale_incarnation`
     StaleIncarnation,
+    /// `system_image_in_use`
+    SystemImageInUse,
+    /// `system_image_quota`
+    SystemImageQuota,
     /// `unauthenticated`
     Unauthenticated,
     /// `unavailable`
@@ -438,6 +446,8 @@ impl ErrorCode {
         Self::EphemeralAdmissionChanged,
         Self::EphemeralClockUnavailable,
         Self::EphemeralIntentConflict,
+        Self::EphemeralPauseUnsupported,
+        Self::EphemeralPausedDiskFull,
         Self::EphemeralPolicyDenied,
         Self::EphemeralQuota,
         Self::EphemeralTransition,
@@ -564,6 +574,8 @@ impl ErrorCode {
         Self::SharedWebListenerRequired,
         Self::SshHostKeyChanged,
         Self::StaleIncarnation,
+        Self::SystemImageInUse,
+        Self::SystemImageQuota,
         Self::Unauthenticated,
         Self::Unavailable,
         Self::UnsupportedMediaType,
@@ -634,6 +646,8 @@ impl ErrorCode {
             Self::EphemeralAdmissionChanged => "ephemeral_admission_changed",
             Self::EphemeralClockUnavailable => "ephemeral_clock_unavailable",
             Self::EphemeralIntentConflict => "ephemeral_intent_conflict",
+            Self::EphemeralPauseUnsupported => "ephemeral_pause_unsupported",
+            Self::EphemeralPausedDiskFull => "ephemeral_paused_disk_full",
             Self::EphemeralPolicyDenied => "ephemeral_policy_denied",
             Self::EphemeralQuota => "ephemeral_quota",
             Self::EphemeralTransition => "ephemeral_transition",
@@ -760,6 +774,8 @@ impl ErrorCode {
             Self::SharedWebListenerRequired => "shared_web_listener_required",
             Self::SshHostKeyChanged => "ssh_host_key_changed",
             Self::StaleIncarnation => "stale_incarnation",
+            Self::SystemImageInUse => "system_image_in_use",
+            Self::SystemImageQuota => "system_image_quota",
             Self::Unauthenticated => "unauthenticated",
             Self::Unavailable => "unavailable",
             Self::UnsupportedMediaType => "unsupported_media_type",
@@ -833,6 +849,8 @@ impl From<&str> for ErrorCode {
             "ephemeral_admission_changed" => Self::EphemeralAdmissionChanged,
             "ephemeral_clock_unavailable" => Self::EphemeralClockUnavailable,
             "ephemeral_intent_conflict" => Self::EphemeralIntentConflict,
+            "ephemeral_pause_unsupported" => Self::EphemeralPauseUnsupported,
+            "ephemeral_paused_disk_full" => Self::EphemeralPausedDiskFull,
             "ephemeral_policy_denied" => Self::EphemeralPolicyDenied,
             "ephemeral_quota" => Self::EphemeralQuota,
             "ephemeral_transition" => Self::EphemeralTransition,
@@ -959,6 +977,8 @@ impl From<&str> for ErrorCode {
             "shared_web_listener_required" => Self::SharedWebListenerRequired,
             "ssh_host_key_changed" => Self::SshHostKeyChanged,
             "stale_incarnation" => Self::StaleIncarnation,
+            "system_image_in_use" => Self::SystemImageInUse,
+            "system_image_quota" => Self::SystemImageQuota,
             "unauthenticated" => Self::Unauthenticated,
             "unavailable" => Self::Unavailable,
             "unsupported_media_type" => Self::UnsupportedMediaType,

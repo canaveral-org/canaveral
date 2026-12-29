@@ -514,7 +514,7 @@ fn project_actions_match_the_role_table() {
         "use_ephemeral",
         "connect_client",
     ];
-    const ADMIN_ONLY: [&str; 19] = [
+    const ADMIN_ONLY: [&str; 20] = [
         "read_permanent",
         "read_volume",
         "read_database",
@@ -524,6 +524,7 @@ fn project_actions_match_the_role_table() {
         "write_volume",
         "write_database",
         "read_service_output",
+        "operate_vm",
         "read_secret",
         "write_secret",
         "publish_ingress",

@@ -141,6 +141,7 @@ pub(super) struct Case<'a> {
     pub imports: &'a crate::remote_placement::ImageResolver,
     pub ca: Vec<u8>,
     pub member: placement::Member,
+    pub relay: Arc<canaverald::client_stream::Relay>,
     pub reported: bool,
 }
 
@@ -461,6 +462,35 @@ impl Case<'_> {
         *copy
     }
 
+    /// A person's way in, through control and the host's own connection.
+    async fn enter(&self, vm: Object) {
+        use canaverald::client_stream::Offer;
+        use tokio::io::AsyncReadExt;
+        for (door, greeting) in [(VmDoor::Screen, "RFB 003.008\n"), (VmDoor::Ssh, "SSH-2.0-")] {
+            let View::ClientTarget(target) = self
+                .read(self.operator, QueryKind::VmTarget { object: vm, door })
+                .await
+            else {
+                panic!("a client target")
+            };
+            let [work] = target.copies[..] else {
+                panic!("the running VM is not offered: {target:?}")
+            };
+            let offer = Offer {
+                work,
+                door: target.door,
+            };
+            let mut tunnel = self.relay.open(offer).await.unwrap();
+            let mut heard = vec![0; greeting.len()];
+            tokio::time::timeout(Duration::from_secs(10), tunnel.read_exact(&mut heard))
+                .await
+                .expect("the machine said nothing")
+                .unwrap();
+            assert_eq!(heard, greeting.as_bytes());
+            println!("a person entered the VM: {door:?}");
+        }
+    }
+
     pub(super) async fn run(mut self) {
         let _machines = Machines(machines(self.local));
         let key = self.local.join("key");
@@ -546,6 +576,7 @@ impl Case<'_> {
         let identity = "cat /etc/machine-id /etc/ssh/ssh_host_ed25519_key.pub";
         let (first_boot, who) = (guest.say(boot), guest.say(identity));
         guest.say("echo kept > note && sync");
+        self.enter(vm).await;
 
         first.0.kill().unwrap();
         first.0.wait().unwrap();

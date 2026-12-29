@@ -187,6 +187,12 @@ pub const ROLES_INVALID: Wording = w(
     "Use control and the host roles vm, container, mobile-device, browser, model, volume, bucket, database, share, ingress and relay, separated by commas.",
 );
 
+/// A setting that takes a whole number got something else.
+pub const SETTING_NUMBER_INVALID: Wording = w(
+    "That is not a whole number.",
+    "Enter only the number, without its unit.",
+);
+
 /// Resource amounts that are not CPU millicores and three sizes.
 pub const AMOUNTS_INVALID: Wording = w(
     "The amounts are not in the expected form.",
@@ -1536,6 +1542,14 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "The request or lease cannot change this way from its current state.",
             "Load it again to see its state.",
         ),
+        EphemeralPauseUnsupported => w(
+            "This kind of machine cannot be paused.",
+            "Release it when you no longer need it.",
+        ),
+        EphemeralPausedDiskFull => w(
+            "The paused machines there already use all the disk space they may use.",
+            "Release a paused machine on that node first.",
+        ),
         EphemeralQuota => w(
             "This would go over the limit for short-lived machines.",
             "Release one, or ask an owner to raise the limit.",
@@ -1728,6 +1742,14 @@ fn known(code: &ErrorCode) -> Option<Wording> {
         HostnameWrappingKeyUnavailable => w(
             "The key that protects certificates is not available.",
             ASK_OPERATOR,
+        ),
+        SystemImageQuota => w(
+            "The project has as many system images of its own as it may.",
+            "Remove one that no virtual machine uses.",
+        ),
+        SystemImageInUse => w(
+            "A virtual machine still uses this system image.",
+            "Remove that virtual machine first.",
         ),
         SecretQuota => w(
             "The project has as many secrets as it may.",

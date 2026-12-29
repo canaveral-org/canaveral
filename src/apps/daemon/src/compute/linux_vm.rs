@@ -330,6 +330,12 @@ impl Machine {
             .map_err(|_| Refusal::Driver(MISSING))
     }
 
+    /// The socket of its screen, once it is prepared.
+    pub fn screen(&self) -> Option<PathBuf> {
+        let instance = self.instance.get()?;
+        Some(self.hypervisor.driver.screen_socket(instance))
+    }
+
     fn run(&self) -> Result<&RunRef> {
         self.run.get().ok_or(MISSING)
     }

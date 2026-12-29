@@ -4903,9 +4903,15 @@ pub struct EphemeralLease {
     pub ended_as: Option<EphemeralLeaseEndedAs>,
     pub fenced: bool,
     pub id: Id,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept_until: Option<u64>,
     pub max_deadline: Timestamp,
     #[serde(deserialize_with = "validate::present")]
     pub notice_deadline: Option<Timestamp>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pause_problem: Option<EphemeralLeasePauseProblem>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resumed_until: Option<u64>,
 }
 
 impl Validate for EphemeralLease {
@@ -4915,8 +4921,13 @@ impl Validate for EphemeralLease {
         self.ended_as.validate().map_err(|e| e.within("endedAs"))?;
         self.fenced.validate().map_err(|e| e.within("fenced"))?;
         self.id.validate().map_err(|e| e.within("id"))?;
+        validate::field(&self.kept_until, "keptUntil", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
+        self.kept_until.validate().map_err(|e| e.within("keptUntil"))?;
         self.max_deadline.validate().map_err(|e| e.within("maxDeadline"))?;
         self.notice_deadline.validate().map_err(|e| e.within("noticeDeadline"))?;
+        self.pause_problem.validate().map_err(|e| e.within("pauseProblem"))?;
+        validate::field(&self.resumed_until, "resumedUntil", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
+        self.resumed_until.validate().map_err(|e| e.within("resumedUntil"))?;
         Ok(())
     }
 }
@@ -4948,6 +4959,32 @@ impl EphemeralLeaseEndedAs {
 }
 
 impl Validate for EphemeralLeaseEndedAs {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum EphemeralLeasePauseProblem {
+    #[serde(rename = "files_missing")]
+    FilesMissing,
+    #[serde(rename = "start_failed")]
+    StartFailed,
+}
+
+impl EphemeralLeasePauseProblem {
+    pub const ALL: &'static [Self] = &[Self::FilesMissing, Self::StartFailed];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::FilesMissing => "files_missing",
+            Self::StartFailed => "start_failed",
+        }
+    }
+}
+
+impl Validate for EphemeralLeasePauseProblem {
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -5308,6 +5345,12 @@ pub enum EphemeralState {
     PreemptionNotice,
     #[serde(rename = "preempted")]
     Preempted,
+    #[serde(rename = "pausing")]
+    Pausing,
+    #[serde(rename = "paused")]
+    Paused,
+    #[serde(rename = "resuming")]
+    Resuming,
     #[serde(rename = "destroyed")]
     Destroyed,
     #[serde(rename = "cancelled")]
@@ -5319,7 +5362,7 @@ pub enum EphemeralState {
 }
 
 impl EphemeralState {
-    pub const ALL: &'static [Self] = &[Self::Waiting, Self::Admitted, Self::Ready, Self::Released, Self::Expired, Self::PreemptionNotice, Self::Preempted, Self::Destroyed, Self::Cancelled, Self::DeadlinePassed, Self::Refused];
+    pub const ALL: &'static [Self] = &[Self::Waiting, Self::Admitted, Self::Ready, Self::Released, Self::Expired, Self::PreemptionNotice, Self::Preempted, Self::Pausing, Self::Paused, Self::Resuming, Self::Destroyed, Self::Cancelled, Self::DeadlinePassed, Self::Refused];
 
     /// The value on the wire.
     pub fn as_str(self) -> &'static str {
@@ -5331,6 +5374,9 @@ impl EphemeralState {
             Self::Expired => "expired",
             Self::PreemptionNotice => "preemption_notice",
             Self::Preempted => "preempted",
+            Self::Pausing => "pausing",
+            Self::Paused => "paused",
+            Self::Resuming => "resuming",
             Self::Destroyed => "destroyed",
             Self::Cancelled => "cancelled",
             Self::DeadlinePassed => "deadline_passed",
@@ -5524,6 +5570,10 @@ pub enum ErrorCode {
     VolumeReportStale,
     #[serde(rename = "volume_report_authority")]
     VolumeReportAuthority,
+    #[serde(rename = "system_image_quota")]
+    SystemImageQuota,
+    #[serde(rename = "system_image_in_use")]
+    SystemImageInUse,
     #[serde(rename = "volume_snapshot_in_progress")]
     VolumeSnapshotInProgress,
     #[serde(rename = "volume_snapshot_in_use")]
@@ -5748,6 +5798,10 @@ pub enum ErrorCode {
     EphemeralIntentConflict,
     #[serde(rename = "ephemeral_transition")]
     EphemeralTransition,
+    #[serde(rename = "ephemeral_pause_unsupported")]
+    EphemeralPauseUnsupported,
+    #[serde(rename = "ephemeral_paused_disk_full")]
+    EphemeralPausedDiskFull,
     #[serde(rename = "ephemeral_quota")]
     EphemeralQuota,
     #[serde(rename = "ephemeral_clock_unavailable")]
@@ -5805,7 +5859,7 @@ pub enum ErrorCode {
 }
 
 impl ErrorCode {
-    pub const ALL: &'static [Self] = &[Self::HostnameReserved, Self::HostnameVerificationLimited, Self::HostnameInvalid, Self::HostnameAlreadyClaimed, Self::HostnameUnavailable, Self::HostnameProofStale, Self::HostnameLimit, Self::HostnameConnectionLimit, Self::HostnameProjectOrderLimit, Self::HostnameInstallationOrderLimit, Self::HostnameOrderNotDue, Self::HostnameOrderTransition, Self::HostnameOrderPending, Self::SharedWebListenerRequired, Self::SharedWebListenerInUse, Self::IngressInvalid, Self::IngressAlreadyPublished, Self::IngressRefreshRateTooLow, Self::IngressWildcardAddress, Self::IngressLoopbackAddress, Self::IngressMeshAddress, Self::IngressProjectAddress, Self::IngressAddressDenied, Self::IngressPortNotDelegated, Self::IngressPortTaken, Self::IngressRouteLimit, Self::IngressListenerLimit, Self::IngressAttachmentUnavailable, Self::HostProjectNetworkLimit, Self::ProjectHostAddressesExhausted, Self::ProjectHostSlicesExhausted, Self::ProjectNetworkPoolExhausted, Self::ProjectNetworkCleanupPending, Self::IngressNodeUnavailable, Self::IngressPlatformUnavailable, Self::IngressWithdrawalPending, Self::IngressClaimStale, Self::VolumeSizeInvalid, Self::VolumeShrink, Self::VolumeNameTaken, Self::VolumeTopologyUnsupported, Self::VolumeQuota, Self::VolumeContribution, Self::VolumeReferenced, Self::VolumeNotReady, Self::VolumeWriterBusy, Self::VolumeDetachHeld, Self::VolumeMoving, Self::VolumeMoveRefused, Self::VolumeMoveFinished, Self::VolumeReportStale, Self::VolumeReportAuthority, Self::VolumeSnapshotInProgress, Self::VolumeSnapshotInUse, Self::VolumeSnapshotNotReady, Self::VolumeSnapshotUnsupported, Self::SecretQuota, Self::SecretInUse, Self::SecretUnresolved, Self::SecretsSingleControl, Self::SecretsKeyUnavailable, Self::LeaseKeyAlreadyIssued, Self::LeaseKeyClaimRaced, Self::CapabilityNotFound, Self::CapabilityUnsupported, Self::CapabilityUnavailable, Self::CapabilityRemote, Self::CapabilityBusy, Self::CapabilityLeaseEnded, Self::CapabilityChannelLost, Self::CapabilityPublishUncertain, Self::SshHostKeyChanged, Self::InvalidPath, Self::PermissionDenied, Self::Conflict, Self::LimitExceeded, Self::DisplaySizeExceeded, Self::IntegrityMismatch, Self::Cancelled, Self::DeadlineExceeded, Self::Io, Self::SettingUnknown, Self::SettingLevel, Self::SettingType, Self::SettingOutOfRange, Self::SettingOutsideLimits, Self::InvalidRequest, Self::Unauthenticated, Self::InvalidCredentials, Self::Forbidden, Self::OriginRejected, Self::NotFound, Self::MethodNotAllowed, Self::RequestTimeout, Self::OperationConflict, Self::ControlMembershipRequired, Self::ControlCheckpointRequired, Self::ControlLeafKeyInactive, Self::AlreadyExists, Self::FirstOwnerSetupComplete, Self::ParentNotEmpty, Self::MembershipFanoutExceeded, Self::LastOwner, Self::LastAdmin, Self::AppLimit, Self::AppTargetInvalid, Self::LastOperator, Self::CursorExpired, Self::VersionConflict, Self::PayloadTooLarge, Self::UnsupportedMediaType, Self::UpgradeRequired, Self::PreconditionRequired, Self::ImageNameInvalid, Self::ImageNotFound, Self::ImageAccessDenied, Self::ImageUnsupported, Self::ImageRegistryUnavailable, Self::ReceiptQuotaExceeded, Self::RateLimited, Self::CertificateChangeForbidden, Self::RecoveryKeySignatureInvalid, Self::RecoveryKeyNonceUsed, Self::NodeIdentityInUse, Self::UntrustedCertificateIssuer, Self::RoleHasReservations, Self::AssignmentAlreadyReserved, Self::ReservationLimitExceeded, Self::StaleIncarnation, Self::LastControlNode, Self::NodeHasReservations, Self::NodeHasDirectReservations, Self::NodeNotActive, Self::NoEligibleNode, Self::NodeAffinityMismatch, Self::NodeExcluded, Self::NodeFenced, Self::NodeDraining, Self::NodeOverCommitted, Self::NodeTenancyMismatch, Self::PlatformMismatch, Self::MacosGuestLimit, Self::PreemptionRequired, Self::NoRole, Self::ArchitectureMismatch, Self::InsufficientCpu, Self::InsufficientMemory, Self::InsufficientDisk, Self::InsufficientGpuMemory, Self::InsufficientFailoverReserve, Self::FailoverReserveOccupied, Self::BudgetCpuExceeded, Self::BudgetMemoryExceeded, Self::BudgetDiskExceeded, Self::BudgetGpuMemoryExceeded, Self::InvalidFailoverReserve, Self::PermanentQuota, Self::PermanentBusy, Self::PermanentManagementConflict, Self::PermanentReportAuthority, Self::PermanentReportStale, Self::PermanentPlacementStale, Self::EphemeralIntentConflict, Self::EphemeralTransition, Self::EphemeralQuota, Self::EphemeralClockUnavailable, Self::ServiceClockUnavailable, Self::HostnameWrappingKeyUnavailable, Self::PriorityLevelNotAllowed, Self::ClientPortClosed, Self::ClientNoHealthyCopy, Self::ClientHostUnreachable, Self::ClientCopyLost, Self::ClientConnectionRefused, Self::ClientConnectionLimit, Self::EphemeralPolicyDenied, Self::EphemeralUnsatisfiable, Self::EphemeralAdmissionChanged, Self::Internal, Self::ModelInUse, Self::ModelRemoving, Self::ModelNotFound, Self::ModelPublisherUnavailable, Self::Unavailable, Self::VoterRequired, Self::MeshFenceCapacity, Self::LossRetentionFull, Self::ControlQuorumUnavailable, Self::ControlLeaderRequired, Self::ControlLeaderAddressUnavailable, Self::EnrolmentUnavailable];
+    pub const ALL: &'static [Self] = &[Self::HostnameReserved, Self::HostnameVerificationLimited, Self::HostnameInvalid, Self::HostnameAlreadyClaimed, Self::HostnameUnavailable, Self::HostnameProofStale, Self::HostnameLimit, Self::HostnameConnectionLimit, Self::HostnameProjectOrderLimit, Self::HostnameInstallationOrderLimit, Self::HostnameOrderNotDue, Self::HostnameOrderTransition, Self::HostnameOrderPending, Self::SharedWebListenerRequired, Self::SharedWebListenerInUse, Self::IngressInvalid, Self::IngressAlreadyPublished, Self::IngressRefreshRateTooLow, Self::IngressWildcardAddress, Self::IngressLoopbackAddress, Self::IngressMeshAddress, Self::IngressProjectAddress, Self::IngressAddressDenied, Self::IngressPortNotDelegated, Self::IngressPortTaken, Self::IngressRouteLimit, Self::IngressListenerLimit, Self::IngressAttachmentUnavailable, Self::HostProjectNetworkLimit, Self::ProjectHostAddressesExhausted, Self::ProjectHostSlicesExhausted, Self::ProjectNetworkPoolExhausted, Self::ProjectNetworkCleanupPending, Self::IngressNodeUnavailable, Self::IngressPlatformUnavailable, Self::IngressWithdrawalPending, Self::IngressClaimStale, Self::VolumeSizeInvalid, Self::VolumeShrink, Self::VolumeNameTaken, Self::VolumeTopologyUnsupported, Self::VolumeQuota, Self::VolumeContribution, Self::VolumeReferenced, Self::VolumeNotReady, Self::VolumeWriterBusy, Self::VolumeDetachHeld, Self::VolumeMoving, Self::VolumeMoveRefused, Self::VolumeMoveFinished, Self::VolumeReportStale, Self::VolumeReportAuthority, Self::SystemImageQuota, Self::SystemImageInUse, Self::VolumeSnapshotInProgress, Self::VolumeSnapshotInUse, Self::VolumeSnapshotNotReady, Self::VolumeSnapshotUnsupported, Self::SecretQuota, Self::SecretInUse, Self::SecretUnresolved, Self::SecretsSingleControl, Self::SecretsKeyUnavailable, Self::LeaseKeyAlreadyIssued, Self::LeaseKeyClaimRaced, Self::CapabilityNotFound, Self::CapabilityUnsupported, Self::CapabilityUnavailable, Self::CapabilityRemote, Self::CapabilityBusy, Self::CapabilityLeaseEnded, Self::CapabilityChannelLost, Self::CapabilityPublishUncertain, Self::SshHostKeyChanged, Self::InvalidPath, Self::PermissionDenied, Self::Conflict, Self::LimitExceeded, Self::DisplaySizeExceeded, Self::IntegrityMismatch, Self::Cancelled, Self::DeadlineExceeded, Self::Io, Self::SettingUnknown, Self::SettingLevel, Self::SettingType, Self::SettingOutOfRange, Self::SettingOutsideLimits, Self::InvalidRequest, Self::Unauthenticated, Self::InvalidCredentials, Self::Forbidden, Self::OriginRejected, Self::NotFound, Self::MethodNotAllowed, Self::RequestTimeout, Self::OperationConflict, Self::ControlMembershipRequired, Self::ControlCheckpointRequired, Self::ControlLeafKeyInactive, Self::AlreadyExists, Self::FirstOwnerSetupComplete, Self::ParentNotEmpty, Self::MembershipFanoutExceeded, Self::LastOwner, Self::LastAdmin, Self::AppLimit, Self::AppTargetInvalid, Self::LastOperator, Self::CursorExpired, Self::VersionConflict, Self::PayloadTooLarge, Self::UnsupportedMediaType, Self::UpgradeRequired, Self::PreconditionRequired, Self::ImageNameInvalid, Self::ImageNotFound, Self::ImageAccessDenied, Self::ImageUnsupported, Self::ImageRegistryUnavailable, Self::ReceiptQuotaExceeded, Self::RateLimited, Self::CertificateChangeForbidden, Self::RecoveryKeySignatureInvalid, Self::RecoveryKeyNonceUsed, Self::NodeIdentityInUse, Self::UntrustedCertificateIssuer, Self::RoleHasReservations, Self::AssignmentAlreadyReserved, Self::ReservationLimitExceeded, Self::StaleIncarnation, Self::LastControlNode, Self::NodeHasReservations, Self::NodeHasDirectReservations, Self::NodeNotActive, Self::NoEligibleNode, Self::NodeAffinityMismatch, Self::NodeExcluded, Self::NodeFenced, Self::NodeDraining, Self::NodeOverCommitted, Self::NodeTenancyMismatch, Self::PlatformMismatch, Self::MacosGuestLimit, Self::PreemptionRequired, Self::NoRole, Self::ArchitectureMismatch, Self::InsufficientCpu, Self::InsufficientMemory, Self::InsufficientDisk, Self::InsufficientGpuMemory, Self::InsufficientFailoverReserve, Self::FailoverReserveOccupied, Self::BudgetCpuExceeded, Self::BudgetMemoryExceeded, Self::BudgetDiskExceeded, Self::BudgetGpuMemoryExceeded, Self::InvalidFailoverReserve, Self::PermanentQuota, Self::PermanentBusy, Self::PermanentManagementConflict, Self::PermanentReportAuthority, Self::PermanentReportStale, Self::PermanentPlacementStale, Self::EphemeralIntentConflict, Self::EphemeralTransition, Self::EphemeralPauseUnsupported, Self::EphemeralPausedDiskFull, Self::EphemeralQuota, Self::EphemeralClockUnavailable, Self::ServiceClockUnavailable, Self::HostnameWrappingKeyUnavailable, Self::PriorityLevelNotAllowed, Self::ClientPortClosed, Self::ClientNoHealthyCopy, Self::ClientHostUnreachable, Self::ClientCopyLost, Self::ClientConnectionRefused, Self::ClientConnectionLimit, Self::EphemeralPolicyDenied, Self::EphemeralUnsatisfiable, Self::EphemeralAdmissionChanged, Self::Internal, Self::ModelInUse, Self::ModelRemoving, Self::ModelNotFound, Self::ModelPublisherUnavailable, Self::Unavailable, Self::VoterRequired, Self::MeshFenceCapacity, Self::LossRetentionFull, Self::ControlQuorumUnavailable, Self::ControlLeaderRequired, Self::ControlLeaderAddressUnavailable, Self::EnrolmentUnavailable];
 
     /// The value on the wire.
     pub fn as_str(self) -> &'static str {
@@ -5862,6 +5916,8 @@ impl ErrorCode {
             Self::VolumeMoveFinished => "volume_move_finished",
             Self::VolumeReportStale => "volume_report_stale",
             Self::VolumeReportAuthority => "volume_report_authority",
+            Self::SystemImageQuota => "system_image_quota",
+            Self::SystemImageInUse => "system_image_in_use",
             Self::VolumeSnapshotInProgress => "volume_snapshot_in_progress",
             Self::VolumeSnapshotInUse => "volume_snapshot_in_use",
             Self::VolumeSnapshotNotReady => "volume_snapshot_not_ready",
@@ -5974,6 +6030,8 @@ impl ErrorCode {
             Self::PermanentPlacementStale => "permanent_placement_stale",
             Self::EphemeralIntentConflict => "ephemeral_intent_conflict",
             Self::EphemeralTransition => "ephemeral_transition",
+            Self::EphemeralPauseUnsupported => "ephemeral_pause_unsupported",
+            Self::EphemeralPausedDiskFull => "ephemeral_paused_disk_full",
             Self::EphemeralQuota => "ephemeral_quota",
             Self::EphemeralClockUnavailable => "ephemeral_clock_unavailable",
             Self::ServiceClockUnavailable => "service_clock_unavailable",
@@ -10683,6 +10741,105 @@ impl Validate for OrganisationState {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OwnSystemImageResource {
+    pub id: Id,
+    pub project: ProjectScope,
+    pub spec: OwnSystemImageSpec,
+    pub version: Version,
+}
+
+impl Validate for OwnSystemImageResource {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.id.validate().map_err(|e| e.within("id"))?;
+        self.project.validate().map_err(|e| e.within("project"))?;
+        self.spec.validate().map_err(|e| e.within("spec"))?;
+        self.version.validate().map_err(|e| e.within("version"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OwnSystemImageSpec {
+    pub architecture: OwnSystemImageSpecArchitecture,
+    pub checksum: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub download_bytes: Option<u64>,
+    pub format: OwnSystemImageSpecFormat,
+    pub name: String,
+    pub source: String,
+}
+
+impl Validate for OwnSystemImageSpec {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.architecture.validate().map_err(|e| e.within("architecture"))?;
+        validate::field(&self.checksum, "checksum", &[Check::Pattern("^(sha256:[0-9a-f]{64}|sha512:[0-9a-f]{128})$")])?;
+        self.checksum.validate().map_err(|e| e.within("checksum"))?;
+        validate::field(&self.download_bytes, "downloadBytes", &[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(9007199254740991))])?;
+        self.download_bytes.validate().map_err(|e| e.within("downloadBytes"))?;
+        self.format.validate().map_err(|e| e.within("format"))?;
+        validate::field(&self.name, "name", &[Check::MinLength(1), Check::MaxLength(128), Check::Pattern("^[!-~]([ -~]*[!-~])?$")])?;
+        self.name.validate().map_err(|e| e.within("name"))?;
+        validate::field(&self.source, "source", &[Check::MinLength(9), Check::MaxLength(2048), Check::Pattern("^https://[!-~]+$")])?;
+        self.source.validate().map_err(|e| e.within("source"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum OwnSystemImageSpecArchitecture {
+    #[serde(rename = "aarch64")]
+    Aarch64,
+    #[serde(rename = "x86_64")]
+    X8664,
+}
+
+impl OwnSystemImageSpecArchitecture {
+    pub const ALL: &'static [Self] = &[Self::Aarch64, Self::X8664];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Aarch64 => "aarch64",
+            Self::X8664 => "x86_64",
+        }
+    }
+}
+
+impl Validate for OwnSystemImageSpecArchitecture {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum OwnSystemImageSpecFormat {
+    #[serde(rename = "raw")]
+    Raw,
+    #[serde(rename = "qcow2")]
+    Qcow2,
+}
+
+impl OwnSystemImageSpecFormat {
+    pub const ALL: &'static [Self] = &[Self::Raw, Self::Qcow2];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Raw => "raw",
+            Self::Qcow2 => "qcow2",
+        }
+    }
+}
+
+impl Validate for OwnSystemImageSpecFormat {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum OwnerSetup {
     #[serde(rename = "pending")]
@@ -10884,6 +11041,8 @@ pub struct PermanentContainer {
     pub resources: PermanentResourceAmounts,
     pub restart_policy: PermanentRestartPolicy,
     pub secrets: Vec<ServiceSecretRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temporary_folders: Option<Vec<String>>,
     pub volumes: Vec<ServiceVolumeRef>,
 }
 
@@ -10905,6 +11064,8 @@ impl Validate for PermanentContainer {
         self.restart_policy.validate().map_err(|e| e.within("restartPolicy"))?;
         validate::field(&self.secrets, "secrets", &[Check::MinItems(0), Check::MaxItems(8)])?;
         self.secrets.validate().map_err(|e| e.within("secrets"))?;
+        validate::field(&self.temporary_folders, "temporaryFolders", &[Check::MinItems(0), Check::MaxItems(8), Check::Items(&[Check::MinLength(2), Check::MaxLength(256), Check::Pattern("^(?:/[A-Za-z0-9._-]{1,63})+$")])])?;
+        self.temporary_folders.validate().map_err(|e| e.within("temporaryFolders"))?;
         validate::field(&self.volumes, "volumes", &[Check::MinItems(0), Check::MaxItems(8)])?;
         self.volumes.validate().map_err(|e| e.within("volumes"))?;
         Ok(())
@@ -13885,6 +14046,8 @@ pub struct ServiceResource {
     pub replica_steps: Option<Vec<ServiceReplicaSteps>>,
     pub spec: ServiceSpec,
     pub state: PermanentState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unwritable_folders: Option<Vec<UnwritableFolder>>,
     pub version: Version,
 }
 
@@ -13907,6 +14070,7 @@ impl Validate for ServiceResource {
         self.replica_steps.validate().map_err(|e| e.within("replicaSteps"))?;
         self.spec.validate().map_err(|e| e.within("spec"))?;
         self.state.validate().map_err(|e| e.within("state"))?;
+        self.unwritable_folders.validate().map_err(|e| e.within("unwritableFolders"))?;
         self.version.validate().map_err(|e| e.within("version"))?;
         Ok(())
     }
@@ -13990,7 +14154,7 @@ pub struct ServiceVolumeRef {
 
 impl Validate for ServiceVolumeRef {
     fn validate(&self) -> Result<(), Invalid> {
-        validate::field(&self.destination, "destination", &[Check::MinLength(2), Check::MaxLength(64), Check::Pattern("^/[a-z][a-z0-9-]{0,62}$")])?;
+        validate::field(&self.destination, "destination", &[Check::MinLength(2), Check::MaxLength(256), Check::Pattern("^(?:/[A-Za-z0-9._-]{1,63})+$")])?;
         self.destination.validate().map_err(|e| e.within("destination"))?;
         self.id.validate().map_err(|e| e.within("id"))?;
         Ok(())
@@ -14914,6 +15078,7 @@ pub struct SystemImage {
     pub download_bytes: Option<u64>,
     pub id: Id,
     pub name: String,
+    pub own: bool,
     #[serde(deserialize_with = "validate::present")]
     pub source: Option<String>,
     pub superseded: bool,
@@ -14935,6 +15100,7 @@ impl Validate for SystemImage {
         self.id.validate().map_err(|e| e.within("id"))?;
         validate::field(&self.name, "name", &[Check::MinLength(1), Check::MaxLength(128)])?;
         self.name.validate().map_err(|e| e.within("name"))?;
+        self.own.validate().map_err(|e| e.within("own"))?;
         validate::field(&self.source, "source", &[Check::MinLength(1), Check::MaxLength(2048)])?;
         self.source.validate().map_err(|e| e.within("source"))?;
         self.superseded.validate().map_err(|e| e.within("superseded"))?;
@@ -15336,6 +15502,26 @@ impl Validate for TransferReady {
     fn validate(&self) -> Result<(), Invalid> {
         self.manifest.validate().map_err(|e| e.within("manifest"))?;
         self.transfer.validate().map_err(|e| e.within("transfer"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UnwritableFolder {
+    pub folder: String,
+    pub member: String,
+    pub replica: u64,
+}
+
+impl Validate for UnwritableFolder {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.folder, "folder", &[Check::MinLength(2), Check::MaxLength(256)])?;
+        self.folder.validate().map_err(|e| e.within("folder"))?;
+        validate::field(&self.member, "member", &[Check::MinLength(1), Check::MaxLength(63)])?;
+        self.member.validate().map_err(|e| e.within("member"))?;
+        validate::field(&self.replica, "replica", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(31))])?;
+        self.replica.validate().map_err(|e| e.within("replica"))?;
         Ok(())
     }
 }
@@ -16908,10 +17094,12 @@ pub enum WatchSubjectKind {
     Database,
     #[serde(rename = "secret")]
     Secret,
+    #[serde(rename = "system_image")]
+    SystemImage,
 }
 
 impl WatchSubjectKind {
-    pub const ALL: &'static [Self] = &[Self::Installation, Self::Node, Self::Organisation, Self::OrganisationMember, Self::Project, Self::ProjectMember, Self::ProjectKey, Self::SetupAudit, Self::Ephemeral, Self::Vm, Self::Service, Self::Route, Self::Volume, Self::VolumeSnapshot, Self::Database, Self::Secret];
+    pub const ALL: &'static [Self] = &[Self::Installation, Self::Node, Self::Organisation, Self::OrganisationMember, Self::Project, Self::ProjectMember, Self::ProjectKey, Self::SetupAudit, Self::Ephemeral, Self::Vm, Self::Service, Self::Route, Self::Volume, Self::VolumeSnapshot, Self::Database, Self::Secret, Self::SystemImage];
 
     /// The value on the wire.
     pub fn as_str(self) -> &'static str {
@@ -16932,6 +17120,7 @@ impl WatchSubjectKind {
             Self::VolumeSnapshot => "volume_snapshot",
             Self::Database => "database",
             Self::Secret => "secret",
+            Self::SystemImage => "system_image",
         }
     }
 }
@@ -16986,6 +17175,7 @@ pub enum WatchUpsertResource {
     VolumeSnapshotResource(VolumeSnapshotResource),
     DatabaseResource(DatabaseResource),
     SecretResource(SecretResource),
+    OwnSystemImageResource(OwnSystemImageResource),
 }
 
 impl<'de> Deserialize<'de> for WatchUpsertResource {
@@ -17088,6 +17278,12 @@ impl<'de> Deserialize<'de> for WatchUpsertResource {
             }
             fallback.get_or_insert(Self::SecretResource(variant));
         }
+        if let Some((variant, valid)) = validate::variant::<OwnSystemImageResource>(&value) {
+            if valid {
+                return Ok(Self::OwnSystemImageResource(variant));
+            }
+            fallback.get_or_insert(Self::OwnSystemImageResource(variant));
+        }
         fallback.ok_or_else(|| serde::de::Error::custom("the value matches no variant of WatchUpsertResource"))
     }
 }
@@ -17111,6 +17307,7 @@ impl Validate for WatchUpsertResource {
             Self::VolumeSnapshotResource(value) => value.validate(),
             Self::DatabaseResource(value) => value.validate(),
             Self::SecretResource(value) => value.validate(),
+            Self::OwnSystemImageResource(value) => value.validate(),
         }
     }
 }

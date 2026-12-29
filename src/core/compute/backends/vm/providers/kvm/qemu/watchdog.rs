@@ -1142,6 +1142,27 @@ fn cgroup_empty(path: &Path) -> io::Result<bool> {
     }
 }
 
+/// Whether a run of this sandbox still has processes.
+pub(super) fn sandbox_runs(subtree: &Path, id: Uuid) -> io::Result<bool> {
+    let entries = match fs::read_dir(subtree) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    let run = format!("{id}-");
+    for entry in entries {
+        let entry = entry?;
+        let named = entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| name.starts_with(&run));
+        if named && !cgroup_empty(&entry.path())? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 fn cgroup_kill(path: &Path) -> io::Result<()> {
     let deadline = BootInstant::after(CGROUP_GRACE);
     if cgroup_empty(path)? {

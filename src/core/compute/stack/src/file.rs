@@ -32,27 +32,34 @@ const RESERVED_DOMAINS: [&str; 12] = [
     "in-addr.arpa",
     "ip6.arpa",
 ];
-/// Directories that belong to the system inside a container.
-const SYSTEM: [&str; 19] = [
-    "bin",
-    "boot",
-    "dev",
-    "etc",
-    "home",
-    "lib",
-    "lib32",
-    "lib64",
-    "libx32",
-    "lost-found",
-    "opt",
-    "proc",
-    "root",
-    "run",
-    "sbin",
-    "sys",
-    "tmp",
-    "usr",
-    "var",
+/// Directories that belong to the system inside a container. A volume can be
+/// below one, such as at /var/lib/app.
+const SYSTEM: [&str; 14] = [
+    "/bin",
+    "/boot",
+    "/etc",
+    "/home",
+    "/lib",
+    "/lib32",
+    "/lib64",
+    "/libx32",
+    "/lost-found",
+    "/opt",
+    "/root",
+    "/sbin",
+    "/usr",
+    "/var",
+];
+/// Neither these nor anything in them can be a volume.
+const PROVIDED: [&str; 8] = [
+    "/dev",
+    "/proc",
+    "/run",
+    "/sys",
+    "/tmp",
+    "/etc/hostname",
+    "/etc/hosts",
+    "/etc/resolv.conf",
 ];
 
 /// A file that passed every check.
@@ -541,7 +548,7 @@ impl Check {
                 let line = fields.nodes["command"].line;
                 self.problem(
                     line,
-                    "\"command\" must start with the full path of a program, such as /usr/bin/node",
+                    "\"command\" must start with a program, such as node or /usr/bin/node",
                 );
             }
         }
@@ -697,15 +704,27 @@ impl Check {
     fn mounts(&mut self, fields: &Fields<'_>) -> BTreeMap<String, String> {
         let entries = self.named(fields, "volumes");
         self.at_most_8(fields, "volumes", entries.len());
-        let mut used = BTreeSet::new();
+        let mut used: Vec<String> = Vec::new();
         entries
             .iter()
             .filter_map(|entry| {
                 let directory = self.scalar(entry.node, entry.name, directory)?;
-                if !used.insert(directory.clone()) {
-                    let message = format!("{} has two volumes at {directory}", fields.what);
+                let other = used
+                    .iter()
+                    .find(|other| within(&directory, other) || within(other, &directory));
+                if let Some(other) = other {
+                    let message = if *other == directory {
+                        format!("{} has two volumes at {directory}", fields.what)
+                    } else {
+                        format!(
+                            "{} has volumes at {other} and {directory}. One can't be inside \
+                             another",
+                            fields.what
+                        )
+                    };
                     self.problem(entry.line, message);
                 }
+                used.push(directory.clone());
                 Some((entry.name.to_owned(), directory))
             })
             .collect()
@@ -959,28 +978,47 @@ fn cpu(text: &str) -> Result<Cpu, String> {
         })
 }
 
+/// A full path, a name to look up in the container, or a path from its
+/// working directory.
 fn program(path: &str) -> bool {
+    if path.starts_with('/') {
+        return full_path(path);
+    }
+    path.len() <= 256
+        && path.split('/').all(|part| !matches!(part, "" | ".."))
+        && path != "."
+        && !path.ends_with("/.")
+}
+
+fn full_path(path: &str) -> bool {
     path.len() <= 256
         && path
             .strip_prefix('/')
             .is_some_and(|rest| rest.split('/').all(|part| !matches!(part, "" | "." | "..")))
 }
 
+/// Whether `path` is `directory` or something in it.
+fn within(path: &str, directory: &str) -> bool {
+    path.strip_prefix(directory)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
 fn directory(text: &str) -> Result<String, String> {
-    let name = text.strip_prefix('/').unwrap_or_default();
-    if !name.starts_with(|first: char| first.is_ascii_lowercase())
-        || name.len() > 63
-        || !name
-            .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
-    {
+    let name = |part: &str| {
+        part.len() <= 63
+            && part
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"-._".contains(&byte))
+    };
+    if !full_path(text) || !text.split('/').all(name) {
         return Err(format!(
-            "a volume needs a directory of its own at the top, such as /data, not {text:?}"
+            "a volume needs the full path of a directory, such as /data or /var/lib/app, not \
+             {text:?}"
         ));
     }
-    if SYSTEM.contains(&name) {
+    if SYSTEM.contains(&text) || PROVIDED.iter().any(|provided| within(text, provided)) {
         return Err(format!(
-            "{text} belongs to the system. Use one such as /data"
+            "{text} belongs to the system. Use one such as /data or /var/lib/app"
         ));
     }
     Ok(text.to_owned())
