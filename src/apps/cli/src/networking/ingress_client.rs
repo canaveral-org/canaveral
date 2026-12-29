@@ -18,6 +18,7 @@ use std::{
 use uuid::Uuid;
 
 mod hostname;
+mod tunnel;
 
 #[derive(Subcommand)]
 pub(super) enum Command {
@@ -35,6 +36,8 @@ pub(super) enum Command {
 
 #[derive(Subcommand)]
 pub(super) enum Operator {
+    #[command(subcommand)]
+    Tunnel(tunnel::Operator),
     HostnameLimits,
     SetHostnameLimits {
         settings: PathBuf,
@@ -77,6 +80,8 @@ pub(super) enum Operator {
 pub(super) enum Project {
     #[command(subcommand)]
     Hostname(Hostname),
+    #[command(subcommand)]
+    Tunnel(tunnel::Project),
     Permission {
         member: Uuid,
     },
@@ -213,7 +218,10 @@ impl Command {
         match self {
             Self::Project { scope, .. }
             | Self::Operator {
-                command: Operator::Delegation { scope } | Operator::SetDelegation { scope, .. },
+                command:
+                    Operator::Delegation { scope }
+                    | Operator::SetDelegation { scope, .. }
+                    | Operator::Tunnel(tunnel::Operator::Delegate { scope, .. }),
             } => Some(scope),
             Self::Operator { .. } => None,
         }
@@ -230,6 +238,7 @@ impl Command {
 impl Operator {
     fn call(self, client: &CanaveralClient, scope: Scope) -> Result<Call, Failure> {
         Ok(match self {
+            Self::Tunnel(command) => command.call(client, scope)?,
             Self::HostnameLimits => client.get_hostname_limits().untyped(),
             Self::SetHostnameLimits { settings } => {
                 let body = permanent::read_spec(&settings)?;
@@ -317,6 +326,7 @@ impl Project {
             )
         };
         match self {
+            Self::Tunnel(command) => command.call(client, org, project),
             Self::Hostname(command) => command
                 .call(client, scope)
                 .untyped()

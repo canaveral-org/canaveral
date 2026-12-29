@@ -19772,6 +19772,33 @@ coverage:
           - canaveral_domain::apply::network::hostname::order::tests::challenge_requires_current_acknowledgements_from_every_advertised_node
           - canaveral_store::tests::sealed_hostname_keys_survive_snapshot_without_plaintext
   - capabilities:
+      - command:Tunnel
+      - query:Tunnel
+      - error:tunnel_provider_key_denied
+      - error:tunnel_provider_configuration_invalid
+      - error:tunnel_provider_missing
+      - error:tunnel_provider_in_use
+      - error:tunnel_scope_changed
+      - error:tunnel_hostname_not_delegated
+      - api:getTunnel
+      - api:configureTunnel
+      - api:removeTunnelProvider
+      - api:setTunnelDelegation
+      - api:getTunneledHostname
+      - api:publishTunneledHostname
+      - api:withdrawTunneledHostname
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::network::tunnel::tests::tunnel_replays_every_effect_after_a_lost_reply_and_rechecks_before_forgetting
+          - canaveral_domain::apply::network::tunnel::tests::tunnel_delegation_has_a_label_boundary_and_provider_scope_cannot_change
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::hostnames::tunnel_origin_uses_the_same_healthy_replica_grants_and_withdrawal
+          - canaveral_store::replication::tests::tunnel_effect_commands_require_the_current_consensus_leader
+      - job: core/foundation
+        tests:
+          - http::ingress_cases::tunnel_endpoints_enforce_installation_and_project_permissions
+          - http::tunnel_tenant_matrix
+  - capabilities:
       - feature:ingress-tunnel-provider
     checks:
       - job: core/foundation
@@ -19802,6 +19829,7 @@ coverage:
           - canaverald::ingress::tests::tunnel_cases::tunnel_waits_for_the_next_snapshot_while_the_node_lease_lives
           - canaverald::ingress::tests::tunnel_cases::origin_rejects_a_socket_peer_with_the_wrong_user_id
           - canaverald::ingress::tests::tunnel_cases::idle_origins_do_not_take_accept_queue_slots
+          - canaverald::ingress::tests::tunnel_cases::withdrawing_one_origin_preserves_other_waiting_visitors
           - canaverald::ingress::tests::tunnel_cases::conflicting_tunnel_share_preserves_direct_https_without_an_upstream
           - canaverald::ingress::https::worker::tests::direct_https_and_tunnel_hostnames_share_the_project_connection_limit
   - capabilities:

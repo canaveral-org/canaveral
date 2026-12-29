@@ -1297,7 +1297,8 @@ fn migrate(
     // Schema IDs 10 through 37 belong to other drafts.
     // Existing stores must pass the format check before this initializer runs.
     for next in (1..=9)
-        .chain(38..=SCHEMA_VERSION)
+        .chain(38..=92)
+        .chain([98])
         .filter(|next| *next > version)
     {
         match next {
@@ -1522,7 +1523,7 @@ fn migrate(
             // Format 91 gates environments that pause at their end.
             // Format 92 records microVM start times and gates forced lease return.
             // None of them changes the SQLite tables.
-            56..=92 => {
+            56..=92 | 98 => {
                 snapshot::migrate_snapshot_format(&tx, directory)
                     .map_err(|_| OpenError::InvalidSchema)?;
             }

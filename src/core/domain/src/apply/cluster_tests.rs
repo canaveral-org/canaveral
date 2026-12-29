@@ -2068,6 +2068,7 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::AdmitResumedEphemeral { .. }
         | Mutation::IssueLeaseKey { .. }
         | Mutation::RemotePlacement { .. }
+        | Mutation::Tunnel { .. }
         | Mutation::SetHostnameLimits { .. }
         | Mutation::SetSharedWebListeners { .. }
         | Mutation::ClaimHostname { .. }

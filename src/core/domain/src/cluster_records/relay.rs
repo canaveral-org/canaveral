@@ -241,6 +241,7 @@ fn internal_bound(
 /// match lists every mutation so a new one needs a decision here.
 fn credential_authorized(mutation: &Mutation) -> bool {
     match mutation {
+        Mutation::Tunnel { command } => !command.internal(),
         // Node or internal authority only.
         Mutation::Initialise { .. }
         | Mutation::RefreshHostnameProof { .. }

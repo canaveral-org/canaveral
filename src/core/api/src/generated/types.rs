@@ -3030,6 +3030,25 @@ impl Validate for CommandStatusState {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ConfigureTunnelInput {
+    pub account: TunnelAccount,
+    pub expected_revision: u64,
+    pub key: String,
+}
+
+impl Validate for ConfigureTunnelInput {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.account.validate().map_err(|e| e.within("account"))?;
+        validate::field(&self.expected_revision, "expectedRevision", &[Check::Minimum(Num::Int(0))])?;
+        self.expected_revision.validate().map_err(|e| e.within("expectedRevision"))?;
+        validate::field(&self.key, "key", &[Check::MinLength(1), Check::MaxLength(4096)])?;
+        self.key.validate().map_err(|e| e.within("key"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ControlCaIssuer {
     pub ca_fingerprint: CaFingerprint,
     pub node_id: Id,
@@ -5667,10 +5686,18 @@ pub enum ErrorCode {
     HostnameVerificationLimited,
     #[serde(rename = "hostname_invalid")]
     HostnameInvalid,
+    #[serde(rename = "tunnel_provider_configuration_invalid")]
+    TunnelProviderConfigurationInvalid,
     #[serde(rename = "hostname_already_claimed")]
     HostnameAlreadyClaimed,
     #[serde(rename = "hostname_unavailable")]
     HostnameUnavailable,
+    #[serde(rename = "tunnel_provider_missing")]
+    TunnelProviderMissing,
+    #[serde(rename = "tunnel_provider_in_use")]
+    TunnelProviderInUse,
+    #[serde(rename = "tunnel_scope_changed")]
+    TunnelScopeChanged,
     #[serde(rename = "hostname_proof_stale")]
     HostnameProofStale,
     #[serde(rename = "hostname_limit")]
@@ -5709,6 +5736,10 @@ pub enum ErrorCode {
     IngressAddressDenied,
     #[serde(rename = "ingress_port_not_delegated")]
     IngressPortNotDelegated,
+    #[serde(rename = "tunnel_provider_key_denied")]
+    TunnelProviderKeyDenied,
+    #[serde(rename = "tunnel_hostname_not_delegated")]
+    TunnelHostnameNotDelegated,
     #[serde(rename = "ingress_port_taken")]
     IngressPortTaken,
     #[serde(rename = "ingress_route_limit")]
@@ -6060,7 +6091,7 @@ pub enum ErrorCode {
 }
 
 impl ErrorCode {
-    pub const ALL: &'static [Self] = &[Self::HostnameReserved, Self::HostnameVerificationLimited, Self::HostnameInvalid, Self::HostnameAlreadyClaimed, Self::HostnameUnavailable, Self::HostnameProofStale, Self::HostnameLimit, Self::HostnameConnectionLimit, Self::HostnameProjectOrderLimit, Self::HostnameInstallationOrderLimit, Self::HostnameOrderNotDue, Self::HostnameOrderTransition, Self::HostnameOrderPending, Self::SharedWebListenerRequired, Self::SharedWebListenerInUse, Self::IngressInvalid, Self::IngressAlreadyPublished, Self::IngressRefreshRateTooLow, Self::IngressWildcardAddress, Self::IngressLoopbackAddress, Self::IngressMeshAddress, Self::IngressProjectAddress, Self::IngressAddressDenied, Self::IngressPortNotDelegated, Self::IngressPortTaken, Self::IngressRouteLimit, Self::IngressListenerLimit, Self::IngressAttachmentUnavailable, Self::HostProjectNetworkLimit, Self::ProjectHostAddressesExhausted, Self::ProjectHostSlicesExhausted, Self::ProjectNetworkPoolExhausted, Self::ProjectNetworkCleanupPending, Self::IngressNodeUnavailable, Self::IngressPlatformUnavailable, Self::IngressWithdrawalPending, Self::IngressClaimStale, Self::VolumeSizeInvalid, Self::VolumeShrink, Self::VolumeNameTaken, Self::VolumeTopologyUnsupported, Self::VolumeQuota, Self::VolumeContribution, Self::VolumeReferenced, Self::VolumeNotReady, Self::VolumeWriterBusy, Self::VolumeDetachHeld, Self::VolumeMoving, Self::VolumeMoveRefused, Self::VolumeMoveFinished, Self::VolumeReportStale, Self::VolumeReportAuthority, Self::SystemImageQuota, Self::SystemImageInUse, Self::VolumeSnapshotInProgress, Self::VolumeSnapshotInUse, Self::VolumeSnapshotNotReady, Self::VolumeSnapshotUnsupported, Self::SecretQuota, Self::SecretInUse, Self::SecretUnresolved, Self::SecretsSingleControl, Self::SecretsKeyUnavailable, Self::LeaseKeyAlreadyIssued, Self::LeaseKeyClaimRaced, Self::CapabilityNotFound, Self::CapabilityUnsupported, Self::CapabilityUnavailable, Self::CapabilityRemote, Self::CapabilityBusy, Self::CapabilityLeaseEnded, Self::CapabilityChannelLost, Self::CapabilityPublishUncertain, Self::SshHostKeyChanged, Self::InvalidPath, Self::PermissionDenied, Self::Conflict, Self::LimitExceeded, Self::DisplaySizeExceeded, Self::IntegrityMismatch, Self::Cancelled, Self::DeadlineExceeded, Self::Io, Self::SettingUnknown, Self::SettingLevel, Self::SettingType, Self::SettingOutOfRange, Self::SettingOutsideLimits, Self::InvalidRequest, Self::Unauthenticated, Self::InvalidCredentials, Self::Forbidden, Self::OriginRejected, Self::NotFound, Self::MethodNotAllowed, Self::RequestTimeout, Self::OperationConflict, Self::ControlMembershipRequired, Self::ControlCheckpointRequired, Self::ControlLeafKeyInactive, Self::AlreadyExists, Self::FirstOwnerSetupComplete, Self::ParentNotEmpty, Self::MembershipFanoutExceeded, Self::LastOwner, Self::LastAdmin, Self::AppLimit, Self::AppTargetInvalid, Self::LastOperator, Self::CursorExpired, Self::VersionConflict, Self::PayloadTooLarge, Self::UnsupportedMediaType, Self::UpgradeRequired, Self::PreconditionRequired, Self::ImageNameInvalid, Self::ImageNotFound, Self::ImageAccessDenied, Self::ImageUnsupported, Self::ImageRegistryUnavailable, Self::ReceiptQuotaExceeded, Self::RateLimited, Self::CertificateChangeForbidden, Self::RecoveryKeySignatureInvalid, Self::RecoveryKeyNonceUsed, Self::NodeIdentityInUse, Self::UntrustedCertificateIssuer, Self::RoleHasReservations, Self::AssignmentAlreadyReserved, Self::ReservationLimitExceeded, Self::StaleIncarnation, Self::LastControlNode, Self::NodeHasReservations, Self::NodeHasDirectReservations, Self::NodeNotActive, Self::NoEligibleNode, Self::NodeAffinityMismatch, Self::NodeExcluded, Self::NodeFenced, Self::NodeDraining, Self::NodeOverCommitted, Self::NodeTenancyMismatch, Self::PlatformMismatch, Self::MacosGuestLimit, Self::PreemptionRequired, Self::NoRole, Self::ArchitectureMismatch, Self::InsufficientCpu, Self::InsufficientMemory, Self::InsufficientDisk, Self::InsufficientGpuMemory, Self::InsufficientFailoverReserve, Self::FailoverReserveOccupied, Self::BudgetCpuExceeded, Self::BudgetMemoryExceeded, Self::BudgetDiskExceeded, Self::BudgetGpuMemoryExceeded, Self::InvalidFailoverReserve, Self::PermanentQuota, Self::PermanentBusy, Self::PermanentManagementConflict, Self::PermanentReportAuthority, Self::PermanentReportStale, Self::PermanentPlacementStale, Self::ServiceVersionNotKept, Self::ServiceVersionVolumeMissing, Self::EphemeralIntentConflict, Self::EphemeralTransition, Self::EphemeralPauseUnsupported, Self::EphemeralPausedDiskFull, Self::EphemeralQuota, Self::EphemeralClockUnavailable, Self::ServiceClockUnavailable, Self::HostnameWrappingKeyUnavailable, Self::PriorityLevelNotAllowed, Self::ClientPortClosed, Self::ClientNoHealthyCopy, Self::ClientHostUnreachable, Self::ClientCopyLost, Self::ClientConnectionRefused, Self::ClientConnectionLimit, Self::EphemeralPolicyDenied, Self::EphemeralUnsatisfiable, Self::EphemeralAdmissionChanged, Self::Internal, Self::ModelInUse, Self::ModelRemoving, Self::ModelUnresolved, Self::ModelNotFound, Self::ModelPublisherUnavailable, Self::Unavailable, Self::VoterRequired, Self::MeshFenceCapacity, Self::LossRetentionFull, Self::ControlQuorumUnavailable, Self::ControlLeaderRequired, Self::ControlLeaderAddressUnavailable, Self::EnrolmentUnavailable];
+    pub const ALL: &'static [Self] = &[Self::HostnameReserved, Self::HostnameVerificationLimited, Self::HostnameInvalid, Self::TunnelProviderConfigurationInvalid, Self::HostnameAlreadyClaimed, Self::HostnameUnavailable, Self::TunnelProviderMissing, Self::TunnelProviderInUse, Self::TunnelScopeChanged, Self::HostnameProofStale, Self::HostnameLimit, Self::HostnameConnectionLimit, Self::HostnameProjectOrderLimit, Self::HostnameInstallationOrderLimit, Self::HostnameOrderNotDue, Self::HostnameOrderTransition, Self::HostnameOrderPending, Self::SharedWebListenerRequired, Self::SharedWebListenerInUse, Self::IngressInvalid, Self::IngressAlreadyPublished, Self::IngressRefreshRateTooLow, Self::IngressWildcardAddress, Self::IngressLoopbackAddress, Self::IngressMeshAddress, Self::IngressProjectAddress, Self::IngressAddressDenied, Self::IngressPortNotDelegated, Self::TunnelProviderKeyDenied, Self::TunnelHostnameNotDelegated, Self::IngressPortTaken, Self::IngressRouteLimit, Self::IngressListenerLimit, Self::IngressAttachmentUnavailable, Self::HostProjectNetworkLimit, Self::ProjectHostAddressesExhausted, Self::ProjectHostSlicesExhausted, Self::ProjectNetworkPoolExhausted, Self::ProjectNetworkCleanupPending, Self::IngressNodeUnavailable, Self::IngressPlatformUnavailable, Self::IngressWithdrawalPending, Self::IngressClaimStale, Self::VolumeSizeInvalid, Self::VolumeShrink, Self::VolumeNameTaken, Self::VolumeTopologyUnsupported, Self::VolumeQuota, Self::VolumeContribution, Self::VolumeReferenced, Self::VolumeNotReady, Self::VolumeWriterBusy, Self::VolumeDetachHeld, Self::VolumeMoving, Self::VolumeMoveRefused, Self::VolumeMoveFinished, Self::VolumeReportStale, Self::VolumeReportAuthority, Self::SystemImageQuota, Self::SystemImageInUse, Self::VolumeSnapshotInProgress, Self::VolumeSnapshotInUse, Self::VolumeSnapshotNotReady, Self::VolumeSnapshotUnsupported, Self::SecretQuota, Self::SecretInUse, Self::SecretUnresolved, Self::SecretsSingleControl, Self::SecretsKeyUnavailable, Self::LeaseKeyAlreadyIssued, Self::LeaseKeyClaimRaced, Self::CapabilityNotFound, Self::CapabilityUnsupported, Self::CapabilityUnavailable, Self::CapabilityRemote, Self::CapabilityBusy, Self::CapabilityLeaseEnded, Self::CapabilityChannelLost, Self::CapabilityPublishUncertain, Self::SshHostKeyChanged, Self::InvalidPath, Self::PermissionDenied, Self::Conflict, Self::LimitExceeded, Self::DisplaySizeExceeded, Self::IntegrityMismatch, Self::Cancelled, Self::DeadlineExceeded, Self::Io, Self::SettingUnknown, Self::SettingLevel, Self::SettingType, Self::SettingOutOfRange, Self::SettingOutsideLimits, Self::InvalidRequest, Self::Unauthenticated, Self::InvalidCredentials, Self::Forbidden, Self::OriginRejected, Self::NotFound, Self::MethodNotAllowed, Self::RequestTimeout, Self::OperationConflict, Self::ControlMembershipRequired, Self::ControlCheckpointRequired, Self::ControlLeafKeyInactive, Self::AlreadyExists, Self::FirstOwnerSetupComplete, Self::ParentNotEmpty, Self::MembershipFanoutExceeded, Self::LastOwner, Self::LastAdmin, Self::AppLimit, Self::AppTargetInvalid, Self::LastOperator, Self::CursorExpired, Self::VersionConflict, Self::PayloadTooLarge, Self::UnsupportedMediaType, Self::UpgradeRequired, Self::PreconditionRequired, Self::ImageNameInvalid, Self::ImageNotFound, Self::ImageAccessDenied, Self::ImageUnsupported, Self::ImageRegistryUnavailable, Self::ReceiptQuotaExceeded, Self::RateLimited, Self::CertificateChangeForbidden, Self::RecoveryKeySignatureInvalid, Self::RecoveryKeyNonceUsed, Self::NodeIdentityInUse, Self::UntrustedCertificateIssuer, Self::RoleHasReservations, Self::AssignmentAlreadyReserved, Self::ReservationLimitExceeded, Self::StaleIncarnation, Self::LastControlNode, Self::NodeHasReservations, Self::NodeHasDirectReservations, Self::NodeNotActive, Self::NoEligibleNode, Self::NodeAffinityMismatch, Self::NodeExcluded, Self::NodeFenced, Self::NodeDraining, Self::NodeOverCommitted, Self::NodeTenancyMismatch, Self::PlatformMismatch, Self::MacosGuestLimit, Self::PreemptionRequired, Self::NoRole, Self::ArchitectureMismatch, Self::InsufficientCpu, Self::InsufficientMemory, Self::InsufficientDisk, Self::InsufficientGpuMemory, Self::InsufficientFailoverReserve, Self::FailoverReserveOccupied, Self::BudgetCpuExceeded, Self::BudgetMemoryExceeded, Self::BudgetDiskExceeded, Self::BudgetGpuMemoryExceeded, Self::InvalidFailoverReserve, Self::PermanentQuota, Self::PermanentBusy, Self::PermanentManagementConflict, Self::PermanentReportAuthority, Self::PermanentReportStale, Self::PermanentPlacementStale, Self::ServiceVersionNotKept, Self::ServiceVersionVolumeMissing, Self::EphemeralIntentConflict, Self::EphemeralTransition, Self::EphemeralPauseUnsupported, Self::EphemeralPausedDiskFull, Self::EphemeralQuota, Self::EphemeralClockUnavailable, Self::ServiceClockUnavailable, Self::HostnameWrappingKeyUnavailable, Self::PriorityLevelNotAllowed, Self::ClientPortClosed, Self::ClientNoHealthyCopy, Self::ClientHostUnreachable, Self::ClientCopyLost, Self::ClientConnectionRefused, Self::ClientConnectionLimit, Self::EphemeralPolicyDenied, Self::EphemeralUnsatisfiable, Self::EphemeralAdmissionChanged, Self::Internal, Self::ModelInUse, Self::ModelRemoving, Self::ModelUnresolved, Self::ModelNotFound, Self::ModelPublisherUnavailable, Self::Unavailable, Self::VoterRequired, Self::MeshFenceCapacity, Self::LossRetentionFull, Self::ControlQuorumUnavailable, Self::ControlLeaderRequired, Self::ControlLeaderAddressUnavailable, Self::EnrolmentUnavailable];
 
     /// The value on the wire.
     pub fn as_str(self) -> &'static str {
@@ -6068,8 +6099,12 @@ impl ErrorCode {
             Self::HostnameReserved => "hostname_reserved",
             Self::HostnameVerificationLimited => "hostname_verification_limited",
             Self::HostnameInvalid => "hostname_invalid",
+            Self::TunnelProviderConfigurationInvalid => "tunnel_provider_configuration_invalid",
             Self::HostnameAlreadyClaimed => "hostname_already_claimed",
             Self::HostnameUnavailable => "hostname_unavailable",
+            Self::TunnelProviderMissing => "tunnel_provider_missing",
+            Self::TunnelProviderInUse => "tunnel_provider_in_use",
+            Self::TunnelScopeChanged => "tunnel_scope_changed",
             Self::HostnameProofStale => "hostname_proof_stale",
             Self::HostnameLimit => "hostname_limit",
             Self::HostnameConnectionLimit => "hostname_connection_limit",
@@ -6089,6 +6124,8 @@ impl ErrorCode {
             Self::IngressProjectAddress => "ingress_project_address",
             Self::IngressAddressDenied => "ingress_address_denied",
             Self::IngressPortNotDelegated => "ingress_port_not_delegated",
+            Self::TunnelProviderKeyDenied => "tunnel_provider_key_denied",
+            Self::TunnelHostnameNotDelegated => "tunnel_hostname_not_delegated",
             Self::IngressPortTaken => "ingress_port_taken",
             Self::IngressRouteLimit => "ingress_route_limit",
             Self::IngressListenerLimit => "ingress_listener_limit",
@@ -8211,6 +8248,121 @@ impl Validate for MaintenanceBlocker {
         self.node_id.validate().map_err(|e| e.within("nodeId"))?;
         self.reason.validate().map_err(|e| e.within("reason"))?;
         self.work.validate().map_err(|e| e.within("work"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ManagedTunnelStatus {
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "validate::absent_or_null")]
+    pub account: Option<Option<TunnelAccount>>,
+    pub connectors: Vec<ManagedTunnelStatusConnectorsItem>,
+    pub delegations: Vec<ManagedTunnelStatusDelegationsItem>,
+    pub hostnames: Vec<ManagedTunnelStatusHostnamesItem>,
+    pub https_ends_at_provider: bool,
+    pub key_revision: u64,
+    pub security_notice: String,
+}
+
+impl Validate for ManagedTunnelStatus {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.account.validate().map_err(|e| e.within("account"))?;
+        self.connectors.validate().map_err(|e| e.within("connectors"))?;
+        self.delegations.validate().map_err(|e| e.within("delegations"))?;
+        self.hostnames.validate().map_err(|e| e.within("hostnames"))?;
+        self.https_ends_at_provider.validate().map_err(|e| e.within("httpsEndsAtProvider"))?;
+        validate::field(&self.key_revision, "keyRevision", &[Check::Minimum(Num::Int(0))])?;
+        self.key_revision.validate().map_err(|e| e.within("keyRevision"))?;
+        self.security_notice.validate().map_err(|e| e.within("securityNotice"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ManagedTunnelStatusConnectorsItem {
+    pub node: ManagedTunnelStatusConnectorsItemNode,
+    pub ready: bool,
+    pub stopping: bool,
+    pub until: u64,
+}
+
+impl Validate for ManagedTunnelStatusConnectorsItem {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.node.validate().map_err(|e| e.within("node"))?;
+        self.ready.validate().map_err(|e| e.within("ready"))?;
+        self.stopping.validate().map_err(|e| e.within("stopping"))?;
+        validate::field(&self.until, "until", &[Check::Minimum(Num::Int(0))])?;
+        self.until.validate().map_err(|e| e.within("until"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ManagedTunnelStatusConnectorsItemNode {
+    pub incarnation: u64,
+    pub node_id: Id,
+}
+
+impl Validate for ManagedTunnelStatusConnectorsItemNode {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.incarnation, "incarnation", &[Check::Minimum(Num::Int(1))])?;
+        self.incarnation.validate().map_err(|e| e.within("incarnation"))?;
+        self.node_id.validate().map_err(|e| e.within("nodeId"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ManagedTunnelStatusDelegationsItem {
+    pub name: String,
+    pub project: ManagedTunnelStatusDelegationsItemProject,
+    pub suffix: bool,
+}
+
+impl Validate for ManagedTunnelStatusDelegationsItem {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.name.validate().map_err(|e| e.within("name"))?;
+        self.project.validate().map_err(|e| e.within("project"))?;
+        self.suffix.validate().map_err(|e| e.within("suffix"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ManagedTunnelStatusDelegationsItemProject {
+    pub organisation_id: Id,
+    pub project_id: Id,
+}
+
+impl Validate for ManagedTunnelStatusDelegationsItemProject {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ManagedTunnelStatusHostnamesItem {
+    pub generation: u64,
+    pub hostname: String,
+    pub reason: String,
+    pub route_id: Id,
+}
+
+impl Validate for ManagedTunnelStatusHostnamesItem {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.generation, "generation", &[Check::Minimum(Num::Int(1))])?;
+        self.generation.validate().map_err(|e| e.within("generation"))?;
+        self.hostname.validate().map_err(|e| e.within("hostname"))?;
+        self.reason.validate().map_err(|e| e.within("reason"))?;
+        self.route_id.validate().map_err(|e| e.within("routeId"))?;
         Ok(())
     }
 }
@@ -13279,6 +13431,20 @@ impl Validate for PublicNodeIdentity {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PublishTunneledHostnameInput {
+    pub route_generation: u64,
+}
+
+impl Validate for PublishTunneledHostnameInput {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.route_generation, "routeGeneration", &[Check::Minimum(Num::Int(1))])?;
+        self.route_generation.validate().map_err(|e| e.within("routeGeneration"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RecoveryKeyRegistration {
     pub public_key: RecoveryPublicKey,
 }
@@ -15895,6 +16061,76 @@ impl Validate for TransferReady {
     fn validate(&self) -> Result<(), Invalid> {
         self.manifest.validate().map_err(|e| e.within("manifest"))?;
         self.transfer.validate().map_err(|e| e.within("transfer"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TunnelAccount {
+    pub account_id: String,
+    pub key_kind: TunnelAccountKeyKind,
+    pub zone_id: String,
+    pub zone_name: String,
+}
+
+impl Validate for TunnelAccount {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.account_id, "accountId", &[Check::Pattern("^[a-f0-9]{32}$")])?;
+        self.account_id.validate().map_err(|e| e.within("accountId"))?;
+        self.key_kind.validate().map_err(|e| e.within("keyKind"))?;
+        validate::field(&self.zone_id, "zoneId", &[Check::Pattern("^[a-f0-9]{32}$")])?;
+        self.zone_id.validate().map_err(|e| e.within("zoneId"))?;
+        validate::field(&self.zone_name, "zoneName", &[Check::MaxLength(253)])?;
+        self.zone_name.validate().map_err(|e| e.within("zoneName"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum TunnelAccountKeyKind {
+    #[serde(rename = "user")]
+    User,
+    #[serde(rename = "account")]
+    Account,
+}
+
+impl TunnelAccountKeyKind {
+    pub const ALL: &'static [Self] = &[Self::User, Self::Account];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Account => "account",
+        }
+    }
+}
+
+impl Validate for TunnelAccountKeyKind {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TunnelDelegationInput {
+    pub allowed: bool,
+    pub name: String,
+    pub organisation_id: Id,
+    pub project_id: Id,
+    pub suffix: bool,
+}
+
+impl Validate for TunnelDelegationInput {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.allowed.validate().map_err(|e| e.within("allowed"))?;
+        validate::field(&self.name, "name", &[Check::MaxLength(253)])?;
+        self.name.validate().map_err(|e| e.within("name"))?;
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        self.suffix.validate().map_err(|e| e.within("suffix"))?;
         Ok(())
     }
 }

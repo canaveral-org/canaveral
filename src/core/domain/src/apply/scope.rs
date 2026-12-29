@@ -224,7 +224,9 @@ pub(crate) const LEGACY_FOREIGN_WRITES: &[ForeignWrite] = &[
 pub(crate) fn key_owner(key: &RecordKey) -> Owner {
     use RecordKey as K;
     match key {
-        K::HostnameLimits
+        K::TunnelState
+        | K::TunnelPlatform(_)
+        | K::HostnameLimits
         | K::SharedWebListeners(_)
         | K::SharedWebPort(_)
         | K::HostnameClaim(_)
@@ -439,7 +441,8 @@ fn by_kind(object: &Object) -> Owner {
 pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
     use Mutation as M;
     match mutation {
-        M::SetHostnameLimits { .. }
+        M::Tunnel { .. }
+        | M::SetHostnameLimits { .. }
         | M::SetSharedWebListeners { .. }
         | M::ClaimHostname { .. }
         | M::VerifyHostname { .. }

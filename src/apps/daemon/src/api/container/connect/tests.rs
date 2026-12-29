@@ -129,6 +129,7 @@ fn diagnostics(relay: &Arc<Relay>) -> Diagnostics<Access> {
     Diagnostics {
         incarnation: 1,
         hostname_resolver: Arc::new(crate::api::hostname::SystemResolver),
+        tunnel_credentials: None,
         acme_directory: crate::acme::Directory::default(),
         enrolment_address: None,
         node_id: id(9),

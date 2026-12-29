@@ -62,6 +62,27 @@ impl Cloudflare {
         })
     }
 
+    pub async fn check_scope(&self, name: &str) -> Result<(), Error> {
+        self.check_key().await?;
+        #[derive(Deserialize)]
+        struct Zone {
+            name: String,
+            account: Account,
+        }
+        #[derive(Deserialize)]
+        struct Account {
+            id: String,
+        }
+        let zone: Zone = self
+            .api
+            .expect(Method::GET, &format!("/zones/{}", self.zone), None)
+            .await?;
+        if zone.name != name || zone.account.id != self.account {
+            return Err(Error::InvalidConfiguration);
+        }
+        Ok(())
+    }
+
     fn tunnels(&self) -> String {
         format!("/accounts/{}/cfd_tunnel", self.account)
     }

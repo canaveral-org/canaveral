@@ -335,7 +335,7 @@ impl Layout {
                 "[Unit]\nDescription=Canaveral Core\n{network}\n\n\
                  [Service]\nType=exec\nUser={}\n{environment}ExecStart={}\nRestart=on-failure\nRestartSec=2s\n\
                  UMask=0077\nStateDirectory=canaveral-core\nStateDirectoryMode=0700\n\
-                 RuntimeDirectory=canaveral-core\nRuntimeDirectoryMode=0700\n\
+                 RuntimeDirectory=canaveral-core\nRuntimeDirectoryMode=0700\nReadWritePaths=-/run/canaveral-tunnel/origin\n\
                  NoNewPrivileges=yes\nProtectSystem=strict\nProtectHome=yes\nPrivateTmp=yes\n\
                  PrivateDevices=yes\nProtectKernelTunables=yes\nProtectKernelModules=yes\n\
                  ProtectControlGroups=yes\nRestrictSUIDSGID=yes\nRestrictNamespaces=yes\nLimitCORE=0\nMemorySwapMax=0\n\

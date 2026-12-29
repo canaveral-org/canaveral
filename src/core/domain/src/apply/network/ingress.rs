@@ -94,7 +94,10 @@ pub(in crate::apply::network) fn require_unclaimed(
     reader: &impl Reader,
     route: Object,
 ) -> Decision<()> {
-    if claim(reader, route)?.is_some() || hostname::holds_route(reader, route)? {
+    if claim(reader, route)?.is_some()
+        || hostname::holds_route(reader, route)?
+        || super::tunnel::exists_for_route(reader, route)?
+    {
         return Err(ErrorCode::IngressWithdrawalPending.into());
     }
     Ok(())
@@ -924,6 +927,7 @@ pub(in crate::apply::network) fn prepare(
             observations,
             challenge_ack,
             serves_https,
+            connector_ready,
         } => {
             return projection::issue(
                 reader,
@@ -934,6 +938,7 @@ pub(in crate::apply::network) fn prepare(
                     observations,
                     challenge_ack: *challenge_ack,
                     serves_https: *serves_https,
+                    connector_ready: *connector_ready,
                 },
                 grants,
             );

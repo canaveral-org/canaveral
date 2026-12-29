@@ -1,0 +1,339 @@
+use super::*;
+use crate::{store::MemoryTransaction, tunnel::*};
+
+const PROJECT: ProjectScope = ProjectScope {
+    organisation_id: Uuid::from_u128(8),
+    project_id: Uuid::from_u128(9),
+};
+const ROUTE: Object = Object {
+    collection: Collection::Permanent {
+        project: PROJECT,
+        resource_kind: PermanentKind::Route,
+    },
+    id: Uuid::from_u128(10),
+};
+const INTENT: Uuid = Uuid::from_u128(11);
+const FIRST: Uuid = Uuid::from_u128(12);
+const SECOND: Uuid = Uuid::from_u128(13);
+const NAME: &str = "app.example.com";
+const TUNNEL: &str = "70ed9e4f-7215-4008-856d-b7d41abeb792";
+
+fn key() -> WrappedHostnameKey {
+    WrappedHostnameKey {
+        version: 1,
+        nonce: [1; 12],
+        ciphertext: vec![2; 20],
+    }
+}
+
+fn stored(seed: u64) -> MemoryTransaction {
+    let mut tx = MemoryTransaction::default();
+    let mut plan = Plan::new(Applied::Empty);
+    hostname::create_tunnel(&tx, &mut plan, ROUTE, 1, NAME.into(), seed)
+        .ok()
+        .unwrap();
+    plan.put(
+        RecordKey::HostnameOwner(NAME.into()),
+        Record::PermanentObject(ROUTE),
+    );
+    save(
+        &mut plan,
+        TunnelState {
+            provider: Some(TunnelProvider {
+                account: TunnelAccount {
+                    account_id: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(),
+                    zone_id: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".into(),
+                    zone_name: "example.com".into(),
+                    key_kind: TunnelKeyKind::User,
+                },
+                credential: Uuid::from_u128(15),
+                key_revision: 1,
+                key: key(),
+            }),
+            tunnel: Some(TunnelHandle {
+                intent: INTENT,
+                id: None,
+                token: None,
+                empty_since: None,
+                checked_absent: false,
+            }),
+            publications: vec![TunnelPublication {
+                route: ROUTE,
+                hostname: NAME.into(),
+                generation: seed,
+                intent: INTENT,
+                dns_id: None,
+                withdrawing_since: None,
+                checked_absent: false,
+                dns_conflict: false,
+                origin_ready_until: None,
+            }],
+            ..TunnelState::default()
+        },
+    )
+    .ok()
+    .unwrap();
+    write(&mut tx, plan);
+    tx
+}
+
+fn write(tx: &mut MemoryTransaction, plan: Plan) {
+    for (key, value) in plan.writes {
+        tx.put(key, value).unwrap();
+    }
+}
+
+fn roundtrip<T: serde::Serialize + serde::de::DeserializeOwned>(value: &T) -> T {
+    serde_json::from_slice(&serde_json::to_vec(value).unwrap()).unwrap()
+}
+
+fn step(
+    tx: &mut MemoryTransaction,
+    now: Timestamp,
+    command: TunnelMutation,
+    if_match: Option<Version>,
+) -> Decision<()> {
+    let body = CommandV2 {
+        actor: Actor::Internal,
+        at: now,
+        if_match,
+        operation: None,
+        mutation: Mutation::Tunnel {
+            command: command.clone(),
+        },
+    };
+    let plan = prepare(tx, &body, &command, &ports::FakeEndpoints::default())?;
+    // The effect and command must produce identical rows after restart and
+    // decoding, including the earlier owner's dispatch and expiry.
+    let mut replay = MemoryTransaction::from_rows(
+        tx.rows()
+            .iter()
+            .map(|(key, value)| (roundtrip(key), roundtrip(value))),
+    );
+    let Mutation::Tunnel { command } = roundtrip(&body).mutation else {
+        unreachable!()
+    };
+    let again = prepare(&replay, &body, &command, &ports::FakeEndpoints::default())?;
+    write(&mut replay, again);
+    write(tx, plan);
+    assert_eq!(tx.rows(), replay.rows());
+    Ok(())
+}
+
+#[derive(Default)]
+struct StandIn {
+    tunnel: Option<Uuid>,
+    owned_cname: Option<Uuid>,
+    foreign_cname: Option<&'static str>,
+    configured: Vec<TunnelRoute>,
+    creates: u8,
+}
+
+impl StandIn {
+    fn perform(&mut self, pending: &TunnelState, effect: &TunnelEffect) -> TunnelEffectResult {
+        use TunnelEffect::*;
+        let handle = pending.tunnel.as_ref().unwrap();
+        match effect {
+            EnsureTunnel => {
+                if self.tunnel.replace(handle.intent).is_none() {
+                    self.creates += 1;
+                }
+                TunnelEffectResult::Tunnel { id: TUNNEL.into() }
+            }
+            FetchToken => TunnelEffectResult::Token { token: key() },
+            SetRoutes { routes } => {
+                self.configured.clone_from(routes);
+                TunnelEffectResult::Done
+            }
+            EnsureDns { publication } => {
+                self.owned_cname = Some(*publication);
+                TunnelEffectResult::Dns {
+                    id: "owned-cname".into(),
+                }
+            }
+            RemoveDns { publication } => {
+                if self.owned_cname == Some(*publication) {
+                    self.owned_cname = None;
+                }
+                TunnelEffectResult::Done
+            }
+            RemoveTunnel => {
+                assert!(self.owned_cname.is_none());
+                assert!(self.configured.is_empty());
+                assert!(pending.connectors.iter().all(|node| node.stopping));
+                self.tunnel = None;
+                TunnelEffectResult::Done
+            }
+        }
+    }
+}
+
+#[test]
+fn tunnel_replays_every_effect_after_a_lost_reply_and_rechecks_before_forgetting() {
+    for cut in 0..9 {
+        let seed = 41 + cut;
+        let mut tx = stored(seed);
+        let mut provider = StandIn {
+            foreign_cname: Some("foreign.example.com"),
+            ..StandIn::default()
+        };
+        let mut now = 100;
+        let mut worker = FIRST;
+        for index in 0..9 {
+            let mut row = state(&tx).unwrap();
+            if index == 3 {
+                // Three machines existed. The first is away and the remaining
+                // eligible pair have reported the current local origin ready.
+                row.connectors = (20..23)
+                    .map(|id| TunnelConnector {
+                        node: NodeActor {
+                            node_id: Uuid::from_u128(id),
+                            incarnation: 1,
+                        },
+                        until: now + 18,
+                        ready: id != 20,
+                        stopping: id == 20,
+                    })
+                    .collect();
+                row.publications[0].origin_ready_until = Some(now + 18);
+                tx.put(
+                    RecordKey::TunnelState,
+                    Record::TunnelState(Box::new(row.clone())),
+                )
+                .unwrap();
+            }
+            if index == 4 {
+                step(
+                    &mut tx,
+                    now,
+                    TunnelMutation::Withdraw { route: ROUTE },
+                    Some(seed),
+                )
+                .ok()
+                .unwrap();
+                row = state(&tx).unwrap();
+                assert!(!serves(&row, ROUTE, row.connectors[1].node, now));
+            }
+            if index == 6 || index >= 7 {
+                now += TUNNEL_CLEANUP_RECHECK + TUNNEL_STOP_GRACE;
+            }
+            let effect = row
+                .next_effect(now)
+                .unwrap_or_else(|| panic!("seed {seed}, effect {index}"));
+            step(
+                &mut tx,
+                now,
+                TunnelMutation::Begin {
+                    expected_revision: row.revision,
+                    effect: effect.clone(),
+                    worker,
+                },
+                None,
+            )
+            .ok()
+            .unwrap();
+            let pending = state(&tx).unwrap();
+            let mut result = provider.perform(&pending, &effect);
+            if index == cut {
+                let prior = worker;
+                worker = SECOND;
+                assert!(step(
+                    &mut tx,
+                    now,
+                    TunnelMutation::Resume {
+                        expected_revision: pending.effect_number,
+                        worker
+                    },
+                    None
+                )
+                .is_err());
+                now += TUNNEL_DISPATCH_SECONDS;
+                step(
+                    &mut tx,
+                    now,
+                    TunnelMutation::Resume {
+                        expected_revision: pending.effect_number,
+                        worker,
+                    },
+                    None,
+                )
+                .ok()
+                .unwrap();
+                assert!(step(
+                    &mut tx,
+                    now,
+                    TunnelMutation::Complete {
+                        expected_revision: pending.effect_number,
+                        worker: prior,
+                        result: result.clone(),
+                    },
+                    None
+                )
+                .is_err());
+                result = provider.perform(&state(&tx).unwrap(), &effect);
+            }
+            step(
+                &mut tx,
+                now,
+                TunnelMutation::Complete {
+                    expected_revision: pending.effect_number,
+                    worker,
+                    result,
+                },
+                None,
+            )
+            .ok()
+            .unwrap();
+            now += 1;
+        }
+        let row = state(&tx).unwrap();
+        assert_eq!(provider.creates, 1, "seed {seed}");
+        assert_eq!(provider.foreign_cname, Some("foreign.example.com"));
+        assert!(row.tunnel.is_none());
+        assert!(row.publications.is_empty());
+        assert!(row.connectors.is_empty());
+        assert_eq!(
+            tx.get(&RecordKey::HostnameOwner(NAME.into())).unwrap(),
+            None
+        );
+    }
+}
+
+#[test]
+fn tunnel_delegation_has_a_label_boundary_and_provider_scope_cannot_change() {
+    let delegation = TunnelDelegation {
+        project: PROJECT,
+        name: "allowed.example.com".into(),
+        suffix: true,
+    };
+    assert!(delegation.allows(PROJECT, "site.allowed.example.com"));
+    assert!(!delegation.allows(PROJECT, "disallowed.example.com"));
+    assert!(!delegation.allows(
+        ProjectScope {
+            project_id: Uuid::from_u128(27),
+            ..PROJECT
+        },
+        "site.allowed.example.com"
+    ));
+
+    let mut tx = stored(50);
+    let mut provider = state(&tx).unwrap().provider.unwrap();
+    provider.key_revision = 2;
+    provider.account.zone_id = "cccccccccccccccccccccccccccccccc".into();
+    assert!(matches!(
+        step(
+            &mut tx,
+            100,
+            TunnelMutation::Configure {
+                provider,
+                expected_revision: 1
+            },
+            None
+        ),
+        Err(Failure::Rejected(ErrorCode::TunnelScopeChanged))
+    ));
+    assert!(matches!(
+        step(&mut tx, 100, TunnelMutation::RemoveProvider, None),
+        Err(Failure::Rejected(ErrorCode::TunnelProviderInUse))
+    ));
+}

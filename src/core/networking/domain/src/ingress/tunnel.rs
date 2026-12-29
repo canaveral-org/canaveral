@@ -1,0 +1,391 @@
+//! Committed intent for a provider-managed public hostname.
+
+use crate::{NodeActor, Object, ProjectScope, Timestamp, Version, WrappedHostnameKey};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+pub const MAX_TUNNEL_HOSTNAMES: usize = 256;
+pub const MAX_TUNNEL_DELEGATIONS: usize = 256;
+/// Allow an earlier request with an uncertain result to become visible
+/// before making the final absence check.
+pub const TUNNEL_CLEANUP_RECHECK: u64 = 30;
+/// Time reserved for a provider operation dispatched by an earlier worker.
+pub const TUNNEL_DISPATCH_SECONDS: u64 = 30;
+pub const TUNNEL_STOP_GRACE: u64 = 5;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TunnelKeyKind {
+    User,
+    Account,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TunnelAccount {
+    pub account_id: String,
+    pub zone_id: String,
+    pub zone_name: String,
+    pub key_kind: TunnelKeyKind,
+}
+
+impl TunnelAccount {
+    pub fn contains(&self, hostname: &str) -> bool {
+        hostname == self.zone_name
+            || hostname
+                .strip_suffix(&self.zone_name)
+                .is_some_and(|prefix| prefix.ends_with('.'))
+    }
+
+    pub fn is_valid(&self) -> bool {
+        [&self.account_id, &self.zone_id].into_iter().all(|id| {
+            id.len() == 32
+                && id
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        }) && crate::replay_canonical_hostname(&self.zone_name).as_deref()
+            == Ok(self.zone_name.as_str())
+    }
+
+    pub fn same_scope(&self, other: &Self) -> bool {
+        self.account_id == other.account_id
+            && self.zone_id == other.zone_id
+            && self.zone_name == other.zone_name
+    }
+}
+
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TunnelDelegation {
+    pub project: ProjectScope,
+    pub name: String,
+    pub suffix: bool,
+}
+
+impl TunnelDelegation {
+    pub fn allows(&self, project: ProjectScope, name: &str) -> bool {
+        self.project == project
+            && (name == self.name
+                || self.suffix
+                    && name
+                        .strip_suffix(&self.name)
+                        .is_some_and(|prefix| prefix.ends_with('.')))
+    }
+}
+
+/// A successful read of the provider does not expose either credential to a person.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TunnelProvider {
+    pub account: TunnelAccount,
+    pub credential: Uuid,
+    pub key_revision: Version,
+    pub key: WrappedHostnameKey,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TunnelHandle {
+    pub intent: Uuid,
+    pub id: Option<String>,
+    pub token: Option<WrappedHostnameKey>,
+    pub empty_since: Option<Timestamp>,
+    pub checked_absent: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TunnelPublication {
+    pub route: Object,
+    pub hostname: String,
+    pub generation: Version,
+    /// Also used as the name of the node's private origin socket.
+    pub intent: Uuid,
+    pub dns_id: Option<String>,
+    pub withdrawing_since: Option<Timestamp>,
+    pub checked_absent: bool,
+    pub dns_conflict: bool,
+    pub origin_ready_until: Option<Timestamp>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TunnelRoute {
+    pub hostname: String,
+    pub origin: Uuid,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TunnelOriginGrant {
+    pub hostname: String,
+    pub origin: Uuid,
+    pub upstream: crate::IngressPublication,
+    pub hostname_connections: u16,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TunnelNodeGrant {
+    pub intent: Uuid,
+    pub until: Timestamp,
+    pub origins: Vec<TunnelOriginGrant>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TunnelConnector {
+    pub node: NodeActor,
+    pub until: Timestamp,
+    pub ready: bool,
+    pub stopping: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TunnelWait {
+    TunnelPending,
+    TokenPending,
+    ConnectorPending,
+    OnlyOneConnector,
+    OriginPending,
+    RoutesPending,
+    DnsPending,
+    DnsOccupied,
+    ProviderUnavailable,
+    ProviderRateLimited,
+    ProviderKeyDenied,
+    ProviderOwnershipChanged,
+    ProviderConfigurationInvalid,
+    SecretUnavailable,
+    Withdrawing,
+    Active,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(
+    tag = "operation",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
+pub enum TunnelEffect {
+    EnsureTunnel,
+    FetchToken,
+    SetRoutes { routes: Vec<TunnelRoute> },
+    EnsureDns { publication: Uuid },
+    RemoveDns { publication: Uuid },
+    RemoveTunnel,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(
+    tag = "result",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
+pub enum TunnelEffectResult {
+    Tunnel {
+        id: String,
+    },
+    Token {
+        token: WrappedHostnameKey,
+    },
+    Dns {
+        id: String,
+    },
+    Done,
+    Failed {
+        reason: TunnelWait,
+        retry_at: Timestamp,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TunnelDispatch {
+    pub worker: Uuid,
+    pub until: Timestamp,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TunnelState {
+    pub revision: Version,
+    pub provider: Option<TunnelProvider>,
+    pub tunnel: Option<TunnelHandle>,
+    pub delegations: Vec<TunnelDelegation>,
+    pub publications: Vec<TunnelPublication>,
+    pub connectors: Vec<TunnelConnector>,
+    pub routes: Vec<TunnelRoute>,
+    pub effect: Option<TunnelEffect>,
+    pub effect_number: Version,
+    pub dispatch: Option<TunnelDispatch>,
+    pub issue: Option<TunnelWait>,
+    pub retry_at: Timestamp,
+}
+
+impl TunnelState {
+    pub fn desired_routes(&self) -> Vec<TunnelRoute> {
+        self.publications
+            .iter()
+            .filter(|row| row.withdrawing_since.is_none() && !row.dns_conflict)
+            .map(|row| TunnelRoute {
+                hostname: row.hostname.clone(),
+                origin: row.intent,
+            })
+            .collect()
+    }
+
+    pub fn publication(&self, route: Object) -> Option<&TunnelPublication> {
+        self.publications.iter().find(|row| row.route == route)
+    }
+
+    /// The persisted effect takes precedence after a crash. Mutating provider
+    /// calls always use the intent and scope already in this record.
+    pub fn next_effect(&self, now: Timestamp) -> Option<TunnelEffect> {
+        if self.retry_at > now {
+            return None;
+        }
+        if let Some(effect) = &self.effect {
+            return Some(effect.clone());
+        }
+        let tunnel = self.tunnel.as_ref()?;
+        let desired = self.desired_routes();
+        if tunnel.id.is_none() {
+            if !desired.is_empty() {
+                return Some(TunnelEffect::EnsureTunnel);
+            }
+            if self
+                .publications
+                .iter()
+                .any(|row| row.withdrawing_since.is_some())
+            {
+                return None;
+            }
+        }
+        if tunnel.id.is_some() && self.routes != desired {
+            return Some(TunnelEffect::SetRoutes { routes: desired });
+        }
+        if !self.routes.is_empty() && tunnel.token.is_none() {
+            return Some(TunnelEffect::FetchToken);
+        }
+        for row in &self.publications {
+            if let Some(withdrawing) = row.withdrawing_since {
+                if tunnel.id.is_some()
+                    && (row.dns_id.is_some()
+                        || !row.checked_absent
+                        || now >= withdrawing.saturating_add(TUNNEL_CLEANUP_RECHECK))
+                {
+                    return Some(TunnelEffect::RemoveDns {
+                        publication: row.intent,
+                    });
+                }
+            } else if !row.dns_conflict
+                && row.dns_id.is_none()
+                && row.origin_ready_until.is_some_and(|until| now < until)
+                && self
+                    .connectors
+                    .iter()
+                    .any(|node| node.ready && !node.stopping && now < node.until)
+            {
+                return Some(TunnelEffect::EnsureDns {
+                    publication: row.intent,
+                });
+            }
+        }
+        if self.publications.is_empty()
+            && self
+                .connectors
+                .iter()
+                .all(|node| node.stopping && now >= node.until.saturating_add(TUNNEL_STOP_GRACE))
+            && tunnel.empty_since.is_some_and(|since| {
+                !tunnel.checked_absent || now >= since.saturating_add(TUNNEL_CLEANUP_RECHECK)
+            })
+        {
+            return Some(TunnelEffect::RemoveTunnel);
+        }
+        None
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(
+    tag = "operation",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
+pub enum TunnelMutation {
+    Configure {
+        provider: TunnelProvider,
+        expected_revision: Version,
+    },
+    Delegate {
+        delegation: TunnelDelegation,
+        allowed: bool,
+    },
+    Claim {
+        route: Object,
+        route_generation: Version,
+        intent: Uuid,
+    },
+    Withdraw {
+        route: Object,
+    },
+    RemoveProvider,
+    Begin {
+        expected_revision: Version,
+        effect: TunnelEffect,
+        worker: Uuid,
+    },
+    Resume {
+        expected_revision: Version,
+        worker: Uuid,
+    },
+    Complete {
+        expected_revision: Version,
+        worker: Uuid,
+        result: TunnelEffectResult,
+    },
+    Assign {
+        expected_revision: Version,
+        nodes: Vec<NodeActor>,
+    },
+}
+
+impl TunnelMutation {
+    pub fn internal(&self) -> bool {
+        matches!(
+            self,
+            Self::Begin { .. } | Self::Resume { .. } | Self::Complete { .. } | Self::Assign { .. }
+        )
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TunnelQuery {
+    Work,
+    Candidates,
+    Operator,
+    Publication(Object),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TunnelStatus {
+    pub account: Option<TunnelAccount>,
+    pub key_revision: Version,
+    pub https_ends_at_provider: bool,
+    pub security_notice: String,
+    pub hostnames: Vec<TunnelHostnameStatus>,
+    pub connectors: Vec<TunnelConnector>,
+    pub delegations: Vec<TunnelDelegation>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TunnelHostnameStatus {
+    pub hostname: String,
+    pub route_id: Uuid,
+    pub generation: Version,
+    pub reason: TunnelWait,
+}

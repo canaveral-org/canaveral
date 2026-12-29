@@ -188,6 +188,10 @@ enum Endpoint {
     SharedWebListeners,
     Hostname,
     HostnameVerification,
+    TunnelProvider,
+    ConfigureTunnel,
+    TunnelDelegations,
+    TunnelPublication,
     IngressLimits,
     IngressAddresses,
     IngressDelegation,
@@ -886,7 +890,14 @@ async fn dispatch<S: Store + 'static>(
     // advance it. A read is refused at once. A command is refused only as new
     // work: a retry of an operation that already committed replays its
     // receipt first, as apply would.
-    let clock_frozen = environment::requires_clock(endpoint, protected)
+    let clock_frozen = (environment::requires_clock(endpoint, protected)
+        || matches!(
+            endpoint,
+            Endpoint::TunnelProvider
+                | Endpoint::ConfigureTunnel
+                | Endpoint::TunnelPublication
+                | Endpoint::TunnelDelegations
+        ))
         && !state
             .store
             .ephemeral_clock_available()
@@ -964,6 +975,10 @@ async fn dispatch<S: Store + 'static>(
     };
     let node = cluster::node(&state, endpoint, credentials.actor, &ids).await?;
     let request = Request::from_parts(parts, body);
+    if matches!(endpoint, Endpoint::ConfigureTunnel) {
+        return network::configure_tunnel(&state, credentials.actor, id, clock_frozen, request)
+            .await;
+    }
     if matches!(endpoint, Endpoint::Login) {
         return identity::sign_in(&state, &credentials, &ids, request, id).await;
     }
@@ -995,6 +1010,7 @@ async fn dispatch<S: Store + 'static>(
         Some(fingerprint) => fingerprint,
         None => input::fingerprint(&mutation, actor, if_match)?,
     };
+    let mutation = network::bind_tunnel_intent(mutation);
     let mutation = compute::protect_vm_create(state.store.as_ref(), mutation).await?;
     let command = CommandV2 {
         actor,
@@ -1013,7 +1029,16 @@ async fn dispatch<S: Store + 'static>(
         // still gets its receipt; only new work is refused.
         state.replay(command).await?.ok_or(refused)?
     } else {
-        state.propose(command).await?
+        match state.propose(command).await {
+            Err(error)
+                if matches!(endpoint, Endpoint::TunnelProvider)
+                    && error.0 == ErrorCode::TunnelProviderInUse =>
+            {
+                let detail = network::tunnel_removal_detail(&state, actor).await?;
+                return Ok(error.with_detail(detail));
+            }
+            outcome => outcome?,
+        }
     };
     let (outcome, expiry) = match outcome {
         Applied::Timed {

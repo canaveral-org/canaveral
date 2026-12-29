@@ -12,6 +12,7 @@ mod container;
 mod mesh_authority;
 mod model;
 pub mod network;
+pub use canaveral_domain_network::tunnel;
 mod operation;
 mod permanent;
 pub mod persistence;

@@ -30,9 +30,19 @@ const CONFIRMED_LAUNCHES: usize = 1024;
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "call", rename_all = "snake_case", deny_unknown_fields)]
 enum Call {
-    StartV1 { dispatch: Box<RemoteDispatch> },
-    ObserveV1 { dispatch: Box<RemoteDispatch> },
-    AcknowledgeTerminalV1 { progress: RemoteProgress },
+    StartV1 {
+        dispatch: Box<RemoteDispatch>,
+    },
+    ObserveV1 {
+        dispatch: Box<RemoteDispatch>,
+    },
+    AcknowledgeTerminalV1 {
+        progress: RemoteProgress,
+    },
+    #[cfg(target_os = "linux")]
+    TunnelV1 {
+        update: Option<super::tunnel::Update>,
+    },
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -42,6 +52,10 @@ enum Answer {
         result: RemoteResult,
     },
     Acknowledged,
+    #[cfg(target_os = "linux")]
+    Tunnel {
+        ready: Option<bool>,
+    },
     /// The executor did not take the call. The caller may repeat it.
     Held,
 }
@@ -196,11 +210,19 @@ impl Drop for Door {
 /// One call at a time and in order: a later call sees every earlier launch,
 /// and a slow or silent caller delays only the daemon itself.
 async fn serve(listener: UnixListener, account: u32, queue: Queue) {
+    #[cfg(target_os = "linux")]
+    let tunnel = super::tunnel::Local::open(account).await;
     loop {
         match listener.accept().await {
             Ok((connection, _)) => {
                 // A task of its own, so a panic ends one call only.
-                let call = tokio::spawn(answer(connection, account, queue.clone()));
+                let call = tokio::spawn(answer(
+                    connection,
+                    account,
+                    queue.clone(),
+                    #[cfg(target_os = "linux")]
+                    tunnel.as_ref().map(super::tunnel::Local::port),
+                ));
                 let error = match call.await {
                     Ok(Ok(())) => continue,
                     Ok(Err(error)) => error.to_string(),
@@ -218,7 +240,12 @@ async fn serve(listener: UnixListener, account: u32, queue: Queue) {
     }
 }
 
-async fn answer(mut connection: UnixStream, account: u32, queue: Queue) -> Result<(), Failure> {
+async fn answer(
+    mut connection: UnixStream,
+    account: u32,
+    queue: Queue,
+    #[cfg(target_os = "linux")] tunnel: Option<super::tunnel::Port>,
+) -> Result<(), Failure> {
     let caller = connection.peer_cred().map_err(|_| Failure::Network)?.uid();
     if caller != account {
         return Err(local("host_executor_caller_refused"));
@@ -226,7 +253,13 @@ async fn answer(mut connection: UnixStream, account: u32, queue: Queue) -> Resul
     let call = tokio::time::timeout(FRAME_BOUND, read_frame(&mut connection, FRAME_LIMIT))
         .await
         .map_err(|_| Failure::Network)??;
-    let answer = perform(&queue, call).await;
+    let answer = match call {
+        #[cfg(target_os = "linux")]
+        Call::TunnelV1 { update } => Answer::Tunnel {
+            ready: tunnel.and_then(|port| port.call(update)),
+        },
+        call => perform(&queue, call).await,
+    };
     tokio::time::timeout(
         FRAME_BOUND,
         write_frame(&mut connection, &answer, FRAME_LIMIT),
@@ -238,6 +271,8 @@ async fn answer(mut connection: UnixStream, account: u32, queue: Queue) -> Resul
 async fn perform(queue: &Queue, call: Call) -> Answer {
     use placement::Executor as _;
     match call {
+        #[cfg(target_os = "linux")]
+        Call::TunnelV1 { .. } => Answer::Held,
         Call::StartV1 { dispatch } => {
             let (kept, permit) = (queue.clone(), dispatch.work.permit.id);
             let room = tokio::task::spawn_blocking(move || kept.has_room(permit)).await;
@@ -492,6 +527,26 @@ pub(in crate::node_enrolment) fn configured(
     opened
         .inspect_err(|error| tracing::error!(%error, "host executor unavailable"))
         .ok()
+}
+
+#[cfg(target_os = "linux")]
+pub(in crate::node_enrolment) async fn tunnel_call(
+    update: Option<super::tunnel::Update>,
+) -> Option<bool> {
+    let socket = PathBuf::from(std::env::var_os(SOCKET)?);
+    if !socket.is_absolute() {
+        return None;
+    }
+    match tokio::time::timeout(
+        Duration::from_millis(250),
+        Client::new(socket, 0).exchange(Call::TunnelV1 { update }),
+    )
+    .await
+    .ok()?
+    {
+        Some(Answer::Tunnel { ready }) => ready,
+        _ => None,
+    }
 }
 
 #[cfg(test)]

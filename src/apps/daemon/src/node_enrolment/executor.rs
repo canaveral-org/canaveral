@@ -18,7 +18,9 @@ pub(crate) fn is_configured() -> bool {
 }
 
 #[cfg(target_os = "linux")]
-pub(super) use socket::configured;
+pub(super) use socket::{configured, tunnel_call};
+#[cfg(target_os = "linux")]
+pub(super) mod tunnel;
 
 /// The daemon's side of the socket, for a fixture with one account.
 #[cfg(all(test, target_os = "linux", feature = "native-host-fixture"))]

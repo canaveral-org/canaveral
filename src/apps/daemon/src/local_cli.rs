@@ -78,6 +78,12 @@ enum Operation {
         about = "Check, fetch, run, configure or release the container runtime of a Linux host"
     )]
     HostRuntime(crate::host_runtime::HostRuntime),
+    /// Install the pinned tunnel connector on a Linux ingress host.
+    #[cfg(target_os = "linux")]
+    InstallTunnelConnector {
+        #[arg(long, default_value = "canaveral-core")]
+        ingress_account: String,
+    },
     #[command(about = "Run the independent supervisor for dedicated Linux container executions")]
     HostExecutor(crate::node_enrolment::executor::Worker),
     #[command(
@@ -260,6 +266,24 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
         // It never returns while it holds deadlines.
         Operation::HostKeeper(keeper) => keeper.run().map(Some),
         Operation::HostRuntime(runtime) => runtime.run().map(Some),
+        #[cfg(target_os = "linux")]
+        Operation::InstallTunnelConnector { ingress_account } => {
+            let uid = nix::unistd::User::from_name(&ingress_account)
+                .ok()
+                .flatten()
+                .filter(|user| !user.uid.is_root())
+                .ok_or_else(|| crate::local("tunnel ingress account is unavailable"))?
+                .uid;
+            tokio::task::spawn_blocking(move || {
+                canaverald::tunnel::connector::install(uid.as_raw())
+            })
+            .await
+            .map_err(|_| crate::local("tunnel connector install stopped"))?
+            .map_err(|error| Failure::Startup(error.to_string()))?;
+            Ok(Some(
+                json!({"installed": true, "restartRequired": ["canaveral-executor.service", "canaveral-core.service"]}),
+            ))
+        }
         Operation::HostExecutorClearNamespace(clear) => clear.run().map(Some),
         Operation::HostExecutorTrustControl(trust) => trust.run().map(Some),
         Operation::HostExecutor(worker) => {

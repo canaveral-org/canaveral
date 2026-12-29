@@ -354,6 +354,18 @@ pub enum ErrorCode {
     SystemImageInUse,
     /// `system_image_quota`
     SystemImageQuota,
+    /// `tunnel_hostname_not_delegated`
+    TunnelHostnameNotDelegated,
+    /// `tunnel_provider_configuration_invalid`
+    TunnelProviderConfigurationInvalid,
+    /// `tunnel_provider_in_use`
+    TunnelProviderInUse,
+    /// `tunnel_provider_key_denied`
+    TunnelProviderKeyDenied,
+    /// `tunnel_provider_missing`
+    TunnelProviderMissing,
+    /// `tunnel_scope_changed`
+    TunnelScopeChanged,
     /// `unauthenticated`
     Unauthenticated,
     /// `unavailable`
@@ -585,6 +597,12 @@ impl ErrorCode {
         Self::StaleIncarnation,
         Self::SystemImageInUse,
         Self::SystemImageQuota,
+        Self::TunnelHostnameNotDelegated,
+        Self::TunnelProviderConfigurationInvalid,
+        Self::TunnelProviderInUse,
+        Self::TunnelProviderKeyDenied,
+        Self::TunnelProviderMissing,
+        Self::TunnelScopeChanged,
         Self::Unauthenticated,
         Self::Unavailable,
         Self::UnsupportedMediaType,
@@ -788,6 +806,12 @@ impl ErrorCode {
             Self::StaleIncarnation => "stale_incarnation",
             Self::SystemImageInUse => "system_image_in_use",
             Self::SystemImageQuota => "system_image_quota",
+            Self::TunnelHostnameNotDelegated => "tunnel_hostname_not_delegated",
+            Self::TunnelProviderConfigurationInvalid => "tunnel_provider_configuration_invalid",
+            Self::TunnelProviderInUse => "tunnel_provider_in_use",
+            Self::TunnelProviderKeyDenied => "tunnel_provider_key_denied",
+            Self::TunnelProviderMissing => "tunnel_provider_missing",
+            Self::TunnelScopeChanged => "tunnel_scope_changed",
             Self::Unauthenticated => "unauthenticated",
             Self::Unavailable => "unavailable",
             Self::UnsupportedMediaType => "unsupported_media_type",
@@ -994,6 +1018,12 @@ impl From<&str> for ErrorCode {
             "stale_incarnation" => Self::StaleIncarnation,
             "system_image_in_use" => Self::SystemImageInUse,
             "system_image_quota" => Self::SystemImageQuota,
+            "tunnel_hostname_not_delegated" => Self::TunnelHostnameNotDelegated,
+            "tunnel_provider_configuration_invalid" => Self::TunnelProviderConfigurationInvalid,
+            "tunnel_provider_in_use" => Self::TunnelProviderInUse,
+            "tunnel_provider_key_denied" => Self::TunnelProviderKeyDenied,
+            "tunnel_provider_missing" => Self::TunnelProviderMissing,
+            "tunnel_scope_changed" => Self::TunnelScopeChanged,
             "unauthenticated" => Self::Unauthenticated,
             "unavailable" => Self::Unavailable,
             "unsupported_media_type" => Self::UnsupportedMediaType,

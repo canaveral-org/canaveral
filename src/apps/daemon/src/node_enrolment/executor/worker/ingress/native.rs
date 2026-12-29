@@ -611,6 +611,7 @@ async fn routed_ingress_admits_exact_ports_and_withdraws_before_address_reuse() 
         hostname_http: Vec::new(),
         hostname_https: Vec::new(),
         hostname_upstreams: Vec::new(),
+        tunnel: None,
         publications: vec![IngressPublication {
             route,
             generation: 1,
@@ -1930,6 +1931,7 @@ async fn revocation_trial(with_vm: bool) {
             hostname_http: Vec::new(),
             hostname_https: Vec::new(),
             hostname_upstreams: Vec::new(),
+            tunnel: None,
             publications: vec![
                 publication(
                     retained,

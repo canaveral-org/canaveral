@@ -741,6 +741,7 @@ pub(crate) fn migrate_snapshot_format(
             | b"CNVSNP77"
             | b"CNVSNP78"
             | b"CNVSNP79"
+            | b"CNVSNP80"
     ) {
         return Err(invalid("unsupported snapshot format"));
     }

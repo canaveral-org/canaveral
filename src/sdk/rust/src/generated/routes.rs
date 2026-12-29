@@ -228,6 +228,46 @@ pub(crate) const CHANGE_SETTING: Route = Route {
     body: true,
 };
 
+/// `getTunnel`: `GET /installation/tunnel`
+pub(crate) const GET_TUNNEL: Route = Route {
+    operation_id: "getTunnel",
+    method: "GET",
+    path: "/installation/tunnel",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
+/// `configureTunnel`: `PUT /installation/tunnel`
+pub(crate) const CONFIGURE_TUNNEL: Route = Route {
+    operation_id: "configureTunnel",
+    method: "PUT",
+    path: "/installation/tunnel",
+    query: &[],
+    versioned: false,
+    body: true,
+};
+
+/// `removeTunnelProvider`: `DELETE /installation/tunnel`
+pub(crate) const REMOVE_TUNNEL_PROVIDER: Route = Route {
+    operation_id: "removeTunnelProvider",
+    method: "DELETE",
+    path: "/installation/tunnel",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
+/// `setTunnelDelegation`: `PUT /installation/tunnel/delegations`
+pub(crate) const SET_TUNNEL_DELEGATION: Route = Route {
+    operation_id: "setTunnelDelegation",
+    method: "PUT",
+    path: "/installation/tunnel/delegations",
+    query: &[],
+    versioned: false,
+    body: true,
+};
+
 /// `listJoinTokens`: `GET /join-tokens`
 pub(crate) const LIST_JOIN_TOKENS: Route = Route {
     operation_id: "listJoinTokens",
@@ -1488,6 +1528,36 @@ pub(crate) const WITHDRAW_INGRESS: Route = Route {
     body: false,
 };
 
+/// `getTunneledHostname`: `GET /organisations/{organisationId}/projects/{projectId}/routes/{resourceId}/tunnel`
+pub(crate) const GET_TUNNELED_HOSTNAME: Route = Route {
+    operation_id: "getTunneledHostname",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/routes/{resourceId}/tunnel",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
+/// `publishTunneledHostname`: `PUT /organisations/{organisationId}/projects/{projectId}/routes/{resourceId}/tunnel`
+pub(crate) const PUBLISH_TUNNELED_HOSTNAME: Route = Route {
+    operation_id: "publishTunneledHostname",
+    method: "PUT",
+    path: "/organisations/{organisationId}/projects/{projectId}/routes/{resourceId}/tunnel",
+    query: &[],
+    versioned: false,
+    body: true,
+};
+
+/// `withdrawTunneledHostname`: `DELETE /organisations/{organisationId}/projects/{projectId}/routes/{resourceId}/tunnel`
+pub(crate) const WITHDRAW_TUNNELED_HOSTNAME: Route = Route {
+    operation_id: "withdrawTunneledHostname",
+    method: "DELETE",
+    path: "/organisations/{organisationId}/projects/{projectId}/routes/{resourceId}/tunnel",
+    query: &[],
+    versioned: true,
+    body: false,
+};
+
 /// `listSecrets`: `GET /organisations/{organisationId}/projects/{projectId}/secrets`
 pub(crate) const LIST_SECRETS: Route = Route {
     operation_id: "listSecrets",
@@ -2122,6 +2192,10 @@ pub(crate) const ROUTES: &[Route] = &[
     LIST_SETTING_CHANGES,
     LIST_SETTINGS,
     CHANGE_SETTING,
+    GET_TUNNEL,
+    CONFIGURE_TUNNEL,
+    REMOVE_TUNNEL_PROVIDER,
+    SET_TUNNEL_DELEGATION,
     LIST_JOIN_TOKENS,
     CREATE_JOIN_TOKEN,
     REVOKE_JOIN_TOKEN,
@@ -2248,6 +2322,9 @@ pub(crate) const ROUTES: &[Route] = &[
     GET_INGRESS_PUBLICATION,
     PUBLISH_INGRESS,
     WITHDRAW_INGRESS,
+    GET_TUNNELED_HOSTNAME,
+    PUBLISH_TUNNELED_HOSTNAME,
+    WITHDRAW_TUNNELED_HOSTNAME,
     LIST_SECRETS,
     GET_SECRET,
     CREATE_SECRET,

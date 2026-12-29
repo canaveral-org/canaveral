@@ -137,6 +137,7 @@ pub struct EphemeralExpiryPage {
 pub enum QueryKind {
     Ingress(crate::IngressQuery),
     Hostname(crate::HostnameQuery),
+    Tunnel(crate::tunnel::TunnelQuery),
     ServicePlacement {
         object: Object,
         replica: u16,
@@ -464,6 +465,9 @@ pub struct GrantCandidatePage {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum View {
+    TunnelState(Box<crate::tunnel::TunnelState>),
+    TunnelCandidates(Vec<crate::NodeActor>),
+    TunnelStatus(Box<crate::tunnel::TunnelStatus>),
     IngressLimits(crate::IngressLimits),
     IngressAddresses(Vec<std::net::IpAddr>),
     IngressDelegation(Vec<crate::IngressPortRange>),

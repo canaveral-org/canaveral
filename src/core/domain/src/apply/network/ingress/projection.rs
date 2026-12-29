@@ -1,5 +1,5 @@
 use super::{addresses, budget, claim, delegated, limits, route_project, routes, save_claim};
-use crate::apply::network::{hostname, ports, EndpointGrants};
+use crate::apply::network::{hostname, ports, tunnel, EndpointGrants};
 use crate::apply::{
     committed_project_network, maintenance, permanent, Applied, Decision, Identity, Plan, Reader,
     Record, RecordKey,
@@ -22,6 +22,7 @@ pub(super) struct Refresh<'a> {
     pub(super) observations: &'a IngressObservations,
     pub(super) challenge_ack: Option<Version>,
     pub(super) serves_https: bool,
+    pub(super) connector_ready: Option<bool>,
 }
 
 pub(super) fn issue(
@@ -33,6 +34,7 @@ pub(super) fn issue(
         observations,
         challenge_ack,
         serves_https,
+        connector_ready,
     }: Refresh<'_>,
     grants: &impl EndpointGrants,
 ) -> Decision<Plan> {
@@ -200,7 +202,7 @@ pub(super) fn issue(
         serves_https,
         &mut withdrawals,
     )?;
-    if serves_https {
+    if serves_https || connector_ready.is_some() {
         hostname::upstream::reserve(
             reader,
             &mut plan,
@@ -236,18 +238,49 @@ pub(super) fn issue(
             lifetime.not_before <= clock && clock < lifetime.expires_at
         });
     }
+    let mut tunnel = tunnel::project(
+        reader,
+        &mut plan,
+        &host,
+        clock,
+        grant_deadline,
+        connector_ready,
+        &reported,
+        grants,
+    )?;
     let shares = budget::shares(
         reader,
         node,
         candidates
             .iter()
             .map(|(project, _, _)| *project)
-            .chain(https.iter().map(|(project, _)| *project)),
+            .chain(https.iter().map(|(project, _)| *project))
+            .chain(tunnel.iter().flat_map(|grant| {
+                grant
+                    .origins
+                    .iter()
+                    .filter_map(|origin| origin.upstream.route.collection.project())
+            })),
         limits.project_connections,
         clock,
         grant_deadline,
         &mut plan,
     )?;
+    if let Some(grant) = &mut tunnel {
+        grant.origins.retain_mut(|origin| {
+            let Some(share) = origin
+                .upstream
+                .route
+                .collection
+                .project()
+                .and_then(|project| shares.get(&project))
+            else {
+                return false;
+            };
+            origin.upstream.project_connections = *share;
+            *share > 0
+        });
+    }
     let mut hostname_https = Vec::new();
     let mut hostname_upstreams = Vec::new();
     for (project, mut grant) in https {
@@ -335,6 +368,7 @@ pub(super) fn issue(
         hostname_http,
         hostname_https,
         hostname_upstreams,
+        tunnel,
     }));
     Ok(plan)
 }

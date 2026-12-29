@@ -381,6 +381,7 @@ async fn ingress_forwards_only_retained_backends_after_expiry_and_complete_catch
         hostname_http: Vec::new(),
         hostname_https: Vec::new(),
         hostname_upstreams: Vec::new(),
+        tunnel: None,
     };
     let snapshot = |nonce, mesh_revision, projection| {
         Ok(Reply {
@@ -390,6 +391,7 @@ async fn ingress_forwards_only_retained_backends_after_expiry_and_complete_catch
             projection: Some(Box::new(projection)),
             mesh_revision: Some(mesh_revision),
             certificate: None,
+            tunnel_token: None,
         })
     };
 

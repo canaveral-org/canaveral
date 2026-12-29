@@ -14,6 +14,7 @@ use uuid::Uuid;
 pub struct WrappingKey {
     cipher: LessSafeKey,
     check_tag: [u8; 32],
+    tunnel_fingerprints: ring::hmac::Key,
 }
 
 /// A local key whose check tag matches the installation's write-once record.
@@ -31,6 +32,10 @@ impl WrappingKey {
         let tag = ring::hmac::sign(&key, b"canaveral-hostname-wrapping-key-check-v1");
         Self {
             cipher,
+            tunnel_fingerprints: ring::hmac::Key::new(
+                ring::hmac::HMAC_SHA256,
+                ring::hmac::sign(&key, b"canaveral-tunnel-request-fingerprint-v1").as_ref(),
+            ),
             check_tag: tag.as_ref().try_into().expect("fixed HMAC length"),
         }
     }
@@ -157,7 +162,51 @@ impl WrappingKey {
     }
 }
 
+fn tunnel_aad(installation: Uuid, id: Uuid, connector: bool) -> Vec<u8> {
+    let mut aad = b"canaveral-tunnel-secret-v1".to_vec();
+    aad.extend_from_slice(installation.as_bytes());
+    aad.extend_from_slice(id.as_bytes());
+    aad.push(u8::from(connector));
+    aad
+}
+
 impl CheckedWrappingKey<'_> {
+    pub fn tunnel_fingerprint(
+        &self,
+        id: Uuid,
+        context: &[u8],
+        secret: &[u8],
+    ) -> canaveral_domain::Fingerprint {
+        let mut mac = ring::hmac::Context::with_key(&self.key.tunnel_fingerprints);
+        mac.update(&tunnel_aad(self.installation, id, false));
+        mac.update(&(context.len() as u64).to_be_bytes());
+        mac.update(context);
+        mac.update(secret);
+        canaveral_domain::Fingerprint::from_keyed_tag(
+            mac.sign().as_ref().try_into().expect("fixed HMAC length"),
+        )
+    }
+
+    pub fn seal_tunnel_secret(
+        &self,
+        id: Uuid,
+        connector: bool,
+        value: &[u8],
+    ) -> Result<WrappedHostnameKey, AuthorityError> {
+        self.key
+            .seal(&tunnel_aad(self.installation, id, connector), value)
+    }
+
+    pub fn open_tunnel_secret(
+        &self,
+        id: Uuid,
+        connector: bool,
+        value: &WrappedHostnameKey,
+    ) -> Result<Zeroizing<Vec<u8>>, AuthorityError> {
+        self.key
+            .open(&tunnel_aad(self.installation, id, connector), value)
+    }
+
     /// The caller commits this update before using the key to sign the CSR.
     /// Each attempt generates a distinct leaf key.
     pub fn prepare_finalise(

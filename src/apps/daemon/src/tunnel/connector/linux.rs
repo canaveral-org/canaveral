@@ -96,16 +96,8 @@ pub fn install(ingress_uid: u32) -> io::Result<()> {
             ));
         }
     }
-    let user = account()?;
+    layout(ingress_uid)?;
     let (arch, bytes, sha) = pin()?;
-    directory(Path::new(PROGRAMS), Uid::ROOT, Gid::ROOT, 0o755)?;
-    directory(Path::new(ROOT), Uid::ROOT, Gid::ROOT, 0o755)?;
-    directory(
-        &Path::new(ROOT).join("origin"),
-        Uid::from_raw(ingress_uid),
-        Gid::from_raw(user.gid.as_raw()),
-        0o2710,
-    )?;
     let program = program();
     if verified(&program, bytes, sha).is_ok() {
         return Ok(());
@@ -120,6 +112,25 @@ pub fn install(ingress_uid: u32) -> io::Result<()> {
     staging.as_file().sync_all()?;
     staging.persist(&program)?;
     verified(&program, bytes, sha)
+}
+
+fn layout(ingress_uid: u32) -> io::Result<()> {
+    let user = account()?;
+    directory(Path::new(PROGRAMS), Uid::ROOT, Gid::ROOT, 0o755)?;
+    directory(Path::new(ROOT), Uid::ROOT, Gid::ROOT, 0o755)?;
+    directory(
+        &Path::new(ROOT).join("origin"),
+        Uid::from_raw(ingress_uid),
+        Gid::from_raw(user.gid.as_raw()),
+        0o2710,
+    )
+}
+
+/// Recreate the volatile private directories at each executor startup.
+pub fn prepare_local(ingress_uid: u32) -> io::Result<()> {
+    let (_, bytes, sha) = pin()?;
+    verified(&program(), bytes, sha)?;
+    layout(ingress_uid)
 }
 
 fn account() -> io::Result<User> {

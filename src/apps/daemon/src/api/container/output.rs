@@ -496,6 +496,7 @@ mod tests {
             Some(Diagnostics {
                 incarnation: controller.incarnation,
                 hostname_resolver: Arc::new(crate::api::hostname::SystemResolver),
+                tunnel_credentials: None,
                 acme_directory: crate::acme::Directory::default(),
                 enrolment_address: None,
                 node_id: controller.node_id,

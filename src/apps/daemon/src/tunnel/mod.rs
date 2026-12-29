@@ -7,6 +7,8 @@ use zeroize::Zeroizing;
 pub mod cloudflare;
 #[cfg(any(target_os = "linux", test))]
 pub mod connector;
+pub mod credentials;
+pub mod reconcile;
 
 /// The caller commits a random intent before the first provider call and keeps
 /// it until deletion is confirmed. An ID, once learned, must be remembered.

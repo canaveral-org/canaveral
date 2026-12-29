@@ -34,6 +34,30 @@ crate::operations::operations! {
     set_ingress_limits: SET_INGRESS_LIMITS
         () json [body: crate::types::IngressLimits]
         -> ();
+    /// Read the tunnel provider, delegated names and status.
+    ///
+    /// `getTunnel`: `GET /installation/tunnel`
+    get_tunnel: GET_TUNNEL
+        ()
+        -> crate::types::ManagedTunnelStatus;
+    /// Configure the Cloudflare Tunnel provider or replace its API token.
+    ///
+    /// `configureTunnel`: `PUT /installation/tunnel`
+    configure_tunnel: CONFIGURE_TUNNEL
+        () json [body: crate::types::ConfigureTunnelInput]
+        -> ();
+    /// Remove an unused tunnel provider.
+    ///
+    /// `removeTunnelProvider`: `DELETE /installation/tunnel`
+    remove_tunnel_provider: REMOVE_TUNNEL_PROVIDER
+        ()
+        -> ();
+    /// Grant or revoke a tunnel hostname or suffix for a project.
+    ///
+    /// `setTunnelDelegation`: `PUT /installation/tunnel/delegations`
+    set_tunnel_delegation: SET_TUNNEL_DELEGATION
+        () json [body: crate::types::TunnelDelegationInput]
+        -> ();
     /// Read ingress addresses.
     ///
     /// `getIngressAddresses`: `GET /nodes/{nodeId}/ingress-addresses`
@@ -158,6 +182,24 @@ crate::operations::operations! {
     ///
     /// `withdrawIngress`: `DELETE /organisations/{organisationId}/projects/{projectId}/routes/{resourceId}/publication`
     withdraw_ingress: WITHDRAW_INGRESS
+        (organisation_id, project_id, resource_id) if_match [version]
+        -> ();
+    /// Read the tunnel publication status of a route.
+    ///
+    /// `getTunneledHostname`: `GET /organisations/{organisationId}/projects/{projectId}/routes/{resourceId}/tunnel`
+    get_tunneled_hostname: GET_TUNNELED_HOSTNAME
+        (organisation_id, project_id, resource_id)
+        -> crate::types::ManagedTunnelStatus;
+    /// Publish a public HTTPS route through the tunnel.
+    ///
+    /// `publishTunneledHostname`: `PUT /organisations/{organisationId}/projects/{projectId}/routes/{resourceId}/tunnel`
+    publish_tunneled_hostname: PUBLISH_TUNNELED_HOSTNAME
+        (organisation_id, project_id, resource_id) json [body: crate::types::PublishTunneledHostnameInput]
+        -> ();
+    /// Withdraw the tunnel publication of a route.
+    ///
+    /// `withdrawTunneledHostname`: `DELETE /organisations/{organisationId}/projects/{projectId}/routes/{resourceId}/tunnel`
+    withdraw_tunneled_hostname: WITHDRAW_TUNNELED_HOSTNAME
         (organisation_id, project_id, resource_id) if_match [version]
         -> ();
 }

@@ -13,6 +13,7 @@ mod ingress;
 mod mesh_admission;
 mod ports;
 mod records;
+mod tunnel;
 
 pub use ingress::IngressBudget;
 pub(in crate::apply) use mesh_admission::{attest as attest_mesh, mesh_admitted, Gate};
@@ -32,13 +33,16 @@ pub(in crate::apply) fn guard(
     identity: Identity,
     mutation: &Mutation,
 ) -> Decision<()> {
+    tunnel::guard(reader, identity, mutation)?;
     hostname::guard(reader, identity, mutation)?;
     ingress::guard(reader, identity, mutation)
 }
 
 /// Whether Network owns `mutation`; [`prepare`] handles exactly these.
 pub(in crate::apply) fn owns(mutation: &Mutation) -> bool {
-    hostname_mutation(mutation) || ingress_mutation(mutation)
+    matches!(mutation, Mutation::Tunnel { .. })
+        || hostname_mutation(mutation)
+        || ingress_mutation(mutation)
 }
 
 fn hostname_mutation(mutation: &Mutation) -> bool {
@@ -82,7 +86,9 @@ pub(in crate::apply) fn prepare(
     command: &CommandV2,
     grants: &impl EndpointGrants,
 ) -> Decision<Plan> {
-    if hostname_mutation(&command.mutation) {
+    if let Mutation::Tunnel { command: step } = &command.mutation {
+        tunnel::prepare(reader, command, step, grants)
+    } else if hostname_mutation(&command.mutation) {
         hostname::prepare(reader, identity, command, grants)
     } else if ingress_mutation(&command.mutation) {
         ingress::prepare(reader, identity, command, grants)
@@ -94,6 +100,9 @@ pub(in crate::apply) fn prepare(
 /// The public route and policy action of a Network mutation, or `None` for
 /// a mutation whose access Network does not describe.
 pub(in crate::apply) fn access(mutation: &Mutation) -> Option<Decision<mutation::Access>> {
+    if let Mutation::Tunnel { command } = mutation {
+        return Some(tunnel::access(command));
+    }
     Some(match *mutation {
         Mutation::ClaimHostname { route, .. } => {
             ingress::route_access(route, operation::route(OperationId::ClaimHostname))
@@ -115,6 +124,14 @@ pub(in crate::apply) fn access(mutation: &Mutation) -> Option<Decision<mutation:
     })
 }
 
+pub(in crate::apply) fn read_tunnel(
+    reader: &impl Reader,
+    identity: Identity,
+    query: crate::tunnel::TunnelQuery,
+) -> Decision<View> {
+    tunnel::read(reader, identity, query)
+}
+
 pub(in crate::apply) fn read_hostname(
     reader: &impl Reader,
     identity: Identity,
@@ -134,7 +151,8 @@ pub(in crate::apply) fn read_ingress(
 
 /// Network's maintenance when the clock advances.
 pub(in crate::apply) fn maintain(tx: &mut impl Transaction, at: Timestamp) -> StorageResult<()> {
-    ingress::maintain(tx, at)
+    ingress::maintain(tx, at)?;
+    tunnel::maintain(tx, at)
 }
 
 pub(in crate::apply) fn limits(reader: &impl Reader) -> StorageResult<IngressLimits> {
@@ -169,7 +187,10 @@ pub(in crate::apply) fn public_address(
         return Err(StoreError::Corrupt.into());
     };
     match spec.listener {
-        RouteListener::Https { .. } => hostname::public_address(reader, route),
+        RouteListener::Https { .. } => match tunnel::public_address(reader, route)? {
+            Some(address) => Ok(Some(address)),
+            None => hostname::public_address(reader, route),
+        },
         RouteListener::Tcp { .. } => ingress::public_address(reader, route, value, grants),
     }
 }
