@@ -694,7 +694,11 @@ impl Render for LogView {
             .child(
                 div()
                     .flex()
-                    .flex_1()
+                    .flex_grow(1.)
+                    .flex_shrink(1.)
+                    // The choices go to a second row before the words of the
+                    // search are cut off.
+                    .flex_basis(kit::points(280.))
                     .min_w(kit::points(if self.compact { 190. } else { 160. }))
                     .items_center()
                     .gap(space)

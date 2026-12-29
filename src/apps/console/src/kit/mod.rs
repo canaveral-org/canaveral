@@ -186,6 +186,8 @@ pub fn scrollbar(id: &'static str, handle: &(impl ScrollbarHandle + Clone)) -> i
     Scrollbar::vertical(handle)
         .id(id)
         .mode(ScrollbarMode::Always)
+        // It lies on surfaces of more than one color.
+        .styles(|styles| styles.track(|track| track.bg(gpui_kit::transparent_black())))
 }
 
 /// Shows around `view` that the keyboard works in it. This is for one that
