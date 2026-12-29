@@ -32,6 +32,8 @@ pub const NO_ROOM_SET: &str = "No room set aside for new apps";
 pub const NOT_REPORTED: &str = "Not reported";
 pub const NOTHING_HERE: &str = "Nothing runs here";
 pub const HEALTHY: &str = "Healthy";
+/// The headline when nothing is wrong, but nobody knows how each machine is.
+pub const NO_ATTENTION: &str = "Nothing needs attention";
 /// At Remove, for a machine that is away with work on it.
 pub const REMOVE_AWAY: &str =
     "Nobody can see whether its apps still run there. If it may come back, wait for it.";
@@ -526,7 +528,9 @@ pub fn summary(map: &ClusterMap, work_known: bool) -> (Tone, String) {
     if !parts.is_empty() {
         return (worst, parts.join(" · "));
     }
-    let text = if work_known {
+    let text = if machines(|condition| condition == Condition::Unheard) > 0 {
+        NO_ATTENTION
+    } else if work_known {
         "Everything is healthy"
     } else {
         "Every machine is healthy"

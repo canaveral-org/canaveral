@@ -397,6 +397,7 @@ fn machine(
     usage: Option<&NodeUsage>,
     metrics: Option<&NodeMetrics>,
     now: u64,
+    answered: bool,
 ) -> Machine {
     let inventory = &node.inventory;
     let budget = &node.cluster.budgets.permanent;
@@ -429,14 +430,19 @@ fn machine(
         }
         condition => condition,
     };
+    // It never renews its record, so a new one says nothing about it either.
+    let control = if answered || current {
+        Condition::Control
+    } else {
+        Condition::Unheard
+    };
     let condition = match said {
         // What the cluster has on record about it holds without its reports.
         Condition::Away(_) if only_control => match condition(node, inventory.reported_at) {
             known @ (Condition::Fenced | Condition::Unwell | Condition::Draining) => known,
-            _ if current => Condition::Control,
-            _ => Condition::Unheard,
+            _ => control,
         },
-        Condition::Working if only_control => Condition::Control,
+        Condition::Working if only_control => control,
         // Nothing says that it is well, however new its record is. One that has
         // room set aside for apps can still lack the role that reports it.
         Condition::Working if inventory.health.is_none() => Condition::Unreported,
@@ -613,12 +619,14 @@ pub fn map(
     let mut machines: Vec<_> = nodes
         .iter()
         .map(|node| {
-            let now = if answered == Some(node.id) {
+            let answered = answered == Some(node.id);
+            let now = if answered {
                 node.inventory.reported_at
             } else {
                 now
             };
-            machine(node, usage.get(&node.id), metrics.get(&node.id), now)
+            let (usage, metrics) = (usage.get(&node.id), metrics.get(&node.id));
+            machine(node, usage, metrics, now, answered)
         })
         .collect();
     machines.sort_by_cached_key(|machine| {
@@ -853,6 +861,10 @@ fn place(map: &mut ClusterMap, work: &Work, listed: bool) {
             .sort_by(|a, b| (&a.name, a.app, a.kind).cmp(&(&b.name, b.app, b.kind)));
         let runs = machine.tiles.iter().any(|tile| tile.kind != Kind::Volume);
         machine.only_control &= !runs;
+        if runs && matches!(machine.condition, Condition::Control | Condition::Unheard) {
+            // It does more than that, so it should have said how it is.
+            machine.condition = Condition::Unreported;
+        }
         if work.hidden > 0 || runs {
             // Work that reserves nothing still uses the machine, so nothing
             // reserved does not say that it is empty.
@@ -1137,7 +1149,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_machine_that_only_runs_the_cluster_is_not_measured() {
-        use crate::model::text::map::summary;
+        use crate::model::text::map::{summary, NO_ATTENTION};
         let mut nodes = [node(ONE, "One", 1_100), node(TWO, "Two", 1_000)];
         assert!(!draw(&nodes, None, 1_100).machines[0].only_control);
         // As the first machine is: a role for work, and nothing to do it with.
@@ -1157,8 +1169,9 @@ pub(crate) mod tests {
         let map = draw(&nodes, None, 1_100);
         let two = map.machines.iter().find(|machine| machine.name == "Two");
         assert_eq!(two.unwrap().condition, Condition::Unheard);
-        // Its card says that, and it is no news.
-        assert_eq!(summary(&map, false), healthy);
+        // Its card says that. It is no news, and not healthy either.
+        let calm = (Tone::Active, NO_ATTENTION.to_owned());
+        assert_eq!(summary(&map, false), calm);
         // An app that runs there says that it is measured after all.
         let work = Work {
             services: vec![api(vec![on(TWO)], Vec::new(), json!([]))],
@@ -1166,6 +1179,8 @@ pub(crate) mod tests {
         };
         let map = draw(&nodes, Some(&work), 1_100);
         assert!(map.machines.iter().all(|machine| !machine.only_control));
+        let two = map.machines.iter().find(|machine| machine.name == "Two");
+        assert_eq!(two.unwrap().condition, Condition::Unreported);
     }
 
     #[test]
@@ -1308,10 +1323,10 @@ pub(crate) mod tests {
         };
         assert_eq!(condition(&nodes, "current"), Condition::Control);
         assert_eq!(condition(&nodes, "outdated"), Condition::Unheard);
-        // Nor is the one whose record is the newest.
+        // A record that is the newest says no more, because it is never renewed.
         nodes[1].inventory.reported_at = 1_100;
         assert_eq!(condition(&nodes, "current"), Condition::Control);
-        assert_eq!(condition(&nodes, "outdated"), Condition::Control);
+        assert_eq!(condition(&nodes, "outdated"), Condition::Unheard);
         // What is on record about it is said, however old it is.
         nodes[1].inventory.reported_at = 1_000;
         nodes[1].cluster.placement.fenced = true;
