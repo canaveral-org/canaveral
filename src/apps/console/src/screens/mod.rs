@@ -56,6 +56,8 @@ pub mod routes;
 pub mod scope;
 #[path = "../access/screens/secret_dialog.rs"]
 pub mod secret_dialog;
+#[path = "../storage/screens/secrets.rs"]
+pub mod secrets;
 #[path = "../dashboard/screens/sending.rs"]
 mod sending;
 #[path = "../compute/screens/service.rs"]
