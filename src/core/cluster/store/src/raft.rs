@@ -1617,6 +1617,10 @@ enum EncodedCommand {
     HostDrain {
         host_drain: RuleCommand,
     },
+    // Schema 92 returns the borrowed environments on a forcibly removed node.
+    FenceRemovedEphemerals {
+        fence_removed_ephemerals: RuleCommand,
+    },
     // Schema 90 keeps the settings that a service edit replaces.
     ServiceHistory {
         service_history: RuleCommand,
@@ -1725,6 +1729,13 @@ impl From<EncodedCommand> for Prepared {
                 command: Box::new(service_clients.command),
                 forwarded_by: service_clients.forwarded_by,
                 rules: CommandRules::ServiceClients,
+            },
+            EncodedCommand::FenceRemovedEphemerals {
+                fence_removed_ephemerals,
+            } => Self::Command {
+                command: Box::new(fence_removed_ephemerals.command),
+                forwarded_by: fence_removed_ephemerals.forwarded_by,
+                rules: CommandRules::FenceRemovedEphemerals,
             },
             EncodedCommand::ServiceHistory { service_history } => Self::Command {
                 command: Box::new(service_history.command),
@@ -1885,6 +1896,16 @@ impl From<Prepared> for EncodedCommand {
                 rules: CommandRules::ServiceClients,
             } => Self::ServiceClients {
                 service_clients: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::FenceRemovedEphemerals,
+            } => Self::FenceRemovedEphemerals {
+                fence_removed_ephemerals: RuleCommand {
                     forwarded_by,
                     command: *command,
                 },

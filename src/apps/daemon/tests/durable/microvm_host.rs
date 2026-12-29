@@ -11,6 +11,7 @@ struct Cluster {
     control: WorkingDirectory,
     member: WorkingDirectory,
     daemon: Daemon,
+    node: String,
     project: (String, String),
     config: PathBuf,
     root: PathBuf,
@@ -169,6 +170,7 @@ impl Cluster {
             control,
             member,
             daemon,
+            node,
             project: (organisation, project),
             config,
             root,
@@ -604,6 +606,79 @@ async fn an_agent_is_told_when_its_microvm_worker_stops_polling() {
     assert_eq!(gone["lease"]["endedAs"], "failed", "{gone}");
     assert!(gone["lease"].get("silentSince").is_none(), "{gone}");
     cluster.assert_nothing_left().await;
+}
+
+#[tokio::test]
+#[ignore = "requires root, KVM and tools/ci/microvm-fixture.sh"]
+async fn removing_a_lost_worker_tells_its_agent_and_returns_quota() {
+    let cluster = Cluster::new().await;
+    let host = cluster.host();
+    let mut policy = cluster.environment(&["policy"]).await;
+    policy["held"]["count"] = json!(1);
+    let path = cluster.control.path().join("ephemeral-policy.json");
+    private_file(&path, policy.to_string().as_bytes());
+    cluster
+        .environment(&["set-policy", "--spec", path.to_str().unwrap()])
+        .await;
+
+    let mut agent = Agent::new(&cluster, "Coder").await;
+    let id = Uuid::new_v4();
+    agent
+        .call(
+            "environment_request",
+            json!({
+                "requestId": id, "operationId": Uuid::new_v4(),
+                "kind": "linux_sandbox", "workloadKind": "general",
+                "image": IMAGE, "imageSource": "installation",
+                "architecture": std::env::consts::ARCH,
+                "resources": {"cpuMillicores": 1000, "memoryBytes": 256 << 20,
+                    "diskBytes": 128 << 20, "gpuMemoryBytes": 0},
+                "durationSeconds": 300, "access": [], "priority": 1, "preemptible": false,
+            }),
+        )
+        .await
+        .unwrap();
+    cluster.until(&id.to_string(), "ready").await;
+    let waiting = cluster.request(300).await;
+    assert_eq!(
+        cluster.environment(&["explain", &waiting]).await["reason"],
+        "ephemeral_quota"
+    );
+
+    drop(host);
+    std::fs::write(cluster.cgroup.join("cgroup.kill"), "1").unwrap();
+    let node = &cluster.node;
+    let version = cluster
+        .daemon
+        .cli(&cluster.control, &["node", "show", node])
+        .await["version"]
+        .to_string();
+    cluster
+        .daemon
+        .cli(
+            &cluster.control,
+            &["node", "remove", node, "--force", "--version", &version],
+        )
+        .await;
+
+    let shown = agent
+        .call("environment_status", json!({"requestId": id}))
+        .await
+        .unwrap();
+    assert_eq!(shown["state"], "destroyed", "{shown}");
+    assert_eq!(shown["lease"]["fenced"], true, "{shown}");
+    assert!(
+        shown["warning"]
+            .as_str()
+            .unwrap()
+            .contains("environment and its files are gone"),
+        "{shown}"
+    );
+    let another = cluster.request(300).await;
+    for waiting in [waiting, another] {
+        let placed = cluster.environment(&["explain", &waiting]).await;
+        assert_eq!(placed["reason"], "unavailable", "{placed}");
+    }
 }
 
 #[tokio::test]

@@ -1,7 +1,7 @@
 //! Coupled persistent and replication formats.
 //!
-//! Schema 92 records microVM start times. An earlier reader would lose the
-//! measurement.
+//! Schema 92 records microVM start times and returns borrowed environments on
+//! forced node removal. Earlier removal commands keep their original rules.
 //!
 //! Schema 91 gates environments that pause at their end. An earlier reader does
 //! not know the field and would wipe their files at the deadline.

@@ -284,6 +284,235 @@ impl World {
 }
 
 #[test]
+fn forced_removal_fences_borrowed_environments_once() {
+    use EphemeralState::*;
+    let mut world = World::new();
+    let another = ProjectScope {
+        project_id: id(90),
+        ..PROJECT
+    };
+    put_tenant(
+        &mut world.tx,
+        another,
+        &[(id(120), OrganisationRole::Owner, ProjectRole::Admin)],
+    );
+    let mut host = fixture_node(&world.tx, HOST);
+    host.cluster.budgets.failover_reserve = None;
+    put_node(&mut world.tx, host);
+    let permanent = id(91);
+    let revision = ledger_revision(&world.tx);
+    let assigned = world.send(
+        CONTROL_ACTOR,
+        Mutation::Assign {
+            node: HOST,
+            expected_revision: revision,
+            workload_id: permanent,
+            request: PlacementRequest {
+                resources: cpu(10),
+                ..placement_request()
+            },
+            slot: None,
+        },
+    );
+    assert!(!matches!(assigned, Applied::Rejected(_)), "{assigned:?}");
+    let begin = |world: &mut World, project, number, preemptible| {
+        let submitted = world.send(
+            world.owner,
+            submit(
+                project,
+                id(number),
+                EphemeralSpec {
+                    resources: size(100, 50),
+                    queue_deadline: now(&world.tx) + 500,
+                    preemptible,
+                    ..spec(1)
+                },
+            ),
+        );
+        state(submitted, Waiting);
+        world.op += 1;
+        let at = now(&world.tx);
+        let (admitted, _) = admit_one(&mut world.tx, world.op, at);
+        assert_eq!(admitted.request_id, id(number));
+    };
+    for number in [1, 2, 3, 4, 5, 7] {
+        world.ready(number, size(100, 50));
+    }
+    state(world.pause(world.owner, 2), Pausing);
+    world.paused(3);
+    world.paused(4);
+    state(world.resume(world.owner, 4), Resuming);
+    state(world.release(5), Released);
+    begin(&mut world, PROJECT, 6, false);
+    let deadline = world.lease(7).deadline;
+    tick_until(&mut world.tx, deadline);
+    state(world.expire(7), Expired);
+
+    begin(&mut world, PROJECT, 8, true);
+    begin(&mut world, another, 9, true);
+    let submitted = world.send(
+        world.owner,
+        submit(
+            PROJECT,
+            id(10),
+            EphemeralSpec {
+                resources: size(850, 50),
+                queue_deadline: now(&world.tx) + 500,
+                priority: 7,
+                ..spec(1)
+            },
+        ),
+    );
+    state(submitted, Waiting);
+    let notice = world.send(
+        CONTROL_ACTOR,
+        Mutation::NoticeEphemeralPreemption {
+            trigger: EphemeralPreemption::HigherPriority {
+                project: PROJECT,
+                request_id: id(10),
+                generation: LIVE,
+            },
+        },
+    );
+    let grant = grant(notice);
+    assert_eq!(grant.notices.len(), 2);
+    let victim = grant
+        .notices
+        .iter()
+        .find(|notice| notice.request_id == id(8))
+        .unwrap();
+    tick_until(&mut world.tx, victim.deadline);
+    state(
+        world.send(
+            CONTROL_ACTOR,
+            Mutation::FinishEphemeralPreemption {
+                project: PROJECT,
+                request_id: id(8),
+                generation: LIVE,
+                lease_id: victim.lease_id,
+                hold_id: grant.hold_id,
+            },
+        ),
+        Preempted,
+    );
+
+    let held = [
+        (PROJECT, 1, Ready),
+        (PROJECT, 2, Pausing),
+        (PROJECT, 3, Paused),
+        (PROJECT, 4, Resuming),
+        (PROJECT, 5, Released),
+        (PROJECT, 6, Admitted),
+        (PROJECT, 7, Expired),
+        (PROJECT, 8, Preempted),
+        (another, 9, PreemptionNotice),
+    ];
+    let before: Vec<_> = held
+        .into_iter()
+        .map(|(project, number, state)| {
+            let stored = request_state(&world.tx, project, id(number));
+            assert_eq!(stored.state, state);
+            stored
+        })
+        .collect();
+    let ledger = |tx: &MemoryTransaction| {
+        mutation::cluster_view::ledger(&OwnerView::reader(tx), HOST.node_id).unwrap()
+    };
+    let original_ledger = ledger(&world.tx);
+    let usage = |tx: &MemoryTransaction, scope| environment::usage(tx, scope).unwrap();
+    let org = EphemeralScope::Organisation {
+        organisation_id: PROJECT.organisation_id,
+    };
+    assert_eq!(usage(&world.tx, org).held.count, 9);
+    let operator = Actor::Session(verifier(1));
+    let remove = |tx: &MemoryTransaction, op, node, force| {
+        Command::V2(command(
+            operator,
+            op,
+            Some(fixture_node(tx, HOST).version),
+            Mutation::RemoveNode { node, force },
+        ))
+    };
+    let refused = remove(&world.tx, world.op + 1, HOST, false);
+    assert_eq!(
+        super::super::apply(&mut world.tx, refused).unwrap(),
+        Outcome::V1(Applied::Rejected(ErrorCode::NodeHasReservations))
+    );
+    let stale = remove(
+        &world.tx,
+        world.op + 2,
+        NodeActor {
+            incarnation: HOST.incarnation + 1,
+            ..HOST
+        },
+        true,
+    );
+    assert!(matches!(
+        super::super::apply(&mut world.tx, stale).unwrap(),
+        Outcome::V1(Applied::Rejected(_))
+    ));
+    assert_eq!(ledger(&world.tx), original_ledger);
+    let forced = remove(&world.tx, world.op + 3, HOST, true);
+
+    let mut old = world.tx.clone();
+    assert_eq!(
+        super::super::apply_under(&mut old, forced.clone(), CommandRules::ServiceHistory).unwrap(),
+        Outcome::V1(Applied::Empty)
+    );
+    assert_eq!(ledger(&old).reservations, original_ledger.reservations);
+    assert_eq!(usage(&old, org).held.count, 9);
+    for request in &before {
+        assert_eq!(request_state(&old, request.project, request.id), *request);
+    }
+
+    assert_eq!(
+        super::super::apply(&mut world.tx, forced).unwrap(),
+        Outcome::V1(Applied::Empty)
+    );
+    let after_ledger = ledger(&world.tx);
+    assert_eq!(after_ledger.reservations.len(), 1);
+    assert_eq!(
+        after_ledger.reservations[&permanent],
+        original_ledger.reservations[&permanent]
+    );
+    assert_eq!(
+        world.tx.get(&RecordKey::AssignmentNode(permanent)).unwrap(),
+        Some(Record::AssignmentNode(HOST.node_id))
+    );
+    for scope in [
+        org,
+        EphemeralScope::Project { project: PROJECT },
+        EphemeralScope::Project { project: another },
+    ] {
+        assert_eq!(usage(&world.tx, scope).held, EphemeralCapacity::default());
+    }
+    for request in before {
+        let destroyed = request_state(&world.tx, request.project, request.id);
+        assert_eq!(destroyed.state, Destroyed);
+        let lease = destroyed.lease.unwrap();
+        assert!(lease.fenced);
+        assert_eq!(
+            lease.ended_as,
+            request.lease.unwrap().ended_as.or(Some(Expired))
+        );
+        for key in [
+            RecordKey::AssignmentNode(lease.id),
+            RecordKey::AssignmentRevision(lease.id),
+            RecordKey::EphemeralAssignment(lease.id),
+        ] {
+            assert!(world.tx.get(&key).unwrap().is_none(), "{key:?}");
+        }
+    }
+    let previous = world.tx.domain_rows();
+    let again = remove(&world.tx, world.op + 4, HOST, true);
+    assert_eq!(
+        super::super::apply(&mut world.tx, again).unwrap(),
+        Outcome::V1(Applied::Empty)
+    );
+    assert_eq!(world.tx.domain_rows(), previous);
+}
+
+#[test]
 fn a_new_start_replaces_the_measurement_and_an_old_report_cannot() {
     let mut world = World::new();
     world.ready(1, size(100, 100));

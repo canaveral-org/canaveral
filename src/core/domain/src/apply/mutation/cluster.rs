@@ -1487,16 +1487,23 @@ pub(in crate::apply) fn unassign(
     Ok(Some(plan))
 }
 
-/// Cluster's half of removing a node: marks it removed and bumps the
-/// ledger. Returns `None` when it is already removed, and otherwise the plan
-/// with the volume copies the node held, for Storage to mark stale.
+pub(in crate::apply) struct NodeRemoval {
+    pub(in crate::apply) plan: Plan,
+    pub(in crate::apply) copies: Vec<Uuid>,
+    pub(in crate::apply) leases: Vec<Uuid>,
+}
+
+/// Marks a node removed and releases its ephemeral reservations when the
+/// command's rules call for it. The owners settle the returned IDs.
 pub(in crate::apply) fn remove_node(
     reader: &impl Reader,
+    holds: &impl PlacementHolds,
     node: NodeActor,
     force: bool,
+    fence_leases: bool,
     version: Option<Version>,
     at: Timestamp,
-) -> Decision<Option<(Plan, Vec<Uuid>)>> {
+) -> Decision<Option<NodeRemoval>> {
     let mut value = view::node_at(reader, node)?;
     expect_version(value.version, version)?;
     if value.cluster.state == NodeState::Removed {
@@ -1507,9 +1514,30 @@ pub(in crate::apply) fn remove_node(
     if !force && (!ledger.reservations.is_empty() || ledger.has_volume_copies()) {
         return Err(ErrorCode::NodeHasReservations.into());
     }
+    let mut leases = Vec::new();
+    if force && fence_leases {
+        for (&workload, reservation) in &ledger.reservations {
+            if reservation.bucket == Bucket::Ephemeral && holds.is_lease(reader, workload)? {
+                if reader.get(&RecordKey::AssignmentNode(workload))?
+                    != Some(Record::AssignmentNode(node.node_id))
+                {
+                    return Err(StoreError::Corrupt.into());
+                }
+                leases.push(workload);
+            }
+        }
+        for lease in &leases {
+            ledger.reservations.remove(lease);
+        }
+    }
     value.cluster.state = NodeState::Removed;
     value.cluster.control_ca = None;
     ledger.revision = ledger.revision.checked_add(1).ok_or(StoreError::Corrupt)?;
-    let copies: Vec<_> = ledger.volume_copies.keys().copied().collect();
-    Ok(Some((write_ledger(value, ledger, at)?, copies)))
+    let copies = ledger.volume_copies.keys().copied().collect();
+    let plan = write_ledger(value, ledger, at)?;
+    Ok(Some(NodeRemoval {
+        plan,
+        copies,
+        leases,
+    }))
 }

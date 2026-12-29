@@ -1520,7 +1520,7 @@ fn migrate(
             // Format 89 gates databases with a server.
             // Format 90 gates the earlier settings of a service.
             // Format 91 gates environments that pause at their end.
-            // Format 92 records microVM start times.
+            // Format 92 records microVM start times and gates forced lease return.
             // None of them changes the SQLite tables.
             56..=92 => {
                 snapshot::migrate_snapshot_format(&tx, directory)

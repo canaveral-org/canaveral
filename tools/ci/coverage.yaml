@@ -20076,6 +20076,15 @@ coverage:
       - job: core/microvm-native
         tests: [durable::microvm_host::a_worker_reports_the_time_of_each_microvm_start]
   - capabilities:
+      - feature:ephemeral-forced-node-removal
+    checks:
+      - job: core/foundation-store
+        tests: [canaveral_domain::apply::cluster_tests::ephemeral_tests::pause::forced_removal_fences_borrowed_environments_once]
+      - job: core/foundation
+        tests: [http::forcing_a_node_removal_fences_its_ephemeral_lease_over_http]
+      - job: core/microvm-native
+        tests: [durable::microvm_host::removing_a_lost_worker_tells_its_agent_and_returns_quota]
+  - capabilities:
       - feature:ephemeral-worker-silence
     checks:
       - job: core/foundation

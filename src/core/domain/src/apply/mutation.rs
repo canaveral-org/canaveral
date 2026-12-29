@@ -14,7 +14,7 @@ use super::identity::setup::put_bootstrap_setup;
 pub(super) use cluster::{
     assignment_reserved, assignment_target, bump_ledger, cluster_guard, grow_reservation,
     lease_revision, newly_fences, remove_node, reserve, set_placement_hold, shrink_reservation,
-    unassign, PlacementHolds,
+    unassign, NodeRemoval, PlacementHolds,
 };
 pub(super) use settings::node_defaults;
 // Cluster's typed view: peers read nodes and ledgers through it.

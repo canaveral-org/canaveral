@@ -144,11 +144,31 @@ pub(in crate::apply) fn prepare(
             unassign(reader, *node, *workload_id, *expected_revision, at)
         }
         Mutation::RemoveNode { node, force } => {
-            let Some((mut plan, copies)) =
-                mutation::remove_node(reader, *node, *force, command.if_match, at)?
+            let Some(mutation::NodeRemoval {
+                mut plan,
+                copies,
+                leases,
+            }) = mutation::remove_node(
+                reader,
+                holds,
+                *node,
+                *force,
+                rules.fence_removed_ephemerals(),
+                command.if_match,
+                at,
+            )?
             else {
                 return Ok(Plan::new(Applied::Empty));
             };
+            if !leases.is_empty() {
+                let mut returned = <_>::default();
+                // Ephemeral assignments have no project-network member.
+                for lease in leases {
+                    holds.fence(&mut plan, &mut returned, reader, lease, *node)?;
+                    prune_assignment(&mut plan, lease);
+                }
+                holds.finish_fence(&mut plan, returned);
+            }
             storage::mark_node_copies_stale(&mut plan, reader, *node, &copies)?;
             permanent::prune_node_cleanup(&mut plan, reader, *node)?;
             mutation::settings::forget(
@@ -340,12 +360,16 @@ fn fence(
     for &workload in &exclusion.released {
         permanent::retire_released_vm(plan, reader, workload, node)?;
         holds.fence(plan, &mut returned, reader, workload, node)?;
-        plan.put(RecordKey::AssignmentRevision(workload), Record::Pruned);
-        plan.put(RecordKey::PermanentReservation(workload), Record::Pruned);
-        plan.put(RecordKey::AssignmentNode(workload), Record::Pruned);
+        prune_assignment(plan, workload);
     }
     holds.finish_fence(plan, returned);
     Ok(())
+}
+
+fn prune_assignment(plan: &mut Plan, workload: Uuid) {
+    plan.put(RecordKey::AssignmentRevision(workload), Record::Pruned);
+    plan.put(RecordKey::PermanentReservation(workload), Record::Pruned);
+    plan.put(RecordKey::AssignmentNode(workload), Record::Pruned);
 }
 
 /// Cluster releases the reservation, then Network retires the workload's
