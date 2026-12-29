@@ -15714,6 +15714,7 @@ coverage:
           - canaveral_store::tests::old_readers::an_earlier_binary_refuses_a_store_and_snapshot_of_a_new_epoch
   - capabilities:
       - cli:permanent internet-access
+      - cli:service internet-access
       - feature:service-internet-access-is-off-until-asked-for
       - feature:service-internet-access-waits-for-a-ready-connection
       - feature:service-internet-access-survives-restart-and-upgrade
