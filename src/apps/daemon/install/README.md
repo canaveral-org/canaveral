@@ -155,12 +155,16 @@ sudo ./canaverald install
 A control node needs more steps, because the cluster must admit it first:
 
 1. Run `install --mode control-join --stage --network-config JSON`. The JSON
-   sets `replication_bind`.
+   sets `replication_bind` and `enrolment_bind`, two addresses that the other
+   machines reach.
 2. Enrol it with `join --system` as above, using an offer with control
    disabled, then grant it the control role through the existing cluster.
 3. As the service account, run the staged executable with
-   `control-request --system --replication-address ADDRESS:PORT`, the same
-   address as `replication_bind`. It prints an `AddLearner` change.
+   `control-request --system --replication-address ADDRESS:PORT
+   --enrolment-address ADDRESS:PORT`, with the addresses of `replication_bind`
+   and `enrolment_bind`. It prints an `AddLearner` change. While container
+   services or VMs run, a node without the second address cannot be
+   promoted.
 4. On the existing cluster, commit that change in two calls of
    `canaveral --operation-id ID node membership REQUEST.json`. Choose one new
    UUID as `ID` and use it for both. `REVISION` is the `term`, `index` and
@@ -170,6 +174,14 @@ A control node needs more steps, because the cluster must admit it first:
    second `{"action":"apply","expectedRevision":REVISION}`.
 5. Run `sudo ./canaverald install` again. It checks the admission before it
    starts the service. Wait until the node has caught up before you promote it.
+6. If the cluster orders certificates, give the new node the same settings for
+   them, such as `acme_accept_terms`, and a copy of the first control node's
+   `hostname-wrapping-key` in its state directory, with the daemon's account as
+   its owner and mode 0600. Then restart the service. Certificates are not
+   renewed while a control node without both leads.
+7. If the cluster has secrets, also copy `service-secrets-wrapping-key`, with
+   the same owner and mode. This needs no restart. A control node without it
+   can't store or read a secret while it leads.
 
 ### The mesh network (Linux)
 
