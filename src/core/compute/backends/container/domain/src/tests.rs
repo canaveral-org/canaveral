@@ -293,9 +293,9 @@ fn only_the_new_inputs_need_a_newer_host() {
     assert!(named.supported_by(&SERVICE_FEATURES.map(Into::into).into()));
     // A host without a connection now is not outdated, so only the setting counts.
     named.internet_access = true;
-    assert!(!named.supported_by(&SERVICE_FEATURES.map(Into::into).into()));
-    let newer = [SERVICE_FEATURES.to_vec(), vec![SERVICE_INTERNET_FEATURE]].concat();
-    assert!(named.supported_by(&newer.into_iter().map(Into::into).collect()));
+    let older = [SERVICE_ENVIRONMENT_FEATURE, SERVICE_IMAGE_FEATURE];
+    assert!(!named.supported_by(&older.map(Into::into).into()));
+    assert!(named.supported_by(&SERVICE_FEATURES.map(Into::into).into()));
 
     let mut database = service();
     database.engine = Some(ServiceEngine::Postgresql);

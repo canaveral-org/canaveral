@@ -76,6 +76,7 @@ for case_name in \
   node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_ends_by_itself_when_its_service_is_stopped \
   node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_goes_on_when_its_executor_restarts \
   node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_sees_its_managed_volume_grow \
+  node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_fills_its_managed_volume_and_goes_on \
   node_enrolment::control::renewal_tests::host_executor_native::enrolled_host_runs_a_postgresql_database_and_keeps_its_data
 do
   # Match the fixture's distinct owner even if a later case fails.
@@ -94,8 +95,10 @@ do
       namespace=org-00000000000000000000000000000007 ;;
     *::enrolled_container_sees_its_managed_volume_grow)
       namespace=org-00000000000000000000000000000008 ;;
-    *::enrolled_host_runs_a_postgresql_database_and_keeps_its_data)
+    *::enrolled_container_fills_its_managed_volume_and_goes_on)
       namespace=org-00000000000000000000000000000009 ;;
+    *::enrolled_host_runs_a_postgresql_database_and_keeps_its_data)
+      namespace=org-0000000000000000000000000000000a ;;
   esac
   sudo -n env "CNV_CONTAINER_FIXTURE=$CNV_CONTAINER_FIXTURE" unshare --net -- sh -ec '
     ip link set lo up

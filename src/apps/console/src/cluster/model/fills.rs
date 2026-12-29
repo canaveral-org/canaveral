@@ -171,6 +171,7 @@ mod tests {
             unseen: false,
             vms: false,
             vm_disks: false,
+            public: false,
             empty: false,
         }
     }

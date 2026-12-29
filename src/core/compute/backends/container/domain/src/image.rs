@@ -37,11 +37,12 @@ pub const EXECUTOR_CONTROL_CHANGE_FEATURE: &str = "executor_control_change";
 /// processes serve one volume.
 pub const EXECUTOR_VOLUMES_FEATURE: &str = "executor_volumes";
 /// The features this version's host executor carries out in full.
-pub const SERVICE_FEATURES: [&str; 4] = [
+pub const SERVICE_FEATURES: [&str; 5] = [
     EXECUTOR_CONTROL_CHANGE_FEATURE,
     POSTGRESQL_FEATURE,
     SERVICE_ENVIRONMENT_FEATURE,
     SERVICE_IMAGE_FEATURE,
+    SERVICE_INTERNET_FEATURE,
 ];
 
 /// The image of one service container.

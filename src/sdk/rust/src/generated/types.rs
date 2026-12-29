@@ -9643,6 +9643,7 @@ string_enum! {
         StaleCopy => "stale_copy",
         ManagementDrift => "management_drift",
         NearlyFull => "nearly_full",
+        NodeFull => "node_full",
         RestorePending => "restore_pending",
     }
 }

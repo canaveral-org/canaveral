@@ -92,6 +92,7 @@ impl Fixture {
                 .unwrap(),
             ),
             dispatch: None,
+            no_room: false,
         };
         Self {
             work,

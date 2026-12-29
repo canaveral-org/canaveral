@@ -14249,12 +14249,14 @@ pub enum VolumeCondition {
     ManagementDrift,
     #[serde(rename = "nearly_full")]
     NearlyFull,
+    #[serde(rename = "node_full")]
+    NodeFull,
     #[serde(rename = "restore_pending")]
     RestorePending,
 }
 
 impl VolumeCondition {
-    pub const ALL: &'static [Self] = &[Self::AllocationPending, Self::ProvisionPending, Self::GrowthPending, Self::DeletionPending, Self::AttachmentPending, Self::DetachUnconfirmed, Self::Unavailable, Self::EngineRefused, Self::StaleCopy, Self::ManagementDrift, Self::NearlyFull, Self::RestorePending];
+    pub const ALL: &'static [Self] = &[Self::AllocationPending, Self::ProvisionPending, Self::GrowthPending, Self::DeletionPending, Self::AttachmentPending, Self::DetachUnconfirmed, Self::Unavailable, Self::EngineRefused, Self::StaleCopy, Self::ManagementDrift, Self::NearlyFull, Self::NodeFull, Self::RestorePending];
 
     /// The value on the wire.
     pub fn as_str(self) -> &'static str {
@@ -14270,6 +14272,7 @@ impl VolumeCondition {
             Self::StaleCopy => "stale_copy",
             Self::ManagementDrift => "management_drift",
             Self::NearlyFull => "nearly_full",
+            Self::NodeFull => "node_full",
             Self::RestorePending => "restore_pending",
         }
     }
