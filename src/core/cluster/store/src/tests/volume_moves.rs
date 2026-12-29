@@ -64,6 +64,7 @@ async fn a_volume_move_survives_snapshot_install_and_restart() {
             epoch: 1,
             attachment: None,
             dispatch: None,
+            no_room: false,
         }),
         access: Some(digest),
         sent: Some(VolumeMoveProof { epoch: 3, digest }),
