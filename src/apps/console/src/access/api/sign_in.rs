@@ -55,6 +55,7 @@ impl Session {
         }
         self.new_account = None;
         self.made_link = None;
+        self.ending_sign_in = true;
         self.start(cx, async move {
             sign_out(&client, &signing.store, credentials).await
         });
@@ -130,6 +131,7 @@ impl Session {
 
     fn finish(&mut self, result: Result<(), Wording>, cx: &mut Context<Self>) {
         self.working = None;
+        self.ending_sign_in = false;
         match result {
             Ok(()) => {
                 self.attempt = Attempt::Idle;

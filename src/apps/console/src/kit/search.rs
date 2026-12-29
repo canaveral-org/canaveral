@@ -5,11 +5,12 @@ use std::rc::Rc;
 use gpui_kit::{
     component::{
         input::{Enter, Escape, Input, InputEvent, InputState, MoveDown, MoveUp},
-        ActiveTheme as _,
+        ActiveTheme as _, Sizable as _,
     },
-    div, svg, Action, App, AppContext as _, Context, Entity, Focusable as _,
-    InteractiveElement as _, IntoElement, ParentElement as _, Role, Styled as _, Subscription,
-    Window,
+    div,
+    prelude::FluentBuilder as _,
+    svg, Action, App, AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _,
+    IntoElement, ParentElement as _, Role, Styled as _, Subscription, Window,
 };
 
 /// A key that is for the list and not for the text.
@@ -25,6 +26,7 @@ pub enum SearchKey {
 pub struct SearchField {
     label: &'static str,
     state: Entity<InputState>,
+    compact: bool,
     _changed: Subscription,
 }
 
@@ -46,12 +48,26 @@ impl SearchField {
         Self {
             label,
             state,
+            compact: false,
             _changed: changed,
         }
     }
 
+    pub fn set_compact(&mut self, compact: bool) {
+        self.compact = compact;
+    }
+
     pub fn value(&self, cx: &App) -> String {
         self.state.read(cx).value().to_string()
+    }
+
+    pub fn clear(&self, window: &mut Window, cx: &mut App) {
+        self.state
+            .update(cx, |state, cx| state.set_value("", window, cx));
+    }
+
+    pub fn has_text(&self, cx: &App) -> bool {
+        !self.state.read(cx).value().is_empty()
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
@@ -81,6 +97,7 @@ impl SearchField {
             .capture_action(key::<Escape, V>(SearchKey::Close, &on_key, cx))
             .child(
                 Input::new(&self.state)
+                    .when(self.compact, |input| input.small())
                     .id("search")
                     .role(Role::SearchInput)
                     .aria_label(self.label)

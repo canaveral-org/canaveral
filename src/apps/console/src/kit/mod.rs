@@ -40,7 +40,7 @@ use gpui_kit::{
         input::{Input, InputEvent, InputState},
         label::Label,
         radio::{Radio, RadioGroup},
-        scroll::ScrollableElement as _,
+        scroll::{ScrollableElement as _, Scrollbar, ScrollbarHandle, ScrollbarMode},
         ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _, WindowExt as _,
     },
     div,
@@ -69,7 +69,7 @@ pub use cards::{
 pub use charts::{copies, count, counted, joined, meter, ring, sparkline};
 pub use gpui_kit::component::IconName as Icon;
 pub use look::{kind_color, palette, status, symbol_tile, Assets, Symbol};
-pub use menu::{more, pick, pick_field, Pick};
+pub use menu::{more, pick, pick_compact, pick_field, Pick};
 pub use miniature::{miniature, Picture};
 pub use said::{announce, announced, announcement, problem, Announced};
 pub use text_size::{in_points, points};
@@ -96,8 +96,21 @@ pub fn icon_button(
     focus: &FocusHandle,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    icon_button_sized(id, icon, name, enabled, focus, false, on_click)
+}
+
+pub fn icon_button_sized(
+    id: &'static str,
+    icon: Icon,
+    name: &'static str,
+    enabled: bool,
+    focus: &FocusHandle,
+    compact: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
     Button::new(id)
         .ghost()
+        .when(compact, |button| button.xsmall())
         .icon(icon)
         .tooltip(name)
         .disabled(!enabled)
@@ -166,6 +179,15 @@ pub fn scrolling(id: impl Into<ElementId>, area: Div) -> impl IntoElement {
         .flex_1()
         .min_h_0()
         .child(area)
+}
+
+/// Gives a scrollable surface with its own offset a visible vertical thumb.
+pub fn scrollbar(id: &'static str, handle: &(impl ScrollbarHandle + Clone)) -> impl IntoElement {
+    Scrollbar::vertical(handle)
+        .id(id)
+        .mode(ScrollbarMode::Always)
+        // It lies on surfaces of more than one color.
+        .styles(|styles| styles.track(|track| track.bg(gpui_kit::transparent_black())))
 }
 
 /// Shows around `view` that the keyboard works in it. This is for one that
@@ -241,10 +263,22 @@ pub fn action(
     enabled: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    action_sized(id, label, name, enabled, false, on_click)
+}
+
+pub fn action_sized(
+    id: impl Into<ElementId>,
+    label: &'static str,
+    name: Option<String>,
+    enabled: bool,
+    compact: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
     div().flex().child(
         Button::new(id)
             .outline()
             .label(label)
+            .when(compact, |button| button.small())
             .when_some(name, |button, name| button.accessibility_label(name))
             .disabled(!enabled)
             .on_click(on_click),
@@ -694,12 +728,24 @@ pub fn views<const N: usize>(
     chosen: usize,
     on_change: impl Fn(&usize, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    views_sized(id, name, labels, chosen, false, on_change)
+}
+
+pub fn views_sized<const N: usize>(
+    id: &'static str,
+    name: &'static str,
+    labels: [&'static str; N],
+    chosen: usize,
+    compact: bool,
+    on_change: impl Fn(&usize, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
     let on_change = Rc::new(on_change);
     let buttons = labels.into_iter().enumerate().map(|(index, label)| {
         let on_change = on_change.clone();
         let button = Button::new(label).label(label);
         let button = button
             .ghost()
+            .when(compact, |button| button.xsmall())
             .on_click(move |_, window, cx| on_change(&index, window, cx));
         if index == chosen {
             let name = format!("{label}, shown now");

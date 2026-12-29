@@ -254,8 +254,8 @@ pub fn top_bar(
     title: impl Into<SharedString>,
     place: Vec<AnyElement>,
     notice: Option<AnyElement>,
-    tools: Option<AnyElement>,
-    action: Option<MainAction>,
+    (tools, action): (Option<AnyElement>, Option<MainAction>),
+    compact: bool,
     cx: &App,
 ) -> impl IntoElement {
     // Larger text gets a second line where one is too short.
@@ -273,13 +273,15 @@ pub fn top_bar(
         .items_center()
         .gap_4()
         .map(|this| {
-            if large {
+            if compact {
+                this.h(super::points(36.)).px_3()
+            } else if large {
                 this.flex_wrap().min_h(super::points(56.)).py_2()
             } else {
                 this.h(super::points(56.))
             }
         })
-        .px_6()
+        .when(!compact, |bar| bar.px_6())
         // The arrow, not the edge of its button, lines up with the screen.
         .child(
             div()
@@ -296,7 +298,7 @@ pub fn top_bar(
                 .items_center()
                 .gap_2()
                 .map(|this| {
-                    if large {
+                    if large && !compact {
                         this.flex_wrap().min_w(super::points(140.))
                     } else {
                         this.min_w_0()

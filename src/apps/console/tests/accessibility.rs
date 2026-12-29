@@ -13,6 +13,7 @@ use canaveral_console::{
         Direction, Endpoint, GroupId, Port, PortType, Provider, Refusal, Registry, Rgb, Side, Zoom,
     },
     kit,
+    kit::app_menu::AppMenus,
     model::{route::Route, text},
     shell::Shell,
     window_options,
@@ -431,6 +432,77 @@ async fn the_canvas_of_a_project_works_with_larger_text(cx: &mut TestAppContext)
 #[gpui_kit::test]
 async fn the_canvas_of_a_project_works_with_the_largest_text(cx: &mut TestAppContext) {
     walk_canvas(200, cx).await;
+}
+
+#[gpui_kit::test]
+async fn service_logs_work_with_a_keyboard_and_the_largest_text(cx: &mut TestAppContext) {
+    let (fixture, window, _) = canvas_of_shop(200, cx).await;
+    for page in common::sample_log_pages() {
+        fixture
+            .api
+            .reply("getServiceLogs", FakeResponse::new(200, page));
+    }
+    let find = |cx: &mut TestAppContext, name: &str| {
+        Tree::read(cx, window)
+            .nodes
+            .into_iter()
+            .find(|node| node.name == name)
+    };
+    let canvas = find(cx, "Canvas").expect("the canvas is on screen");
+    assert!(walk::go_to(cx, window, &canvas));
+    for key in ["right", "down", "left", "up"] {
+        press(cx, window, &[key]);
+        if find(cx, "Logs").is_some() {
+            break;
+        }
+    }
+    let logs = find(cx, "Logs").expect("the service offers logs");
+    assert!(walk::go_to(cx, window, &logs));
+    press(cx, window, &["enter"]);
+    assert!(find(cx, "Logs, shown now").is_some());
+    report(walk::problems(cx, window));
+
+    let lines = find(cx, "Log lines").expect("the lines have a name");
+    assert_eq!(lines.role, "List");
+    assert!(walk::go_to(cx, window, &lines), "Tab reaches the lines");
+    assert!(walk::hidden_focus(cx, window).is_none());
+    press(cx, window, &["home", "down", "pagedown", "end"]);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let elements = window.elements();
+        let viewport = elements
+            .iter()
+            .find(|it| it.label() == Some("Log lines"))
+            .unwrap()
+            .bounds();
+        let rows: Vec<_> = elements
+            .iter()
+            .filter(|it| it.role() == Some(Role::ListItem))
+            .map(|it| (it.label(), it.bounds()))
+            .collect();
+        let last = [
+            "Health check passed",
+            "Request complete",
+            "Connection released",
+        ];
+        // Menus in the window take the height of one line and more.
+        let menus = usize::from(AppMenus::is_shown(window));
+        for text in &last[menus..] {
+            assert!(
+                elements.iter().any(|it| {
+                    it.role() == Some(Role::ListItem)
+                        && it.label().is_some_and(|label| label.contains(text))
+                        && it.bounds().top() >= viewport.top()
+                        && it.bounds().bottom() <= viewport.bottom()
+                }),
+                "{text} is not fully visible in {viewport:?}. Rows {rows:?}"
+            );
+        }
+    })
+    .unwrap();
+    press(cx, window, &["escape"]);
+    assert!(on_canvas(cx, window, &canvas));
+    assert!(find(cx, "Log lines").is_none());
 }
 
 /// Opens the canvas of a small project in the smallest window.

@@ -215,6 +215,7 @@ impl Screens {
         if let Some(kept) = &self.service {
             let (organisation, project, id) = kept.place;
             if route != Route::Service(organisation, project, id) {
+                kept.panel.update(cx, |panel, cx| panel.leave(cx));
                 let tile = kept.service.read(cx).tile().clone();
                 tile.update(cx, |tile, cx| tile.leave(cx));
             }
@@ -476,6 +477,20 @@ impl Screens {
                 self.project_canvas(organisation, project)?.read(cx).name()
             }
             _ => None,
+        }
+    }
+
+    pub(crate) fn showing_service_logs(&self, route: Route, cx: &App) -> bool {
+        match route {
+            Route::Service(org, project, service) => self.service.as_ref().is_some_and(|kept| {
+                kept.place == (org, project, service) && kept.panel.read(cx).showing_logs(cx)
+            }),
+            Route::ProjectCanvas(org, project) => {
+                self.canvas.as_ref().is_some_and(|(place, canvas)| {
+                    *place == (org, project) && canvas.read(cx).showing_service_logs(cx)
+                })
+            }
+            _ => false,
         }
     }
 

@@ -40,6 +40,9 @@ fn main() {
             session,
             service: FakeService::Mixed,
             panel: false,
+            logs: false,
+            offline_logs: false,
+            text_size: 100,
             size: (800, 600),
             scale,
             machines: None,
@@ -75,6 +78,9 @@ fn main() {
             session: FakeSession::SignedOut,
             service: FakeService::Mixed,
             panel: false,
+            logs: false,
+            offline_logs: false,
+            text_size: 100,
             size: (1300, 860),
             scale: 1.,
             machines: None,
@@ -109,6 +115,9 @@ fn main() {
             session: FakeSession::SignedIn,
             service: FakeService::Mixed,
             panel: false,
+            logs: false,
+            offline_logs: false,
+            text_size: 100,
             size: (1000, 700),
             scale: 1.,
             machines: None,
@@ -124,6 +133,46 @@ fn main() {
     };
     let focused = edge(vec![Step::Press("tab".into())]);
     assert_ne!(edge(Vec::new()), focused, "the canvas hides the focus");
+    let service = |logs| {
+        render(&Snapshot {
+            route: render::detail("service").unwrap(),
+            appearance: Appearance::Dark,
+            contrast: Contrast::Usual,
+            session: FakeSession::SignedIn,
+            service: FakeService::Mixed,
+            panel: false,
+            logs,
+            offline_logs: false,
+            text_size: 200,
+            size: (720, 480),
+            scale: 1.,
+            machines: None,
+            projects: None,
+            steps: Vec::new(),
+            blocks: 12,
+            reported: false,
+            vms: 0,
+            lone: false,
+        })
+        .unwrap()
+    };
+    let overview = service(false);
+    let logs = service(true);
+    assert_eq!(logs.dimensions(), (720, 480));
+    assert!(
+        overview != logs,
+        "the service still draws Overview after choosing Logs"
+    );
+    assert!(
+        logs.enumerate_pixels()
+            .filter(|(x, y, _)| *x > 180 && *y > 335)
+            .map(|(_, _, rgba)| rgba.0)
+            .collect::<HashSet<_>>()
+            .len()
+            > 25,
+        "the log body at 200% is blank"
+    );
+    images.push(logs);
     println!("snapshot: drew {} images", images.len() + 2);
     canvas_pictures();
 }
