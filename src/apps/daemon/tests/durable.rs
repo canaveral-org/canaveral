@@ -1450,14 +1450,43 @@ fn state_format_version_is_a_standalone_probe() {
         canaveral_store::STATE_FORMAT_VERSION,
         canaveral_store::RAFT_FORMAT_VERSION,
     );
-    assert_eq!((schema, raft), (74, 47));
+    assert_eq!((schema, raft), (75, 47));
     let snapshot = canaveral_store::SNAPSHOT_FORMAT;
-    assert_eq!(snapshot, "CNVSNP62");
+    assert_eq!(snapshot, "CNVSNP63");
     assert_eq!(
         output.stdout,
         format!("schema={schema} raft={raft} snapshot={snapshot}\n").as_bytes()
     );
     assert_eq!(std::fs::read_dir(work.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn only_a_mac_that_joined_as_a_worker_lends_simulators() {
+    let state = tempfile::tempdir().unwrap();
+    let run = |action: &[&str]| {
+        std::process::Command::new(BIN)
+            .args(["--output", "json", "simulators", "--state-dir"])
+            .arg(state.path())
+            .args(action)
+            .output()
+            .unwrap()
+    };
+    let refusal = if cfg!(target_os = "macos") {
+        "has to join a cluster as a worker first"
+    } else {
+        "simulators need a Mac with Xcode"
+    };
+    // Accepting the risk does not replace the enrolment.
+    for action in [&["enable", "--accept-risk"][..], &["status"]] {
+        let output = run(action);
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{action:?}");
+        assert!(said.contains(refusal), "{action:?}: {said}");
+    }
+    // The owner may always turn them off, also without a cluster.
+    let output = run(&["disable"]);
+    assert_eq!(output.status.success(), cfg!(target_os = "macos"));
+    assert_eq!(std::fs::read_dir(state.path()).unwrap().count(), 0);
 }
 
 #[test]
@@ -3967,7 +3996,7 @@ async fn first_release_exchanges_survive_sigkill_and_restart() {
     let actors = corpus::accounts_and_tenancy(&mut driver, setup.trim()).await;
     let query = corpus::project_query();
     let (mut watch, status, _) =
-        corpus::open_watch(&daemon.origin(), &query, &actors.engineer).await;
+        corpus::open_watch(&daemon.origin(), &query, &actors.operator).await;
     assert_eq!(status, 101);
     let checkpoint = corpus::next_frame(&mut watch).await;
     assert_eq!(checkpoint["type"], "checkpoint");
@@ -4010,7 +4039,7 @@ async fn first_release_exchanges_survive_sigkill_and_restart() {
     let (mut watch, status, _) = corpus::open_watch(
         &daemon.origin(),
         &format!("{query}&cursor={cursor}"),
-        &actors.engineer,
+        &actors.operator,
     )
     .await;
     assert_eq!(status, 101);
@@ -4027,7 +4056,7 @@ async fn first_release_exchanges_survive_sigkill_and_restart() {
                 Method::GET,
                 format!("{}/services", corpus::project_path()),
             )
-            .auth(&actors.engineer),
+            .auth(&actors.operator),
         )
         .await;
     assert_eq!(listed.status, 200);
@@ -4036,7 +4065,7 @@ async fn first_release_exchanges_survive_sigkill_and_restart() {
     let (mut watch, status, _) = corpus::open_watch(
         &daemon.origin(),
         &format!("{query}&cursor={relisted}"),
-        &actors.engineer,
+        &actors.operator,
     )
     .await;
     assert_eq!(status, 101);

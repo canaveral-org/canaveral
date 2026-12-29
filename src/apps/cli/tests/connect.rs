@@ -33,7 +33,9 @@ const SERVICE: &str = "00000000-0000-0000-0000-000000000003";
 
 #[derive(Clone, Default)]
 struct Api {
-    services: Arc<Mutex<Vec<Value>>>,
+    /// What the person may look up. Nothing for a member, who is only shown
+    /// apps.
+    services: Arc<Mutex<Option<Vec<Value>>>>,
     /// Refuses connections with this status and code.
     refusal: Arc<Mutex<Option<(u16, &'static str)>>>,
     /// The Authorization header and port name of each connection.
@@ -110,7 +112,7 @@ struct Fixture {
 impl Fixture {
     async fn start(services: Vec<Value>) -> Self {
         let api = Api::default();
-        *api.services.lock().unwrap() = services;
+        *api.services.lock().unwrap() = Some(services);
         let base = "/api/v1/organisations/{o}/projects/{p}/services";
         let named = |id: &'static str, name: &'static str| {
             get(move |headers: HeaderMap| async move {
@@ -143,14 +145,17 @@ impl Fixture {
                 base,
                 get(|State(api): State<Api>, headers: HeaderMap| async move {
                     let authorization = headers[header::AUTHORIZATION].to_str().unwrap();
-                    if authorization.starts_with("ProjectKey ") {
-                        return problem(403, "forbidden");
-                    }
                     let services = api.services.lock().unwrap().clone();
+                    let Some(services) =
+                        services.filter(|_| !authorization.starts_with("ProjectKey "))
+                    else {
+                        return problem(403, "forbidden");
+                    };
                     axum::Json(json!({"items": services, "nextCursor": null})).into_response()
                 }),
             )
-            // A key without project:read is told that there is nothing.
+            // A key without project:read, and a member, are told that there is
+            // nothing.
             .route(
                 &format!("{base}/{{s}}"),
                 get(|| async { problem(404, "not_found") }),
@@ -319,6 +324,27 @@ async fn connect_says_which_service_or_port_it_needs() {
     fixture.refuse(Some((403, "client_port_closed")));
     let (code, problem) = fixture.failure(&["closed", "http"]).await;
     assert_eq!((code, &problem["code"]), (3, &json!("client_port_closed")));
+}
+
+/// A member may use a service that is shown to them and look none up.
+#[tokio::test(flavor = "multi_thread")]
+async fn connect_reaches_an_app_that_is_shown_to_a_member() {
+    let fixture = Fixture::start(Vec::new()).await;
+    *fixture.api.services.lock().unwrap() = None;
+    for args in [["web", "http"].as_slice(), &["web"], &[SERVICE]] {
+        let (code, problem) = fixture.failure(args).await;
+        let title = problem["title"].as_str().unwrap();
+        assert_eq!(code, 2, "{args:?}: {title}");
+        assert!(title.contains("canaveral app list"), "{args:?}: {title}");
+    }
+    assert!(fixture.api.seen.lock().unwrap().is_empty());
+    let mut child = fixture.run(&[SERVICE, "http"]);
+    echoes(&address(&mut child).await).await;
+
+    // It is no longer shown to them.
+    fixture.refuse(Some((404, "not_found")));
+    let (code, problem) = fixture.failure(&[SERVICE, "http"]).await;
+    assert_eq!((code, &problem["code"]), (4, &json!("not_found")));
 }
 
 #[tokio::test(flavor = "multi_thread")]

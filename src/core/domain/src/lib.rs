@@ -3,6 +3,7 @@
 //! Phase 0 types and deterministic state machine.
 
 mod apply;
+mod apps;
 mod backup_key;
 #[cfg(doctest)]
 mod boundary_fixtures;
@@ -29,6 +30,10 @@ pub use apply::{
 pub(crate) use apply::{Reader, Record, RecordKey, Transaction};
 pub(crate) use canaveral_domain_cluster::*;
 // Cluster's crate, at the module path domain code names it by.
+pub use apps::{
+    AppHistory, AppIcon, AppReport, AppState, AppTarget, AppTile, AppView, ShownApp, ShownApps,
+    APP_REPORT_SECONDS, APP_START_SECONDS, MAX_SHOWN_APPS,
+};
 pub(crate) use canaveral_domain_cluster as cluster;
 pub use canaveral_domain_compute::{VmBoot, VmSpec, LINUX_VM_FEATURE};
 pub(crate) use canaveral_domain_environment::*;
