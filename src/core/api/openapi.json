@@ -7307,6 +7307,70 @@
         ],
         "type": "object"
       },
+      "NodeNetwork": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "description": "What a person should know when outcome is not answered.",
+            "type": "string"
+          },
+          "network": {
+            "$ref": "#/components/schemas/NodeNetworkReport"
+          },
+          "nodeId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/NodeLookOutcome"
+          }
+        },
+        "required": [
+          "nodeId",
+          "outcome"
+        ],
+        "type": "object"
+      },
+      "NodeNetworkChange": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id",
+            "description": "The Operation-Id of the setNodeNetwork that started it."
+          },
+          "message": {
+            "description": "Why the machine went back.",
+            "maxLength": 512,
+            "type": "string"
+          },
+          "state": {
+            "description": "trying means that the machine finds out whether the settings work. waiting means that they seem to work and that it goes back in at most two minutes, unless somebody sends keepNodeNetwork. kept means that they stay, also after a restart. undone means that the machine went back.",
+            "enum": [
+              "trying",
+              "waiting",
+              "kept",
+              "undone"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "state"
+        ],
+        "type": "object"
+      },
+      "NodeNetworkKeepRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "changeId": {
+            "$ref": "#/components/schemas/Id",
+            "description": "The id of the change that getNodeNetwork returned. When the machine tries another one by now, or went back, it does nothing."
+          }
+        },
+        "required": [
+          "changeId"
+        ],
+        "type": "object"
+      },
       "NodeNetworkPort": {
         "additionalProperties": false,
         "properties": {
@@ -7361,6 +7425,70 @@
           "addresses",
           "gateways",
           "nameServers"
+        ],
+        "type": "object"
+      },
+      "NodeNetworkReport": {
+        "additionalProperties": false,
+        "properties": {
+          "change": {
+            "$ref": "#/components/schemas/NodeNetworkChange",
+            "description": "The last change since the machine started."
+          },
+          "settings": {
+            "$ref": "#/components/schemas/NodeNetworkSettings",
+            "description": "The settings in use. Absent when every port asks its network for an address."
+          }
+        },
+        "type": "object"
+      },
+      "NodeNetworkRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "bootId": {
+            "$ref": "#/components/schemas/Id",
+            "description": "The bootId that getNodeSystem returned."
+          },
+          "settings": {
+            "$ref": "#/components/schemas/NodeNetworkSettings",
+            "description": "Without it, every port asks its network for an address again. That also drops a Wi-Fi network that somebody chose on the machine."
+          }
+        },
+        "required": [
+          "bootId"
+        ],
+        "type": "object"
+      },
+      "NodeNetworkSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "description": "With the length of the prefix, for example 192.0.2.5/24. Without it, the network gives one.",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "nameServers": {
+            "description": "The DNS servers. Without any, those of the network count. With an address of its own, a machine without any finds no names.",
+            "items": {
+              "maxLength": 64,
+              "type": "string"
+            },
+            "maxItems": 3,
+            "type": "array"
+          },
+          "port": {
+            "description": "The hardwareAddress that getNodeHardware returned.",
+            "pattern": "^[0-9a-f]{2}(:[0-9a-f]{2}){5}$",
+            "type": "string"
+          },
+          "router": {
+            "description": "The way out of the network. Only with an address.",
+            "maxLength": 64,
+            "type": "string"
+          }
+        },
+        "required": [
+          "port"
         ],
         "type": "object"
       },
@@ -7616,7 +7744,7 @@
             "type": "string"
           },
           "outcome": {
-            "description": "What became of this request. An earlier one with the same Operation-Id may have ended differently. accepted means that the machine does it. changed means that what the request names is not there any more, for example because the machine restarted, and it did nothing. unsupported means that its system cannot do this. busy means that it is about to restart or shut down already. refused means that it could not start it. undelivered means that it did not get this request, because it is silent or did not collect it. unknown means that it collected the request and did not answer, so that it may do it.",
+            "description": "What became of this request. An earlier one with the same Operation-Id may have ended differently. accepted means that the machine does it. changed means that what the request names is not there any more, for example because the machine restarted, and it did nothing. unsupported means that its system cannot do this. busy means that it is about to restart or shut down, or still tries other network settings. refused means that it could not start it. undelivered means that it did not get this request, because it is silent or did not collect it. unknown means that it collected the request and did not answer, so that it may do it.",
             "enum": [
               "accepted",
               "changed",
@@ -11756,7 +11884,7 @@
         "type": "integer"
       },
       "VolumeCondition": {
-        "description": "Allocation pending waits for the storage host allocator to plan and commit a copy. Engine refused and stale copy are recovery conditions. Nearly full means that less than a tenth is free. Restore pending means that the snapshot is not in the volume yet.",
+        "description": "Allocation pending waits for the storage host allocator to plan and commit a copy. Engine refused and stale copy are recovery conditions. Nearly full means that less than a tenth is free. Restore pending means that the snapshot is not in the volume yet. Node full means that the disk of its host has no room for the volume or for its growth. The host tries again until there is, and the data already in the volume is safe.",
         "enum": [
           "allocation_pending",
           "provision_pending",
@@ -11769,6 +11897,7 @@
           "stale_copy",
           "management_drift",
           "nearly_full",
+          "node_full",
           "restore_pending"
         ],
         "type": "string"
@@ -16598,6 +16727,227 @@
           "$ref": "#/components/parameters/nodeId"
         }
       ]
+    },
+    "/nodes/{nodeId}/system/network": {
+      "get": {
+        "description": "The settings that somebody chose for a machine that runs Canaveral OS, and what happened to the last change, asked from the machine now. getNodeHardware shows the ports with their present addresses.",
+        "operationId": "getNodeNetwork",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeNetwork"
+                }
+              }
+            },
+            "description": "What the machine said. Read outcome, because only answered comes with the rest."
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Read the network settings of one machine",
+        "x-authorization": [
+          {
+            "action": "read_node",
+            "actors": [
+              "operator"
+            ],
+            "scope": "visible"
+          }
+        ],
+        "x-domain-binding": "NodeLocal::NodeSystem"
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/nodeId"
+        }
+      ],
+      "put": {
+        "description": "Tries settings for one network port of a machine that runs Canaveral OS, in place of the ones that somebody chose earlier. Every other port asks its network for an address. The machine goes back to the earlier settings by itself when the new ones do not work, when it restarts, or when nobody sends keepNodeNetwork within two minutes after they start to work. Read getNodeNetwork to see how far it is. A Wi-Fi port stays with its Wi-Fi network.",
+        "operationId": "setNodeNetwork",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NodeNetworkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeSystemReceipt"
+                }
+              }
+            },
+            "description": "What became of the request. Read outcome, because only accepted means that the machine does it."
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Try new network settings on one machine",
+        "x-authorization": [
+          {
+            "action": "manage_cluster",
+            "actors": [
+              "operator"
+            ],
+            "scope": "installation"
+          }
+        ],
+        "x-domain-binding": "NodeLocal::NodeSystem"
+      }
+    },
+    "/nodes/{nodeId}/system/network/keep": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/nodeId"
+        }
+      ],
+      "post": {
+        "description": "Keeps the settings that setNodeNetwork started to try. Send it only after getNodeNetwork showed the state waiting, because this request then shows that the machine can still be reached.",
+        "operationId": "keepNodeNetwork",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NodeNetworkKeepRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeSystemReceipt"
+                }
+              }
+            },
+            "description": "What became of the request. Read outcome, because only accepted means that the machine does it."
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Keep the new network settings of one machine",
+        "x-authorization": [
+          {
+            "action": "manage_cluster",
+            "actors": [
+              "operator"
+            ],
+            "scope": "installation"
+          }
+        ],
+        "x-domain-binding": "NodeLocal::NodeSystem"
+      }
     },
     "/nodes/{nodeId}/system/restart": {
       "parameters": [
@@ -27543,7 +27893,7 @@
         }
       ],
       "patch": {
-        "description": "A volume grows in place, also while a service uses it. The larger size is committed at once and growth_pending is set until the host has grown the filesystem. volume_writer_busy means that a service is starting or stopping with the volume, or that its host is working on it. Try again then. A volume never becomes smaller. A stack assertion requires a project owner.",
+        "description": "A volume grows in place, also while a service uses it. The larger size is committed at once and growth_pending is set until the host has grown the filesystem. node_full means that its disk has no room for that yet. volume_writer_busy means that a service is starting or stopping with the volume, or that its host is working on it. Try again then. A volume never becomes smaller. A stack assertion requires a project owner.",
         "operationId": "editVolume",
         "parameters": [
           {

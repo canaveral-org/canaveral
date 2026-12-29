@@ -40,10 +40,11 @@ pub const EXECUTOR_CONTROL_CHANGE_FEATURE: &str = "executor_control_change";
 /// processes serve one volume.
 pub const EXECUTOR_VOLUMES_FEATURE: &str = "executor_volumes";
 /// The features this version's host executor carries out in full.
-pub const SERVICE_FEATURES: [&str; 5] = [
+pub const SERVICE_FEATURES: [&str; 6] = [
     EXECUTOR_CONTROL_CHANGE_FEATURE,
     SERVICE_ENVIRONMENT_FEATURE,
     SERVICE_IMAGE_FEATURE,
+    SERVICE_INTERNET_FEATURE,
     SERVICE_SECRET_ENVIRONMENT_FEATURE,
     SERVICE_SECRETS_FEATURE,
 ];

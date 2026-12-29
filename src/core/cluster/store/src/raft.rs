@@ -1583,7 +1583,7 @@ struct RuleCommand {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 enum EncodedCommand {
-    // Schema 75 recognizes the environment variable of a secret in raw service
+    // Schema 76 recognizes the environment variable of a secret in raw service
     // patches.
     SecretVariables {
         secret_variables: RuleCommand,

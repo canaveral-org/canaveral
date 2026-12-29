@@ -58,12 +58,22 @@ pub(super) struct Intent {
     requires: BTreeSet<String>,
 }
 
-/// Tells the daemon beside this executor which features it carries out.
+/// Every feature this executor carries out, and whether the machine has
+/// a checked way to the internet now.
 #[cfg(any(target_os = "linux", test))]
-pub(super) fn publish_features(queue: &std::path::Path) -> Result<(), Failure> {
+fn features(internet: bool) -> Vec<&'static str> {
+    SERVICE_FEATURES
+        .into_iter()
+        .chain(internet.then_some(INTERNET_READY_FEATURE))
+        .collect()
+}
+
+/// Tells the daemon beside this executor which features it has.
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn publish_features(queue: &std::path::Path, internet: bool) -> Result<(), Failure> {
     save(
         &queue.join(canaverald::EXECUTOR_FEATURES_FILE),
-        &SERVICE_FEATURES,
+        &features(internet),
         true,
     )
 }
@@ -2075,7 +2085,7 @@ pub(super) mod tests {
         save(&queue.path(dispatch.work, "intent"), &later, true).unwrap();
         assert_eq!(queue.queued_intents().unwrap().len(), 1);
 
-        publish_features(&queue.root).unwrap();
+        publish_features(&queue.root, false).unwrap();
         let published: BTreeSet<String> = serde_json::from_slice(
             &std::fs::read(queue.root.join(canaverald::EXECUTOR_FEATURES_FILE)).unwrap(),
         )

@@ -5923,6 +5923,69 @@ impl Fits for NodeMetricsList {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeNetwork {
+    #[serde(rename = "message", default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(rename = "network", default, skip_serializing_if = "Option::is_none")]
+    pub network: Option<NodeNetworkReport>,
+    #[serde(rename = "nodeId")]
+    pub node_id: Id,
+    #[serde(rename = "outcome")]
+    pub outcome: NodeLookOutcome,
+}
+
+impl Fits for NodeNetwork {
+    fn fits(&self) -> bool {
+        true
+            && self.message.fits()
+            && self.network.fits()
+            && self.node_id.fits()
+            && self.outcome.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeNetworkChange {
+    #[serde(rename = "id")]
+    pub id: Id,
+    #[serde(rename = "message", default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(rename = "state")]
+    pub state: NodeNetworkChangeState,
+}
+
+impl Fits for NodeNetworkChange {
+    fn fits(&self) -> bool {
+        true
+            && self.id.fits()
+            && self.message.fits()
+            && self.state.fits()
+    }
+}
+
+string_enum! {
+    NodeNetworkChangeState {
+        Trying => "trying",
+        Waiting => "waiting",
+        Kept => "kept",
+        Undone => "undone",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeNetworkKeepRequest {
+    #[serde(rename = "changeId")]
+    pub change_id: Id,
+}
+
+impl Fits for NodeNetworkKeepRequest {
+    fn fits(&self) -> bool {
+        true
+            && self.change_id.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct NodeNetworkPort {
     #[serde(rename = "addresses")]
     pub addresses: Vec<String>,
@@ -5950,6 +6013,60 @@ impl Fits for NodeNetworkPort {
             && self.name.fits()
             && self.name_servers.fits()
             && self.state.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeNetworkReport {
+    #[serde(rename = "change", default, skip_serializing_if = "Option::is_none")]
+    pub change: Option<NodeNetworkChange>,
+    #[serde(rename = "settings", default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<NodeNetworkSettings>,
+}
+
+impl Fits for NodeNetworkReport {
+    fn fits(&self) -> bool {
+        true
+            && self.change.fits()
+            && self.settings.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeNetworkRequest {
+    #[serde(rename = "bootId")]
+    pub boot_id: Id,
+    #[serde(rename = "settings", default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<NodeNetworkSettings>,
+}
+
+impl Fits for NodeNetworkRequest {
+    fn fits(&self) -> bool {
+        true
+            && self.boot_id.fits()
+            && self.settings.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeNetworkSettings {
+    #[serde(rename = "address", default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+    #[serde(rename = "nameServers", default, skip_serializing_if = "Option::is_none")]
+    pub name_servers: Option<Vec<String>>,
+    #[serde(rename = "port")]
+    pub port: String,
+    #[serde(rename = "router", default, skip_serializing_if = "Option::is_none")]
+    pub router: Option<String>,
+}
+
+impl Fits for NodeNetworkSettings {
+    fn fits(&self) -> bool {
+        true
+            && self.address.fits()
+            && self.name_servers.fits()
+            && self.port.fits()
+            && self.router.fits()
     }
 }
 
@@ -9532,6 +9649,7 @@ string_enum! {
         StaleCopy => "stale_copy",
         ManagementDrift => "management_drift",
         NearlyFull => "nearly_full",
+        NodeFull => "node_full",
         RestorePending => "restore_pending",
     }
 }
@@ -10791,7 +10909,14 @@ pub fn round_trip(
         "NodeMetrics" => again::<NodeMetrics>(value),
         "NodeMetricsCapacity" => again::<NodeMetricsCapacity>(value),
         "NodeMetricsList" => again::<NodeMetricsList>(value),
+        "NodeNetwork" => again::<NodeNetwork>(value),
+        "NodeNetworkChange" => again::<NodeNetworkChange>(value),
+        "NodeNetworkChangeState" => again::<NodeNetworkChangeState>(value),
+        "NodeNetworkKeepRequest" => again::<NodeNetworkKeepRequest>(value),
         "NodeNetworkPort" => again::<NodeNetworkPort>(value),
+        "NodeNetworkReport" => again::<NodeNetworkReport>(value),
+        "NodeNetworkRequest" => again::<NodeNetworkRequest>(value),
+        "NodeNetworkSettings" => again::<NodeNetworkSettings>(value),
         "NodeNightHours" => again::<NodeNightHours>(value),
         "NodePage" => again::<NodePage>(value),
         "NodePatch" => again::<NodePatch>(value),
