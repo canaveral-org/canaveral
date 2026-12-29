@@ -96,6 +96,66 @@ impl DrainReceipt {
     }
 }
 
+struct DrainReceipts<'a> {
+    installation: Uuid,
+    target: &'a Target,
+    path: PathBuf,
+    saved: Option<DrainReceipt>,
+    warned: bool,
+}
+
+impl<'a> DrainReceipts<'a> {
+    async fn open(api: &Api, target: &'a Target) -> Result<Self, Failure> {
+        let installation = installation_id(api).await?;
+        let path = receipt_path(api, installation);
+        let saved =
+            DrainReceipt::read(&path).filter(|receipt| receipt.installation == installation);
+        Ok(Self {
+            installation,
+            target,
+            path,
+            saved,
+            warned: false,
+        })
+    }
+
+    fn node(&self) -> Option<Uuid> {
+        self.saved
+            .as_ref()
+            .filter(|receipt| &receipt.target == self.target)
+            .map(|receipt| receipt.node)
+    }
+
+    fn remember(&mut self, node: Uuid, say: &mut dyn FnMut(&str)) {
+        if self.node() == Some(node) {
+            return;
+        }
+        let receipt = DrainReceipt {
+            installation: self.installation,
+            node,
+            target: self.target.clone(),
+        };
+        if receipt.save(&self.path).is_ok() {
+            self.saved = Some(receipt);
+        } else {
+            self.warn(say);
+        }
+    }
+
+    fn clear(&mut self, say: &mut dyn FnMut(&str)) {
+        self.saved = None;
+        if clear_receipt(&self.path).is_err() {
+            self.warn(say);
+        }
+    }
+
+    fn warn(&mut self, say: &mut dyn FnMut(&str)) {
+        if !std::mem::replace(&mut self.warned, true) {
+            say("Could not update the local drain receipt. The upgrade can continue while this command stays open.");
+        }
+    }
+}
+
 impl Target {
     fn is(&self, program: &RunningProgram) -> bool {
         match self {
@@ -322,14 +382,15 @@ impl Run {
         }
         if let [index] = draining[..] {
             let node = &nodes[index];
-            if self.drained != Some(node.node_id) {
-                return Step::Pause(vec![format!(
-                    "{} is being emptied and this command has no matching drain receipt. If you are \
-                     done with it, run: cvl node undrain {} --version VERSION",
-                    quoted(&node.name), node.node_id
-                )]);
-            }
             if target.runs_on(node) {
+                if self.drained != Some(node.node_id) && self.current != Some(node.node_id) {
+                    return Step::Pause(vec![format!(
+                        "{} already runs the new version and is still being emptied. If you are \
+                         done with it, run: cvl node undrain {} --version VERSION",
+                        quoted(&node.name),
+                        node.node_id
+                    )]);
+                }
                 let away = self.away(node);
                 return if away.is_empty() {
                     Step::Undrain(index)
@@ -528,19 +589,7 @@ impl Upgrade {
     ) -> Result<Value, Failure> {
         let target = self.target()?;
         let mut report = read(api).await?;
-        let installation = api.send(api.client.get_installation()).await?["id"]
-            .as_str()
-            .and_then(|id| id.parse().ok())
-            .ok_or(Failure::Network)?;
-        let parent = api
-            .store
-            .path()
-            .parent()
-            .filter(|path| !path.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."));
-        let receipt_path = parent.join(format!("node-upgrade-{installation}.json"));
-        let mut receipt = DrainReceipt::read(&receipt_path)
-            .filter(|receipt| receipt.installation == installation);
+        let mut receipts = DrainReceipts::open(api, &target).await?;
         check_state_format(&report, &target, self.state_format)?;
         let mut run = Run {
             pending: installer_pending(api).await?,
@@ -554,10 +603,7 @@ impl Upgrade {
             run.allow_unready(&report);
         }
         if self.plan {
-            run.drained = receipt
-                .as_ref()
-                .filter(|receipt| receipt.target == target)
-                .map(|receipt| receipt.node);
+            run.drained = receipts.node();
             if let Step::Pause(waits) = run.next(&report, &target) {
                 say(&format!("It would wait now: {}.", waits.join("; ")));
             }
@@ -566,19 +612,15 @@ impl Upgrade {
         let mut last = String::new();
         let mut silent = false;
         loop {
-            if receipt.as_ref().is_some_and(|receipt| {
+            if receipts.saved.as_ref().is_some_and(|receipt| {
                 report
                     .items
                     .iter()
                     .any(|node| node.node_id == receipt.node && !node.draining)
             }) {
-                clear_receipt(&receipt_path)?;
-                receipt = None;
+                receipts.clear(say);
             }
-            run.drained = receipt
-                .as_ref()
-                .filter(|receipt| receipt.target == target)
-                .map(|receipt| receipt.node);
+            run.drained = receipts.node();
             let step = run.next(&report, &target);
             let line = match &step {
                 Step::Done => {
@@ -588,23 +630,19 @@ impl Upgrade {
                 Step::Pause(waits) => format!("Paused: {}.", waits.join("; ")),
                 Step::Drain(index) => {
                     let node = &report.items[*index];
-                    run.current = Some(node.node_id);
                     run.before = None;
                     match set_draining(api, node.node_id, true).await? {
                         PlacementChange::Changed => {
-                            let saved = DrainReceipt {
-                                installation,
-                                node: node.node_id,
-                                target: target.clone(),
-                            };
-                            saved.save(&receipt_path).map_err(|_| local(
-                                "the node is draining, but its local drain receipt could not be saved. Check the node before undraining it",
-                            ))?;
-                            receipt = Some(saved);
+                            run.current = Some(node.node_id);
+                            receipts.remember(node.node_id, say);
                             format!("Emptying {}.", quoted(&node.name))
                         }
                         PlacementChange::Already => {
                             format!("{} is already being emptied.", quoted(&node.name))
+                        }
+                        PlacementChange::Unconfirmed => {
+                            run.current = Some(node.node_id);
+                            SILENT.into()
                         }
                         PlacementChange::Wait => SILENT.into(),
                     }
@@ -612,6 +650,7 @@ impl Upgrade {
                 Step::Empty(index, waits) => {
                     let node = &report.items[*index];
                     run.current = Some(node.node_id);
+                    receipts.remember(node.node_id, say);
                     format!("Emptying {}: {}.", quoted(&node.name), waits.join("; "))
                 }
                 Step::Install(index) => {
@@ -619,6 +658,9 @@ impl Upgrade {
                     // The start time to compare with belongs to one machine.
                     if run.current.replace(node.node_id) != Some(node.node_id) {
                         run.before = None;
+                    }
+                    if node.draining {
+                        receipts.remember(node.node_id, say);
                     }
                     let started = node.software.daemon.as_ref().map(|p| p.started_at);
                     let before = *run.before.get_or_insert(started.unwrap_or_default());
@@ -635,9 +677,13 @@ impl Upgrade {
                 Step::Return(_, waits) => format!("Waiting: {}.", waits.join("; ")),
                 Step::Undrain(index) => {
                     let node = &report.items[*index];
-                    if set_draining(api, node.node_id, false).await? != PlacementChange::Wait {
-                        clear_receipt(&receipt_path)?;
-                        receipt = None;
+                    if matches!(
+                        set_draining(api, node.node_id, false).await?,
+                        PlacementChange::Changed | PlacementChange::Already
+                    ) {
+                        receipts.clear(say);
+                        run.current = None;
+                        run.before = None;
                         format!("{} is back and takes work again.", quoted(&node.name))
                     } else {
                         SILENT.into()
@@ -734,16 +780,44 @@ fn clear_receipt(path: &Path) -> Result<(), Failure> {
     }
 }
 
-#[derive(PartialEq)]
+async fn installation_id(api: &Api) -> Result<Uuid, Failure> {
+    api.send(api.client.get_installation()).await?["id"]
+        .as_str()
+        .and_then(|id| id.parse().ok())
+        .ok_or(Failure::Network)
+}
+
+fn receipt_path(api: &Api, installation: Uuid) -> PathBuf {
+    api.store
+        .path()
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."))
+        .join(format!("node-upgrade-{installation}.json"))
+}
+
+/// A manual placement change takes ownership away from the rolling upgrade.
+pub(super) async fn forget_manual_drain(api: &Api, node: Uuid) -> Result<(), Failure> {
+    let installation = installation_id(api).await?;
+    let path = receipt_path(api, installation);
+    if DrainReceipt::read(&path)
+        .is_some_and(|receipt| receipt.installation == installation && receipt.node == node)
+    {
+        clear_receipt(&path)?;
+    }
+    Ok(())
+}
+
 enum PlacementChange {
     Changed,
     Already,
     Wait,
+    Unconfirmed,
 }
 
 /// Every report of a node gives it a new version, so a change that lost to
-/// one is tried again. It returns `false` when the cluster does not answer
-/// now: the next look at it leads here again.
+/// one is tried again. A lost mutation reply differs from a lost read:
+/// only the first may already have changed the placement.
 async fn set_draining(
     api: &Api,
     node_id: Uuid,
@@ -772,8 +846,8 @@ async fn set_draining(
             Ok(_) => return Ok(PlacementChange::Changed),
             Err(Failure::CurrentVersion { .. }) if tries < 5 => {}
             // The next look at the cluster shows whether it happened.
-            Err(Failure::Uncertain { .. }) => return Ok(PlacementChange::Wait),
-            Err(failure) if passes(&failure) => return Ok(PlacementChange::Wait),
+            Err(Failure::Uncertain { .. }) => return Ok(PlacementChange::Unconfirmed),
+            Err(failure) if passes(&failure) => return Ok(PlacementChange::Unconfirmed),
             Err(failure) => return Err(failure),
         }
         tries += 1;
@@ -1209,17 +1283,135 @@ mod tests {
     }
 
     #[test]
-    fn a_resumed_drain_does_not_jump_the_queue() {
-        let run = Run {
-            drained: Some(id(2)),
-            ..Run::default()
-        };
+    fn a_machine_that_someone_else_drained_does_not_jump_the_queue() {
+        let run = Run::default();
         let Step::Pause(waits) = step(&run, vec![node(1), draining(2)]) else {
             panic!("the worker would go first");
         };
         assert!(waits[0].contains("\"node-2\" is being emptied, but \"node-1\" comes first"));
-        // Even our own drained worker must wait for the control node.
+        // It is taken over when it is its turn.
         assert_eq!(step(&run, vec![updated(1), draining(2)]), Step::Install(1));
+    }
+
+    #[tokio::test]
+    async fn a_lost_drain_reply_does_not_leave_the_update_waiting_for_itself() {
+        let fake = FakeApi::new();
+        fake.reply(
+            "setNodePlacement",
+            FakeResponse::problem(503, "unavailable"),
+        );
+        let back = with(updated(1), json!({"draining": true}));
+        let told = follow_on(
+            fake,
+            &[],
+            vec![vec![node(1)], vec![back], vec![updated(1)]],
+            2,
+        )
+        .await;
+        told.result.unwrap();
+        assert_eq!(told.changes, [(placement(1), true), (placement(1), false)]);
+    }
+
+    #[tokio::test]
+    async fn an_old_version_drain_picked_up_from_another_run_leaves_a_receipt() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory
+            .path()
+            .join(format!("node-upgrade-{}.json", id(99)));
+        let told = follow_in(
+            FakeApi::new(),
+            directory.path(),
+            &[],
+            vec![vec![draining(1)]],
+            0,
+            true,
+        )
+        .await;
+        position(&told, "can go down");
+        assert!(told.changes.is_empty());
+        assert_eq!(DrainReceipt::read(&path).unwrap().node, id(1));
+    }
+
+    #[tokio::test]
+    async fn a_blocked_receipt_path_warns_once_and_lets_the_upgrade_finish() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory
+            .path()
+            .join(format!("node-upgrade-{}.json", id(99)));
+        fs::create_dir(&path).unwrap();
+        let back = with(updated(1), json!({"draining": true}));
+        let told = follow_in(
+            FakeApi::new(),
+            directory.path(),
+            &[],
+            vec![
+                vec![node(1)],
+                vec![draining(1)],
+                vec![back],
+                vec![updated(1)],
+            ],
+            2,
+            false,
+        )
+        .await;
+        told.result.unwrap();
+        assert_eq!(told.changes, [(placement(1), true), (placement(1), false)]);
+        assert_eq!(
+            told.lines
+                .iter()
+                .filter(|line| line.starts_with("Could not update the local drain receipt"))
+                .count(),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn manual_drain_and_undrain_invalidate_only_the_named_nodes_receipt() {
+        use super::super::cluster::Node;
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory
+            .path()
+            .join(format!("node-upgrade-{}.json", id(99)));
+        for action in [
+            Node::Drain {
+                node_id: id(1),
+                version: 5,
+            },
+            Node::Undrain {
+                node_id: id(1),
+                version: 5,
+            },
+        ] {
+            let fake = FakeApi::new();
+            fake.reply(
+                "getInstallation",
+                FakeResponse::new(200, json!({"id": id(99)})),
+            );
+            fake.reply("setNodePlacement", FakeResponse::new(200, json!({})));
+            let api = fake_api(&fake, directory.path());
+            let matching = DrainReceipt {
+                installation: id(99),
+                node: id(1),
+                target: Target::Version(NEW.into()),
+            };
+            matching.save(&path).unwrap();
+            action.run(&api).await.unwrap();
+            assert!(!path.exists());
+        }
+        let unrelated = DrainReceipt {
+            installation: id(99),
+            node: id(2),
+            target: Target::Version(NEW.into()),
+        };
+        unrelated.save(&path).unwrap();
+        let fake = FakeApi::new();
+        fake.reply(
+            "getInstallation",
+            FakeResponse::new(200, json!({"id": id(99)})),
+        );
+        let api = fake_api(&fake, directory.path());
+        forget_manual_drain(&api, id(1)).await.unwrap();
+        assert_eq!(DrainReceipt::read(&path).unwrap().node, id(2));
     }
 
     #[tokio::test]

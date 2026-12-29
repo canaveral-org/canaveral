@@ -2417,12 +2417,19 @@ fn interrupted_upgrade_and_purge_retry() {
 #[test]
 fn a_verified_install_clears_a_marker_left_after_journal_commit() {
     for platform in PLATFORMS {
-        let host = install_previous_release(platform);
+        let host = Fake::new(platform);
         let installer = host.installer();
+        assert_eq!(
+            installer.install("1.0.0").unwrap().change,
+            InstallChange::Installed
+        );
         let pending = format!("{}.pending", host.layout.manifest);
         assert!(host.entry(&pending).unwrap().is_none());
         installer.sync_pending(true).unwrap();
-        installer.install("1.0.0").unwrap();
+        assert_eq!(
+            installer.install("1.0.0").unwrap().change,
+            InstallChange::Verified
+        );
         assert!(host.entry(&pending).unwrap().is_none());
     }
 }
