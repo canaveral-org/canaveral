@@ -307,9 +307,18 @@ impl ProjectCanvas {
     /// Someone goes to another screen.
     pub fn leave(&self, cx: &mut App) {
         if let Some((_, panel)) = &self.panel {
+            panel.update(cx, |panel, cx| panel.leave(cx));
             let tile = panel.read(cx).service().read(cx).tile().clone();
             tile.update(cx, |tile, cx| tile.leave(cx));
         }
+    }
+
+    pub(crate) fn showing_service_logs(&self, cx: &App) -> bool {
+        self.shows_canvas()
+            && self
+                .panel
+                .as_ref()
+                .is_some_and(|(_, panel)| panel.read(cx).showing_logs(cx))
     }
 
     /// Whether the form for a new service can be beside what is shown.
@@ -1130,7 +1139,7 @@ impl ProjectCanvas {
 
     /// The panel of a service. It stays as long as the service is selected,
     /// with what was opened in it.
-    fn service(&mut self, id: Id, cx: &mut Context<Self>) -> AnyElement {
+    fn service(&mut self, id: Id, low: bool, cx: &mut Context<Self>) -> AnyElement {
         if self.panel.as_ref().is_none_or(|(shown, _)| *shown != id) {
             let (organisation, project) = self.place;
             let canvas = cx.weak_entity();
@@ -1140,10 +1149,15 @@ impl ProjectCanvas {
             self.panel = Some((id, panel));
         }
         let (_, panel) = self.panel.as_ref().expect("just opened");
+        let wide_logs = low && panel.read(cx).showing_logs(cx);
         div()
             .flex_none()
             .w(kit::points(service_panel::WIDTH))
-            .max_w(kit::most_beside())
+            .max_w(if wide_logs {
+                gpui_kit::relative(0.8)
+            } else {
+                kit::most_beside()
+            })
             .h_full()
             .child(panel.clone())
             .into_any_element()
@@ -1164,7 +1178,7 @@ impl ProjectCanvas {
         }
         let selected = self.selected(cx);
         if let Some(Thing::Service(id)) = selected {
-            return Some(self.service(id, cx));
+            return Some(self.service(id, low, cx));
         }
         self.panel = None;
         self.known_details(selected?, cx)
@@ -1291,7 +1305,10 @@ impl ProjectCanvas {
 
 impl Render for ProjectCanvas {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let frame = div().size_full().flex().flex_col().pt_4();
+        let frame = div().size_full().flex().flex_col().when(
+            !kit::is_low(window, cx) || !self.showing_service_logs(cx),
+            |frame| frame.pt_4(),
+        );
         let padded = |content: AnyElement| {
             kit::scrolling("content-below", div().px_6().pb_6().child(content))
         };

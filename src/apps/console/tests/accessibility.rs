@@ -433,6 +433,47 @@ async fn the_canvas_of_a_project_works_with_the_largest_text(cx: &mut TestAppCon
     walk_canvas(200, cx).await;
 }
 
+#[gpui_kit::test]
+async fn service_logs_work_with_a_keyboard_and_the_largest_text(cx: &mut TestAppContext) {
+    let (fixture, window, _) = canvas_of_shop(200, cx).await;
+    fixture.api.reply(
+        "getServiceLogs",
+        FakeResponse::new(200, common::sample_logs()),
+    );
+    let find = |cx: &mut TestAppContext, name: &str| {
+        Tree::read(cx, window)
+            .nodes
+            .into_iter()
+            .find(|node| node.name == name)
+    };
+    let canvas = find(cx, "Canvas").expect("the canvas is on screen");
+    assert!(walk::go_to(cx, window, &canvas));
+    for key in ["right", "down", "left", "up"] {
+        press(cx, window, &[key]);
+        if find(cx, "Logs").is_some() {
+            break;
+        }
+    }
+    let logs = find(cx, "Logs").expect("the service offers logs");
+    assert!(walk::go_to(cx, window, &logs));
+    press(cx, window, &["enter"]);
+    assert!(find(cx, "Logs, shown now").is_some());
+    report(walk::problems(cx, window));
+
+    let lines = find(cx, "Log lines").expect("the lines have a name");
+    assert_eq!(lines.role, "List");
+    assert!(walk::go_to(cx, window, &lines), "Tab reaches the lines");
+    assert!(walk::hidden_focus(cx, window).is_none());
+    press(cx, window, &["home", "down", "pagedown", "end"]);
+    assert!(Tree::read(cx, window)
+        .nodes
+        .iter()
+        .any(|node| { node.role == "ListItem" && node.name.contains("Health check passed") }));
+    press(cx, window, &["escape"]);
+    assert!(on_canvas(cx, window, &canvas));
+    assert!(find(cx, "Log lines").is_none());
+}
+
 /// Opens the canvas of a small project in the smallest window.
 async fn canvas_of_shop(
     text: u16,

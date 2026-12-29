@@ -612,7 +612,7 @@ impl Shell {
         text::session_status(session.state(), session.profile())
     }
 
-    fn top_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn top_bar(&self, compact_logs: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let back = kit::icon_button(
             "back",
             Icon::ChevronLeft,
@@ -633,9 +633,16 @@ impl Shell {
             vec![back.into_any_element(), forward.into_any_element()],
             self.title(cx),
             self.screens.place(self.route(), cx),
-            self.notice(cx),
-            self.screens.tools(self.route(), cx),
-            self.screens.main_action(self.route(), cx),
+            (!compact_logs).then(|| self.notice(cx)).flatten(),
+            if compact_logs {
+                (None, None)
+            } else {
+                (
+                    self.screens.tools(self.route(), cx),
+                    self.screens.main_action(self.route(), cx),
+                )
+            },
+            compact_logs,
             cx,
         )
     }
@@ -644,16 +651,19 @@ impl Shell {
         let route = self.route();
         // The screen is made first: the bar above it shows its name.
         let content = self.content(route, window, cx);
+        let service_logs = self.screens.showing_service_logs(route, cx);
+        let low = kit::is_low(window, cx);
         // A canvas reaches the edges and moves by itself. The form keeps its
         // buttons in sight below what moves. The map and the panel beside it
         // each scroll by themselves.
-        let scrolls = !matches!(
-            route,
-            Route::ProjectCanvas(..) | Route::NewService(..) | Route::Nodes | Route::Node(_)
-        );
+        let scrolls = !service_logs
+            && !matches!(
+                route,
+                Route::ProjectCanvas(..) | Route::NewService(..) | Route::Nodes | Route::Node(_)
+            );
         let bars = div()
             .flex_none()
-            .child(self.top_bar(cx))
+            .child(self.top_bar(low && service_logs, cx))
             .children(self.tabs(window, cx).map(|tabs| div().px_6().child(tabs)));
         let around = div()
             .id("content")
@@ -665,7 +675,7 @@ impl Shell {
             .flex()
             .flex_col();
         let place = SharedString::from(format!("{route:?}"));
-        let screen = if kit::is_low(window, cx) {
+        let screen = if low && !service_logs {
             // No bar stays in its place. A screen that scrolls by itself keeps
             // most of the window, which the keyboard brings into view.
             let around = around.child(match route {

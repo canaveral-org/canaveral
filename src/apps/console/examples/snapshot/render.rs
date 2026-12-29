@@ -147,6 +147,8 @@ pub struct Snapshot {
     pub service: FakeService,
     /// Draw only the panel of the service, as it is beside a canvas.
     pub panel: bool,
+    pub logs: bool,
+    pub text_size: u16,
     /// Width and height of the window's content, in points.
     pub size: (u16, u16),
     /// Pixels for each point. A Retina display has 2.
@@ -253,6 +255,12 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
         FakeSession::SignedOut => Fixture::signed_out(),
         _ => Fixture::signed_in(),
     };
+    if snapshot.logs {
+        fixture.api.reply(
+            "getServiceLogs",
+            FakeResponse::new(200, fixture::sample_logs()),
+        );
+    }
     match snapshot.session {
         // Two made-up profiles, one of them signed in.
         FakeSession::SignedOut => {
@@ -294,8 +302,9 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
                 // Only the shop answers for a service that is made, first
                 // without it.
                 if !creates && !shop.services.is_empty() {
-                    // The arrow to the right selects this service first.
-                    shop.answer_panel(&fixture, 1.min(shop.services.len() - 1));
+                    // The logs snapshot finds the web service by name.
+                    let index = usize::from(!snapshot.logs).min(shop.services.len() - 1);
+                    shop.answer_panel(&fixture, index);
                 }
                 // A move is not saved, which is the only outcome that shows. The
                 // places are read again before.
@@ -464,15 +473,24 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
         window.render_frame(cx);
     })?;
     settle(&mut cx);
+    if snapshot.logs {
+        if !snapshot.panel && matches!(snapshot.route, Route::ProjectCanvas(..)) {
+            for action in [
+                Step::Press("tab".into()),
+                Step::Press("/".into()),
+                Step::Type("web".into()),
+                Step::Press("enter".into()),
+            ] {
+                step(&mut cx, window, &action)?;
+            }
+        }
+        step(&mut cx, window, &Step::Click("Logs".into()))?;
+    }
     // A step acts on what is on screen, such as a button that a read brought.
     for step in &snapshot.steps {
         let created =
             matches!(step, Step::Create).then(|| fixture.api.reply_later("createService"));
-        cx.update_window(window, |_, window, cx| {
-            window.render_frame(cx);
-            take(step, window, cx);
-            window.render_frame(cx);
-        })?;
+        act(&mut cx, window, step)?;
         if let Some(answer) = created {
             cx.run_until_parked();
             shop.create(&fixture, answer);
@@ -505,6 +523,21 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| window.render_frame(cx))?;
     cx.capture_screenshot(window)
+}
+
+fn act(cx: &mut HeadlessAppContext, window: AnyWindowHandle, step: &Step) -> Result<()> {
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        take(step, window, cx);
+        window.render_frame(cx);
+    })?;
+    Ok(())
+}
+
+fn step(cx: &mut HeadlessAppContext, window: AnyWindowHandle, step: &Step) -> Result<()> {
+    act(cx, window, step)?;
+    settle(cx);
+    Ok(())
 }
 
 /// The simulator that Ada Example borrowed.
@@ -651,6 +684,7 @@ fn open<V: Render>(
     cx.update(|cx| {
         kit::system::set_contrast(snapshot.contrast, cx);
         kit::theme::apply(snapshot.appearance, cx);
+        kit::text_size::set(snapshot.text_size, cx);
     });
     Ok((cx, window, view))
 }

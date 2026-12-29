@@ -2,6 +2,8 @@
 //! data. The same panel as a screen of its own is in `services`.
 
 mod common;
+#[path = "service_panel/logs.rs"]
+mod logs;
 #[path = "service_panel/volumes.rs"]
 mod volumes;
 

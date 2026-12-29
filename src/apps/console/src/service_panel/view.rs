@@ -964,17 +964,29 @@ impl ServicePanel {
     }
 
     /// The panel's own head, beside a canvas. A screen has its title above.
-    fn head(&self, known: Option<(&ServiceResource, &[Copy])>, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn head(
+        &self,
+        known: Option<(&ServiceResource, &[Copy])>,
+        compact: bool,
+        show_status: bool,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let name = known.map(|(service, _)| service.spec.name.clone());
-        div()
-            .flex_none()
+        let status = known
+            .filter(|_| show_status)
+            .map(|(service, copies)| self.glance(service, copies, false, cx));
+        let (inside, below) = if compact {
+            (None, status)
+        } else {
+            (status, None)
+        };
+        let title = div()
             .flex()
             .items_start()
-            .gap(kit::points(12.))
-            .px(kit::points(16.))
-            .pt(kit::points(16.))
-            .pb(kit::points(16.))
-            .child(kit::symbol_tile(Symbol::Kind(Kind::Service), cx))
+            .gap(kit::points(if compact { 4. } else { 12. }))
+            .when(!compact, |row| {
+                row.child(kit::symbol_tile(Symbol::Kind(Kind::Service), cx))
+            })
             .child(
                 div()
                     .flex_1()
@@ -990,13 +1002,11 @@ impl ServicePanel {
                             .aria_level(2)
                             .aria_label(name.clone())
                             .truncate()
-                            .text_size(kit::points(20.))
+                            .text_size(kit::points(if compact { 16. } else { 20. }))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(name)
                     }))
-                    .children(
-                        known.map(|(service, copies)| self.glance(service, copies, false, cx)),
-                    ),
+                    .children(inside),
             )
             .child(
                 div()
@@ -1022,7 +1032,15 @@ impl ServicePanel {
                         &self.buttons[1],
                         cx.listener(|this, _, window, cx| this.close(window, cx)),
                     )),
-            )
+            );
+        div()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .px(kit::points(if compact { 8. } else { 16. }))
+            .py(kit::points(if compact { 4. } else { 16. }))
+            .child(title)
+            .children(below)
             .into_any_element()
     }
 
@@ -1033,10 +1051,9 @@ impl ServicePanel {
         low: bool,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let palette = kit::palette(cx);
         let mut name = SharedString::from(list_words::PANEL);
         let (head, body, foot) = match content {
-            Loaded::Not(state) => (self.head(None, cx), vec![state], None),
+            Loaded::Not(state) => (self.head(None, low, true, cx), vec![state], None),
             Loaded::Service(service, copies) => {
                 name = service.spec.name.clone().into();
                 let mut body = vec![];
@@ -1069,12 +1086,46 @@ impl ServicePanel {
                     .gap(kit::points(16.))
                     .p(kit::points(16.))
                     .border_t_1()
-                    .border_color(hsla(palette.edge))
+                    .border_color(hsla(kit::palette(cx).edge))
                     .children(self.changes(&service, cx))
                     .child(self.actions(&service, cx));
-                (self.head(Some((&service, &copies)), cx), body, Some(foot))
+                (
+                    self.head(Some((&service, &copies)), low, true, cx),
+                    body,
+                    Some(foot),
+                )
             }
         };
+        let switch = foot.as_ref().map(|_| self.switch_row(cx));
+        self.beside_frame(name, cx)
+            .map(|panel| {
+                let body = div()
+                    .px(kit::points(16.))
+                    .pb(kit::points(24.))
+                    .child(div().flex().flex_col().gap(kit::points(24.)).children(body));
+                if low {
+                    // There is no room for anything that stays in its place.
+                    let whole = div()
+                        .child(head)
+                        .children(switch)
+                        .child(body)
+                        .children(foot);
+                    return panel.child(kit::scrolling("panel-body", whole));
+                }
+                panel
+                    .child(head)
+                    .children(switch)
+                    .child(kit::scrolling("panel-body", body))
+                    .children(foot)
+            })
+            .into_any_element()
+    }
+
+    pub(super) fn beside_frame(
+        &self,
+        name: SharedString,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + gpui_kit::ParentElement {
         div()
             .id("service-panel")
             .test_support()
@@ -1090,25 +1141,17 @@ impl ServicePanel {
             .size_full()
             .flex()
             .flex_col()
-            .bg(hsla(palette.grouped))
+            .bg(hsla(kit::palette(cx).grouped))
             .text_color(colors(cx).ink)
             .text_size(kit::points(14.))
-            .map(|panel| {
-                let body = div()
-                    .px(kit::points(16.))
-                    .pb(kit::points(24.))
-                    .child(div().flex().flex_col().gap(kit::points(24.)).children(body));
-                if low {
-                    // There is no room for anything that stays in its place.
-                    let whole = div().child(head).child(body).children(foot);
-                    return panel.child(kit::scrolling("panel-body", whole));
-                }
-                panel
-                    .child(head)
-                    .child(kit::scrolling("panel-body", body))
-                    .children(foot)
-            })
-            .into_any_element()
+    }
+
+    pub(super) fn switch_row(&self, cx: &Context<Self>) -> Div {
+        div()
+            .flex_none()
+            .pb(kit::points(8.))
+            .when(self.beside.is_some(), |row| row.px(kit::points(16.)))
+            .child(self.log_switch(cx))
     }
 
     /// The panel as a screen: what runs beside where it is reached, or one
@@ -1158,6 +1201,7 @@ impl ServicePanel {
             .gap(kit::points(32.))
             .max_w(kit::points(1100.))
             .text_size(kit::points(14.))
+            .child(self.switch_row(cx))
             .child(
                 div()
                     .flex()
@@ -1268,6 +1312,9 @@ fn headed(kind: Kind, text: impl IntoElement, end: impl IntoElement, cx: &App) -
 
 impl Render for ServicePanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.showing_logs(cx) {
+            return self.logs_frame(window, cx);
+        }
         if let Some((_, usage, _)) = &self.usage {
             usage.update(cx, |live, cx| live.seen(cx));
             // Its observer does not run for a read that starts while this is

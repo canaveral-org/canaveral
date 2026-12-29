@@ -32,6 +32,8 @@ Usage: cargo run --example snapshot -- <file.png> [options]
                          up is ready to run with healthy, and is not found with
                          broken [mixed]
   --panel <service>      Draw only the panel of the service, in that state
+  --view logs            Show sample logs on the service screen or panel
+  --text-size <percent>  Text size from 100 to 200 [100]
   --size <w>x<h>         The size of the content, in points [1280x800]
   --scale <number>       Pixels for each point [1]
   --blocks <number>      The blocks on the canvas of a project, besides
@@ -72,6 +74,8 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
         session: FakeSession::SignedOut,
         service: FakeService::Mixed,
         panel: false,
+        logs: false,
+        text_size: 100,
         size: (1280, 800),
         scale: 1.,
         machines: None,
@@ -158,6 +162,13 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
                     width.parse().map_err(|_| unknown())?,
                     height.parse().map_err(|_| unknown())?,
                 );
+            }
+            "--view" if value == "logs" => snapshot.logs = true,
+            "--text-size" => {
+                snapshot.text_size = value.parse().map_err(|_| unknown())?;
+                if !canaveral_console::kit::text_size::STEPS.contains(&snapshot.text_size) {
+                    return Err(unknown().into());
+                }
             }
             "--scale" => snapshot.scale = value.parse().map_err(|_| unknown())?,
             "--projects" => snapshot.projects = Some(value.parse().map_err(|_| unknown())?),

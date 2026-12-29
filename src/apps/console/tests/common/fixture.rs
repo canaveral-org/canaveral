@@ -1745,6 +1745,12 @@ impl Fixture {
     /// operator who owns Example Lab. A test that goes through all the
     /// screens needs no more than this.
     pub fn answer_every_read(&self, times: usize) {
+        for _ in 0..times {
+            self.api.reply(
+                "getServiceLogs",
+                FakeResponse::new(200, log_page("sample", false, vec![])),
+            );
+        }
         let mut apps = shown_apps(true);
         apps["items"][2]["reportedAt"] = json!(1_880);
         apps["items"][2]["reportedBy"] = json!("Lin Example");
@@ -2073,4 +2079,81 @@ impl Fixture {
                 .reply("listShownApps", FakeResponse::new(200, apps));
         }
     }
+}
+
+pub fn log_line(at: u64, container: &str, stream: &str, text: &str) -> Value {
+    json!({ "atMillis": at, "container": container, "stream": stream, "text": text, "partial": false })
+}
+
+pub fn log_run(number: u64, lines: Vec<Value>) -> Value {
+    json!({
+        "id": format!("29000000-0000-4000-8000-{number:012}"),
+        "state": "running",
+        "lines": lines,
+    })
+}
+
+pub fn log_page(cursor: &str, more: bool, replicas: Vec<Value>) -> Value {
+    json!({ "cursor": cursor, "more": more, "replicas": replicas })
+}
+
+pub fn log_copy(copy: u64, machine: &str, state: &str, runs: Vec<Value>) -> Value {
+    json!({ "replica": copy, "nodeId": machine, "state": state, "runs": runs, "dropped": false })
+}
+
+pub fn sample_logs() -> Value {
+    let at = 1_798_500_000_000;
+    let long = format!(
+        "GET /status returned 200. Request details include {}.",
+        "abcdefghijklmnopqrstuvwxyz0123456789".repeat(4)
+    );
+    let mut second = log_copy(1, NODE_TWO, "host_unreachable", vec![]);
+    second["dropped"] = true.into();
+    log_page(
+        "sample",
+        false,
+        vec![
+            log_copy(
+                0,
+                NODE_ONE,
+                "available",
+                vec![
+                    log_run(
+                        1,
+                        vec![
+                            log_line(at, "web", "stdout", "Listening on port 8080"),
+                            log_line(
+                                at + 3500,
+                                "web",
+                                "stderr",
+                                "The upstream connection closed. Retrying.",
+                            ),
+                        ],
+                    ),
+                    log_run(
+                        2,
+                        vec![
+                            log_line(at + 4000, "web", "stdout", "Listening on port 8080"),
+                            log_line(at + 9900, "proxy", "stdout", &long),
+                        ],
+                    ),
+                ],
+            ),
+            second,
+            log_copy(
+                2,
+                NODE_ONE,
+                "available",
+                vec![log_run(
+                    3,
+                    vec![log_line(
+                        at + 11_000,
+                        "web",
+                        "stdout",
+                        "Health check passed",
+                    )],
+                )],
+            ),
+        ],
+    )
 }

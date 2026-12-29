@@ -9,7 +9,7 @@ use gpui_kit::{
         button::{Button, ButtonVariants as _},
         label::Label,
         menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
-        ActiveTheme as _, Disableable as _, IconName,
+        ActiveTheme as _, Disableable as _, IconName, Sizable as _,
     },
     deferred, div, px, Anchor, App, Context, DismissEvent, ElementId, Entity, FocusHandle,
     Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Role,
@@ -171,6 +171,23 @@ pub fn pick(
 ) -> impl IntoElement {
     pick_with(
         Button::new(id).ghost(),
+        id,
+        name,
+        options,
+        selected,
+        on_change,
+    )
+}
+
+pub fn pick_compact(
+    id: &'static str,
+    name: &'static str,
+    options: Vec<Pick>,
+    selected: Option<usize>,
+    on_change: impl Fn(usize, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    pick_with(
+        Button::new(id).ghost().small(),
         id,
         name,
         options,

@@ -37,6 +37,7 @@ mod profiles;
 mod project_canvas;
 #[path = "../storage/api/secrets.rs"]
 mod secrets;
+pub(crate) mod service_logs;
 #[path = "../access/api/sign_in.rs"]
 mod sign_in;
 #[path = "../compute/api/simulator_screen.rs"]
@@ -473,6 +474,9 @@ pub struct Session {
     client: Option<CanaveralClient>,
     /// Separates reads across sign-ins and recovered connections.
     epoch: u64,
+    /// The confirmed sign-in, which stays the same during a connection loss.
+    confirmed_sign_in: Option<(Id, u64)>,
+    ending_sign_in: bool,
     /// Reads who is signed in again, or waits before the next check.
     refreshing: Option<Task<()>>,
     refresh: live::Refresh,
@@ -527,6 +531,8 @@ pub fn init(connection: Connection, cx: &mut App) {
             generation: None,
             client: None,
             epoch: 0,
+            confirmed_sign_in: None,
+            ending_sign_in: false,
             refreshing: None,
             refresh: live::Refresh::default(),
             credentials: None,
@@ -735,6 +741,10 @@ impl Session {
         self.state.me().map(|_| self.epoch)
     }
 
+    pub(crate) fn confirmed_sign_in(&self) -> Option<(Id, u64)> {
+        self.confirmed_sign_in.filter(|_| !self.ending_sign_in)
+    }
+
     /// Whether the API only stopped answering. The same person goes on when it
     /// answers again, so a screen may keep what they saw until then.
     pub fn is_reconnecting(&self) -> bool {
@@ -820,6 +830,14 @@ impl Session {
     }
 
     fn set(&mut self, state: model::Session, cx: &mut Context<Self>) {
+        if let Some(me) = state.me() {
+            let account = me.account.id;
+            if self.confirmed_sign_in.is_none_or(|(id, _)| id != account) {
+                self.confirmed_sign_in = Some((account, self.epoch));
+            }
+        } else if self.client.is_none() || !matches!(state, model::Session::ConnectionLost(_)) {
+            self.confirmed_sign_in = None;
+        }
         if state != model::Session::Connecting {
             self.connecting = None;
         }

@@ -945,6 +945,7 @@ dependencies = [
  "futures-util",
  "gpui-kit",
  "image",
+ "jiff 0.2.46",
  "objc2-app-kit 0.3.2",
  "ring",
  "rustix",

@@ -14,6 +14,7 @@
 //! The panel reads the service itself and keeps reading while it is kept, so
 //! the canvas drops it when the selection changes.
 
+mod log_view;
 pub mod model;
 mod secrets;
 mod view;
@@ -82,6 +83,7 @@ pub struct ServicePanel {
     navigate: Navigate,
     /// What can be changed is shown.
     changing: bool,
+    logs: Option<(Entity<log_view::LogView>, Subscription)>,
     /// The technical details are open.
     technical: Entity<bool>,
     /// The button that showed it. The focus returns there after a change.
@@ -132,6 +134,7 @@ impl ServicePanel {
             beside,
             navigate,
             changing: false,
+            logs: None,
             technical,
             change_button: None,
             focus: cx.focus_handle(),
@@ -143,8 +146,30 @@ impl ServicePanel {
         &self.service
     }
 
+    pub(crate) fn showing_logs(&self, cx: &App) -> bool {
+        self.logs.as_ref().is_some_and(|(logs, _)| {
+            logs.read(cx).authorized(cx) && !self.service.read(cx).service().read(cx).refused()
+        })
+    }
+
+    /// Dropping the reader cancels both a pending request and its timer.
+    pub(crate) fn leave(&mut self, cx: &mut Context<Self>) {
+        if self.logs.take().is_some() {
+            cx.notify();
+        }
+    }
+
     /// Reads what the copies use, and the volumes once the service names one.
     fn follow(&mut self, cx: &mut Context<Self>) {
+        if let Some((logs, _)) = &self.logs {
+            let service = self.service.read(cx);
+            if service.service().read(cx).refused() || !logs.read(cx).authorized(cx) {
+                self.logs = None;
+            } else if let Some(read) = service.shown(cx) {
+                let sources = model::logs::Sources::new(&read.resource, service.nodes(cx));
+                logs.update(cx, |logs, cx| logs.sources(sources, cx));
+            }
+        }
         let service = self.service.read(cx);
         let read = service.service().read(cx).state().loaded();
         let generation = read.map(|read| read.resource.generation);
