@@ -1182,7 +1182,7 @@ impl ProjectCanvas {
             session.update(cx, |session, cx| session.retry_connection(cx));
             return;
         }
-        if self.admin != Some(true) {
+        if self.admin != Some(true) || self.access_note(cx).is_some() {
             self.ask_again(cx);
             return;
         }
