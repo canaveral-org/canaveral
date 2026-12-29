@@ -4475,6 +4475,16 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
             CommandRules::ServiceInternet,
         ),
         (
+            serde_json::json!({"secret_variables": {"command": bare}}),
+            None,
+            CommandRules::SecretVariables,
+        ),
+        (
+            serde_json::json!({"secret_variables": {"forwarded_by": peer_value, "command": bare}}),
+            Some(peer),
+            CommandRules::SecretVariables,
+        ),
+        (
             serde_json::json!({"level_order": {"command": bare}}),
             None,
             CommandRules::LevelOrder,

@@ -1589,6 +1589,11 @@ enum EncodedCommand {
     LevelOrder {
         level_order: RuleCommand,
     },
+    // Schema 78 recognizes the environment variable of a secret in raw service
+    // patches.
+    SecretVariables {
+        secret_variables: RuleCommand,
+    },
     // Schema 72 recognizes the internet access of a service in raw patches.
     ServiceInternet {
         service_internet: RuleCommand,
@@ -1692,6 +1697,11 @@ impl From<EncodedCommand> for Prepared {
                 command: Box::new(route_redirects.command),
                 forwarded_by: route_redirects.forwarded_by,
                 rules: CommandRules::RouteRedirects,
+            },
+            EncodedCommand::SecretVariables { secret_variables } => Self::Command {
+                command: Box::new(secret_variables.command),
+                forwarded_by: secret_variables.forwarded_by,
+                rules: CommandRules::SecretVariables,
             },
             EncodedCommand::VmSettings { vm_settings } => Self::Command {
                 command: Box::new(vm_settings.command),
@@ -1817,6 +1827,16 @@ impl From<Prepared> for EncodedCommand {
                 rules: CommandRules::RouteRedirects,
             } => Self::RouteRedirects {
                 route_redirects: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::SecretVariables,
+            } => Self::SecretVariables {
+                secret_variables: RuleCommand {
                     forwarded_by,
                     command: *command,
                 },

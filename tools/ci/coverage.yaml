@@ -4240,6 +4240,30 @@ coverage:
           - canaveral_domain::apply::cluster_tests::permanent_tests::a_vm_turns_off_and_on_and_keeps_its_settings
           - canaveral_domain::apply::cluster_tests::permanent_tests::only_whole_public_keys_reach_a_linux_vm
   - capabilities:
+      - feature:linux-vm-looks-up-its-project
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::vm::a_linux_vm_looks_up_the_names_of_its_project
+  - capabilities:
+      - feature:linux-vm-disk-fills-its-volume
+      - feature:linux-vm-has-a-host-name
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald::compute::linux_vm::tests::a_disk_fills_its_volume_and_never_shrinks
+          - canaverald::compute::linux_vm::tests::a_first_start_that_was_interrupted_can_be_done_again
+          - canaverald-bin::node_enrolment::executor::worker::machine::tests::a_guest_gets_a_host_name_that_is_valid
+  - capabilities:
+      - feature:linux-vm-runs-on-an-enrolled-host
+      - feature:linux-vm-keeps-its-disk
+      - feature:linux-vm-reaches-its-project
+    checks:
+      - job: core/host-executor-vm
+        tests:
+          - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_vm_keeps_its_disk_and_reaches_its_project
+          - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::machine::the_system_image_is_on_this_host
+  - capabilities:
       - feature:linux-vm-placed-beside-its-disk
       - feature:linux-vm-restarts-after-it-ended
       - feature:linux-vm-off-frees-room-and-keeps-disk
@@ -4840,6 +4864,7 @@ coverage:
           - canaveral_domain::backup_key::tests::only_the_recovery_key_agrees_on_the_key_of_a_backup
           - canaveral_domain::backup_key::tests::unusable_keys_and_malformed_words_are_refused
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::restored_control::a_restored_service_runs_again_as_a_writer_nobody_has_seen
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::restored_control::a_restored_linux_vm_runs_again_beside_its_disk
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::restored_control::a_service_that_finished_does_not_run_again_after_a_restore
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::restored_control::a_deleted_service_does_not_stop_a_restore
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::restored_control::a_second_restore_moves_on_from_the_first
@@ -9107,6 +9132,11 @@ coverage:
           - service_panel::a_volume_grows_while_its_machine_goes_on_reporting
           - service_panel::a_volume_that_may_not_grow_says_why
           - service_panel::a_volume_of_a_stack_is_made_larger_in_the_stack
+          - service_panel::a_new_secret_is_given_to_the_service_and_never_shown
+          - service_panel::a_new_value_keeps_the_lines_of_a_pasted_key
+          - dialogs::a_change_with_a_secret_is_not_kept_after_its_dialog
+          - service_panel::a_secret_of_the_project_is_given_and_taken_away
+          - service_panel::only_an_admin_sees_which_secrets_there_are
           - service_panel::a_service_with_several_copies_cannot_have_a_volume
           - service_panel::volumes::a_new_volume_goes_where_the_service_runs_and_is_given_once_it_is_ready
           - service_panel::volumes::a_volume_of_the_project_is_given_and_taken_away
@@ -9136,6 +9166,10 @@ coverage:
           - canaveral_console::model::volume_use::tests::only_a_volume_that_is_made_and_free_is_ready
           - canaveral_console::model::volume_use::tests::a_size_and_a_folder_are_checked_before_they_are_sent
           - canaveral_console::service_panel::model::facts::tests::a_port_is_open_only_when_it_takes_visitors
+          - canaveral_console::model::secrets::tests::a_value_is_kept_as_it_is_and_never_shown
+          - canaveral_console::model::secrets::tests::a_secret_says_which_other_services_read_it
+          - canaveral_console::model::secrets::tests::only_a_container_with_room_reads_one_more
+          - canaveral_console::model::text::secrets::tests::a_secret_names_all_that_read_it
           - canaveral_console::service_panel::model::facts::tests::a_volume_does_as_the_list_of_volumes_says
           - canaveral_console::model::services::tests::a_copy_is_told_by_its_placement_and_its_newest_report
           - canaveral_console::model::text::services::tests::a_card_says_how_a_service_does_by_its_worst_copy
@@ -13438,6 +13472,7 @@ coverage:
           - canaveral_domain::apply::cluster_tests::canvas_tests::moving_blocks_leaves_room_for_every_other_change
           - canaveral_domain::apply::cluster_tests::canvas_tests::a_removed_project_takes_its_canvas_along
           - canaveral_domain::apply::cluster_tests::canvas_tests::a_snapshot_with_a_broken_canvas_is_refused
+          - canaveral_domain::apply::cluster_tests::secret_tests::a_secret_keeps_its_place_on_the_canvas_until_it_is_deleted
   - capabilities:
       - command:CreateDatabase
       - command:BindDatabase
@@ -14665,6 +14700,7 @@ coverage:
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::lost_node::a_stopped_service_lets_go_of_a_removed_node_and_starts_elsewhere
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::lost_node::a_scale_down_ends_on_a_removed_node_and_leaves_the_wanted_replicas
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::lost_node::a_volume_on_a_removed_node_holds_its_service_until_the_copy_is_given_up
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::lost_node::a_linux_vm_on_a_removed_node_is_settled_once_its_disk_is_given_up
   - capabilities:
       - container-operation:record_attested_exclusion
       - container-outcome:ExclusionRecorded
@@ -14713,6 +14749,7 @@ coverage:
       - container-operation:Runtime.bind_directory
       - container-operation:Runtime.bind_service_directory
       - container-operation:Runtime.bind_secrets_directory
+      - container-operation:Runtime.bind_launcher_directory
       - container-operation:Runtime.service_volume_mounts
       - container-operation:Runtime.discard_unused_directory_bindings
       - feature:container-directory-binding-loss-containment
@@ -18235,6 +18272,7 @@ coverage:
       - job: core/foundation-store
         tests:
           - canaveral_domain::apply::endpoint_projection::tests::project_endpoint_aliases_keep_only_unique_serving_labels_within_the_read_budget
+          - canaveral_domain::apply::endpoint_projection::tests::only_a_machine_on_the_project_network_can_take_the_name_of_a_service
           - canaveral_domain::apply::endpoint_projection::tests::a_project_label_is_its_own_name_only_while_no_other_project_shares_it
   - capabilities:
       - feature:project-network-another-project-reaches-no-service-by-name-or-address
@@ -19169,6 +19207,24 @@ coverage:
           - canaveral_domain_storage::secrets::tests::a_sealed_secret_has_one_format_and_a_bounded_size
           - canaveral_store::snapshot::a_sealed_secret_its_key_and_receipt_survive_restart_and_snapshot
   - capabilities:
+      - feature:service-secret-environment-variable
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::executor::worker::secrets::tests::a_variable_gets_the_file_of_its_own_secret
+          - canaverald-bin::node_enrolment::executor::worker::secrets::tests::the_launcher_is_removed_with_the_start
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain_container::tests::a_secret_variable_has_one_source_and_needs_a_newer_host
+      - job: core/container
+        tests:
+          - canaveral_container::launch::tests::a_secret_as_a_variable_starts_through_the_launcher
+          - canaveral_container::native::launcher::tests::a_program_starts_with_its_secrets_as_variables
+          - canaveral_container::native::launcher::tests::a_launch_that_fails_says_why_and_never_repeats_a_value
+      - job: core/host-executor-native
+        tests:
+          - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_exit
+  - capabilities:
       - feature:service-secret-delivery-as-files
       - feature:service-secret-delivery-record
       - query:ServiceSecrets
@@ -19698,6 +19754,7 @@ coverage:
       - job: core/console
         tests:
           - canaveral_console::project_canvas::tests::a_project_becomes_blocks_with_the_lines_that_exist
+          - canaveral_console::project_canvas::tests::a_secret_has_a_line_from_every_service_that_uses_it
           - canaveral_console::project_canvas::tests::what_is_gone_is_said_and_gets_no_line
           - canaveral_console::project_canvas::tests::an_address_says_whether_it_takes_traffic
           - canaveral_console::project_canvas::tests::a_hostname_does_as_its_claim_says
@@ -19776,6 +19833,11 @@ coverage:
           - project_canvas::a_move_that_was_not_saved_gives_way_to_a_later_one
           - project_canvas::every_admin_sees_the_blocks_where_they_were_put
           - project_canvas::a_cluster_that_keeps_no_places_says_so_after_a_move
+          - project_canvas::secrets::a_secret_says_who_uses_it_and_gets_a_new_value
+          - project_canvas::secrets::only_a_secret_that_no_service_uses_is_deleted
+          - project_canvas::secrets::a_moved_secret_is_not_saved_and_says_so
+          - project_canvas::secrets::a_new_value_from_a_service_is_known_on_the_canvas_at_once
+          - project_canvas::secrets::the_canvas_works_where_secrets_are_not_shown
           - canaveral_console::project_canvas::places::tests::the_first_move_saves_every_block_and_a_later_one_only_itself
           - canaveral_console::project_canvas::places::tests::nothing_is_saved_before_the_arrangement_of_others_is_known
           - canaveral_console::project_canvas::places::tests::a_first_move_gives_way_where_others_arranged_blocks_meanwhile
@@ -19860,6 +19922,7 @@ coverage:
         tests:
           - canaverald::storage_host::local::service::tests::writer_is_fenced_by_node_incarnation_permit_and_committed_epoch
           - canaverald::storage_host::local::service::tests::stale_cleanup_cannot_unmount_a_new_writer
+          - canaverald::storage_host::local::service::tests::a_virtual_machine_gets_its_disk_and_a_route_gets_none
           - canaverald::storage_host::local::service::tests::a_replayed_attach_cannot_mint_a_second_writer_handle
           - canaverald::storage_host::local::service::tests::lost_handle_waits_for_exclusive_disk_and_runtime_stop_then_preserves_data
           - canaverald::storage_host::local::service::tests::a_disk_left_mounted_is_released_once_its_old_execution_is_gone

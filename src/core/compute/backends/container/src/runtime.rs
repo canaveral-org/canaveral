@@ -624,6 +624,25 @@ impl Runtime {
         )
     }
 
+    /// Pin the directory with the launcher of a member that takes secrets as
+    /// variables.
+    #[cfg(target_os = "linux")]
+    pub fn bind_launcher_directory(
+        &mut self,
+        project: RegistryProject,
+        execution: Execution,
+        member: &MemberName,
+        source: &Path,
+    ) -> Result<VolumeMount, Error> {
+        self.pin_directory(
+            project,
+            execution,
+            member,
+            crate::LAUNCHER_DIRECTORY,
+            (source, true, None),
+        )
+    }
+
     #[cfg(target_os = "linux")]
     fn pin_directory(
         &mut self,

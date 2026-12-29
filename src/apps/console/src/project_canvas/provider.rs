@@ -28,6 +28,9 @@ const TRAFFIC: PortType = PortType("traffic");
 /// Where a service or a virtual machine keeps its data.
 const STORAGE: PortType = PortType("storage");
 
+/// A password or a key that a service reads.
+const SECRETS: PortType = PortType("secret");
+
 const fn port(name: &'static str, side: Side, kind: PortType, direction: Direction) -> Port {
     Port {
         name,
@@ -45,11 +48,14 @@ const SENDS: &str = "sends to";
 const RECEIVES: &str = "receives";
 const KEEPS: &str = "keeps data in";
 const HOLDS: &str = "holds data of";
+const READS: &str = "reads";
+const READ_BY: &str = "read by";
 
 static ROUTE_PORTS: &[Port] = &[port(SENDS, Side::Right, TRAFFIC, Direction::Output)];
 static SERVICE_PORTS: &[Port] = &[
     port(RECEIVES, Side::Left, TRAFFIC, Direction::Input),
     port(KEEPS, Side::Right, STORAGE, Direction::Output),
+    port(READS, Side::Right, SECRETS, Direction::Output),
 ];
 static VM_PORTS: &[Port] = &[port(KEEPS, Side::Right, STORAGE, Direction::Output)];
 static VOLUME_PORTS: &[Port] = &[Port {
@@ -58,10 +64,13 @@ static VOLUME_PORTS: &[Port] = &[Port {
     ..port(HOLDS, Side::Left, STORAGE, Direction::Input)
 }];
 
+static SECRET_PORTS: &[Port] = &[port(READ_BY, Side::Left, SECRETS, Direction::Input)];
+
 const ROUTE: &str = "public address";
 const SERVICE: &str = "service";
 const VM: &str = "virtual machine";
 const VOLUME: &str = "volume";
+const SECRET: &str = "secret";
 
 const fn color(light: u32, dark: u32) -> BlockColor {
     BlockColor {
@@ -76,6 +85,7 @@ fn kind(thing: Thing) -> &'static str {
         Thing::Service(_) => SERVICE,
         Thing::Vm(_) => VM,
         Thing::Volume(_) => VOLUME,
+        Thing::Secret(_) => SECRET,
     }
 }
 
@@ -129,6 +139,7 @@ impl Provider for Things {
             Action::Look => Ok(()),
             Action::Open => match thing {
                 Thing::Volume(_) => Err(Refusal::new(text::VOLUME_NOT_OPENED)),
+                Thing::Secret(_) => Err(Refusal::new(text::SECRET_NOT_OPENED)),
                 Thing::Route(_) | Thing::Service(_) | Thing::Vm(_) => Ok(()),
             },
             // Not possible on the canvas yet, so the menu leaves it out.
@@ -143,6 +154,7 @@ impl Provider for Things {
             Action::Disconnect => match thing {
                 Thing::Route(_) => Err(Refusal::new(text::LINE_OF_ADDRESS)),
                 Thing::Vm(_) => Err(Refusal::new(text::LINE_OF_VM)),
+                Thing::Secret(_) => Err(Refusal::new(text::LINE_OF_SECRET)),
                 Thing::Service(_) | Thing::Volume(_) => refused(map.fixed.get(&thing)),
             },
         })
@@ -189,7 +201,7 @@ impl Provider for Things {
 }
 
 /// The kinds of blocks of a project.
-fn kinds() -> [BlockKind; 4] {
+fn kinds() -> [BlockKind; 5] {
     let route = BlockKind {
         name: ROUTE,
         icon: "icons/globe.svg",
@@ -208,7 +220,13 @@ fn kinds() -> [BlockKind; 4] {
         color: color(0x7447b8, 0xc29bf2),
         ports: VOLUME_PORTS,
     };
-    [route, service_kind(), vm, volume]
+    let secret = BlockKind {
+        name: SECRET,
+        icon: "icons/key-round.svg",
+        color: color(0x8a5a00, 0xe0b04a),
+        ports: SECRET_PORTS,
+    };
+    [route, service_kind(), vm, volume, secret]
 }
 
 /// Keeps a canvas the same as the project.
@@ -341,6 +359,7 @@ impl ProjectBlocks {
     fn endpoints(&self, line: Line) -> (Endpoint, Endpoint) {
         let (from, to) = match line.to {
             Thing::Volume(_) => (KEEPS, HOLDS),
+            Thing::Secret(_) => (READS, READ_BY),
             _ => (SENDS, RECEIVES),
         };
         let end = |thing: &Thing, port: &str| Endpoint {

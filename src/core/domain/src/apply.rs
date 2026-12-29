@@ -908,6 +908,8 @@ pub enum CommandRules {
     HostDrain,
     /// Also recognizes the internet access of a service in an edit.
     ServiceInternet,
+    /// Also recognizes the environment variable of a secret in an edit.
+    SecretVariables,
     /// Borrowed environments wait by priority level instead of by number.
     LevelOrder,
 }
@@ -928,6 +930,7 @@ impl CommandRules {
             | Self::VmSettings
             | Self::HostDrain
             | Self::ServiceInternet
+            | Self::SecretVariables
             | Self::LevelOrder => true,
         }
     }
@@ -943,6 +946,7 @@ impl CommandRules {
             | Self::VmSettings
             | Self::HostDrain
             | Self::ServiceInternet
+            | Self::SecretVariables
             | Self::LevelOrder => true,
         }
     }
@@ -961,6 +965,7 @@ impl CommandRules {
             | Self::VmSettings
             | Self::HostDrain
             | Self::ServiceInternet
+            | Self::SecretVariables
             | Self::LevelOrder => true,
         }
     }
@@ -979,6 +984,7 @@ impl CommandRules {
             | Self::VmSettings
             | Self::HostDrain
             | Self::ServiceInternet
+            | Self::SecretVariables
             | Self::LevelOrder => true,
         }
     }
@@ -996,7 +1002,9 @@ impl CommandRules {
             | Self::ServiceClients
             | Self::ServiceSecrets
             | Self::VmSettings => false,
-            Self::HostDrain | Self::ServiceInternet | Self::LevelOrder => true,
+            Self::HostDrain | Self::ServiceInternet | Self::SecretVariables | Self::LevelOrder => {
+                true
+            }
         }
     }
 
@@ -1014,6 +1022,7 @@ impl CommandRules {
             | Self::VmSettings
             | Self::HostDrain
             | Self::ServiceInternet
+            | Self::SecretVariables
             | Self::LevelOrder => true,
         }
     }
@@ -1032,6 +1041,7 @@ impl CommandRules {
             | Self::VmSettings
             | Self::HostDrain
             | Self::ServiceInternet
+            | Self::SecretVariables
             | Self::LevelOrder => true,
         }
     }
@@ -1047,7 +1057,11 @@ impl CommandRules {
             | Self::RouteRedirects
             | Self::ServiceClients
             | Self::ServiceSecrets => false,
-            Self::VmSettings | Self::HostDrain | Self::ServiceInternet | Self::LevelOrder => true,
+            Self::VmSettings
+            | Self::HostDrain
+            | Self::ServiceInternet
+            | Self::SecretVariables
+            | Self::LevelOrder => true,
         }
     }
 
@@ -1064,7 +1078,25 @@ impl CommandRules {
             | Self::ServiceSecrets
             | Self::VmSettings
             | Self::HostDrain => false,
-            Self::ServiceInternet | Self::LevelOrder => true,
+            Self::ServiceInternet | Self::SecretVariables | Self::LevelOrder => true,
+        }
+    }
+
+    fn secret_variables(self) -> bool {
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::VmSettings
+            | Self::HostDrain
+            | Self::ServiceInternet => false,
+            Self::SecretVariables | Self::LevelOrder => true,
         }
     }
 
@@ -1081,7 +1113,8 @@ impl CommandRules {
             | Self::ServiceSecrets
             | Self::VmSettings
             | Self::HostDrain
-            | Self::ServiceInternet => false,
+            | Self::ServiceInternet
+            | Self::SecretVariables => false,
             Self::LevelOrder => true,
         }
     }
@@ -1099,6 +1132,7 @@ impl CommandRules {
             | Self::VmSettings
             | Self::HostDrain
             | Self::ServiceInternet
+            | Self::SecretVariables
             | Self::LevelOrder => ProjectRules::AdminsBuild,
         }
     }
@@ -1924,12 +1958,7 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                     permanent_assignment(consumer.object, consumer.replica),
                 ),
                 |assignments, clock| {
-                    endpoint_projection::project_candidates(
-                        reader,
-                        consumer.object.collection,
-                        assignments,
-                        clock,
-                    )
+                    endpoint_projection::project_candidates(reader, project, assignments, clock)
                 },
             )?
         }

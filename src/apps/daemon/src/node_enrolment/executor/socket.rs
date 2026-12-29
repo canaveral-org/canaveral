@@ -58,6 +58,8 @@ pub(super) struct Daemon {
 pub(super) struct Served {
     pub(super) socket: PathBuf,
     pub(super) daemon: Daemon,
+    /// Whether this executor also runs virtual machines.
+    pub(super) machines: bool,
 }
 
 /// The directory of `path`, if only this account can change it. Nobody but
@@ -102,6 +104,7 @@ impl Served {
                 account: user.uid.as_raw(),
                 group: user.gid.as_raw(),
             },
+            machines: false,
         })
     }
 
@@ -137,7 +140,7 @@ impl Served {
     pub(super) fn publish_features(&self, internet: bool) -> std::io::Result<()> {
         let directory = own_directory(&self.socket)?;
         let mut file = tempfile::NamedTempFile::new_in(directory)?;
-        serde_json::to_writer(&mut file, &features(internet))?;
+        serde_json::to_writer(&mut file, &features(internet, self.machines))?;
         let opened = std::fs::symlink_metadata(&self.socket)?.modified()?;
         file.as_file().set_modified(opened)?;
         std::os::unix::fs::fchown(file.as_file(), None, Some(self.daemon.group))?;

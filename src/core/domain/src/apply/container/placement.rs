@@ -41,9 +41,18 @@ fn eligible_host(node: &Node, value: &PermanentResource) -> bool {
 /// Whether the host may go on with what it already runs. A draining host keeps
 /// its services until control withdraws them. It lets go of a VM at once.
 fn keeps(node: &Node, value: &PermanentResource) -> bool {
-    match value.spec.kind() {
-        PermanentKind::Service => serves(node, value.project),
-        _ => eligible_host(node, value),
+    keeps_kind(node, value.project, value.spec.kind())
+}
+
+/// The same for any workload of this kind.
+pub(in crate::apply) fn keeps_kind(
+    node: &Node,
+    project: ProjectScope,
+    kind: PermanentKind,
+) -> bool {
+    match kind {
+        PermanentKind::Vm => eligible_as(node, project, HostRole::Vm),
+        _ => serves(node, project),
     }
 }
 

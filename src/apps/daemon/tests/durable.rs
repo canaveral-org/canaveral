@@ -158,6 +158,18 @@ impl WorkingDirectory {
     }
 }
 
+/// What a command that must succeed printed.
+fn cli_value(args: &[&str], output: &std::process::Output) -> Value {
+    assert!(
+        output.status.success(),
+        "CLI command {} failed with {}\nstderr: {}",
+        args[0],
+        output.status,
+        String::from_utf8_lossy(&output.stderr),
+    );
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
 struct Daemon {
     process: Child,
     address: SocketAddr,
@@ -317,7 +329,38 @@ impl Daemon {
     }
 
     async fn cli(&self, work: &WorkingDirectory, args: &[&str]) -> Value {
-        let output = timeout(TIMEOUT, async {
+        cli_value(args, &self.cli_output(work, args).await)
+    }
+
+    /// Changes a machine that runs. Every report of it gives it a new version,
+    /// so one that lands after the read refuses the change. Read again then,
+    /// as any client has to.
+    async fn change_node(
+        &self,
+        work: &WorkingDirectory,
+        action: &str,
+        node: &str,
+        values: &[&str],
+    ) -> Value {
+        timeout(TIMEOUT, async {
+            loop {
+                let shown = self.cli(work, &["node", "show", node]).await;
+                let version = shown["version"].to_string();
+                let mut args = vec!["node", action, node, "--version", &version];
+                args.extend(values);
+                let output = self.cli_output(work, &args).await;
+                let refused = serde_json::from_slice::<Value>(&output.stderr);
+                if !refused.is_ok_and(|problem| problem["code"] == "version_conflict") {
+                    break cli_value(&args, &output);
+                }
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("node {action} met a new version every time"))
+    }
+
+    async fn cli_output(&self, work: &WorkingDirectory, args: &[&str]) -> std::process::Output {
+        timeout(TIMEOUT, async {
             loop {
                 let output = Command::new(common::client_binary())
                     .args([
@@ -351,15 +394,7 @@ impl Daemon {
             }
         })
         .await
-        .unwrap_or_else(|_| panic!("CLI command {} did not settle", args[0]));
-        assert!(
-            output.status.success(),
-            "CLI command {} failed with {}\nstderr: {}",
-            args[0],
-            output.status,
-            String::from_utf8_lossy(&output.stderr),
-        );
-        serde_json::from_slice(&output.stdout).unwrap()
+        .unwrap_or_else(|_| panic!("CLI command {} did not settle", args[0]))
     }
 
     async fn kill(&mut self) {
@@ -1450,9 +1485,9 @@ fn state_format_version_is_a_standalone_probe() {
         canaveral_store::STATE_FORMAT_VERSION,
         canaveral_store::RAFT_FORMAT_VERSION,
     );
-    assert_eq!((schema, raft), (78, 47));
+    assert_eq!((schema, raft), (79, 47));
     let snapshot = canaveral_store::SNAPSHOT_FORMAT;
-    assert_eq!(snapshot, "CNVSNP66");
+    assert_eq!(snapshot, "CNVSNP67");
     assert_eq!(
         output.stdout,
         format!("schema={schema} raft={raft} snapshot={snapshot}\n").as_bytes()
@@ -2483,22 +2518,34 @@ async fn three_daemons_grow_and_fence_lost_quorum() {
             .await;
         if replicas.is_empty() {
             let voter = voters[0].as_str().unwrap();
-            let shown = leader.cli(&control, &["node", "show", voter]).await;
             let endpoint = format!("{}/api/v1/nodes/{voter}", leader.origin());
-            let version = format!("\"{}\"", shown["version"]);
             for request in [
                 client
                     .patch(&endpoint)
                     .json(&json!({"roles":{"control":false,"host":[]}})),
                 client.delete(&endpoint),
             ] {
-                let response = request
-                    .bearer_auth(token)
-                    .header("If-Match", &version)
-                    .header("Operation-Id", Uuid::new_v4().to_string())
-                    .send()
-                    .await
-                    .unwrap();
+                // The leader reports as well, and each report gives it a new
+                // version.
+                let response = timeout(TIMEOUT, async {
+                    loop {
+                        let shown = leader.cli(&control, &["node", "show", voter]).await;
+                        let response = request
+                            .try_clone()
+                            .unwrap()
+                            .bearer_auth(token)
+                            .header("If-Match", format!("\"{}\"", shown["version"]))
+                            .header("Operation-Id", Uuid::new_v4().to_string())
+                            .send()
+                            .await
+                            .unwrap();
+                        if response.status() != 412 {
+                            break response;
+                        }
+                    }
+                })
+                .await
+                .unwrap();
                 assert_eq!(response.status(), 409);
                 assert_eq!(
                     response.json::<Value>().await.unwrap()["code"],
@@ -3448,32 +3495,16 @@ async fn joined_daemon_reports_over_mtls_and_survives_restart() {
     let local = &nodes["items"][0];
     assert!(local["cluster"]["identity"]["enrolmentPublicKey"].is_string());
     let local_id = local["id"].as_str().unwrap();
-    let version = local["version"].as_u64().unwrap().to_string();
     let renamed = daemon
-        .cli(
-            &control,
-            &[
-                "node",
-                "update",
-                local_id,
-                "--version",
-                &version,
-                "--name",
-                "Control fixture",
-            ],
-        )
+        .change_node(&control, "update", local_id, &["--name", "Control fixture"])
         .await;
     assert_eq!(renamed["name"], "Control fixture");
-    let version = renamed["version"].as_u64().unwrap().to_string();
     let identity = daemon
-        .cli(
+        .change_node(
             &control,
+            "identity",
+            local_id,
             &[
-                "node",
-                "identity",
-                local_id,
-                "--version",
-                &version,
                 "--mesh-public-key",
                 "control-fixture-mesh",
                 "--endpoint",

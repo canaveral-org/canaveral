@@ -144,7 +144,7 @@ fn apart(one: BlockPosition, other: BlockPosition) -> f32 {
     (one.x - other.x).abs().max((one.y - other.y).abs())
 }
 
-fn right_click(cx: &mut TestAppContext, window: AnyWindowHandle, at: Point<Pixels>) {
+pub fn right_click(cx: &mut TestAppContext, window: AnyWindowHandle, at: Point<Pixels>) {
     cx.update_window(window, |_, window, cx| {
         let down = MouseDownEvent {
             button: MouseButton::Right,
