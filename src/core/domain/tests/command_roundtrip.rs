@@ -1751,7 +1751,7 @@ fn samples() -> Golden {
             Mutation::ReplaceSecret {
                 object: secret,
                 revision: 2,
-                sealed,
+                sealed: sealed.clone(),
             },
         ),
         (
@@ -1856,6 +1856,28 @@ fn samples() -> Golden {
             Mutation::BindDatabase {
                 object: database,
                 service_id: Some(id),
+                credentials: None,
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::BindDatabase {
+                object: database,
+                service_id: Some(id),
+                credentials: Some(Box::new(DatabaseCredentials {
+                    user: DATABASE_USER.into(),
+                    database: DATABASE_USER.into(),
+                    password: NewSecret {
+                        id: Uuid::from_u128(71),
+                        sealed: sealed.clone(),
+                    },
+                    url: NewSecret {
+                        id: Uuid::from_u128(72),
+                        sealed,
+                    },
+                    verifier: "SCRAM-SHA-256$4096:c2FsdA==$c3RvcmVk:c2VydmVy".into(),
+                    launch: postgresql_launch(),
+                })),
             },
         ),
         (
@@ -2239,6 +2261,7 @@ fn samples() -> Golden {
             spec: database_spec,
             service_id: Some(id),
             runtime: None,
+            login: None,
             status: None,
         })),
         Resource::VolumeSnapshot(Box::new(VolumeSnapshot {

@@ -24,6 +24,30 @@ pub struct DatabaseStart {
     pub launch: crate::DatabaseLaunch,
 }
 
+/// A secret that Canaveral made up itself, already sealed for its first
+/// revision.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NewSecret {
+    pub id: Uuid,
+    pub sealed: crate::SealedSecret,
+}
+
+/// A new login for the application that is being connected to a database.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DatabaseCredentials {
+    pub user: String,
+    pub database: String,
+    pub password: NewSecret,
+    pub url: NewSecret,
+    /// What the server checks the password against. It does not tell the
+    /// password, and a random one cannot be guessed from it.
+    pub verifier: String,
+    /// A recipe that knows how to use the verifier.
+    pub launch: crate::DatabaseLaunch,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum Resource {
@@ -323,6 +347,9 @@ pub enum Mutation {
     BindDatabase {
         object: Object,
         service_id: Option<Uuid>,
+        /// Only for a database with a server that gets an application.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        credentials: Option<Box<crate::DatabaseCredentials>>,
     },
     /// The control leader names the key that seals every secret. The first
     /// key stays: a different one is refused.

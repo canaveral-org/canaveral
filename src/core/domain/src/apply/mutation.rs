@@ -859,13 +859,22 @@ pub(super) fn prepare_under(
         | Mutation::ClearAppReport { .. } => {
             super::compose::apps::prepare(reader, identity, command)
         }
+        Mutation::BindDatabase {
+            object,
+            service_id,
+            credentials,
+        } => compose::database::bind(
+            reader,
+            *object,
+            version,
+            *service_id,
+            credentials.as_deref(),
+        ),
         Mutation::AddModel { .. }
         | Mutation::SetModelNodes { .. }
         | Mutation::RemoveModel { .. }
         | Mutation::ReportModel { .. } => storage::models::prepare(reader, command),
-        Mutation::CreateDatabase { .. } | Mutation::BindDatabase { .. } => {
-            database::prepare(reader, command)
-        }
+        Mutation::CreateDatabase { .. } => database::prepare(reader, command),
         Mutation::ConfirmPermanentRemoval { object } => compose::database::confirm_removal(
             reader,
             *object,

@@ -99,14 +99,15 @@ pub use canaveral_domain_network::{
     MAX_HOSTNAME_PRIVATE_KEY_BYTES, MAX_INGRESS_BINDS, MAX_INGRESS_LISTENERS_PER_NODE,
 };
 pub use canaveral_domain_storage::{
-    database_object, database_service_id, default_volume_name, moved_volume_engine_id,
-    own_image_object, secret_object, volume_consumer_id, volume_detach_proof_id, volume_engine_id,
+    database_address, database_login_name, database_object, database_service_id,
+    database_service_name, default_volume_name, moved_volume_engine_id, own_image_object,
+    secret_object, volume_consumer_id, volume_detach_proof_id, volume_engine_id,
     volume_move_copy_id, volume_object, volume_snapshot_engine_id, volume_snapshot_object,
-    Database, DatabaseDisk, DatabaseEngine, DatabasePhase, DatabaseRuntime, DatabaseServer,
-    DatabaseSpec, DatabaseState, DatabaseStatus, Model, ModelCopy, ModelFile, ModelProgress,
-    ModelRefusal, ModelReport, ModelSpec, OwnImage, OwnImageFormat, OwnImageSpec, SealedSecret,
-    SealedServiceSecret, Secret, SecretDeliveries, SecretsKeyId, ServiceSecrets, Volume,
-    VolumeAccess, VolumeCondition, VolumeCopy, VolumeDispatch, VolumeEngineFloor,
+    Database, DatabaseDisk, DatabaseEngine, DatabaseLogin, DatabasePhase, DatabaseRuntime,
+    DatabaseServer, DatabaseSpec, DatabaseState, DatabaseStatus, Model, ModelCopy, ModelFile,
+    ModelProgress, ModelRefusal, ModelReport, ModelSpec, OwnImage, OwnImageFormat, OwnImageSpec,
+    SealedSecret, SealedServiceSecret, Secret, SecretDeliveries, SecretsKeyId, ServiceSecrets,
+    Volume, VolumeAccess, VolumeCondition, VolumeCopy, VolumeDispatch, VolumeEngineFloor,
     VolumeEngineState, VolumeEvent, VolumeExposure, VolumeMove, VolumeMoveBlock, VolumeMoveFailure,
     VolumeMoveFirstCopy, VolumeMoveJob, VolumeMovePass, VolumeMovePhase, VolumeMovePreview,
     VolumeMoveProof, VolumeMoveReport, VolumeMoveSide, VolumeMoveStatus, VolumeMoveStep,
@@ -136,19 +137,20 @@ pub use container::{
     RegistryPlatform, RegistryRepository, RestartPolicy, ServiceContainer, ServiceEndpoint,
     ServiceEndpointCursor, ServiceEndpointPage, ServiceEngine, ServiceImage, ServiceImages,
     ServiceModelRef, ServicePort, ServiceProbeReport, ServiceSecretRef, ServiceSpec,
-    ServiceVolumeRef, VisitAction, VisitPlacement, INTERNET_READY_FEATURE, MAX_ENVIRONMENT_BYTES,
-    MAX_ENVIRONMENT_VARIABLES, MAX_PROJECT_IMAGES, MAX_SERVICE_CONTAINERS, MAX_SERVICE_REPLICAS,
-    MAX_TEMPORARY_FOLDERS, SERVICE_ENDPOINT_CONSUMER_MARGIN_SECONDS, SERVICE_ENVIRONMENT_FEATURE,
-    SERVICE_FEATURES, SERVICE_FOLDERS_FEATURE, SERVICE_IMAGE_FEATURE, SERVICE_INTERNET_FEATURE,
-    SERVICE_OBSERVATION_STALE_SECONDS, SERVICE_SECRETS_FEATURE, SERVICE_SECRET_ENVIRONMENT_FEATURE,
-    TEMPORARY_FOLDER_BYTES,
+    ServiceVolumeRef, VisitAction, VisitPlacement, DATABASE_USER, INTERNET_READY_FEATURE,
+    MAX_ENVIRONMENT_BYTES, MAX_ENVIRONMENT_VARIABLES, MAX_PROJECT_IMAGES, MAX_SERVICE_CONTAINERS,
+    MAX_SERVICE_REPLICAS, MAX_TEMPORARY_FOLDERS, SERVICE_ENDPOINT_CONSUMER_MARGIN_SECONDS,
+    SERVICE_ENVIRONMENT_FEATURE, SERVICE_FEATURES, SERVICE_FOLDERS_FEATURE, SERVICE_IMAGE_FEATURE,
+    SERVICE_INTERNET_FEATURE, SERVICE_OBSERVATION_STALE_SECONDS, SERVICE_SECRETS_FEATURE,
+    SERVICE_SECRET_ENVIRONMENT_FEATURE, TEMPORARY_FOLDER_BYTES,
 };
 pub use container::{EXECUTOR_CONTROL_CHANGE_FEATURE, EXECUTOR_VOLUMES_FEATURE};
 pub use mesh_authority::{MeshFences, MeshReadBack, MeshRevision, MeshRevocation};
 pub use model::{
-    committed_seconds, issuer_deadline, Applied, Collection, Command, CommandV2, DatabaseStart,
-    ErrorCode, Fingerprint, Mutation, Object, Operation, Outcome, Problem, ProjectRoleChange,
-    ProjectRoleChangeActor, ProjectScope, Resource, Timestamp, Version, CLOCK_TICK_CAP,
+    committed_seconds, issuer_deadline, Applied, Collection, Command, CommandV2,
+    DatabaseCredentials, DatabaseStart, ErrorCode, Fingerprint, Mutation, NewSecret, Object,
+    Operation, Outcome, Problem, ProjectRoleChange, ProjectRoleChangeActor, ProjectScope, Resource,
+    Timestamp, Version, CLOCK_TICK_CAP,
 };
 pub use permanent::{
     ClusterVmOffer, ImageRef, PermanentCondition, PermanentConditionType, PermanentConfig,

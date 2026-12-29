@@ -3303,7 +3303,7 @@ pub(super) fn prepare_under(
             value.generation = value.generation.checked_add(1).ok_or(StoreError::Corrupt)?;
         }
         EditPermanent { manager, .. } | RollBackService { manager, .. } => {
-            let (spec, restored) = match &command.mutation {
+            let (mut spec, restored) = match &command.mutation {
                 EditPermanent { patch, .. } => (edited(kind, &value, patch, rules)?, None),
                 RollBackService { generation, .. } => {
                     let version = container::history::restore(reader, object, &value, *generation)?;
@@ -3311,6 +3311,13 @@ pub(super) fn prepare_under(
                 }
                 _ => return Err(StoreError::Corrupt.into()),
             };
+            // Its databases keep their login in the service, also when the caller
+            // does not repeat it or goes back to a version from before it.
+            if kind == PermanentKind::Service {
+                for login in database::logins_of(reader, object)? {
+                    spec.change_secrets(&[], &login.secrets());
+                }
+            }
             validate_spec(kind, &spec, *manager, rules)?;
             for volume in spec.volume_ids() {
                 database::require_not_data(reader, project, volume)?;

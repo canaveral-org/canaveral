@@ -53,6 +53,7 @@ mod storage;
 pub use container::{ImageInspection, ImageRegistry};
 pub(crate) use network::hostname;
 pub use network::hostname::{HostnameTxtResolver, TxtLookup};
+pub use storage::database_credentials;
 
 #[derive(Clone)]
 pub struct ApiConfig {
@@ -975,6 +976,12 @@ async fn dispatch<S: Store + 'static>(
         let actor = credentials.actor;
         let (mutation, fingerprint) =
             storage::seal(&state, actor, &ids, if_match, id, request).await?;
+        sealed_request = Some(fingerprint);
+        (actor, mutation)
+    } else if matches!(endpoint, Endpoint::Database) && expected == Method::PATCH {
+        let actor = credentials.actor;
+        let (mutation, fingerprint) =
+            storage::connect(&state, actor, &ids, if_match, id, request).await?;
         sealed_request = Some(fingerprint);
         (actor, mutation)
     } else if matches!(endpoint, Endpoint::HostnameVerification) {

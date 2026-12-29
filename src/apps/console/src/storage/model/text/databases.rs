@@ -31,13 +31,34 @@ pub const CREATE: &str = "Create";
 pub const CONNECT: &str = "Connect";
 pub const CHANGE_SERVICE: &str = "Change service";
 pub const CONNECT_TITLE: &str = "Connect to a service";
+/// For a database without a server.
 pub const CONNECT_INTRO: &str = "This saves which service the database is meant for, on the version shown. It does not hand anything to the service by itself.";
+/// For a database with a server.
+pub const CONNECT_LOGIN: &str = "The service gets the address and a new password of its own, as files in its containers. Nobody is shown the password, and a service that had one before loses it. The database and the service start again.";
 pub const SERVICE: &str = "Service";
 
 pub const DISCONNECT: &str = "Disconnect";
 pub const DISCONNECT_TITLE: &str = "Disconnect the service";
 pub const DISCONNECT_INTRO: &str =
     "This saves that the database is meant for no service. The database and its data stay.";
+pub const DISCONNECT_LOGIN: &str = "The service's password stops working. The database and the service start again. The database and its data stay.";
+
+/// What connecting this database to a service does.
+pub fn connect_intro(database: &DatabaseResource) -> &'static str {
+    match database.runtime {
+        Some(_) => CONNECT_LOGIN,
+        None => CONNECT_INTRO,
+    }
+}
+
+/// What disconnecting this database from its service does. One that was
+/// connected before services got passwords has none to lose.
+pub fn disconnect_intro(database: &DatabaseResource) -> &'static str {
+    match database.login {
+        Some(_) => DISCONNECT_LOGIN,
+        None => DISCONNECT_INTRO,
+    }
+}
 
 pub const START: &str = "Start";
 pub const START_TITLE: &str = "Start the database";
@@ -244,6 +265,7 @@ mod tests {
     fn database(service: Option<&str>) -> DatabaseResource {
         let scope: Id = "9b000000-0000-4000-8000-000000000001".parse().unwrap();
         DatabaseResource {
+            login: None,
             id: "3d000000-0000-4000-8000-000000000001".parse().unwrap(),
             project: ProjectScope {
                 organisation_id: scope,

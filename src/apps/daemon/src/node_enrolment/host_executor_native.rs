@@ -1012,6 +1012,7 @@ fn walk(root: &Path) -> Vec<PathBuf> {
 /// owner reaches what the owner asked for.
 struct DatabaseHost<'a> {
     store: &'a SqliteStore,
+    custody: &'a crate::service_secrets::Custody,
     output: &'a canaverald::container_output::Relay,
     owner: Actor,
     probe: &'a mesh::Probe,
@@ -1070,7 +1071,8 @@ impl DatabaseHost<'_> {
     }
 
     /// Runs the host and the controller until the database is in `phase`, or
-    /// gone for `None`, and its server is no longer the process `not`.
+    /// gone for `None`, and its server is no longer the process `not`. One that
+    /// runs also says how full its disk is.
     async fn until(&mut self, phase: Option<DatabasePhase>, not: Option<u32>) {
         let began = std::time::Instant::now();
         let mut last = None;
@@ -1097,7 +1099,11 @@ impl DatabaseHost<'_> {
                 println!("database after {:?}: {status:?}", began.elapsed());
                 last = Some(status.clone());
             }
+            // The host measures the disk of a server that runs.
+            let measured = status.as_ref().and_then(|status| status.disk);
+            let measured = measured.is_some_and(|disk| disk.used_bytes > 0);
             if status.map(|status| status.phase) == phase
+                && (measured || phase != Some(DatabasePhase::Running))
                 && (not.is_none() || self.pid().is_some_and(|pid| Some(pid) != not))
             {
                 return;
@@ -1184,6 +1190,126 @@ impl DatabaseHost<'_> {
         let (passed, text) = self.tool(&[&base[..], &["-XAt", "-c", query]].concat());
         assert!(passed, "{query}: {text}");
         text
+    }
+
+    /// Asks for one row over the network, as an application does.
+    fn login(&self, url: &str) -> (bool, String) {
+        self.tool(&["psql", "-XAt", "-w", "-c", "select value from own", url])
+    }
+
+    /// An application of the project. It stays stopped, so only its settings
+    /// matter here.
+    async fn application(&self) -> Object {
+        let object = Object {
+            collection: Collection::Permanent {
+                project: self.object.collection.project().unwrap(),
+                resource_kind: PermanentKind::Service,
+            },
+            id: Uuid::new_v4(),
+        };
+        let spec = serde_json::json!({
+            "schemaVersion": 1,
+            "name": "shop",
+            "workload": {"kind": "service", "config": {
+                "architecture": std::env::consts::ARCH,
+                "replicas": 1,
+                "stopped": true,
+                "containers": [{
+                    "name": "shop",
+                    "image": {
+                        "registry": "registry.canaveral.test",
+                        "repository": "host/shop",
+                        "digest": format!("sha256:{}", "0".repeat(64)),
+                    },
+                    "resources": {
+                        "cpuMillicores": 10, "memoryBytes": 1 << 20,
+                        "diskBytes": 0, "gpuMemoryBytes": 0,
+                    },
+                    "ports": [],
+                    "healthCheck": null,
+                    "restartPolicy": "always",
+                    "volumes": [],
+                    "secrets": [],
+                }],
+            }},
+        });
+        let mutation = Mutation::CreatePermanent {
+            object,
+            manager: PermanentManager::Direct,
+            spec: Box::new(serde_json::from_value(spec).unwrap()),
+        };
+        let operation = Operation {
+            id: Uuid::new_v4(),
+            fingerprint: Fingerprint::of(b"fixture application"),
+        };
+        let created = propose(self.store, None, self.owner, mutation, Some(operation)).await;
+        assert!(matches!(created, Ok(Applied::Resource(_))), "{created:?}");
+        object
+    }
+
+    /// The value of the application's URL, opened the way a start opens it.
+    async fn url(&self, credentials: &DatabaseCredentials) -> String {
+        let delivery = ServiceSecrets {
+            project: self.object.collection.project().unwrap(),
+            revisions: BTreeMap::new(),
+            values: vec![SealedServiceSecret {
+                id: credentials.url.id,
+                name: "orders-db-url".into(),
+                revision: 1,
+                sealed: credentials.url.sealed.clone(),
+            }],
+        };
+        let files = self.custody.open(&delivery).await.unwrap();
+        let url = String::from_utf8(files[0].value.expose().to_vec()).unwrap();
+        assert!(url.contains("@orders-db.cvl:5432/app"), "{url}");
+        url.replace("orders-db.cvl", "127.0.0.1")
+    }
+
+    /// An application gets a login that works, and only while it is connected.
+    async fn check_login(&mut self, launch: &DatabaseLaunch) {
+        let app = self.application().await;
+        let object = self.object;
+        let mut urls = Vec::new();
+        for _ in 0..2 {
+            let database = self.read().await.unwrap();
+            let mut credentials =
+                canaverald::database_credentials(self.custody, &database, Uuid::new_v4())
+                    .await
+                    .unwrap();
+            credentials.launch = launch.clone();
+            let url = self.url(&credentials).await;
+            let before = self.pid();
+            self.ask(Mutation::BindDatabase {
+                object,
+                service_id: Some(app.id),
+                credentials: Some(Box::new(credentials)),
+            })
+            .await;
+            self.until(Some(DatabasePhase::Running), before).await;
+            if urls.is_empty() {
+                let make = "create table own as select 'mine' as value";
+                let (made, text) = self.tool(&["psql", "-XAt", "-w", "-c", make, &url]);
+                assert!(made, "{text}");
+            }
+            assert_eq!(self.login(&url), (true, "mine".into()));
+            let before = self.pid();
+            self.ask(Mutation::BindDatabase {
+                object,
+                service_id: None,
+                credentials: None,
+            })
+            .await;
+            self.until(Some(DatabasePhase::Running), before).await;
+            urls.push(url);
+            for ended in &urls {
+                let (passed, text) = self.login(ended);
+                assert!(!passed && !text.contains("mine"), "{text}");
+            }
+            let log = self.log().await;
+            assert!(!log.contains("SCRAM-SHA-256"), "{log}");
+        }
+        assert_ne!(urls[0], urls[1]);
+        assert_eq!(self.sql("select count(*) from kept"), "2");
     }
 
     /// Tells control what this host's executor can run, once it says so.
@@ -1326,6 +1452,7 @@ impl DatabaseHost<'_> {
         assert!(log.contains("database system was shut down at"), "{log}");
         assert_eq!(self.sql("select count(*) from kept"), "2");
 
+        self.check_login(&launch).await;
         self.ask(Mutation::DeleteDatabase { object }).await;
         self.until(None, None).await;
         self.worker
@@ -1921,6 +2048,7 @@ async fn run(case: Case) {
         let finish = FinishWorker(control.clone());
         let host = DatabaseHost {
             store: &fixture.store,
+            custody: &custody,
             output: &output_relay,
             owner: fixture.operator,
             probe: &probe,

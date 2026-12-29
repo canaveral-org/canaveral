@@ -6,7 +6,10 @@ use super::*;
 use crate::apply::{
     container::placement::supported, ports::ClusterReservations, storage::database as records,
 };
-use crate::{DatabaseLaunch, DatabaseStart, DatabaseStatus, ServiceImages};
+use crate::{
+    DatabaseCredentials, DatabaseLaunch, DatabaseLogin, DatabaseStart, DatabaseStatus,
+    ServiceImages,
+};
 use canaveral_domain_cluster::{explain_node, PlacementDecision, PlacementNode};
 use canaveral_domain_container::eligible;
 
@@ -26,24 +29,30 @@ fn server_spec(
     server: &DatabaseServer,
     launch: &DatabaseLaunch,
     architecture: &str,
+    verifier: Option<&str>,
 ) -> PermanentSpec {
+    let mut service = launch.service(
+        architecture,
+        id,
+        server.cpu_millicores,
+        server.memory_bytes,
+        server.size_bytes,
+    );
+    if let Some(verifier) = verifier {
+        process(&mut service).push(verifier.to_owned());
+    }
     PermanentSpec {
         schema_version: 1,
-        name: service_name(&database.name),
-        workload: PermanentConfig::Service(launch.service(
-            architecture,
-            id,
-            server.cpu_millicores,
-            server.memory_bytes,
-            server.size_bytes,
-        )),
+        name: database_service_name(&database.name),
+        workload: PermanentConfig::Service(service),
     }
 }
 
-/// An application often shares its database's name, and two services with one
-/// name leave both without it.
-fn service_name(database: &str) -> String {
-    format!("{database}-db")
+/// The process of a server: the recipe's own arguments, the memory and the
+/// volume size in bytes and, while an application is connected, the verifier
+/// of its password.
+fn process(service: &mut ServiceSpec) -> &mut Vec<String> {
+    service.containers[0].command.get_or_insert_default()
 }
 
 /// The node that gets the data: one that can run the server and hold the
@@ -79,7 +88,7 @@ fn choose_node(
             {
                 continue;
             }
-            let request = server_spec(spec, id, server, launch, architecture);
+            let request = server_spec(spec, id, server, launch, architecture, None);
             // Earlier software would not know that this is a database.
             if !supported(&node, &request, true) {
                 continue;
@@ -113,6 +122,13 @@ fn server_images(launch: &DatabaseLaunch, architecture: &str) -> Decision<Servic
         .image_for(architecture)
         .ok_or(ErrorCode::NoEligibleNode)?;
     Ok(ServiceImages::from([(launch.image.key(), image.clone())]))
+}
+
+/// The images that `service` runs now. They start again after a change that is
+/// not about them, also without a registry.
+fn current_images(reader: &impl Reader, service: Object) -> Decision<Option<ServiceImages>> {
+    let generation = permanent::row(reader, service)?.generation;
+    Ok(storage::pinned_images(reader, service, generation)?)
 }
 
 fn project_of(object: Object) -> Decision<ProjectScope> {
@@ -176,7 +192,7 @@ fn first_start(
         &environment::Quota,
         project,
         id,
-        server_spec(spec, object.id, server, launch, architecture),
+        server_spec(spec, object.id, server, launch, architecture, None),
     )?;
     storage::pin_images(&mut service, id, 1, server_images(launch, architecture)?);
     Ok((
@@ -263,7 +279,19 @@ pub(in crate::apply) fn set_running(
         (_, Some(DatabaseStart { launch, .. })) => {
             let server = database.spec.server.ok_or(StoreError::Corrupt)?;
             let architecture = service.architecture.clone();
-            spec = server_spec(&database.spec, object.id, &server, launch, &architecture);
+            let verifier = database
+                .login
+                .is_some()
+                .then(|| process(service).last().cloned())
+                .flatten();
+            spec = server_spec(
+                &database.spec,
+                object.id,
+                &server,
+                launch,
+                &architecture,
+                verifier.as_deref(),
+            );
             runtime.state = DatabaseState::Running;
             runtime.engine_version.clone_from(&launch.engine_version);
             Some(server_images(launch, &architecture)?)
@@ -272,6 +300,122 @@ pub(in crate::apply) fn set_running(
     let edited = permanent::edit_engine(reader, &environment::Quota, id, spec, images)?;
     database.runtime = Some(runtime);
     change(object, database, vec![(Owner::Container, edited)])
+}
+
+/// `SCRAM-SHA-256$<iterations>:<salt>$<stored key>:<server key>`. The server
+/// puts it in a statement, so nothing else may pass.
+fn verifier_valid(verifier: &str) -> bool {
+    verifier.len() <= 256
+        && verifier.strip_prefix("SCRAM-SHA-256$").is_some_and(|rest| {
+            rest.bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"+/=$:".contains(&byte))
+        })
+}
+
+/// Gives a database to an application, or takes it away. An application that
+/// gets a database with a server also gets a login of its own: two new
+/// secrets, which it and nobody else reads when it starts. The one before it
+/// loses its login in the same step.
+pub(in crate::apply) fn bind(
+    reader: &impl Reader,
+    object: Object,
+    expected: Option<Version>,
+    service_id: Option<Uuid>,
+    credentials: Option<&DatabaseCredentials>,
+) -> Decision<Plan> {
+    let project = project_of(object)?;
+    let before = records::row(reader, object)?;
+    let login = match credentials {
+        None => None,
+        Some(new)
+            if service_id.is_some()
+                && before.runtime.is_some()
+                && verifier_valid(&new.verifier)
+                && new.password.id != new.url.id =>
+        {
+            Some(DatabaseLogin {
+                user: new.user.clone(),
+                database: new.database.clone(),
+                password_secret_id: new.password.id,
+                url_secret_id: new.url.id,
+            })
+        }
+        Some(_) => return Err(ErrorCode::InvalidRequest.into()),
+    };
+    let record = records::bind(reader, object, expected, service_id, |database| {
+        database.login.clone_from(&login);
+        if let (Some(runtime), Some(new)) = (&mut database.runtime, credentials) {
+            runtime
+                .engine_version
+                .clone_from(&new.launch.engine_version);
+        }
+    })?;
+    let mut plan = Plan::new(Applied::Empty);
+    plan.outcome = record.outcome.clone();
+    let changed = !record.writes.is_empty();
+    plan.absorb(Owner::Storage, record);
+    if !changed || (login.is_none() && before.login.is_none()) {
+        return Ok(plan);
+    }
+    let runtime = before.runtime.as_ref().ok_or(StoreError::Corrupt)?;
+    let old = before.login.as_ref().map(DatabaseLogin::secrets);
+    let old = old.as_ref().map_or(&[][..], |ids| &ids[..]);
+    let app = |id| service_object(project, id);
+    let new = credentials.map_or(Vec::new(), |new| {
+        let name = database_login_name(&before.spec.name);
+        vec![
+            (format!("{name}-password"), &new.password),
+            (format!("{name}-url"), &new.url),
+        ]
+    });
+    let exchanged = secrets::exchange(reader, project, before.service_id, old, &new)?;
+    plan.absorb(Owner::Storage, exchanged);
+
+    let server = app(runtime.service_id);
+    let mut spec = permanent::row(reader, server)?.spec;
+    let PermanentConfig::Service(service) = &mut spec.workload else {
+        return Err(StoreError::Corrupt.into());
+    };
+    let images = match credentials {
+        Some(new) => {
+            let size = before.spec.server.ok_or(StoreError::Corrupt)?;
+            let (architecture, stopped) = (service.architecture.clone(), service.stopped);
+            spec = server_spec(
+                &before.spec,
+                object.id,
+                &size,
+                &new.launch,
+                &architecture,
+                Some(&new.verifier),
+            );
+            if let PermanentConfig::Service(service) = &mut spec.workload {
+                service.stopped = stopped;
+            }
+            Some(server_images(&new.launch, &architecture)?)
+        }
+        // The next start takes the login away from the server.
+        None => {
+            process(service).pop();
+            current_images(reader, server)?
+        }
+    };
+    let edited = permanent::edit_engine(reader, &environment::Quota, server, spec, images)?;
+    plan.absorb(Owner::Container, edited);
+
+    let none: &[Uuid] = &[];
+    let next = login.as_ref().map(DatabaseLogin::secrets);
+    let next = next.as_ref().map_or(none, |ids| &ids[..]);
+    for (service, remove, add) in [(before.service_id, old, none), (service_id, none, next)] {
+        let Some(service) = service.map(app).filter(|_| remove != add) else {
+            continue;
+        };
+        let mut spec = permanent::row(reader, service)?.spec;
+        spec.change_secrets(remove, add);
+        let images = current_images(reader, service)?;
+        let edited = permanent::edit_engine(reader, &environment::Quota, service, spec, images)?;
+        plan.absorb(Owner::Container, edited);
+    }
+    Ok(plan)
 }
 
 /// Deletes a database that no application uses. The service leaves first,
@@ -430,7 +574,7 @@ pub(in crate::apply) fn status(
         phase,
         reason,
         address: (runtime.state == DatabaseState::Running)
-            .then(|| format!("{}.cvl", service_name(&database.spec.name))),
+            .then(|| database_address(&database.spec.name)),
         disk: storage::reported_usage(reader, volume_object(project, object.id))?.map(Into::into),
     })
 }

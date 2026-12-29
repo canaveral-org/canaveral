@@ -467,13 +467,13 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
             launch: Some(_), ..
         }
         | M::SetDatabaseRunning { .. }
+        | M::BindDatabase { .. }
         | M::DeleteDatabase { .. } => Owner::Composition,
         M::AddModel { .. }
         | M::SetModelNodes { .. }
         | M::RemoveModel { .. }
         | M::ReportModel { .. }
         | M::CreateDatabase { .. }
-        | M::BindDatabase { .. }
         | M::RegisterSecretsKey { .. }
         | M::CreateSecret { .. }
         | M::ReplaceSecret { .. }

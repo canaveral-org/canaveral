@@ -152,10 +152,17 @@ stays paused and `show` names the problem.
 With `"pauseAtEnd": true` in the request, it pauses by itself when its time runs
 out, instead of being wiped. The list shows when paused files are wiped.
 
-Some things are previews. Installed hosts do not provision database engines
-yet, so a database is saved intent only. Virtual machines run only on hosts
-configured for them. A project cannot be deleted
-while it holds a database, and databases cannot be deleted yet.
+Some things are previews. A PostgreSQL database runs on one host, without
+copies or backups. An SQLite database is saved intent only. Virtual machines
+run only on hosts configured for them. A project cannot be deleted while it
+holds a database.
+
+`database connect` gives a service a PostgreSQL database and a password of its
+own. The service and the database start again. The service then finds the
+password in `/run/secrets/<database>-db-password` and the whole connection in
+`/run/secrets/<database>-db-url`. The user and the database on the server are
+both called `app`. No command shows the password, and `database disconnect`
+ends it.
 
 ## Preview an upgrade
 

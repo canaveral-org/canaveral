@@ -46,14 +46,16 @@ pub(in crate::apply) fn begin(plan: &mut Plan, object: Object, change: ServiceCh
 
 /// Records an edit of `earlier`. With a `change` the settings are replaced,
 /// so the earlier ones are kept. Without one only the number of copies
-/// changed, or the service stopped or started.
+/// changed, or the service stopped or started. The logins of its databases
+/// are not kept: they can be gone by the time it goes back, and the ones it has
+/// then stay.
 pub(in crate::apply) fn record(
     plan: &mut Plan,
     reader: &impl Reader,
     object: Object,
     earlier: &PermanentResource,
     change: Option<ServiceChange>,
-) -> StorageResult<()> {
+) -> Decision<()> {
     let Some(service) = ServiceView::of(object) else {
         return Ok(());
     };
@@ -62,10 +64,14 @@ pub(in crate::apply) fn record(
     // After a stop nothing is ready any more, so remember that it was.
     after.current.was_ready |= ready(earlier);
     if let Some(change) = change {
+        let mut spec = earlier.spec.clone();
+        for login in storage::database::logins_of(reader, object)? {
+            spec.change_secrets(&login.secrets(), &[]);
+        }
         after.versions.push(KeptServiceVersion {
             generation: earlier.generation,
             change: std::mem::replace(&mut after.current, change),
-            spec: earlier.spec.clone(),
+            spec,
             images: storage::pinned_images(reader, object, earlier.generation)?,
         });
         let surplus = after.versions.len().saturating_sub(MAX_SERVICE_VERSIONS);

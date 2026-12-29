@@ -6,6 +6,7 @@
 
 use super::keys::DeliveriesKey;
 use super::*;
+use crate::NewSecret;
 use mutation::Access;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -91,32 +92,66 @@ fn create(
 ) -> Decision<Plan> {
     let project = scope(object)?;
     required(reader, project_object(project))?;
-    if object.id.is_nil() || !canaveral_domain_foundation::label(name) {
-        return Err(ErrorCode::InvalidRequest.into());
-    }
-    let subject = Subject::Object(object);
-    let name_key = RecordKey::SecretName(project, name.to_owned());
-    // A deleted secret keeps its ID, so no value is ever sealed twice for the
-    // same ID and revision.
-    if reader.get(&RecordKey::Subject(subject))?.is_some() || reader.get(&name_key)?.is_some() {
-        return Err(ErrorCode::AlreadyExists.into());
-    }
     let count = count(reader, project)?;
+    let secret = new_secret(reader, project, object.id, name, None)?;
     if count >= MAX_PROJECT_SECRETS {
         return Err(ErrorCode::SecretQuota.into());
     }
     require_key(reader, sealed)?;
-    let mut plan = Plan::returning(
-        subject,
-        Resource::Secret(Box::new(Secret {
-            id: object.id,
-            project,
-            name: name.to_owned(),
-            version: 1,
-            left_on: Vec::new(),
-        })),
+    let mut plan = Plan::new(Applied::Empty);
+    store(&mut plan, secret.clone(), sealed);
+    plan.outcome = Applied::Resource(secret);
+    plan.put(
+        RecordKey::SecretCount(project),
+        Record::SecretCount(count + 1),
     );
-    plan.put(name_key, Record::SecretName(object.id));
+    Ok(plan)
+}
+
+/// The record of a new secret. Its name must be free, or be the one of a
+/// secret in `leaving`, which goes in the same step.
+fn new_secret(
+    reader: &impl Reader,
+    project: ProjectScope,
+    id: Uuid,
+    name: &str,
+    leaving: Option<&[Uuid]>,
+) -> Decision<Resource> {
+    if id.is_nil() || !canaveral_domain_foundation::label(name) {
+        return Err(ErrorCode::InvalidRequest.into());
+    }
+    let subject = Subject::Object(secret_object(project, id));
+    let taken = match reader.get(&RecordKey::SecretName(project, name.to_owned()))? {
+        None => false,
+        Some(Record::SecretName(holder)) => {
+            !leaving.is_some_and(|leaving| leaving.contains(&holder))
+        }
+        Some(_) => return Err(StoreError::Corrupt.into()),
+    };
+    // A deleted secret keeps its ID, so no value is ever sealed twice for the
+    // same ID and revision.
+    if taken || reader.get(&RecordKey::Subject(subject))?.is_some() {
+        return Err(ErrorCode::AlreadyExists.into());
+    }
+    Ok(Resource::Secret(Box::new(Secret {
+        id,
+        project,
+        name: name.to_owned(),
+        version: 1,
+        left_on: Vec::new(),
+    })))
+}
+
+fn store(plan: &mut Plan, secret: Resource, sealed: &SealedSecret) {
+    let Resource::Secret(value) = &secret else {
+        return;
+    };
+    let object = secret_object(value.project, value.id);
+    plan.put(
+        RecordKey::SecretName(value.project, value.name.clone()),
+        Record::SecretName(value.id),
+    );
+    plan.upsert(Subject::Object(object), secret);
     plan.put(
         RecordKey::SecretValue(object),
         Record::SecretValue {
@@ -124,10 +159,57 @@ fn create(
             sealed: sealed.clone(),
         },
     );
-    plan.put(
-        RecordKey::SecretCount(project),
-        Record::SecretCount(count + 1),
-    );
+}
+
+/// Stages everything about a secret that goes, except its name.
+fn forget(plan: &mut Plan, object: Object, version: Version) -> Decision<()> {
+    plan.delete(object, version)?;
+    plan.put(RecordKey::SecretValue(object), Record::Pruned);
+    stage(plan, DeliveriesKey(object), None);
+    Ok(())
+}
+
+fn put_count(plan: &mut Plan, project: ProjectScope, count: u64) {
+    let record = if count == 0 {
+        Record::Pruned
+    } else {
+        Record::SecretCount(count)
+    };
+    plan.put(RecordKey::SecretCount(project), record);
+}
+
+/// Replaces the secrets that a database gave the service `user` by others.
+/// Refused while another service still names an old one.
+pub(in crate::apply) fn exchange(
+    reader: &impl Reader,
+    project: ProjectScope,
+    user: Option<Uuid>,
+    old: &[Uuid],
+    new: &[(String, &NewSecret)],
+) -> Decision<Plan> {
+    let mut plan = Plan::new(Applied::Empty);
+    let mut count = count(reader, project)?;
+    for id in old {
+        let secret = current(reader, project, *id)?;
+        if named_by_a_service(reader, project, *id, user)? {
+            return Err(ErrorCode::SecretInUse.into());
+        }
+        forget(&mut plan, secret_object(project, *id), secret.version)?;
+        if new.iter().all(|(name, _)| *name != secret.name) {
+            plan.put(RecordKey::SecretName(project, secret.name), Record::Pruned);
+        }
+        count = count.checked_sub(1).ok_or(StoreError::Corrupt)?;
+    }
+    for (name, NewSecret { id, sealed }) in new {
+        let secret = new_secret(reader, project, *id, name, Some(old))?;
+        require_key(reader, sealed)?;
+        store(&mut plan, secret, sealed);
+        count += 1;
+    }
+    if count > MAX_PROJECT_SECRETS {
+        return Err(ErrorCode::SecretQuota.into());
+    }
+    put_count(&mut plan, project, count);
     Ok(plan)
 }
 
@@ -158,7 +240,7 @@ fn replace(
     revision: Version,
     sealed: &SealedSecret,
 ) -> Decision<Plan> {
-    scope(object)?;
+    database::require_not_login(reader, scope(object)?, object.id)?;
     let mut secret = match expected(reader, object, version)? {
         Ok(secret) => secret,
         Err(conflict) => return Ok(conflict),
@@ -185,25 +267,17 @@ fn delete(reader: &impl Reader, object: Object, version: Option<Version>) -> Dec
         Ok(secret) => secret,
         Err(conflict) => return Ok(conflict),
     };
-    if named_by_a_service(reader, project, object.id)? {
+    database::require_not_login(reader, project, object.id)?;
+    if named_by_a_service(reader, project, object.id, None)? {
         return Err(ErrorCode::SecretInUse.into());
     }
     let remaining = count(reader, project)?
         .checked_sub(1)
         .ok_or(StoreError::Corrupt)?;
     let mut plan = Plan::new(Applied::Empty);
-    plan.delete(object, secret.version)?;
+    forget(&mut plan, object, secret.version)?;
     plan.put(RecordKey::SecretName(project, secret.name), Record::Pruned);
-    plan.put(RecordKey::SecretValue(object), Record::Pruned);
-    stage(&mut plan, DeliveriesKey(object), None);
-    plan.put(
-        RecordKey::SecretCount(project),
-        if remaining == 0 {
-            Record::Pruned
-        } else {
-            Record::SecretCount(remaining)
-        },
-    );
+    put_count(&mut plan, project, remaining);
     Ok(plan)
 }
 
@@ -384,7 +458,13 @@ pub(in crate::apply) fn recorded_delivery(
 
 /// Only services of the secret's own project count, so nobody outside it can
 /// hold on to a secret. A service counts until its removal is confirmed.
-fn named_by_a_service(reader: &impl Reader, project: ProjectScope, id: Uuid) -> Decision<bool> {
+/// `except` is a service whose name for it goes in the same step.
+fn named_by_a_service(
+    reader: &impl Reader,
+    project: ProjectScope,
+    id: Uuid,
+    except: Option<Uuid>,
+) -> Decision<bool> {
     let services = Collection::PermanentLive {
         project,
         resource_kind: PermanentKind::Service,
@@ -397,7 +477,7 @@ fn named_by_a_service(reader: &impl Reader, project: ProjectScope, id: Uuid) -> 
             after = Some(object.id);
             match row {
                 Record::Resource(Resource::Permanent(service)) => {
-                    if references(&service.spec).contains(&id) {
+                    if Some(object.id) != except && references(&service.spec).contains(&id) {
                         return Ok(true);
                     }
                 }

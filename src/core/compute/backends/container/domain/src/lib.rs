@@ -33,7 +33,7 @@ pub use image::{
     SERVICE_IMAGE_FEATURE, SERVICE_INTERNET_FEATURE, SERVICE_MODEL_FEATURE,
     SERVICE_SECRETS_FEATURE, SERVICE_SECRET_ENVIRONMENT_FEATURE,
 };
-pub use postgresql::{postgresql_launch, DatabaseLaunch, POSTGRESQL_VERSION};
+pub use postgresql::{postgresql_launch, DatabaseLaunch, DATABASE_USER, POSTGRESQL_VERSION};
 pub use readiness::{
     healthy, last_seen, observed, observed_until, probe_check, running, valid_until, Health,
 };

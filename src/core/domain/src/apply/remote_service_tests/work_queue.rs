@@ -287,6 +287,7 @@ fn waiting_apps_are_listed_by_level_and_then_by_how_long_they_wait() {
             },
             service_id: Some(first.id),
             runtime: None,
+            login: None,
             status: None,
         })),
     );

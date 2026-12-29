@@ -299,7 +299,11 @@ fn database_binding_requires_current_version_and_live_service_in_project() {
             Applied::Resource(Resource::Permanent(_))
         ));
     }
-    let bind = |service_id| Mutation::BindDatabase { object, service_id };
+    let bind = |service_id| Mutation::BindDatabase {
+        object,
+        service_id,
+        credentials: None,
+    };
     assert_eq!(
         f.send(f.owner, None, bind(Some(service.id))),
         Applied::Rejected(ErrorCode::PreconditionRequired)

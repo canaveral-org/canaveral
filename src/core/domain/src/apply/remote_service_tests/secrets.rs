@@ -4,9 +4,9 @@
 use super::*;
 use crate::persistence::check_snapshot_row;
 
-const KEY: SecretsKeyId = SecretsKeyId([9; 32]);
+pub(super) const KEY: SecretsKeyId = SecretsKeyId([9; 32]);
 
-fn sealed(fill: u8) -> SealedSecret {
+pub(super) fn sealed(fill: u8) -> SealedSecret {
     let length = SealedSecret::HEADER_BYTES + SECRET_PADDING_BYTES + SealedSecret::TAG_BYTES;
     let mut bytes = vec![fill; length];
     bytes[0] = SealedSecret::FORMAT;

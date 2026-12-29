@@ -96,8 +96,8 @@ pub use access::{
     TargetConnector,
 };
 pub use api::{
-    build, machine_router, ApiConfig, ApiPorts, CapabilityPorts, HostnameTxtResolver,
-    ImageInspection, ImageRegistry, TxtLookup,
+    build, database_credentials, machine_router, ApiConfig, ApiPorts, CapabilityPorts,
+    HostnameTxtResolver, ImageInspection, ImageRegistry, TxtLookup,
 };
 
 pub use diagnostics::{ControlSetReport, Diagnostics, UnconfirmedMember};

@@ -25,9 +25,12 @@ pub(super) fn fingerprint(
         }
         // A plain hash of a value would confirm a guess, and one of its sealed
         // form would differ on every retry.
-        Mutation::CreateSecret { .. } | Mutation::ReplaceSecret { .. } => {
-            return Err(ErrorCode::Internal.into())
-        }
+        Mutation::CreateSecret { .. }
+        | Mutation::ReplaceSecret { .. }
+        | Mutation::BindDatabase {
+            credentials: Some(_),
+            ..
+        } => return Err(ErrorCode::Internal.into()),
         Mutation::VerifyHostname { route, .. } => serde_json::to_vec(&(version, route)),
         // A request sent before settings were stored can be repeated after it.
         Mutation::ChangeJoinDefaults { roles, budgets } => serde_json::to_vec(&(
