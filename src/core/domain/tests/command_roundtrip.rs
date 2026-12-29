@@ -1290,6 +1290,7 @@ fn samples() -> Golden {
                     command: None,
                     args: None,
                     environment: None,
+                    temporary_folders: None,
                 },
                 ServiceContainer {
                     name: "client".into(),
@@ -1310,6 +1311,7 @@ fn samples() -> Golden {
                         "http://svc.cvl:8080/".into(),
                     ]),
                     environment: None,
+                    temporary_folders: None,
                 },
             ],
             stopped: false,

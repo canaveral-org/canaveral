@@ -4505,6 +4505,16 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
             Some(peer),
             CommandRules::LevelOrder,
         ),
+        (
+            serde_json::json!({"service_folders": {"command": bare}}),
+            None,
+            CommandRules::ServiceFolders,
+        ),
+        (
+            serde_json::json!({"service_folders": {"forwarded_by": peer_value, "command": bare}}),
+            Some(peer),
+            CommandRules::ServiceFolders,
+        ),
     ] {
         let decoded: Prepared = serde_json::from_value(encoded.clone()).unwrap();
         // Copying an entry to another voter never changes its rule.
@@ -4527,7 +4537,7 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
         (Prepared::proposed(command.clone(), Some(peer)), Some(peer)),
     ] {
         assert!(
-            matches!(new, Prepared::Command { forwarded_by, rules: CommandRules::Settings, .. } if forwarded_by == origin)
+            matches!(new, Prepared::Command { forwarded_by, rules: CommandRules::ServiceFolders, .. } if forwarded_by == origin)
         );
     }
     // A rule this version does not know is refused, not read as an earlier one.
@@ -4546,6 +4556,7 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
         serde_json::json!({"secret_variables": {"command": bare, "later": true}}),
         serde_json::json!({"level_order": {"command": bare, "later": true}}),
         serde_json::json!({"settings": {"command": bare, "later": true}}),
+        serde_json::json!({"service_folders": {"command": bare, "later": true}}),
     ] {
         assert!(serde_json::from_value::<Prepared>(unknown).is_err());
     }

@@ -218,6 +218,7 @@ fn service_spec(entry: &ServiceEntry) -> ServiceSpec {
         health_check: entry.check.as_ref().map(|one| Some(check(one))),
         restart_policy: PermanentRestartPolicy::Always,
         volumes: Vec::new(),
+        temporary_folders: None,
         secrets: Vec::new(),
     };
     ServiceSpec {

@@ -1510,8 +1510,10 @@ fn migrate(
             // Format 80 gates the snapshot schedule of a volume.
             // Format 81 gates priority levels.
             // Format 82 gates stored settings and the record of their changes.
+            // Format 83 gates nested volume paths, temporary folders and
+            // commands given by name.
             // None of them changes the SQLite tables.
-            56..=82 => {
+            56..=83 => {
                 snapshot::migrate_snapshot_format(&tx, directory)
                     .map_err(|_| OpenError::InvalidSchema)?;
             }

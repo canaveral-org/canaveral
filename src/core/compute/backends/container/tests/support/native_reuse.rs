@@ -61,6 +61,7 @@ impl Fixture<'_> {
                 },
                 ports: Vec::new(),
                 volumes: Vec::new(),
+                temporary_folders: Vec::new(),
                 secrets: Vec::new(),
             }],
         };
