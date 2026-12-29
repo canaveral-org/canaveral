@@ -1585,6 +1585,10 @@ struct RuleCommand {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 enum EncodedCommand {
+    // Admits waiting environments by priority level.
+    LevelOrder {
+        level_order: RuleCommand,
+    },
     // Schema 78 recognizes the environment variable of a secret in raw service
     // patches.
     SecretVariables {
@@ -1679,6 +1683,11 @@ enum EncodedCommand {
 impl From<EncodedCommand> for Prepared {
     fn from(encoded: EncodedCommand) -> Self {
         match encoded {
+            EncodedCommand::LevelOrder { level_order } => Self::Command {
+                command: Box::new(level_order.command),
+                forwarded_by: level_order.forwarded_by,
+                rules: CommandRules::LevelOrder,
+            },
             EncodedCommand::ServiceClients { service_clients } => Self::Command {
                 command: Box::new(service_clients.command),
                 forwarded_by: service_clients.forwarded_by,
@@ -1792,6 +1801,16 @@ impl From<EncodedCommand> for Prepared {
 impl From<Prepared> for EncodedCommand {
     fn from(prepared: Prepared) -> Self {
         match prepared {
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::LevelOrder,
+            } => Self::LevelOrder {
+                level_order: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
             Prepared::Command {
                 command,
                 forwarded_by,

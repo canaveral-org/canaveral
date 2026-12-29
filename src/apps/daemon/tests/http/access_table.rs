@@ -117,11 +117,13 @@ getOrganisation                   401   401   401   404   404   404   ok    ok  
 getOrganisationEphemeralCeiling   401   401   401   404   404   404   403   403   403   403   ok    404   404   404   404   404   404   404
 getOrganisationEphemeralPolicy    401   401   401   404   404   404   403   403   403   ok    403   404   404   404   404   404   404   404
 getOrganisationMember             401   401   401   404   404   404   404   404   404   ok    404   404   404   404   404   404   404   404
+getPriorityLevels                 401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 getProject                        401   401   401   404   404   404   404   ok    ok    ok    404   404   ok    404   404   404   404   404
 getProjectCanvas                  401   401   401   404   404   404   404   403   ok    403   404   404   ok    404   404   404   404   404
 getProjectEphemeralPolicy         401   401   401   404   404   404   404   403   ok    403   404   404   403   404   404   404   404   404
 getProjectKey                     401   401   401   404   404   404   404   404   ok    404   404   404   404   404   404   404   404   404
 getProjectMember                  401   401   401   404   404   404   404   404   ok    404   404   404   404   404   404   404   404   404
+getProjectPriority                401   401   401   404   404   404   404   403   ok    403   404   404   ok    404   404   404   404   404
 getProjectWorkQueue               401   401   401   404   404   404   404   403   ok    403   404   404   ok    404   404   404   404   404
 getRecoveryKey                    401   401   401   403   403   403   403   403   403   403   ok    403   403   403   403   403   403   403
 getRoute                          401   401   401   404   404   404   404   404   ok    404   404   404   ok    404   404   404   404   404
@@ -211,8 +213,11 @@ setNodePlacement                  404   404   404   404   404   404   404   404 
 setNodeUpdateSettings             404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 setOrganisationEphemeralCeiling   401   401   401   404   404   404   403   403   403   403   ok    404   404   404   404   404   404   404
 setOrganisationEphemeralPolicy    401   401   401   404   404   404   403   403   403   ok    403   404   404   404   404   404   404   404
+setPriorityLevels                 401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 setProjectEphemeralPolicy         401   401   401   404   404   404   404   403   ok    403   404   404   403   404   404   404   404   404
+setProjectPriorityMaximum         401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 setSharedWebListeners             401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
+setWorkPriority                   401   401   401   404   404   404   404   403   ok    403   404   404   403   404   404   404   404   404
 showApp                           401   401   401   404   404   404   404   403   ok    403   404   404   403   404   404   404   404   404
 signIn                            ok    401   401   401   401   401   401   401   401   401   401   401   401   401   401   401   401   401
 setVolumeSnapshotSchedule         401   401   401   404   404   404   404   404   ok    404   404   404   404   404   404   404   404   404
