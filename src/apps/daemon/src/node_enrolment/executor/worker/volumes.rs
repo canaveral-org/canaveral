@@ -173,7 +173,7 @@ impl Host {
             return Ok(None);
         };
         Ok(Some(Moves::new(Arc::new(Mesh {
-            namespace: routed.namespace(self.daemon)?,
+            namespace: routed.namespace(self.daemon())?,
             installation: self.queue.subject.installation_id,
             node: self.queue.subject.node_id,
         }))))
