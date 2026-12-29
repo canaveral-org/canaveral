@@ -2,6 +2,9 @@ use super::*;
 use crate::apply::mutation::PlacementHolds;
 use canaveral_domain_cluster::KEEP_ROOM_AFTER_SECONDS;
 
+#[path = "ephemeral_tests/pause.rs"]
+mod pause;
+
 const PROJECT: ProjectScope = ProjectScope {
     organisation_id: Uuid::from_u128(10_001),
     project_id: Uuid::from_u128(10_002),
@@ -179,6 +182,27 @@ fn bind_live(tx: &impl Reader, mutation: &mut Mutation) {
             ..
         }
         | Mutation::FailEphemeral {
+            project,
+            request_id,
+            generation,
+            ..
+        }
+        | Mutation::PauseEphemeral {
+            project,
+            request_id,
+            generation,
+        }
+        | Mutation::ResumeEphemeral {
+            project,
+            request_id,
+            generation,
+        }
+        | Mutation::AdmitResumedEphemeral {
+            project,
+            request_id,
+            generation,
+        }
+        | Mutation::PausedEphemeral {
             project,
             request_id,
             generation,

@@ -21,6 +21,8 @@ pub(super) const BINDINGS: &[Binding] = &[
     (OperationId::CancelEphemeral, Endpoint::CancelEphemeral),
     (OperationId::RenewEphemeral, Endpoint::RenewEphemeral),
     (OperationId::ReleaseEphemeral, Endpoint::ReleaseEphemeral),
+    (OperationId::PauseEphemeral, Endpoint::PauseEphemeral),
+    (OperationId::ResumeEphemeral, Endpoint::ResumeEphemeral),
     (OperationId::ExplainEphemeral, Endpoint::ExplainEphemeral),
     (
         OperationId::ListEphemeralChoices,
@@ -92,12 +94,16 @@ pub(super) fn times_list(endpoint: Endpoint) -> bool {
     matches!(endpoint, Endpoint::EphemeralRequests)
 }
 
-/// Whether a command on the endpoint answers 200 and not 201: cancel, renew
-/// and release act on a request that exists.
+/// Whether a command on the endpoint answers 200 and not 201: these act on a
+/// request that exists.
 pub(super) fn replies_ok(endpoint: Endpoint) -> bool {
     matches!(
         endpoint,
-        Endpoint::CancelEphemeral | Endpoint::RenewEphemeral | Endpoint::ReleaseEphemeral
+        Endpoint::CancelEphemeral
+            | Endpoint::RenewEphemeral
+            | Endpoint::ReleaseEphemeral
+            | Endpoint::PauseEphemeral
+            | Endpoint::ResumeEphemeral
     )
 }
 
@@ -166,6 +172,8 @@ pub(super) async fn mutation(
             | CancelEphemeral
             | RenewEphemeral
             | ReleaseEphemeral
+            | PauseEphemeral
+            | ResumeEphemeral
             | OrganisationEphemeralCeiling
             | OrganisationEphemeralPolicy
             | ProjectEphemeralPolicy,
@@ -224,6 +232,16 @@ async fn decode(endpoint: Endpoint, ids: &Ids, request: Request) -> ApiResult<Mu
             )
         }
         ReleaseEphemeral => Mutation::ReleaseEphemeral {
+            project: ids.project()?,
+            request_id: required(ids.request_id)?,
+            generation: body::<EphemeralGeneration>(request).await?.generation,
+        },
+        PauseEphemeral => Mutation::PauseEphemeral {
+            project: ids.project()?,
+            request_id: required(ids.request_id)?,
+            generation: body::<EphemeralGeneration>(request).await?.generation,
+        },
+        ResumeEphemeral => Mutation::ResumeEphemeral {
             project: ids.project()?,
             request_id: required(ids.request_id)?,
             generation: body::<EphemeralGeneration>(request).await?.generation,

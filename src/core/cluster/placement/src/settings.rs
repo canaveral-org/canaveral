@@ -8,9 +8,10 @@
 //! Voters may run different versions of this list while they apply the same
 //! log entry. A choice is therefore checked against the list before it is
 //! proposed, and read back through it afterwards. Applying a change only
-//! compares it with stored state. Enrolling a machine is the exception: it
-//! reads the join defaults, so changing our default for those needs a new
-//! stored-state format.
+//! compares it with stored state. There are two exceptions, so changing our
+//! default for these needs a new stored-state format: enrolling a machine
+//! reads the join defaults, and pausing a microVM reads our defaults for
+//! paused microVMs.
 
 use crate::{
     ErrorCode, NodeBudgets, NodeRoles, ProjectScope, Resources, Timestamp, Version, MAX_API_INTEGER,
@@ -449,6 +450,15 @@ impl Setting {
             SettingsPlace::Cluster => true,
             SettingsPlace::Project { .. } => self.scope == Scope::ClusterAndProject,
             SettingsPlace::Machine { .. } => self.scope == Scope::ClusterAndMachine,
+        }
+    }
+
+    /// Our default for a setting that is one number, for code that does not
+    /// use what people choose yet.
+    pub const fn default_integer(&self) -> Option<u64> {
+        match self.kind {
+            Kind::Integer { default, .. } => Some(default),
+            _ => None,
         }
     }
 

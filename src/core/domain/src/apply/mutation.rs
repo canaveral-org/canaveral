@@ -7,11 +7,14 @@ pub(super) mod recovery_key;
 pub(super) mod settings;
 #[cfg(test)]
 pub(super) use super::compose::cluster::prepare as prepare_cluster;
-pub(super) use super::compose::cluster::{ephemeral_assign, ephemeral_unassign};
+pub(super) use super::compose::cluster::{
+    ephemeral_assign, ephemeral_grow, ephemeral_shrink, ephemeral_unassign,
+};
 use super::identity::setup::put_bootstrap_setup;
 pub(super) use cluster::{
-    assignment_reserved, assignment_target, bump_ledger, cluster_guard, lease_revision,
-    newly_fences, remove_node, reserve, set_placement_hold, unassign, PlacementHolds,
+    assignment_reserved, assignment_target, bump_ledger, cluster_guard, grow_reservation,
+    lease_revision, newly_fences, remove_node, reserve, set_placement_hold, shrink_reservation,
+    unassign, PlacementHolds,
 };
 pub(super) use settings::node_defaults;
 // Cluster's typed view: peers read nodes and ledgers through it.
@@ -44,7 +47,9 @@ pub(super) struct Access {
 pub(in crate::apply) enum LeaseGeneration {
     /// A waiting request was submitted at `generation`.
     Started { object: Object, generation: u64 },
-    /// The request left the waiting and running states.
+    /// The environment was paused. Its owner can claim a new key later.
+    Suspended { object: Object },
+    /// The request left the waiting, running and paused states.
     Ended { object: Object },
 }
 
@@ -564,6 +569,24 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
             Target::Project(project),
             &[project.organisation_id, project.project_id, request_id],
         ),
+        PauseEphemeral {
+            project,
+            request_id,
+            ..
+        } => (
+            route(OperationId::PauseEphemeral),
+            Target::Project(project),
+            &[project.organisation_id, project.project_id, request_id],
+        ),
+        ResumeEphemeral {
+            project,
+            request_id,
+            ..
+        } => (
+            route(OperationId::ResumeEphemeral),
+            Target::Project(project),
+            &[project.organisation_id, project.project_id, request_id],
+        ),
         IssueLeaseKey { scope, .. } => (
             route(OperationId::IssueLeaseKey),
             Target::Project(scope.project),
@@ -582,6 +605,8 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
         | CancelEphemeralPreemption { .. }
         | FinishEphemeralPreemption { .. }
         | FailEphemeral { .. }
+        | PausedEphemeral { .. }
+        | AdmitResumedEphemeral { .. }
         | DestroyEphemeral { .. } => return Ok(cluster::internal_access("ephemeral", Uuid::nil())),
         CreateOrganisation {
             organisation_id, ..
@@ -980,6 +1005,8 @@ pub(super) fn prepare_under(
                         | Mutation::CancelEphemeral { .. }
                         | Mutation::RenewEphemeral { .. }
                         | Mutation::ReleaseEphemeral { .. }
+                        | Mutation::PauseEphemeral { .. }
+                        | Mutation::ResumeEphemeral { .. }
                 ) =>
         {
             environment::prepare(reader, identity, command, rules)

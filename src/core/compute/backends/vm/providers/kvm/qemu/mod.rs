@@ -1320,12 +1320,19 @@ impl QemuDriver {
                 };
                 lasting::verify(&record.spec)
                     .map_err(|_| DriverError::Refused(ErrorCode::BaseImageVerificationFailed))?;
-                let (base, stamp) = disk::open_base(
-                    &record.spec.disk.base,
-                    &record.spec.disk.sha256,
-                    record.base_stamp,
-                    &dir,
-                )
+                let sandbox = matches!(mode, StartMode::Sandbox { .. });
+                let (base, stamp) = if sandbox {
+                    // Its disk is a whole copy of the image, checked when it
+                    // was made. The image itself may be gone since then.
+                    disk::open_private(&dir.join(firecracker_adapter::DISK))
+                } else {
+                    disk::open_base(
+                        &record.spec.disk.base,
+                        &record.spec.disk.sha256,
+                        record.base_stamp,
+                        &dir,
+                    )
+                }
                 .map_err(|_| DriverError::Refused(ErrorCode::BaseImageVerificationFailed))?;
                 let (lock, dir, mut current) = self.lock_owned(handle)?;
                 authorize_supervisor(current.supervisor_verifier, self.supervisor)?;
@@ -1341,8 +1348,21 @@ impl QemuDriver {
                     continue;
                 }
                 base_stamp_check(stamp, &base)?;
-                if current.base_stamp != Some(stamp) {
-                    current.base_stamp = Some(stamp);
+                // The pinned engine can be newer than the one that ran the
+                // sandbox before its pause.
+                let updated = match (&self.firecracker, &mut current.firecracker) {
+                    (Some(pool), Some(runtime))
+                        if sandbox && runtime.engine_directory != pool.engine_directory =>
+                    {
+                        runtime.engine_directory = pool.engine_directory.clone();
+                        true
+                    }
+                    _ => false,
+                };
+                if updated || (!sandbox && current.base_stamp != Some(stamp)) {
+                    if !sandbox {
+                        current.base_stamp = Some(stamp);
+                    }
                     write_owner(&dir.join(RECORD), &current).map_err(|_| {
                         DriverError::OutcomeUnknown(
                             ErrorCode::CannotConfirmDurableInstanceDirectory,
@@ -1753,6 +1773,58 @@ impl QemuDriver {
             .map_err(|_| DriverError::Refused(ErrorCode::DeadlineIsOutOfRange))?;
         self.scoped(owner)
             .start_inner(instance, StartMode::Sandbox { deadline_ns })
+    }
+
+    /// Forget the run of a stopped sandbox and make its disk durable.
+    pub(crate) fn keep_sandbox(
+        &self,
+        instance: &InstanceHandle,
+        owner: &SupervisorToken,
+    ) -> Result<()> {
+        let scoped = self.scoped(owner);
+        let (_lock, dir, record) = scoped.lock_owned(instance)?;
+        authorize_supervisor(record.supervisor_verifier, scoped.supervisor)?;
+        if self.retiring_identity(instance.id)? {
+            return Err(DriverError::Refused(ErrorCode::InstanceStopIsInProgress));
+        }
+        File::open(dir.join(firecracker_adapter::DISK))
+            .and_then(|disk| disk.sync_all())
+            .map_err(|_| {
+                DriverError::OutcomeUnknown(ErrorCode::CannotConfirmDurableInstanceDirectory)
+            })?;
+        let Some(run) = read_run(&dir)? else {
+            return Ok(());
+        };
+        if process_for(&run, self.boot)?.is_some() {
+            return Err(DriverError::Refused(
+                ErrorCode::InstanceStillHasALiveProcess,
+            ));
+        }
+        if absent_state(&dir, instance.id, &run, self.boot)? != VmState::Stopped {
+            return Err(DriverError::OutcomeUnknown(
+                ErrorCode::CannotVerifyWorkloadStop,
+            ));
+        }
+        if run.boot == self.boot {
+            watchdog::remove_cgroup(instance.id, &run)?;
+            watchdog::remove_watch_group(instance.id, &run)?;
+        }
+        clear_run(&dir, &run)
+    }
+
+    pub(crate) fn sandbox_remains(&self, id: Uuid) -> Result<crate::firecracker::SandboxRemains> {
+        let dir = self.instance_directory(id);
+        let processes = match &self.config.cgroup_subtree {
+            Some(subtree) => watchdog::sandbox_runs(subtree, id).map_err(|_| {
+                DriverError::OutcomeUnknown(ErrorCode::CannotVerifyEmptyInstanceCgroup)
+            })?,
+            None => false,
+        };
+        Ok(crate::firecracker::SandboxRemains {
+            record: path_present(&dir.join(RECORD))?,
+            disk: path_present(&dir.join(firecracker_adapter::DISK))?,
+            processes,
+        })
     }
 
     pub(crate) fn recover_sandbox_for_cleanup(

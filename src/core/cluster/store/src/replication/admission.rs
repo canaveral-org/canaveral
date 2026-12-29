@@ -138,6 +138,7 @@ mod tests {
             | "grant_volume_attachments"
             | "refresh_permanent_volumes"
             | "ready_ephemeral"
+            | "paused_ephemeral"
             | "fail_ephemeral"
             | "destroy_ephemeral"
             | "update_permanent_run"
@@ -152,6 +153,7 @@ mod tests {
             "allocate_volume"
             | "admit_ephemeral"
             | "admit_offered_ephemeral"
+            | "admit_resumed_ephemeral"
             | "expire_ephemeral"
             | "notice_ephemeral_preemption"
             | "cancel_ephemeral_preemption"
@@ -237,6 +239,7 @@ mod tests {
             | "issue_lease_key"
             | "issue_setup"
             | "manage_permanent"
+            | "pause_ephemeral"
             | "place_canvas_blocks"
             | "redeem_setup"
             | "register_recovery_key"
@@ -244,6 +247,7 @@ mod tests {
             | "remove_node"
             | "remove_operator"
             | "renew_ephemeral"
+            | "resume_ephemeral"
             | "revoke_join_token"
             | "rotate_recovery_key"
             | "set_ephemeral_ceiling"
@@ -531,7 +535,7 @@ mod tests {
         let learner = peer(3, 1);
         let commands = fixtures();
         let kinds: BTreeSet<_> = commands.iter().map(|(kind, _)| kind.as_str()).collect();
-        assert_eq!(kinds.len(), 143, "the fixture names every mutation kind");
+        assert_eq!(kinds.len(), 147, "the fixture names every mutation kind");
         for (kind, command) in &commands {
             let Command::V2(envelope) = command;
             let control_only = matches!(

@@ -2054,6 +2054,10 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::CancelEphemeralPreemption { .. }
         | Mutation::FinishEphemeralPreemption { .. }
         | Mutation::FailEphemeral { .. }
+        | Mutation::PauseEphemeral { .. }
+        | Mutation::ResumeEphemeral { .. }
+        | Mutation::PausedEphemeral { .. }
+        | Mutation::AdmitResumedEphemeral { .. }
         | Mutation::IssueLeaseKey { .. }
         | Mutation::RemotePlacement { .. }
         | Mutation::SetHostnameLimits { .. }
@@ -6021,7 +6025,7 @@ fn staged(tx: &MemoryTransaction, command: &CommandV2) -> Plan {
         .unwrap_or_else(|_| panic!("{:?} was refused", command.mutation));
     // As the coordinator does, hand Environment's lease generations to
     // Identity, which stages their credentials after the handler's writes.
-    hand_lease_generations(&mut plan, identity);
+    hand_lease_generations(&mut plan, tx, identity).unwrap();
     plan
 }
 
@@ -6296,7 +6300,7 @@ fn compose_fence_stages_the_parent_commit_sequence() {
             ]
             .map(String::from)
             .to_vec(),
-            9_005_025_801_507_753_742,
+            15_943_283_590_297_565_788,
         )
     );
 }

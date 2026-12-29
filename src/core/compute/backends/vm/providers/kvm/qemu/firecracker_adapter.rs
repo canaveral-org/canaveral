@@ -26,6 +26,8 @@ pub(super) const ENTRY: &str = "firecracker-adapter";
 const JAIL: &str = "j/firecracker/microvm/root";
 const API: &str = "j/firecracker/microvm/root/api";
 pub(super) const VSOCK: &str = "j/firecracker/microvm/root/vsock";
+/// The private disk of a microVM, in its instance directory.
+pub(super) const DISK: &str = "sandbox-disk";
 const SYSTEM_IP: &[&str] = &["/usr/bin/ip", "/usr/sbin/ip", "/bin/ip", "/sbin/ip"];
 const HTTP_MAX: usize = 64 * 1024;
 
@@ -93,7 +95,7 @@ pub(super) fn stage(
     for path in std::iter::once(kernel).chain(initrd.iter()) {
         crate::engine_store::verify_host_directory(path.parent().ok_or_else(invalid)?)?;
     }
-    let disk = copy(base, &directory.join("sandbox-disk"))?;
+    let disk = copy(base, &directory.join(DISK))?;
     if let Some(disk_bytes) = disk_bytes {
         // Only the private raw copy grows. The filesystem image is unchanged.
         if disk.metadata()?.len() > disk_bytes {
@@ -128,7 +130,7 @@ fn stage_jail(instance: &File, spec: &VmSpec, runtime: &Runtime) -> io::Result<(
     owned_dir::remove_entry(instance, c"j")?;
     let jail = Path::new(JAIL);
     fs::create_dir_all(jail)?;
-    fs::hard_link("sandbox-disk", jail.join("disk"))?;
+    fs::hard_link(DISK, jail.join("disk"))?;
     for (source, destination) in [("sandbox-kernel", "kernel"), ("sandbox-initrd", "initrd")] {
         if source == "sandbox-initrd"
             && !matches!(

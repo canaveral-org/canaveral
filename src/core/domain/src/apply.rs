@@ -874,7 +874,9 @@ fn maintain_environment(tx: &mut impl Transaction, at: Timestamp) -> StorageResu
     for event in environment::maintain(tx, at)? {
         match event {
             LeaseGeneration::Ended { object } => lease_key::remove(&mut plan, object),
-            LeaseGeneration::Started { .. } => return Err(StoreError::Corrupt),
+            LeaseGeneration::Started { .. } | LeaseGeneration::Suspended { .. } => {
+                return Err(StoreError::Corrupt)
+            }
         }
     }
     for (key, row) in plan.writes {
@@ -886,15 +888,21 @@ fn maintain_environment(tx: &mut impl Transaction, at: Timestamp) -> StorageResu
 /// Hands the lease generations Environment published in `plan` to Identity,
 /// which stages each credential after the handler's own writes, in emission
 /// order, for the command's `identity`.
-fn hand_lease_generations(plan: &mut Plan, identity: Identity) {
+fn hand_lease_generations(
+    plan: &mut Plan,
+    reader: &impl Reader,
+    identity: Identity,
+) -> StorageResult<()> {
     for event in std::mem::take(&mut plan.lease_generations) {
         match event {
             LeaseGeneration::Started { object, generation } => {
                 lease_key::register(plan, object, identity, generation)
             }
+            LeaseGeneration::Suspended { object } => lease_key::withdraw(plan, reader, object)?,
             LeaseGeneration::Ended { object } => lease_key::remove(plan, object),
         }
     }
+    Ok(())
 }
 
 /// The rule comes from the log entry, never from a voter's upgrade time.
@@ -1552,7 +1560,7 @@ fn apply_command(
             Err(error) => return Err(error),
         },
     };
-    hand_lease_generations(&mut plan, identity);
+    hand_lease_generations(&mut plan, tx, identity)?;
     compose::apps::follow(&mut plan, tx, command.at)?;
     #[cfg(any(test, feature = "testing"))]
     scope::check_plan(&command.mutation, &plan.writes, &plan.ported);

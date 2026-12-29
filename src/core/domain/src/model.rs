@@ -821,6 +821,33 @@ pub enum Mutation {
         request_id: Uuid,
         generation: u64,
     },
+    /// Stops the environment and keeps its disk on its node.
+    PauseEphemeral {
+        project: ProjectScope,
+        request_id: Uuid,
+        generation: u64,
+    },
+    /// Starts a paused environment again, once its node has room.
+    ResumeEphemeral {
+        project: ProjectScope,
+        request_id: Uuid,
+        generation: u64,
+    },
+    /// Its node stopped the environment, and only its disk is left there.
+    PausedEphemeral {
+        project: ProjectScope,
+        request_id: Uuid,
+        generation: u64,
+        lease_id: Uuid,
+        /// The node does not find that disk now.
+        files_missing: bool,
+    },
+    /// Gives a resuming environment its room back on the node of its disk.
+    AdmitResumedEphemeral {
+        project: ProjectScope,
+        request_id: Uuid,
+        generation: u64,
+    },
     /// Claims the lease key of `scope`. Like the other client lifecycle
     /// commands it names the request generation it acts on.
     IssueLeaseKey {

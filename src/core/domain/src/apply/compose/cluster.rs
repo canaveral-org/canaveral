@@ -400,3 +400,26 @@ pub(in crate::apply) fn ephemeral_unassign(
     let revision = mutation::lease_revision(reader, node, workload_id)?;
     unassign(reader, node, workload_id, revision, at)
 }
+
+/// Environment pauses a lease: only `resources` of it stay reserved.
+pub(in crate::apply) fn ephemeral_shrink(
+    reader: &impl Reader,
+    node: NodeActor,
+    lease_id: Uuid,
+    resources: Resources,
+    at: Timestamp,
+) -> Decision<Plan> {
+    mutation::shrink_reservation(reader, node, lease_id, resources, at)
+}
+
+/// Environment resumes a paused lease: its node takes the whole `request`
+/// again, under the rules for a new one.
+pub(in crate::apply) fn ephemeral_grow(
+    reader: &impl Reader,
+    node: NodeActor,
+    lease_id: Uuid,
+    request: &PlacementRequest,
+    at: Timestamp,
+) -> Decision<Plan> {
+    mutation::grow_reservation(reader, node, lease_id, request, at)
+}

@@ -69,7 +69,7 @@ pub use canaveral_domain_environment::{
     BulkLeaseRefusal, EphemeralAdmission, EphemeralChoice, EphemeralHoldGrant, EphemeralImage,
     EphemeralKind, EphemeralLease, EphemeralNotice, EphemeralOffer, EphemeralPolicy,
     EphemeralPreemption, EphemeralRequest, EphemeralScope, EphemeralSpec, EphemeralState,
-    ImageSource, LeaseScope, LeaseTarget, NetworkAccess, SIMULATOR_RESOURCES,
+    ImageSource, LeaseScope, LeaseTarget, NetworkAccess, PauseProblem, SIMULATOR_RESOURCES,
 };
 pub use canaveral_domain_identity::{
     authorise, authorise_under, operator_decision, Account, Action, Actor, CanvasKind, CanvasPlace,
