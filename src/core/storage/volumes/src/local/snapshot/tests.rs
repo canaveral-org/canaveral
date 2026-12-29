@@ -432,8 +432,13 @@ fn room_promised_to_volumes_is_not_used_for_snapshots() {
     assert!(plan.fits() && plan.needed >= 8192 && !plan.measured);
     assert_eq!(plan.pause, None);
 
-    // More than the test disk has free, although it uses nothing yet.
-    made(&engine, 2, other(2), 1 << 43);
+    // A volume from before space was reserved can be promised more than the test
+    // disk has free. The engine no longer makes one, so write it down.
+    made(&engine, 2, other(2), SIZE);
+    let mut journal = snapshots.journal().unwrap();
+    let old = |entry: &&mut Entry| entry.identity.name() == other(2).name();
+    journal.entries.iter_mut().find(old).unwrap().logical = 1 << 43;
+    engine.save(&journal, false).unwrap();
     assert!(!snapshots.plan(&source).unwrap().fits());
     assert!(matches!(
         snapshots.create(number(1), &source, 1_000, None, PAUSE, &RUN),

@@ -227,8 +227,12 @@ fn cost(preview: &Value) -> Option<String> {
 
 static VOLUMES: Listing = Listing {
     columns: &[
+        ("NAME", |volume| Cell::of(&volume["spec"]["name"])),
         ("SIZE", |volume| {
             Cell::new(render::bytes(&volume["spec"]["sizeBytes"]))
+        }),
+        ("USED", |volume| {
+            Cell::new(render::bytes(&volume["usage"]["usedBytes"]))
         }),
         ("PLACEMENT", |volume| {
             Cell::of(&volume["spec"]["placement"]["kind"])
@@ -372,6 +376,31 @@ fn placement_known(spec: &VolumeCreate) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use render::{Format, Style, View};
+
+    #[test]
+    fn a_list_of_volumes_shows_names_use_and_a_full_machine() {
+        let volume = |name: &str, usage: Value, conditions: Value| {
+            json!({
+                "id": "00000000-0000-0000-0000-000000000001",
+                "state": "desired", "usage": usage, "conditions": conditions,
+                "spec": {"name": name, "sizeBytes": 2_u64 << 30, "placement": {"kind": "scheduled"}},
+            })
+        };
+        let list = json!({"items": [
+            volume("orders", json!({"usedBytes": 1_u64 << 30}), json!([])),
+            volume("logs", Value::Null, json!(["node_full"])),
+        ]});
+        let text = View::Listing(&VOLUMES).render(&list, Format::Person(Style::default()));
+        let rows: Vec<Vec<_>> = text
+            .lines()
+            .map(|line| line.split_whitespace().collect())
+            .collect();
+        assert_eq!(rows[0][..3], ["NAME", "SIZE", "USED"]);
+        assert_eq!(rows[1][..5], ["orders", "2", "GiB", "1", "GiB"]);
+        assert_eq!(rows[2][..4], ["logs", "2", "GiB", "-"]);
+        assert!(text.contains("node full"));
+    }
 
     #[test]
     fn a_snapshot_says_its_cost_before_it_is_made() {

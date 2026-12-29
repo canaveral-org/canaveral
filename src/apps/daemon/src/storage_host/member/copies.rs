@@ -1,14 +1,13 @@
 //! Snapshots and restores on the worker. They can take minutes, so one at a
 //! time runs beside the volume work, which only opens the volume for it.
 use super::super::local::{snapshots, LocalVolumeDriver};
-use super::super::VolumeCall;
 use super::{snapshots::before, Reply, Request, SnapshotTask, SnapshotWork};
 use canaveral_domain::{
     ErrorCode, VolumeEngineFloor, VolumeSnapshotFailure, VolumeSnapshotReport,
     VolumeSnapshotResult, MAX_SNAPSHOT_PAUSE_SECONDS,
 };
 use canaveral_volume::{
-    snapshot::{Freeze, Snapshot, SnapshotError, SnapshotId},
+    snapshot::{Freeze, Snapshot, SnapshotError, SnapshotId, Target},
     Error, Refusal,
 };
 use std::{
@@ -146,24 +145,23 @@ impl Copies {
         filling
     }
 
-    /// Fill the volume that `call` made. A finished restore is recorded on
+    /// Fill the new `volume`, which `target` finds. A finished restore is recorded on
     /// the volume, so asking again after a lost answer costs nothing.
     pub(super) fn fill(
         &mut self,
-        driver: &LocalVolumeDriver,
-        call: &VolumeCall,
-        floor: &VolumeEngineFloor,
+        target: impl FnOnce() -> Result<Target, SnapshotError>,
+        volume: Uuid,
         snapshot: Uuid,
     ) -> Result<Filling, ErrorCode> {
         self.collect();
-        match self.filled.take_if(|(volume, _)| *volume == call.volume) {
+        match self.filled.take_if(|(filled, _)| *filled == volume) {
             Some((_, Ok(()))) => return Ok(Filling::Done),
             Some((_, Err(error))) if hopeless(&error) => {
-                tracing::error!(volume = %call.volume, %snapshot, %error, "could not restore a volume from its snapshot");
+                tracing::error!(%volume, %snapshot, %error, "could not restore a volume from its snapshot");
                 return Ok(Filling::Refused);
             }
             Some((_, Err(error))) => {
-                tracing::warn!(volume = %call.volume, %snapshot, %error, "restoring a volume is tried again");
+                tracing::warn!(%volume, %snapshot, %error, "restoring a volume is tried again");
                 self.retry = Some(Instant::now() + RETRY);
             }
             None => {}
@@ -172,7 +170,7 @@ impl Copies {
             return Ok(Filling::Running);
         }
         self.retry = None;
-        let target = match driver.restore_target(call, floor) {
+        let target = match target() {
             Ok(target) => target,
             Err(SnapshotError::Refused(Refusal::Busy)) => return Ok(Filling::Running),
             Err(SnapshotError::Refused(_)) => return Ok(Filling::Absent),
@@ -180,14 +178,15 @@ impl Copies {
         };
         let id = SnapshotId::try_from(snapshot).map_err(|_| HELD)?;
         let root = self.root.clone();
-        let task = Task::Fill {
-            volume: call.volume,
-        };
-        self.running = Some(Running::start(task, Arc::default(), move |stop| {
-            snapshots(&root)?
-                .restore(id, &target, stop)
-                .map(|_| Done::Filled)
-        })?);
+        self.running = Some(Running::start(
+            Task::Fill { volume },
+            Arc::default(),
+            move |stop| {
+                snapshots(&root)?
+                    .restore(id, &target, stop)
+                    .map(|_| Done::Filled)
+            },
+        )?);
         Ok(Filling::Running)
     }
 
@@ -383,7 +382,7 @@ async fn next(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::storage_host::{VolumeDriver, VolumeEffect};
+    use crate::storage_host::{VolumeCall, VolumeDriver, VolumeEffect};
     use canaveral_domain::VolumeEvent;
     use canaveral_volume::{
         Attachment, Confinement, Exposure, Floors, Identity, Outcome, Request as Call,
@@ -496,6 +495,15 @@ mod tests {
             (floor, writer)
         }
 
+        fn fill(
+            &mut self,
+            call: &VolumeCall,
+            floor: &VolumeEngineFloor,
+        ) -> Result<Filling, ErrorCode> {
+            let target = || self.driver.restore_target(call, floor);
+            self.copies.fill(target, call.volume, SNAPSHOT)
+        }
+
         fn read(&self, call: &VolumeCall) -> Vec<u8> {
             let name = format!("volume-{}-{}-1", call.volume, call.copy);
             let file = std::fs::File::open(self.directory.path().join(name)).unwrap();
@@ -582,7 +590,7 @@ mod tests {
         assert!(node.read(&call) != node.read(&source));
         let mut waited = false;
         loop {
-            match node.copies.fill(&node.driver, &call, &floor, SNAPSHOT) {
+            match node.fill(&call, &floor) {
                 Ok(Filling::Done) => break,
                 Ok(Filling::Running) => waited = true,
                 _ => panic!("the volume was not filled"),
@@ -592,16 +600,13 @@ mod tests {
         assert!(waited);
         assert!(node.read(&call) == node.read(&source));
         // The answer can get lost. The volume itself says that it is filled.
-        while !matches!(
-            node.copies.fill(&node.driver, &call, &floor, SNAPSHOT),
-            Ok(Filling::Done)
-        ) {
+        while !matches!(node.fill(&call, &floor), Ok(Filling::Done)) {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         assert!(!node.copies.filling(call.volume, true));
         // One that was in use before is never overwritten.
         assert!(matches!(
-            node.copies.fill(&node.driver, &source, &floor, SNAPSHOT),
+            node.fill(&source, &floor),
             Ok(Filling::Absent) | Err(_)
         ));
         let removed = node.finish(SnapshotTask::Remove).await;
@@ -609,7 +614,7 @@ mod tests {
         // Without its snapshot a new volume is refused, not left waiting.
         let (call, floor) = node.provision(4);
         loop {
-            match node.copies.fill(&node.driver, &call, &floor, SNAPSHOT) {
+            match node.fill(&call, &floor) {
                 Ok(Filling::Refused) => break,
                 Ok(Filling::Running) => {}
                 _ => panic!("a volume without data"),

@@ -1501,9 +1501,10 @@ fn migrate(
             // Format 71 gates moving services off a draining host.
             // Format 72 gates the internet access of a service.
             // Format 73 gates volume snapshots and restored volumes.
-            // Format 74 gates the snapshot schedule of a volume.
+            // Format 74 gates the report of a full node.
+            // Format 75 gates the snapshot schedule of a volume.
             // None of them changes the SQLite tables.
-            56..=74 => {
+            56..=75 => {
                 snapshot::migrate_snapshot_format(&tx, directory)
                     .map_err(|_| OpenError::InvalidSchema)?;
             }
