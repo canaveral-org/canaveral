@@ -979,9 +979,42 @@ fn an_offer_counts_until_it_is_withdrawn_or_old() {
     };
     let offers = Offers::default();
     offers.record(offer.clone());
+    assert_eq!(offers.for_explanation(), None);
+    offers.attend(true, Instant::now());
+    assert_eq!(
+        offers.for_explanation().as_deref(),
+        Some(std::slice::from_ref(&offer))
+    );
     assert_eq!(offers.current(), std::slice::from_ref(&offer));
     offers.withdraw(NODE_ID);
     assert_eq!(offers.current(), []);
     offers.record(offer);
-    assert_eq!(offers.at(Instant::now() + OFFER_LIFETIME), []);
+    assert_eq!(offers.lock().current(Instant::now() + OFFER_LIFETIME), []);
+}
+
+#[test]
+fn silence_starts_after_fifteen_seconds_of_attending_and_tracks_incarnations() {
+    let offers = Offers::default();
+    let now = Instant::now();
+    let earlier = now - (SILENCE + SILENCE);
+    let next = NodeActor {
+        incarnation: NODE.incarnation + 1,
+        ..NODE
+    };
+    offers.attend(true, earlier);
+    offers.polled(NODE);
+    assert_eq!(offers.silence(NODE, now), None);
+    assert_eq!(offers.silence(next, now), Some(SILENCE + SILENCE));
+    offers.attend(false, now);
+    assert_eq!(offers.silence(next, now), None);
+    assert_eq!(offers.for_explanation(), None);
+
+    let restarted = Offers::default();
+    assert_eq!(restarted.silence(NODE, now), None);
+    restarted.attend(true, now);
+    assert_eq!(restarted.for_explanation(), None);
+    assert_eq!(restarted.silence(NODE, now + SILENCE), None);
+    let elapsed = SILENCE + Duration::from_nanos(1);
+    restarted.attend(true, now + SILENCE);
+    assert_eq!(restarted.silence(NODE, now + elapsed), Some(elapsed));
 }

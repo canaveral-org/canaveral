@@ -1,7 +1,8 @@
 //! `environment run`: one command in a microVM of its own.
 
 use super::{Api, Failure};
-use canaveral_sdk::{Body, CapabilityCall, CapabilitySession, Credentials};
+use crate::cli::render;
+use canaveral_sdk::{Body, CapabilityCall, CapabilitySession, Credentials, ErrorCode};
 use serde_json::{json, Value};
 use std::{
     cell::Cell,
@@ -224,25 +225,61 @@ impl Request<'_> {
     /// Wait for the microVM, run the command in it and return its exit code.
     async fn execute(&self, run: &Run) -> Result<u8, Failure> {
         let ready = self.ready(run).await?;
-        let session = self.session(&ready).await?;
-        let (channel, limit_ms) = connect(&session).await?;
-        let started = session
-            .invoke(CapabilityCall {
-                channel,
-                operation: "commands.run".into(),
-                // The first change on a new machine.
-                mutation: Some(1),
-                arguments: run.process(limit_ms),
-            })
-            .await?;
-        let command = started.data["command"].as_u64().ok_or(Failure::Network)?;
-        follow(&session, channel, command).await
+        let ran = async {
+            let session = self.session(&ready).await?;
+            let (channel, limit_ms) = connect(&session).await?;
+            let started = session
+                .invoke(CapabilityCall {
+                    channel,
+                    operation: "commands.run".into(),
+                    // The first change on a new machine.
+                    mutation: Some(1),
+                    arguments: run.process(limit_ms),
+                })
+                .await?;
+            let command = started.data["command"].as_u64().ok_or(Failure::Network)?;
+            follow(&session, channel, command).await
+        }
+        .await;
+        if let Err(failure) = &ran {
+            self.warn_if_lost(failure).await;
+        }
+        ran
+    }
+
+    async fn warn_if_lost(&self, failure: &Failure) {
+        let connection_lost = match failure {
+            Failure::Network => true,
+            Failure::Api(refusal) => refusal.code == ErrorCode::CapabilityUnavailable,
+            Failure::Uncertain { refusal, .. } => refusal
+                .as_deref()
+                .is_none_or(|refusal| refusal.code == ErrorCode::CapabilityUnavailable),
+            _ => false,
+        };
+        // A broken connection can be noticed before control calls the machine silent.
+        let _ = tokio::time::timeout(Duration::from_secs(16), async {
+            while let Ok(request) = self.read().await {
+                if let Some(warning) = render::lost_environment(&request) {
+                    say!("{warning}");
+                    break;
+                }
+                if !connection_lost || request["state"] != "ready" {
+                    break;
+                }
+                tokio::time::sleep(POLL).await;
+            }
+        })
+        .await;
     }
 
     async fn ready(&self, run: &Run) -> Result<Value, Failure> {
         let mut told = None;
         loop {
             let request = self.read().await?;
+            if let Some(warning) = render::lost_environment(&request) {
+                say!("{warning}");
+                return Err(crate::local("the microVM cannot be reached"));
+            }
             match request["state"].as_str() {
                 Some("ready") => return Ok(request),
                 Some("admitted") => {}
@@ -251,9 +288,10 @@ impl Request<'_> {
                         self.api
                             .client
                             .explain_ephemeral(self.organisation, self.project, self.id);
-                    let reason = self.api.send(call).await?["reason"].take();
-                    if told.as_ref() != Some(&reason) {
-                        let why = reason.as_str().map(|reason| format!(" ({reason})"));
+                    let placement = self.api.send(call).await?;
+                    let reason = render::waiting_because(&placement);
+                    if told != Some(reason) {
+                        let why = reason.map(|reason| format!(". {reason}"));
                         say!(
                             "Waiting for a node that can start the image {} for {}{}",
                             run.image,
@@ -503,6 +541,79 @@ mod tests {
             "getEphemeral",
         ];
         assert_eq!(sent(&fake), expected);
+    }
+
+    #[tokio::test]
+    async fn a_run_whose_machine_is_silent_reports_it_and_releases_the_lease() {
+        let fake = FakeApi::new();
+        reply(&fake, "submitEphemeral", "waiting");
+        fake.reply(
+            "getEphemeral",
+            FakeResponse::new(
+                200,
+                json!({
+                    "state": "ready", "generation": 4, "lease": {"silentSince": 1},
+                }),
+            ),
+        );
+        reply(&fake, "getEphemeral", "ready");
+        reply(&fake, "releaseEphemeral", "released");
+        reply(&fake, "getEphemeral", "destroyed");
+        let failure = run(&fake, &[]).await.unwrap_err();
+        assert_eq!(failure.to_string(), "the microVM cannot be reached");
+        assert_eq!(
+            sent(&fake),
+            [
+                "submitEphemeral",
+                "getEphemeral",
+                "getEphemeral",
+                "releaseEphemeral",
+                "getEphemeral",
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_run_checks_for_silence_after_a_lost_reply() {
+        let fake = FakeApi::new();
+        reply(&fake, "submitEphemeral", "waiting");
+        fake.reply(
+            "getEphemeral",
+            FakeResponse::new(
+                200,
+                json!({
+                    "state": "ready", "generation": 4, "lease": {"id": Uuid::nil()},
+                }),
+            ),
+        );
+        fake.disconnect("issueLeaseKey");
+        reply(&fake, "getEphemeral", "ready");
+        fake.reply(
+            "getEphemeral",
+            FakeResponse::new(
+                200,
+                json!({
+                    "state": "ready", "generation": 4, "lease": {"silentSince": 1},
+                }),
+            ),
+        );
+        reply(&fake, "getEphemeral", "ready");
+        reply(&fake, "releaseEphemeral", "released");
+        reply(&fake, "getEphemeral", "destroyed");
+        assert!(matches!(run(&fake, &[]).await, Err(Failure::Network)));
+        assert_eq!(
+            sent(&fake),
+            [
+                "submitEphemeral",
+                "getEphemeral",
+                "issueLeaseKey",
+                "getEphemeral",
+                "getEphemeral",
+                "getEphemeral",
+                "releaseEphemeral",
+                "getEphemeral",
+            ]
+        );
     }
 
     #[tokio::test]

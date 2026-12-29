@@ -9438,6 +9438,7 @@ coverage:
           - queue::a_lease_is_renewed_and_released
           - canaveral_console::model::text::queue::tests::the_queue_and_its_states_read_well
           - canaveral_console::model::text::queue::tests::a_paused_request_says_when_its_files_are_wiped
+          - canaveral_console::model::text::queue::tests::a_request_says_when_its_machine_is_silent_or_gone
           - canaveral_console::model::text::queue::tests::a_card_says_how_a_request_does_and_until_when
           - canaveral_console::model::text::queue::tests::a_limit_is_drawn_only_where_its_use_is_known
   - capabilities:
@@ -20061,6 +20062,35 @@ coverage:
         tests:
           - durable::microvm_host::an_agent_pauses_its_microvm_and_finds_its_files_after_a_restart
           - durable::microvm_host::a_microvm_pauses_by_itself_before_its_time_is_over
+  - capabilities:
+      - feature:ephemeral-worker-silence
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald::ephemeral_scheduler::tests::silence_starts_after_fifteen_seconds_of_attending_and_tracks_incarnations
+          - canaverald-bin::microvm_scheduler::tests::only_a_sole_committed_and_effective_voter_attends
+          - canaverald-bin::node_enrolment::simulators::tests::both_kinds_of_poll_count_even_when_the_worker_offers_nothing
+          - http::ephemeral_silence_is_only_on_reads_of_held_leases
+          - canaveral-bin::cli::mcp::tools::tests::mcp_warns_when_a_machine_stops_polling_or_is_fenced
+          - canaveral-bin::cli::run::tests::a_run_whose_machine_is_silent_reports_it_and_releases_the_lease
+          - canaveral-bin::cli::run::tests::a_run_checks_for_silence_after_a_lost_reply
+          - canaveral-bin::compute::ephemeral::tests::the_environment_list_says_its_machine_is_silent_or_gone
+      - job: core/microvm-native
+        tests: [durable::microvm_host::an_agent_is_told_when_its_microvm_worker_stops_polling]
+  - capabilities:
+      - feature:ephemeral-placement-explains-worker-availability
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::an_explanation_needs_room_on_the_machine_that_offers
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::pause::a_resumption_waits_for_its_own_machine_to_offer
+      - job: core/foundation
+        tests:
+          - canaverald::ephemeral_scheduler::tests::an_offer_counts_until_it_is_withdrawn_or_old
+          - http::ephemeral_explanations_use_offers_once_control_has_listened
+          - canaveral-bin::cli::mcp::tools::tests::mcp_status_explains_waiting_even_when_control_cannot_always_explain
+      - job: core/microvm-native
+        tests: [durable::microvm_host::a_worker_runs_queued_microvms_and_leaves_nothing_behind]
   - capabilities:
       - feature:linux-microvm-never-sent-to-a-node-without-kvm
     checks:

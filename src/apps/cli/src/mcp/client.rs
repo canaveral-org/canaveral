@@ -204,6 +204,21 @@ impl Client {
         })
     }
 
+    #[cfg(test)]
+    pub(super) fn for_test(fake: &canaveral_sdk::testing::FakeApi) -> Self {
+        let mut options = ClientOptions::new(
+            canaveral_sdk::ApiOrigin::new("http://localhost".parse().unwrap()).unwrap(),
+            Credentials::anonymous(),
+        );
+        limits(&mut options);
+        Self {
+            api: fake.client_with(options),
+            organisation: Uuid::nil(),
+            project: Uuid::nil(),
+            leases: Mutex::default(),
+        }
+    }
+
     /// Read or change an environment. `id` names a change.
     pub async fn environment<R: 'static>(&self, call: Call<R>, id: Option<Uuid>) -> Result<Value> {
         let call = call.untyped();

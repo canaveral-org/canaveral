@@ -90,11 +90,6 @@ pub(super) fn requires_clock(endpoint: Endpoint, protected: bool) -> bool {
     ) || (matches!(endpoint, Endpoint::EphemeralRequest) && protected)
 }
 
-/// Whether a read of the endpoint carries timing headers.
-pub(super) fn times_list(endpoint: Endpoint) -> bool {
-    matches!(endpoint, Endpoint::EphemeralRequests)
-}
-
 /// Whether a command on the endpoint answers 200 and not 201: these act on a
 /// request that exists.
 pub(super) fn replies_ok(endpoint: Endpoint) -> bool {
@@ -131,6 +126,7 @@ pub(super) fn query(
         Endpoint::ExplainEphemeral => Read::Query(QueryKind::ExplainEphemeral {
             project: ids.project()?,
             request_id: required(ids.request_id)?,
+            offers: offers.and_then(Offers::for_explanation),
         }),
         Endpoint::OrganisationEphemeralPolicy => {
             Read::Query(QueryKind::EphemeralPolicy(EphemeralScope::Organisation {
@@ -266,4 +262,26 @@ async fn decode(endpoint: Endpoint, ids: &Ids, request: Request) -> ApiResult<Mu
         },
         _ => return Err(ErrorCode::Internal.into()),
     })
+}
+
+/// Add the local observation to HTTP reads only.
+pub(super) fn annotate(
+    resource: &Resource,
+    body: &mut serde_json::Value,
+    offers: Option<&Offers>,
+    at: Timestamp,
+    now: std::time::Instant,
+) {
+    let (Resource::Ephemeral(request), Some(offers)) = (resource, offers) else {
+        return;
+    };
+    let Some(lease) = request.lease.filter(|lease| lease.ended_as.is_none()) else {
+        return;
+    };
+    if request.state.running() || request.state.paused() || request.state == EphemeralState::Pausing
+    {
+        if let Some(elapsed) = offers.silence(lease.node, now) {
+            body["lease"]["silentSince"] = at.saturating_sub(elapsed.as_secs()).into();
+        }
+    }
 }

@@ -1162,6 +1162,7 @@ pub(in crate::apply) fn explain(
     at: Timestamp,
     project: ProjectScope,
     id: Uuid,
+    offers: Option<&[EphemeralOffer]>,
 ) -> Decision<View> {
     // The grant is bound to `reader`, the snapshot the reads below use.
     let _grant: identity::Grant<'_> = identity::authorize(
@@ -1175,7 +1176,12 @@ pub(in crate::apply) fn explain(
         if lease_lapsed(&value, at)? {
             Some(ErrorCode::EphemeralTransition)
         } else {
-            resumption(reader, at, &value)?.err()
+            let lease = value.lease.ok_or(StoreError::Corrupt)?;
+            resumption(reader, at, &value)?.err().or_else(|| {
+                offers
+                    .is_some_and(|offers| !offers.iter().any(|offer| offer.node == lease.node))
+                    .then_some(ErrorCode::Unavailable)
+            })
         }
     } else if value.state != EphemeralState::Waiting || at >= value.spec.queue_deadline {
         Some(ErrorCode::EphemeralTransition)
@@ -1200,7 +1206,7 @@ pub(in crate::apply) fn explain(
         for (node, ledger) in nodes {
             let allowed = active_hold(reader, node.id, at)?
                 .is_none_or(|hold| triggered_by(&hold.trigger, &value));
-            if allowed {
+            if allowed && Offers(offers).include(&node, &value) {
                 available.push((node, ledger));
             }
         }

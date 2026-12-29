@@ -187,6 +187,33 @@ pub fn when(value: &Value) -> String {
         .map_or_else(|| scalar(value), |time| distance(time, now()))
 }
 
+pub fn lost_environment(request: &Value) -> Option<String> {
+    let lease = &request["lease"];
+    if let Some(since) = lease["silentSince"].as_u64() {
+        Some(format!(
+            "Control has not heard from its machine since {}. The environment cannot be reached and may be gone. You can release it and request another.",
+            moment(since)
+        ))
+    } else if request["state"] == "destroyed" && lease["fenced"] == true {
+        Some("Its machine is gone, and the environment and its files are gone with it.".into())
+    } else {
+        None
+    }
+}
+
+pub fn waiting_because(placement: &Value) -> Option<&'static str> {
+    if placement["fits"] != false {
+        return None;
+    }
+    Some(match placement["reason"].as_str() {
+        Some("ephemeral_transition") => "The request stopped waiting or its time is up.",
+        Some("ephemeral_quota") => "The project's or organisation's quota is used up.",
+        Some("unavailable") => "No machine can take the request now.",
+        Some("platform_mismatch") => "No machine has KVM.",
+        _ => "Control gives no reason.",
+    })
+}
+
 /// How long before the files of a paused environment are wiped its owner is
 /// warned.
 const WIPE_WARNING_SECONDS: u64 = 3 * 86_400;

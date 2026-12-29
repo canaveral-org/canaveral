@@ -6499,6 +6499,71 @@ fn a_project_reads_what_it_can_ask_for_without_the_nodes() {
 }
 
 #[test]
+fn an_explanation_needs_room_on_the_machine_that_offers() {
+    let (mut tx, owner) = sandbox_world(1);
+    let request = id(9_002);
+    for (number, id) in [(9_001, id(9_001)), (9_002, request)] {
+        send(
+            &mut tx,
+            owner,
+            number,
+            10,
+            submit(PROJECT, id, sandbox("here:1")),
+        );
+    }
+    let reason = |tx: &MemoryTransaction, offers| {
+        let kind = QueryKind::ExplainEphemeral {
+            project: PROJECT,
+            request_id: request,
+            offers,
+        };
+        let Ok(View::EphemeralPlacement(placement)) = read_at_ten(tx, owner, kind) else {
+            panic!("expected an explanation");
+        };
+        assert_eq!(placement.fits, placement.reason.is_none());
+        placement.reason
+    };
+    let covering = offer(HOST, &["here:1"]);
+    let mut full = covering.clone();
+    full.largest.memory_bytes = 0;
+    let unavailable = Some(ErrorCode::Unavailable);
+    assert_eq!(reason(&tx, None), None);
+    assert_eq!(reason(&tx, Some(vec![])), unavailable);
+    assert_eq!(reason(&tx, Some(vec![full])), unavailable);
+    assert_eq!(
+        reason(&tx, Some(vec![offer(HOST, &["elsewhere:1"])])),
+        unavailable
+    );
+    assert_eq!(reason(&tx, Some(vec![covering.clone()])), None);
+
+    let expected = choose(&tx, 10).unwrap();
+    assert_eq!(expected.node, HOST);
+    state(
+        send(
+            &mut tx,
+            CONTROL_ACTOR,
+            9_003,
+            10,
+            Mutation::AdmitEphemeral {
+                expected,
+                lease_id: id(9_010),
+            },
+        ),
+        EphemeralState::Admitted,
+    );
+    let mut second = fixture_node(&tx, HOST);
+    second.id = SECOND.node_id;
+    second.cluster.incarnation = SECOND.incarnation;
+    put_node(&mut tx, second);
+    assert_eq!(reason(&tx, None), None);
+    assert_eq!(reason(&tx, Some(vec![covering.clone()])), unavailable);
+    assert_eq!(
+        reason(&tx, Some(vec![covering, offer(SECOND, &["here:1"])])),
+        None
+    );
+}
+
+#[test]
 fn a_sandbox_explains_that_no_node_has_kvm() {
     let (mut tx, owner) = sandbox_world(1);
     let request = id(9_001);
@@ -6509,10 +6574,11 @@ fn a_sandbox_explains_that_no_node_has_kvm() {
         10,
         submit(PROJECT, request, sandbox("here:1")),
     );
-    let explained = |tx: &MemoryTransaction| {
+    let explained = |tx: &MemoryTransaction, offers| {
         let kind = QueryKind::ExplainEphemeral {
             project: PROJECT,
             request_id: request,
+            offers,
         };
         match read_at_ten(tx, owner, kind) {
             Ok(View::EphemeralPlacement(placement)) => (placement.fits, placement.reason),
@@ -6533,14 +6599,17 @@ fn a_sandbox_explains_that_no_node_has_kvm() {
         }
     };
     // Nodes that do not report it may have it.
-    assert_eq!(explained(&tx), (true, None));
+    assert_eq!(explained(&tx, None), (true, None));
     report(&mut tx, &[CONTROL, HOST, SECOND], Some(false));
-    assert_eq!(explained(&tx), (false, Some(ErrorCode::PlatformMismatch)));
+    assert_eq!(
+        explained(&tx, Some(vec![])),
+        (false, Some(ErrorCode::PlatformMismatch))
+    );
     // One node with KVM and no room is a matter of waiting, not of KVM.
     report(&mut tx, &[SECOND], Some(true));
-    assert_eq!(explained(&tx), (false, Some(ErrorCode::Unavailable)));
+    assert_eq!(explained(&tx, None), (false, Some(ErrorCode::Unavailable)));
     report(&mut tx, &[HOST], Some(true));
-    assert_eq!(explained(&tx), (true, None));
+    assert_eq!(explained(&tx, None), (true, None));
 }
 #[path = "ephemeral_tests/work_queue.rs"]
 mod work_queue;

@@ -9,7 +9,11 @@ use canaverald::{
     ephemeral_scheduler::{Admission, Control, Failure, Offers, Scheduler},
     ChangeSignal,
 };
-use std::time::Duration;
+use std::{
+    collections::BTreeSet,
+    time::{Duration, Instant},
+};
+use uuid::Uuid;
 
 const INTERVAL: Duration = Duration::from_secs(1);
 
@@ -57,6 +61,11 @@ impl Control for Local<'_> {
     }
 }
 
+fn sole_voter(local: Uuid, committed: &[BTreeSet<Uuid>], effective: &[BTreeSet<Uuid>]) -> bool {
+    let only_local = |sets: &[BTreeSet<Uuid>]| matches!(sets, [voters] if voters.len() == 1 && voters.contains(&local));
+    only_local(committed) && only_local(effective)
+}
+
 pub(crate) async fn run(
     store: &SqliteStore,
     controller: NodeActor,
@@ -76,6 +85,15 @@ pub(crate) async fn run(
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         interval.tick().await;
+        // With several voters a worker can poll whichever answers first.
+        let attending = store.view().await.is_ok_and(|view| {
+            sole_voter(
+                controller.node_id,
+                &view.committed.voter_sets,
+                &view.effective.voter_sets,
+            )
+        });
+        offers.attend(attending, Instant::now());
         // Requests keep waiting while this fails.
         let failure = loop {
             match scheduler.step(&control).await {
@@ -110,5 +128,24 @@ pub(crate) async fn run(
             }
             failing = failure;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_sole_committed_and_effective_voter_attends() {
+        let local = Uuid::from_u128(1);
+        let remote = Uuid::from_u128(2);
+        let one = [BTreeSet::from([local])];
+        let two = [BTreeSet::from([local, remote])];
+        let joint = [one[0].clone(), two[0].clone()];
+        assert!(sole_voter(local, &one, &one));
+        assert!(!sole_voter(remote, &one, &one));
+        assert!(!sole_voter(local, &two, &two));
+        assert!(!sole_voter(local, &one, &joint));
+        assert!(!sole_voter(local, &joint, &one));
     }
 }

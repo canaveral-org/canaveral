@@ -824,10 +824,16 @@ fn take_id(args: &mut Map<String, Value>, key: &str) -> Option<Uuid> {
         .and_then(|value| Uuid::parse_str(value.as_str()?).ok())
 }
 
-/// Says in the answer that the files of a paused environment are wiped soon.
 fn warned(mut request: Value) -> Value {
+    let mut warnings = Vec::new();
+    if let Some(warning) = render::lost_environment(&request) {
+        warnings.push(warning);
+    }
     if let Some((wiped, true)) = render::wipe(&request) {
-        request["warning"] = format!("Its files are {wiped}. Resume it to keep them.").into();
+        warnings.push(format!("Its files are {wiped}. Resume it to keep them."));
+    }
+    if !warnings.is_empty() {
+        request["warning"] = warnings.join(" ").into();
     }
     request
 }
@@ -849,14 +855,33 @@ async fn environment(client: &Client, name: &str, mut args: Map<String, Value>) 
     let request = take_id(&mut args, "requestId").expect("validated request ID");
     let operation = take_id(&mut args, "operationId");
     match name {
-        "environment_status" => client.status(request).await.map(warned),
+        "environment_status" => {
+            let mut shown = client.status(request).await?;
+            if matches!(shown["state"].as_str(), Some("waiting" | "resuming")) {
+                let call = api.explain_ephemeral(organisation, project, request);
+                if let Some(why) = client
+                    .environment(call, None)
+                    .await
+                    .ok()
+                    .as_ref()
+                    .and_then(render::waiting_because)
+                {
+                    shown["waitingBecause"] = why.into();
+                }
+            }
+            Ok(warned(shown))
+        }
         "environment_wait" => {
             let time = Duration::from_millis(args["timeoutMs"].as_u64().unwrap());
             timeout(time, async {
                 loop {
                     let state = client.status(request).await?;
                     match state["state"].as_str() {
-                        Some("waiting" | "admitted" | "pausing" | "resuming") => sleep(POLL).await,
+                        Some("waiting" | "admitted" | "pausing" | "resuming")
+                            if state["lease"]["silentSince"].is_null() =>
+                        {
+                            sleep(POLL).await;
+                        }
                         Some(_) => return Ok(warned(state)),
                         None => return Err(Problem::local("invalid_api_response")),
                     }
@@ -1415,6 +1440,85 @@ mod tests {
         assert_eq!(warning("paused", 2), Some(text.into()));
         assert_eq!(warning("paused", 10), None);
         assert_eq!(warning("destroyed", 2), None);
+    }
+
+    #[test]
+    fn mcp_warns_when_a_machine_stops_polling_or_is_fenced() {
+        let until = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs() + 60;
+        let shown = warned(json!({
+            "state": "paused",
+            "lease": {"silentSince": 1, "keptUntil": until},
+        }));
+        let warning = shown["warning"].as_str().unwrap();
+        assert!(warning.contains("since 1970-01-01 00:00:01 UTC"));
+        assert!(warning.contains("may be gone"));
+        assert!(warning.contains("release it and request another"));
+        assert!(warning.contains("Resume it to keep them."));
+        let fenced = warned(json!({"state": "destroyed", "lease": {"fenced": true}}));
+        assert_eq!(
+            fenced["warning"],
+            "Its machine is gone, and the environment and its files are gone with it."
+        );
+    }
+
+    #[tokio::test]
+    async fn mcp_status_explains_waiting_even_when_control_cannot_always_explain() {
+        use canaveral_sdk::testing::{FakeApi, FakeResponse};
+        let fake = FakeApi::new();
+        let client = Client::for_test(&fake);
+        let request = json!({"requestId": Uuid::nil()});
+        let args = request.as_object().unwrap();
+        for (state, response, why) in [
+            (
+                "waiting",
+                FakeResponse::new(200, json!({"fits": false, "reason": "unavailable"})),
+                Some("No machine can take the request now."),
+            ),
+            (
+                "resuming",
+                FakeResponse::new(200, json!({"fits": false, "reason": "platform_mismatch"})),
+                Some("No machine has KVM."),
+            ),
+            (
+                "waiting",
+                FakeResponse::new(200, json!({"fits": true, "reason": null})),
+                None,
+            ),
+            ("waiting", FakeResponse::problem(503, "unavailable"), None),
+        ] {
+            fake.reply(
+                "getEphemeral",
+                FakeResponse::new(200, json!({"state": state})),
+            );
+            fake.reply("explainEphemeral", response);
+            let shown = environment(&client, "environment_status", args.clone())
+                .await
+                .unwrap();
+            assert_eq!(shown["waitingBecause"].as_str(), why);
+        }
+        let wait = json!({"requestId": Uuid::nil(), "timeoutMs": 1_000});
+        fake.reply(
+            "getEphemeral",
+            FakeResponse::new(
+                200,
+                json!({"state": "admitted", "lease": {"silentSince": 1}}),
+            ),
+        );
+        let shown = environment(
+            &client,
+            "environment_wait",
+            wait.as_object().unwrap().clone(),
+        )
+        .await
+        .unwrap();
+        assert!(shown["warning"].as_str().unwrap().contains("may be gone"));
+        assert_eq!(
+            fake.requests()
+                .iter()
+                .filter(|sent| sent.operation == "explainEphemeral")
+                .count(),
+            4,
+        );
     }
 
     #[test]

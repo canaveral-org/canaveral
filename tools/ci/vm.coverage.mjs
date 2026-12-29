@@ -48,6 +48,7 @@ export const rustRuns = [
       'microvm_host::a_worker_ends_what_it_can_never_start_and_stops_after_a_new_join',
       'microvm_host::a_node_without_kvm_never_gets_a_microvm',
       'microvm_host::a_person_runs_one_command_in_a_microvm',
+      'microvm_host::an_agent_is_told_when_its_microvm_worker_stops_polling',
       'microvm_host::an_agent_edits_files_and_runs_commands_in_its_microvm',
       'microvm_host::an_agent_pauses_its_microvm_and_finds_its_files_after_a_restart',
       'microvm_host::a_microvm_pauses_by_itself_before_its_time_is_over',

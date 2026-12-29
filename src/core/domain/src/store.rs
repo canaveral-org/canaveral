@@ -316,6 +316,7 @@ pub enum QueryKind {
     ExplainEphemeral {
         project: crate::ProjectScope,
         request_id: Uuid,
+        offers: Option<Vec<crate::EphemeralOffer>>,
     },
     PlanEphemeralAdmission,
     /// The next request to admit among the nodes that made these offers.

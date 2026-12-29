@@ -358,6 +358,10 @@ impl Drop for Cluster {
 #[ignore = "requires root, KVM and tools/ci/microvm-fixture.sh"]
 async fn a_worker_runs_queued_microvms_and_leaves_nothing_behind() {
     let cluster = Cluster::new().await;
+    let mut config: Value =
+        serde_json::from_slice(&std::fs::read(&cluster.config).unwrap()).unwrap();
+    config["maxMicrovms"] = json!(1);
+    private_file(&cluster.config, config.to_string().as_bytes());
     let host = cluster.host();
 
     // The node has room for one. The second waits for the first to be gone.
@@ -370,6 +374,9 @@ async fn a_worker_runs_queued_microvms_and_leaves_nothing_behind() {
         cluster.environment(&["show", &second]).await["state"],
         "waiting"
     );
+    let explained = cluster.environment(&["explain", &second]).await;
+    assert_eq!(explained["fits"], false, "{explained}");
+    assert_eq!(explained["reason"], "unavailable", "{explained}");
 
     // A new microVM process takes over the running guest.
     drop(host);
@@ -504,6 +511,67 @@ impl Agent {
             None => Ok(answer["value"].take()),
         }
     }
+}
+
+#[tokio::test]
+#[ignore = "requires root, KVM and tools/ci/microvm-fixture.sh"]
+async fn an_agent_is_told_when_its_microvm_worker_stops_polling() {
+    let cluster = Cluster::new().await;
+    let host = cluster.host();
+    let mut agent = Agent::new(&cluster, "Coder").await;
+    let id = Uuid::new_v4();
+    agent
+        .call(
+            "environment_request",
+            json!({
+                "requestId": id, "operationId": Uuid::new_v4(),
+                "kind": "linux_sandbox", "workloadKind": "general",
+                "image": IMAGE, "imageSource": "installation",
+                "architecture": std::env::consts::ARCH,
+                "resources": {"cpuMillicores": 1000, "memoryBytes": 256 << 20,
+                    "diskBytes": 128 << 20, "gpuMemoryBytes": 0},
+                "durationSeconds": 300, "access": [], "priority": 1, "preemptible": false,
+            }),
+        )
+        .await
+        .unwrap();
+    let ready = cluster.until(&id.to_string(), "ready").await;
+    let request = json!({"requestId": id});
+    let target = json!({"requestId": id, "leaseId": ready["lease"]["id"]});
+    agent
+        .call("capabilities_list", target.clone())
+        .await
+        .unwrap();
+    assert_eq!(cluster.engines().len(), 1);
+    drop(host);
+    std::fs::write(cluster.cgroup.join("cgroup.kill"), "1").unwrap();
+
+    let shown = timeout(Duration::from_secs(30), async {
+        loop {
+            let shown = agent
+                .call("environment_status", request.clone())
+                .await
+                .unwrap();
+            assert_eq!(shown["state"], "ready", "{shown}");
+            if shown["lease"]["silentSince"].is_u64() {
+                break shown;
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    })
+    .await
+    .expect("control did not notice the silence");
+    assert!(
+        shown["warning"].as_str().unwrap().contains("may be gone"),
+        "{shown}"
+    );
+    agent.call("capabilities_list", target).await.unwrap_err();
+
+    let _host = cluster.host();
+    let gone = cluster.until(&id.to_string(), "destroyed").await;
+    assert_eq!(gone["lease"]["endedAs"], "failed", "{gone}");
+    assert!(gone["lease"].get("silentSince").is_none(), "{gone}");
+    cluster.assert_nothing_left().await;
 }
 
 #[tokio::test]

@@ -260,9 +260,18 @@ impl World {
     }
 
     fn explain(&self, request: u128) -> Option<ErrorCode> {
+        self.explain_with(request, None)
+    }
+
+    fn explain_with(
+        &self,
+        request: u128,
+        offers: Option<Vec<EphemeralOffer>>,
+    ) -> Option<ErrorCode> {
         let kind = QueryKind::ExplainEphemeral {
             project: PROJECT,
             request_id: id(request),
+            offers,
         };
         let Ok(View::EphemeralPlacement(placement)) = read_as(&self.tx, self.owner, kind) else {
             panic!("expected a placement")
@@ -270,6 +279,23 @@ impl World {
         assert_eq!(placement.fits, placement.reason.is_none());
         placement.reason
     }
+}
+
+#[test]
+fn a_resumption_waits_for_its_own_machine_to_offer() {
+    let mut world = World::new();
+    world.ready(1, size(100, 100));
+    state(world.pause(world.owner, 1), EphemeralState::Pausing);
+    state(world.stopped(1), EphemeralState::Paused);
+    state(world.resume(world.owner, 1), EphemeralState::Resuming);
+    let unavailable = Some(ErrorCode::Unavailable);
+    assert_eq!(world.explain(1), None);
+    assert_eq!(world.explain_with(1, Some(vec![])), unavailable);
+    assert_eq!(
+        world.explain_with(1, Some(vec![offer(SECOND, &[])])),
+        unavailable
+    );
+    assert_eq!(world.explain_with(1, Some(vec![offer(HOST, &[])])), None);
 }
 
 #[test]

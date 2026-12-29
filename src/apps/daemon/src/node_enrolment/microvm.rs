@@ -129,6 +129,7 @@ pub(super) async fn answer(
     if !valid {
         return Err(Failure::Api(ErrorCode::InvalidRequest));
     }
+    microvms.offers.polled(node);
     commit(store, signal, node, poll.reports).await?;
     match poll.capacity {
         Some(capacity) => microvms.offers.record(EphemeralOffer {
