@@ -79,7 +79,7 @@ const NAME_MAX: usize = 63;
 
 /// Whether `name` is a DNS label as the contract asks: 1 to 63 lowercase
 /// letters, digits and hyphens, starting and ending with a letter or digit.
-fn is_label(name: &str) -> bool {
+pub fn is_label(name: &str) -> bool {
     let edge = |character: char| character.is_ascii_lowercase() || character.is_ascii_digit();
     !name.is_empty()
         && name.len() <= NAME_MAX

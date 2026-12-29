@@ -51,7 +51,12 @@ use gpui_kit::{
     TestSupportExt as _, Toggled, Window,
 };
 
-use crate::model::{live::LiveState, text::TRY_AGAIN};
+use canaveral_sdk::Secret;
+
+use crate::model::{
+    live::LiveState,
+    text::{pasted, PASTE_LOST, TRY_AGAIN},
+};
 
 pub use app_tile::{open_button, star, AppTile};
 pub use arrows::between_cards;
@@ -344,6 +349,27 @@ pub struct Field {
     id: &'static str,
     label: &'static str,
     state: Entity<InputState>,
+    secret: bool,
+    /// A secret that a field of one line cannot hold, as it was pasted.
+    pasted: Entity<Option<Pasted>>,
+}
+
+/// A text with line breaks or tabs for a field of one line. The field leaves
+/// them out, which breaks a private key or a settings file without a word.
+struct Pasted {
+    whole: Secret,
+    /// What the field holds for it.
+    line: Secret,
+}
+
+/// Whether `now` still is `before` for the most part, and not another text that
+/// took its place. An edit leaves what is in front of it and behind it.
+fn is_edited(before: &str, now: &str) -> bool {
+    let front = before.bytes().zip(now.bytes());
+    let front = front.take_while(|(one, other)| one == other).count();
+    let behind = before.bytes().rev().zip(now.bytes().rev());
+    let behind = behind.take_while(|(one, other)| one == other).count();
+    front + behind > before.len() / 2
 }
 
 impl Field {
@@ -355,24 +381,83 @@ impl Field {
         cx: &mut App,
     ) -> Self {
         let state = cx.new(|cx| InputState::new(window, cx).masked(secret));
-        Self { id, label, state }
+        Self {
+            id,
+            label,
+            state,
+            secret,
+            pasted: cx.new(|_| None),
+        }
     }
 
     pub fn value(&self, cx: &App) -> String {
-        self.state.read(cx).value().to_string()
+        match self.whole(cx) {
+            Some(whole) => whole.expose().to_owned(),
+            None => self.state.read(cx).value().to_string(),
+        }
+    }
+
+    /// The pasted text as it was, while the field holds nothing else.
+    fn whole<'a>(&self, cx: &'a App) -> Option<&'a Secret> {
+        let pasted = self.pasted.read(cx).as_ref()?;
+        let same = self.state.read(cx).value() == pasted.line.expose();
+        same.then_some(&pasted.whole)
+    }
+
+    /// What is said of a pasted text: that it is kept as it was, or that an edit
+    /// in the field took its line breaks or tabs away.
+    fn note(&self, cx: &App) -> Option<String> {
+        if let Some(whole) = self.whole(cx) {
+            return Some(pasted(whole.expose()));
+        }
+        let pasted = self.pasted.read(cx).as_ref()?;
+        let state = self.state.read(cx);
+        is_edited(pasted.line.expose(), &state.value()).then(|| PASTE_LOST.into())
+    }
+
+    /// Pastes into a secret field. A line break at the end of a password was
+    /// only copied with it. A text with other line breaks or with tabs takes the
+    /// place of what the field holds, and is kept as it is.
+    fn paste(&self, text: &str, window: &mut Window, cx: &mut App) -> bool {
+        let line = text.trim_end_matches(['\r', '\n']);
+        if line.contains(['\r', '\n', '\t']) {
+            let several = line.contains(['\r', '\n']);
+            let whole = if several { text } else { line };
+            // Words on two lines stay two words for who edits them here.
+            let shown = whole.replace("\r\n", " ").replace(['\r', '\n'], " ");
+            self.set(&shown, window, cx);
+            // What the field made of it, which is not always what it was given.
+            let held = self.state.read(cx).value().to_string();
+            let pasted = Pasted {
+                whole: Secret::new(whole.to_owned()),
+                line: Secret::new(held),
+            };
+            self.pasted.update(cx, |held, cx| {
+                *held = Some(pasted);
+                cx.notify();
+            });
+            return true;
+        }
+        if line.len() == text.len() {
+            return false;
+        }
+        let line = line.to_owned();
+        self.state
+            .update(cx, |state, cx| state.replace(line, window, cx));
+        true
     }
 
     /// Replaces what the field holds, such as a name to edit.
     pub fn set(&self, text: &str, window: &mut Window, cx: &mut App) {
         let text = text.to_owned();
+        self.pasted.update(cx, |pasted, _| *pasted = None);
         self.state
             .update(cx, |state, cx| state.set_value(text, window, cx));
     }
 
     /// Empties the field, with its undo history.
     pub fn clear(&self, window: &mut Window, cx: &mut App) {
-        self.state
-            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.set("", window, cx);
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
@@ -407,6 +492,16 @@ impl Field {
     }
 
     pub fn render(&self, cx: &App) -> impl IntoElement {
+        let note = self.note(cx);
+        let mut input = Input::new(&self.state).id("input").aria_label(self.label);
+        if self.secret {
+            let field = self.clone();
+            input = input.on_paste(move |pasted, window, cx| {
+                pasted
+                    .text()
+                    .is_some_and(|text| field.paste(&text, window, cx))
+            });
+        }
         div()
             .id(self.id)
             .flex()
@@ -419,7 +514,13 @@ impl Field {
                     .text_sm()
                     .text_color(cx.theme().muted_foreground),
             )
-            .child(Input::new(&self.state).id("input").aria_label(self.label))
+            .child(input)
+            .children(note.map(|note| {
+                Label::new(note)
+                    .id("lines")
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+            }))
     }
 }
 
