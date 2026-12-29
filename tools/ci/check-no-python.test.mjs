@@ -23,6 +23,16 @@ test('dependency scanner distinguishes Swift imports from embedded interpreter s
  assert.ok(violations('Helper.swift', ['let recipe = #"""', interpreter + " <<'SOURCE'", nativeImport, 'SOURCE', '"""#'].join('\n')).length);
 });
 
+test('mobile SDK imports are allowed outside strings only', () => {
+  const swift = ['internal im', 'port CanaveralBridge'].join('');
+  const kotlin = ['im', 'port java.util.UUID'].join('');
+  assert.deepEqual(violations('Bridge.swift', swift), []);
+  assert.deepEqual(violations('Client.kt', kotlin), []);
+  assert.ok(violations('Client.kt', ['val recipe = """', kotlin, '"""'].join('\n')).length);
+  assert.ok(violations('Client.kt', ['im', 'port socket'].join('')).length);
+  assert.ok(violations('Client.txt', kotlin).length);
+});
+
 test('scanner checks untracked files and forgets deleted ones',t=>{
  const root=mkdtempSync(join(tmpdir(),'canaveral-scan-')),source=join(root,['bad','py'].join('.'));
  t.after(()=>rmSync(root,{recursive:true,force:true}));

@@ -4,12 +4,14 @@ import { lstatSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-function stripSwiftImports(path, content) {
-  if (!/\.swift$/i.test(path)) return content;
-  const swiftImport = /^\s*(?:@testable\s+|@preconcurrency\s+)?import\s+(?:AppKit|ApplicationServices|CanaveralGuestDesktop|CanaveralGuestPTYSupport|CanaveralVMCore|CanaveralVMHelper|CanaveralVMHelperCore|CanaveralVMHelperPower|CanaveralVMSlotAnchor|Carbon|CoreLocation|CryptoKit|Darwin|Foundation|ImageIO|Network|Observation|PackageDescription|ScreenCaptureKit|Security|SwiftUI|UniformTypeIdentifiers|UserNotifications|Virtualization|XCTest|os|struct\s+OSLog\.Logger|zlib)\s*(?:\/\/.*)?$/;
+function stripNativeImports(path, content) {
+  const swiftImport = /^\s*(?:@testable\s+|@preconcurrency\s+|internal\s+)?import\s+(?:AppKit|ApplicationServices|Canaveral|CanaveralBridge|CanaveralGuestDesktop|CanaveralGuestPTYSupport|CanaveralVMCore|CanaveralVMHelper|CanaveralVMHelperCore|CanaveralVMHelperPower|CanaveralVMSlotAnchor|Carbon|CoreLocation|CryptoKit|Darwin|Foundation|ImageIO|Network|Observation|PackageDescription|ScreenCaptureKit|Security|SwiftUI|Synchronization|UniformTypeIdentifiers|UserNotifications|Virtualization|XCTest|os|struct\s+OSLog\.Logger|zlib)\s*(?:\/\/.*)?$/;
+  const kotlinImport = /^\s*import\s+(?:java\.time\.Instant|java\.util\.UUID|kotlin\.coroutines\.resume(?:WithException)?|kotlinx\.(?:coroutines|serialization)\.[\w.*]+)\s*(?:\/\/.*)?$/;
+  const nativeImport = /\.swift$/i.test(path) ? swiftImport : /\.kt$/i.test(path) ? kotlinImport : null;
+  if (!nativeImport) return content;
   let multiline = null;
   return content.split('\n').map(line => {
-    if (multiline === null && swiftImport.test(line)) return '';
+    if (multiline === null && nativeImport.test(line)) return '';
     if (multiline === null && /^\s*\/\//.test(line)) return line;
     for (const [marker] of line.matchAll(/#*"""#*/g)) {
       if (multiline === null) multiline = marker.replace(/^(#*)"""$/, '"""$1');
@@ -27,7 +29,7 @@ export function violations(path, content) {
   if (/^#![^\r\n]*\bpython(?:[\d.]*)?\b/im.test(content)) reasons.push('interpreter shebang');
   if (/\b(?:python[\d.]*|pypy[\d.]*)\s+(?:-[A-Za-z]|[^\s"'`]*\.py\b|<<-?\s*["']?\w)/i.test(content)) reasons.push('interpreter invocation');
   // Also inspect quoted/escaped source strings, including native command payloads.
-  const lines = stripSwiftImports(path, content).replaceAll('\\n', '\n');
+  const lines = stripNativeImports(path, content).replaceAll('\\n', '\n');
   if (/(?:Command::new|spawn(?:Sync)?|execFile(?:Sync)?)\s*\(\s*["'`](?:[^"'`]*[\/\\])?(?:python[\d.]*|pypy[\d.]*)["'`]|["'`][^"'`]*[\/\\](?:python[\d.]*|pypy[\d.]*)["'`]/i.test(content)) reasons.push('interpreter command');
   if (/(?:^|["'`])\s*(?:from\s+[\w.]+\s+import\s+\w|import\s+[A-Za-z_][\w.]*(?:\s*,\s*[\w.]+)*(?=\s*(?:$|[;\"'`#]))|(?:async\s+)?def\s+\w+\([^\n]*\)\s*:|if\s+__name__\s*==|class\s+\w+\([^\n]*\)\s*:)/m.test(lines) || /\b__import__\s*\(/.test(lines)) reasons.push('embedded interpreter source');
   return reasons;

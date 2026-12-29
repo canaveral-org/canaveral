@@ -20,8 +20,10 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+mod kotlin;
 pub mod methods;
 mod reference;
+mod swift;
 mod types;
 
 pub use reference::REFERENCE_PATH;
@@ -41,6 +43,24 @@ pub const HEADER: &str = "\
 // file. Edit the contract, then run:
 //   cargo run --locked -p canaveral-sdk-codegen
 ";
+
+/// Generated sources used to build the mobile packages.
+pub struct MobileBindings {
+    pub dispatch: String,
+    pub swift_models: String,
+    pub swift_methods: String,
+    pub kotlin_models: String,
+    pub kotlin_methods: String,
+}
+
+/// Bindings generated from the same shapes and method signatures as the Rust
+/// SDK. These are local build outputs.
+pub fn mobile_bindings(contract_yaml: &str) -> Result<MobileBindings, GenError> {
+    let contract: Value = serde_yaml_ng::from_str(contract_yaml)
+        .map_err(|e| error(format!("{CONTRACT} is not valid YAML: {e}")))?;
+    let operations = operations(&contract)?;
+    types::mobile_bindings(&contract, &operations)
+}
 
 /// HTTP methods in the order the generator reads them from a path item.
 const METHODS: [&str; 5] = ["get", "put", "post", "patch", "delete"];

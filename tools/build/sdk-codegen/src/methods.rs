@@ -446,3 +446,179 @@ use crate::generated_support::{string_enum, Fits};
     }
     Ok((operations_rs, options_rs))
 }
+
+/// Dispatch the same generated SDK methods through the Apple bridge.
+pub(crate) fn mobile_methods(
+    contract: &Value,
+    operations: &[Operation],
+    models: &mut String,
+    kotlin_models: &mut String,
+    kotlin_reader: impl Fn(&str) -> String,
+) -> Result<(String, String, String), GenError> {
+    use crate::swift::{camel, ident, string_enum};
+
+    let mut dispatch = format!(
+        "{HEADER}\nuse canaveral_sdk::{{Body, Call, CanaveralClient}};\n\
+         use serde_json::Value;\nuse super::{{argument, BridgeError}};\n\n\
+         pub(super) fn call(client: &CanaveralClient, name: &str, mut args: Value) \
+         -> Result<Call, BridgeError> {{\n    Ok(match name {{\n"
+    );
+    let mut swift = format!(
+        "{HEADER}\n{}\nextension CanaveralClient {{\n",
+        crate::swift::IMPORTS
+    );
+    let mut kotlin = String::from(crate::kotlin::HEADER);
+    let mut enums = Enums::default();
+    for operation in operations {
+        if hand_written(contract, operation) {
+            continue;
+        }
+        let name = &operation.id;
+        let mut rust_arguments = vec![];
+        let mut arguments = vec![];
+        for path in path_parameters(&operation.path) {
+            rust_arguments.push(format!("argument(&mut args, {path:?})?"));
+            arguments.push((path.to_owned(), "Uuid".to_owned()));
+        }
+        if operation.versioned {
+            rust_arguments.push("argument(&mut args, \"version\")?".into());
+            arguments.push(("version".into(), "u64".into()));
+        }
+        if let Some(options) = options(contract, operation, &mut enums)? {
+            let mut query = vec![];
+            for (field, ty, _, wire) in options.fields {
+                query.push(format!("{field}: argument(&mut args, {wire:?})?"));
+                arguments.push((wire, ty));
+            }
+            rust_arguments.push(format!(
+                "canaveral_sdk::{} {{ {} }}",
+                options.name,
+                query.join(", ")
+            ));
+        }
+        if operation.described.get("requestBody").is_some() {
+            rust_arguments.push("Body::raw(args[\"body\"].take())".into());
+            arguments.push(("body".into(), request_type(operation)));
+        }
+        let mut parameters = vec![];
+        let mut fields = vec![];
+        let mut kotlin_parameters = vec![];
+        let mut kotlin_fields = vec![];
+        for (wire, ty) in arguments {
+            let field = camel(&wire);
+            let (default, kotlin_default) = if ty.starts_with("Option<") {
+                (" = nil", " = null")
+            } else if ty.starts_with("Vec<") {
+                (" = []", " = emptyList()")
+            } else {
+                ("", "")
+            };
+            let swift_field = ident(&field);
+            parameters.push(format!(
+                "{swift_field}: {}{default}",
+                swift_method_type(&ty)
+            ));
+            fields.push(format!("{wire:?}: {swift_field}"));
+            kotlin_parameters.push(format!(
+                "`{field}`: {}{kotlin_default}",
+                kotlin_method_type(&ty)
+            ));
+            kotlin_fields.push(format!("{wire:?} to `{field}`"));
+        }
+        let write = operation.method != "GET";
+        if write {
+            parameters.push("operationID: UUID? = nil".into());
+            kotlin_parameters.push("operationID: UUID? = null".into());
+        }
+        let args = if fields.is_empty() {
+            "[:]".into()
+        } else {
+            format!("[{}]", fields.join(", "))
+        };
+        let response_type = response_type(contract, operation)?;
+        let response = swift_method_type(&response_type);
+        let suffix = if write {
+            ", operationID: operationID"
+        } else {
+            ""
+        };
+        let _ = writeln!(
+            swift,
+            "    public func {}({}) async throws(CanaveralError) -> APIResponse<{response}> {{\n        try await call({name:?}, {args}{suffix})\n    }}\n",
+            ident(&camel(name)),
+            parameters.join(", "),
+        );
+        let _ = writeln!(
+            kotlin,
+            "suspend fun CanaveralClient.`{}`({}): APIResponse<{kotlin_response}> =\n    call({name:?}, mapOf({}){kotlin_suffix}) {{ value -> {kotlin_decode} }}\n",
+            camel(name),
+            kotlin_parameters.join(", "),
+            kotlin_fields.join(", "),
+            kotlin_response = kotlin_method_type(&response_type),
+            kotlin_suffix = if write { ", operationID = operationID" } else { "" },
+            kotlin_decode = match response_type.strip_prefix("crate::types::") {
+                Some(name) => kotlin_reader(name),
+                None if response_type == "()" => "requireNull(value)".into(),
+                None => "value".into(),
+            },
+        );
+        let _ = writeln!(
+            dispatch,
+            "        {name:?} => client.{}({}).untyped(),",
+            snake(name),
+            rust_arguments.join(", "),
+        );
+    }
+    dispatch.push_str("        _ => return Err(BridgeError::InvalidRequest),\n    })\n}\n");
+    swift.push_str("}\n");
+    for (name, values) in enums.inline {
+        // The same shared options type can be seen by more than one operation.
+        if !models.contains(&format!("public enum {name}:")) {
+            string_enum(models, &name, &values);
+            crate::kotlin::string_enum(kotlin_models, &name, &values);
+        }
+    }
+    Ok((dispatch, swift, kotlin))
+}
+
+fn swift_method_type(ty: &str) -> String {
+    if let Some(inner) = ty
+        .strip_prefix("Option<")
+        .and_then(|ty| ty.strip_suffix('>'))
+    {
+        return format!("{}?", swift_method_type(inner));
+    }
+    if let Some(inner) = ty.strip_prefix("Vec<").and_then(|ty| ty.strip_suffix('>')) {
+        return format!("[{}]", swift_method_type(inner));
+    }
+    match ty.strip_prefix("crate::types::").unwrap_or(ty) {
+        "Uuid" => "UUID".into(),
+        "bool" => "Bool".into(),
+        "u16" => "UInt16".into(),
+        "u64" => "UInt64".into(),
+        "()" => "CanaveralNull".into(),
+        "serde_json::Value" => "CanaveralValue".into(),
+        name => crate::swift::ident(name),
+    }
+}
+
+fn kotlin_method_type(ty: &str) -> String {
+    if let Some(inner) = ty
+        .strip_prefix("Option<")
+        .and_then(|ty| ty.strip_suffix('>'))
+    {
+        return format!("{}?", kotlin_method_type(inner));
+    }
+    if let Some(inner) = ty.strip_prefix("Vec<").and_then(|ty| ty.strip_suffix('>')) {
+        return format!("List<{}>", kotlin_method_type(inner));
+    }
+    match ty.strip_prefix("crate::types::").unwrap_or(ty) {
+        "Uuid" => "UUID".into(),
+        "bool" => "Boolean".into(),
+        "u16" => "UShort".into(),
+        "u64" => "ULong".into(),
+        "()" => "Unit".into(),
+        "serde_json::Value" => "CanaveralValue".into(),
+        name => name.into(),
+    }
+}
