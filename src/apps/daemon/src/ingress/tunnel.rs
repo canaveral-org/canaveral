@@ -11,7 +11,7 @@ use rustix::fs::{flock, FlockOperation};
 #[cfg(any(target_os = "linux", test))]
 use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, VecDeque},
     fs::{self, File},
     future::pending,
     io,
@@ -21,7 +21,7 @@ use std::{
 };
 use tokio::{
     net::{UnixListener, UnixStream},
-    sync::mpsc,
+    sync::{mpsc, OwnedSemaphorePermit, Semaphore},
     task::JoinHandle,
 };
 
@@ -225,7 +225,7 @@ pub(super) fn admit_grants(
     grants
 }
 
-pub(super) struct Accepted(Origin, UnixStream);
+pub(super) struct Accepted(Origin, UnixStream, OwnedSemaphorePermit);
 
 struct Host {
     grant: TunnelGrant,
@@ -246,6 +246,8 @@ pub(super) struct Front {
     sender: mpsc::Sender<Accepted>,
     receiver: mpsc::Receiver<Accepted>,
     held: Option<Accepted>,
+    retained: VecDeque<Accepted>,
+    waiting: Arc<Semaphore>,
 }
 
 impl Front {
@@ -258,6 +260,8 @@ impl Front {
             sender,
             receiver,
             held: None,
+            retained: VecDeque::new(),
+            waiting: Arc::new(Semaphore::new(QUEUE + 1)),
         }
     }
 
@@ -265,7 +269,7 @@ impl Front {
         if !fresh || self.hosts.is_empty() {
             return pending().await;
         }
-        if let Some(socket) = self.held.take() {
+        if let Some(socket) = self.held.take().or_else(|| self.retained.pop_front()) {
             return socket;
         }
         self.receiver.recv().await.expect("the front owns a sender")
@@ -317,10 +321,23 @@ impl Front {
             }
         }
         self.trim(usize::MAX, |_| 0).await;
-        // Pending sockets may have been accepted against an earlier revision.
+        // Keep the relative order and the capacity permits for the surviving
+        // origins. Removed listeners have already stopped sending sockets.
         if removed {
-            self.held = None;
-            while self.receiver.try_recv().is_ok() {}
+            self.held = self
+                .held
+                .take()
+                .filter(|socket| self.hosts.contains_key(&socket.0));
+            self.retained
+                .retain(|socket| self.hosts.contains_key(&socket.0));
+            for _ in 0..self.receiver.len() {
+                let Ok(socket) = self.receiver.try_recv() else {
+                    break;
+                };
+                if self.hosts.contains_key(&socket.0) {
+                    self.retained.push_back(socket);
+                }
+            }
         }
     }
 
@@ -336,6 +353,7 @@ impl Front {
             };
             let origin = grant.origin.clone();
             let sender = self.sender.clone();
+            let waiting = Arc::clone(&self.waiting);
             let uid = self
                 .directory
                 .as_ref()
@@ -345,8 +363,16 @@ impl Front {
                 loop {
                     let (stream, _) =
                         reactor::accept_with_backoff(|| socket.listener.accept()).await;
-                    if connector_peer(&stream, uid)
-                        && sender.send(Accepted(origin.clone(), stream)).await.is_err()
+                    if !connector_peer(&stream, uid) {
+                        continue;
+                    }
+                    let Ok(slot) = Arc::clone(&waiting).acquire_owned().await else {
+                        break;
+                    };
+                    if sender
+                        .send(Accepted(origin.clone(), stream, slot))
+                        .await
+                        .is_err()
                     {
                         break;
                     }
@@ -396,7 +422,7 @@ impl Front {
 
     pub(super) fn accept(
         &mut self,
-        Accepted(origin, stream): Accepted,
+        Accepted(origin, stream, _slot): Accepted,
         dial: https::Dial,
         clock: Arc<dyn super::Clock>,
         budget: usize,

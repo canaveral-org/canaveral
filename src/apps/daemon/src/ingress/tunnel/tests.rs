@@ -521,3 +521,113 @@ async fn conflicting_tunnel_share_preserves_direct_https_without_an_upstream() {
         .contains(&(refused, IngressRuntimeState::ListenerPending)));
     assert!(!path.exists());
 }
+
+#[tokio::test]
+async fn withdrawing_one_origin_preserves_other_waiting_visitors() {
+    tokio::time::timeout(Duration::from_secs(8), async {
+        let dir = tempfile::tempdir().unwrap();
+        let directory = directory(dir.path(), rustix::process::geteuid().as_raw());
+        let backend = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (node, _, clock, mut horizon, mut projection) = fixture(443);
+        horizon.lease_deadline_nanos = BEGIN + nanos(Duration::from_secs(10));
+        projection.limits.project_connections = 150;
+        projection.limits.node_connections = 150;
+        let mut upstream = projection.publications.pop().unwrap();
+        upstream.backends[0].port = backend.local_addr().unwrap().port();
+        upstream.backends[0].valid_until = 44;
+        upstream.project_connections = 150;
+        let backend = tokio::spawn(async move {
+            while let Ok((stream, _)) = backend.accept().await {
+                tokio::spawn(async move {
+                    let _ = http1::Builder::new()
+                        .serve_connection(TokioIo::new(stream), service_fn(replica))
+                        .await;
+                });
+            }
+        });
+        let origin = |id| crate::tunnel::Origin::new(Uuid::from_u128(id)).unwrap();
+        let kept = origin(707);
+        let removed = origin(708);
+        let keep = || {
+            let mut grant = grants_for(&upstream, NAME, 907, &kept);
+            grant.hostname_connections = 150;
+            grant
+        };
+        let remove = grants_for(&upstream, "other.example.com", 908, &removed);
+        let retirement = remove.listener();
+        let path = dir.path().join(kept.filename());
+        let withdrawn_path = dir.path().join(removed.filename());
+        let engine = Engine::spawn_with_tunnel(
+            node,
+            clock.clone(),
+            Arc::new(TestConnector),
+            Box::new(HttpWorker::new(Arc::new(Certificates::default()))),
+            directory,
+        )
+        .unwrap();
+        let prepared = |horizon| PreparedPorts {
+            ports: Vec::new(),
+            gates: gates(&[keep().upstream.route, retirement.route], horizon),
+            address_in_use: BTreeSet::new(),
+        };
+        engine
+            .reconcile_with_tunnels(
+                horizon,
+                projection.clone(),
+                prepared(horizon),
+                vec![keep(), remove],
+            )
+            .await
+            .unwrap();
+        horizon.sent_nanos = BEGIN + nanos(MAX_SNAPSHOT_AGE);
+        clock.time.store(horizon.sent_nanos, Ordering::Relaxed);
+
+        let mut withdrawing = UnixStream::connect(&withdrawn_path).await.unwrap();
+        withdrawing
+            .write_all(b"GET / HTTP/1.1\r\nHost: other.example.com\r\n\r\n")
+            .await
+            .unwrap();
+        let mut visitors = Vec::new();
+        for _ in 0..100 {
+            let mut client = BufReader::new(UnixStream::connect(&path).await.unwrap());
+            client
+                .write_all(
+                    format!("GET / HTTP/1.1\r\nHost: {NAME}\r\nConnection: close\r\n\r\n")
+                        .as_bytes(),
+                )
+                .await
+                .unwrap();
+            visitors.push(client);
+        }
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), visitors[0].read_u8())
+                .await
+                .is_err()
+        );
+        projection.revision += 1;
+        projection.clock += 1;
+        projection.withdrawals.push(retirement);
+        let report = engine
+            .restrict_with_tunnels(
+                horizon.boot,
+                horizon.sent_nanos,
+                projection.clone(),
+                vec![keep()],
+            )
+            .await
+            .unwrap();
+        assert_eq!(report.closed, [retirement]);
+        assert!(withdrawing.read_u8().await.is_err());
+
+        engine
+            .reconcile_with_tunnels(horizon, projection, prepared(horizon), vec![keep()])
+            .await
+            .unwrap();
+        for mut client in visitors {
+            assert!(header(&mut client).await.starts_with("HTTP/1.1 200 "));
+        }
+        backend.abort();
+    })
+    .await
+    .unwrap();
+}
