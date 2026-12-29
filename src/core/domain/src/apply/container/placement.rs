@@ -48,8 +48,7 @@ fn drained_vm(
 ) -> StorageResult<bool> {
     Ok(value.spec.kind() == PermanentKind::Vm
         && serves_as(node, value.project, HostRole::Vm)
-        && permanent::execution_revision(reader, RecordKey::PermanentDrain(work.node()))?
-            >= work.permit.id)
+        && permanent::drained(reader, work)?)
 }
 
 /// The same for any workload of this kind.
