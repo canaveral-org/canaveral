@@ -15,6 +15,7 @@ use crate::{
         errors,
         text::{volume_use as words, volumes},
         volume_use::{self, Offer},
+        volumes::new_name,
     },
 };
 
@@ -51,10 +52,17 @@ pub fn create(place: (Id, Id), machine: Machine, made: Made, window: &mut Window
     let mut change = Change::new(
         words::NEW,
         words::NEW_INTRO,
-        vec![field("volume-size", words::SIZE_FIELD, words::SIZE.into())],
+        vec![
+            field("volume-name", words::NAME_FIELD, String::new()),
+            field("volume-size", words::SIZE_FIELD, words::SIZE.into()),
+        ],
         words::MAKE,
         Box::new(move |values, cx| {
-            let size = volume_use::size(&values.text[0])?;
+            let name = match values.text[0].trim() {
+                "" => None,
+                name => Some(new_name(name)?),
+            };
+            let size = volume_use::size(&values.text[1])?;
             let machine = match &machine {
                 Machine::Known(id, _) => *id,
                 Machine::Choose(machines) => {
@@ -63,10 +71,10 @@ pub fn create(place: (Id, Id), machine: Machine, made: Made, window: &mut Window
                 }
             };
             let reload = move |cx: &mut App| live::reload_volumes(organisation, project, cx);
-            let (change, id) = api::create_volume(place, size, machine, reload, cx)?;
+            let (change, id) = api::create_volume(place, name.clone(), size, machine, reload, cx)?;
             *sent.borrow_mut() = Some(Offer {
                 id,
-                name: volumes::unnamed(id),
+                name: name.unwrap_or_else(|| volumes::unnamed(id)),
                 size,
                 machine: Some(machine),
             });

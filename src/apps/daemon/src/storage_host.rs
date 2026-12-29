@@ -414,6 +414,11 @@ impl<D: VolumeDriver> StorageHost<D> {
             Ok(job) => job,
             Err(step) => return Ok(step),
         };
+        if job.dispatch.restore.is_some() {
+            // Only a host with its own snapshots can fill it, and an empty
+            // volume must never pass for the restored one.
+            return Ok(StorageStep::Held(VolumeHold::Restore));
+        }
         let event = match self.driver.call(job.call, job.floor) {
             Ok(event) => event,
             Err(fault) => {
@@ -619,10 +624,6 @@ impl VolumeAuthority {
         let Some(effect) = effect(&dispatch) else {
             return Ok(Err(StorageStep::Held(VolumeHold::Attachment)));
         };
-        if dispatch.restore.is_some() {
-            // An empty volume must never pass for the restored one.
-            return Ok(Err(StorageStep::Held(VolumeHold::Restore)));
-        }
         let volume_id = copy.volume;
         let floor = match self
             .read(store, QueryKind::VolumeEngineFloor { volume_id })

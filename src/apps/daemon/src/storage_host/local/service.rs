@@ -18,6 +18,8 @@ pub use filesystem::not_held;
 #[cfg(target_os = "linux")]
 pub(crate) use linux::unpin;
 #[cfg(target_os = "linux")]
+pub(crate) use linux::MountedAt;
+#[cfg(target_os = "linux")]
 pub use linux::{release_mount, ServiceMount, ServiceVolume};
 
 /// Match a node-scoped committed floor and dispatch before handing a service

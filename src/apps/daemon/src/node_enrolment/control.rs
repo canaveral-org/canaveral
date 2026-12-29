@@ -37,6 +37,7 @@ mod lab_return;
 pub(crate) mod loss_detector;
 #[path = "replica.rs"]
 pub(super) mod replica;
+mod secret_delivery;
 mod vm_stop;
 
 #[derive(Serialize, Deserialize)]
@@ -565,6 +566,7 @@ pub(crate) struct Listener {
     address: Option<SocketAddr>,
     socket: Option<TcpListener>,
     wrapping_key_file: Option<PathBuf>,
+    secrets: Option<Arc<crate::service_secrets::Custody>>,
     retry_at: Instant,
     replicated: bool,
     renewal: OrdinaryRenewal,
@@ -601,6 +603,7 @@ impl Listener {
             address,
             socket: None,
             wrapping_key_file: None,
+            secrets: None,
             retry_at: Instant::now(),
             replicated: false,
             renewal: OrdinaryRenewal::default(),
@@ -631,6 +634,10 @@ impl Listener {
 
     pub(crate) fn set_wrapping_key_file(&mut self, file: Option<PathBuf>) {
         self.wrapping_key_file = file;
+    }
+
+    pub(crate) fn set_secrets(&mut self, custody: Arc<crate::service_secrets::Custody>) {
+        self.secrets = Some(custody);
     }
 
     pub(crate) async fn bind(&mut self) {
@@ -947,6 +954,7 @@ pub(crate) async fn listen(
                 let microvms = Arc::clone(&listener.microvms);
                 let lines = Arc::clone(&listener.lines);
                 let wrapping_key_file = Arc::clone(&wrapping_key_file);
+                let secrets = listener.secrets.clone();
                 connections.spawn(async move {
                     let tls = tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(stream)).await;
                     drop((prefix_slot, slot));
@@ -956,7 +964,7 @@ pub(crate) async fn listen(
                     let services = Services {
                         store: &store, ca: &ca, issuance: &issuance, lifetime,
                         signal: signal.as_ref(), limits: &limits, replicated, renewal,
-                        wrapping_key_file: &wrapping_key_file, output: &output, clients: &clients, metrics: &metrics, systems: &systems, microvms: &microvms, lines: &lines, backups: backups.as_ref(), fence: fence.as_deref(), renewal_lane: &renewal_lane, local_placement_probe: local_placement_probe.as_ref(),
+                        wrapping_key_file: &wrapping_key_file, secrets: secrets.as_deref(), output: &output, clients: &clients, metrics: &metrics, systems: &systems, microvms: &microvms, lines: &lines, backups: backups.as_ref(), fence: fence.as_deref(), renewal_lane: &renewal_lane, local_placement_probe: local_placement_probe.as_ref(),
                     };
                     let _ = tokio::time::timeout(DEADLINE - HANDSHAKE_TIMEOUT, connection(stream, peer, &captured, basis, services)).await;
                 });
@@ -1061,6 +1069,7 @@ struct Admission {
     checkpoints: std::sync::Mutex<MemberWindow>,
     mesh: std::sync::Mutex<MemberWindow>,
     placement: std::sync::Mutex<MemberWindow>,
+    secrets: std::sync::Mutex<MemberWindow>,
     endpoints: std::sync::Mutex<MemberWindow>,
     network_sync: std::sync::Mutex<MemberWindow>,
     output: std::sync::Mutex<MemberWindow>,
@@ -1210,6 +1219,9 @@ impl Default for Admission {
             checkpoints: MemberWindow::new(control_proof::RETAINED_STEPS).into(),
             mesh: std::sync::Mutex::default(),
             placement: MemberWindow::new(32).into(),
+            // Every container of one start, asked again when a value is
+            // replaced meanwhile, without taking from the other requests.
+            secrets: MemberWindow::new(MAX_SERVICE_CONTAINERS * 4).into(),
             endpoints: MemberWindow::new(64).into(),
             network_sync: MemberWindow::new(32).into(),
             output: MemberWindow::new(8).into(),
@@ -1457,6 +1469,7 @@ struct Services<'a> {
     microvms: &'a super::microvm_agents::MicroVms,
     lines: &'a Arc<canaverald::capability_lines::CarriedTargets>,
     wrapping_key_file: &'a Path,
+    secrets: Option<&'a crate::service_secrets::Custody>,
 }
 
 // Unversioned identities and request types belong to the initial epoch (D122).
@@ -2147,6 +2160,8 @@ async fn placement_reply(
         &services.limits.endpoints
     } else if matches!(request, placement::Request::NetworkSync { .. }) {
         &services.limits.network_sync
+    } else if matches!(request, placement::Request::ServiceSecrets { .. }) {
+        &services.limits.secrets
     } else {
         &services.limits.placement
     };
@@ -2702,6 +2717,20 @@ async fn placement_reply(
                 recipient: subject,
                 result: Box::new(result),
             }
+        }
+        placement::Request::ServiceSecrets {
+            nonce,
+            work,
+            container,
+        } => {
+            secret_delivery::reply(
+                services,
+                controller,
+                subject,
+                enrolment_key,
+                (nonce, work, container),
+            )
+            .await?
         }
         placement::Request::Tenancy { nonce } => {
             if nonce.is_nil() {
@@ -4743,9 +4772,10 @@ pub(super) mod tests {
         let mut inventory = canaverald::inventory(directory.path(), true).await.unwrap();
         inventory.platform = HostPlatform::Linux;
         inventory.architecture = "aarch64".into();
-        inventory
-            .features
-            .insert(canaveral_domain::VOLUME_MOVE_FEATURE.into());
+        inventory.features.extend([
+            canaveral_domain::VOLUME_MOVE_FEATURE.into(),
+            canaveral_domain::VOLUME_SNAPSHOT_FEATURE.into(),
+        ]);
 
         let project = ProjectScope {
             organisation_id: Uuid::new_v4(),

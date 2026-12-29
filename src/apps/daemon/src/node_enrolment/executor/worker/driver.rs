@@ -29,6 +29,8 @@ pub(super) struct ContainerDriver {
     pub(super) execution: containers::Execution,
     pub(super) clock: BootClock,
     pub(super) runtime: Arc<Mutex<containers::Runtime>>,
+    pub(super) writers: Option<Arc<canaverald::member_volumes::ServiceWriters>>,
+    pub(super) work: PermanentWork,
     pub(super) owner: SupervisorToken,
     pub(super) watchdog: Mutex<Option<Arc<containers::StopWatchdog>>>,
     pub(super) kept: Option<Kept>,
@@ -71,12 +73,16 @@ impl ContainerDriver {
     }
 
     /// Stops taking exits as natural ones, before the task is asked to end.
+    /// It can write its last, so no snapshot holds back its volume from here.
     pub(super) fn ending(&self) {
+        if let Some(writers) = &self.writers {
+            writers.let_go(self.work);
+        }
         self.forced.store(true, Ordering::Release);
     }
 
     pub(super) fn fence(&self) {
-        self.forced.store(true, Ordering::Release);
+        self.ending();
         let armed = self.armed_until.swap(0, Ordering::AcqRel) != 0;
         let Some(guard) = self.watchdog.lock().ok().and_then(|guard| guard.clone()) else {
             return;

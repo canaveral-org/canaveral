@@ -54,6 +54,7 @@ pub(super) struct Daemon {
 }
 
 /// Where the executor listens, and for whom.
+#[derive(Clone)]
 pub(super) struct Served {
     pub(super) socket: PathBuf,
     pub(super) daemon: Daemon,
@@ -109,7 +110,7 @@ impl Served {
     fn bind(&self, moves: bool) -> std::io::Result<UnixListener> {
         use std::io::ErrorKind;
         let own = rustix::process::geteuid().as_raw();
-        let directory = own_directory(&self.socket)?;
+        own_directory(&self.socket)?;
         match std::fs::symlink_metadata(&self.socket) {
             Ok(old) if old.file_type().is_socket() && old.uid() == own => {
                 std::fs::remove_file(&self.socket)?;
@@ -123,19 +124,20 @@ impl Served {
         std::fs::set_permissions(&self.socket, std::fs::Permissions::from_mode(0o660))?;
         // Running containers need this executor more than new ones need the
         // file. Without it the daemon reports no features.
-        if let Err(error) = self.publish_features(directory, moves) {
+        if let Err(error) = self.publish_features(false, moves) {
             tracing::warn!(condition = "host_executor_features_unpublished", %error,
                 "executor could not tell its daemon which features it has");
         }
         Ok(listener)
     }
 
-    /// Tell the daemon which features this executor has. The
+    /// Tell the daemon which features this executor carries out. The
     /// file gets the socket's time, which ties it to this run: an older
     /// executor leaves the file, but opens a socket with another time.
-    fn publish_features(&self, directory: &Path, moves: bool) -> std::io::Result<()> {
+    pub(super) fn publish_features(&self, internet: bool, moves: bool) -> std::io::Result<()> {
+        let directory = own_directory(&self.socket)?;
         let mut file = tempfile::NamedTempFile::new_in(directory)?;
-        serde_json::to_writer(&mut file, &features(moves))?;
+        serde_json::to_writer(&mut file, &features(internet, moves))?;
         let opened = std::fs::symlink_metadata(&self.socket)?.modified()?;
         file.as_file().set_modified(opened)?;
         std::os::unix::fs::fchown(file.as_file(), None, Some(self.daemon.group))?;

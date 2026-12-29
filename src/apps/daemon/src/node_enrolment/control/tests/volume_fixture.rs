@@ -700,4 +700,18 @@ pub(super) async fn moved(
     assert_eq!(answer.unwrap_err(), ErrorCode::VolumeReportStale);
     let answer = usage(canaveral_domain::volume_engine_id(object)).await;
     assert_eq!(answer.unwrap_err(), ErrorCode::VolumeReportAuthority);
+
+    // A snapshot is made of the copy under that same name.
+    let create = Mutation::CreateVolumeSnapshot {
+        object: canaveral_domain::volume_snapshot_object(project, Uuid::new_v4()),
+        volume_id: object.id,
+    };
+    let created = propose(store, None, operator, create, operation(b"snapshot it")).await;
+    assert!(matches!(created, Ok(Applied::Resource(_))), "{created:?}");
+    let asked = rpc(0, tenant, Request::Snapshot { after: None }).await;
+    let asked = serde_json::to_value(asked.unwrap()).unwrap();
+    let floor = &asked["work"]["task"]["floor"];
+    let named = serde_json::json!([current.engine_volume(object), current.id]);
+    let found = serde_json::json!([floor["volumeId"], floor["copyId"]]);
+    assert_eq!(found, named, "{asked}");
 }

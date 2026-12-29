@@ -58,23 +58,46 @@ pub(super) struct Intent {
     requires: BTreeSet<String>,
 }
 
-/// What this executor tells its daemon: the spec features it carries out, and
-/// whether it can move volumes.
+/// Every feature this executor carries out, whether the machine has a checked
+/// way to the internet now, whether it can move volumes, and what the executor
+/// runs itself.
 #[cfg(any(target_os = "linux", test))]
-fn features(moves: bool) -> Vec<&'static str> {
-    let mut features = SERVICE_FEATURES.to_vec();
-    if moves {
-        features.push(VOLUME_MOVE_FEATURE);
-    }
-    features
+fn features(internet: bool, moves: bool) -> BTreeSet<String> {
+    let follows = traces_disks(std::path::Path::new("/sys/block"));
+    #[cfg(target_os = "linux")]
+    let follows = follows && !canaveral_volume::linux::locked_down();
+    SERVICE_FEATURES
+        .into_iter()
+        .chain([VOLUME_SNAPSHOT_FEATURE])
+        .chain(follows.then_some(VOLUME_SNAPSHOT_FOLLOW_FEATURE))
+        .chain(internet.then_some(INTERNET_READY_FEATURE))
+        .chain(moves.then_some(VOLUME_MOVE_FEATURE))
+        .map(String::from)
+        .chain(canaverald::software::feature_names(NodeSoftware::EXECUTOR))
+        .collect()
 }
 
-/// Tells the daemon beside this executor its features.
+/// The kernel can say what is written to a disk. Not every kernel is built
+/// with that.
 #[cfg(any(target_os = "linux", test))]
-pub(super) fn publish_features(queue: &std::path::Path, moves: bool) -> Result<(), Failure> {
+fn traces_disks(disks: &std::path::Path) -> bool {
+    std::fs::read_dir(disks).is_ok_and(|disks| {
+        disks
+            .flatten()
+            .any(|disk| disk.path().join("trace").is_dir())
+    })
+}
+
+/// Tells the daemon beside this executor which features it has.
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn publish_features(
+    queue: &std::path::Path,
+    internet: bool,
+    moves: bool,
+) -> Result<(), Failure> {
     save(
         &queue.join(canaverald::EXECUTOR_FEATURES_FILE),
-        &features(moves),
+        &features(internet, moves),
         true,
     )
 }
@@ -1221,6 +1244,16 @@ pub(super) mod tests {
     use crate::node_enrolment::private_scratch;
 
     #[test]
+    fn only_a_kernel_that_traces_disks_can_follow_a_volume() {
+        let disks = private_scratch();
+        assert!(!traces_disks(&disks.path().join("none")));
+        std::fs::create_dir_all(disks.path().join("loop0/queue")).unwrap();
+        assert!(!traces_disks(disks.path()));
+        std::fs::create_dir(disks.path().join("loop0/trace")).unwrap();
+        assert!(traces_disks(disks.path()));
+    }
+
+    #[test]
     fn a_namespace_clear_needs_the_stopped_executor_and_names_each_refusal() {
         use canaveral_container::ClearRefusal::*;
         let directory = private_scratch();
@@ -2087,7 +2120,7 @@ pub(super) mod tests {
         assert_eq!(queue.queued_intents().unwrap().len(), 1);
 
         let published = |moves| -> BTreeSet<String> {
-            publish_features(&queue.root, moves).unwrap();
+            publish_features(&queue.root, false, moves).unwrap();
             let file = queue.root.join(canaverald::EXECUTOR_FEATURES_FILE);
             serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap()
         };

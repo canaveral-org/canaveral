@@ -2,12 +2,16 @@
 //! floor snapshot cannot authorize a disk call.
 use super::super::{
     local::{LocalVolumeDriver, LIMITS},
-    VolumeDriver, VolumeFault, FLOOR_PAGE,
+    VolumeCall, VolumeDriver, VolumeEffect, VolumeFault, FLOOR_PAGE,
 };
-use super::{Moves, Reply, Request, Work};
+use super::{
+    copies::{Copies, Filling},
+    Moves, Reply, Request, Work,
+};
 #[cfg(target_os = "linux")]
 use super::{WriterJob, WriterReceipt};
-use canaveral_domain::{ErrorCode, Version, VolumeEngineFloor, VolumeEvent};
+use canaveral_domain::{ErrorCode, Version, VolumeEngineFloor, VolumeEvent, VolumeRefusal};
+use canaveral_volume::snapshot::{SnapshotError, Target};
 use std::path::PathBuf;
 #[cfg(target_os = "linux")]
 use std::{
@@ -185,8 +189,13 @@ impl Haste {
     }
 }
 
+/// Finds the new volume that a restore fills.
+type RestoreTarget<D> = fn(&D, &VolumeCall, &VolumeEngineFloor) -> Result<Target, SnapshotError>;
+
 pub struct MemberDisk<D = LocalVolumeDriver> {
     pub(super) driver: D,
+    restore_target: RestoreTarget<D>,
+    copies: Copies,
     pub(super) recovery: Option<Recovery>,
     after: Option<Uuid>,
     moves: Option<Moves>,
@@ -207,7 +216,9 @@ pub(super) struct Recovery {
 impl MemberDisk {
     pub fn new(root: PathBuf) -> Self {
         Self {
+            copies: Copies::new(root.clone()),
             driver: LocalVolumeDriver::new(root, LIMITS),
+            restore_target: LocalVolumeDriver::restore_target,
             recovery: Some(Recovery::default()),
             after: None,
             moves: None,
@@ -246,7 +257,8 @@ impl MemberDisk {
     }
 
     /// With the optional mount port installed, take turns between disk work,
-    /// writer work, moves and reports of the used space. Never use a partial
+    /// writer work, moves and reports of the used space. Snapshots go beside the
+    /// disk work, and wait while a volume changes hands. Never use a partial
     /// recovery snapshot or hold a runtime lock while waiting for the
     /// controller. While a volume changes hands the worker goes on for a few
     /// requests instead of waiting for its turn.
@@ -258,7 +270,12 @@ impl MemberDisk {
         mut exchange: impl AsyncFnMut(Request) -> Result<Reply, ErrorCode>,
     ) -> Result<(), ErrorCode> {
         let Some(writers) = writers else {
-            return self.step(exchange).await;
+            if self.recovery.is_some() {
+                return self.step(exchange).await;
+            }
+            let disk = self.step(&mut exchange).await;
+            let copies = self.copies.step(&self.driver, |_, _| None, exchange).await;
+            return disk.and(copies);
         };
         let now = Instant::now();
         let ordinary = self.haste.begin(now);
@@ -281,7 +298,14 @@ impl MemberDisk {
             writers.measured(report, matches!(reply, Ok(Reply::Reported)), now);
             return Ok(());
         } else if self.haste.disk_turn(now) {
-            self.step(&mut exchange).await?;
+            let disk = self.step(&mut exchange).await;
+            if !self.haste.active(Instant::now()) {
+                let pause = |floor: &_, stop: &_| writers.pause(floor, stop);
+                let copies = self.copies.step(&self.driver, pause, &mut exchange);
+                copies.await.and(disk)?;
+            } else {
+                disk?;
+            }
             if !self.haste.spend(Instant::now()) {
                 return Ok(());
             }
@@ -429,7 +453,11 @@ impl<D: VolumeDriver> MemberDisk<D> {
             self.after = next_after;
             return Ok(());
         };
-        let Work { call, floor } = *work;
+        let Work {
+            call,
+            floor,
+            restore,
+        } = *work;
         if Some(call.volume) != next_after
             || floor.volume_id != call.volume
             || floor.copy_id != call.copy
@@ -440,6 +468,10 @@ impl<D: VolumeDriver> MemberDisk<D> {
         {
             return Err(held);
         }
+        if self.copies.filling(call.volume, restore.is_none()) {
+            self.after = next_after;
+            return Ok(());
+        }
         // What still runs on this volume must not hold up the others.
         if self
             .moves
@@ -449,7 +481,7 @@ impl<D: VolumeDriver> MemberDisk<D> {
             self.after = next_after;
             return Ok(());
         }
-        let event = match self.driver.call(call, floor) {
+        let mut event = match self.driver.call(call, floor) {
             Ok(event) => event,
             Err(fault) => {
                 if self.fault.as_ref() != Some(&(call.volume, fault.clone())) {
@@ -467,6 +499,24 @@ impl<D: VolumeDriver> MemberDisk<D> {
                 return Err(held);
             }
         };
+        if let (Some(snapshot), VolumeEffect::Provision { size_bytes }) = (restore, call.effect) {
+            let target = || (self.restore_target)(&self.driver, &call, &floor);
+            match self.copies.fill(target, call.volume, snapshot)? {
+                Filling::Done => event = VolumeEvent::Provisioned { size_bytes },
+                Filling::Refused => {
+                    event = VolumeEvent::Refused {
+                        reason: VolumeRefusal::Rejected,
+                    };
+                }
+                // The refusal says why there is no such volume.
+                Filling::Absent if matches!(event, VolumeEvent::Refused { .. }) => {}
+                Filling::Absent => return Err(held),
+                Filling::Running => {
+                    self.after = next_after;
+                    return Ok(());
+                }
+            }
+        }
         // A refused delete can stay pending indefinitely. Let later copies
         // progress even when a report is held or lost. The next pass replays
         // the engine receipt unless control already applied it.
@@ -559,6 +609,8 @@ mod tests {
         ] {
             let mut disk = MemberDisk {
                 driver: Full,
+                restore_target: |_, _, _| unreachable!(),
+                copies: Copies::new(PathBuf::new()),
                 recovery: None,
                 after: None,
                 moves: None,
@@ -576,6 +628,7 @@ mod tests {
                         work: Some(Box::new(Work {
                             call: call(effect),
                             floor,
+                            restore: None,
                         })),
                     }),
                     Request::Report {
