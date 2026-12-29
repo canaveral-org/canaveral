@@ -179,6 +179,8 @@ impl ServicePanel {
         self.pause_logs(why.is_some(), cx);
         if self.change_unavailable != why {
             self.change_unavailable = why;
+            let tile = self.service.read(cx).tile().clone();
+            tile.update(cx, |tile, cx| tile.set_change_unavailable(why, cx));
             cx.notify();
         }
     }

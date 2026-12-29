@@ -890,12 +890,17 @@ impl ServicePanel {
         {
             return None;
         }
+        let disabled = self.change_unavailable.is_some();
         let colors = colors(cx);
         let tile = hsla(kit::palette(cx).tile);
         let config = &service.spec.workload.config;
         let several = config.containers.len() > 1;
         let change = |what: String, now: String| {
-            let name = format!("{what}. {now}");
+            let mut name = format!("{what}. {now}");
+            if let Some(why) = self.change_unavailable {
+                name.push_str(". ");
+                name.push_str(why);
+            }
             let surface = div()
                 .flex()
                 .flex_col()
@@ -905,7 +910,8 @@ impl ServicePanel {
                 .border_1()
                 .border_color(gpui_kit::transparent_black())
                 .rounded(px(8.))
-                .hover(|this| this.bg(tile))
+                .when(disabled, |this| this.opacity(kit::system::faded(0.5, cx)))
+                .when(!disabled, |this| this.hover(|this| this.bg(tile)))
                 .child(what)
                 .child(
                     div()
@@ -921,18 +927,24 @@ impl ServicePanel {
             words::size_now(config.replicas, (needs.cpu_millicores, needs.memory_bytes)),
         );
         let press = cx.listener(|this: &mut Self, _: &ClickEvent, window, cx| {
+            if this.change_unavailable.is_some() {
+                return;
+            }
             this.chosen(window, cx);
             this.service
                 .update(cx, |service, cx| service.change_size(window, cx));
             cx.notify();
         });
-        let size = kit::pressable("change-size", name, surface, press);
+        let size = kit::pressable("change-size", name, surface, press).disabled(disabled);
         let containers = config.containers.iter().enumerate().map(|(index, one)| {
             let (name, surface) = change(
                 words::container_change(&one.name, several),
                 list_words::container_row(one),
             );
             let press = cx.listener(move |this: &mut Self, _: &ClickEvent, window, cx| {
+                if this.change_unavailable.is_some() {
+                    return;
+                }
                 this.chosen(window, cx);
                 this.service.update(cx, |service, cx| {
                     service.change_container(index, window, cx);
@@ -940,19 +952,22 @@ impl ServicePanel {
                 cx.notify();
             });
             let id = ElementId::Name(format!("change-container-{index}").into());
-            kit::pressable(id, name, surface, press)
+            kit::pressable(id, name, surface, press).disabled(disabled)
         });
         let (name, surface) = change(
             form::INTERNET.into(),
             form::internet(services::internet(&service.spec)).into(),
         );
         let press = cx.listener(|this: &mut Self, _: &ClickEvent, window, cx| {
+            if this.change_unavailable.is_some() {
+                return;
+            }
             this.chosen(window, cx);
             this.service
                 .update(cx, |service, cx| service.change_internet(window, cx));
             cx.notify();
         });
-        let internet = kit::pressable("change-internet", name, surface, press);
+        let internet = kit::pressable("change-internet", name, surface, press).disabled(disabled);
         let choices = self
             .surface("change-choices", cx)
             .p(kit::points(4.))

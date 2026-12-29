@@ -39,21 +39,21 @@ fn access_depends_on_this_persons_project_role() {
     .unwrap();
     use super::screen::project_admin;
     use canaveral_sdk::types::ProjectRole;
-    assert_eq!(
-        project_admin(std::slice::from_ref(&member), Some(membership)),
-        Some(true)
-    );
-    assert_eq!(
-        project_admin(std::slice::from_ref(&member), Some(id(7, 2))),
-        Some(false)
-    );
+    assert!(project_admin(
+        std::slice::from_ref(&member),
+        Some(membership)
+    ));
+    assert!(!project_admin(
+        std::slice::from_ref(&member),
+        Some(id(7, 2))
+    ));
     member.role = ProjectRole::Member;
-    assert_eq!(
-        project_admin(std::slice::from_ref(&member), Some(membership)),
-        Some(false)
-    );
+    assert!(!project_admin(
+        std::slice::from_ref(&member),
+        Some(membership)
+    ));
     member.role = ProjectRole::Unknown("future-role".into());
-    assert_eq!(project_admin(&[member], Some(membership)), None);
+    assert!(!project_admin(&[member], Some(membership)));
 }
 
 #[test]

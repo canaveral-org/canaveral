@@ -188,7 +188,6 @@ impl NewServiceScreen {
         self
     }
 
-    /// The service of the form waits with the other changes of its canvas.
     pub(crate) fn set_canvas_changes(&mut self, allowed: bool, cx: &mut Context<Self>) {
         if self.canvas_changes != allowed {
             self.canvas_changes = allowed;
@@ -196,6 +195,7 @@ impl NewServiceScreen {
         }
     }
 
+    /// The service of the form waits with the other changes of its canvas.
     pub fn set_added(&mut self, cx: &mut Context<Self>) {
         if let Some(plan) = &mut self.plan {
             plan.added = true;

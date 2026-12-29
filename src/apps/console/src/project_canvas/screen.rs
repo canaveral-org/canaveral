@@ -134,15 +134,11 @@ fn now() -> u64 {
     now.map_or(0, |now| now.as_secs())
 }
 
-pub(super) fn project_admin(members: &[ProjectMember], membership: Option<Id>) -> Option<bool> {
-    let role = members
+pub(super) fn project_admin(members: &[ProjectMember], membership: Option<Id>) -> bool {
+    members
         .iter()
-        .find(|member| Some(member.organisation_member_id) == membership);
-    match role.map(|member| &member.role) {
-        Some(ProjectRole::Admin) => Some(true),
-        Some(ProjectRole::Member) | None => Some(false),
-        Some(ProjectRole::Unknown(_)) => None,
-    }
+        .find(|member| Some(member.organisation_member_id) == membership)
+        .is_some_and(|member| member.role == ProjectRole::Admin)
 }
 
 impl ProjectCanvas {
@@ -303,7 +299,7 @@ impl ProjectCanvas {
                         .iter()
                         .find(|member| member.organisation_id == self.place.0)
                         .map(|member| member.id);
-                    project_admin(roles, membership) == Some(true)
+                    project_admin(roles, membership)
                 }) =>
             {
                 None
@@ -563,7 +559,7 @@ impl ProjectCanvas {
             let members = self.members.read(cx);
             let admin = match members.state() {
                 _ if !members.for_current_session(cx) => None,
-                LiveState::Loaded(members) => project_admin(members, membership),
+                LiveState::Loaded(members) => Some(project_admin(members, membership)),
                 LiveState::Empty => Some(false),
                 LiveState::Failed(_) if members.refused() => Some(false),
                 LiveState::Failed(_) | LiveState::Loading | LiveState::SignedOut => None,
@@ -875,6 +871,11 @@ impl ProjectCanvas {
     pub(super) fn draw(&mut self, cx: &mut Context<Self>) {
         let unavailable = self.change_unavailable(cx);
         let allowed = self.can_change(cx);
+        if let Some((_, panel)) = &self.panel {
+            panel.update(cx, |panel, cx| {
+                panel.set_change_unavailable(unavailable, cx)
+            });
+        }
         if let Some(form) = self.adding.form() {
             form.update(cx, |form, cx| form.set_canvas_changes(allowed, cx));
         }

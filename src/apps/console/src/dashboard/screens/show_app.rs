@@ -318,6 +318,7 @@ pub struct ServiceTile {
     hiding: Option<WeakEntity<ChangeDialog>>,
     /// Marking what a member reported as solved.
     sending: Sending,
+    change_unavailable: Option<&'static str>,
     _observing: [Subscription; 2],
 }
 
@@ -340,6 +341,18 @@ impl ServiceTile {
             editor: None,
             hiding: None,
             sending: Sending::default(),
+            change_unavailable: None,
+        }
+    }
+
+    pub(crate) fn set_change_unavailable(
+        &mut self,
+        why: Option<&'static str>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.change_unavailable != why {
+            self.change_unavailable = why;
+            cx.notify();
         }
     }
 
@@ -386,17 +399,29 @@ impl Render for ServiceTile {
         let problem = editor.and_then(TileEditor::problem).cloned();
         let problem = problem.or_else(|| self.sending.problem().cloned());
         let report = app.and_then(|app| Some((app, words::reported(app, shown?.clock)?)));
+        let enabled = self.change_unavailable.is_none();
+        let name = |label, app: Option<&ShownApp>| {
+            let named = app.map(|app| words::on(label, &app.name));
+            match self.change_unavailable {
+                Some(why) => Some(format!("{}. {why}", named.as_deref().unwrap_or(label))),
+                None => named,
+            }
+        };
+        let edit_label = if app.is_some() {
+            words::CHANGE
+        } else {
+            words::SHOW
+        };
         let edit = kit::action(
             "show-app",
-            if app.is_some() {
-                words::CHANGE
-            } else {
-                words::SHOW
-            },
-            app.map(|app| words::on(words::CHANGE, &app.name)),
-            true,
+            edit_label,
+            name(edit_label, app),
+            enabled,
             cx.listener(move |this, _, window, cx| {
-                if this.session.read(cx).state().me().is_some() && !reading {
+                if this.change_unavailable.is_none()
+                    && this.session.read(cx).state().me().is_some()
+                    && !reading
+                {
                     let editor = cx.new(|cx| TileEditor::open(place, window, cx));
                     let observing = cx.observe(&editor, |_, _, cx| cx.notify());
                     this.editor = Some((editor, observing));
@@ -408,10 +433,12 @@ impl Render for ServiceTile {
             kit::action(
                 "hide-app",
                 words::HIDE,
-                Some(words::on(words::HIDE, &app.name)),
-                true,
+                name(words::HIDE, Some(app)),
+                enabled,
                 cx.listener(move |this, _, window, cx| {
-                    this.hiding = Some(open_hiding(place, window, cx).downgrade());
+                    if this.change_unavailable.is_none() {
+                        this.hiding = Some(open_hiding(place, window, cx).downgrade());
+                    }
                 }),
             )
         });
@@ -421,11 +448,13 @@ impl Render for ServiceTile {
             let clear = kit::action(
                 "clear-report",
                 words::CLEAR,
-                Some(words::on(words::CLEAR, &app.name)),
-                true,
+                name(words::CLEAR, Some(app)),
+                enabled,
                 cx.listener(move |this, _, _, cx| {
-                    this.sending.send(|cx| api::clear_app_report(place, cx), cx);
-                    cx.notify();
+                    if this.change_unavailable.is_none() {
+                        this.sending.send(|cx| api::clear_app_report(place, cx), cx);
+                        cx.notify();
+                    }
                 }),
             );
             div()

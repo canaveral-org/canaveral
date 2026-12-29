@@ -1293,6 +1293,84 @@ async fn returning_to_a_project_keeps_logs_open_without_reading_before_access(
     assert_eq!(volume_changes(&fixture, "getServiceLogs").len(), 2);
 }
 
+#[gpui_kit::test]
+async fn app_and_service_changes_wait_for_project_access(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(3);
+    shop.report(0);
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    shop.answer_panel(&fixture, 0);
+    choose(cx, window, &screen, web());
+    click(cx, window, "change");
+    let tile = ["show-app", "hide-app", "clear-report"];
+    let choices = ["change-size", "change-container-0", "change-internet"];
+    let controls = |cx: &mut TestAppContext, expected, reason: &str| {
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            for id in tile.into_iter().chain(choices) {
+                let action = window.find(id);
+                assert_eq!(action.disabled(), expected, "{id}");
+                if !reason.is_empty() {
+                    let name = action.label().unwrap();
+                    assert!(name.contains(reason), "{id}: {name}");
+                }
+            }
+        })
+        .unwrap();
+    };
+
+    let access = fixture.api.reply_later("listProjectMembers");
+    cx.update(|cx| screen.update(cx, |canvas, cx| canvas.reopened(cx)));
+    controls(cx, Some(true), "Checking project access");
+    fixture.api.reply(
+        "getOpenApi",
+        FakeResponse::new(200, common::contract(common::known(""))),
+    );
+    access.send(FakeResponse::problem(503, "service_unavailable"));
+    settle(cx);
+    controls(cx, Some(true), "Could not check project access");
+    for id in tile {
+        click(cx, window, id);
+        assert!(!common::dialog_open(cx, window), "{id}");
+    }
+    for operation in ["showApp", "hideApp", "clearAppReport", "editService"] {
+        assert!(
+            volume_changes(&fixture, operation).is_empty(),
+            "{operation}"
+        );
+    }
+
+    fixture.api.reply("listProjectMembers", admin());
+    click(cx, window, "check-access");
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        for id in tile.into_iter().chain(choices) {
+            assert_ne!(window.find(id).disabled(), Some(true), "{id}");
+        }
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn an_unknown_project_role_closes_the_canvas(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let shop = Shop::new(3);
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    let mut members = project_members();
+    members["items"][0]["role"] = json!("future-role");
+    fixture
+        .api
+        .reply("listProjectMembers", FakeResponse::new(200, members));
+    cx.update(|cx| screen.update(cx, |canvas, cx| canvas.reopened(cx)));
+    settle(cx);
+    let tree = spoken(cx, window);
+    assert!(
+        tree.contains("Only project admins can open this project"),
+        "{tree}"
+    );
+    cx.update(|cx| assert!(screen.read(cx).view().is_none()));
+}
+
 #[cfg(feature = "daemon-integration")]
 #[path = "project_canvas/installed.rs"]
 mod installed;

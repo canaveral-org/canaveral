@@ -365,8 +365,6 @@ impl ProjectCanvas {
         }
     }
 
-    /// Sends the changes: each planned service, and one edit for each of the
-    /// others.
     fn apply_unavailable(&self, cx: &App) -> Option<&'static str> {
         self.change_unavailable(cx).or_else(|| {
             (!self.waiting.changes.services().is_empty() && !self.databases_current(cx))
@@ -374,6 +372,7 @@ impl ProjectCanvas {
         })
     }
 
+    /// Sends each planned service and one edit for each of the others.
     fn apply(&mut self, cx: &mut Context<Self>) {
         if !self.can_change(cx) || self.apply_unavailable(cx).is_some() {
             return;
