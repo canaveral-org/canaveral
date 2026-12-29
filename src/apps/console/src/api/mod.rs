@@ -2,6 +2,8 @@
 //! client, calls, credentials and session file. Everything else asks this
 //! module, and gets plain data and [`canaveral_sdk::Error`] back.
 
+#[path = "../dashboard/api/apps.rs"]
+mod apps;
 mod changes;
 #[path = "../update/api/compatibility.rs"]
 mod compatibility;
@@ -35,6 +37,8 @@ mod profiles;
 mod project_canvas;
 #[path = "../access/api/sign_in.rs"]
 mod sign_in;
+#[path = "../compute/api/simulator_screen.rs"]
+mod simulator_screen;
 #[path = "../storage/api/volumes.rs"]
 mod volumes;
 
@@ -47,6 +51,9 @@ use canaveral_sdk::{
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, Task};
 
+pub use apps::{
+    clear_app_report, hide_app, project_apps, report_app, set_app_favourite, show_app, shown_apps,
+};
 pub use changes::{
     accept_invitation, add_member, change_access_role, change_member_role, create_key,
     create_organisation, create_project, delete_project, edit_me, grant_access,
@@ -66,16 +73,17 @@ pub use map::{all_work, cluster_work, machine_hour, node_metrics, node_usages, s
 pub use mutations::{MutationId, MutationState, Mutations};
 pub use nodes::{
     create_join_token, edit_node, manage_control, remove_node, revoke_join_token, rotate_identity,
-    set_node_defaults, Membership,
+    set_draining, set_node_defaults, Membership,
 };
 pub use outlines::{project_lists, Look, ProjectLists};
 pub use permanent::{
     change_volumes, create_from_json, create_route, create_service, create_vm, delete,
-    edit_container, edit_from_json, edit_route, edit_size, edit_vm, edit_volumes, manage,
-    set_stopped, spec_text, Kind, Place,
+    edit_container, edit_from_json, edit_route, edit_size, edit_vm, edit_volumes, manage, new_id,
+    restart, set_internet, set_stopped, spec_text, Kind, Place,
 };
 pub use project_canvas::place_blocks;
-pub use volumes::create_volume;
+pub use simulator_screen::{SimulatorPicture, SimulatorScreen, SimulatorState};
+pub use volumes::{create_volume, delete_volume, edit_volume};
 
 use crate::{
     bridge,

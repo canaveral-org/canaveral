@@ -13,12 +13,14 @@ use render::{Format, View};
 use serde_json::{json, Value};
 use std::{
     fmt,
-    io::ErrorKind,
+    io::{ErrorKind, IsTerminal},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
 use uuid::Uuid;
 
+#[path = "access/apps.rs"]
+mod apps;
 #[path = "cluster/backup.rs"]
 mod backup;
 #[path = "networking/client_connect.rs"]
@@ -30,6 +32,8 @@ pub mod completion;
 mod context;
 #[path = "storage/database.rs"]
 mod database;
+#[path = "cluster/direct.rs"]
+mod direct;
 #[path = "compute/ephemeral.rs"]
 mod ephemeral;
 #[path = "compute/image.rs"]
@@ -48,6 +52,8 @@ mod mcp;
 mod model;
 #[path = "access/operators.rs"]
 mod operators;
+#[path = "cluster/os/mod.rs"]
+mod os;
 mod output;
 #[path = "cluster/overview.rs"]
 mod overview;
@@ -72,6 +78,8 @@ mod service_image;
 mod simulator;
 #[path = "compute/stack.rs"]
 mod stack;
+#[path = "cluster/upgrade.rs"]
+mod upgrade;
 #[path = "access/upgrade_preview.rs"]
 mod upgrade_preview;
 #[path = "cluster/usage.rs"]
@@ -142,6 +150,12 @@ enum Operation {
     #[command(about = "Serve project-scoped MCP tools over stdio")]
     Mcp(mcp::Options),
     Node {
+        /// Reach a machine with Canaveral OS itself at this address, for
+        /// example when its cluster is down. This needs the keys that its
+        /// installation left on this computer, and the id of the machine from
+        /// then instead of the node id.
+        #[arg(long, value_name = "ADDRESS", value_parser = direct::address)]
+        direct: Option<std::net::SocketAddr>,
         #[command(subcommand)]
         command: cluster::Node,
     },
@@ -152,6 +166,11 @@ enum Operation {
     JoinToken {
         #[command(subcommand)]
         command: cluster::Token,
+    },
+    /// Install Canaveral OS on a machine.
+    Os {
+        #[command(subcommand)]
+        command: os::Os,
     },
     Setup {
         #[arg(long)]
@@ -187,8 +206,12 @@ enum Operation {
         #[command(subcommand)]
         command: backup::Backup,
     },
+    /// Sign in to an account.
+    #[command(after_help = "Example:\n  canaveral login")]
     Login {
-        account_id: Uuid,
+        /// The ID that `setup` printed [default: the account that this profile
+        /// signed in to last, at the same address]
+        account_id: Option<Uuid>,
         #[arg(long)]
         password_file: Option<PathBuf>,
     },
@@ -294,6 +317,13 @@ enum Operation {
         #[command(subcommand)]
         command: resources::Project,
     },
+    /// Choose the apps a project shows to its members, and use them.
+    App {
+        #[command(flatten)]
+        place: Place,
+        #[command(subcommand)]
+        command: apps::Command,
+    },
     /// Manage the AI models of this installation.
     Model {
         #[command(subcommand)]
@@ -383,7 +413,7 @@ impl Args {
             Operation::RecoveryKey { command } if command.prints_document() => {
                 return View::Document
             }
-            Operation::Node { command } => command.listing(),
+            Operation::Node { command, .. } => command.listing(),
             Operation::JoinToken { command } => command.listing(),
             Operation::Environment { command, .. } => command.listing(),
             Operation::Simulator { command, .. } => command.listing(),
@@ -394,6 +424,7 @@ impl Args {
             Operation::Project { command, .. } => command.listing(),
             Operation::Database { command, .. } => command.listing(),
             Operation::Volume { command, .. } => command.listing(),
+            Operation::Secret { command, .. } => command.listing(),
             Operation::Permanent {
                 kind,
                 command: permanent::Stored::Common(command),
@@ -538,6 +569,9 @@ pub enum Failure {
     },
     ControlLeader(std::net::SocketAddr),
     Local(&'static str),
+    /// Why a machine cannot be reached without its cluster.
+    Direct(String),
+    Unreachable(std::net::SocketAddr),
     /// A local refusal that names what the person gave.
     Guide(String),
     /// No resource of the project has the name that the command gave.
@@ -644,10 +678,14 @@ impl Failure {
                 _ => 5,
             },
             Self::UnknownName { .. } => 4,
-            Self::Network | Self::Certificate(_) | Self::ControlLeader(_) => 7,
+            Self::Network
+            | Self::Certificate(_)
+            | Self::ControlLeader(_)
+            | Self::Unreachable(_) => 7,
             Self::Local(_)
             | Self::Guide(_)
             | Self::Image(_)
+            | Self::Direct(_)
             | Self::SharedName { .. }
             | Self::Simulator(_)
             | Self::StackFile { .. } => 2,
@@ -699,7 +737,9 @@ impl Failure {
                 "resourceId": id,
                 "cause": cause.as_ref().map(|cause| cause.json()),
             }),
-            Self::Network => json!({"code": "network_error", "title": self.to_string()}),
+            Self::Network | Self::Unreachable(_) => {
+                json!({"code": "network_error", "title": self.to_string()})
+            }
             Self::Certificate(_) => {
                 json!({"code": "certificate_refused", "title": self.to_string()})
             }
@@ -803,6 +843,11 @@ impl fmt::Display for Failure {
                 "Retry on control leader {address} (control_leader_required)"
             ),
             Self::Local(message) => out.write_str(message),
+            Self::Unreachable(address) => write!(
+                out,
+                "no answer from {address} that proves to be this machine. It may be off or have \
+                 another address, or it no longer knows the key on this computer"
+            ),
             Self::Guide(message) | Self::Unsettled { message, .. } => out.write_str(message),
             Self::UnknownName { kind, name } => write!(
                 out,
@@ -816,7 +861,9 @@ impl fmt::Display for Failure {
                 )?;
                 ids.iter().try_for_each(|id| write!(out, " {id}"))
             }
-            Self::Image(message) | Self::Simulator(message) => out.write_str(message),
+            Self::Image(message) | Self::Direct(message) | Self::Simulator(message) => {
+                out.write_str(message)
+            }
             Self::Command(code) => write!(out, "the command ended with code {code}"),
             Self::StackFile { problems } => {
                 for (index, (_, message)) in problems.iter().enumerate() {
@@ -1089,6 +1136,8 @@ struct Api {
     led: Arc<Mutex<Led>>,
     /// Whether a person reads the result, for whom a list may read more.
     person: bool,
+    /// This is one machine, which knows the key of the operator.
+    direct: bool,
 }
 
 /// The profile that a command signs in to.
@@ -1125,6 +1174,15 @@ impl Signing {
         };
         Ok((url, signing))
     }
+
+    /// The account that the profile signed in to last. Another address is
+    /// another cluster, where that account does not exist.
+    fn last_account(&self, origin: &ApiOrigin) -> Result<Option<Uuid>, Failure> {
+        let saved = self.profiles.get(&self.name)?;
+        Ok(saved
+            .filter(|saved| saved.origin == *origin)
+            .and_then(|saved| saved.account))
+    }
 }
 
 impl Api {
@@ -1147,6 +1205,7 @@ impl Api {
             context: None,
             led: Arc::default(),
             person: false,
+            direct: false,
         })
     }
 
@@ -1156,6 +1215,9 @@ impl Api {
 
     /// Send a call with the stored session.
     async fn send<R: 'static>(&self, call: Call<R>) -> Result<Value, Failure> {
+        if self.direct {
+            return self.send_signed_out(call).await;
+        }
         self.send_signed_out(call.credentials(self.session()?))
             .await
     }
@@ -1236,6 +1298,9 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
         mcp::run(api, options).await?;
         return Ok(None);
     }
+    if let Operation::Os { command } = args.command {
+        return command.run_offline().map(Some);
+    }
     if let Operation::RecoveryKey { command } = &args.command {
         if let Some(result) = command.run_offline() {
             return result.map(Some);
@@ -1253,6 +1318,20 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
     {
         return connect.run().await.map(Some);
     }
+    if let Operation::Node {
+        direct: Some(address),
+        command,
+    } = args.command
+    {
+        return command
+            .run_direct(address, args.operation_id)
+            .await
+            .map(Some);
+    }
+    let elsewhere = args.api.is_some()
+        || args.ca_cert.is_some()
+        || args.session_file.is_some()
+        || args.profile.is_some();
     let (mut api, signing) = open(
         args.api,
         args.session_file,
@@ -1264,10 +1343,11 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
     let client = &api.client;
     let result = match args.command {
         Operation::Use(command) => command.run(&api).await?,
-        Operation::Mcp(_) | Operation::Backup { .. } | Operation::Completion { .. } => {
-            unreachable!()
-        }
-        Operation::Node { command } => command.run(&api).await?,
+        Operation::Mcp(_)
+        | Operation::Backup { .. }
+        | Operation::Completion { .. }
+        | Operation::Os { .. } => unreachable!(),
+        Operation::Node { command, .. } => command.run(&api).await?,
         Operation::NodeDefaults { command } => command.run(&api).await?,
         Operation::JoinToken { command } => command.run(&api).await?,
         Operation::Setup {
@@ -1323,13 +1403,35 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
                     other => other,
                 }
             };
-            result?
+            let account = result?;
+            if api.person && std::io::stderr().is_terminal() && !accept {
+                let options = if elsewhere {
+                    ", with the same --api, --ca-cert, --profile or --session-file"
+                } else {
+                    ""
+                };
+                eprintln!("Next, sign in{options}: canaveral login {account_id}");
+            }
+            account
         }
         Operation::Login {
             account_id,
             password_file,
         } => {
-            let password = secret(password_file.as_deref(), "Password: ")?;
+            let (account_id, prompt) = match account_id {
+                Some(id) => (id, "Password: ".to_owned()),
+                None => {
+                    let last = signing
+                        .as_ref()
+                        .map_or(Ok(None), |it| it.last_account(client.origin()))?
+                        .ok_or(local(
+                            "this profile has not signed in here before. Give the account ID that \
+                         `canaveral setup` printed",
+                        ))?;
+                    (last, format!("Password of account {last}: "))
+                }
+            };
+            let password = secret(password_file.as_deref(), &prompt)?;
             let body = json!({
                 "accountId": account_id, "password": password.expose(), "delivery": "bearer",
             });
@@ -1463,6 +1565,10 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
         } => {
             let organisation = context::organisation(&api, organisation.as_ref()).await?;
             command.run(&api, organisation).await?
+        }
+        Operation::App { place, command } => {
+            let scope = place.resolve(&api).await?;
+            command.run(&api, scope.organisation, scope.project).await?
         }
         Operation::Model { command } => command.run(&api).await?,
         Operation::Image { place, command } => {
@@ -1599,6 +1705,7 @@ fn fake_api(fake: &canaveral_sdk::testing::FakeApi, directory: &Path) -> Api {
         context: None,
         led: Arc::default(),
         person: false,
+        direct: false,
     };
     let token = generate_credential(CredentialKind::Session).unwrap();
     api.store.save(api.client.origin(), token.expose()).unwrap();

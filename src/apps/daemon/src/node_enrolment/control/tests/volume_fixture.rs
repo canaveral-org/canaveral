@@ -2,6 +2,7 @@
 //! supplies synthetic host inventories and a placement probe.
 use super::*;
 use crate::remote_placement::{boot_time, submit};
+use canaveral_domain::VolumeCondition;
 use canaverald::member_volumes::{MemberDisk, Reply, Request};
 use std::os::unix::fs::PermissionsExt;
 
@@ -25,6 +26,7 @@ pub(super) async fn run(
     });
     for mutation in [
         Mutation::CreateVolume {
+            snapshot_id: None,
             manager: Default::default(),
             object: pin,
             spec: VolumeSpec {
@@ -392,8 +394,65 @@ pub(super) async fn writer(
     assert!(rpc(1, tenant, step(Some(attach))).await.is_err());
     assert_eq!(ready().await.unwrap().permit, permit);
     assert!(next().await.is_none());
+    // Only the node that has the volume mounted can say how full it is. The
+    // requests of this test nearly reach the limit of a node, so ask once.
+    let used = canaveral_domain::VolumeUsage {
+        total_bytes: 1000,
+        used_bytes: 950,
+        available_bytes: 50,
+    };
+    let names = serde_json::to_value(attach).unwrap();
+    let usage = || -> Request {
+        serde_json::from_value(serde_json::json!({ "kind": "usage", "report": {
+            "volume": names["volume"], "copy": names["copy"], "epoch": names["epoch"],
+            "usage": used,
+        }}))
+        .unwrap()
+    };
+    assert!(rpc(0, tenant, usage()).await.is_err());
+    assert!(matches!(rpc(1, tenant, usage()).await, Ok(Reply::Reported)));
+    let service = execution().await.resource;
+    let id = service.spec.volume_ids().into_iter().next().unwrap();
+    let pin = canaveral_domain::volume_object(service.project, id);
+    let volume = async || {
+        let kind = QueryKind::VolumeCopy { object: pin };
+        let actor = Actor::Node(worker);
+        let query = Query { actor, at: 0, kind };
+        match store.read(query).await.unwrap().unwrap().value {
+            View::VolumeCopy { volume, .. } => *volume,
+            _ => panic!("missing volume"),
+        }
+    };
+    let told = volume().await;
+    assert_eq!(told.usage, Some(used));
+    assert!(told.conditions.contains(&VolumeCondition::NearlyFull));
     if closed {
         close(store, operator, controller, worker).await;
+    } else {
+        // The rest of this test needs a new share of the requests of a node.
+        tokio::time::sleep(crate::node_enrolment::MIN_HEARTBEAT).await;
+        // By now the node has to show again that it is there.
+        assert_eq!(ready().await.unwrap().permit, permit);
+        // Its host has no room to grow it now, and has it a moment later.
+        let grow = Mutation::EditVolume {
+            object: pin,
+            name: None,
+            size_bytes: Some(16384),
+            manager: Default::default(),
+        };
+        change(store, operator, Some(told.version), grow).await;
+        let grow = next().await.expect("grow");
+        let mut full = serde_json::to_value(grow).unwrap();
+        full["no_room"] = serde_json::json!(true);
+        let full = serde_json::from_value(full).unwrap();
+        let reply = rpc(1, tenant, step(Some(full))).await;
+        assert!(matches!(reply, Ok(Reply::Reported)), "{reply:?}");
+        let waits = volume().await.conditions;
+        assert!(waits.contains(&VolumeCondition::NodeFull));
+        assert!(waits.contains(&VolumeCondition::GrowthPending));
+        let reply = rpc(1, tenant, step(Some(grow))).await;
+        assert!(matches!(reply, Ok(Reply::Reported)), "{reply:?}");
+        assert_eq!(volume().await.conditions, [VolumeCondition::NearlyFull]);
     }
     let version = execution().await.resource.version;
     let result = store
@@ -436,10 +495,8 @@ pub(super) async fn writer(
     .is_err());
     assert_eq!(next().await, Some(detach));
     assert_eq!(execution().await.granted_volumes.len(), 1);
-    assert!(matches!(
-        rpc(1, tenant, step(Some(detach))).await,
-        Ok(Reply::Reported)
-    ));
+    let reply = rpc(1, tenant, step(Some(detach))).await;
+    assert!(matches!(reply, Ok(Reply::Reported)), "{reply:?}");
     assert!(execution().await.granted_volumes.is_empty());
     assert!(rpc(1, tenant, step(Some(detach))).await.is_err());
 }

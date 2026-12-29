@@ -46,6 +46,7 @@ fn main() {
             projects: None,
             steps: Vec::new(),
             blocks: 12,
+            reported: false,
             vms: 0,
             lone: false,
         })
@@ -80,6 +81,7 @@ fn main() {
             projects: None,
             steps: Vec::new(),
             blocks: 12,
+            reported: false,
             vms: 0,
             lone: false,
         })
@@ -113,6 +115,7 @@ fn main() {
             projects: None,
             steps,
             blocks: 12,
+            reported: false,
             vms: 0,
             lone: false,
         })

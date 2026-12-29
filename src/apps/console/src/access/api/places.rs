@@ -1,9 +1,13 @@
-//! Where the person was last, so the next start opens there. It is kept in the
-//! folder of the profile: each installation has its own, and it goes when the
-//! profile goes. Losing it only means a start at home, so a file that cannot be
+//! Where the person was last, so the next start opens there, and what they
+//! drew on a canvas and did not apply. It is kept in the folder of the profile:
+//! each installation has its own, and it goes when the profile goes. Losing it
+//! only means a start at home and lines to draw again, so a file that cannot be
 //! read or written is no failure to show.
 
-use std::{fs, path::PathBuf};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 use canaveral_sdk::types::Id;
 
@@ -15,6 +19,8 @@ use crate::model::route::Route;
 
 /// The screen by its name.
 const PLACE: &str = "console-place";
+/// The changes on a canvas, by account and project.
+const DRAFTS: &str = "console-drafts";
 /// The project chosen, with its organisation before it.
 const PROJECT: &str = "console-project";
 
@@ -28,9 +34,13 @@ impl Session {
 
     /// The file, and the account that is signed in. The others see no place.
     fn kept(&self, file: &str) -> Option<(PathBuf, Id)> {
-        let account = self.state.me().filter(|_| self.keeps_places)?.account.id;
-        let (profiles, name) = (self.profiles.as_ref()?, self.profile.as_ref()?);
-        Some((profiles.root().join(name.as_str()).join(file), account))
+        Some((self.in_profile(file)?, self.state.me()?.account.id))
+    }
+
+    fn in_profile(&self, file: &str) -> Option<PathBuf> {
+        let name = self.profile.as_ref().filter(|_| self.keeps_places)?;
+        let profiles = self.profiles.as_ref()?;
+        Some(profiles.root().join(name.as_str()).join(file))
     }
 
     fn read_kept(&self, file: &str) -> Option<String> {
@@ -70,4 +80,33 @@ impl Session {
     pub fn keep_project(&self, organisation: Id, project: Id) {
         self.keep(PROJECT, &format!("{organisation} {project}"));
     }
+
+    /// Each account has its own, so nobody writes over those of another. The
+    /// screen says whose they are: a lost connection does not end its drafts.
+    fn drafts(&self, account: Id, project: Id) -> Option<PathBuf> {
+        self.in_profile(&format!("{DRAFTS}-{account}-{project}"))
+    }
+
+    /// The changes of this account that waited on the canvas of this project.
+    pub fn last_drafts(&self, account: Id, project: Id) -> Option<String> {
+        fs::read_to_string(self.drafts(account, project)?).ok()
+    }
+
+    /// Keeps the changes that wait on the canvas of this project, if any do.
+    pub fn keep_drafts(&self, account: Id, project: Id, drafts: Option<&str>) {
+        let Some(file) = self.drafts(account, project) else {
+            return;
+        };
+        let _ = match drafts {
+            Some(drafts) => replace(&file, drafts),
+            None => fs::remove_file(file),
+        };
+    }
+}
+
+/// Writes a file as a whole, so that half a folder is never read.
+fn replace(file: &Path, text: &str) -> std::io::Result<()> {
+    let new = file.with_extension("new");
+    fs::write(&new, text)?;
+    fs::rename(new, file)
 }

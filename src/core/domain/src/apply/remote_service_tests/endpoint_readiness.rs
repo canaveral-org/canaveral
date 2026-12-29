@@ -273,6 +273,36 @@ impl Published {
         self.seq
     }
 
+    /// Shows the service to the members, at the address of `route`.
+    fn show_app(&mut self, route: Object) {
+        let show = Mutation::ShowApp {
+            project: route.collection.project().unwrap(),
+            service_id: self.service.id,
+            tile: AppTile {
+                name: "Photos".into(),
+                icon: AppIcon::Camera,
+                description: "Look at our pictures".into(),
+                opens: AppTarget::Address { route_id: route.id },
+            },
+        };
+        let seq = self.next();
+        let applied = at_committed_clock(&mut self.tx, command(self.owner, seq, None, show));
+        assert_eq!(applied, Applied::Empty);
+    }
+
+    /// The one app that the project shows.
+    fn app(&self) -> AppView {
+        let project = self.service.collection.project().unwrap();
+        let query = QueryKind::ShownApps { project };
+        let View::ShownApps(apps) = read_as(&self.tx, self.owner, query).unwrap() else {
+            panic!("expected the shown apps")
+        };
+        let [app] = apps.items.as_slice() else {
+            panic!("expected one app")
+        };
+        app.clone()
+    }
+
     fn permits(&self) -> [Version; 2] {
         self.works.map(|work| work.permit.id)
     }
@@ -448,6 +478,31 @@ fn ready_replicas_reach_dns_ingress_and_route_status() {
         Some(until),
         issuer_deadline(published.now(), SERVICE_OBSERVATION_STALE_SECONDS)
     );
+}
+
+/// Of two nodes with the port, one is silent.
+#[test]
+fn an_app_at_a_port_opens_where_a_node_listens() {
+    let mut published = published();
+    let key = RecordKey::IngressClaim(published.route);
+    let Some(Record::IngressClaim(mut claim)) = published.tx.get(&key).unwrap() else {
+        panic!("ingress claim")
+    };
+    let mut silent = claim.attachments[0].clone();
+    silent.node = SECOND;
+    silent.addresses = vec!["192.0.2.12".parse().unwrap()];
+    claim.attachments.insert(0, silent);
+    published.tx.put(key, Record::IngressClaim(claim)).unwrap();
+    published.show_app(published.route);
+    assert_eq!(published.app().state, AppState::Starting);
+
+    // A node is given the port before it can say that it listens.
+    published.projection();
+    let listening = [(IngressRuntimeState::Listening, vec![published.generation])];
+    published.projection_of(false, IngressObservations(listening.into()));
+    let app = published.app();
+    assert_eq!((app.state, app.since), (AppState::Works, None));
+    assert_eq!(app.url.as_deref(), Some("http://192.0.2.11:9000"));
 }
 
 #[test]
@@ -762,13 +817,12 @@ fn the_ready_set_is_in_replica_order_and_marks_an_ineligible_host() {
         [(0, HOST, true), (1, SECOND, true)]
     );
 
-    // A draining host can no longer run its replica, so the replica leaves
-    // the set altogether.
+    // A draining host keeps serving until control withdraws the replica.
     let mut draining = published.fork();
     let mut second = fixture_node(&draining.tx, SECOND);
     second.cluster.placement.draining = true;
     put_node(&mut draining.tx, second);
-    assert_eq!(ready_set(&draining.tx, draining.service), set[..1]);
+    assert_eq!(ready_set(&draining.tx, draining.service), set);
 
     // A host that still runs a ready replica but may no longer take the
     // project's work keeps the replica, marked ineligible.

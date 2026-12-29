@@ -47,6 +47,33 @@ impl Changes {
         self.1.remove(&line);
     }
 
+    /// The changes as text, to keep them until they are applied: each on a line
+    /// of its own, with what it does, the service, the volume, the folder and the
+    /// container.
+    /// `None` when nothing waits.
+    pub fn written(&self) -> Option<String> {
+        let lines = self
+            .0
+            .iter()
+            .map(|((service, volume), (change, _))| match change {
+                Change::Attach(Folder { container, path }) => {
+                    format!("attach {service} {volume} {path} {container}\n")
+                }
+                Change::Detach => format!("detach {service} {volume}\n"),
+            });
+        (!self.0.is_empty()).then(|| lines.collect())
+    }
+
+    /// Adds the changes of [`Self::written`] that are not here. What cannot be
+    /// read is left out.
+    pub fn read(&mut self, written: &str) {
+        for (line, change) in written.lines().filter_map(read_line) {
+            if !self.has(line) {
+                self.add(line, change);
+            }
+        }
+    }
+
     /// Hears which lines the canvas has drawn, when it was asked for all.
     pub fn shown(&mut self, drawn: &BTreeSet<Ends>) {
         let lines = self.0.keys().copied();
@@ -92,6 +119,12 @@ impl Changes {
 
     pub fn has(&self, line: Ends) -> bool {
         self.0.contains_key(&line)
+    }
+
+    /// Whether a service is about to get this volume.
+    pub fn attaches(&self, volume: Id) -> bool {
+        let mut changes = self.0.iter();
+        changes.any(|((_, of), (change, _))| *of == volume && matches!(change, Change::Attach(_)))
     }
 
     /// The services that change, each once.
@@ -155,6 +188,22 @@ impl Changes {
             _ => None,
         })
     }
+}
+
+fn read_line(line: &str) -> Option<(Ends, Change)> {
+    let (what, line) = line.split_once(' ')?;
+    let mut parts = line.splitn(4, ' ');
+    let ends = (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?);
+    let change = match (what, parts.next(), parts.next()) {
+        ("detach", None, None) => Change::Detach,
+        ("attach", Some(path), Some(container)) if !container.is_empty() => {
+            let path = folder(path, &BTreeSet::new()).ok()?;
+            let container = container.to_owned();
+            Change::Attach(Folder { container, path })
+        }
+        _ => return None,
+    };
+    Some((ends, change))
 }
 
 /// The folders of a container that hold a volume, without those that a draft
@@ -301,6 +350,8 @@ mod tests {
         changes.add((api, id(12)), Change::Detach);
         changes.add((web, id(13)), at("/data"));
         assert_eq!(changes.services(), BTreeSet::from([api, web]));
+        assert!(changes.attaches(id(11)));
+        assert!(!changes.attaches(id(12)), "it is taken away");
         let of_api = [(id(11), &at("/data")), (id(12), &Change::Detach)];
         assert_eq!(changes.of(api), of_api);
 
@@ -363,6 +414,55 @@ mod tests {
         changes.shown(&BTreeSet::from([hidden]));
         changes.keep(&BTreeSet::new());
         assert!(changes.is_empty());
+    }
+
+    #[test]
+    fn what_is_written_is_read_again() {
+        let mut changes = Changes::default();
+        assert_eq!(changes.written(), None);
+        changes.add((id(1), id(11)), at("/data"));
+        changes.add((id(1), id(12)), Change::Detach);
+        changes.add((id(2), id(13)), at("/files"));
+        // An edit that is on its way may still fail.
+        changes.send(id(1));
+        let written = changes.written().unwrap();
+        let mut again = Changes::default();
+        again.read(&written);
+        assert_eq!(again.all(), changes.all());
+        assert!(!again.is_sending());
+
+        // What was drawn since stays as it is.
+        let mut later = Changes::default();
+        later.add((id(1), id(11)), at("/later"));
+        later.read(&written);
+        assert_eq!(later.len(), 3);
+        assert_eq!(
+            later.of(id(1)),
+            [(id(11), &at("/later")), (id(12), &Change::Detach)]
+        );
+    }
+
+    #[test]
+    fn what_cannot_be_read_is_left_out() {
+        let (service, volume) = (id(1), id(11));
+        let mut changes = Changes::default();
+        for line in [
+            String::new(),
+            "something else".into(),
+            format!("detach {service}"),
+            format!("detach {service} {volume} "),
+            format!("attach {service} {volume}"),
+            format!("attach {service} {volume} /data"),
+            format!("attach {service} {volume} /data "),
+            format!("attach {service} {volume} /etc api"),
+            format!("attach {service} {volume} /../data api"),
+            format!("take {service} {volume}"),
+        ] {
+            changes.read(&line);
+            assert_eq!(changes.all(), [], "{line:?}");
+        }
+        changes.read(&format!("nothing\nattach {service} {volume} /data api\n"));
+        assert_eq!(changes.all(), [((service, volume), at("/data"))]);
     }
 
     #[test]

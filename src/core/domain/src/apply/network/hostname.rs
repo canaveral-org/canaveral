@@ -149,6 +149,26 @@ fn limits(reader: &impl Reader) -> StorageResult<HostnameLimits> {
     }
 }
 
+pub(in crate::apply::network) fn public_address(
+    reader: &impl Reader,
+    route: Object,
+) -> Decision<Option<PublicAddress>> {
+    let Some(claim) = claim(reader, route)?.filter(|claim| {
+        !matches!(
+            claim.state,
+            HostnameState::Withdrawing | HostnameState::Released
+        )
+    }) else {
+        return Ok(None);
+    };
+    Ok(Some(PublicAddress {
+        url: format!("https://{}", claim.hostname),
+        // The claim is active only while every node serves it. One is enough
+        // for an address that answers.
+        serving: !status(reader, &claim)?.ready_nodes.is_empty(),
+    }))
+}
+
 fn status(reader: &impl Reader, claim: &HostnameClaim) -> Decision<Box<HostnameStatus>> {
     let Some(Resource::Installation(installation)) = resource(reader, Subject::Installation)?
     else {

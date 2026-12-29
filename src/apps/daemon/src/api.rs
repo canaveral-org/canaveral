@@ -35,10 +35,12 @@ macro_rules! input {
     };
 }
 
+mod apps;
 mod capabilities;
 mod capability_display;
 mod capability_network;
 mod cluster;
+pub use cluster::machine_router;
 mod compute;
 mod container;
 mod environment;
@@ -191,6 +193,10 @@ enum Endpoint {
     IngressDelegation,
     IngressPermission,
     IngressPublication,
+    ShownApps,
+    ShownApp,
+    AppFavourite,
+    AppReport,
     Installation,
     Diagnostics,
     ModelLookup,
@@ -204,6 +210,9 @@ enum Endpoint {
     VolumeRecovery,
     ClearVolumeHold,
     DiscardVolumeCopy,
+    VolumeSnapshotPreview,
+    VolumeSnapshots,
+    VolumeSnapshot,
     Secrets,
     Secret,
     /// The writes that carry a value.
@@ -224,6 +233,7 @@ enum Endpoint {
     Nodes,
     Placement,
     WorkQueue,
+    NodeMaintenance,
     ProjectWorkQueue,
     EphemeralRequests,
     EphemeralRequest,
@@ -253,6 +263,9 @@ enum Endpoint {
     RestartNodeService,
     NodeLog,
     NodeHardware,
+    NodeNetwork,
+    SetNodeNetwork,
+    KeepNodeNetwork,
     JoinMaterial,
     RemoveNode,
     NodeIdentity,
@@ -296,6 +309,7 @@ type Binding = (OperationId, Endpoint);
 /// edits one fragment and adds one binding to that owner's group.
 const BINDINGS: &[(&str, &[Binding])] = &[
     ("access", capabilities::BINDINGS),
+    ("access", apps::BINDINGS),
     ("cluster", cluster::BINDINGS),
     ("compute", compute::BINDINGS),
     ("container", container::BINDINGS),
@@ -691,7 +705,11 @@ impl Endpoint {
             | Self::VolumeManagement
             | Self::VolumeRecovery
             | Self::ClearVolumeHold
-            | Self::DiscardVolumeCopy => Collection::Volumes {
+            | Self::DiscardVolumeCopy
+            | Self::VolumeSnapshotPreview => Collection::Volumes {
+                project: ids.project()?,
+            },
+            Self::VolumeSnapshot | Self::VolumeSnapshots => Collection::VolumeSnapshots {
                 project: ids.project()?,
             },
             Self::Secret | Self::Secrets | Self::SealSecret => Collection::Secrets {
@@ -737,6 +755,8 @@ impl Endpoint {
             | Self::VolumeRecovery
             | Self::ClearVolumeHold
             | Self::DiscardVolumeCopy
+            | Self::VolumeSnapshotPreview
+            | Self::VolumeSnapshot
             | Self::Secret
             | Self::SealSecret
             | Self::PermanentItem(_)
@@ -855,14 +875,14 @@ async fn dispatch<S: Store + 'static>(
             | Endpoint::GoBackNodeSystem
             | Endpoint::ShutDownNode
             | Endpoint::RestartNodeService
+            | Endpoint::SetNodeNetwork
+            | Endpoint::KeepNodeNetwork
     );
     if machine {
         crate::diagnostics::require_operator(&state, credentials.actor, Action::ManageCluster)
             .await?;
     }
-    let id = auth::single_header(&parts.headers, "operation-id", ErrorCode::InvalidRequest)?
-        .and_then(|value| Uuid::parse_str(value).ok())
-        .ok_or(ErrorCode::InvalidRequest)?;
+    let id = operation_id(&parts.headers)?;
     if matches!(endpoint, Endpoint::ControlMembership) {
         return cluster::manage_membership(&state, id, Request::from_parts(parts, body)).await;
     }
@@ -1053,6 +1073,12 @@ pub(crate) async fn timing_headers<S: Store>(
     Ok(())
 }
 
+fn operation_id(headers: &axum::http::HeaderMap) -> ApiResult<Uuid> {
+    auth::single_header(headers, "operation-id", ErrorCode::InvalidRequest)?
+        .and_then(|value| Uuid::parse_str(value).ok())
+        .ok_or_else(|| ErrorCode::InvalidRequest.into())
+}
+
 fn version(headers: &axum::http::HeaderMap) -> ApiResult<Option<u64>> {
     let bad = ErrorCode::InvalidRequest;
     let Some(value) = auth::single_header(headers, "if-match", bad)? else {
@@ -1175,6 +1201,8 @@ async fn get<S: Store>(
         state.diagnostics.as_ref().map(|local| &*local.offers),
     )? {
         read
+    } else if let Some(read) = apps::query(endpoint, ids)? {
+        read
     } else {
         match endpoint {
             Endpoint::OpenApi => {
@@ -1205,9 +1233,11 @@ async fn get<S: Store>(
         View::Resource(resource) => {
             timed_resource_response(state, StatusCode::OK, resource, None).await
         }
+        View::ShownApps(apps) => Ok(Json(apps).into_response()),
         View::Me(me) => Ok(Json(me).into_response()),
         View::RecoveryKey(status) => Ok(Json(status).into_response()),
         View::VolumeRecovery(status) => Ok(Json(status).into_response()),
+        View::VolumeSnapshotPreview(preview) => Ok(Json(preview).into_response()),
         View::NodeUsage(usage) => Ok(Json(usage).into_response()),
         View::JoinMaterial(mut material) => {
             if let Some(probe) = state
@@ -1229,6 +1259,7 @@ async fn get<S: Store>(
             Ok(Json(material).into_response())
         }
         View::WorkQueue(queue) => Ok(Json(queue).into_response()),
+        View::NodeMaintenance(report) => Ok(Json(report).into_response()),
         View::Placement(explanation) => Ok(Json(explanation).into_response()),
         View::EphemeralPlacement(explanation) => Ok(Json(explanation).into_response()),
         View::EphemeralChoices(items) => {
@@ -1625,6 +1656,7 @@ mod tests {
                 "environment" => {
                     environment::query(endpoint, &ids, None).map(|read| read.is_some())
                 }
+                "apps" => apps::query(endpoint, &ids).map(|read| read.is_some()),
                 _ => unreachable!(),
             };
             return read.unwrap_or(true);
@@ -1641,6 +1673,7 @@ mod tests {
             "compute" => compute::mutation(endpoint, &method, &ids, request).await,
             "container" => container::mutation(endpoint, &method, &ids, request).await,
             "environment" => environment::mutation(endpoint, &method, &ids, request).await,
+            "apps" => apps::mutation(endpoint, &method, &ids, request).await,
             _ => unreachable!(),
         };
         decoded.is_ok()
@@ -1692,6 +1725,11 @@ mod tests {
         adapter_serves_its_group("environment", environment::BINDINGS, environment::SPECIAL).await;
     }
 
+    #[tokio::test]
+    async fn apps_adapter_serves_every_app_operation() {
+        adapter_serves_its_group("apps", apps::BINDINGS, apps::SPECIAL).await;
+    }
+
     fn group_ids(group: &[Binding]) -> Vec<&str> {
         let mut ids: Vec<&str> = group.iter().map(|(id, _)| id.as_str()).collect();
         ids.sort_unstable();
@@ -1712,8 +1750,10 @@ mod tests {
                     "createDatabase",
                     "createSecret",
                     "createVolume",
+                    "createVolumeSnapshot",
                     "deleteSecret",
                     "deleteVolume",
+                    "deleteVolumeSnapshot",
                     "discardVolumeCopy",
                     "editVolume",
                     "getDatabase",
@@ -1721,12 +1761,15 @@ mod tests {
                     "getSecret",
                     "getVolume",
                     "getVolumeRecovery",
+                    "getVolumeSnapshot",
                     "listDatabases",
                     "listModels",
                     "listSecrets",
+                    "listVolumeSnapshots",
                     "listVolumes",
                     "lookUpModel",
                     "manageVolume",
+                    "previewVolumeSnapshot",
                     "removeModel",
                     "replaceSecret",
                     "setModelNodes",

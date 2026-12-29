@@ -9,7 +9,7 @@ paths:
       summary: List service resources
       x-authorization:
         - action: read_permanent
-          actors: [project_admin, member, project_key]
+          actors: [project_admin, project_key]
           scope: project
       security:
         - sessionCookie: []
@@ -48,7 +48,7 @@ paths:
       summary: Read service resource
       x-authorization:
         - action: read_permanent
-          actors: [project_admin, member, project_key]
+          actors: [project_admin, project_key]
           scope: project
         - action: read_service_output
           actors: [project_admin, project_key]
@@ -511,6 +511,8 @@ paths:
         checks access, picks a copy and connects to it before it accepts the upgrade, so
         every refusal is a plain HTTP problem: client_port_closed, client_no_healthy_copy,
         client_host_unreachable, client_connection_refused or client_connection_limit.
+        A project member reaches only a service that the project shows to its members. Any
+        other service is not_found to them.
 
         There is no first request. An open event confirms readiness. Binary frames contain
         between 1 and 32768 bytes and must fit within available send credit. A half_close
@@ -769,6 +771,9 @@ components:
         stopped:
           type: boolean
           description: While true no replica runs and nothing is reserved. Every setting, volume and the number of replicas stay. Omitted or false means the service runs; reads omit it then.
+        internetAccess:
+          type: boolean
+          description: While true the containers of this service may open connections to the internet (TCP and UDP over IPv4). It gives no access to a host, a private network or another project. A replica is placed only on a host with a verified internet connection. A change replaces the replicas. Omitted or false means no internet access; reads omit it then.
     ServiceReplicaSteps:
       type: object
       additionalProperties: false

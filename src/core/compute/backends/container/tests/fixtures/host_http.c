@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/time.h>
 #include <time.h>
@@ -284,12 +285,30 @@ static int leave_cleanly(int directory) {
     return fd < 0 || fsync(fd) || fsync(directory) ? 86 : 0;
 }
 
+/* The one secret of the service: readable by this user alone, and fixed. */
+/* The text is shifted by one, so that a search for the value on the host */
+/* does not find this program. */
+static int has_secret(void) {
+    const char shifted[] = "tzouifujd!gjyuvsf!tfdsfu";
+    const char path[] = "/run/secrets/fixture-token";
+    char actual[sizeof shifted];
+    struct stat info;
+    int fd = open(path, O_RDONLY | O_NOFOLLOW);
+    if (fd < 0 || fstat(fd, &info) || info.st_uid != getuid() || (info.st_mode & 07777) != 0400 ||
+        read(fd, actual, sizeof actual) != (ssize_t)(sizeof shifted - 1) || close(fd)) return 0;
+    for (size_t index = 0; index < sizeof shifted - 1; ++index)
+        if (actual[index] + 1 != shifted[index]) return 0;
+    return open(path, O_WRONLY) < 0
+        && open("/run/secrets/another", O_CREAT | O_WRONLY, 0600) < 0;
+}
+
 /* Start once, then require a fresh execution to reopen the same copy. */
 /* With `hold`, the first run keeps writing to the volume until it is killed. */
 /* With `term`, it ends on SIGTERM and the next run needs what it left. */
 static int persist(int hold, int term) {
     const char *greeting = getenv("FIXTURE_GREETING");
     if (greeting == NULL || strcmp(greeting, "hello from the service")) return 85;
+    if (!has_secret()) return 88;
     const char value[] = "fixture-volume-marker\n";
     int directory = open("/data", O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
     if (directory < 0) return 80;
@@ -385,8 +404,33 @@ static int count(void) {
     }
 }
 
+/* Fill the volume, and go on once somebody made room in it. */
+static int full(void) {
+    static char block[1 << 20];
+    const char value[] = "fixture-volume-marker\n";
+    const struct timespec retry = { .tv_nsec = 100000000 };
+    int directory = open("/data", O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+    if (directory < 0) return 80;
+    int marker = openat(directory, "marker", O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW, 0600);
+    int fd = openat(directory, "bulk", O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW, 0600);
+    if (marker < 0 || fd < 0) return 81;
+    unsigned written = 0;
+    for (; write(fd, block, sizeof block) == (ssize_t)sizeof block; ++written)
+        if (written == 64) return 82;
+    if (write(fd, block, sizeof block) >= 0 || errno != ENOSPC || written < 8) return 83;
+    if (fsync(fd) || close(fd)) return 84;
+    if (openat(directory, "full", O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW, 0600) < 0) return 85;
+    for (unsigned attempt = 0; !faccessat(directory, "bulk", F_OK, 0); ++attempt) {
+        if (attempt == 900) return 86;
+        (void)nanosleep(&retry, NULL);
+    }
+    if (!write_stdio(marker, value, sizeof value - 1) || fsync(marker)) return 87;
+    return write_stdio(STDOUT_FILENO, value, sizeof value - 1) ? 0 : 88;
+}
+
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "count")) return count();
+    if (argc == 2 && !strcmp(argv[1], "persist-full")) return full();
     if (argc == 2 && !strcmp(argv[1], "persist-grow")) return grow();
     if (argc == 2 && !strcmp(argv[1], "persist")) return persist(0, 0);
     if (argc == 2 && !strcmp(argv[1], "persist-hold")) return persist(1, 0);

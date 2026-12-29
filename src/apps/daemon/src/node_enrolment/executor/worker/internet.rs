@@ -1,13 +1,14 @@
 //! Keeps the node's internet link prepared on a routed host. The link exists
 //! only beside a mesh worker that admits it, and its way out is checked again
-//! after every routing or firewall change of the machine. It stays closed: no
-//! workload can ask for the internet yet, and opening it changes how the
+//! after every routing or firewall change of the machine. It is open only
+//! while a workload that asks is here, because opening it changes how the
 //! machine treats every connection. No outcome here affects the mesh, or a
 //! workload that did not ask.
 
 use super::*;
 use mesh::InternetLink;
 use network::{Internet, InternetChanges, InternetPath, InternetTools, Tool};
+use std::sync::Condvar;
 
 /// How soon a change in the mesh's report is seen. A change of the machine
 /// ends the wait at once.
@@ -24,9 +25,12 @@ const RETRY: Duration = Duration::from_secs(2);
 const LONGEST_RETRY: Duration = Duration::from_secs(64);
 /// Between looks at a machine that keeps changing.
 const PAUSE: Duration = Duration::from_millis(100);
+/// How long a launch waits for the link it asked for. Opening takes well
+/// under a second.
+pub(super) const OPENING: Duration = Duration::from_secs(10);
 
 trait Link {
-    fn prepare(&mut self, nodes: &[Ipv4Addr]) -> Result<Internet, network::Error>;
+    fn check(&mut self, nodes: &[Ipv4Addr], asked: bool) -> Result<Internet, network::Error>;
     fn close(&mut self) -> Result<(), network::Error>;
     fn remove(&mut self) -> Result<(), network::Error>;
 }
@@ -37,14 +41,18 @@ fn iptables() -> Result<Option<Tool>, network::Error> {
 }
 
 impl Link for InternetPath {
-    fn prepare(&mut self, nodes: &[Ipv4Addr]) -> Result<Internet, network::Error> {
+    fn check(&mut self, nodes: &[Ipv4Addr], asked: bool) -> Result<Internet, network::Error> {
         match iptables() {
             Ok(tool) => self.use_iptables(tool),
             Err(error) => {
                 return Err(Link::close(self).map_or(network::Error::InternetNotClosed, |()| error));
             }
         }
-        self.prepare(&network::PUBLIC_RESOLVERS, nodes)
+        if asked {
+            self.open(&network::PUBLIC_RESOLVERS, nodes)
+        } else {
+            self.prepare(&network::PUBLIC_RESOLVERS, nodes)
+        }
     }
 
     fn close(&mut self) -> Result<(), network::Error> {
@@ -73,6 +81,8 @@ struct Keeper<L> {
     /// the mesh has named them, and there is no new link before that.
     nodes: Option<BTreeSet<Ipv4Addr>>,
     state: Option<State>,
+    /// Whether a workload here asks for the internet.
+    asked: bool,
     /// Whether the mesh worker is one that closes the mesh over a link.
     refused: bool,
     /// Something changed that no check has seen.
@@ -88,11 +98,21 @@ impl<L: Link> Keeper<L> {
             link,
             nodes: None,
             state: None,
+            asked: false,
             refused: false,
             changed: false,
             last: None,
             failures: 0,
             next: now,
+        }
+    }
+
+    /// The first workload that asks does not wait for the next check, and a
+    /// link nobody needs any more closes at once.
+    fn ask(&mut self, asked: bool, now: std::time::Instant) {
+        if self.asked != asked {
+            self.asked = asked;
+            self.next = now;
         }
     }
 
@@ -141,7 +161,7 @@ impl<L: Link> Keeper<L> {
             return;
         }
         let nodes: Vec<_> = nodes.iter().copied().collect();
-        let checked = self.link.prepare(&nodes);
+        let checked = self.link.check(&nodes, self.asked);
         self.last = Some(now);
         self.record(checked.map(State::Checked), now);
     }
@@ -162,7 +182,11 @@ impl<L: Link> Keeper<L> {
             return;
         }
         match result {
-            Ok(State::Checked(Internet::Ready | Internet::Open)) => tracing::info!(
+            Ok(State::Checked(Internet::Open)) => tracing::info!(
+                condition = "host_executor_internet_link_open",
+                "the internet link is open for a service that asks for it"
+            ),
+            Ok(State::Checked(Internet::Ready)) => tracing::info!(
                 condition = "host_executor_internet_link_ready",
                 "this machine has an isolated way to the internet for services that ask for it"
             ),
@@ -203,7 +227,7 @@ fn open_path(host: &Host, settings: &routed::Settings) -> Result<InternetPath, F
     };
     InternetPath::new(
         tools,
-        settings.namespace(host.daemon)?,
+        settings.namespace(host.daemon())?,
         host.queue.subject.node_id,
         &host.settings.network_root,
     )
@@ -226,7 +250,12 @@ fn unwatched(link: &mut impl Link, error: std::io::Error) -> Failure {
     engine_unavailable(error)
 }
 
-fn poll(host: &Host, settings: &routed::Settings, held: &Mutex<Held>) -> Result<(), Failure> {
+/// What the link offers after this look at it, if it was checked.
+fn poll(
+    host: &Host,
+    settings: &routed::Settings,
+    held: &Mutex<Held>,
+) -> Result<Option<Internet>, Failure> {
     let taken = held.lock().map_err(|_| crypto_error())?.take();
     let (mut keeper, changes) = match taken {
         Some(held) => held,
@@ -237,17 +266,165 @@ fn poll(host: &Host, settings: &routed::Settings, held: &Mutex<Held>) -> Result<
             (Keeper::new(path, std::time::Instant::now()), changes)
         }
     };
-    let wait = if keeper.changed { Duration::ZERO } else { WAIT };
+    let asked = host.internet.asked();
+    let wait = if keeper.changed || keeper.asked != asked {
+        Duration::ZERO
+    } else {
+        WAIT
+    };
     let changed = changes
         .wait(wait)
         .map_err(|error| unwatched(&mut keeper.link, error))?;
     let mesh = mesh::internet_link(&settings.mesh_runtime, &host.state_dir, host.daemon_uid());
-    keeper.step(changed, mesh, std::time::Instant::now());
+    let now = std::time::Instant::now();
+    keeper.ask(asked, now);
+    keeper.step(changed, mesh, now);
+    let offered = match keeper.state {
+        Some(State::Checked(offered)) => Some(offered),
+        _ => None,
+    };
     if keeper.changed {
         std::thread::sleep(PAUSE);
     }
     *held.lock().map_err(|_| crypto_error())? = Some((keeper, changes));
-    Ok(())
+    Ok(offered)
+}
+
+/// The link as the rest of the executor sees it.
+#[derive(Default)]
+pub(super) struct Access(Mutex<Shared>, Condvar);
+
+#[derive(Default)]
+struct Shared {
+    /// The copies here that ask for the internet, from before their launch
+    /// until they ended.
+    asking: usize,
+    offered: Option<Internet>,
+}
+
+impl Access {
+    fn shared(&self) -> std::sync::MutexGuard<'_, Shared> {
+        // Both fields are whole at any time.
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Whether the link has to be open. Once nobody asks it closes, so the
+    /// next copy that asks waits until it is open again.
+    fn asked(&self) -> bool {
+        let mut shared = self.shared();
+        if shared.asking == 0 && shared.offered == Some(Internet::Open) {
+            shared.offered = Some(Internet::Ready);
+        }
+        shared.asking > 0
+    }
+
+    fn offer(&self, offered: Option<Internet>) {
+        self.shared().offered = offered;
+        self.1.notify_all();
+    }
+
+    /// Ask for the link for one copy, or refuse at once where the last check
+    /// found no way out.
+    pub(super) fn ask(self: &Arc<Self>) -> Result<Asking, Failure> {
+        let mut shared = self.shared();
+        if !matches!(shared.offered, Some(Internet::Ready | Internet::Open)) {
+            return Err(local(UNAVAILABLE));
+        }
+        shared.asking += 1;
+        Ok(Asking(Arc::clone(self)))
+    }
+
+    /// Ask for a copy that runs since before this executor started. It goes
+    /// on whether or not there is a link, and gets the link back once a check
+    /// allows it.
+    pub(super) fn still_asks(self: &Arc<Self>) -> Asking {
+        self.shared().asking += 1;
+        Asking(Arc::clone(self))
+    }
+}
+
+const UNAVAILABLE: &str = "host_executor_internet_unavailable";
+
+/// Keeps the link open for one copy.
+pub(super) struct Asking(Arc<Access>);
+
+impl Asking {
+    /// Returns once the link is open. The network refuses the copy without
+    /// one, and this names the reason.
+    pub(super) fn opened(&self, limit: Duration) -> Result<(), Failure> {
+        let waits = |shared: &mut Shared| shared.offered == Some(Internet::Ready);
+        let (shared, _) = self
+            .0
+             .1
+            .wait_timeout_while(self.0.shared(), limit, waits)
+            .map_err(engine_unavailable)?;
+        match shared.offered {
+            Some(Internet::Open) => Ok(()),
+            _ => Err(local(UNAVAILABLE)),
+        }
+    }
+}
+
+impl Drop for Asking {
+    fn drop(&mut self) {
+        self.0.shared().asking -= 1;
+    }
+}
+
+/// Tells the daemon whether this machine can offer the internet, and repeats
+/// it until the daemon can read it. It only keeps the control node from
+/// placing a service here for nothing: the executor itself goes by the link.
+struct Announcer<P> {
+    publish: P,
+    /// What the daemon can read. The executor starts without a checked link.
+    told: Option<bool>,
+}
+
+impl<P: Fn(bool) -> Result<(), Failure>> Announcer<P> {
+    fn new(publish: P) -> Self {
+        Self {
+            publish,
+            told: Some(false),
+        }
+    }
+
+    fn tell(&mut self, ready: bool) {
+        if self.told == Some(ready) {
+            return;
+        }
+        match (self.publish)(ready) {
+            Ok(()) => self.told = Some(ready),
+            Err(error) => {
+                if self.told.take().is_some() {
+                    tracing::warn!(
+                        condition = "host_executor_features_unpublished",
+                        %error,
+                        "executor could not tell its daemon about the internet link"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Only a service that asks gets a way out. The control node authorizes each
+/// launch over the whole spec, so nothing on this machine can ask for it.
+pub(super) fn egress(spec: &PermanentSpec) -> network::Egress {
+    match &spec.workload {
+        PermanentConfig::Service(service) if service.internet_access => network::Egress::Outbound,
+        _ => network::Egress::None,
+    }
+}
+
+impl Host {
+    fn publish_internet(&self, ready: bool) -> Result<(), Failure> {
+        match &self.served {
+            Some(served) => served.publish_features(ready).map_err(engine_unavailable),
+            None => super::super::publish_features(&self.queue.root, ready),
+        }
+    }
 }
 
 /// Keep the link on a thread of its own, or nothing on a host without the
@@ -258,11 +435,21 @@ pub(super) fn keep(host: &Host) -> Result<Option<threads::Polling>, Failure> {
     }
     let (host, held) = (host.clone(), Mutex::new(None));
     let failed = std::sync::atomic::AtomicBool::new(false);
+    let announcer = {
+        let host = host.clone();
+        Mutex::new(Announcer::new(move |ready| host.publish_internet(ready)))
+    };
     threads::Polling::start(&threads::INTERNET_LINK, move || {
         let Some(settings) = &host.settings.routed_network else {
             return;
         };
         let result = poll(&host, settings, &held);
+        // A link nobody can check is no offer.
+        let offered = result.as_ref().ok().copied().flatten();
+        host.internet.offer(offered);
+        if let Ok(mut announcer) = announcer.lock() {
+            announcer.tell(matches!(offered, Some(Internet::Ready | Internet::Open)));
+        }
         let before = failed.swap(result.is_err(), std::sync::atomic::Ordering::Relaxed);
         if let Err(error) = result {
             if !before {
@@ -284,6 +471,102 @@ mod tests {
     use super::*;
     use network::InternetBlock;
 
+    #[test]
+    fn the_link_opens_for_the_first_that_asks_and_closes_after_the_last() {
+        let now = std::time::Instant::now();
+        let mut keeper = Keeper::new(Fake::default(), now);
+        keeper.step(false, nodes(3), now);
+        for (asked, call) in [(true, "open [192.0.2.3]"), (false, "prepare [192.0.2.3]")] {
+            calls(&mut keeper);
+            for _ in 0..2 {
+                keeper.ask(asked, now);
+                keeper.step(false, InternetLink::Unknown, now);
+            }
+            assert_eq!(calls(&mut keeper), [call]);
+        }
+    }
+
+    #[test]
+    fn a_copy_that_asks_starts_only_beside_an_open_link() {
+        let access = Arc::new(Access::default());
+        let short = Duration::from_millis(1);
+        for offered in [None, Some(Internet::Closed(InternetBlock::NoRoute))] {
+            access.offer(offered);
+            assert!(access.ask().is_err(), "{offered:?}");
+        }
+        assert!(!access.asked(), "a refused copy asks for nothing");
+        access.offer(Some(Internet::Ready));
+        let (first, second) = (access.ask().unwrap(), access.ask().unwrap());
+        assert!(access.asked());
+        assert!(
+            first.opened(short).is_err(),
+            "the link did not open in time"
+        );
+        std::thread::scope(|scope| {
+            let waiting = scope.spawn(|| second.opened(OPENING));
+            access.offer(Some(Internet::Open));
+            waiting.join().unwrap().unwrap();
+        });
+        // It closed while the images were on their way.
+        access.offer(None);
+        assert!(first.opened(OPENING).is_err());
+        drop(first);
+        assert!(access.asked());
+        access.offer(Some(Internet::Open));
+        drop(second);
+        assert!(!access.asked());
+        // The link is closing now, although the last check left it open.
+        assert!(access.ask().unwrap().opened(short).is_err());
+    }
+
+    #[test]
+    fn a_copy_from_before_a_restart_gets_its_link_back() {
+        let access = Arc::new(Access::default());
+        let running = access.still_asks();
+        assert!(access.asked(), "before any check");
+        access.offer(Some(Internet::Closed(InternetBlock::NoRoute)));
+        assert!(access.asked(), "it still runs");
+        drop(running);
+        assert!(!access.asked());
+    }
+
+    #[test]
+    fn only_a_service_with_the_setting_gets_a_way_out() {
+        let (_, dispatch) = crate::node_enrolment::executor::tests::fixture();
+        let mut spec = dispatch.spec;
+        assert_eq!(egress(&spec), network::Egress::None);
+        let PermanentConfig::Service(service) = &mut spec.workload else {
+            panic!("a service");
+        };
+        service.internet_access = true;
+        assert_eq!(egress(&spec), network::Egress::Outbound);
+    }
+
+    #[test]
+    fn the_daemon_hears_each_change_until_it_can_read_it() {
+        let (said, broken) = (std::cell::RefCell::new(vec![]), std::cell::Cell::new(false));
+        let mut announcer = Announcer::new(|ready| {
+            said.borrow_mut().push(ready);
+            if broken.get() {
+                return Err(crypto_error());
+            }
+            Ok(())
+        });
+        announcer.tell(false);
+        assert!(said.borrow().is_empty());
+        announcer.tell(true);
+        announcer.tell(true);
+        assert_eq!(said.take(), [true]);
+        // The link closes, and the news must not get lost.
+        broken.set(true);
+        announcer.tell(false);
+        announcer.tell(false);
+        broken.set(false);
+        announcer.tell(false);
+        announcer.tell(false);
+        assert_eq!(said.take(), [false; 3]);
+    }
+
     #[derive(Default)]
     struct Fake {
         calls: Vec<String>,
@@ -291,8 +574,9 @@ mod tests {
     }
 
     impl Link for Fake {
-        fn prepare(&mut self, nodes: &[Ipv4Addr]) -> Result<Internet, network::Error> {
-            self.calls.push(format!("prepare {nodes:?}"));
+        fn check(&mut self, nodes: &[Ipv4Addr], asked: bool) -> Result<Internet, network::Error> {
+            let check = if asked { "open" } else { "prepare" };
+            self.calls.push(format!("{check} {nodes:?}"));
             if self.broken {
                 return Err(network::Error::Engine);
             }

@@ -54,6 +54,7 @@ pub(crate) fn create_service(project: ProjectScope, id: u128) -> Mutation {
                     environment: None,
                 }],
                 stopped: false,
+                internet_access: false,
             }),
         }),
         manager: PermanentManager::Direct,
@@ -252,8 +253,9 @@ pub(crate) fn logged(path: &Path, id: u128) -> Option<String> {
 }
 
 /// The state a member left at schema 57 is kept: what they built, their
-/// receipts and their role. From schema 58 on they can read and borrow, and
-/// neither a retry of an earlier build nor a new one is accepted from them.
+/// receipts and their role. From schema 58 on they can borrow, and
+/// since `before_shown_apps` they no longer see what was built. Neither a retry
+/// of an earlier build nor a new one is accepted from them.
 #[tokio::test]
 async fn an_upgrade_keeps_a_members_work_and_ends_their_right_to_build() {
     let directory = tempdir().unwrap();
@@ -306,27 +308,27 @@ async fn an_upgrade_keeps_a_members_work_and_ends_their_right_to_build() {
         forbidden
     );
     assert_eq!(bounds(&store).await, before);
-    let read = |kind| {
+    let read = |actor, kind| {
         store.read(Query {
-            actor: member,
+            actor,
             at: AT,
             kind,
         })
     };
     let kept = service(project, 820);
-    let View::Resource(Resource::Permanent(value)) = read(QueryKind::Get(Subject::Object(kept)))
-        .await
-        .unwrap()
-        .unwrap()
-        .value
+    let get = QueryKind::Get(Subject::Object(kept));
+    let View::Resource(Resource::Permanent(value)) =
+        read(operator(), get.clone()).await.unwrap().unwrap().value
     else {
         panic!("the member's service is gone");
     };
     assert_eq!(value.state, PermanentState::Desired);
-    assert_eq!(
-        read(QueryKind::ServiceOutput(kept)).await.unwrap().err(),
-        Some(ErrorCode::Forbidden)
-    );
+    for kind in [get, QueryKind::ServiceOutput(kept)] {
+        assert_eq!(
+            read(member, kind).await.unwrap().err(),
+            Some(ErrorCode::NotFound)
+        );
+    }
     resource(
         &store,
         command(
@@ -396,6 +398,31 @@ async fn an_acknowledged_build_survives_an_upgrade_that_lost_its_rows() {
         matches!(acknowledged, Outcome::V1(Applied::Resource(_))),
         "{acknowledged:?}"
     );
+    // A member could also change what was there.
+    let Outcome::V1(Applied::Resource(Resource::Permanent(original))) = acknowledged else {
+        unreachable!()
+    };
+    let edited = store
+        .raft
+        .client_write(earlier_entry(command(
+            member,
+            8099,
+            Some(original.version),
+            Mutation::EditPermanent {
+                object: service(project, 820),
+                patch: serde_json::json!({"name": "renamed"}),
+                manager: PermanentManager::Direct,
+            },
+        )))
+        .await
+        .unwrap()
+        .data
+        .unwrap();
+    assert!(
+        matches!(&edited, Outcome::V1(Applied::Resource(Resource::Permanent(value)))
+            if value.spec.name == "renamed"),
+        "{edited:?}"
+    );
     // The earlier rule also let a member hold the permission to publish.
     let permission = Mutation::SetIngressPermission {
         member: Object {
@@ -428,12 +455,16 @@ async fn an_acknowledged_build_survives_an_upgrade_that_lost_its_rows() {
     set_schema(&lost, before_gate::SCHEMA_VERSION);
     let store = SqliteStore::open(&lost, marker).await.unwrap();
     let forbidden = Outcome::from(Applied::Rejected(ErrorCode::Forbidden));
-    let service = Query {
-        actor: member,
+    let service = |actor| Query {
+        actor,
         at: AT,
         kind: QueryKind::Get(Subject::Object(service(project, 820))),
     };
-    assert!(store.read(service).await.unwrap().is_ok());
+    assert!(store.read(service(operator())).await.unwrap().is_ok());
+    assert_eq!(
+        store.read(service(member)).await.unwrap().err(),
+        Some(ErrorCode::NotFound)
+    );
     assert_eq!(committed_rows(&store).await, expected);
 
     for (seq, refused) in [(8100, 820), (8102, 822)] {

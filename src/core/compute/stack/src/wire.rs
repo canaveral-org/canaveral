@@ -64,9 +64,10 @@ impl Support {
         Self {
             images: schemas.get("RegistryImageRef").is_some(),
             environment: has("PermanentContainer", "environment"),
+            clients: has("PermanentServicePort", "clients"),
             volumes: has("VolumeSpec", "name") && has("VolumeResource", "managedBy"),
+            internet: has("PermanentServiceConfig", "internetAccess"),
             // The API has no form for these yet.
-            internet: false,
             secrets: false,
         }
     }
@@ -107,8 +108,13 @@ pub fn change_body(stack: &Stack, owner: Uuid, item: &Item, ids: &Ids) -> Option
             fields.remove("name");
             fields.remove("placement");
         }
-        // Leaving it out is how the API says that a service runs.
-        Kind::Service => body["spec"]["workload"]["config"]["stopped"] = Value::Null,
+        Kind::Service => {
+            let config = body.pointer_mut("/spec/workload/config")?.as_object_mut()?;
+            // Leaving it out is how the API says that a service runs, and that it
+            // has no internet access.
+            config.insert("stopped".into(), Value::Null);
+            config.entry("internetAccess").or_insert(Value::Null);
+        }
         Kind::Route => {
             let config = body.pointer_mut("/spec/workload/config")?;
             let absent = match stack.routes.get(&item.name)?.listener {
@@ -133,18 +139,22 @@ fn service(service: &Service, ids: &Ids) -> Option<Value> {
         architecture,
         replicas,
         stopped: _,
-        internet: _,
+        internet,
         containers,
     } = service;
     let containers = containers
         .iter()
         .map(|(name, spec)| container(name, spec, ids))
         .collect::<Option<Vec<_>>>()?;
-    Some(json!({
+    let mut config = json!({
         "architecture": architecture.word(),
         "replicas": replicas,
         "containers": containers,
-    }))
+    });
+    if *internet {
+        config["internetAccess"] = json!(true);
+    }
+    Some(config)
 }
 
 fn container(name: &str, container: &Container, ids: &Ids) -> Option<Value> {
@@ -158,6 +168,7 @@ fn container(name: &str, container: &Container, ids: &Ids) -> Option<Value> {
         args,
         environment,
         ports,
+        clients,
         health,
         restart,
         volumes,
@@ -178,7 +189,14 @@ fn container(name: &str, container: &Container, ids: &Ids) -> Option<Value> {
         .collect::<Option<Vec<_>>>()?;
     let ports: Vec<_> = ports
         .iter()
-        .map(|(name, port)| json!({"name": name, "port": port}))
+        .map(|(name, port)| {
+            // Leaving it out is how the API says that a port is closed.
+            if clients.contains(name) {
+                json!({"name": name, "port": port, "clients": true})
+            } else {
+                json!({"name": name, "port": port})
+            }
+        })
         .collect();
     let mut body = json!({
         "name": name,
@@ -413,6 +431,8 @@ struct ServiceConfig {
     replicas: u16,
     #[serde(default)]
     stopped: bool,
+    #[serde(default)]
+    internet_access: bool,
     containers: Vec<ContainerConfig>,
 }
 
@@ -469,6 +489,7 @@ struct Amounts {
 struct Port {
     name: String,
     port: u16,
+    clients: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -543,7 +564,7 @@ fn read_service(config: Value, volumes: &Names<'_>, by: Manager) -> Result<Servi
         architecture: word(&config.architecture, Architecture::from_word)?,
         replicas: config.replicas,
         stopped: config.stopped,
-        internet: false,
+        internet: config.internet_access,
         containers,
     })
 }
@@ -597,6 +618,12 @@ fn read_container(
             .environment
             .into_iter()
             .map(|variable| (variable.name, variable.value))
+            .collect(),
+        clients: container
+            .ports
+            .iter()
+            .filter(|port| port.clients == Some(true))
+            .map(|port| port.name.clone())
             .collect(),
         ports: container
             .ports

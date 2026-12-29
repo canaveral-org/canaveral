@@ -311,6 +311,12 @@ components:
                   - shared_web_listener_required
                   - shared_web_listener_in_use
                   - recovery_key_nonce_used
+                  - volume_snapshot_in_progress
+                  - volume_snapshot_in_use
+                  - volume_snapshot_not_ready
+                  - volume_snapshot_unsupported
+                  - app_limit
+                  - app_target_invalid
                 status:
                   const: 409
       description: Operation or resource conflict
@@ -702,6 +708,34 @@ components:
       - offset
       - limit
       type: object
+    AppFavourite:
+      additionalProperties: false
+      properties:
+        favourite:
+          type: boolean
+      required:
+      - favourite
+      type: object
+    AppIcon:
+      description: A drawing from Canaveral's own set.
+      enum:
+      - app
+      - book
+      - calendar
+      - camera
+      - chart
+      - chat
+      - checklist
+      - code
+      - document
+      - folder
+      - game
+      - home
+      - mail
+      - music
+      - shop
+      - video
+      type: string
     AppId:
       additionalProperties: false
       properties:
@@ -821,6 +855,64 @@ components:
       - entries
       - cursor
       - skipped
+      type: object
+    AppState:
+      description: starting is an app that has not worked yet, updating is one whose new version has not worked yet, and broken is one that stopped or did not come up in ten minutes.
+      enum:
+      - works
+      - starting
+      - updating
+      - broken
+      type: string
+    AppTarget:
+      description: What opens. A port opens through Canaveral; an address is a public route of the project.
+      oneOf:
+      - additionalProperties: false
+        properties:
+          kind:
+            const: port
+          port:
+            maxLength: 63
+            minLength: 1
+            pattern: ^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$
+            type: string
+        required:
+        - kind
+        - port
+        type: object
+      - additionalProperties: false
+        properties:
+          kind:
+            const: address
+          routeId:
+            $ref: '#/components/schemas/Id'
+        required:
+        - kind
+        - routeId
+        type: object
+    AppTile:
+      additionalProperties: false
+      properties:
+        description:
+          description: One sentence that says what the app is for.
+          maxLength: 160
+          minLength: 1
+          pattern: '[^\s]'
+          type: string
+        icon:
+          $ref: '#/components/schemas/AppIcon'
+        name:
+          maxLength: 64
+          minLength: 1
+          pattern: '[^\s]'
+          type: string
+        opens:
+          $ref: '#/components/schemas/AppTarget'
+      required:
+      - name
+      - icon
+      - description
+      - opens
       type: object
     BearerSession:
       additionalProperties: false
@@ -2894,6 +2986,10 @@ components:
       - volume_detach_held
       - volume_report_stale
       - volume_report_authority
+      - volume_snapshot_in_progress
+      - volume_snapshot_in_use
+      - volume_snapshot_not_ready
+      - volume_snapshot_unsupported
       - secret_quota
       - secret_in_use
       - secret_unresolved
@@ -2937,6 +3033,8 @@ components:
       - membership_fanout_exceeded
       - last_owner
       - last_admin
+      - app_limit
+      - app_target_invalid
       - last_operator
       - cursor_expired
       - version_conflict
@@ -4077,6 +4175,32 @@ components:
       - secret:write
       - client:connect
       type: string
+    LeavingHow:
+      description: 'moves: another copy serves elsewhere before this one stops. waits_with_data: its data is on this node, so it stops last and starts again when the node is back. stops: a virtual machine, which stops at once. ends: borrowed work, which ends by itself.'
+      enum:
+      - moves
+      - waits_with_data
+      - stops
+      - ends
+      type: string
+    LeavingWork:
+      additionalProperties: false
+      description: Borrowed work ends at the latest at the time in until, unless it is renewed.
+      properties:
+        how:
+          $ref: '#/components/schemas/LeavingHow'
+        onlyCopy:
+          description: The app has no other copy.
+          type: boolean
+        until:
+          $ref: '#/components/schemas/Timestamp'
+        work:
+          $ref: '#/components/schemas/WorkRef'
+      required:
+      - work
+      - how
+      - onlyCopy
+      type: object
     LifecycleSnapshot:
       additionalProperties: false
       description: Reserved. lifecycle.snapshot returns capability_unsupported.
@@ -4094,6 +4218,27 @@ components:
           type: string
       required:
       - snapshot
+      type: object
+    MaintenanceBlockReason:
+      description: 'other_node_down: another node is not back. other_node_draining: another node is being emptied. control_majority: too few nodes with the control role would be left. app_not_ready: a copy of an app on another node, or on none, does not serve. no_room: a copy that runs here fits on no other node.'
+      enum:
+      - other_node_down
+      - other_node_draining
+      - control_majority
+      - app_not_ready
+      - no_room
+      type: string
+    MaintenanceBlocker:
+      additionalProperties: false
+      properties:
+        nodeId:
+          $ref: '#/components/schemas/Id'
+        reason:
+          $ref: '#/components/schemas/MaintenanceBlockReason'
+        work:
+          $ref: '#/components/schemas/WorkRef'
+      required:
+      - reason
       type: object
     Me:
       additionalProperties: false
@@ -5026,6 +5171,69 @@ components:
       - refused
       - undelivered
       - unknown
+    NodeMaintenance:
+      additionalProperties: false
+      properties:
+        blockers:
+          description: Empty when nothing outside this node stops it from going down.
+          items:
+            $ref: '#/components/schemas/MaintenanceBlocker'
+          type: array
+        control:
+          description: The node has the control role.
+          type: boolean
+        draining:
+          type: boolean
+        host:
+          description: The node has a host role. One without runs no work, so it is never drained.
+          type: boolean
+        leaving:
+          description: What still runs on this node. A draining node can go down once this is empty.
+          items:
+            $ref: '#/components/schemas/LeavingWork'
+          type: array
+        name:
+          $ref: '#/components/schemas/Name'
+        nodeId:
+          $ref: '#/components/schemas/Id'
+        notBack:
+          description: Empty once the node is back.
+          items:
+            $ref: '#/components/schemas/NotBackReason'
+          type: array
+        pausesControl:
+          description: While this node is down the cluster decides nothing, because it has one or two nodes with the control role. Running apps go on.
+          type: boolean
+        software:
+          $ref: '#/components/schemas/NodeSoftware'
+        starting:
+          description: Copies on this node that do not serve yet.
+          items:
+            $ref: '#/components/schemas/WorkRef'
+          type: array
+      required:
+      - nodeId
+      - name
+      - control
+      - host
+      - draining
+      - software
+      - notBack
+      - starting
+      - blockers
+      - leaving
+      - pausesControl
+      type: object
+    NodeMaintenanceReport:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/NodeMaintenance'
+          type: array
+      required:
+      - items
+      type: object
     NodeMetrics:
       additionalProperties: false
       properties:
@@ -5079,6 +5287,52 @@ components:
       required:
       - nodes
       type: object
+    NodeNetwork:
+      additionalProperties: false
+      properties:
+        message:
+          description: What a person should know when outcome is not answered.
+          type: string
+        network:
+          $ref: '#/components/schemas/NodeNetworkReport'
+        nodeId:
+          $ref: '#/components/schemas/Id'
+        outcome:
+          $ref: '#/components/schemas/NodeLookOutcome'
+      required:
+      - nodeId
+      - outcome
+      type: object
+    NodeNetworkChange:
+      additionalProperties: false
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+          description: The Operation-Id of the setNodeNetwork that started it.
+        message:
+          description: Why the machine went back.
+          maxLength: 512
+          type: string
+        state:
+          description: trying means that the machine finds out whether the settings work. waiting means that they seem to work and that it goes back in at most two minutes, unless somebody sends keepNodeNetwork. kept means that they stay, also after a restart. undone means that the machine went back.
+          enum:
+          - trying
+          - waiting
+          - kept
+          - undone
+      required:
+      - id
+      - state
+      type: object
+    NodeNetworkKeepRequest:
+      additionalProperties: false
+      properties:
+        changeId:
+          $ref: '#/components/schemas/Id'
+          description: The id of the change that getNodeNetwork returned. When the machine tries another one by now, or went back, it does nothing.
+      required:
+      - changeId
+      type: object
     NodeNetworkPort:
       additionalProperties: false
       properties:
@@ -5122,6 +5376,53 @@ components:
       - addresses
       - gateways
       - nameServers
+      type: object
+    NodeNetworkReport:
+      additionalProperties: false
+      properties:
+        change:
+          $ref: '#/components/schemas/NodeNetworkChange'
+          description: The last change since the machine started.
+        settings:
+          $ref: '#/components/schemas/NodeNetworkSettings'
+          description: The settings in use. Absent when every port asks its network for an address.
+      type: object
+    NodeNetworkRequest:
+      additionalProperties: false
+      properties:
+        bootId:
+          $ref: '#/components/schemas/Id'
+          description: The bootId that getNodeSystem returned.
+        settings:
+          $ref: '#/components/schemas/NodeNetworkSettings'
+          description: Without it, every port asks its network for an address again. That also drops a Wi-Fi network that somebody chose on the machine.
+      required:
+      - bootId
+      type: object
+    NodeNetworkSettings:
+      additionalProperties: false
+      properties:
+        address:
+          description: With the length of the prefix, for example 192.0.2.5/24. Without it, the network gives one.
+          maxLength: 64
+          type: string
+        nameServers:
+          description: The DNS servers. Without any, those of the network count. With an address of its own, a machine without any finds no names.
+          items:
+            maxLength: 64
+            type: string
+          maxItems: 3
+          type: array
+        port:
+          description: The hardwareAddress that getNodeHardware returned.
+          pattern: ^[0-9a-f]{2}(:[0-9a-f]{2}){5}$
+          type: string
+        router:
+          description: The way out of the network. Only with an address.
+          maxLength: 64
+          type: string
+      required:
+      - port
       type: object
     NodeNightHours:
       additionalProperties: false
@@ -5263,6 +5564,15 @@ components:
       - nodeId
       - outcome
       type: object
+    NodeSoftware:
+      additionalProperties: false
+      description: What runs on a node. A node from before these reports has neither program.
+      properties:
+        daemon:
+          $ref: '#/components/schemas/RunningProgram'
+        executor:
+          $ref: '#/components/schemas/RunningProgram'
+      type: object
     NodeState:
       enum:
       - joining
@@ -5301,7 +5611,7 @@ components:
           description: The outcome in plain words.
           type: string
         outcome:
-          description: What became of this request. An earlier one with the same Operation-Id may have ended differently. accepted means that the machine does it. changed means that what the request names is not there any more, for example because the machine restarted, and it did nothing. unsupported means that its system cannot do this. busy means that it is about to restart or shut down already. refused means that it could not start it. undelivered means that it did not get this request, because it is silent or did not collect it. unknown means that it collected the request and did not answer, so that it may do it.
+          description: What became of this request. An earlier one with the same Operation-Id may have ended differently. accepted means that the machine does it. changed means that what the request names is not there any more, for example because the machine restarted, and it did nothing. unsupported means that its system cannot do this. busy means that it is about to restart or shut down, or still tries other network settings. refused means that it could not start it. undelivered means that it did not get this request, because it is silent or did not collect it. unknown means that it collected the request and did not answer, so that it may do it.
           enum:
           - accepted
           - changed
@@ -5474,6 +5784,14 @@ components:
       - ephemeral
       - headroom
       type: object
+    NotBackReason:
+      description: 'fenced: the cluster took it for lost and shut it out. no_contact: it has not reported for 45 seconds, or it has the control role and its own copy of the stored state is older than that. unhealthy: it reports a fault, such as a full disk. just_started: it started less than 20 seconds ago, so what is known about its apps can still be from before that.'
+      enum:
+      - fenced
+      - no_contact
+      - unhealthy
+      - just_started
+      type: string
     Operator:
       additionalProperties: false
       properties:
@@ -6160,6 +6478,9 @@ components:
           maxItems: 8
           minItems: 1
           type: array
+        internetAccess:
+          description: While true the containers of this service may open connections to the internet (TCP and UDP over IPv4). It gives no access to a host, a private network or another project. A replica is placed only on a host with a verified internet connection. A change replaces the replicas. Omitted or false means no internet access; reads omit it then.
+          type: boolean
         replicas:
           description: Desired count while the service runs. Scale-down retires highest ordinals first and retains reservations pending proof. A service with writable volumes is limited to one replica.
           maximum: 32
@@ -6297,7 +6618,7 @@ components:
       - version
       type: object
     PlacementBlockReason:
-      description: Why no host can take a service replica.
+      description: Why no host can take a service replica. With internet_access_unavailable the service asks for internet access and no host has a verified internet connection now; it is placed when one has.
       enum:
       - no_eligible_host
       - tenancy_not_dedicated
@@ -6310,6 +6631,7 @@ components:
       - host_not_enrolled
       - host_outdated
       - mesh_admission_missing
+      - internet_access_unavailable
       - project_network_pool_exhausted
       - project_host_slices_exhausted
       - project_host_addresses_exhausted
@@ -7041,6 +7363,27 @@ components:
       required:
       - spec
       type: object
+    RunningProgram:
+      additionalProperties: false
+      description: The start time is by the node's own clock and changes with every start.
+      properties:
+        build:
+          description: The first 16 hexadecimal digits of the SHA-256 of the program file.
+          pattern: ^[0-9a-f]{16}$
+          type: string
+        startedAt:
+          $ref: '#/components/schemas/Timestamp'
+        stateFormat:
+          description: The version of the stored state this program reads and writes. Nodes with the control role and different versions cannot copy it to each other.
+          maximum: 4294967295
+          minimum: 1
+          type: integer
+        version:
+          type: string
+      required:
+      - version
+      - startedAt
+      type: object
     RunningWork:
       additionalProperties: false
       properties:
@@ -7100,7 +7443,7 @@ components:
       - valueBase64
       type: object
     SecretRef:
-      description: A secret by ID. Services cannot use secrets yet, so a service that names one does not start.
+      description: A secret by ID. The container reads its value from `/run/secrets/<name>`.
       properties:
         id:
           $ref: '#/components/schemas/Id'
@@ -7113,6 +7456,13 @@ components:
       properties:
         id:
           $ref: '#/components/schemas/Id'
+        leftOn:
+          description: 'The machines that received the current value for a service and that an operator has since removed. A stolen or lost machine is named only after that. Whoever has such a machine may know the value: withdraw it where it is used and store a new one. Only a new value clears this. A machine that was ever a control node may have been able to read every secret, also those that do not name it: replace all of them. Absent when there is no such machine, and in events.'
+          items:
+            $ref: '#/components/schemas/Id'
+          minItems: 1
+          type: array
+          uniqueItems: true
         name:
           $ref: '#/components/schemas/SecretName'
         project:
@@ -7770,6 +8120,79 @@ components:
       - addresses
       - ports
       type: object
+    ShownApp:
+      additionalProperties: false
+      properties:
+        description:
+          type: string
+        favourite:
+          description: Whether the caller chose it.
+          type: boolean
+        icon:
+          $ref: '#/components/schemas/AppIcon'
+        id:
+          $ref: '#/components/schemas/Id'
+        name:
+          type: string
+        opens:
+          $ref: '#/components/schemas/AppTarget'
+        reportedAt:
+          anyOf:
+          - $ref: '#/components/schemas/Timestamp'
+          - type: 'null'
+          description: When the admins were told that the app does not work.
+        reportedBy:
+          description: Who told the admins. Only for an admin.
+          type: string
+        since:
+          anyOf:
+          - $ref: '#/components/schemas/Timestamp'
+          - type: 'null'
+          description: Since when a broken app does not work, when that is known.
+        state:
+          $ref: '#/components/schemas/AppState'
+        url:
+          anyOf:
+          - format: uri
+            type: string
+          - type: 'null'
+          description: The public address that opens the app. An app that opens a port has none.
+      required:
+      - id
+      - name
+      - icon
+      - description
+      - state
+      - since
+      - url
+      - favourite
+      - reportedAt
+      type: object
+    ShownApps:
+      additionalProperties: false
+      description: The apps of a project. clock is the installation clock at the time of the answer. Compare since and reportedAt of an app with it.
+      properties:
+        admins:
+          description: The names of the project's admins.
+          items:
+            type: string
+          type: array
+        clock:
+          $ref: '#/components/schemas/Timestamp'
+        items:
+          items:
+            $ref: '#/components/schemas/ShownApp'
+          maxItems: 50
+          type: array
+        manages:
+          description: Whether the caller chooses what the project shows. Only its admins do.
+          type: boolean
+      required:
+      - items
+      - manages
+      - admins
+      - clock
+      type: object
     SystemImage:
       additionalProperties: false
       description: One exact image. A VM names it by its ID.
@@ -8146,6 +8569,13 @@ components:
           type: array
         project:
           $ref: '#/components/schemas/PermanentProjectScope'
+        replicaSteps:
+          description: The node that the virtual machine is placed on, or why it has none yet. Present on a single read while the virtual machine is desired and not stopped. A virtual machine that moves between nodes, or with a macOS guest, has it only while it is placed. Absent from pages, watch events and write responses.
+          items:
+            $ref: '#/components/schemas/ServiceReplicaSteps'
+          maxItems: 1
+          minItems: 1
+          type: array
         spec:
           $ref: '#/components/schemas/VmSpec'
         state:
@@ -8204,7 +8634,7 @@ components:
       multipleOf: 4096
       type: integer
     VolumeCondition:
-      description: Allocation pending waits for the storage host allocator to plan and commit a copy. Engine refused and stale copy are recovery conditions. Nearly full means that less than a tenth is free.
+      description: Allocation pending waits for the storage host allocator to plan and commit a copy. Engine refused and stale copy are recovery conditions. Nearly full means that less than a tenth is free. Restore pending means that the snapshot is not in the volume yet. Node full means that the disk of its host has no room for the volume or for its growth. The host tries again until there is, and the data already in the volume is safe.
       enum:
       - allocation_pending
       - provision_pending
@@ -8217,6 +8647,8 @@ components:
       - stale_copy
       - management_drift
       - nearly_full
+      - node_full
+      - restore_pending
       type: string
     VolumeCreate:
       additionalProperties: false
@@ -8229,6 +8661,9 @@ components:
           $ref: '#/components/schemas/VolumePlacement'
         sizeBytes:
           $ref: '#/components/schemas/VolumeBytes'
+        snapshotId:
+          $ref: '#/components/schemas/Id'
+          description: Fill the volume from this snapshot. The size must be that of the snapshot, and the volume is placed on its node.
       required:
       - sizeBytes
       - placement
@@ -8377,6 +8812,11 @@ components:
           - type: 'null'
         project:
           $ref: '#/components/schemas/ProjectScope'
+        restoredFrom:
+          anyOf:
+          - $ref: '#/components/schemas/Id'
+          - type: 'null'
+          description: The snapshot the volume was filled from.
         spec:
           $ref: '#/components/schemas/VolumeSpec'
         state:
@@ -8398,8 +8838,193 @@ components:
       - drift
       - observed
       - usage
+      - restoredFrom
       - conditions
       type: object
+    VolumeSnapshotBlock:
+      description: Volume unused means that nothing has used the volume yet. Node outdated means that the software on the node cannot take snapshots.
+      enum:
+      - volume_not_ready
+      - volume_unused
+      - snapshot_in_progress
+      - node_unavailable
+      - node_outdated
+      - node_full
+      - over_quota
+      type: string
+    VolumeSnapshotCreate:
+      additionalProperties: false
+      properties:
+        volumeId:
+          $ref: '#/components/schemas/Id'
+      required:
+      - volumeId
+      type: object
+    VolumeSnapshotFailure:
+      description: Pause too long means that writes to the volume would have waited longer than allowed. Volume changed means that another writer or a new size came during the copy. Node lost means that the node and its data are gone.
+      enum:
+      - no_room
+      - pause_too_long
+      - volume_unused
+      - volume_changed
+      - node_failed
+      - node_lost
+      type: string
+    VolumeSnapshotPage:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/VolumeSnapshotResource'
+          type: array
+        nextCursor:
+          anyOf:
+          - $ref: '#/components/schemas/Cursor'
+          - type: 'null'
+        watchCursor:
+          anyOf:
+          - $ref: '#/components/schemas/Cursor'
+          - type: 'null'
+      required:
+      - items
+      - nextCursor
+      - watchCursor
+      type: object
+    VolumeSnapshotPreview:
+      additionalProperties: false
+      properties:
+        block:
+          anyOf:
+          - $ref: '#/components/schemas/VolumeSnapshotBlock'
+          - type: 'null'
+          description: Why the volume cannot get a snapshot now.
+        copySeconds:
+          maximum: 9007199254740991
+          minimum: 0
+          type: integer
+        maxPauseSeconds:
+          description: A snapshot that holds back writes for longer than this gives up. With the service stopped nothing has to wait.
+          maximum: 9007199254740991
+          minimum: 0
+          type: integer
+        measured:
+          description: The times come from an earlier snapshot on that node and not from a careful assumption.
+          type: boolean
+        neededBytes:
+          description: What the copy can take.
+          maximum: 1099511627776
+          minimum: 0
+          type: integer
+        pauseSeconds:
+          anyOf:
+          - maximum: 9007199254740991
+            minimum: 0
+            type: integer
+          - type: 'null'
+          description: How long writes would wait. Null when nothing uses the volume.
+        reservedBytes:
+          description: What it counts for until it is ready. There has to be room for this.
+          maximum: 1099511627776
+          minimum: 0
+          type: integer
+      required:
+      - block
+      - neededBytes
+      - reservedBytes
+      - copySeconds
+      - pauseSeconds
+      - maxPauseSeconds
+      - measured
+      type: object
+    VolumeSnapshotResource:
+      additionalProperties: false
+      properties:
+        createdAt:
+          $ref: '#/components/schemas/Timestamp'
+        failure:
+          anyOf:
+          - $ref: '#/components/schemas/VolumeSnapshotFailure'
+          - type: 'null'
+        id:
+          $ref: '#/components/schemas/Id'
+        nodeId:
+          $ref: '#/components/schemas/Id'
+        project:
+          $ref: '#/components/schemas/ProjectScope'
+        result:
+          anyOf:
+          - $ref: '#/components/schemas/VolumeSnapshotResult'
+          - type: 'null'
+        sizeBytes:
+          $ref: '#/components/schemas/VolumeBytes'
+        state:
+          $ref: '#/components/schemas/VolumeSnapshotState'
+        version:
+          $ref: '#/components/schemas/Version'
+        volume:
+          $ref: '#/components/schemas/VolumeSnapshotSource'
+      required:
+      - id
+      - project
+      - version
+      - volume
+      - nodeId
+      - sizeBytes
+      - state
+      - createdAt
+      - result
+      - failure
+      type: object
+    VolumeSnapshotResult:
+      additionalProperties: false
+      properties:
+        pausedMilliseconds:
+          anyOf:
+          - maximum: 9007199254740991
+            minimum: 0
+            type: integer
+          - type: 'null'
+          description: How long writes waited. Null when nothing used the volume.
+        sharesData:
+          description: It shares its blocks with the volume until either one changes.
+          type: boolean
+        storedBytes:
+          description: The room it counts for.
+          maximum: 1099511627776
+          minimum: 0
+          type: integer
+        takenAt:
+          $ref: '#/components/schemas/Timestamp'
+        tookSeconds:
+          maximum: 9007199254740991
+          minimum: 0
+          type: integer
+      required:
+      - takenAt
+      - storedBytes
+      - sharesData
+      - pausedMilliseconds
+      - tookSeconds
+      type: object
+    VolumeSnapshotSource:
+      additionalProperties: false
+      description: The volume, with the name it had then. It may no longer exist.
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        name:
+          $ref: '#/components/schemas/VolumeName'
+      required:
+      - id
+      - name
+      type: object
+    VolumeSnapshotState:
+      enum:
+      - creating
+      - ready
+      - failed
+      - deleting
+      type: string
     VolumeSpec:
       additionalProperties: false
       properties:
@@ -8576,6 +9201,7 @@ components:
           - service
           - route
           - volume
+          - volume_snapshot
           - database
           - secret
           type: string
@@ -8607,6 +9233,7 @@ components:
           - $ref: '#/components/schemas/ServiceResource'
           - $ref: '#/components/schemas/RouteResource'
           - $ref: '#/components/schemas/VolumeResource'
+          - $ref: '#/components/schemas/VolumeSnapshotResource'
           - $ref: '#/components/schemas/DatabaseResource'
           - $ref: '#/components/schemas/SecretResource'
         resourceVersion:
@@ -10218,6 +10845,45 @@ paths:
         - operator
         scope: installation
       x-domain-binding: Mutation::AddModel
+  /node-maintenance:
+    get:
+      description: Lists the active nodes in the order to update them, which is first those with the control role. For each node it says what runs there, whether the node is back after a restart, what outside the node stops it from going down, and what still runs on it. Drain a node, wait until its leaving list is empty, and only then stop it. This read changes nothing. Work of a project the operator has no role in is listed without its project, ID and name.
+      operationId: getNodeMaintenance
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodeMaintenanceReport'
+          description: Success
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Read whether each node can go down now, and whether it is back
+      x-authorization:
+      - action: read_node
+        actors:
+        - operator
+        scope: installation
+      x-domain-binding: QueryKind::NodeMaintenance
   /node-metrics:
     get:
       description: The newest measured use of every machine in one answer, without pages. The answering control node keeps these numbers in memory only.
@@ -10675,14 +11341,18 @@ paths:
     put:
       description: |
         Sets the node's placement drain flag. A draining node takes no new
-        placements, and control moves its cluster VMs to other nodes. The
-        node's fence is never changed here. In phase 1 only an active,
-        unfenced node whose single role is the VM host role can be drained:
-        any other role set returns no_role, a fenced node returns node_fenced
-        and a removed node returns node_not_active. A changed incarnation
-        returns stale_incarnation. Setting the current value returns the node
-        unchanged. A replicated installation refuses the command with
-        unavailable until control commits VM dispatch support.
+        placements, and control moves what it runs to other nodes. Cluster
+        VMs stop and start elsewhere. A service copy that serves first gets an
+        extra copy on another node and stops once that one is ready; without
+        room elsewhere it stays and the drain waits. A service with volumes
+        stops last, waits for the node with reason host_draining, and starts
+        again once the node is undrained. Published routes stay on the node.
+        The node's fence is never changed here. A node without a host role
+        returns no_role, a fenced node returns node_fenced and a removed node
+        returns node_not_active. A changed incarnation returns
+        stale_incarnation. Setting the current value returns the node
+        unchanged. An installation with protected VMs answers unavailable for
+        a VM host until every control node can move those VMs.
       operationId: setNodePlacement
       parameters:
       - $ref: '#/components/parameters/OperationId'
@@ -11001,6 +11671,136 @@ paths:
       x-domain-binding: NodeLocal::NodeSystem
     parameters:
     - $ref: '#/components/parameters/nodeId'
+  /nodes/{nodeId}/system/network:
+    get:
+      description: The settings that somebody chose for a machine that runs Canaveral OS, and what happened to the last change, asked from the machine now. getNodeHardware shows the ports with their present addresses.
+      operationId: getNodeNetwork
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodeNetwork'
+          description: What the machine said. Read outcome, because only answered comes with the rest.
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Read the network settings of one machine
+      x-authorization:
+      - action: read_node
+        actors:
+        - operator
+        scope: visible
+      x-domain-binding: NodeLocal::NodeSystem
+    parameters:
+    - $ref: '#/components/parameters/nodeId'
+    put:
+      description: Tries settings for one network port of a machine that runs Canaveral OS, in place of the ones that somebody chose earlier. Every other port asks its network for an address. The machine goes back to the earlier settings by itself when the new ones do not work, when it restarts, or when nobody sends keepNodeNetwork within two minutes after they start to work. Read getNodeNetwork to see how far it is. A Wi-Fi port stays with its Wi-Fi network.
+      operationId: setNodeNetwork
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NodeNetworkRequest'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodeSystemReceipt'
+          description: What became of the request. Read outcome, because only accepted means that the machine does it.
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Try new network settings on one machine
+      x-authorization:
+      - action: manage_cluster
+        actors:
+        - operator
+        scope: installation
+      x-domain-binding: NodeLocal::NodeSystem
+  /nodes/{nodeId}/system/network/keep:
+    parameters:
+    - $ref: '#/components/parameters/nodeId'
+    post:
+      description: Keeps the settings that setNodeNetwork started to try. Send it only after getNodeNetwork showed the state waiting, because this request then shows that the machine can still be reached.
+      operationId: keepNodeNetwork
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NodeNetworkKeepRequest'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodeSystemReceipt'
+          description: What became of the request. Read outcome, because only accepted means that the machine does it.
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Keep the new network settings of one machine
+      x-authorization:
+      - action: manage_cluster
+        actors:
+        - operator
+        scope: installation
+      x-domain-binding: NodeLocal::NodeSystem
   /nodes/{nodeId}/system/restart:
     parameters:
     - $ref: '#/components/parameters/nodeId'
@@ -12582,6 +13382,317 @@ paths:
         - organisation_owner
         scope: organisation
       x-domain-binding: Mutation::CreateProject
+  /organisations/{organisationId}/projects/{projectId}/apps:
+    get:
+      description: Returns every shown app with its current state and the names of the project's admins. It says nothing about the project's other services. Only an admin receives what an app opens and who reported it.
+      operationId: listShownApps
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShownApps'
+          description: Success
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: List the apps a project shows to its members
+      x-authorization:
+      - action: read_apps
+        actors:
+        - project_admin
+        - member
+        scope: project
+      x-domain-binding: QueryKind::ShownApps
+    parameters:
+    - in: path
+      name: organisationId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    - in: path
+      name: projectId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+  /organisations/{organisationId}/projects/{projectId}/apps/{resourceId}:
+    delete:
+      description: Forgets the tile, its favourites and its report. The service keeps running, and a public address stays open to anyone who knows it.
+      operationId: hideApp
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      responses:
+        '204':
+          description: Members no longer see the app
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Stop showing a service to the project's members
+      x-authorization:
+      - action: manage_apps
+        actors:
+        - project_admin
+        scope: project
+      x-domain-binding: Mutation::HideApp
+    parameters:
+    - in: path
+      name: organisationId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    - in: path
+      name: projectId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    - in: path
+      name: resourceId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    put:
+      description: Creates or replaces the tile of the service with this ID. Favourites and a standing report are kept. A public address must be a public route of the same project to this service. A project can show 50 apps.
+      operationId: showApp
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AppTile'
+        required: true
+      responses:
+        '204':
+          description: Members see the app
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Show a service to the project's members
+      x-authorization:
+      - action: manage_apps
+        actors:
+        - project_admin
+        scope: project
+      x-domain-binding: Mutation::ShowApp
+  /organisations/{organisationId}/projects/{projectId}/apps/{resourceId}/favourite:
+    parameters:
+    - in: path
+      name: organisationId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    - in: path
+      name: projectId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    - in: path
+      name: resourceId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    put:
+      description: Changes the caller's own choice only.
+      operationId: setAppFavourite
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AppFavourite'
+        required: true
+      responses:
+        '204':
+          description: Accepted
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Choose whether an app is one of your favourites
+      x-authorization:
+      - action: use_apps
+        actors:
+        - project_admin
+        - member
+        scope: project
+      x-domain-binding: Mutation::SetAppFavourite
+  /organisations/{organisationId}/projects/{projectId}/apps/{resourceId}/report:
+    delete:
+      operationId: clearAppReport
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      responses:
+        '204':
+          description: The report is gone
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Clear the report about an app
+      x-authorization:
+      - action: manage_apps
+        actors:
+        - project_admin
+        scope: project
+      x-domain-binding: Mutation::ClearAppReport
+    parameters:
+    - in: path
+      name: organisationId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    - in: path
+      name: projectId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    - in: path
+      name: resourceId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    put:
+      description: One report stands for an hour, whoever made it. Another report within that hour changes nothing.
+      operationId: reportApp
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      responses:
+        '204':
+          description: The admins see the report
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Tell the project's admins that an app does not work
+      x-authorization:
+      - action: use_apps
+        actors:
+        - project_admin
+        - member
+        scope: project
+      x-domain-binding: Mutation::ReportApp
   /organisations/{organisationId}/projects/{projectId}/canvas:
     get:
       operationId: getProjectCanvas
@@ -12619,7 +13730,6 @@ paths:
       - action: read_permanent
         actors:
         - project_admin
-        - member
         - project_key
         scope: project
       x-domain-binding: QueryKind::ProjectCanvas
@@ -12723,7 +13833,6 @@ paths:
       - action: read_database
         actors:
         - project_admin
-        - member
         scope: project
       x-domain-binding: QueryKind::List(Databases)
     parameters:
@@ -12782,7 +13891,6 @@ paths:
       - action: read_database
         actors:
         - project_admin
-        - member
         scope: project
       x-domain-binding: QueryKind::Get(Databases)
     parameters:
@@ -13751,7 +14859,8 @@ paths:
         acknowledged cursor when reconnecting on the same channel. A disconnected in-flight
         mutation may have completed. Retry it with its original channel and mutation number.
         Only text requests refresh the five-minute idle deadline. The daemon accepts at most
-        four sockets per lease and 32 in total. Remote targets are refused before upgrading.
+        four sockets per lease, 16 per organisation and 32 in total. Remote targets are
+        refused before upgrading.
         Server-initiated ends send a problem frame and then Close. Code 4400 means correct the
         request or framing. Code 4408 means reconnect after idle timeout. Code 4410 means stop
         using the ended or revoked credential. Code 4412 means rediscover the channel before
@@ -13766,8 +14875,9 @@ paths:
         its tickets and waits for the guest to close the listener and its connections.
         Close on a data stream cancels it. Problem frames precede abnormal closes, including
         cancellation and channel loss. Tickets are single use and scoped to their live lease and channel.
-        Network shares the same socket admission and live lease checks. Network streams
-        have no Operation-Id, resume cursor, or replay.
+        Network has the same live lease checks and socket limits of its own: twelve sockets
+        per lease, 32 per organisation and 128 in total. Network streams have no
+        Operation-Id, resume cursor, or replay.
         For Display negotiate canaveral.display.v1 and send one DisplaySubscribe frame
         within five seconds. Wait for open and grant 4194304 bytes to receive one current
         image. Buffer the binary chunks after frame and present the PNG only after frame_end
@@ -14996,7 +16106,6 @@ paths:
       - action: read_permanent
         actors:
         - project_admin
-        - member
         - project_key
         scope: project
       x-domain-binding: QueryKind::List(Permanent)
@@ -15118,7 +16227,6 @@ paths:
       - action: read_permanent
         actors:
         - project_admin
-        - member
         - project_key
         scope: project
       x-domain-binding: QueryKind::Get(Permanent)
@@ -15355,7 +16463,6 @@ paths:
       - action: read_permanent
         actors:
         - project_admin
-        - member
         - project_key
         scope: project
       x-domain-binding: QueryKind::Hostname(Status)
@@ -15674,7 +16781,6 @@ paths:
       - action: read_permanent
         actors:
         - project_admin
-        - member
         - project_key
         scope: project
       x-domain-binding: QueryKind::Ingress(Publication)
@@ -15754,7 +16860,7 @@ paths:
       x-domain-binding: Mutation::PublishIngress
   /organisations/{organisationId}/projects/{projectId}/secrets:
     get:
-      description: Returns names and versions. No request returns a value. Only a project admin and a key with the secret:write action see that a secret exists.
+      description: Returns names and versions, and which removed machines received the current value. A stolen or lost machine counts only once an operator has removed it. No request returns a value. Only a project admin and a key with the secret:write action see that a secret exists.
       operationId: listSecrets
       parameters:
       - $ref: '#/components/parameters/ListCursor'
@@ -15929,7 +17035,7 @@ paths:
       schema:
         $ref: '#/components/schemas/Id'
     patch:
-      description: The name and ID stay. Running copies of a service keep the old value until they start again.
+      description: The name and ID stay. Running copies of a service keep the old value until they start again. Stop the service and start it to give all of them the new value.
       operationId: replaceSecret
       parameters:
       - $ref: '#/components/parameters/OperationId'
@@ -15996,9 +17102,11 @@ paths:
       x-domain-binding: Mutation::ReplaceSecret
     put:
       description: |-
-        Stores a value under a name that is unique in the project. Services cannot use secrets yet: this version stores and manages them only.
+        Stores a value under a name that is unique in the project. A container of a service that names the secret reads the value from the file `/run/secrets/<name>`. The file is in memory, belongs to the user of the container and is mounted read-only.
 
         The control node that receives the value seals it before it stores or replicates anything, so the cluster's state holds only ciphertext. These limits remain. A control node that holds the secrets key can open every secret, so whoever takes over its API process can read them all. Ciphertext of a replaced or deleted value can remain in replication logs, snapshots and backups. A backup that includes the secrets key opens everything in it.
+
+        A machine that runs the service receives the value, and its administrator can read it. The cluster records which machines received which version. A stolen machine that is powered on and reconnects before you remove it can still be given new work, and with it new secrets. After you remove a machine, replace the secrets of the services that ran on it. Do not let a machine that runs such a service hibernate: hibernation writes its memory, with the values, to disk.
 
         Needs a cluster with one control node for now.
       operationId: createSecret
@@ -16108,7 +17216,6 @@ paths:
       - action: read_permanent
         actors:
         - project_admin
-        - member
         - project_key
         scope: project
       x-domain-binding: QueryKind::List(Permanent)
@@ -16239,7 +17346,6 @@ paths:
       - action: read_permanent
         actors:
         - project_admin
-        - member
         - project_key
         scope: project
       - action: read_service_output
@@ -16625,6 +17731,8 @@ paths:
         checks access, picks a copy and connects to it before it accepts the upgrade, so
         every refusal is a plain HTTP problem: client_port_closed, client_no_healthy_copy,
         client_host_unreachable, client_connection_refused or client_connection_limit.
+        A project member reaches only a service that the project shows to its members. Any
+        other service is not_found to them.
 
         There is no first request. An open event confirms readiness. Binary frames contain
         between 1 and 32768 bytes and must fit within available send credit. A half_close
@@ -16980,7 +18088,6 @@ paths:
       - action: read_permanent
         actors:
         - project_admin
-        - member
         - project_key
         scope: project
       x-domain-binding: QueryKind::List(Permanent)
@@ -17039,7 +18146,6 @@ paths:
       - action: read_permanent
         actors:
         - project_admin
-        - member
         - project_key
         scope: project
       x-domain-binding: QueryKind::List(Permanent)
@@ -17161,7 +18267,6 @@ paths:
       - action: read_permanent
         actors:
         - project_admin
-        - member
         - project_key
         scope: project
       x-domain-binding: QueryKind::Get(Permanent)
@@ -17384,6 +18489,252 @@ paths:
         - project_admin
         scope: project
       x-domain-binding: Mutation::ManagePermanent
+  /organisations/{organisationId}/projects/{projectId}/volume-snapshots:
+    get:
+      operationId: listVolumeSnapshots
+      parameters:
+      - $ref: '#/components/parameters/ListCursor'
+      - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VolumeSnapshotPage'
+          description: Success
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      - projectKey: []
+      summary: List volume snapshots
+      x-authorization:
+      - action: read_volume
+        actors:
+        - project_admin
+        - project_key
+        scope: project
+      x-domain-binding: QueryKind::List(VolumeSnapshots)
+    parameters:
+    - $ref: '#/components/parameters/organisationId'
+    - in: path
+      name: projectId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+  /organisations/{organisationId}/projects/{projectId}/volume-snapshots/{resourceId}:
+    delete:
+      description: Volumes that were restored from it keep their data. A project key cannot delete a snapshot.
+      operationId: deleteVolumeSnapshot
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      - $ref: '#/components/parameters/IfMatch'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VolumeSnapshotResource'
+          description: Deletion recorded. The snapshot remains visible until its node has removed the data.
+          headers:
+            ETag:
+              schema:
+                pattern: ^"[1-9][0-9]*"$
+                type: string
+        '204':
+          description: The snapshot had failed or lost its node and was deleted.
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '412':
+          $ref: '#/components/responses/Problem412'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '428':
+          $ref: '#/components/responses/Problem428'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Delete a volume snapshot
+      x-authorization:
+      - action: manage_permanent
+        actors:
+        - project_admin
+        scope: project
+      x-domain-binding: Mutation::DeleteVolumeSnapshot
+    get:
+      operationId: getVolumeSnapshot
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VolumeSnapshotResource'
+          description: Success
+          headers:
+            ETag:
+              schema:
+                pattern: ^"[1-9][0-9]*"$
+                type: string
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      - projectKey: []
+      summary: Read a volume snapshot
+      x-authorization:
+      - action: read_volume
+        actors:
+        - project_admin
+        - project_key
+        scope: project
+      x-domain-binding: QueryKind::Get(VolumeSnapshots)
+    parameters:
+    - $ref: '#/components/parameters/organisationId'
+    - in: path
+      name: projectId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    - in: path
+      name: resourceId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    put:
+      description: Keeps what the volume holds now, on the node of the volume. It does not protect against the loss of that disk. A service that uses the volume goes on, and its writes wait until the volume is still. Until the state is ready the snapshot counts for the full size of the volume.
+      operationId: createVolumeSnapshot
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VolumeSnapshotCreate'
+        required: true
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                anyOf:
+                - $ref: '#/components/schemas/VolumeSnapshotResource'
+                - $ref: '#/components/schemas/PermanentWriteReceipt'
+          description: Success
+          headers:
+            ETag:
+              schema:
+                pattern: ^"[1-9][0-9]*"$
+                type: string
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      - projectKey: []
+      summary: Take a snapshot of a volume
+      x-authorization:
+      - action: write_volume
+        actors:
+        - project_admin
+        - permanent_key
+        scope: project
+      x-domain-binding: Mutation::CreateVolumeSnapshot
   /organisations/{organisationId}/projects/{projectId}/volumes:
     get:
       operationId: listVolumes
@@ -17432,7 +18783,6 @@ paths:
       - action: read_volume
         actors:
         - project_admin
-        - member
         - project_key
         scope: project
       x-domain-binding: QueryKind::List(Volumes)
@@ -17556,7 +18906,6 @@ paths:
       - action: read_volume
         actors:
         - project_admin
-        - member
         - project_key
         scope: project
       x-domain-binding: QueryKind::Get(Volumes)
@@ -17573,7 +18922,7 @@ paths:
       schema:
         $ref: '#/components/schemas/Id'
     patch:
-      description: A volume grows in place, also while a service uses it. The larger size is committed at once and growth_pending is set until the host has grown the filesystem. volume_writer_busy means that a service is starting or stopping with the volume, or that its host is working on it. Try again then. A volume never becomes smaller. A stack assertion requires a project owner.
+      description: A volume grows in place, also while a service uses it. The larger size is committed at once and growth_pending is set until the host has grown the filesystem. node_full means that its disk has no room for that yet. volume_writer_busy means that a service is starting or stopping with the volume, or that its host is working on it. Try again then. A volume never becomes smaller. A stack assertion requires a project owner.
       operationId: editVolume
       parameters:
       - $ref: '#/components/parameters/OperationId'
@@ -17959,6 +19308,66 @@ paths:
       required: true
       schema:
         $ref: '#/components/schemas/Id'
+  /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/snapshot-preview:
+    get:
+      operationId: previewVolumeSnapshot
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VolumeSnapshotPreview'
+          description: Success
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      - projectKey: []
+      summary: Say what a snapshot of a volume would take
+      x-authorization:
+      - action: write_volume
+        actors:
+        - project_admin
+        - permanent_key
+        scope: project
+      x-domain-binding: QueryKind::VolumeSnapshotPreview
+    parameters:
+    - $ref: '#/components/parameters/organisationId'
+    - in: path
+      name: projectId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    - in: path
+      name: resourceId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
   /organisations/{organisationId}/projects/{projectId}/work-queue:
     get:
       description: Lists only this project's work. Places in line count this project's own requests, and work of other projects is neither named nor counted in what would make room. Borrowed environments are listed only when the caller may also read those.
@@ -18008,7 +19417,6 @@ paths:
       - action: read_permanent
         actors:
         - project_admin
-        - member
         - project_key
         scope: project
       x-domain-binding: QueryKind::ProjectWorkQueue

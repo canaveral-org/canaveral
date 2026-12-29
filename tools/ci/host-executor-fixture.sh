@@ -50,7 +50,8 @@ for case_name in \
   node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_that_its_keeper_ended_reports_no_exit \
   node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_ends_by_itself_when_its_service_is_stopped \
   node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_goes_on_when_its_executor_restarts \
-  node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_sees_its_managed_volume_grow
+  node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_sees_its_managed_volume_grow \
+  node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_fills_its_managed_volume_and_goes_on
 do
   # Match the fixture's distinct owner even if a later case fails.
   case $case_name in
@@ -68,8 +69,11 @@ do
       namespace=org-00000000000000000000000000000007 ;;
     *::enrolled_container_sees_its_managed_volume_grow)
       namespace=org-00000000000000000000000000000008 ;;
+    *::enrolled_container_fills_its_managed_volume_and_goes_on)
+      namespace=org-00000000000000000000000000000009 ;;
   esac
-  sudo -n env "CNV_CONTAINER_FIXTURE=$CNV_CONTAINER_FIXTURE" unshare --net -- sh -ec '
+  # The calls of these cases nest deeper than the 2 MiB of a test thread.
+  sudo -n env RUST_MIN_STACK=4194304 "CNV_CONTAINER_FIXTURE=$CNV_CONTAINER_FIXTURE" unshare --net -- sh -ec '
     ip link set lo up
     sysctl -qw net.ipv4.ip_forward=1 net.ipv4.conf.default.rp_filter=0 net.ipv4.conf.all.rp_filter=0
     if test -f /proc/sys/net/bridge/bridge-nf-call-iptables; then

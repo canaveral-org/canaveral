@@ -220,6 +220,11 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
                 path: String::new(),
             })
         }
+        ShowApp { .. }
+        | HideApp { .. }
+        | SetAppFavourite { .. }
+        | ReportApp { .. }
+        | ClearAppReport { .. } => return apps::access(mutation),
         CreateDatabase { object, .. } => {
             return database::access(object, route(OperationId::CreateDatabase), true)
         }
@@ -255,6 +260,15 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
         DeleteVolume { object } => {
             return storage::access(object, route(OperationId::DeleteVolume), false)
         }
+        CreateVolumeSnapshot { object, .. } => {
+            let route = route(OperationId::CreateVolumeSnapshot);
+            return storage::snapshots::access(object, route, true);
+        }
+        DeleteVolumeSnapshot { object } => {
+            let route = route(OperationId::DeleteVolumeSnapshot);
+            return storage::snapshots::access(object, route, false);
+        }
+        ReportVolumeSnapshot { object, .. } => return storage::snapshots::report_access(object),
         AllocateVolume { object, .. } => return storage::internal_access(object, "allocate"),
         ReportVolume { object, .. } => return storage::internal_access(object, "report"),
         ReportVolumeUsage { object, .. } => return storage::internal_access(object, "usage"),
@@ -695,22 +709,36 @@ pub(super) fn prepare_under(
             controller,
             time,
             action,
+            secret_files,
         } => container::placement::prepare(
             reader,
             &environment::Quota,
             &environment::Holds,
             identity,
             command,
+            *secret_files,
             *controller,
             *time,
             action,
         ),
+        Mutation::ShowApp { .. }
+        | Mutation::HideApp { .. }
+        | Mutation::SetAppFavourite { .. }
+        | Mutation::ReportApp { .. }
+        | Mutation::ClearAppReport { .. } => {
+            super::compose::apps::prepare(reader, identity, command)
+        }
         Mutation::AddModel { .. }
         | Mutation::SetModelNodes { .. }
         | Mutation::RemoveModel { .. }
         | Mutation::ReportModel { .. } => storage::models::prepare(reader, command),
         Mutation::CreateDatabase { .. } | Mutation::BindDatabase { .. } => {
             database::prepare(reader, command)
+        }
+        Mutation::CreateVolumeSnapshot { .. }
+        | Mutation::DeleteVolumeSnapshot { .. }
+        | Mutation::ReportVolumeSnapshot { .. } => {
+            storage::snapshots::prepare(reader, identity, command)
         }
         Mutation::RegisterSecretsKey { .. }
         | Mutation::CreateSecret { .. }
@@ -913,6 +941,7 @@ pub(super) fn prepare_under(
             identity,
             command,
             mutation,
+            rules,
         ),
     }
 }
@@ -1004,6 +1033,7 @@ fn tenant(
                     != 0
                 || permanent::usage(reader, scope)?.count != 0
                 || database::project_has_databases(reader, project)?
+                || storage::snapshots::project_has_snapshots(reader, project)?
                 || secrets::count(reader, project)? != 0
             {
                 ProjectEmpty::InUse

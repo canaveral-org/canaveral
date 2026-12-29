@@ -786,6 +786,231 @@ async fn mcp_copies_whole_files_to_and_from_the_target() {
 }
 
 #[tokio::test]
+async fn mcp_opens_a_port_of_the_target_on_this_computer() {
+    let f = Fixture::build().await;
+    let (request, lease) = (id(6500), id(6501));
+    seed_ephemeral_matrix(&f, "submitEphemeral").await;
+    reserve(&f, 6500, 6501, 1).await;
+    let folder = tempfile::tempdir().unwrap();
+    let (guest, _exits) = connector(folder.path());
+    let server = start(f.s.clone(), f.node, guest, ChangeSignal::default()).await;
+    let mut agent = Peer::new(&server.base, f.project, &f.key);
+    let lease = json!({"requestId":request,"leaseId":lease});
+    let found = agent.success("capabilities_list", lease.clone()).await;
+    let channel = &found["structuredContent"]["value"]["channel"];
+    let scope = args(lease.clone(), json!({"channel":channel}));
+
+    // The program on the target answers with what it gets.
+    let program = loopback().await;
+    let port = program.local_addr().unwrap().port();
+    let serving = tokio::spawn(async move {
+        loop {
+            let (mut peer, _) = program.accept().await.unwrap();
+            tokio::spawn(async move {
+                let (mut read, mut write) = peer.split();
+                let _ = tokio::io::copy(&mut read, &mut write).await;
+            });
+        }
+    });
+    let ask = args(scope.clone(), json!({"port":port}));
+    let opened = agent.success("ports_open", ask.clone()).await;
+    let opened = &opened["structuredContent"]["value"];
+    assert_eq!(opened["waiting"], false, "{opened}");
+    let address = opened["address"].as_str().unwrap();
+    assert!(address.starts_with("127.0.0.1:"), "{address}");
+    let hello = || async move {
+        let mut local = tokio::net::TcpStream::connect(address).await.unwrap();
+        local.write_all(b"hello").await.unwrap();
+        let mut answer = [0; 5];
+        let read = tokio::io::AsyncReadExt::read_exact(&mut local, &mut answer);
+        timeout(RPC_WAIT, read).await.unwrap().unwrap();
+        assert_eq!(&answer, b"hello");
+        local
+    };
+    // A browser keeps connections that it does not use now, and opens more.
+    let mut open = Vec::new();
+    for _ in 0..10 {
+        open.push(hello().await);
+    }
+    // One more waits for its turn.
+    let late = tokio::spawn({
+        let address = address.to_owned();
+        async move {
+            let mut local = tokio::net::TcpStream::connect(address).await.unwrap();
+            local.write_all(b"late").await.unwrap();
+            let mut answer = [0; 4];
+            tokio::io::AsyncReadExt::read_exact(&mut local, &mut answer)
+                .await
+                .unwrap();
+            answer
+        }
+    });
+    // They leave room for other work on the target.
+    agent
+        .success(
+            "files_list",
+            args(scope.clone(), json!({"path":"","limit":1})),
+        )
+        .await;
+    assert!(!late.is_finished());
+    drop(open.remove(0));
+    assert_eq!(&timeout(RPC_WAIT, late).await.unwrap().unwrap(), b"late");
+    drop(open);
+    hello().await;
+    // The same port keeps its address.
+    let again = agent.success("ports_open", ask).await;
+    assert_eq!(&again["structuredContent"]["value"], opened);
+
+    // A program that does not run yet, and a port here that is taken.
+    let free = loopback().await.local_addr().unwrap().port();
+    let early = args(scope.clone(), json!({"port":free}));
+    let early = agent.success("ports_open", early).await;
+    assert_eq!(early["structuredContent"]["value"]["waiting"], true);
+    let taken = args(scope.clone(), json!({"port":free,"localPort":port}));
+    let taken = agent.call("ports_open", taken).await;
+    assert_eq!(taken["structuredContent"]["code"], "local_port_taken");
+
+    let close = args(lease.clone(), json!({"port":port}));
+    for closed in [true, false] {
+        let answer = agent.success("ports_close", close.clone()).await;
+        assert_eq!(answer["structuredContent"]["value"]["closed"], closed);
+    }
+    let gone = || async move { tokio::net::TcpStream::connect(address).await.is_err() };
+    assert!(gone().await);
+
+    // What is still open closes with the lease.
+    let local: u16 = address.rsplit(':').next().unwrap().parse().unwrap();
+    let ask = args(scope.clone(), json!({"port":port,"localPort":local}));
+    agent.success("ports_open", ask).await;
+    hello().await;
+    let status = agent
+        .success("environment_status", json!({"requestId":request}))
+        .await;
+    let generation = &status["structuredContent"]["value"]["generation"];
+    agent
+        .success(
+            "environment_release",
+            json!({"requestId":request,"operationId":id(6502),"generation":generation}),
+        )
+        .await;
+    assert!(gone().await);
+    agent.finish(&[&f.key]).await;
+    serving.abort();
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn mcp_types_into_a_terminal_and_reads_it() {
+    let f = Fixture::build().await;
+    let (request, lease) = (id(6600), id(6601));
+    seed_ephemeral_matrix(&f, "submitEphemeral").await;
+    reserve(&f, 6600, 6601, 1).await;
+    let folder = tempfile::tempdir().unwrap();
+    let (guest, _exits) = connector(folder.path());
+    let server = start(f.s.clone(), f.node, guest, ChangeSignal::default()).await;
+    let mut agent = Peer::new(&server.base, f.project, &f.key);
+    let lease = json!({"requestId":request,"leaseId":lease});
+    let found = agent.success("capabilities_list", lease.clone()).await;
+    let channel = &found["structuredContent"]["value"]["channel"];
+    let scope = args(lease, json!({"channel":channel}));
+    let open = |script: &str| {
+        json!({"program":"/bin/sh","args":["-c",script],"env":{"PS1":"> "},"cwd":"",
+            "rows":24,"cols":80,"waitMs":10_000})
+    };
+
+    let opened = agent
+        .success("terminal_open", write_args(&scope, 1, open("exec sh -i")))
+        .await;
+    let opened = &opened["structuredContent"]["value"];
+    let session = &opened["session"];
+    let place =
+        |output: &Value| output["offset"].as_u64().unwrap() + output["size"].as_u64().unwrap();
+    let mut cursor = place(&opened["output"]);
+    let mut change = 1;
+    // The program sees what a person would type, and a terminal of this size.
+    let resize = json!({"session":session,"rows":40,"cols":100});
+    change += 1;
+    agent
+        .success("terminal_resize", write_args(&scope, change, resize))
+        .await;
+    for (text, expected) in [
+        ("echo $((6 * 7))é\r", "42é"),
+        ("stty size\r", "40 100"),
+        ("sleep 600\r", ""),
+        ("\u{3}", ""),
+        ("echo $((7 * 7))\r", "49"),
+    ] {
+        change += 1;
+        let typed = json!({"session":session,"text":text});
+        let typed = agent
+            .success("terminal_write", write_args(&scope, change, typed))
+            .await;
+        let bytes = &typed["structuredContent"]["value"]["bytes"];
+        assert_eq!(bytes, &json!(text.len()));
+        let mut seen = String::new();
+        timeout(RPC_WAIT, async {
+            while !seen.contains(expected) {
+                let read = json!({"session":session,"cursor":cursor,"waitMs":5000});
+                let read = args(scope.clone(), read);
+                let read = agent.success("terminal_read", read).await;
+                let output = &read["structuredContent"]["value"];
+                seen += output["data"].as_str().unwrap();
+                cursor = place(output);
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("{expected} is missing in {seen:?}"));
+    }
+
+    // It prints more than the target keeps. A reader who is late gets the rest.
+    change += 1;
+    let flood = "head -c 300000 /dev/zero | tr '\\0' x; echo $((8 * 8)); exit\r";
+    let flood = json!({"session":session,"text":flood});
+    agent
+        .success("terminal_write", write_args(&scope, change, flood))
+        .await;
+    let mut late = String::new();
+    let mut first = None;
+    timeout(RPC_WAIT, async {
+        // Let it all go by.
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        loop {
+            let read = json!({"session":session,"cursor":cursor,"waitMs":5000});
+            let read = args(scope.clone(), read);
+            let read = agent.success("terminal_read", read).await;
+            let output = &read["structuredContent"]["value"];
+            first.get_or_insert(output["offset"].as_u64().unwrap() - cursor);
+            late += output["data"].as_str().unwrap();
+            cursor = place(output);
+            if output["eof"] == true {
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert!(first.unwrap() > 100_000, "{first:?}");
+    assert!(late.contains("x64"), "{}", late.len());
+    assert!((100_000..200_000).contains(&late.len()), "{}", late.len());
+
+    let ended = json!({"session":session});
+    let close = write_args(&scope, change + 1, ended.clone());
+    agent.success("terminal_close", close).await;
+    let read = args(scope.clone(), json!({"session":session,"cursor":cursor}));
+    let gone = agent.call("terminal_read", read).await;
+    assert_eq!(gone["structuredContent"]["code"], "capability_not_found");
+
+    // Nothing to read is no failure.
+    let mut quiet = write_args(&scope, change + 2, open("exec sleep 600"));
+    quiet["waitMs"] = json!(100);
+    let quiet = agent.success("terminal_open", quiet).await;
+    let nothing = json!({"offset":0,"eof":false,"size":0,"encoding":"text","data":""});
+    assert_eq!(quiet["structuredContent"]["value"]["output"], nothing);
+    agent.finish(&[&f.key]).await;
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn mcp_protocol_negotiation_and_framing() {
     let f = Fixture::build().await;
     let server = f.serve().await;
@@ -948,6 +1173,30 @@ async fn mcp_project_scope_and_read_only_denials() {
         (
             "commands_cancel",
             write_args(&scope, 1, json!({"command":1})),
+        ),
+        (
+            "terminal_open",
+            write_args(
+                &scope,
+                1,
+                json!({"program":"fixture","args":[],"env":{},"cwd":"","rows":24,"cols":80}),
+            ),
+        ),
+        (
+            "terminal_read",
+            args(scope.clone(), json!({"session":1,"cursor":0})),
+        ),
+        (
+            "terminal_write",
+            write_args(&scope, 1, json!({"session":1,"text":"test"})),
+        ),
+        (
+            "terminal_resize",
+            write_args(&scope, 1, json!({"session":1,"rows":24,"cols":80})),
+        ),
+        (
+            "terminal_close",
+            write_args(&scope, 1, json!({"session":1})),
         ),
         ("display_screenshot", write_args(&scope, 1, json!({}))),
         (

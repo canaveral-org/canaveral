@@ -17,9 +17,9 @@ use super::{
 
 /// What the contract takes in one container.
 pub const PER_CONTAINER: usize = 8;
-const GB: u64 = 1 << 30;
+pub const GB: u64 = 1 << 30;
 /// The largest volume that the contract takes.
-const LARGEST: u64 = 1 << 40;
+pub const LARGEST: u64 = 1 << 40;
 /// The longest name of a folder in the contract, after its slash.
 const FOLDER_MAX: usize = 63;
 /// The folders of the system in a container, which the contract keeps free.
@@ -140,11 +140,13 @@ pub fn ready(volume: &VolumeResource) -> bool {
                 .size_bytes
                 .is_some_and(|size| size == volume.spec.size_bytes)
     });
-    // One condition that this Console does not know is no reason to refuse.
+    // One condition that this Console does not know is no reason to refuse. Nor
+    // is little space: it was measured while something used the volume, and
+    // only a service that has it again can free some.
     let waits = volume
         .conditions
         .iter()
-        .any(|one| !matches!(one, Unknown(_)));
+        .any(|one| !matches!(one, NearlyFull | Unknown(_)));
     volume.state == VolumeState::Desired && made && !waits
 }
 
@@ -161,7 +163,7 @@ impl Offer {
     pub fn of(volume: &VolumeResource) -> Self {
         Self {
             id: volume.id,
-            name: super::text::volumes::name(volume),
+            name: volume.spec.name.clone(),
             size: volume.spec.size_bytes,
             machine: machine(volume),
         }
@@ -474,6 +476,7 @@ mod tests {
         let ready = |changes| super::ready(&volume(1, ONE, changes));
         assert!(ready(json!({})));
         assert!(ready(json!({ "conditions": ["moved_away"] })));
+        assert!(ready(json!({ "conditions": ["nearly_full"] })));
         for not in [
             json!({ "state": "deleting" }),
             json!({ "observed": null }),
