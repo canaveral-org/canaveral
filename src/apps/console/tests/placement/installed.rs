@@ -1,6 +1,7 @@
+use canaveral_console::model::text;
 use canaveral_sdk::{
     types::{HostRoleV1, NodePatch, PlacementDecision, PlacementDecisionBlockedReason},
-    ExplainPlacementBucket, ExplainPlacementOptions,
+    ExplainPlacementBucket, ExplainPlacementOptions, ListOptions,
 };
 
 use super::{common, fill, visit, Route, TestAppContext};
@@ -11,34 +12,45 @@ async fn placement_explains_that_a_control_only_installation_cannot_run_a_vm(
     cx: &mut TestAppContext,
 ) {
     let installation = Installation::new();
+    let client = &installation.client;
+    // The machine that runs this test, so that only its role is in the way.
+    let nodes = installation
+        .read(client.list_nodes(ListOptions::default()))
+        .unwrap()
+        .value()
+        .unwrap()
+        .value
+        .items;
+    let architecture = nodes[0].inventory.architecture.clone();
     let (window, shell) = common::open(cx, installation.connection.clone()).await;
     common::settle(cx);
     visit(cx, window, &shell, Route::Placement);
     common::choose(cx, window, "role", "A virtual machine");
-    common::choose(cx, window, "architecture", "ARM, 64-bit");
+    common::choose(
+        cx,
+        window,
+        "architecture",
+        &text::new_service::architecture(&architecture),
+    );
     fill(cx, window, &shell, &["1", "1 GB", "1 GB", "0"]);
     common::click_far(cx, window, "explain");
 
     let explanation = installation
-        .read(
-            installation
-                .client
-                .explain_placement(ExplainPlacementOptions {
-                    architecture: "aarch64".into(),
-                    role: HostRoleV1::Vm,
-                    bucket: ExplainPlacementBucket::Permanent,
-                    cpu_millicores: 1000,
-                    memory_bytes: 1_073_741_824,
-                    disk_bytes: 1_073_741_824,
-                    gpu_memory_bytes: 0,
-                    organisation_id: None,
-                    workload_kind: None,
-                    preemptible: None,
-                    failover: Some(false),
-                    required_node: None,
-                    excluded_nodes: Vec::new(),
-                }),
-        )
+        .read(client.explain_placement(ExplainPlacementOptions {
+            architecture,
+            role: HostRoleV1::Vm,
+            bucket: ExplainPlacementBucket::Permanent,
+            cpu_millicores: 1000,
+            memory_bytes: 1_073_741_824,
+            disk_bytes: 1_073_741_824,
+            gpu_memory_bytes: 0,
+            organisation_id: None,
+            workload_kind: None,
+            preemptible: None,
+            failover: Some(false),
+            required_node: None,
+            excluded_nodes: Vec::new(),
+        }))
         .unwrap()
         .value()
         .unwrap()
@@ -55,7 +67,6 @@ async fn placement_explains_that_a_control_only_installation_cannot_run_a_vm(
         super::errors::code(&super::ErrorCode::NoRole).what.as_ref(),
     );
 
-    let client = &installation.client;
     assert_eq!(explanation.nodes.len(), 1);
     let result = &explanation.nodes[0];
     assert!(
