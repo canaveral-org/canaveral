@@ -135,6 +135,7 @@ mod tests {
             | "report_volume_move"
             | "report_volume_usage"
             | "report_volume_snapshot"
+            | "run_volume_snapshot_schedule"
             | "grant_volume_attachments"
             | "refresh_permanent_volumes"
             | "ready_ephemeral"
@@ -163,6 +164,7 @@ mod tests {
             | "replace_node_enrolment_key"
             | "set_placement_hold"
             | "assign_permanent"
+            | "note_waiting"
             | "set_permanent_protection"
             | "permit_permanent_report"
             | "fence_permanent_execution"
@@ -186,6 +188,7 @@ mod tests {
             | "create_volume"
             | "create_volume_snapshot"
             | "delete_volume_snapshot"
+            | "set_volume_snapshot_schedule"
             | "grow_volume"
             | "edit_volume"
             | "manage_volume"
@@ -194,6 +197,9 @@ mod tests {
             | "cancel_volume_move"
             | "remove_volume_move_copy"
             | "clear_volume_hold"
+            | "set_priority_levels"
+            | "set_project_priority_maximum"
+            | "set_work_priority"
             | "set_hostname_limits"
             | "set_shared_web_listeners"
             | "claim_hostname"
@@ -210,6 +216,8 @@ mod tests {
             | "cancel_ephemeral"
             | "configure_node"
             | "create_join_token"
+            | "change_join_defaults"
+            | "change_setting"
             | "create_organisation"
             | "create_organisation_member"
             | "create_permanent"
@@ -482,6 +490,7 @@ mod tests {
             | Mutation::ReplaceNodeEnrolmentKey { node, .. }
             | Mutation::RotateNodeIdentity { node, .. }
             | Mutation::AssignPermanent { node, .. }
+            | Mutation::NoteWaiting { node, .. }
             | Mutation::AllocateVolume { node, .. }
             | Mutation::Assign { node, .. }
             | Mutation::SetPlacementHold { node, .. }
@@ -525,7 +534,7 @@ mod tests {
         let learner = peer(3, 1);
         let commands = fixtures();
         let kinds: BTreeSet<_> = commands.iter().map(|(kind, _)| kind.as_str()).collect();
-        assert_eq!(kinds.len(), 138, "the fixture names every mutation kind");
+        assert_eq!(kinds.len(), 146, "the fixture names every mutation kind");
         for (kind, command) in &commands {
             let Command::V2(envelope) = command;
             let control_only = matches!(

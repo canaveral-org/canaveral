@@ -333,6 +333,9 @@ pub struct PermanentExecution {
     pub standin: bool,
     /// Control told this slot's copy to stop and give up its reservation.
     pub withdrawn: bool,
+    /// The permit is one of a VM that its node had to end for a drain. The
+    /// slot keeps its reservation.
+    pub drained: bool,
     pub volumes: crate::VolumeRequirements,
     /// Outstanding grants for the service permit held by the querying node.
     /// These can outlive the desired spec that named them. In-process only.

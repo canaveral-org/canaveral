@@ -6,6 +6,9 @@ use crate::{
 use canaveral_domain::container_output::{LogPage, LogPosition, LogStream, LOG_PAGE_BYTES};
 use std::{collections::BTreeMap, os::fd::AsFd, os::unix::fs::MetadataExt, path::PathBuf};
 
+#[path = "host_executor_native/machine.rs"]
+mod machine;
+
 const MANIFEST: &str = "application/vnd.oci.image.manifest.v1+json";
 const CONFIG: &str = "application/vnd.oci.image.config.v1+json";
 const LAYER: &str = "application/vnd.oci.image.layer.v1.tar";
@@ -244,10 +247,10 @@ fn tool(path: PathBuf) -> serde_json::Value {
 }
 
 fn setup_worker(root: &Path, private: &Path, project: ProjectScope) -> PathBuf {
-    configure_worker(root, private, project, false)
+    configure_worker(root, private, project, Case::Renewal)
 }
 
-fn configure_worker(root: &Path, private: &Path, project: ProjectScope, managed: bool) -> PathBuf {
+fn configure_worker(root: &Path, private: &Path, project: ProjectScope, case: Case) -> PathBuf {
     let path = private.join("host-worker.json");
     let bin = |name| tool(root.join("bin").join(name));
     let system = |name: &str| {
@@ -275,14 +278,31 @@ fn configure_worker(root: &Path, private: &Path, project: ProjectScope, managed:
         "ip": system("ip"), "nsenter": system("nsenter"), "nft": system("nft"),
         "conntrack": system("conntrack"),
     });
-    if managed {
-        config["keeperSocket"] = serde_json::json!(keeper_socket(private));
+    if case != Case::Renewal {
+        // The machine of a test ends without a keeper.
+        if case != Case::Machine {
+            config["keeperSocket"] = serde_json::json!(keeper_socket(private));
+        }
         let disks = private.join("disks");
         private_file::private_state_dir(&disks).unwrap();
         config["volumeRoot"] = serde_json::json!(disks);
         config["volumeMount"] = serde_json::json!({
             "root": root.join("service-mounts"), "mkfs": system("mke2fs"),
         });
+    }
+    if case == Case::Renewal {
+        // This one cannot start, which must not keep containers from running.
+        let no_folder = path.join("vm-engine");
+        config["virtualMachines"] = serde_json::json!({
+            "root": private.join("machines"), "imageRoot": private.join("machine-images"),
+            "imageCacheBytes": 1 << 30, "engineRoot": no_folder,
+        });
+    }
+    if case == Case::Machine {
+        config["virtualMachines"] = machine::settings(private);
+        config["cpuMillis"] = machine::BUDGET.cpu_millicores.into();
+        config["memoryBytes"] = machine::BUDGET.memory_bytes.into();
+        config["processLimit"] = 512.into();
     }
     save(&path, &config, false).unwrap();
     path
@@ -612,6 +632,12 @@ async fn enrolled_container_reopens_its_managed_volume_after_an_executor_restart
     run(Case::VolumeAfterRestart).await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the prepared Linux host executor fixture, KVM and a system image"]
+async fn enrolled_vm_keeps_its_disk_and_reaches_its_project() {
+    run(Case::Machine).await;
+}
+
 #[tokio::test]
 #[ignore = "requires the prepared Linux host executor fixture and a private mount root"]
 async fn enrolled_container_ends_by_itself_when_its_service_is_stopped() {
@@ -659,6 +685,8 @@ enum Case {
     VolumeAfterLoss,
     /// The keeper is killed and its stop step ends the service.
     VolumeAfterKeeperLoss,
+    /// A virtual machine beside the service.
+    Machine,
     /// A service without a volume or a secret, whose executor is killed and
     /// started.
     Restart,
@@ -965,6 +993,8 @@ fn disk_blocks(local: &Path) -> u64 {
 
 async fn run(case: Case) {
     let managed = case != Case::Renewal;
+    // The service with the volume. Next to a VM it is a plain server.
+    let keeps = managed && case != Case::Machine;
     use tracing_subscriber::{filter::LevelFilter, layer::SubscriberExt, util::SubscriberInitExt};
     let targets = tracing_subscriber::filter::Targets::new()
         .with_default(LevelFilter::WARN)
@@ -1159,8 +1189,26 @@ async fn run(case: Case) {
         Case::VolumeGrowth => VOLUME_BYTES * 3,
         _ => VOLUME_BYTES,
     };
-    let volume = (managed && case != Case::Restart).then(|| volume_object(project, Uuid::new_v4()));
-    let secret = (managed && case != Case::Restart).then(|| secret_object(project, Uuid::new_v4()));
+    let volume_bytes = match case {
+        Case::Renewal => 0,
+        Case::Machine => machine::DISK_BYTES,
+        // The volume, the one made from its snapshot, and one more
+        // snapshot, which counts in full until it is ready.
+        Case::VolumeAfterRestart => VOLUME_BYTES * 4,
+        _ => final_bytes,
+    };
+    let budget = if case == Case::Machine {
+        machine::BUDGET
+    } else {
+        Resources {
+            cpu_millicores: resources.cpu_millicores * 4,
+            memory_bytes: resources.memory_bytes * 4,
+            disk_bytes: resources.disk_bytes * 4,
+            gpu_memory_bytes: 0,
+        }
+    };
+    let volume = (keeps && case != Case::Restart).then(|| volume_object(project, Uuid::new_v4()));
+    let secret = (keeps && case != Case::Restart).then(|| secret_object(project, Uuid::new_v4()));
     for (mutation, if_match) in [
         (
             Mutation::CreateOrganisation {
@@ -1177,25 +1225,17 @@ async fn run(case: Case) {
                 name: None,
                 roles: Some(NodeRoles {
                     control: !managed,
-                    host: if managed {
-                        [HostRole::Container, HostRole::Volume].into()
-                    } else {
-                        [HostRole::Container].into()
+                    host: match case {
+                        Case::Renewal => [HostRole::Container].into(),
+                        Case::Machine => {
+                            [HostRole::Container, HostRole::Volume, HostRole::Vm].into()
+                        }
+                        _ => [HostRole::Container, HostRole::Volume].into(),
                     },
                 }),
                 budgets: Some(NodeBudgets {
-                    volume_bytes: match case {
-                        Case::Renewal => 0,
-                        // The volume, its snapshot and the one made from it.
-                        Case::VolumeAfterRestart => VOLUME_BYTES * 3,
-                        _ => final_bytes,
-                    },
-                    permanent: Resources {
-                        cpu_millicores: resources.cpu_millicores * 4,
-                        memory_bytes: resources.memory_bytes * 4,
-                        disk_bytes: resources.disk_bytes * 4,
-                        gpu_memory_bytes: 0,
-                    },
+                    volume_bytes,
+                    permanent: budget,
                     ..NodeBudgets::default()
                 }),
                 tenancy: Some(NodeTenancy::Dedicated {
@@ -1266,10 +1306,13 @@ async fn run(case: Case) {
                                 .collect(),
                             secrets: secret
                                 .into_iter()
-                                .map(|secret| SecretRef { id: secret.id })
+                                .map(|secret| ServiceSecretRef {
+                                    id: secret.id,
+                                    environment_variable: Some("FIXTURE_SECRET".into()),
+                                })
                                 .collect(),
-                            command: managed.then(|| vec!["/hello".into()]),
-                            args: managed.then(|| {
+                            command: keeps.then(|| vec!["/hello".into()]),
+                            args: keeps.then(|| {
                                 vec![match case {
                                     Case::VolumeAfterRestart
                                     | Case::VolumeAfterLoss
@@ -1433,8 +1476,37 @@ async fn run(case: Case) {
         after: None,
     };
     let mut planner = crate::remote_placement::PlacementReconciler::new(controller);
+    if case == Case::Machine {
+        configure_worker(&root, local.path(), project, case);
+        machine::Case {
+            store: fixture.store.clone(),
+            operator: fixture.operator,
+            controller,
+            root: &root,
+            local: local.path(),
+            daemon: &daemon,
+            socket: &socket,
+            project,
+            server: object,
+            subject,
+            state: &state,
+            key: &key,
+            probe,
+            planner: &mut planner,
+            imports: &imports,
+            ca,
+            member: placement::Member::open(&daemon, subject).unwrap(),
+            reported: false,
+        }
+        .run()
+        .await;
+        drop(stop);
+        server.await.unwrap();
+        clock_worker.abort();
+        return;
+    }
     if case == Case::Restart {
-        let config = configure_worker(&root, local.path(), project, true);
+        let config = configure_worker(&root, local.path(), project, case);
         let parent = std::fs::read_to_string(root.join("cgroup")).unwrap();
         let keeper = crate::host_keeper::native::keeper(
             Path::new(parent.trim()),
@@ -1504,7 +1576,7 @@ async fn run(case: Case) {
     }
     if let Some(pin) = volume {
         use canaverald::container_output::{Read, Slot, Tail};
-        let config = configure_worker(&root, local.path(), project, true);
+        let config = configure_worker(&root, local.path(), project, case);
         let parent = std::fs::read_to_string(root.join("cgroup")).unwrap();
         let parent = Path::new(parent.trim());
         let start_keeper =
@@ -1597,7 +1669,7 @@ async fn run(case: Case) {
         };
         let snapshot = project_object(Collection::VolumeSnapshots { project });
         let restored = project_object(pin.collection);
-        let ask = async |mutation: Mutation| {
+        let ask = async |if_match, mutation: Mutation| {
             let operation = Some(Operation {
                 id: Uuid::new_v4(),
                 fingerprint: Fingerprint::of(&serde_json::to_vec(&mutation).unwrap()),
@@ -1606,7 +1678,7 @@ async fn run(case: Case) {
                 actor: fixture.operator,
                 at: 0,
                 operation,
-                if_match: None,
+                if_match,
                 mutation,
             });
             let Outcome::V1(applied) = fixture.store.propose(command).await.unwrap();
@@ -1720,11 +1792,11 @@ async fn run(case: Case) {
                 if !filled && holds("busy") && confirmed_bytes == Some(asked_bytes) {
                     match look(snapshot).await {
                         None => {
-                            let taken = ask(Mutation::CreateVolumeSnapshot {
+                            let take = Mutation::CreateVolumeSnapshot {
                                 object: snapshot,
                                 volume_id: pin.id,
-                            })
-                            .await;
+                            };
+                            let taken = ask(None, take).await;
                             assert!(
                                 matches!(
                                     taken,
@@ -1742,7 +1814,7 @@ async fn run(case: Case) {
                             match look(restored).await {
                                 None => {
                                     println!("snapshot of a volume in use: {result:?}");
-                                    let made = ask(Mutation::CreateVolume {
+                                    let make = Mutation::CreateVolume {
                                         object: restored,
                                         spec: VolumeSpec {
                                             name: "restored".into(),
@@ -1751,14 +1823,35 @@ async fn run(case: Case) {
                                         },
                                         manager: PermanentManager::Direct,
                                         snapshot_id: Some(snapshot.id),
-                                    })
-                                    .await;
+                                    };
+                                    let made = ask(None, make).await;
                                     assert!(matches!(made, Applied::Resource(_)), "{made:?}");
                                 }
                                 Some(Resource::Volume(value)) => {
-                                    filled = value.observed.is_some_and(|observed| {
+                                    let ready = value.observed.is_some_and(|observed| {
                                         observed.size_bytes == Some(VOLUME_BYTES)
                                     });
+                                    let Some(Resource::Volume(source)) = look(pin).await else {
+                                        panic!("no volume")
+                                    };
+                                    // The machine also makes one by itself.
+                                    match source.snapshot_schedule {
+                                        None if ready => {
+                                            let set = Mutation::SetVolumeSnapshotSchedule {
+                                                object: pin,
+                                                times: Some(VolumeSnapshotTimes::default()),
+                                            };
+                                            ask(Some(source.version), set).await;
+                                        }
+                                        None => {}
+                                        Some(schedule) => {
+                                            assert_eq!(schedule.problem, None);
+                                            filled = schedule.last_ready_at.is_some();
+                                            if filled {
+                                                println!("a scheduled snapshot: {schedule:?}");
+                                            }
+                                        }
+                                    }
                                 }
                                 other => panic!("unexpected {other:?}"),
                             }

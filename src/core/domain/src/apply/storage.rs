@@ -8,6 +8,7 @@ mod images;
 pub(in crate::apply) mod keys;
 pub(super) mod models;
 pub(in crate::apply) mod moving;
+pub(in crate::apply) mod schedule;
 pub(super) mod secrets;
 pub(in crate::apply) mod snapshots;
 pub(super) use images::{forget_images, latest_images, pin_images, pinned_images};
@@ -70,6 +71,7 @@ pub(super) fn guard(reader: &impl Reader, identity: Identity, mutation: &Mutatio
         Mutation::ReportVolume { .. }
         | Mutation::ReportVolumeUsage { .. }
         | Mutation::BeginVolumeOperation { .. }
+        | Mutation::RunVolumeSnapshotSchedule { .. }
         | Mutation::ReportVolumeMove { .. } => host(reader, identity).map(|_| ()),
         _ => Ok(()),
     }
@@ -1165,6 +1167,7 @@ pub(super) fn prepare(
                 observed: None,
                 usage: None,
                 restored_from: *snapshot_id,
+                snapshot_schedule: None,
                 conditions: Vec::new(),
                 relocation: None,
             },

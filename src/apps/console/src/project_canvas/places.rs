@@ -64,6 +64,12 @@ fn thing(place: &CanvasPlace) -> Option<Thing> {
     }
 }
 
+/// Whether the project keeps the place of a thing like this. It keeps none of a
+/// secret.
+pub fn is_kept(thing: Thing) -> bool {
+    place(thing, BlockPosition { x: 0., y: 0. }).is_some()
+}
+
 /// Where the project keeps its blocks, for a picture of its canvas.
 pub fn kept(places: &[CanvasPlace]) -> BTreeMap<Thing, BlockPosition> {
     let places = places.iter().filter_map(|place| {
@@ -73,15 +79,17 @@ pub fn kept(places: &[CanvasPlace]) -> BTreeMap<Thing, BlockPosition> {
     places.collect()
 }
 
-fn place(thing: Thing, at: BlockPosition) -> CanvasPlace {
+/// None for what the project keeps no place of, so that is never saved.
+fn place(thing: Thing, at: BlockPosition) -> Option<CanvasPlace> {
     let (kind, id) = match thing {
+        Thing::Secret(_) => return None,
         Thing::Route(id) => (CanvasKind::Route, id),
         Thing::Service(id) => (CanvasKind::Service, id),
         Thing::Vm(id) => (CanvasKind::Vm, id),
         Thing::Volume(id) => (CanvasKind::Volume, id),
     };
     let (x, y) = whole(at);
-    CanvasPlace { id, kind, x, y }
+    Some(CanvasPlace { id, kind, x, y })
 }
 
 impl Places {
@@ -203,7 +211,11 @@ impl Places {
         let held = self.held.iter().map(|(thing, at)| (*thing, *at));
         self.sending = moved.chain(held).take(AT_ONCE).collect();
         let sending = self.sending.iter();
-        Some(sending.map(|(thing, at)| place(*thing, *at)).collect())
+        Some(
+            sending
+                .filter_map(|(thing, at)| place(*thing, *at))
+                .collect(),
+        )
     }
 
     /// The save has settled. What moved again meanwhile is still to be saved.
@@ -267,7 +279,7 @@ mod tests {
     }
 
     fn place(thing: Thing, at: BlockPosition) -> CanvasPlace {
-        in_project(thing, at)
+        in_project(thing, at).unwrap()
     }
 
     fn at(x: f32, y: f32) -> BlockPosition {
