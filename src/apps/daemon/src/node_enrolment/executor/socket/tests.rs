@@ -41,16 +41,19 @@ impl Host {
         host
     }
 
-    fn bind(&self) -> std::io::Result<UnixListener> {
+    fn door(&self, machines: bool) -> Served {
         Served {
             socket: self.socket.clone(),
             daemon: Daemon {
                 account: own(),
                 group: rustix::process::getegid().as_raw(),
             },
-            machines: false,
+            machines,
         }
-        .bind()
+    }
+
+    fn bind(&self) -> std::io::Result<UnixListener> {
+        self.door(false).bind()
     }
 
     fn serve(&mut self, account: u32) {
@@ -429,6 +432,22 @@ async fn the_daemon_learns_the_features_of_the_executor_on_its_socket() {
     std::fs::create_dir(&file).unwrap();
     drop(host.bind().unwrap());
     assert!(features(own()).is_empty());
+}
+
+/// The internet comes and goes while the executor runs, and the file that
+/// says so also names the virtual machines.
+#[tokio::test]
+async fn a_change_of_the_internet_keeps_the_virtual_machines() {
+    let (subject, _) = fixture();
+    let host = Host::new(subject);
+    let door = host.door(true);
+    let _listener = door.bind().unwrap();
+    for internet in [false, true, false] {
+        door.publish_features(internet).unwrap();
+        let features = canaverald::executor_features_beside(&host.socket, own());
+        assert!(features.contains(LINUX_VM_FEATURE));
+        assert_eq!(features.contains(INTERNET_READY_FEATURE), internet);
+    }
 }
 
 /// The kernel's own account checks, with the executor as root and callers
