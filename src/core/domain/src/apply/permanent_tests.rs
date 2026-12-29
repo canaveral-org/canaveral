@@ -6552,3 +6552,6 @@ fn only_whole_public_keys_reach_a_linux_vm() {
 
 #[path = "remote_service_tests.rs"]
 mod remote_service_tests;
+
+#[path = "apps_tests.rs"]
+mod apps_tests;

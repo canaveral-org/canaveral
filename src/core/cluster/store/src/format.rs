@@ -1,5 +1,7 @@
 //! Coupled persistent and replication formats.
 //!
+//! Schema 75 gates the apps a project shows to its members.
+//!
 //! Schema 74 gates the report that a node has no room for a volume. An
 //! earlier reader cannot decode it and would drop the mark on the copy.
 //!
@@ -62,17 +64,24 @@
 //! entry alone decides, so voters that applied different prefixes before the
 //! upgrade still agree. Older entries are read as they are, so the log keeps
 //! its format number.
-pub(crate) const SCHEMA_VERSION: u32 = 74;
+pub(crate) const SCHEMA_VERSION: u32 = 75;
 pub(crate) const RAFT_FORMAT: u32 = 47;
-pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP62";
+pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP63";
 pub(crate) const FRAME_MAGIC: &[u8; 4] = b"CNVV";
-pub(crate) const ALPN: &[u8] = b"canaveral-store/50";
+pub(crate) const ALPN: &[u8] = b"canaveral-store/51";
 /// The same protocol, offered by a peer that supports protected VM dispatch.
-pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/50-vm-dispatch";
+pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/51-vm-dispatch";
+
+#[cfg(test)]
+pub(crate) mod before_shown_apps {
+    pub(crate) const SCHEMA_VERSION: u32 = 74;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP62";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/50";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/50-vm-dispatch";
+}
 
 #[cfg(test)]
 pub(crate) mod before_node_full {
-    pub(crate) const SCHEMA_VERSION: u32 = 73;
     pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP61";
     pub(crate) const ALPN: &[u8] = b"canaveral-store/49";
     pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/49-vm-dispatch";
