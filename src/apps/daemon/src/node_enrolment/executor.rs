@@ -2018,6 +2018,7 @@ pub(super) mod tests {
                     },
                 )]
                 .into(),
+                own_image: None,
                 progress: None,
             },
         )

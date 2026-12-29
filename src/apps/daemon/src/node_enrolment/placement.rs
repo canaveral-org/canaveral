@@ -1547,6 +1547,7 @@ mod tests {
                 }),
             },
             images: Default::default(),
+            own_image: None,
             progress: None,
         }
     }
