@@ -91,6 +91,8 @@ fn samples() -> Golden {
             Mutation::RemotePlacement {
                 controller,
                 time,
+                // Left out by every command from before hosts delivered secrets.
+                secret_files: matches!(action, RemotePlacement::DeliverSecrets { .. }),
                 action: Box::new(action),
             },
         )
@@ -402,6 +404,10 @@ fn samples() -> Golden {
         remote(RemotePlacement::Move {
             object: remote_service,
             next: ServiceMove::Retire { slot: 31 },
+        }),
+        remote(RemotePlacement::DeliverSecrets {
+            work: remote_work,
+            enrolment_key: "fixture-key".into(),
         }),
         remote(RemotePlacement::ActivateNetwork {
             project: remote_service.collection.project().unwrap(),
@@ -1939,6 +1945,7 @@ fn samples() -> Golden {
             project,
             name: "fixture-secret".into(),
             version,
+            left_on: Vec::new(),
         })),
         Resource::Database(Box::new(Database {
             id,
@@ -2238,6 +2245,7 @@ fn command_roundtrip() {
                             | "release_network"
                             | "release_network_address"
                             | "activate_network"
+                            | "deliver_secrets"
                     )
                 )
             );

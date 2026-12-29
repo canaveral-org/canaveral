@@ -47,6 +47,10 @@ pub enum FakeSession {
     SignedOut,
     /// Ada Example, a member of two organisations.
     SignedIn,
+    /// Ben Example, who only uses apps.
+    Member,
+    /// Ben Example, as an admin of one of the two projects.
+    ProjectAdmin,
     /// The API is still answering.
     Connecting,
     /// The API no longer accepts the saved session.
@@ -97,9 +101,13 @@ impl FakeService {
     fn answers(self) -> [serde_json::Value; 2] {
         match self {
             Self::Mixed => [fixture::api_service(), fixture::api_service_output()],
-            Self::Healthy | Self::Filling => {
-                [fixture::healthy_service(), fixture::healthy_service()]
+            // It also reads a password.
+            Self::Healthy => {
+                let password = [fixture::DATABASE_PASSWORD];
+                let service = fixture::with_secrets(fixture::healthy_service(), &password);
+                [service.clone(), service]
             }
+            Self::Filling => [fixture::healthy_service(), fixture::healthy_service()],
             Self::Single => {
                 let volume =
                     serde_json::json!([{ "id": fixture::UPLOADS, "destination": "/data" }]);
@@ -152,6 +160,8 @@ pub struct Snapshot {
     pub steps: Vec<Step>,
     /// How many blocks the project has on its canvas.
     pub blocks: usize,
+    /// A member said that one of its services does not work.
+    pub reported: bool,
     /// The virtual machines beside them.
     pub vms: usize,
     /// Also a service without a volume, and a volume that nothing uses.
@@ -221,6 +231,12 @@ pub fn render_pieces(snapshot: &Snapshot) -> Result<RgbaImage> {
 
 pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
     let mut shop = shop::Shop::new(snapshot.blocks);
+    if snapshot.blocks > 0 {
+        shop = shop.with_secrets();
+    }
+    if snapshot.reported {
+        shop.report(1.min(shop.services.len() - 1));
+    }
     if snapshot.lone {
         shop.service("notes", 1);
         shop.free_volume();
@@ -333,6 +349,8 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
                     .api
                     .reply("getHostname", FakeResponse::new(200, fixture::hostname()));
             }
+            let secrets = FakeResponse::new(200, fixture::secrets(1));
+            fixture.api.reply("listSecrets", secrets);
             if matches!(
                 snapshot.route,
                 Route::NewService(..) | Route::ProjectCanvas(..)
@@ -358,9 +376,18 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             fixture.api.reply("lookupImage", answer);
             fixture.answer_vms();
             fixture.answer_queue(true);
+            fixture.answer_routes();
             if !creates {
                 fixture.answer_databases();
             }
+            fixture.api.reply(
+                "listShownApps",
+                FakeResponse::new(200, fixture::shown_apps(true)),
+            );
+            // The dialog that changes the tile of the service.
+            fixture
+                .api
+                .reply("getService", FakeResponse::new(200, fixture::api_service()));
             // Last, because the map reads some of the above too.
             fixture.answer_nodes();
             // The Console asks for it when it does not understand an answer.
@@ -390,6 +417,16 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
                     serde_json::json!({ "fits": false, "reason": "ephemeral_quota" }),
                 ),
             );
+        }
+        FakeSession::Member => fixture.answer_member([
+            fixture::shown_apps(false),
+            fixture::no_apps(&["Ada Example", "Lin Example"]),
+        ]),
+        FakeSession::ProjectAdmin => {
+            let mut apps = fixture::shown_apps(true);
+            apps["items"][2]["reportedAt"] = serde_json::json!(1_880);
+            apps["items"][2]["reportedBy"] = serde_json::json!("Lin Example");
+            fixture.answer_member([apps, fixture::other_apps()]);
         }
         FakeSession::Connecting => fixture.api.hang("getMe"),
         FakeSession::Expired => fixture

@@ -6,7 +6,10 @@ use std::{thread, time::Duration};
 use canaveral_sdk::testing::{FakeReply, FakeRequest, FakeResponse};
 use serde_json::{json, Value};
 
-use super::fixture::{no_use, Fixture, IMAGE, LAB, NODE_ONE, NODE_TWO, PROJECT};
+use super::fixture::{
+    app, no_use, secret, with_secrets, Fixture, DATABASE_PASSWORD, IMAGE, LAB, MAIL_KEY, NODE_ONE,
+    NODE_TWO, PROJECT,
+};
 
 /// What a service of the shop has besides itself.
 struct Part {
@@ -102,8 +105,11 @@ pub struct Shop {
     pub vms: Vec<Value>,
     pub volumes: Vec<Value>,
     pub routes: Vec<Value>,
+    pub secrets: Vec<Value>,
     /// Where the project keeps its blocks.
     pub places: Vec<Value>,
+    /// What the project shows to its members, for someone who chooses that.
+    pub apps: Option<Value>,
 }
 
 impl Shop {
@@ -119,6 +125,19 @@ impl Shop {
         }
         assert_eq!(shop.len(), blocks, "the shop has no more parts");
         shop
+    }
+
+    /// With a password that the first two services read, and a key that none
+    /// does.
+    pub fn with_secrets(mut self) -> Self {
+        for service in self.services.iter_mut().take(2) {
+            *service = with_secrets(service.take(), &[DATABASE_PASSWORD]);
+        }
+        self.secrets = vec![
+            secret(DATABASE_PASSWORD, "database-password", 3),
+            secret(MAIL_KEY, "mail-key", 1),
+        ];
+        self
     }
 
     /// Adds a service without a volume or an address. Answers its ID.
@@ -301,10 +320,33 @@ impl Shop {
         }
         fixture.api.reply("listVms", page(&self.vms));
         fixture.api.reply("listVolumes", page(&self.volumes));
+        fixture.api.reply("listSecrets", page(&self.secrets));
         let places = json!({ "places": self.places });
         fixture
             .api
             .reply("getProjectCanvas", FakeResponse::new(200, places));
+        self.answer_apps(fixture);
+    }
+
+    fn answer_apps(&self, fixture: &Fixture) {
+        match &self.apps {
+            Some(apps) => {
+                let apps = FakeResponse::new(200, apps.clone());
+                fixture.api.reply("listShownApps", apps);
+            }
+            None => fixture.answer_no_choice(),
+        }
+    }
+
+    /// Shows a service to the members, of whom one says that it does not work.
+    pub fn report(&mut self, service: usize) {
+        let id = self.services[service]["id"].as_str().expect("an ID");
+        let mut app = app(id, "Lunch list", "works");
+        app["reportedAt"] = json!(1_880);
+        app["reportedBy"] = json!("Lin Example");
+        self.apps = Some(json!({
+            "items": [app], "manages": true, "admins": ["Ada Example"], "clock": 2_000,
+        }));
     }
 
     /// Takes in the service that the Console asked for, healthy at once.
@@ -365,6 +407,7 @@ impl Shop {
             fixture.api.reply("getServiceMetrics", used);
         }
         self.answer_lists(fixture);
+        self.answer_apps(fixture);
     }
 
     /// Answers the lists that the panel shares with other screens. The Console
@@ -375,6 +418,7 @@ impl Shop {
             ("listRoutes", &self.routes),
             ("listVms", &self.vms),
             ("listVolumes", &self.volumes),
+            ("listSecrets", &self.secrets),
         ] {
             let page = json!({ "items": items, "nextCursor": null, "watchCursor": "c1" });
             fixture.api.reply(operation, FakeResponse::new(200, page));

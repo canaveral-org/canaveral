@@ -71,7 +71,7 @@ async fn a_signed_in_person_starts_at_home(cx: &mut TestAppContext) {
     // Its key does nothing, and the others keep their places.
     press(cx, window, &["secondary-3"]);
     assert_eq!(route(cx, &shell), Route::Home);
-    press(cx, window, &["secondary-5"]);
+    press(cx, window, &["secondary-6"]);
     assert_eq!(route(cx, &shell), Route::Account);
 }
 
@@ -90,7 +90,7 @@ async fn signing_in_leads_home_once(cx: &mut TestAppContext) {
     click(cx, window, "sign-in");
     assert_eq!(route(cx, &shell), Route::Home);
     // The keyboard still works: the form that had the focus is gone.
-    press(cx, window, &["secondary-5"]);
+    press(cx, window, &["secondary-6"]);
     assert_eq!(route(cx, &shell), Route::Account);
 }
 
@@ -195,7 +195,7 @@ async fn keys_still_work_when_a_sign_in_hides_the_place_with_the_focus(cx: &mut 
         .reply("getMe", FakeResponse::problem(401, "unauthenticated"));
     let (window, shell) = launch(cx, fixture.connection()).await;
     click(cx, window, "Account");
-    press(cx, window, &["up", "up"]);
+    press(cx, window, &["up", "up", "up"]);
     assert_eq!(common::focused(cx, window), "Cluster");
 
     sign_in_again(cx, &fixture);
@@ -250,8 +250,10 @@ fn left_at(fixture: &Fixture, account: &str, screen: &str, project: &str) {
 async fn the_project_that_was_open_last_opens_again(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     fixture.answer_me();
+    fixture.answer_no_choice();
     fixture.answer_project();
     fixture.answer_empty_projects();
+    fixture.answer_secrets();
     left_at(&fixture, ADA, "Project", PROJECT);
     let (window, shell) = launch(cx, fixture.connection()).await;
     let website = Route::ProjectCanvas(LAB.parse().unwrap(), PROJECT.parse().unwrap());
@@ -314,6 +316,7 @@ async fn a_last_project_that_is_gone_is_a_start_at_all_projects(cx: &mut TestApp
         let gone = FakeResponse::problem(404, "not_found");
         fixture.api.reply(operation, gone);
     }
+    fixture.answer_no_choice();
     // A list that is gone could also mean an older installation. It is not one.
     let contract = common::contract(common::known(""));
     fixture

@@ -677,7 +677,7 @@ fn read_stored_chunks(tx: &Connection, file: &mut File) -> io::Result<u64> {
 /// Upgrade the stored image in the same transaction as the schema. The
 /// snapshot checksum covers the magic, so changing only the first chunk
 /// would leave a compacted store without a valid snapshot to serve.
-/// `CNVSNP42` (0.10.0-rc.1) through `CNVSNP63` share the current framing and
+/// `CNVSNP42` (0.10.0-rc.1) through `CNVSNP67` share the current framing and
 /// are resealed under the current marker.
 pub(crate) fn migrate_snapshot_format(
     tx: &Connection,
@@ -725,6 +725,10 @@ pub(crate) fn migrate_snapshot_format(
             | b"CNVSNP61"
             | b"CNVSNP62"
             | b"CNVSNP63"
+            | b"CNVSNP64"
+            | b"CNVSNP65"
+            | b"CNVSNP66"
+            | b"CNVSNP67"
     ) {
         return Err(invalid("unsupported snapshot format"));
     }
@@ -1110,6 +1114,10 @@ fn format_version_is_checked_independently_of_checksum() {
         b"CNVSNP61",
         b"CNVSNP62",
         b"CNVSNP63",
+        b"CNVSNP64",
+        b"CNVSNP65",
+        b"CNVSNP66",
+        b"CNVSNP67",
         b"CNVSNP06",
         b"CNVSNP07",
         b"CNVSNP08",
@@ -1442,6 +1450,10 @@ async fn install_refuses_an_image_in_the_earlier_format() {
         b"CNVSNP61",
         b"CNVSNP62",
         b"CNVSNP63",
+        b"CNVSNP64",
+        b"CNVSNP65",
+        b"CNVSNP66",
+        b"CNVSNP67",
     ] {
         let earlier = reframe(&mut built.snapshot, magic);
         let error = install(&receiver.database, built.meta.clone(), earlier)
@@ -3478,23 +3490,37 @@ async fn a_sealed_secret_its_key_and_receipt_survive_restart_and_snapshot() {
             sealed: sealed(2),
         },
     );
-    let secret = |version| {
+    let secret = |version, left_on| {
         Resource::Secret(Box::new(Secret {
             id: object.id,
             project,
             name: "token".into(),
             version,
+            left_on,
         }))
     };
-    let replaced = Outcome::from(Applied::Resource(secret(2)));
+    let replaced = Outcome::from(Applied::Resource(secret(2, Vec::new())));
     assert_eq!(
         store
             .propose(command(operator(), 7001, None, create_secret))
             .await
             .unwrap(),
-        Applied::Resource(secret(1)).into()
+        Applied::Resource(secret(1, Vec::new())).into()
     );
     assert_eq!(store.propose(replace.clone()).await.unwrap(), replaced);
+    // Written directly: only a service that runs on a host receives one.
+    let holder = Uuid::from_u128(721);
+    let received = Record::SecretDeliveries([(holder, [(3, 2)].into())].into());
+    let row = received.clone();
+    store
+        .database
+        .run(move |handle| {
+            let tx = handle.connection.transaction().map_err(sql_error)?;
+            Rows::new(&tx, None).put(RecordKey::SecretDeliveries(object), row)?;
+            tx.commit().map_err(sql_error)
+        })
+        .await
+        .unwrap();
     store.shutdown().await.unwrap();
 
     let store = crate::SqliteStore::open(&path, marker).await.unwrap();
@@ -3523,7 +3549,7 @@ async fn a_sealed_secret_its_key_and_receipt_survive_restart_and_snapshot() {
         let queries = [
             (
                 ask(operator(), QueryKind::Get(Subject::Object(object))),
-                View::Resource(secret(2)),
+                View::Resource(secret(2, vec![holder])),
             ),
             (
                 ask(operator(), QueryKind::Replay(Box::new(replace.clone()))),
@@ -3553,6 +3579,11 @@ async fn a_sealed_secret_its_key_and_receipt_survive_restart_and_snapshot() {
                 sealed: sealed(2)
             })
         );
+        let stored = database
+            .database
+            .snapshot(move |rows| rows.get(&RecordKey::SecretDeliveries(object)))
+            .await;
+        assert_eq!(stored.unwrap(), Some(received.clone()));
         database.shutdown().await.unwrap();
     }
 }

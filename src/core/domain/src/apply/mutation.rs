@@ -703,12 +703,14 @@ pub(super) fn prepare_under(
             controller,
             time,
             action,
+            secret_files,
         } => container::placement::prepare(
             reader,
             &environment::Quota,
             &environment::Holds,
             identity,
             command,
+            *secret_files,
             *controller,
             *time,
             action,
@@ -987,6 +989,7 @@ fn block_object(project: ProjectScope, place: &CanvasPlace) -> Object {
             CanvasKind::Route => permanent(PermanentKind::Route),
             CanvasKind::Volume => Collection::Volumes { project },
             CanvasKind::Database => Collection::Databases { project },
+            CanvasKind::Secret => Collection::Secrets { project },
         },
         id: place.id,
     }

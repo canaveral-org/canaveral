@@ -1439,7 +1439,8 @@
           "vm",
           "route",
           "volume",
-          "database"
+          "database",
+          "secret"
         ],
         "type": "string"
       },
@@ -8911,7 +8912,7 @@
           "secrets": {
             "description": "Secrets of this project. Naming one, or changing a service that names one, needs a project admin or a key with secret:use. Whoever can change the image can read them.",
             "items": {
-              "$ref": "#/components/schemas/SecretRef"
+              "$ref": "#/components/schemas/ServiceSecretRef"
             },
             "maxItems": 8,
             "minItems": 0,
@@ -10723,7 +10724,7 @@
         "type": "object"
       },
       "SecretRef": {
-        "description": "A secret by ID. Services cannot use secrets yet, so a service that names one does not start.",
+        "description": "A secret by ID. The container reads its value from `/run/secrets/<name>`.",
         "properties": {
           "id": {
             "$ref": "#/components/schemas/Id"
@@ -10740,6 +10741,15 @@
         "properties": {
           "id": {
             "$ref": "#/components/schemas/Id"
+          },
+          "leftOn": {
+            "description": "The machines that received the current value for a service and that an operator has since removed. A stolen or lost machine is named only after that. Whoever has such a machine may know the value: withdraw it where it is used and store a new one. Only a new value clears this. A machine that was ever a control node may have been able to read every secret, also those that do not name it: replace all of them. Absent when there is no such machine, and in events.",
+            "items": {
+              "$ref": "#/components/schemas/Id"
+            },
+            "minItems": 1,
+            "type": "array",
+            "uniqueItems": true
           },
           "name": {
             "$ref": "#/components/schemas/SecretName"
@@ -11177,6 +11187,25 @@
           "drift",
           "observed",
           "conditions"
+        ],
+        "type": "object"
+      },
+      "ServiceSecretRef": {
+        "description": "A secret by ID. The container reads its value from `/run/secrets/<name>`. With environmentVariable it also gets the value as that variable.",
+        "properties": {
+          "environmentVariable": {
+            "description": "For programs that read a password only from their environment. Every process that the program starts inherits it, so prefer the file where the program can read one. The name must not be in environment too, and it replaces a variable of the image. The value must not contain a zero byte, or the container does not start.",
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+            "type": "string"
+          },
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          }
+        },
+        "required": [
+          "id"
         ],
         "type": "object"
       },
@@ -25794,7 +25823,7 @@
     },
     "/organisations/{organisationId}/projects/{projectId}/secrets": {
       "get": {
-        "description": "Returns names and versions. No request returns a value. Only a project admin and a key with the secret:write action see that a secret exists.",
+        "description": "Returns names and versions, and which removed machines received the current value. A stolen or lost machine counts only once an operator has removed it. No request returns a value. Only a project admin and a key with the secret:write action see that a secret exists.",
         "operationId": "listSecrets",
         "parameters": [
           {
@@ -26087,7 +26116,7 @@
         }
       ],
       "patch": {
-        "description": "The name and ID stay. Running copies of a service keep the old value until they start again.",
+        "description": "The name and ID stay. Running copies of a service keep the old value until they start again. Stop the service and start it to give all of them the new value.",
         "operationId": "replaceSecret",
         "parameters": [
           {
@@ -26197,7 +26226,7 @@
         "x-domain-binding": "Mutation::ReplaceSecret"
       },
       "put": {
-        "description": "Stores a value under a name that is unique in the project. Services cannot use secrets yet: this version stores and manages them only.\n\nThe control node that receives the value seals it before it stores or replicates anything, so the cluster's state holds only ciphertext. These limits remain. A control node that holds the secrets key can open every secret, so whoever takes over its API process can read them all. Ciphertext of a replaced or deleted value can remain in replication logs, snapshots and backups. A backup that includes the secrets key opens everything in it.\n\nNeeds a cluster with one control node for now.",
+        "description": "Stores a value under a name that is unique in the project. A container of a service that names the secret reads the value from the file `/run/secrets/<name>`. The file is in memory, belongs to the user of the container and is mounted read-only.\n\nThe control node that receives the value seals it before it stores or replicates anything, so the cluster's state holds only ciphertext. These limits remain. A control node that holds the secrets key can open every secret, so whoever takes over its API process can read them all. Ciphertext of a replaced or deleted value can remain in replication logs, snapshots and backups. A backup that includes the secrets key opens everything in it.\n\nA machine that runs the service receives the value, and its administrator can read it. The cluster records which machines received which version. A stolen machine that is powered on and reconnects before you remove it can still be given new work, and with it new secrets. After you remove a machine, replace the secrets of the services that ran on it. Do not let a machine that runs such a service hibernate: hibernation writes its memory, with the values, to disk.\n\nNeeds a cluster with one control node for now.",
         "operationId": "createSecret",
         "parameters": [
           {

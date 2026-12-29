@@ -6,6 +6,9 @@ use crate::{
 use canaveral_domain::container_output::{LogPage, LogPosition, LogStream, LOG_PAGE_BYTES};
 use std::{collections::BTreeMap, os::fd::AsFd, os::unix::fs::MetadataExt, path::PathBuf};
 
+#[path = "host_executor_native/machine.rs"]
+mod machine;
+
 const MANIFEST: &str = "application/vnd.oci.image.manifest.v1+json";
 const CONFIG: &str = "application/vnd.oci.image.config.v1+json";
 const LAYER: &str = "application/vnd.oci.image.layer.v1.tar";
@@ -244,10 +247,10 @@ fn tool(path: PathBuf) -> serde_json::Value {
 }
 
 fn setup_worker(root: &Path, private: &Path, project: ProjectScope) -> PathBuf {
-    configure_worker(root, private, project, false)
+    configure_worker(root, private, project, Case::Renewal)
 }
 
-fn configure_worker(root: &Path, private: &Path, project: ProjectScope, managed: bool) -> PathBuf {
+fn configure_worker(root: &Path, private: &Path, project: ProjectScope, case: Case) -> PathBuf {
     let path = private.join("host-worker.json");
     let bin = |name| tool(root.join("bin").join(name));
     let system = |name: &str| {
@@ -275,14 +278,32 @@ fn configure_worker(root: &Path, private: &Path, project: ProjectScope, managed:
         "ip": system("ip"), "nsenter": system("nsenter"), "nft": system("nft"),
         "conntrack": system("conntrack"),
     });
-    if managed {
-        config["keeperSocket"] = serde_json::json!(keeper_socket(private));
+    if case != Case::Renewal {
+        // The machine of a test ends without a keeper.
+        if case != Case::Machine {
+            config["keeperSocket"] = serde_json::json!(keeper_socket(private));
+        }
         let disks = private.join("disks");
         private_file::private_state_dir(&disks).unwrap();
         config["volumeRoot"] = serde_json::json!(disks);
         config["volumeMount"] = serde_json::json!({
             "root": root.join("service-mounts"), "mkfs": system("mke2fs"),
         });
+    }
+    if case == Case::Renewal {
+        // This one cannot start, which must not keep containers from running.
+        let missing = private.join("no-hypervisor");
+        config["virtualMachines"] = serde_json::json!({
+            "root": private.join("machines"), "imageRoot": private.join("machine-images"),
+            "imageCacheBytes": 1 << 30, "qemu": { "path": missing, "sha256": "0".repeat(64) },
+            "firmwareCode": missing, "firmwareVariables": missing,
+        });
+    }
+    if case == Case::Machine {
+        config["virtualMachines"] = machine::settings(private);
+        config["cpuMillis"] = machine::BUDGET.cpu_millicores.into();
+        config["memoryBytes"] = machine::BUDGET.memory_bytes.into();
+        config["processLimit"] = 512.into();
     }
     save(&path, &config, false).unwrap();
     path
@@ -612,6 +633,12 @@ async fn enrolled_container_reopens_its_managed_volume_after_an_executor_restart
     run(Case::VolumeAfterRestart).await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the prepared Linux host executor fixture, KVM and a system image"]
+async fn enrolled_vm_keeps_its_disk_and_reaches_its_project() {
+    run(Case::Machine).await;
+}
+
 #[tokio::test]
 #[ignore = "requires the prepared Linux host executor fixture and a private mount root"]
 async fn enrolled_container_ends_by_itself_when_its_service_is_stopped() {
@@ -659,7 +686,10 @@ enum Case {
     VolumeAfterLoss,
     /// The keeper is killed and its stop step ends the service.
     VolumeAfterKeeperLoss,
-    /// A service without a volume, whose executor is killed and started.
+    /// A virtual machine beside the service.
+    Machine,
+    /// A service without a volume or a secret, whose executor is killed and
+    /// started.
     Restart,
     /// Grows once under the running service, and once while its executor is
     /// dead.
@@ -915,6 +945,42 @@ fn mounted_volume(root: &Path) -> Option<PathBuf> {
     Some(mount)
 }
 
+/// What the managed service reads at `/run/secrets/fixture-token`.
+const SECRET: &[u8] = b"synthetic fixture secret";
+
+/// Fail when a file on the disk holds the secret. Returns how many
+/// directories in memory it left out.
+fn search_for_the_secret(directory: &Path) -> usize {
+    use rustix::fs::{fstatfs, open, Mode, OFlags};
+    let Ok(handle) = open(
+        directory,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW,
+        Mode::empty(),
+    ) else {
+        return 0;
+    };
+    if fstatfs(&handle).unwrap().f_type == canaveral_container::RAMFS_MAGIC {
+        return 1;
+    }
+    let mut in_memory = 0;
+    for entry in std::fs::read_dir(directory).into_iter().flatten().flatten() {
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_dir() {
+            in_memory += search_for_the_secret(&entry.path());
+        } else if kind.is_file() {
+            let bytes = std::fs::read(entry.path()).unwrap_or_default();
+            assert!(
+                !bytes.windows(SECRET.len()).any(|part| part == SECRET),
+                "the secret is on the disk in {}",
+                entry.path().display()
+            );
+        }
+    }
+    in_memory
+}
+
 /// The space that the data files of all volumes take on the node's disk.
 fn disk_blocks(local: &Path) -> u64 {
     use std::os::unix::fs::MetadataExt;
@@ -928,6 +994,8 @@ fn disk_blocks(local: &Path) -> u64 {
 
 async fn run(case: Case) {
     let managed = case != Case::Renewal;
+    // The service with the volume. Next to a VM it is a plain server.
+    let keeps = managed && case != Case::Machine;
     use tracing_subscriber::{filter::LevelFilter, layer::SubscriberExt, util::SubscriberInitExt};
     let targets = tracing_subscriber::filter::Targets::new()
         .with_default(LevelFilter::WARN)
@@ -963,8 +1031,13 @@ async fn run(case: Case) {
     let output_relay = Arc::new(canaverald::container_output::Relay::default());
     let client_relay = Arc::new(canaverald::client_stream::Relay::default());
     let metrics_hub = Arc::new(canaverald::metrics::Hub::default());
+    let custody = Arc::new(crate::service_secrets::Custody::new(
+        fixture.store.clone(),
+        fixture.directory.path().join("service-secrets-key"),
+    ));
     let changes = ChangeSignal::default();
     let serve = |socket| {
+        let custody = Arc::clone(&custody);
         let changes = changes.clone();
         let metrics = Arc::clone(&metrics_hub);
         let output = Arc::clone(&output_relay);
@@ -981,6 +1054,7 @@ async fn run(case: Case) {
                 ..Listener::new(None)
             };
             listener.set_replicated();
+            listener.set_secrets(custody);
             listener
                 .enable_ordinary_renewal(&control_store, OrdinaryRenewal::FixedEpoch)
                 .await
@@ -1116,7 +1190,26 @@ async fn run(case: Case) {
         Case::VolumeGrowth => VOLUME_BYTES * 3,
         _ => VOLUME_BYTES,
     };
-    let volume = (managed && case != Case::Restart).then(|| volume_object(project, Uuid::new_v4()));
+    let volume_bytes = match case {
+        Case::Renewal => 0,
+        Case::Machine => machine::DISK_BYTES,
+        // The volume, the one made from its snapshot, and one more
+        // snapshot, which counts in full until it is ready.
+        Case::VolumeAfterRestart => VOLUME_BYTES * 4,
+        _ => final_bytes,
+    };
+    let budget = if case == Case::Machine {
+        machine::BUDGET
+    } else {
+        Resources {
+            cpu_millicores: resources.cpu_millicores * 4,
+            memory_bytes: resources.memory_bytes * 4,
+            disk_bytes: resources.disk_bytes * 4,
+            gpu_memory_bytes: 0,
+        }
+    };
+    let volume = (keeps && case != Case::Restart).then(|| volume_object(project, Uuid::new_v4()));
+    let secret = (keeps && case != Case::Restart).then(|| secret_object(project, Uuid::new_v4()));
     for (mutation, if_match) in [
         (
             Mutation::CreateOrganisation {
@@ -1133,26 +1226,17 @@ async fn run(case: Case) {
                 name: None,
                 roles: Some(NodeRoles {
                     control: !managed,
-                    host: if managed {
-                        [HostRole::Container, HostRole::Volume].into()
-                    } else {
-                        [HostRole::Container].into()
+                    host: match case {
+                        Case::Renewal => [HostRole::Container].into(),
+                        Case::Machine => {
+                            [HostRole::Container, HostRole::Volume, HostRole::Vm].into()
+                        }
+                        _ => [HostRole::Container, HostRole::Volume].into(),
                     },
                 }),
                 budgets: Some(NodeBudgets {
-                    volume_bytes: match case {
-                        Case::Renewal => 0,
-                        // The volume, the one made from its snapshot, and one more
-                        // snapshot, which counts in full until it is ready.
-                        Case::VolumeAfterRestart => VOLUME_BYTES * 4,
-                        _ => final_bytes,
-                    },
-                    permanent: Resources {
-                        cpu_millicores: resources.cpu_millicores * 4,
-                        memory_bytes: resources.memory_bytes * 4,
-                        disk_bytes: resources.disk_bytes * 4,
-                        gpu_memory_bytes: 0,
-                    },
+                    volume_bytes,
+                    permanent: budget,
                     ..NodeBudgets::default()
                 }),
                 tenancy: Some(NodeTenancy::Dedicated {
@@ -1221,9 +1305,15 @@ async fn run(case: Case) {
                                     destination: Some("/data".into()),
                                 })
                                 .collect(),
-                            secrets: vec![],
-                            command: managed.then(|| vec!["/hello".into()]),
-                            args: managed.then(|| {
+                            secrets: secret
+                                .into_iter()
+                                .map(|secret| ServiceSecretRef {
+                                    id: secret.id,
+                                    environment_variable: Some("FIXTURE_SECRET".into()),
+                                })
+                                .collect(),
+                            command: keeps.then(|| vec!["/hello".into()]),
+                            args: keeps.then(|| {
                                 vec![match case {
                                     Case::VolumeAfterRestart
                                     | Case::VolumeAfterLoss
@@ -1251,6 +1341,38 @@ async fn run(case: Case) {
             None,
         ),
     ] {
+        if let (Some(object), Mutation::CreatePermanent { .. }) = (secret, &mutation) {
+            use canaverald::SecretCustody as _;
+            let operation_id = Uuid::new_v4();
+            let name = "fixture-token";
+            let (sealed, fingerprint) = custody
+                .seal(canaverald::SecretIntent {
+                    project,
+                    secret_id: object.id,
+                    operation_id,
+                    revision: 1,
+                    name: Some(name),
+                    value: SECRET,
+                })
+                .await
+                .unwrap();
+            propose(
+                fixture.store.as_ref(),
+                None,
+                fixture.operator,
+                Mutation::CreateSecret {
+                    object,
+                    name: name.into(),
+                    sealed,
+                },
+                Some(Operation {
+                    id: operation_id,
+                    fingerprint,
+                }),
+            )
+            .await
+            .unwrap();
+        }
         if let (Some(pin), Mutation::CreatePermanent { .. }) = (volume, &mutation) {
             propose(
                 fixture.store.as_ref(),
@@ -1355,8 +1477,37 @@ async fn run(case: Case) {
         after: None,
     };
     let mut planner = crate::remote_placement::PlacementReconciler::new(controller);
+    if case == Case::Machine {
+        configure_worker(&root, local.path(), project, case);
+        machine::Case {
+            store: fixture.store.clone(),
+            operator: fixture.operator,
+            controller,
+            root: &root,
+            local: local.path(),
+            daemon: &daemon,
+            socket: &socket,
+            project,
+            server: object,
+            subject,
+            state: &state,
+            key: &key,
+            probe,
+            planner: &mut planner,
+            imports: &imports,
+            ca,
+            member: placement::Member::open(&daemon, subject).unwrap(),
+            reported: false,
+        }
+        .run()
+        .await;
+        drop(stop);
+        server.await.unwrap();
+        clock_worker.abort();
+        return;
+    }
     if case == Case::Restart {
-        let config = configure_worker(&root, local.path(), project, true);
+        let config = configure_worker(&root, local.path(), project, case);
         let parent = std::fs::read_to_string(root.join("cgroup")).unwrap();
         let keeper = crate::host_keeper::native::keeper(
             Path::new(parent.trim()),
@@ -1426,7 +1577,7 @@ async fn run(case: Case) {
     }
     if let Some(pin) = volume {
         use canaverald::container_output::{Read, Slot, Tail};
-        let config = configure_worker(&root, local.path(), project, true);
+        let config = configure_worker(&root, local.path(), project, case);
         let parent = std::fs::read_to_string(root.join("cgroup")).unwrap();
         let parent = Path::new(parent.trim());
         let start_keeper =
@@ -1745,6 +1896,9 @@ async fn run(case: Case) {
                         "the volume must outlive its executor"
                     );
                     assert_eq!(owned_tasks(&root, project).lines().skip(1).count(), 1);
+                    // While it runs, the value is in one directory in memory
+                    // and in no file of the executor or of containerd.
+                    assert_eq!(search_for_the_secret(&root), 1);
                     if case == Case::VolumeAfterRestart {
                         println!(
                             "killed the executor of a service that waits to write to its paused volume"
@@ -1857,8 +2011,8 @@ async fn run(case: Case) {
                                     work.permit.id
                                 );
                             }
-                            RemoteResult::Refused { .. } => {
-                                panic!("worker refused the mounted service")
+                            RemoteResult::Refused { reason } => {
+                                panic!("worker refused the mounted service: {reason:?}")
                             }
                             _ => {}
                         }
@@ -1913,6 +2067,8 @@ async fn run(case: Case) {
         assert_eq!(members.len(), 1);
         assert_eq!(members[0].stdout.text, "fixture-volume-marker\n");
         assert_eq!(mounted_volume(&root), None);
+        assert_eq!(search_for_the_secret(&root), 0, "a directory stayed behind");
+        assert_eq!(search_for_the_secret(fixture.directory.path()), 0);
         if case == Case::VolumeAfterRestart {
             let name = format!("volume-{}-", volume_engine_id(restored));
             let disk = std::fs::read_dir(local.path().join("disks"))

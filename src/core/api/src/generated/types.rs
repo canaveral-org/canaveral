@@ -639,10 +639,12 @@ pub enum CanvasKind {
     Volume,
     #[serde(rename = "database")]
     Database,
+    #[serde(rename = "secret")]
+    Secret,
 }
 
 impl CanvasKind {
-    pub const ALL: &'static [Self] = &[Self::Service, Self::Vm, Self::Route, Self::Volume, Self::Database];
+    pub const ALL: &'static [Self] = &[Self::Service, Self::Vm, Self::Route, Self::Volume, Self::Database, Self::Secret];
 
     /// The value on the wire.
     pub fn as_str(self) -> &'static str {
@@ -652,6 +654,7 @@ impl CanvasKind {
             Self::Route => "route",
             Self::Volume => "volume",
             Self::Database => "database",
+            Self::Secret => "secret",
         }
     }
 }
@@ -10812,7 +10815,7 @@ pub struct PermanentContainer {
     pub ports: Vec<PermanentServicePort>,
     pub resources: PermanentResourceAmounts,
     pub restart_policy: PermanentRestartPolicy,
-    pub secrets: Vec<SecretRef>,
+    pub secrets: Vec<ServiceSecretRef>,
     pub volumes: Vec<ServiceVolumeRef>,
 }
 
@@ -13012,6 +13015,8 @@ impl Validate for SecretRef {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SecretResource {
     pub id: Id,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_on: Option<Vec<Id>>,
     pub name: SecretName,
     pub project: ProjectScope,
     pub version: Version,
@@ -13020,6 +13025,8 @@ pub struct SecretResource {
 impl Validate for SecretResource {
     fn validate(&self) -> Result<(), Invalid> {
         self.id.validate().map_err(|e| e.within("id"))?;
+        validate::field(&self.left_on, "leftOn", &[Check::MinItems(1), Check::UniqueItems])?;
+        self.left_on.validate().map_err(|e| e.within("leftOn"))?;
         self.name.validate().map_err(|e| e.within("name"))?;
         self.project.validate().map_err(|e| e.within("project"))?;
         self.version.validate().map_err(|e| e.within("version"))?;
@@ -13544,6 +13551,23 @@ impl Validate for ServiceResource {
         self.spec.validate().map_err(|e| e.within("spec"))?;
         self.state.validate().map_err(|e| e.within("state"))?;
         self.version.validate().map_err(|e| e.within("version"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ServiceSecretRef {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment_variable: Option<String>,
+    pub id: Id,
+}
+
+impl Validate for ServiceSecretRef {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.environment_variable, "environmentVariable", &[Check::MinLength(1), Check::MaxLength(128), Check::Pattern("^[A-Za-z_][A-Za-z0-9_]*$")])?;
+        self.environment_variable.validate().map_err(|e| e.within("environmentVariable"))?;
+        self.id.validate().map_err(|e| e.within("id"))?;
         Ok(())
     }
 }

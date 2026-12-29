@@ -3,8 +3,6 @@ use canaveral_store::{
     replication::{LeaderCommandAuthority, LeaderCommandReceipt},
     SqliteStore,
 };
-use std::collections::BTreeSet;
-use uuid::Uuid;
 
 /// Each signing voter verifies applied authority before renewing a lease.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -24,19 +22,17 @@ impl OrdinaryRenewal {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ControlFeatureRefusal {
     ControlStateUnavailable,
-    EphemeralRequiresSingleVoter,
 }
 
 impl ControlFeatureRefusal {
     pub fn code(self) -> &'static str {
         match self {
             Self::ControlStateUnavailable => "control_state_unavailable",
-            Self::EphemeralRequiresSingleVoter => "ephemeral_requires_single_voter",
         }
     }
 }
 
-/// Permits one submission in the observed stable, single-voter configuration.
+/// Permits one submission in the observed, committed configuration.
 pub struct EphemeralClockPermit {
     revision: canaveral_store::replication::Revision,
 }
@@ -60,7 +56,7 @@ impl EphemeralClockPermit {
         Ok(authority)
     }
 
-    /// Submit a command registered by the store's single-voter classifier.
+    /// Submit a command that is bound to the committed clock.
     /// The store revalidates the authority at the assigned log index.
     pub async fn propose(
         self,
@@ -87,7 +83,6 @@ pub async fn require_ephemeral_clock(
         .view()
         .await
         .map_err(|_| ControlFeatureRefusal::ControlStateUnavailable)?;
-    check(&view.effective.voter_sets)?;
     if view.effective.revision != Some(snapshot.membership)
         || view.committed.revision != view.effective.revision
     {
@@ -96,30 +91,4 @@ pub async fn require_ephemeral_clock(
     Ok(EphemeralClockPermit {
         revision: snapshot.membership,
     })
-}
-
-fn check(voters: &[BTreeSet<Uuid>]) -> Result<(), ControlFeatureRefusal> {
-    if matches!(voters, [sole] if sole.len() == 1) {
-        Ok(())
-    } else {
-        Err(ControlFeatureRefusal::EphemeralRequiresSingleVoter)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ephemeral_clock_requires_a_stable_single_voter() {
-        let sole = BTreeSet::from([Uuid::from_u128(1)]);
-        let pair = BTreeSet::from([Uuid::from_u128(1), Uuid::from_u128(2)]);
-        assert_eq!(check(std::slice::from_ref(&sole)), Ok(()));
-        for voters in [vec![], vec![pair.clone()], vec![sole, pair]] {
-            assert_eq!(
-                check(&voters).unwrap_err().code(),
-                "ephemeral_requires_single_voter"
-            );
-        }
-    }
 }

@@ -100,6 +100,7 @@ fn only_what_the_project_holds_keeps_a_place() {
         block(CanvasKind::Vm, 770, 680, 0),
         block(CanvasKind::Route, 770, 680, 0),
         block(CanvasKind::Volume, 770, 680, 0),
+        block(CanvasKind::Secret, 770, 680, 0),
     ];
     assert_eq!(f.place(f.owner, &moved), Applied::Empty);
     assert_eq!(f.places(f.owner), Ok(moved[..2].to_vec()));

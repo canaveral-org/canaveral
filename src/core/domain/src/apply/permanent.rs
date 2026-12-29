@@ -1029,23 +1029,21 @@ fn obsolete_node(reader: &impl Reader, work: PermanentWork) -> Decision<bool> {
     }
 }
 
-/// The permit of a service replica when its node can never report it again.
-/// This is no stop proof either: the container runs on until its lease ends.
+/// The permit of a service replica, or of a VM that a host's executor runs,
+/// when its node can never report it again. This is no stop proof either: it
+/// runs on until its lease ends.
 pub(super) fn lost_permit(
     reader: &impl Reader,
     object: Object,
     replica: u16,
 ) -> Decision<Option<crate::LostPermit>> {
-    let service = matches!(
-        object.collection,
-        Collection::Permanent {
-            resource_kind: PermanentKind::Service,
-            ..
-        }
-    );
-    let Some(permit) = report_permit(reader, object, replica)?.filter(|_| service) else {
+    let Some(permit) = report_permit(reader, object, replica)? else {
         return Ok(None);
     };
+    // A VM that moves between hosts is settled on its own path.
+    if !container::placement::for_executor(reader, object, &row(reader, object)?)? {
+        return Ok(None);
+    }
     let work = PermanentWork {
         object,
         replica,
@@ -2922,7 +2920,7 @@ pub(super) fn prepare_under(
             // Likewise for a registry image or a variable before schema 61.
             if !rules.service_inputs()
                 && matches!(&spec.workload, PermanentConfig::Service(service)
-                    if !service.required_features().is_empty())
+                    if service.names_image_or_environment())
             {
                 return Err(ErrorCode::InvalidRequest.into());
             }
@@ -2931,6 +2929,14 @@ pub(super) fn prepare_under(
                 && matches!(&spec.workload, PermanentConfig::Service(service)
                     if service.containers.iter().flat_map(|member| &member.ports)
                         .any(|port| port.clients.is_some()))
+            {
+                return Err(ErrorCode::InvalidRequest.into());
+            }
+            // Likewise for the variable of a secret before it had a rule of its own.
+            if !rules.secret_variables()
+                && matches!(&spec.workload, PermanentConfig::Service(service)
+                    if service.containers.iter().flat_map(|member| &member.secrets)
+                        .any(|secret| secret.environment_variable.is_some()))
             {
                 return Err(ErrorCode::InvalidRequest.into());
             }

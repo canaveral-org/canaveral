@@ -92,6 +92,8 @@ fn blocks(work: &Work) -> Map {
         vms: &work.vms,
         volumes: &work.volumes,
         routes: &work.routes,
+        // Nothing of a secret ever needs a look.
+        secrets: &[],
         hostnames: Some(&work.hostnames),
         nodes: &[],
     })
@@ -145,6 +147,7 @@ fn things(work: &Work) -> Vec<Concern> {
                 id,
                 Route::ProjectCanvas(organisation, project),
             ),
+            Thing::Secret(_) => return None,
         };
         Some(Concern {
             kind: Some(kind),

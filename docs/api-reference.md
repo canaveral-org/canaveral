@@ -7996,6 +7996,7 @@ Messages: to the API none, from the API none.
 | `ServiceReplicaOutput` | `canaveral_sdk::types::ServiceReplicaOutput` |
 | `ServiceReplicaSteps` | `canaveral_sdk::types::ServiceReplicaSteps` |
 | `ServiceResource` | `canaveral_sdk::types::ServiceResource` |
+| `ServiceSecretRef` | `canaveral_sdk::types::ServiceSecretRef` |
 | `ServiceSpec` | `canaveral_sdk::types::ServiceSpec` |
 | `ServiceStreamTail` | `canaveral_sdk::types::ServiceStreamTail` |
 | `ServiceVolumeRef` | `canaveral_sdk::types::ServiceVolumeRef` |

@@ -28,7 +28,7 @@ use crate::{
         route::Route,
         services::{self, Copy, CopyState, Rest},
         text::{
-            new_service as form, permanent as shared, services as list_words,
+            apps, new_service as form, permanent as shared, services as list_words,
             volume_use as volume_words, volumes as space_words, TECHNICAL, TRY_AGAIN,
         },
         usage::{self, Measure, Usage},
@@ -47,7 +47,7 @@ const NODE_CARD: f32 = 156.;
 const COLUMN: f32 = 300.;
 
 type Act = fn(&mut ServicePanel, &mut Window, &mut Context<ServicePanel>);
-type Reload = fn(&mut ServicePanel, &mut Context<ServicePanel>);
+pub(super) type Reload = fn(&mut ServicePanel, &mut Context<ServicePanel>);
 
 impl ServicePanel {
     fn act(
@@ -88,7 +88,7 @@ impl ServicePanel {
         }
     }
 
-    fn listed(
+    pub(super) fn listed(
         &self,
         id: &'static str,
         name: &'static str,
@@ -569,7 +569,7 @@ impl ServicePanel {
     }
 
     /// Something that could not be read, with Try again.
-    fn unread(
+    pub(super) fn unread(
         &self,
         id: &'static str,
         text: &'static str,
@@ -744,6 +744,18 @@ impl ServicePanel {
             .children(unread)
             .children(adding);
         Some(kit::wide_section("volumes", words::VOLUMES, content, cx).into_any_element())
+    }
+
+    /// Whether members see it on their dashboard, for who chooses that, and
+    /// whether one of them reported that it does not work.
+    fn members(&self, cx: &App) -> (bool, Option<AnyElement>) {
+        let tile = self.service.read(cx).tile().clone();
+        let reported = tile.read(cx).is_reported(cx);
+        let part = tile.read(cx).is_offered(cx).then(|| {
+            let content = div().text_size(kit::points(14.)).child(tile);
+            kit::wide_section("members", apps::MEMBERS_SECTION, content, cx).into_any_element()
+        });
+        (reported, part)
     }
 
     /// Makes a volume, called `name`, larger.
@@ -1028,6 +1040,14 @@ impl ServicePanel {
             Loaded::Service(service, copies) => {
                 name = service.spec.name.clone().into();
                 let mut body = vec![];
+                // Someone may have come for what a member reported.
+                let (reported, members) = self.members(cx);
+                let (first, later) = if reported {
+                    (members, None)
+                } else {
+                    (None, members)
+                };
+                body.extend(first);
                 body.extend(self.conditions(&service, &copies, cx));
                 let (first, last) = match self.filling(&service, cx) {
                     true => (self.volumes(&service, cx), None),
@@ -1038,7 +1058,9 @@ impl ServicePanel {
                 body.push(self.copies(&service, &copies, cx));
                 body.extend(self.last_error(&copies, cx));
                 body.push(self.addresses(&service, cx));
+                body.extend(later);
                 body.extend(last);
+                body.extend(self.secrets(&service, cx));
                 body.extend(technical);
                 let foot = div()
                     .flex_none()
@@ -1114,9 +1136,20 @@ impl ServicePanel {
         };
         let mut runs = vec![self.usage(&service, cx), self.copies(&service, &copies, cx)];
         runs.extend(self.last_error(&copies, cx));
-        let mut reached = vec![self.addresses(&service, cx)];
-        let first = if self.filling(&service, cx) { 0 } else { 1 };
-        reached.splice(first..first, self.volumes(&service, cx));
+        let (reported, mut members) = self.members(cx);
+        let mut reached = vec![];
+        if reported {
+            reached.extend(members.take());
+        }
+        let mut volumes = self.volumes(&service, cx);
+        // What asks for a look comes first.
+        if self.filling(&service, cx) {
+            reached.extend(volumes.take());
+        }
+        reached.push(self.addresses(&service, cx));
+        reached.extend(members);
+        reached.extend(volumes);
+        reached.extend(self.secrets(&service, cx));
         div()
             .id("service-panel")
             .test_support()
@@ -1197,7 +1230,7 @@ pub(super) fn said(id: impl Into<ElementId>, text: impl Into<SharedString>) -> S
 }
 
 /// The text of a row: its main line, with what is said below it to come.
-fn row(main: String) -> Stateful<Div> {
+pub(super) fn row(main: String) -> Stateful<Div> {
     div()
         .id("text")
         .flex_1()

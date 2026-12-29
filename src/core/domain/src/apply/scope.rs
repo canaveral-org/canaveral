@@ -270,6 +270,7 @@ pub(crate) fn key_owner(key: &RecordKey) -> Owner {
         | K::DatabaseService(_)
         | K::SecretValue(_)
         | K::SecretName(..)
+        | K::SecretDeliveries(_)
         | K::SecretCount(_)
         | K::SecretsKey
         | K::PinnedServiceImages(_)

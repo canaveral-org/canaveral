@@ -296,6 +296,7 @@ mod pilot {
                 working_directory: None,
                 command,
                 environment,
+                secret_variables: BTreeMap::new(),
                 limits: LIMITS,
                 ports: vec![Port {
                     number: 8096,

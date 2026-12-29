@@ -6,16 +6,17 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use canaveral_sdk::types::{
     HostnameStatus, Id, IngressStatus, Node, PermanentManager, PermanentRouteConfigBackend,
-    PermanentRouteConfigListener, PermanentState, RouteResource, ServiceResource, ServiceVolumeRef,
-    VmResource, VolumePlacement, VolumeResource, VolumeState,
+    PermanentRouteConfigListener, PermanentState, RouteResource, SecretResource, ServiceResource,
+    ServiceVolumeRef, VmResource, VolumePlacement, VolumeResource, VolumeState,
 };
 
 use super::text;
 use crate::{
     canvas::{BlockRow, BlockState, BlockVisual, Tone},
     model::{
+        secrets,
         services::{self, Rest},
-        text::volumes::SPACE,
+        text::{secrets as words, volumes::SPACE},
         volumes,
     },
 };
@@ -27,6 +28,7 @@ pub enum Thing {
     Service(Id),
     Vm(Id),
     Volume(Id),
+    Secret(Id),
 }
 
 /// A line that exists: what is at its start uses what is at its end.
@@ -47,6 +49,8 @@ pub struct Answers<'a> {
     pub vms: &'a [VmResource],
     pub volumes: &'a [VolumeResource],
     pub routes: &'a [RouteResource],
+    /// Their names. The API never gives a value.
+    pub secrets: &'a [SecretResource],
     /// The claims of the hostnames that the routes listen on, once they are
     /// read. A route whose claim is not here has none.
     pub hostnames: Option<&'a [HostnameStatus]>,
@@ -125,12 +129,31 @@ impl Map {
         for volume in answers.volumes {
             map.volume(volume, &answers);
         }
+        for secret in answers.secrets {
+            map.secret(secret, &answers);
+        }
         for route in answers.routes {
             let address = Address::of(route);
             map.addresses.insert(Thing::Route(route.id), address);
             map.route(route, &answers);
         }
         map
+    }
+
+    /// Marks a service that a member said does not work. It can do so while its
+    /// copies run, so what they do stays beside it.
+    pub fn report(&mut self, service: Id) {
+        let Some(block) = self.blocks.get_mut(&Thing::Service(service)) else {
+            return;
+        };
+        block
+            .rows
+            .push(row(text::REPORTED, text::NOT_WORKING.into()));
+        if let Some(state) = &mut block.state {
+            if state.tone == Tone::Active {
+                state.tone = Tone::Warning;
+            }
+        }
     }
 
     fn service(&mut self, service: &ServiceResource, answers: &Answers) {
@@ -145,6 +168,17 @@ impl Map {
         let detail = image
             .or(nodes.map(text::on))
             .unwrap_or_else(|| text::what(thing).into());
+        for container in containers {
+            for used in &container.secrets {
+                // One that is not here is not known, which says nothing of it.
+                if answers.secrets.iter().any(|known| known.id == used.id) {
+                    self.lines.insert(Line {
+                        from: thing,
+                        to: Thing::Secret(used.id),
+                    });
+                }
+            }
+        }
         let (state, copies) = text::service_state(service, copies);
         let state = self.keeps(
             thing,
@@ -283,6 +317,22 @@ impl Map {
             },
         );
         self.facts.insert(thing, facts);
+    }
+
+    fn secret(&mut self, secret: &SecretResource, answers: &Answers) {
+        let thing = Thing::Secret(secret.id);
+        let used = !secrets::readers_of(secret.id, answers.services).is_empty();
+        self.blocks.insert(
+            thing,
+            BlockVisual {
+                label: secret.name.clone(),
+                detail: Some(text::what(thing).into()),
+                state: Some(text::secret_state(used)),
+                ..Default::default()
+            },
+        );
+        let file = words::file(&secret.name);
+        self.facts.insert(thing, vec![(text::FILE, file)]);
     }
 
     fn route(&mut self, route: &RouteResource, answers: &Answers) {

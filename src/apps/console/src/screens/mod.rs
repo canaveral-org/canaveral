@@ -14,6 +14,8 @@ pub mod account;
 pub mod change_dialog;
 #[path = "../access/screens/connection.rs"]
 pub mod connection;
+#[path = "../dashboard/screens/dashboard.rs"]
+pub mod dashboard;
 #[path = "../storage/screens/databases.rs"]
 pub mod databases;
 #[path = "../compute/screens/ephemeral.rs"]
@@ -54,12 +56,18 @@ pub mod routes;
 pub mod scope;
 #[path = "../access/screens/secret_dialog.rs"]
 pub mod secret_dialog;
+#[path = "../storage/screens/secrets.rs"]
+pub mod secrets;
+#[path = "../dashboard/screens/sending.rs"]
+mod sending;
 #[path = "../compute/screens/service.rs"]
 pub mod service;
 #[path = "../compute/screens/service_size.rs"]
 pub mod service_size;
 #[path = "../compute/screens/services.rs"]
 pub mod services;
+#[path = "../dashboard/screens/show_app.rs"]
+pub mod show_app;
 #[path = "../compute/screens/sizing.rs"]
 pub mod sizing;
 #[path = "../access/screens/start.rs"]
@@ -87,13 +95,13 @@ use crate::{
 };
 
 use self::{
-    account::AccountScreen, connection::ConnectionScreen, databases::DatabasesScreen,
-    ephemeral::EphemeralScreen, installation::InstallationScreen, new_service::NewServiceScreen,
-    node::NodeScreen, nodes::NodesScreen, organisation::OrganisationScreen,
-    organisations::OrganisationsScreen, placement::PlacementScreen, project::ProjectScreen,
-    projects::ProjectsScreen, queue::QueueScreen, route::RouteScreen, routes::RoutesScreen,
-    scope::ProjectChoice, service::ServiceScreen, services::ServicesScreen, vm::VmScreen,
-    vms::VmsScreen,
+    account::AccountScreen, connection::ConnectionScreen, dashboard::DashboardScreen,
+    databases::DatabasesScreen, ephemeral::EphemeralScreen, installation::InstallationScreen,
+    new_service::NewServiceScreen, node::NodeScreen, nodes::NodesScreen,
+    organisation::OrganisationScreen, organisations::OrganisationsScreen,
+    placement::PlacementScreen, project::ProjectScreen, projects::ProjectsScreen,
+    queue::QueueScreen, route::RouteScreen, routes::RoutesScreen, scope::ProjectChoice,
+    service::ServiceScreen, services::ServicesScreen, vm::VmScreen, vms::VmsScreen,
 };
 
 /// Goes to a screen, as the navigation does.
@@ -141,6 +149,7 @@ pub struct Screens {
     /// The last route visited.
     route: Option<((Id, Id, Id), Entity<RouteScreen>)>,
     databases: Option<Entity<DatabasesScreen>>,
+    dashboard: Option<Entity<DashboardScreen>>,
 }
 
 impl Screens {
@@ -170,7 +179,13 @@ impl Screens {
             routes: None,
             route: None,
             databases: None,
+            dashboard: None,
         }
+    }
+
+    /// The dashboard, once it has been visited.
+    pub fn dashboard(&self) -> Option<&Entity<DashboardScreen>> {
+        self.dashboard.as_ref()
     }
 
     /// The screen of `route`, made now if this is its first visit.
@@ -180,9 +195,24 @@ impl Screens {
         {
             form.update(cx, |form, _| form.leave());
         }
+        if let (Some((_, canvas)), false) =
+            (&self.canvas, matches!(route, Route::ProjectCanvas(..)))
+        {
+            canvas.update(cx, |canvas, cx| canvas.leave(cx));
+        }
         if let (Some(nodes), false) = (&self.nodes, matches!(route, Route::Nodes | Route::Node(_)))
         {
             nodes.update(cx, |nodes, cx| nodes.leave(cx));
+        }
+        if let (Some(dashboard), false) = (&self.dashboard, route == Route::Dashboard) {
+            dashboard.update(cx, |dashboard, cx| dashboard.leave(cx));
+        }
+        if let Some(kept) = &self.service {
+            let (organisation, project, id) = kept.place;
+            if route != Route::Service(organisation, project, id) {
+                let tile = kept.service.read(cx).tile().clone();
+                tile.update(cx, |tile, cx| tile.leave(cx));
+            }
         }
         match route {
             Route::Home => {
@@ -193,6 +223,11 @@ impl Screens {
                     .into_any_element()
             }
             Route::Connection => self.connection.clone().into_any_element(),
+            Route::Dashboard => self
+                .dashboard
+                .get_or_insert_with(|| cx.new(DashboardScreen::new))
+                .clone()
+                .into_any_element(),
             Route::Account => self
                 .account
                 .get_or_insert_with(|| {
@@ -588,6 +623,10 @@ impl Screens {
             Route::VirtualMachines => VmsScreen::tools(self.vms()?, cx),
             Route::Routes => RoutesScreen::tools(self.routes()?, cx),
             Route::Databases => DatabasesScreen::tools(self.databases()?, cx),
+            Route::Dashboard => {
+                let screen = self.dashboard()?.clone();
+                screen.update(cx, |screen, cx| screen.tools(cx))
+            }
             _ => None,
         }
     }
