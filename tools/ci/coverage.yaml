@@ -14249,6 +14249,7 @@ coverage:
       - job: core/storage-local
         tests:
           - canaveral_volume::local::snapshot::tests::damage_is_found_before_a_volume_can_use_it
+          - canaveral_volume::local::snapshot::tests::a_restore_fills_a_new_volume_that_something_has_read
           - canaveral_volume::local::snapshot::tests::a_restore_never_overwrites_a_volume_that_holds_data
   - capabilities:
       - feature:local-volume-directory-reservation

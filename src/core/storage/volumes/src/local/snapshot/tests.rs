@@ -501,6 +501,16 @@ fn damage_is_found_before_a_volume_can_use_it() {
 }
 
 #[test]
+fn a_restore_fills_a_new_volume_that_something_has_read() {
+    let (_dir, engine, snapshots) = filled();
+    create(&engine, &snapshots, 1).unwrap();
+    made(&engine, 2, other(2), SIZE);
+    assert!(content(&engine, other(2)).iter().all(|byte| *byte == 0));
+    restore(&engine, &snapshots, 1).unwrap();
+    assert!(content(&engine, other(2)) == content(&engine, id(2)));
+}
+
+#[test]
 fn a_restore_never_overwrites_a_volume_that_holds_data() {
     let (_dir, engine, snapshots) = filled();
     create(&engine, &snapshots, 1).unwrap();

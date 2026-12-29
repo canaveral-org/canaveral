@@ -828,6 +828,9 @@ impl Snapshots {
             Some(old) if old.done => return Ok(snapshot),
             Some(_) => {}
             None => {
+                // Reserved space that something has read counts as data for as
+                // long as it is in memory. What was written stays.
+                forget(file)?;
                 if next_data(file, 0)?.is_some() {
                     return Err(SnapshotError::Conflict);
                 }
