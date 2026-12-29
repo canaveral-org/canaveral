@@ -2,8 +2,8 @@
 //! one, and control finds it again before it records that.
 use super::{unavailable, Member, Reply, VolumeAuthority};
 use canaveral_domain::{
-    volume_engine_id, volume_snapshot_engine_id, Applied, ErrorCode, Mutation, Object, QueryKind,
-    Store, View, VolumeEngineFloor, VolumeSnapshotJob, VolumeSnapshotReport, VolumeSnapshotTask,
+    volume_snapshot_engine_id, Applied, ErrorCode, Mutation, Object, QueryKind, Store, View,
+    VolumeEngineFloor, VolumeSnapshotJob, VolumeSnapshotReport, VolumeSnapshotTask,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -87,17 +87,29 @@ impl Member<'_> {
             let task = match job.task {
                 VolumeSnapshotTask::Remove => Some(SnapshotTask::Remove),
                 VolumeSnapshotTask::Create { volume, copy_id } => {
-                    let volume_id = volume_engine_id(volume);
                     let owner = VolumeAuthority { node: self.host };
-                    let query = QueryKind::VolumeEngineFloor { volume_id };
-                    let View::VolumeEngineFloor(floor) =
+                    let query = QueryKind::VolumeCopy { object: volume };
+                    let View::VolumeCopy { copy, .. } =
                         owner.read(store, query).await.map_err(unavailable)??
                     else {
                         return Err(ErrorCode::Unavailable);
                     };
-                    floor
-                        .filter(|floor| floor.copy_id == copy_id && !floor.deleted)
-                        .map(|floor| SnapshotTask::Create { floor })
+                    // The engine has another name for a volume that moved.
+                    match copy.filter(|copy| copy.id == copy_id) {
+                        Some(copy) => {
+                            let volume_id = copy.engine_volume(volume);
+                            let query = QueryKind::VolumeEngineFloor { volume_id };
+                            let View::VolumeEngineFloor(floor) =
+                                owner.read(store, query).await.map_err(unavailable)??
+                            else {
+                                return Err(ErrorCode::Unavailable);
+                            };
+                            floor
+                                .filter(|floor| floor.copy_id == copy_id && !floor.deleted)
+                                .map(|floor| SnapshotTask::Create { floor })
+                        }
+                        None => None,
+                    }
                 }
             };
             work = task.map(|task| Box::new(SnapshotWork { id, task }));

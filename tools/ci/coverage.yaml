@@ -18756,6 +18756,7 @@ coverage:
           - canaverald-bin::remote_placement::tests::copies_that_keep_ending_do_not_keep_the_controller_scanning
           - canaverald-bin::node_enrolment::placement::tests::replacements_are_quick_at_first_and_never_speed_up_the_host_for_long
           - canaverald::storage_host::member::disk::tests::extra_requests_end_and_come_back_slowly
+          - canaverald::storage_host::member::disk::tests::moves_wait_longer_while_a_volume_changes_hands
           - canaverald::storage_host::member::disk::tests::extra_requests_leave_room_for_every_container
           - canaverald::storage_host::member::writer::tests::a_receipt_finds_its_run_behind_one_that_got_a_step_meanwhile
           - canaverald-bin::node_enrolment::placement::tests::host_budget::all_senders_of_a_busy_host_stay_within_its_limit_while_containers_are_replaced
@@ -20290,6 +20291,24 @@ coverage:
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_cleanup::withdrawn_offer_keeps_the_permit_until_its_volume_detaches
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_cleanup::a_host_that_takes_no_new_volumes_still_detaches_and_deletes_its_own
 
+  - capabilities:
+      - feature:volume-move-between-hosts
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald::storage_host::member::moving::tests::a_volume_reaches_the_other_node_and_both_name_the_same_content
+          - canaverald::storage_host::member::moving::tests::a_restored_volume_keeps_the_id_of_its_filesystem_when_it_moves
+          - canaverald::storage_host::member::moving::tests::either_node_can_restart_at_any_turn
+          - canaverald::storage_host::member::moving::tests::a_caller_without_the_secret_learns_nothing
+          - canaverald::storage_host::member::moving::tests::only_the_address_of_the_target_is_heard
+          - canaverald::storage_host::member::moving::tests::a_slow_caller_holds_the_port_only_for_a_moment
+          - canaverald::storage_host::member::moving::tests::the_engine_gets_a_copy_back_from_a_half_that_waits
+          - canaverald::storage_host::member::moving::tests::an_unfinished_filesystem_is_not_copied
+          - canaverald::storage_host::member::moving::tests::only_a_nodes_own_disk_counts_against_the_move
+          - canaverald-bin::node_enrolment::control::tests::a_volume_moves_between_enrolled_hosts_and_keeps_its_data
+      - job: core/host-executor-native
+        tests:
+          - canaverald-bin::node_enrolment::control::tests::a_volume_moves_over_the_cluster_network
   - capabilities:
       - feature:enrolled-host-local-volume
     checks:
