@@ -2404,6 +2404,18 @@ coverage:
           - exchanges::project_admin_and_member_commands_send_public_wire_roles
           - exchanges::member_history_reads_role_changes_and_passes_paging_options
   - capabilities:
+      - cli:vm
+      - cli:vm ssh
+      - cli:vm copy
+      - cli:vm stream
+    checks:
+      - job: core/foundation
+        tests:
+          - vm::ssh_and_scp_reach_the_machine_through_the_api
+          - vm::a_machine_that_cannot_be_reached_says_why
+          - vm::the_connection_ends_when_the_machine_closes_it
+          - canaveral-bin::cli::vm::tests::a_copy_has_one_side_in_the_machine
+  - capabilities:
       - cli:connect
       - feature:local-service-port
     checks:
