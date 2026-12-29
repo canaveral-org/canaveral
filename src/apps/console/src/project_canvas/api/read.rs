@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use canaveral_sdk::types::{
     CanvasPlace, PermanentRouteConfigListener, ProjectCanvas, VolumeResource,
 };
+use gpui_kit::WeakEntity;
 use tokio::task::JoinSet;
 
 use super::*;
@@ -25,6 +26,9 @@ pub struct ProjectThings {
     pub vms: Vec<VmResource>,
     pub volumes: Vec<VolumeResource>,
     pub routes: Vec<RouteResource>,
+    /// None for someone who may not see them, or on a cluster from before
+    /// there were any.
+    pub secrets: Vec<SecretResource>,
     /// The claims of the hostnames that the routes listen on. A route whose
     /// claim is not here has none.
     pub hostnames: Vec<HostnameStatus>,
@@ -36,11 +40,13 @@ impl ProjectThings {
             && self.vms.is_empty()
             && self.volumes.is_empty()
             && self.routes.is_empty()
+            && self.secrets.is_empty()
     }
 }
 
 /// The things of a project: its routes, then its services and virtual
-/// machines, then its volumes, so whatever one of them names was there to be read after it.
+/// machines, then its volumes and secrets, so whatever one of them names was
+/// there to be read after it.
 pub fn project_things(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<ProjectThings>> {
     let read: Read<ProjectThings> = Arc::new(move |client| {
         let client = client.clone();
@@ -60,17 +66,36 @@ pub fn project_things(organisation: Id, project: Id, cx: &mut App) -> Entity<Liv
                 client.list_volumes(organisation, project, page)
             })
             .await?;
+            let secrets = secrets(&client, organisation, project).await?;
             Ok(ProjectThings {
                 services,
                 specs,
                 vms: decoded(vms)?,
                 volumes: decoded(volumes)?,
                 routes,
+                secrets,
                 hostnames,
             })
         })
     });
-    cx.new(|cx| Live::new(read, |_| false, cx).described(errors::describe_services))
+    let things = cx.new(|cx| Live::new(read, |_| false, cx).described(errors::describe_services));
+    cx.set_global(Shown(organisation, project, things.downgrade()));
+    things
+}
+
+/// The canvas opened last. It has a list of its own beside the shared ones, so
+/// a change made beside it reads both again.
+struct Shown(Id, Id, WeakEntity<Live<ProjectThings>>);
+
+impl Global for Shown {}
+
+/// Reads the canvas of a project again, if it is open.
+pub fn reload_things(organisation: Id, project: Id, cx: &mut App) {
+    if let Some(Shown(shown, shown_project, things)) = cx.try_global::<Shown>() {
+        if (*shown, *shown_project) == (organisation, project) {
+            let _ = things.clone().update(cx, |things, cx| things.reload(cx));
+        }
+    }
 }
 
 async fn items<R: 'static>(
@@ -90,6 +115,27 @@ fn decoded<T: Decode>(items: Vec<Value>) -> Result<Vec<T>, Error> {
     items
         .map(|item| T::decode(item).ok_or_else(|| invalid(200)))
         .collect()
+}
+
+async fn secrets(
+    client: &CanaveralClient,
+    organisation: Id,
+    project: Id,
+) -> Result<Vec<SecretResource>, Error> {
+    let listed = items(client, move |client, page| {
+        client.list_secrets(organisation, project, page)
+    });
+    match listed.await {
+        Err(error)
+            if matches!(
+                error.code(),
+                Some(ErrorCode::Forbidden | ErrorCode::NotFound)
+            ) =>
+        {
+            Ok(Vec::new())
+        }
+        listed => decoded(listed?),
+    }
 }
 
 /// The services of a project, and the spec of each as the API sent it.

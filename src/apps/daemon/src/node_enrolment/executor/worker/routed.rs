@@ -191,7 +191,7 @@ impl Sweep {
 impl Host {
     /// The daemon, when it has an account of its own.
     pub(super) fn daemon(&self) -> Option<socket::Daemon> {
-        self.served.as_ref().map(|served| served.daemon)
+        self.offers.served.as_ref().map(|served| served.daemon)
     }
 
     /// The account that writes the mesh report.

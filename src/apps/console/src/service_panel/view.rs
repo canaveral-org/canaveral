@@ -47,7 +47,7 @@ const NODE_CARD: f32 = 156.;
 const COLUMN: f32 = 300.;
 
 type Act = fn(&mut ServicePanel, &mut Window, &mut Context<ServicePanel>);
-type Reload = fn(&mut ServicePanel, &mut Context<ServicePanel>);
+pub(super) type Reload = fn(&mut ServicePanel, &mut Context<ServicePanel>);
 
 impl ServicePanel {
     fn act(
@@ -88,7 +88,7 @@ impl ServicePanel {
         }
     }
 
-    fn listed(
+    pub(super) fn listed(
         &self,
         id: &'static str,
         name: &'static str,
@@ -569,7 +569,7 @@ impl ServicePanel {
     }
 
     /// Something that could not be read, with Try again.
-    fn unread(
+    pub(super) fn unread(
         &self,
         id: &'static str,
         text: &'static str,
@@ -1060,6 +1060,7 @@ impl ServicePanel {
                 body.push(self.addresses(&service, cx));
                 body.extend(later);
                 body.extend(last);
+                body.extend(self.secrets(&service, cx));
                 body.extend(technical);
                 let foot = div()
                     .flex_none()
@@ -1148,6 +1149,7 @@ impl ServicePanel {
         reached.push(self.addresses(&service, cx));
         reached.extend(members);
         reached.extend(volumes);
+        reached.extend(self.secrets(&service, cx));
         div()
             .id("service-panel")
             .test_support()
@@ -1228,7 +1230,7 @@ pub(super) fn said(id: impl Into<ElementId>, text: impl Into<SharedString>) -> S
 }
 
 /// The text of a row: its main line, with what is said below it to come.
-fn row(main: String) -> Stateful<Div> {
+pub(super) fn row(main: String) -> Stateful<Div> {
     div()
         .id("text")
         .flex_1()

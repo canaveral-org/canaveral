@@ -213,7 +213,7 @@ impl Member<'_> {
             Request::MoveReport { after, id, report } => {
                 return self.moving(store, after, Some((id, report)), notify).await;
             }
-            Request::Snapshot { after } => return self.snapshot(store, after).await,
+            Request::Snapshot { after } => return self.snapshot(store, after, notify).await,
             Request::SnapshotReport { id, report } => {
                 return self.report_snapshot(store, id, report, notify).await;
             }

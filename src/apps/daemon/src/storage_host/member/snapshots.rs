@@ -2,7 +2,7 @@
 //! one, and control finds it again before it records that.
 use super::{unavailable, Member, Reply, VolumeAuthority};
 use canaveral_domain::{
-    volume_snapshot_engine_id, Applied, ErrorCode, Mutation, QueryKind, Store, View,
+    volume_snapshot_engine_id, Applied, ErrorCode, Mutation, Object, QueryKind, Store, View,
     VolumeEngineFloor, VolumeSnapshotJob, VolumeSnapshotReport, VolumeSnapshotTask,
 };
 use serde::{Deserialize, Serialize};
@@ -35,11 +35,14 @@ impl Member<'_> {
         &self,
         store: &impl Store,
         after: Option<Uuid>,
-    ) -> Result<(Option<VolumeSnapshotJob>, Option<Uuid>), ErrorCode> {
+    ) -> Result<(Option<VolumeSnapshotJob>, Option<Uuid>, Option<Object>), ErrorCode> {
         let owner = VolumeAuthority { node: self.host };
         let query = QueryKind::VolumeSnapshotWork { after };
-        let View::VolumeSnapshotWork { job, next_after } =
-            owner.read(store, query).await.map_err(unavailable)??
+        let View::VolumeSnapshotWork {
+            job,
+            next_after,
+            due,
+        } = owner.read(store, query).await.map_err(unavailable)??
         else {
             return Err(ErrorCode::Unavailable);
         };
@@ -51,15 +54,34 @@ impl Member<'_> {
                 == Some(self.organisation_id)
                 && Some(volume_snapshot_engine_id(job.object)) == next_after
         });
-        Ok((job, next_after))
+        Ok((job, next_after, due))
     }
 
     pub(super) async fn snapshot(
         &self,
         store: &impl Store,
         after: Option<Uuid>,
+        notify: impl Fn(),
     ) -> Result<Reply, ErrorCode> {
-        let (job, next_after) = self.next_snapshot(store, after).await?;
+        let (mut job, mut next_after, due) = self.next_snapshot(store, after).await?;
+        if let Some(object) = due {
+            let mutation = Mutation::RunVolumeSnapshotSchedule {
+                object,
+                snapshot_id: Uuid::new_v4(),
+            };
+            let owner = VolumeAuthority { node: self.host };
+            // Something else can have changed the volume. The next request
+            // looks again.
+            if owner
+                .propose(store, mutation, None, Uuid::new_v4())
+                .await
+                .map_err(unavailable)?
+                == Applied::Empty
+            {
+                notify();
+                (job, next_after, _) = self.next_snapshot(store, after).await?;
+            }
+        }
         let mut work = None;
         if let (Some(job), Some(id)) = (job, next_after) {
             let task = match job.task {
@@ -102,7 +124,7 @@ impl Member<'_> {
         report: VolumeSnapshotReport,
         notify: impl Fn(),
     ) -> Result<Reply, ErrorCode> {
-        let (job, next_after) = self.next_snapshot(store, before(id)).await?;
+        let (job, next_after, _) = self.next_snapshot(store, before(id)).await?;
         let job = job.filter(|_| next_after == Some(id)).ok_or(DENIED)?;
         let mutation = Mutation::ReportVolumeSnapshot {
             object: job.object,

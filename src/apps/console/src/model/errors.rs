@@ -451,6 +451,20 @@ pub fn describe_service_change(error: &Error) -> Wording {
     }
 }
 
+/// Someone who may not change the secrets of a project.
+pub const SECRETS_FOR_ADMINS: Wording = w(
+    "Only admins of this project change its secrets.",
+    "Ask an admin of the project to make the change, or to make you an admin too.",
+);
+
+/// The text for a failed change of a secret.
+pub fn describe_secret_change(error: &Error) -> Wording {
+    match error.code() {
+        Some(ErrorCode::Forbidden) => SECRETS_FOR_ADMINS,
+        _ => describe_change(error),
+    }
+}
+
 /// The text for a failed removal of a service.
 pub fn describe_service_removal(error: &Error) -> Wording {
     match error.code() {
@@ -662,6 +676,30 @@ pub const SPEC_UNKNOWN: Wording = w(
 pub const DATABASE_NAME_INVALID: Wording = w(
     "A database name is 1 to 63 lowercase letters, digits and hyphens, and starts and ends with a letter or a digit.",
     "Enter a name such as orders or app-cache.",
+);
+
+/// The name of a secret that is not a DNS label, as the contract asks.
+pub const SECRET_NAME_INVALID: Wording = w(
+    "The name of a secret is 1 to 63 lowercase letters, digits and hyphens, and starts and ends with a letter or a digit.",
+    "Enter a name such as database-password.",
+);
+
+/// A secret without a value.
+pub const SECRET_VALUE_MISSING: Wording = w("The value is empty.", "Type or paste the value.");
+
+/// A value that is longer than the contract takes.
+pub const SECRET_VALUE_TOO_LONG: Wording = w(
+    "The value is longer than 32 KB.",
+    "Keep a file of this size in a volume, and only the key to it here.",
+);
+
+/// A secret to give, without one chosen.
+pub const SECRET_MISSING: Wording = w("No secret is chosen.", "Choose a secret of this project.");
+
+/// A secret to give, without the container that reads it.
+pub const READER_MISSING: Wording = w(
+    "No container is chosen.",
+    "Choose the container that reads the secret.",
 );
 
 /// A new database without an engine.
@@ -1502,6 +1540,10 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "This would go over the limit for short-lived machines.",
             "Release one, or ask an owner to raise the limit.",
         ),
+        PriorityLevelNotAllowed => w(
+            "This project may not choose that priority level.",
+            "Choose a lower level, or ask an operator to raise the project's highest level.",
+        ),
         EphemeralPolicyDenied => w(
             "This request is outside the policy for short-lived machines.",
             "Change the request, or ask an owner to change the policy.",
@@ -1700,11 +1742,11 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "Choose a secret of this project.",
         ),
         SecretsSingleControl => w(
-            "Secrets need a cluster with one control node for now.",
+            "Too few control nodes answered. Most of them must have the key for secrets first.",
             ASK_OPERATOR,
         ),
         SecretsKeyUnavailable => w(
-            "This control node does not have the key that protects secrets.",
+            "A control node does not have the key that protects secrets.",
             ASK_OPERATOR,
         ),
         SharedWebListenerRequired => w(
@@ -1714,6 +1756,27 @@ fn known(code: &ErrorCode) -> Option<Wording> {
         SharedWebListenerInUse => w(
             "Hostnames still use this shared web listener.",
             "Move or remove them first.",
+        ),
+        // Settings.
+        SettingUnknown => w(
+            "The installation does not know this setting.",
+            "Load the settings again. If it is still there, check that the Console and the installation are up to date.",
+        ),
+        SettingLevel => w(
+            "This setting cannot be changed here.",
+            "Change it for the whole cluster instead.",
+        ),
+        SettingType => w(
+            "This is not the kind of value that the setting takes.",
+            "Read what is allowed, then enter it again.",
+        ),
+        SettingOutOfRange => w(
+            "The value is outside what the setting allows.",
+            "Read what is allowed, then enter a value within it.",
+        ),
+        SettingOutsideLimits => w(
+            "The value is outside what the cluster allows here.",
+            "Choose a value within the limits, or ask the operator to change them.",
         ),
         // Connecting to a service from this computer.
         ClientPortClosed => w(

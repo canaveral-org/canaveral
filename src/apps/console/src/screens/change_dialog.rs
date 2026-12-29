@@ -95,6 +95,15 @@ pub struct Values {
     pub checks: Vec<bool>,
 }
 
+/// A field may hold a secret, so what was read of it is wiped.
+impl Drop for Values {
+    fn drop(&mut self) {
+        for text in &mut self.text {
+            drop(Secret::new(std::mem::take(text)));
+        }
+    }
+}
+
 impl Deref for Values {
     type Target = [String];
 
@@ -306,8 +315,15 @@ impl ChangeDialog {
         }));
         // A dialog that closes forgets a change that has settled. One that is
         // on its way, or whose answer was lost and can be tried again, stays
-        // in the store, so its outcome still lands.
-        subscriptions.push(cx.on_release(|this, cx| this.forget_settled(cx)));
+        // in the store, so its outcome still lands. One that holds a secret
+        // goes as soon as it settles, because only this dialog tries it again.
+        let secret = change.fields.iter().any(|field| field.secret);
+        subscriptions.push(cx.on_release(move |this, cx| {
+            this.forget_settled(cx);
+            if let Some(id) = this.mutation.filter(|_| secret) {
+                Mutations::global(cx).update(cx, |mutations, _| mutations.let_go(id));
+            }
+        }));
         Self {
             fixed_version: false,
             destructive: false,

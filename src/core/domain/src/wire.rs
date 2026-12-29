@@ -23,6 +23,15 @@ impl Resource {
                 Ok(body)
             }
             Self::NodeDefaults(value) => serde_json::to_value(value),
+            Self::PriorityLevels(value) => {
+                let mut body = serde_json::to_value(value)?;
+                // Kept for work that chose a removed level.
+                body.as_object_mut()
+                    .expect("priority levels object")
+                    .remove("replaced");
+                Ok(body)
+            }
+            Self::SettingChange(value) => Ok(value.api_body()),
             Self::JoinToken(value) => serde_json::to_value(value),
             Self::Permanent(value) => serde_json::to_value(value),
             Self::Volume(value) => serde_json::to_value(value),
@@ -194,7 +203,10 @@ impl WatchMessage {
                 _ => return Ok(None),
             },
             Subject::Object(Object {
-                collection: Collection::ProjectRoleChanges { .. } | Collection::Operators,
+                collection:
+                    Collection::SettingChanges { .. }
+                    | Collection::ProjectRoleChanges { .. }
+                    | Collection::Operators,
                 ..
             }) => return Ok(None),
             Subject::Object(object) => WireSubject::from(object),
@@ -240,7 +252,8 @@ impl From<Object> for WireSubject {
                 PermanentKind::Route => "route",
             },
             Collection::Ephemeral { .. } => "ephemeral",
-            Collection::ProjectRoleChanges { .. }
+            Collection::SettingChanges { .. }
+            | Collection::ProjectRoleChanges { .. }
             | Collection::ShownApps { .. }
             | Collection::Models
             | Collection::Operators
