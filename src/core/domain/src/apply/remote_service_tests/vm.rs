@@ -549,3 +549,26 @@ fn a_linux_vm_that_a_drain_caught_before_its_start_comes_back() {
         assert_back(&mut f, first, disk);
     }
 }
+
+/// Here the host has already attached the disk. Its permit stays until the
+/// host let go of it.
+#[test]
+fn a_linux_vm_that_a_drain_caught_with_its_disk_attached_comes_back() {
+    let mut f = vm_with_disk();
+    for host in [HOST, SECOND] {
+        report_features(&mut f.tx, host, &[LINUX_VM_FEATURE]);
+    }
+    drive(&mut f.tx, f.service);
+    let first = work(&f.tx, f.service, 0);
+    let disk = f.copy().id;
+    f.attach_to(first);
+    set_draining(&mut f, 60, true);
+    let asked = offer_again(&mut f, first);
+    assert!(!matches!(asked, Applied::Rejected(_)), "{asked:?}");
+    assert_eq!(work(&f.tx, f.service, 0), first, "the disk is still there");
+    f.detach(first);
+    clear_permit(&mut f, first);
+    assert_drained(&mut f, first);
+    set_draining(&mut f, 61, false);
+    assert_back(&mut f, first, disk);
+}
