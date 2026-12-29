@@ -637,11 +637,12 @@ pub(in crate::apply) fn prepare(
             let mut value = live(reader, *project, *request_id, *generation)?;
             let mut lease = value.lease.ok_or(StoreError::Corrupt)?;
             let expected = match value.state {
-                // One that is ready was stopped by its node at its end while
-                // control was away, was paused before a restore, or was resumed
+                EphemeralState::Pausing => true,
+                // One that is ready was paused before a restore, or was resumed
                 // and stopped just as control heard that it was ready. Its disk
-                // is kept already, so a refusal would only cost the files.
-                EphemeralState::Pausing | EphemeralState::Ready => true,
+                // is kept already, so a refusal would only cost the files. At
+                // its end the share decides, as it does when control is first.
+                EphemeralState::Ready => !value.pause_due(at) || pause_fits(reader, &value)?,
                 // A resumed environment that cannot start is paused again.
                 EphemeralState::Admitted => lease.resumed_until.is_some(),
                 _ => false,

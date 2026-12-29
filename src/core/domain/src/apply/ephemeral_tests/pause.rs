@@ -619,13 +619,13 @@ fn an_environment_without_room_for_its_disk_runs_on_and_is_wiped_at_its_deadline
     world.ready_as(2, size(100, 100), true);
     world.paused(1);
     let deadline = world.lease(2).deadline;
+    let refused = Applied::Rejected(ErrorCode::EphemeralTransition);
     tick_until(&mut world.tx, deadline - 1);
     assert!(world.due().is_empty());
-    assert_eq!(
-        world.expire(2),
-        Applied::Rejected(ErrorCode::EphemeralTransition)
-    );
+    assert_eq!(world.expire(2), refused);
     tick_until(&mut world.tx, deadline);
+    // Its node can report the end before control acts on it.
+    assert_eq!(world.stopped(2), refused);
     assert_eq!(world.due(), [id(2)]);
     state(world.expire(2), EphemeralState::Expired);
 }
