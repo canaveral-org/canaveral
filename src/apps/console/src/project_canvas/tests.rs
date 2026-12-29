@@ -28,6 +28,136 @@ fn id(kind: u8, number: usize) -> Id {
         .unwrap()
 }
 
+#[test]
+fn access_depends_on_this_persons_project_role() {
+    let membership = id(7, 1);
+    let mut member: canaveral_sdk::types::ProjectMember = serde_json::from_value(json!({
+        "id": id(8, 1), "organisationMemberId": membership, "version": 1,
+        "createdAt": 1, "displayName": "Casey Example", "role": "admin",
+        "project": { "organisationId": SCOPE, "projectId": id(9, 1) }
+    }))
+    .unwrap();
+    use super::screen::project_admin;
+    use canaveral_sdk::types::ProjectRole;
+    assert_eq!(
+        project_admin(std::slice::from_ref(&member), Some(membership)),
+        Some(true)
+    );
+    assert_eq!(
+        project_admin(std::slice::from_ref(&member), Some(id(7, 2))),
+        Some(false)
+    );
+    member.role = ProjectRole::Member;
+    assert_eq!(
+        project_admin(std::slice::from_ref(&member), Some(membership)),
+        Some(false)
+    );
+    member.role = ProjectRole::Unknown("future-role".into());
+    assert_eq!(project_admin(&[member], Some(membership)), None);
+}
+
+#[test]
+fn database_lines_follow_the_saved_connection_and_backing_volume() {
+    use canaveral_sdk::types::DatabaseResource;
+    let mut project = Project::default();
+    let service = project.service("web", &[]).id;
+    let volume = project.volume(json!([])).id;
+    let mut database: DatabaseResource = serde_json::from_value(json!({
+        "id": volume, "version": 1,
+        "project": { "organisationId": SCOPE, "projectId": id(9, 1) },
+        "spec": { "name": "orders", "engine": "postgresql" },
+        "serviceId": service,
+        "runtime": { "engineVersion": "18", "state": "running", "serviceId": id(2, 8), "nodeId": NODE }
+    })).unwrap();
+    let make = |database: &DatabaseResource| {
+        Map::new(Answers {
+            databases: std::slice::from_ref(database),
+            services: &project.services,
+            volumes: &project.volumes,
+            ..Answers::default()
+        })
+    };
+    let db = Thing::Database(volume);
+    let data = Thing::Volume(volume);
+    let connected = Line {
+        from: Thing::Service(service),
+        to: db,
+    };
+    let stores = Line { from: db, to: data };
+    let map = make(&database);
+    assert_eq!(map.lines, BTreeSet::from([connected, stores]));
+    assert_eq!(state(&map, db), (Tone::Idle, text::DATABASE_UNKNOWN));
+    assert!(map.blocks[&data]
+        .rows
+        .iter()
+        .any(|row| matches!(row, BlockRow::Text { value, .. } if value == "orders")));
+    database.service_id = Some(id(2, 9));
+    let map = make(&database);
+    assert_eq!(map.lines, BTreeSet::from([stores]));
+    assert!(map.blocks[&db].rows.iter().any(
+        |row| matches!(row, BlockRow::Text { value, .. } if value == text::DATABASE_SERVICE_UNKNOWN)
+    ));
+    database.service_id = None;
+    database.runtime = None;
+    assert!(make(&database).lines.is_empty());
+}
+
+#[test]
+fn new_marks_follow_saved_places_only() {
+    let mut project = Project::default();
+    let service = Thing::Service(project.service("web", &[]).id);
+    let volume = Thing::Volume(project.volume(json!([])).id);
+    let mut map = project.map();
+    let marked = |map: &Map, thing| {
+        map.blocks[&thing]
+            .rows
+            .iter()
+            .any(|row| matches!(row, BlockRow::Text { name, .. } if name == text::NEW_BLOCK))
+    };
+    map.mark_new([]);
+    assert!(!marked(&map, service) && !marked(&map, volume));
+    map.mark_new([service]);
+    assert!(!marked(&map, service) && marked(&map, volume));
+    let mut map = project.map();
+    map.mark_new([service, volume]);
+    assert!(!marked(&map, service) && !marked(&map, volume));
+}
+
+#[test]
+fn managed_blocks_offer_but_refuse_every_change() {
+    let mut project = Project::default();
+    let manager: canaveral_sdk::types::PermanentManager = serde_json::from_value(json!({
+        "kind": "gitops", "id": id(9, 2)
+    }))
+    .unwrap();
+    project.service("web", &[]).managed_by = manager.clone();
+    project.route("example.test", 1, "http").managed_by = manager.clone();
+    project.vm("desktop", &[]).managed_by = manager.clone();
+    project.volume(json!([])).managed_by = manager;
+    let (mut blocks, mut canvas) = ProjectBlocks::canvas();
+    blocks
+        .show(project.map(), &BTreeMap::new(), &mut canvas)
+        .unwrap();
+    for (thing, block) in blocks.all() {
+        for action in [Action::Look, Action::Move, Action::Open] {
+            assert!(canvas.action(block, action).is_ok(), "{thing:?} {action:?}");
+        }
+        for action in [
+            Action::Change,
+            Action::Remove,
+            Action::ConnectFrom,
+            Action::ConnectTo,
+            Action::Disconnect,
+        ] {
+            assert_eq!(
+                canvas.action(block, action).unwrap_err().reason,
+                text::changed_there("Git"),
+                "{thing:?} {action:?}"
+            );
+        }
+    }
+}
+
 /// What a test project holds.
 #[derive(Default)]
 struct Project {
@@ -46,6 +176,7 @@ impl Project {
             services: &self.services,
             vms: &self.vms,
             volumes: &self.volumes,
+            databases: &[],
             routes: &self.routes,
             secrets: &self.secrets,
             nodes: &self.nodes,
@@ -860,7 +991,7 @@ fn a_volume_comes_only_where_the_api_takes_one() {
     let stack = json!({ "kind": "stack", "id": id(9, 1) });
     let stack: PermanentManager = serde_json::from_value(stack).unwrap();
     project.services[0].managed_by = stack;
-    let elsewhere = "A stack file manages this service, so it is changed there.";
+    let elsewhere = "A stack file manages this. Make changes there, or take over by hand.";
     assert_eq!(joins(&project, one), refused(elsewhere.into()));
     assert_eq!(project.map().fixed[&one], elsewhere);
 

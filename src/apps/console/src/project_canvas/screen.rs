@@ -9,12 +9,14 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use canaveral_sdk::types::{CanvasPlace, Id, Node, Project, ProjectMember, ShownApps};
+use canaveral_sdk::types::{
+    CanvasPlace, DatabaseResource, Id, Node, Project, ProjectMember, ProjectRole, ShownApps,
+};
 use gpui_kit::{
     div, prelude::FluentBuilder as _, AnyElement, App, AppContext as _, ClickEvent, Context,
-    ElementId, Entity, FocusHandle, Focusable as _, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Role, StatefulInteractiveElement as _, Styled as _, Subscription,
-    Task, WeakEntity, Window,
+    ElementId, Entity, FocusHandle, Focusable as _, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, Role, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Task, WeakEntity, Window,
 };
 
 use super::{
@@ -23,7 +25,7 @@ use super::{
     details::{self, Joined},
     layout::covers,
     map::{uses_volume, Answers, Map, Thing},
-    places::{self, Places},
+    places::Places,
     provider::{ProjectBlocks, COPY},
     text as words,
 };
@@ -76,6 +78,9 @@ pub struct ProjectCanvas {
     members: Entity<Live<Vec<ProjectMember>>>,
     admin: Option<bool>,
     things: Entity<Live<ProjectThings>>,
+    databases: Option<(Entity<Live<Vec<DatabaseResource>>>, Subscription)>,
+    database_details: Option<(Entity<screens::databases::DatabasesScreen>, Subscription)>,
+    close_dialogs: bool,
     /// What the project shows to its members, which tells what they report.
     apps: Entity<Live<ShownApps>>,
     /// The services that a member said do not work, by the last answer.
@@ -108,8 +113,6 @@ pub struct ProjectCanvas {
     /// Where blocks were put. Before the first move there are none, and the
     /// layout decides.
     places: Places,
-    /// Someone moved only secrets, of which the project keeps no place.
-    strayed: bool,
     saving: Option<MutationId>,
     /// Runs until the moves stop for a moment. Nothing is saved before.
     pause: Option<Task<()>>,
@@ -127,6 +130,17 @@ const PAUSE: Duration = Duration::from_millis(500);
 fn now() -> u64 {
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
     now.map_or(0, |now| now.as_secs())
+}
+
+pub(super) fn project_admin(members: &[ProjectMember], membership: Option<Id>) -> Option<bool> {
+    let role = members
+        .iter()
+        .find(|member| Some(member.organisation_member_id) == membership);
+    match role.map(|member| &member.role) {
+        Some(ProjectRole::Admin) => Some(true),
+        Some(ProjectRole::Member) | None => Some(false),
+        Some(ProjectRole::Unknown(_)) => None,
+    }
 }
 
 impl ProjectCanvas {
@@ -158,6 +172,9 @@ impl ProjectCanvas {
             members,
             admin: None,
             things,
+            databases: None,
+            database_details: None,
+            close_dialogs: false,
             apps,
             reported: BTreeSet::new(),
             nodes: None,
@@ -175,7 +192,6 @@ impl ProjectCanvas {
             saved,
             asked: false,
             places: Places::default(),
-            strayed: false,
             saving: None,
             pause: None,
             unsaved: None,
@@ -205,13 +221,17 @@ impl ProjectCanvas {
         cx.notify();
     }
 
-    /// Whether this person may look into the project, once that is known.
-    pub fn is_open(&self, cx: &App) -> Option<bool> {
-        let (project, things) = (self.project.read(cx), self.things.read(cx));
-        if project.refused() || things.refused() {
+    /// Whether a remembered visit can be restored, once the project answers.
+    pub fn can_restore(&self, cx: &App) -> Option<bool> {
+        // A known refusal has its own screen, including when restoring history.
+        if self.admin == Some(false) {
+            return Some(true);
+        }
+        let project = self.project.read(cx);
+        if project.refused() && !project.forbidden() {
             return Some(false);
         }
-        (project.state().has_answered() && things.state().has_answered()).then_some(true)
+        (self.admin == Some(true) && project.state().has_answered()).then_some(true)
     }
 
     pub fn things(&self) -> &Entity<Live<ProjectThings>> {
@@ -256,6 +276,10 @@ impl ProjectCanvas {
     /// Whether what is known may be old.
     pub(super) fn is_lost(&self) -> bool {
         self.lost
+    }
+
+    pub(super) fn can_change(&self, cx: &App) -> bool {
+        self.admin == Some(true) && !self.lost && self.session.read(cx).state().me().is_some()
     }
 
     pub(super) fn blocks(&self) -> Option<(&ProjectBlocks, &Entity<CanvasView>)> {
@@ -314,7 +338,7 @@ impl ProjectCanvas {
     }
 
     pub(crate) fn showing_service_logs(&self, cx: &App) -> bool {
-        self.shows_canvas()
+        self.shows_canvas(cx)
             && self
                 .panel
                 .as_ref()
@@ -329,6 +353,9 @@ impl ProjectCanvas {
     /// Opens the form for a service, whose block goes to `at` or else to a
     /// free place. It stays open while blocks are selected.
     fn add(&mut self, at: Option<BlockPosition>, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.can_change(cx) {
+            return;
+        }
         let id = match self.adding.unfinished() {
             Some(id) => {
                 self.adding.open(id, Some(window), cx);
@@ -337,7 +364,7 @@ impl ProjectCanvas {
             None => self.plan_service(window, cx),
         };
         let thing = Thing::Service(id);
-        let (map, taken) = (self.map(), self.taken(cx));
+        let (map, taken) = (self.map(cx), self.shown(cx));
         let at = at.filter(|at| !covers(&map, &taken, thing, *at));
         self.adding.at = at.map(|at| (id, at));
         self.draw(cx);
@@ -358,11 +385,19 @@ impl ProjectCanvas {
         let dropping = canvas.clone();
         let plan = Plan {
             add: Rc::new(move |window, cx| {
-                let _ = canvas.update(cx, |canvas, cx| canvas.adding.add(id, cx));
+                let _ = canvas.update(cx, |canvas, cx| {
+                    if canvas.can_change(cx) {
+                        canvas.adding.add(id, cx);
+                    }
+                });
                 Self::close_form(&canvas, window, cx);
             }),
             drop: Rc::new(move |window, cx| {
-                let _ = dropping.update(cx, |canvas, _| canvas.adding.take_back(id));
+                let _ = dropping.update(cx, |canvas, cx| {
+                    if canvas.can_change(cx) {
+                        canvas.adding.take_back(id);
+                    }
+                });
                 Self::close_form(&dropping, window, cx);
             }),
             added: false,
@@ -401,7 +436,7 @@ impl ProjectCanvas {
             // Selecting its block opens it again.
             canvas.clear(cx);
             canvas.draw(cx);
-            if !canvas.shows_canvas() {
+            if !canvas.shows_canvas(cx) {
                 canvas.close_canvas();
             }
             let beside = match &canvas.drawn {
@@ -426,7 +461,6 @@ impl ProjectCanvas {
         self.forget_changes(cx);
         self.asked = false;
         self.places = Places::default();
-        self.strayed = false;
         self.saving = None;
         self.pause = None;
         self.unsaved = None;
@@ -436,19 +470,27 @@ impl ProjectCanvas {
     fn close_canvas(&mut self) {
         self.drawn = None;
         self.panel = None;
+        self.database_details = None;
     }
 
     /// Follows who is signed in and what they may read.
     fn follow(&mut self, cx: &mut Context<Self>) {
         let session = self.session.read(cx);
         let me = session.state().me();
-        let me = me.map(|me| (me.account.id, me.account.operator));
+        let me = me.map(|me| {
+            let membership = me
+                .memberships
+                .iter()
+                .find(|member| member.organisation_id == self.place.0)
+                .map(|member| member.id);
+            (me.account.id, me.account.operator, membership)
+        });
         if me.is_none() && session.is_reconnecting() {
             self.lost = true;
             self.draw(cx);
             return;
         }
-        let account = me.map(|(id, _)| id);
+        let account = me.map(|(id, ..)| id);
         if self.account != account {
             // Someone else may sign in, so nothing of this person stays.
             self.account = account;
@@ -456,8 +498,9 @@ impl ProjectCanvas {
             self.nodes = None;
             self.name = None;
             self.admin = None;
+            self.databases = None;
         }
-        if !me.is_some_and(|(_, operator)| operator) {
+        if !me.is_some_and(|(_, operator, _)| operator) {
             self.nodes = None;
             self.known_nodes.clear();
         } else if self.nodes.is_none() {
@@ -466,15 +509,43 @@ impl ProjectCanvas {
             self.nodes = Some((nodes, observing));
             self.read_nodes(cx);
         }
-        let members = self.members.read(cx);
-        if members.state().has_answered() {
-            self.admin = Some(true);
-        } else if members.refused() {
-            self.admin = Some(false);
-            self.close_canvas();
-        } else if matches!(members.state(), LiveState::Failed(_)) && self.admin.is_none() {
-            // Later it may only mean that nothing answers.
-            self.admin = Some(false);
+        if let Some((_, _, membership)) = me {
+            let members = self.members.read(cx);
+            let admin = match members.state() {
+                LiveState::Loaded(members) => project_admin(members, membership),
+                LiveState::Empty => Some(false),
+                LiveState::Failed(_) if members.forbidden() => Some(false),
+                LiveState::Failed(_) | LiveState::Loading | LiveState::SignedOut => None,
+            };
+            if self.admin == Some(true) && admin != Some(true) {
+                self.keep_changes(cx);
+                self.close_dialogs = true;
+                self.close_canvas();
+                self.adding.close();
+                self.pause = None;
+            }
+            let granted = self.admin != Some(true) && admin == Some(true);
+            self.admin = admin;
+            if admin == Some(true) && self.databases.is_none() {
+                let (organisation, project) = self.place;
+                let databases = live::databases(organisation, project, cx);
+                let observe = cx.observe(&databases, |this, _, cx| this.draw(cx));
+                self.databases = Some((databases, observe));
+            } else if admin == Some(false) {
+                self.databases = None;
+            }
+            if granted {
+                if let Some((databases, _)) = &self.databases {
+                    if databases.read(cx).refused() {
+                        databases.update(cx, |databases, cx| databases.reload(cx));
+                    }
+                }
+                if self.things.read(cx).refused() {
+                    self.things.update(cx, |things, cx| things.reload(cx));
+                    self.saved.update(cx, |saved, cx| saved.reload(cx));
+                }
+                self.resume_save(cx);
+            }
         }
         cx.notify();
     }
@@ -486,8 +557,14 @@ impl ProjectCanvas {
                 self.known = Some((things.clone(), now()));
                 self.lost = false;
                 self.settle_planned(cx);
+                self.resume_save(cx);
             }
-            LiveState::Failed(_) if things.refused() => self.forget(cx),
+            LiveState::Failed(_) if things.refused() => {
+                // Access can change while this screen is open. Keep local drafts.
+                self.known = None;
+                self.lost = true;
+                self.close_canvas();
+            }
             LiveState::Failed(_) => self.lost = true,
             _ => {}
         }
@@ -514,16 +591,8 @@ impl ProjectCanvas {
         self.draw(cx);
     }
 
-    /// Where every block is drawn now of which the project keeps the place.
+    /// Where the project's blocks already stand.
     fn shown(&self, cx: &App) -> BTreeMap<Thing, BlockPosition> {
-        let mut shown = self.taken(cx);
-        shown.retain(|thing, _| places::is_kept(*thing));
-        shown
-    }
-
-    /// Where a new block can't go: at every block of the project, also one
-    /// of which the project does not keep the place.
-    fn taken(&self, cx: &App) -> BTreeMap<Thing, BlockPosition> {
         let Some(drawn) = &self.drawn else {
             return BTreeMap::new();
         };
@@ -545,10 +614,7 @@ impl ProjectCanvas {
                 if !self.places.unsaved() {
                     self.unsaved = None;
                 }
-                // The API answers, so a save that failed may work now.
-                if self.unsaved.as_ref().is_none_or(|(_, later)| *later) {
-                    self.send(cx);
-                }
+                self.resume_save(cx);
                 self.draw(cx);
             }
             LiveState::Failed(_) => {
@@ -557,6 +623,15 @@ impl ProjectCanvas {
                 cx.notify();
             }
             _ => {}
+        }
+    }
+
+    /// Picks up a pending save once both access and the shared layout are known.
+    fn resume_save(&mut self, cx: &mut Context<Self>) {
+        if self.saved.read(cx).state().has_answered()
+            && self.unsaved.as_ref().is_none_or(|(_, later)| *later)
+        {
+            self.send(cx);
         }
     }
 
@@ -573,7 +648,7 @@ impl ProjectCanvas {
 
     /// Saves what still waits when this screen goes away.
     fn save_rest(&mut self, cx: &mut App) {
-        if self.unsaved.is_some() {
+        if self.unsaved.is_some() || !self.can_change(cx) {
             return;
         }
         let (organisation, project) = self.place;
@@ -589,6 +664,9 @@ impl ProjectCanvas {
     /// Saves what was moved. Where that could undo what others arranged, the
     /// places are read again first, and [`Self::read_places`] sends it.
     fn save(&mut self, cx: &mut Context<Self>) {
+        if !self.can_change(cx) {
+            return;
+        }
         if self.pause.is_none() && self.places.unsure() {
             self.saved.update(cx, |saved, cx| saved.reload(cx));
         } else {
@@ -599,7 +677,7 @@ impl ProjectCanvas {
     /// Sends what was moved, unless a save is on its way or more moves may
     /// follow. The next one then takes along what moved meanwhile.
     fn send(&mut self, cx: &mut Context<Self>) {
-        if self.pause.is_some() {
+        if self.pause.is_some() || !self.can_change(cx) {
             return;
         }
         let Some(places) = self.places.send() else {
@@ -638,14 +716,23 @@ impl ProjectCanvas {
         self.unsaved = failed;
         mutations.update(cx, |mutations, _| mutations.forget(id));
         if self.unsaved.is_none() {
+            self.draw(cx);
             self.save(cx);
         }
         cx.notify();
     }
 
-    /// What the canvas shows: all that is in the project, and the service that
-    /// is being made.
-    pub(super) fn map(&self) -> Map {
+    /// What Storage knows from the same read as the canvas.
+    fn databases<'a>(&self, cx: &'a App) -> Option<&'a [DatabaseResource]> {
+        let state = self.databases.as_ref()?.0.read(cx).state();
+        match state {
+            LiveState::Empty => Some(&[]),
+            _ => state.loaded().map(Vec::as_slice),
+        }
+    }
+
+    /// What the canvas shows, including a service that is being planned.
+    pub(super) fn map(&self, cx: &App) -> Map {
         let Some((things, _)) = &self.known else {
             return Map::default();
         };
@@ -653,6 +740,7 @@ impl ProjectCanvas {
             services: &things.services,
             vms: &things.vms,
             volumes: &things.volumes,
+            databases: self.databases(cx).unwrap_or_default(),
             routes: &things.routes,
             secrets: &things.secrets,
             hostnames: Some(&things.hostnames),
@@ -665,6 +753,7 @@ impl ProjectCanvas {
             map.blocks.insert(Thing::Service(id), block.clone());
             map.planned.insert(Thing::Service(id));
         }
+        map.mark_new(self.places.saved());
         map
     }
 
@@ -692,7 +781,7 @@ impl ProjectCanvas {
 
     /// Makes the canvas the same as what is known.
     pub(super) fn draw(&mut self, cx: &mut Context<Self>) {
-        let map = self.map();
+        let map = self.map(cx);
         let shows = map.clone();
 
         if let Some(drawn) = &mut self.drawn {
@@ -761,6 +850,9 @@ impl ProjectCanvas {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.admin != Some(true) {
+            return;
+        }
         let Some(drawn) = &self.drawn else {
             return;
         };
@@ -778,13 +870,8 @@ impl ProjectCanvas {
             }
             CanvasEvent::Moved(blocks) => {
                 let moved = blocks.iter().filter_map(|block| drawn.blocks.thing(*block));
-                let moved: Vec<_> = moved.collect();
-                let secret = |thing: &Thing| matches!(thing, Thing::Secret(_));
-                // Beside a service that moved along, it stands well next time too.
-                self.strayed |= !moved.is_empty() && moved.iter().all(secret);
                 // The block of a service that is being made has no place in the
                 // project yet.
-                let moved = moved.into_iter().filter(|thing| places::is_kept(*thing));
                 let moved: Vec<_> = moved.filter(|thing| !self.is_planned(*thing)).collect();
                 if !moved.is_empty() {
                     let shown = self.shown(cx);
@@ -795,7 +882,7 @@ impl ProjectCanvas {
             }
             CanvasEvent::BlockCommand { name, block } if *name == COPY => {
                 let thing = drawn.blocks.thing(*block);
-                let map = self.map();
+                let map = self.map(cx);
                 if let Some(address) = thing.and_then(|thing| map.addresses.get(&thing)) {
                     kit::copy(&address.copied, cx);
                 }
@@ -823,6 +910,10 @@ impl ProjectCanvas {
             Thing::Service(id) => Some(Route::Service(organisation, project, id)),
             Thing::Route(id) => Some(Route::RouteDetail(organisation, project, id)),
             Thing::Vm(id) => Some(Route::Vm(organisation, project, id)),
+            Thing::Database(id) => Some(Route::Database(organisation, project, id)),
+            Thing::Volume(id) if self.managed_version(Thing::Volume(id)).is_some() => {
+                Some(Route::Databases)
+            }
             Thing::Volume(_) | Thing::Secret(_) => None,
         }
     }
@@ -831,13 +922,26 @@ impl ProjectCanvas {
         let to = self.screen(thing).filter(|_| !self.is_planned(thing))?;
         let navigate = self.navigate.clone();
         let id = match thing {
-            Thing::Route(id) | Thing::Service(id) | Thing::Vm(id) | Thing::Volume(id) => id,
+            Thing::Route(id)
+            | Thing::Service(id)
+            | Thing::Vm(id)
+            | Thing::Volume(id)
+            | Thing::Database(id) => id,
             Thing::Secret(_) => return None,
         };
+        let storage = matches!(to, Route::Databases | Route::Database(..));
         let button = kit::action(
             ElementId::Name(format!("open-{id}").into()),
-            words::OPEN,
-            Some(words::open(label)),
+            if storage {
+                words::OPEN_STORAGE
+            } else {
+                words::OPEN
+            },
+            Some(if storage {
+                format!("Open {label} in Storage")
+            } else {
+                words::open(label)
+            }),
             true,
             move |_, window, cx| navigate(to, window, cx),
         );
@@ -846,7 +950,7 @@ impl ProjectCanvas {
 
     /// What stands beside the name of the project, at the top.
     pub fn tools(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let canvas = self.shows_canvas();
+        let canvas = self.shows_canvas(cx);
         let (organisation, project) = self.place;
         let navigate = self.navigate.clone();
         div()
@@ -879,23 +983,28 @@ impl ProjectCanvas {
                     }),
                 ))
             })
-            .child(kit::action(
-                "project-settings",
-                words::SETTINGS,
-                None,
-                true,
-                move |_, window, cx| {
-                    navigate(Route::Project(organisation, project), window, cx);
-                },
-            ))
+            .when(self.admin == Some(true), |bar| {
+                bar.child(kit::action(
+                    "project-settings",
+                    words::SETTINGS,
+                    None,
+                    true,
+                    move |_, window, cx| {
+                        navigate(Route::Project(organisation, project), window, cx);
+                    },
+                ))
+            })
             .into_any_element()
     }
 
     /// Whether the canvas is on screen, and not the list or a message.
-    fn shows_canvas(&self) -> bool {
+    fn shows_canvas(&self, cx: &App) -> bool {
         let known = self.known.as_ref();
         let coming = self.adding.blocks().next().is_some();
-        let filled = known.is_some_and(|(things, _)| coming || !things.is_empty());
+        let has_databases = self
+            .databases(cx)
+            .is_some_and(|databases| !databases.is_empty());
+        let filled = known.is_some_and(|(things, _)| coming || has_databases || !things.is_empty());
         self.admin == Some(true) && !self.list && filled
     }
 
@@ -910,7 +1019,6 @@ impl ProjectCanvas {
         let texts = match failed {
             Some(wording) => vec![words::NOT_SAVED.into(), wording.what.to_string()],
             None if self.places.only_here() => vec![words::NOT_KEPT.into()],
-            None if self.strayed => vec![words::SECRET_NOT_KEPT.into()],
             None => return None,
         };
         let again = failed.is_some().then(|| {
@@ -970,6 +1078,10 @@ impl ProjectCanvas {
             session.update(cx, |session, cx| session.retry_connection(cx));
             return;
         }
+        if self.admin != Some(true) {
+            self.ask_again(cx);
+            return;
+        }
         self.things.update(cx, |things, cx| things.reload(cx));
         if self.known.is_none() {
             // Drawn before the places are known, the blocks would jump.
@@ -982,7 +1094,7 @@ impl ProjectCanvas {
     /// Asks again for what this person was refused: they may have been let in
     /// since. A refused read is not repeated by itself.
     fn ask_again(&mut self, cx: &mut Context<Self>) {
-        if self.members.read(cx).refused() {
+        if self.admin != Some(true) {
             self.members.update(cx, |members, cx| members.reload(cx));
         }
         if self.project.read(cx).refused() {
@@ -992,16 +1104,13 @@ impl ProjectCanvas {
 
     /// Someone comes back to this project from another screen.
     pub fn reopened(&mut self, cx: &mut Context<Self>) {
-        if self.things.read(cx).refused() {
-            self.read_again(cx);
-        } else {
-            self.ask_again(cx);
-        }
+        self.members.update(cx, |members, cx| members.reload(cx));
+        self.follow(cx);
     }
 
     /// Everything in the project, by what it is.
     fn rows(&self, cx: &App) -> AnyElement {
-        let map = self.map();
+        let map = self.map(cx);
         let part = |id, title, belongs: fn(&Thing) -> bool| {
             let rows: Vec<_> = map
                 .blocks
@@ -1046,6 +1155,9 @@ impl ProjectCanvas {
             .children(part("volumes", words::VOLUMES, |thing| {
                 matches!(thing, Thing::Volume(_))
             }))
+            .children(part("databases", words::DATABASES, |thing| {
+                matches!(thing, Thing::Database(_))
+            }))
             .children(part("secrets", words::SECRETS, |thing| {
                 matches!(thing, Thing::Secret(_))
             }))
@@ -1067,32 +1179,50 @@ impl ProjectCanvas {
         };
         let (things, _) = self.known.as_ref()?;
         let volume = things.volumes.iter().find(|volume| volume.id == id)?;
+        let manager = words::manager(&volume.managed_by);
+        let database = self.databases(cx).is_some_and(|databases| {
+            databases
+                .iter()
+                .any(|database| database.id == id && database.runtime.is_some())
+        });
         let used = self.uses(id, things);
         let space = screens::volume::space(volume, cx);
         let (organisation, project) = self.place;
-        let button = |key: &'static str, label, spoken, dialog: VolumeDialog, unused: bool| {
-            let things = self.things.clone();
-            let subject = screens::volume::Subject {
-                volume: volume.clone(),
-                name: name.into(),
-                newest: Self::newest(id, unused, cx),
-                reload: Rc::new(move |cx: &mut App| {
-                    things.update(cx, |things, cx| things.reload(cx));
-                    live::reload_volumes(organisation, project, cx);
-                }),
+        let button =
+            |key: &'static str, label, spoken: String, dialog: VolumeDialog, unused: bool| {
+                let things = self.things.clone();
+                let subject = screens::volume::Subject {
+                    volume: volume.clone(),
+                    name: name.into(),
+                    newest: Self::newest(id, unused, cx),
+                    reload: Rc::new(move |cx: &mut App| {
+                        things.update(cx, |things, cx| things.reload(cx));
+                        live::reload_volumes(organisation, project, cx);
+                    }),
+                };
+                let open = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                    dialog(subject.clone(), window, cx);
+                };
+                let reason = manager
+                    .map(words::changed_there)
+                    .or_else(|| database.then(|| words::DATABASE_DATA.into()));
+                let spoken = reason.map_or(spoken.clone(), |reason| format!("{spoken}. {reason}"));
+                kit::action(
+                    key,
+                    label,
+                    Some(spoken),
+                    self.can_change(cx) && manager.is_none() && !database,
+                    open,
+                )
+                .into_any_element()
             };
-            let open = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                dialog(subject.clone(), window, cx);
-            };
-            kit::action(key, label, Some(spoken), !self.lost, open).into_any_element()
-        };
         let mut buttons = Vec::new();
-        if volumes::grows(volume) {
+        if volumes::grows(volume) || manager.is_some() || database {
             let spoken = volume_words::grow_name(name);
             let grow = screens::volume::grow;
             buttons.push(button("grow", volume_words::GROW, spoken, grow, false));
         }
-        if volumes::changes(volume) {
+        if volumes::changes(volume) || manager.is_some() || database {
             let spoken = volume_words::named(volume_words::RENAME, name);
             let rename = screens::volume::rename;
             buttons.push(button(
@@ -1104,12 +1234,12 @@ impl ProjectCanvas {
             ));
         }
         let removes = volumes::removes(volume, used);
-        if removes {
+        if removes || manager.is_some() || database {
             let spoken = volume_words::named(volume_words::REMOVE, name);
             let remove = screens::volume::remove;
             buttons.push(button("remove", volume_words::REMOVE, spoken, remove, true));
         }
-        let in_use = !removes && volumes::changes(volume) && volume.drift.is_none();
+        let in_use = !database && !removes && volumes::changes(volume) && volume.drift.is_none();
         let in_use =
             in_use.then(|| kit::paragraphs("in-use", vec![volume_words::IN_USE.into()], cx));
         let buttons = (!buttons.is_empty()).then(|| kit::row("volume-actions", buttons));
@@ -1130,6 +1260,9 @@ impl ProjectCanvas {
         Rc::new(move |cx| {
             let canvas = canvas.upgrade()?;
             let canvas = canvas.read(cx);
+            if !canvas.can_change(cx) {
+                return None;
+            }
             let (things, _) = canvas.known.as_ref()?;
             let used = unused && canvas.uses(id, things);
             let volume = things.volumes.iter().find(|volume| volume.id == id);
@@ -1146,6 +1279,14 @@ impl ProjectCanvas {
             let close = move |window: &mut Window, cx: &mut App| Self::close(&canvas, window, cx);
             let place = (organisation, project, id);
             let panel = service_panel::open(place, self.navigate.clone(), Rc::new(close), cx);
+            let canvas = cx.weak_entity();
+            panel.update(cx, |panel, _| {
+                panel.offer_takeover(Rc::new(move |window, cx| {
+                    let _ = canvas.update(cx, |canvas, cx| {
+                        canvas.take_over(Thing::Service(id), window, cx)
+                    });
+                }))
+            });
             self.panel = Some((id, panel));
         }
         let (_, panel) = self.panel.as_ref().expect("just opened");
@@ -1178,9 +1319,26 @@ impl ProjectCanvas {
         }
         let selected = self.selected(cx);
         if let Some(Thing::Service(id)) = selected {
+            self.database_details = None;
             return Some(self.service(id, low, cx));
         }
         self.panel = None;
+        if matches!(selected, Some(Thing::Database(_))) {
+            if self.database_details.is_none() {
+                let canvas = cx.weak_entity();
+                let may_change = Rc::new(move |cx: &App| {
+                    canvas
+                        .upgrade()
+                        .is_some_and(|canvas| canvas.read(cx).can_change(cx))
+                });
+                let details =
+                    screens::databases::DatabasesScreen::beside_canvas(self.place, may_change, cx);
+                let observe = cx.observe(&details, |_, _, cx| cx.notify());
+                self.database_details = Some((details, observe));
+            }
+        } else {
+            self.database_details = None;
+        }
         self.known_details(selected?, cx)
     }
 
@@ -1229,7 +1387,7 @@ impl ProjectCanvas {
 
     /// What the canvas itself knows of anything but a service.
     fn known_details(&self, thing: Thing, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let map = self.map();
+        let map = self.map(cx);
         let shown = map.blocks.get(&thing)?;
         let rows = shown.rows.iter().filter_map(|row| match row {
             // The space of a volume is drawn by itself.
@@ -1269,10 +1427,30 @@ impl ProjectCanvas {
         let about = words::about(thing, shown.detail.as_deref());
         let open = self.open(thing, &shown.label);
         let address = map.addresses.get(&thing);
+        let database = match thing {
+            Thing::Database(id) => {
+                let (details, _) = self.database_details.as_ref()?;
+                let database = self
+                    .databases(cx)?
+                    .iter()
+                    .find(|database| database.id == id)?;
+                Some(
+                    details
+                        .read(cx)
+                        .card_for(database, details, self.can_change(cx), cx),
+                )
+            }
+            _ => None,
+        };
+        let standard = database.is_none();
         let parts = [
-            Some(details::about(about, shown.state.as_ref(), cx)),
+            standard.then(|| details::about(about, shown.state.as_ref(), cx)),
+            database,
             address.map(details::address),
             self.volume(thing, &shown.label, cx),
+            map.managed
+                .get(&thing)
+                .map(|manager| self.management(thing, manager, cx)),
             details::facts(facts, cx),
             details::joined(joined, cx),
             open.map(|open| div().flex().child(open).into_any_element()),
@@ -1301,6 +1479,226 @@ impl ProjectCanvas {
                 .into_any_element(),
         )
     }
+
+    fn managed_version(&self, thing: Thing) -> Option<(u64, bool)> {
+        let things = self.known_things()?;
+        let (version, manager, ready) = match thing {
+            Thing::Service(id) => {
+                let item = things.services.iter().find(|item| item.id == id)?;
+                (
+                    item.version,
+                    &item.managed_by,
+                    item.state == canaveral_sdk::types::PermanentState::Desired,
+                )
+            }
+            Thing::Vm(id) => {
+                let item = things.vms.iter().find(|item| item.id == id)?;
+                (
+                    item.version,
+                    &item.managed_by,
+                    item.state == canaveral_sdk::types::PermanentState::Desired,
+                )
+            }
+            Thing::Route(id) => {
+                let item = things.routes.iter().find(|item| item.id == id)?;
+                (
+                    item.version,
+                    &item.managed_by,
+                    item.state == canaveral_sdk::types::PermanentState::Desired,
+                )
+            }
+            Thing::Volume(id) => {
+                let item = things.volumes.iter().find(|item| item.id == id)?;
+                (
+                    item.version,
+                    &item.managed_by,
+                    item.state == canaveral_sdk::types::VolumeState::Desired,
+                )
+            }
+            Thing::Database(_) | Thing::Secret(_) => return None,
+        };
+        words::manager(manager).map(|_| (version, ready))
+    }
+
+    fn management(&self, thing: Thing, manager: &str, cx: &Context<Self>) -> AnyElement {
+        let why = words::changed_there(manager);
+        let mut actions = Vec::new();
+        if matches!(thing, Thing::Vm(_) | Thing::Route(_)) {
+            for (id, label) in [("edit-managed", "Edit"), ("remove-managed", "Remove")] {
+                let spoken = format!("{label}. {why}");
+                actions.push(
+                    kit::action(id, label, Some(spoken), false, |_, _, _| {}).into_any_element(),
+                );
+            }
+        }
+        let available =
+            self.can_change(cx) && self.managed_version(thing).is_some_and(|(_, ready)| ready);
+        actions.push(
+            kit::action(
+                "take-over",
+                words::TAKE_OVER,
+                None,
+                available,
+                cx.listener(move |this, _, window, cx| this.take_over(thing, window, cx)),
+            )
+            .into_any_element(),
+        );
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(kit::paragraphs("managed-reason", vec![why], cx))
+            .child(kit::row("managed-actions", actions))
+            .into_any_element()
+    }
+
+    fn take_over(&self, thing: Thing, window: &mut Window, cx: &mut Context<Self>) {
+        use screens::{
+            change_dialog,
+            permanent::{self, ManagementTarget, Reload, Version},
+        };
+
+        let Some((version, true)) = self.managed_version(thing).filter(|_| self.can_change(cx))
+        else {
+            return;
+        };
+        let (target, id) = match thing {
+            Thing::Service(id) => (ManagementTarget::Workload(api::Kind::Service), id),
+            Thing::Vm(id) => (ManagementTarget::Workload(api::Kind::Vm), id),
+            Thing::Route(id) => (ManagementTarget::Workload(api::Kind::Route), id),
+            Thing::Volume(id) => (ManagementTarget::Volume, id),
+            Thing::Database(_) | Thing::Secret(_) => return,
+        };
+        let canvas = cx.weak_entity();
+        let version: Version = Rc::new(move |cx| {
+            let canvas = canvas.upgrade().ok_or(errors::REOPEN_CHANGED)?;
+            let canvas = canvas.read(cx);
+            (canvas.can_change(cx) && canvas.managed_version(thing) == Some((version, true)))
+                .then_some(version)
+                .ok_or(errors::REOPEN_CHANGED)
+        });
+        let (organisation, project) = self.place;
+        let opened_service = self
+            .panel
+            .as_ref()
+            .filter(|(shown, _)| matches!(thing, Thing::Service(id) if *shown == id))
+            .map(|(_, panel)| panel.read(cx).service().read(cx).service().downgrade());
+        let reload: Reload = Rc::new(move |cx| {
+            match target {
+                ManagementTarget::Workload(api::Kind::Service) => {
+                    live::reload_services(organisation, project, cx)
+                }
+                ManagementTarget::Workload(api::Kind::Vm) => {
+                    live::reload_vms(organisation, project, cx)
+                }
+                ManagementTarget::Workload(api::Kind::Route) => {
+                    live::reload_routes(organisation, project, cx)
+                }
+                ManagementTarget::Volume => live::reload_volumes(organisation, project, cx),
+            }
+            if let Some(service) = &opened_service {
+                let _ = service.update(cx, |service, cx| service.reload(cx));
+            }
+            live::reload_things(organisation, project, cx);
+        });
+        let change = permanent::take_over(target, (organisation, project, id), version, reload);
+        let dialog = change_dialog::open_versioned(change, Default::default(), window, cx);
+        if let Some(block) = self.map(cx).blocks.get(&thing) {
+            change_dialog::about(&Some(dialog.downgrade()), block.label.clone(), cx);
+        }
+    }
+
+    fn access(&self, cx: &mut Context<Self>) -> AnyElement {
+        let members = self.members.read(cx);
+        let loading = matches!(members.state(), LiveState::Loading);
+        if self.admin.is_none() && loading {
+            return kit::paragraphs("checking-access", vec![words::ACCESS_LOADING.into()], cx)
+                .into_any_element();
+        }
+        let denied = self.admin == Some(false);
+        let (title, info) = if denied {
+            let admins = self
+                .apps
+                .read(cx)
+                .state()
+                .loaded()
+                .map(|apps| apps.admins.clone())
+                .or_else(|| {
+                    let members = members.state().loaded()?;
+                    Some(
+                        members
+                            .iter()
+                            .filter(|member| member.role == ProjectRole::Admin)
+                            .map(|member| member.display_name.clone())
+                            .collect(),
+                    )
+                });
+            let names = if let Some(names) = admins.filter(|names| !names.is_empty()) {
+                format!("Project admins: {}.", names.join(", "))
+            } else {
+                words::ADMIN_NAMES_UNKNOWN.into()
+            };
+            (words::ADMIN_ONLY, names)
+        } else {
+            let info = match members.state() {
+                LiveState::Failed(wording) => wording.what.to_string(),
+                _ => words::ADMIN_NAMES_UNKNOWN.into(),
+            };
+            (words::ACCESS_UNKNOWN, info)
+        };
+        let navigate = self.navigate.clone();
+        let actions = vec![
+            kit::action(
+                "go-to-apps",
+                words::GO_TO_APPS,
+                None,
+                true,
+                move |_, window, cx| {
+                    navigate(Route::Dashboard, window, cx);
+                },
+            )
+            .into_any_element(),
+            kit::action(
+                "check-access",
+                text::TRY_AGAIN,
+                None,
+                true,
+                cx.listener(|this, _, window, cx| {
+                    window.focus(&this.empty, cx);
+                    this.read_again(cx);
+                }),
+            )
+            .into_any_element(),
+        ];
+        div()
+            .id("project-access")
+            .role(Role::Group)
+            .aria_label(title)
+            .flex()
+            .flex_col()
+            .items_start()
+            .w_full()
+            .gap_3()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .w_full()
+                    .child(kit::symbol_tile(kit::Symbol::Locked, cx))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .whitespace_normal()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(title),
+                    ),
+            )
+            .child(kit::paragraphs("access-details", vec![info], cx))
+            .child(kit::row("access-actions", actions))
+            .into_any_element()
+    }
 }
 
 impl Render for ProjectCanvas {
@@ -1313,8 +1711,17 @@ impl Render for ProjectCanvas {
             kit::scrolling("content-below", div().px_6().pb_6().child(content))
         };
         // A panel that nobody sees must not go on reading.
-        if !self.shows_canvas() {
+        if !self.shows_canvas(cx) {
             self.panel = None;
+            self.database_details = None;
+        }
+        if std::mem::take(&mut self.close_dialogs) {
+            if kit::has_dialog(window, cx) {
+                kit::close_dialog(window, cx);
+            }
+            if self.admin != Some(true) {
+                window.focus(&self.empty, cx);
+            }
         }
         if self.adding.opened().is_some() && !self.may_add() {
             self.adding.close();
@@ -1325,13 +1732,21 @@ impl Render for ProjectCanvas {
             self.draw(cx);
         }
         let session = self.session.read(cx);
-        let kept = session.is_reconnecting() && self.known.is_some() && self.admin.is_some();
+        let kept = session.is_reconnecting() && self.known.is_some() && self.admin == Some(true);
         if session.state().me().is_none() && !kept {
             let content = screens::signed_out(&self.session, cx);
             return frame.child(padded(content));
         }
+        if self.admin != Some(true) {
+            return frame.child(
+                div()
+                    .id("access-panel")
+                    .track_focus(&self.empty)
+                    .child(padded(self.access(cx))),
+            );
+        }
         let (known, since) = match &self.known {
-            Some((things, since)) if self.admin.is_some() && self.asked => (things, *since),
+            Some((things, since)) if self.asked => (things, *since),
             _ => {
                 let state = match self.things.read(cx).state() {
                     LiveState::Failed(wording) => LiveState::<()>::Failed(wording.clone()),
@@ -1352,17 +1767,37 @@ impl Render for ProjectCanvas {
                 return frame.child(padded(content));
             }
         };
-        let empty = known.is_empty() && self.adding.blocks().next().is_none();
-        let canvas = self.shows_canvas();
+        let canvas = self.shows_canvas(cx);
+        let empty = known.is_empty()
+            && self
+                .databases(cx)
+                .is_none_or(<[DatabaseResource]>::is_empty)
+            && self.adding.blocks().next().is_none();
         let frame = frame.when(self.lost, |frame| frame.child(self.old(since, cx)));
+        let database_note =
+            self.databases
+                .as_ref()
+                .and_then(|(databases, _)| match databases.read(cx).state() {
+                    LiveState::Failed(_) => Some(words::DATABASES_UNKNOWN),
+                    LiveState::Loading => Some(words::DATABASES_LOADING),
+                    _ => None,
+                });
+        let frame = frame.children(
+            database_note.map(|note| kit::note("databases-unknown", vec![note.into()], cx)),
+        );
         if empty {
             let service = kit::Symbol::Kind(Kind::Service);
             let add = self.may_add().then(|| self.add_button(cx));
-            let content = kit::empty("empty", service, words::EMPTY, words::EMPTY_THEN, add, cx);
+            let title = if self.databases(cx).is_some() {
+                words::EMPTY
+            } else {
+                words::EMPTY_WHILE_READING
+            };
+            let content = kit::empty("empty", service, title, words::EMPTY_THEN, add, cx);
             let content = div()
                 .id("empty-project")
                 .role(Role::Group)
-                .aria_label(words::EMPTY)
+                .aria_label(title)
                 .track_focus(&self.empty)
                 .size_full()
                 .flex()

@@ -677,8 +677,9 @@ impl ServicePanel {
         if volumes.is_empty() && adding.is_empty() {
             return None;
         }
-        let enabled =
-            self.service.read(cx).signed_in(cx) && service.state != PermanentState::Deleting;
+        let enabled = self.service.read(cx).signed_in(cx)
+            && service.state != PermanentState::Deleting
+            && self.managed_on_canvas(service).is_none();
         let colors = colors(cx);
         let rows = volumes.iter().enumerate().map(|(index, volume)| {
             let resource = read.and_then(|read| read.iter().find(|one| one.id == volume.id));
@@ -795,7 +796,8 @@ impl ServicePanel {
     }
 
     fn actions(&self, service: &ServiceResource, cx: &Context<Self>) -> AnyElement {
-        let enabled = service.state != PermanentState::Deleting;
+        let management = self.managed_on_canvas(service);
+        let enabled = service.state != PermanentState::Deleting && management.is_none();
         let toggle: Act = |this, window, cx| {
             this.changing = !this.changing;
             this.change_button = window.focused(cx);
@@ -813,13 +815,23 @@ impl ServicePanel {
             this.service
                 .update(cx, |service, cx| service.restart(window, cx))
         };
-        let act = |id, label, act| self.act(id, label, enabled, act, cx);
+        let act = |id, label, act: Act| {
+            let name = management.as_ref().map(|why| format!("{label}. {why}"));
+            kit::action(
+                id,
+                label,
+                name,
+                enabled,
+                cx.listener(move |this, _, window, cx| act(this, window, cx)),
+            )
+            .into_any_element()
+        };
         let change = act("change", words::CHANGE, toggle);
         let remove = act("remove", list_words::REMOVE, remove);
         // Stop and Start are one button, so that the focus stays on it when
         // its word changes.
         let stop_or_start = |label| act("stop-or-start", label, stop_or_start);
-        let actions = match services::rest(service) {
+        let mut actions = match services::rest(service) {
             None => vec![
                 change,
                 act("restart", list_words::RESTART, restart),
@@ -829,7 +841,27 @@ impl ServicePanel {
             // Nothing runs that a restart could replace.
             Some(_) => vec![stop_or_start(list_words::START), change, remove],
         };
-        kit::row("actions", actions).into_any_element()
+        if management.is_some() {
+            if let Some(take_over) = self.take_over.clone() {
+                actions.push(
+                    kit::action(
+                        "take-over",
+                        crate::project_canvas::text::TAKE_OVER,
+                        None,
+                        service.state == PermanentState::Desired,
+                        move |_, window, cx| take_over(window, cx),
+                    )
+                    .into_any_element(),
+                );
+            }
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .children(management.map(|why| kit::paragraphs("managed-reason", vec![why], cx)))
+            .child(kit::row("actions", actions))
+            .into_any_element()
     }
 
     /// Hides what can be changed. The dialog that opens now gives the focus
@@ -843,7 +875,10 @@ impl ServicePanel {
 
     /// What can be changed, with how it is now.
     fn changes(&self, service: &ServiceResource, cx: &Context<Self>) -> Option<AnyElement> {
-        if !self.changing || service.state == PermanentState::Deleting {
+        if !self.changing
+            || service.state == PermanentState::Deleting
+            || self.managed_on_canvas(service).is_some()
+        {
             return None;
         }
         let colors = colors(cx);
@@ -920,7 +955,8 @@ impl ServicePanel {
 
     /// What only a few people need. [`kit::technical_in`] keeps it closed.
     fn technical(&self, service: &ServiceResource, cx: &Context<Self>) -> AnyElement {
-        let enabled = service.state != PermanentState::Deleting;
+        let enabled =
+            service.state != PermanentState::Deleting && self.managed_on_canvas(service).is_none();
         let edit: Act = |this, window, cx| {
             this.service
                 .update(cx, |service, cx| service.edit_as_json(window, cx))

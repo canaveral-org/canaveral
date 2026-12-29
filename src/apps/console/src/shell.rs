@@ -390,11 +390,11 @@ impl Shell {
             if let Route::ProjectCanvas(organisation, project) = start {
                 let canvas = self.screens.open_canvas(organisation, project, cx);
                 let restored = cx.observe_in(&canvas, window, move |shell, canvas, window, cx| {
-                    let Some(is_open) = canvas.read(cx).is_open(cx) else {
+                    let Some(can_restore) = canvas.read(cx).can_restore(cx) else {
                         return;
                     };
                     shell.restored = None;
-                    if !is_open && shell.route() == start {
+                    if !can_restore && shell.route() == start {
                         shell.leave_restored(window, cx);
                     }
                 });

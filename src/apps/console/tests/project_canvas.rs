@@ -5,6 +5,8 @@ mod adding;
 #[path = "project_canvas/changing.rs"]
 mod changing;
 mod common;
+#[path = "project_canvas/databases.rs"]
+mod databases;
 #[path = "project_canvas/secrets.rs"]
 mod secrets;
 
@@ -190,12 +192,146 @@ async fn an_admin_sees_the_canvas_first_and_the_list_one_click_away(cx: &mut Tes
 #[gpui_kit::test]
 async fn only_an_admin_gets_the_canvas(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
-    let refused = FakeResponse::problem(403, "forbidden");
-    let (window, _, screen) = on_canvas(cx, &fixture, &Shop::new(3), refused).await;
+    let mut shop = Shop::new(3);
+    shop.apps = Some(common::no_apps(&["Casey Example"]));
+    let mut members = project_members();
+    members["items"][0]["role"] = json!("member");
+    let (window, shell, screen) =
+        on_canvas(cx, &fixture, &shop, FakeResponse::new(200, members)).await;
     let tree = spoken(cx, window);
-    assert!(tree.contains("web. 3 of 3 healthy."), "{tree}");
+    assert!(
+        tree.contains("Only project admins can open this project"),
+        "{tree}"
+    );
+    assert!(tree.contains("Casey Example"), "{tree}");
+    assert!(!tree.contains("web. 3 of 3 healthy."), "{tree}");
     assert!(!tree.contains("Show all"), "{tree}");
     cx.update(|cx| assert!(screen.read(cx).view().is_none()));
+    fixture.answer_home();
+    for _ in 0..8 {
+        fixture.answer_no_choice();
+    }
+    click(cx, window, "go-to-apps");
+    cx.update(|cx| assert_eq!(shell.read(cx).route(), Route::Dashboard));
+    fixture.api.reply(
+        "listProjectMembers",
+        FakeResponse::problem(403, "forbidden"),
+    );
+    press(cx, window, &["secondary-["]);
+    assert!(spoken(cx, window).contains("Only project admins"));
+    press(cx, window, &["secondary-]"]);
+    cx.update(|cx| assert_eq!(shell.read(cx).route(), Route::Dashboard));
+}
+
+#[gpui_kit::test]
+async fn an_organisation_owner_without_a_project_role_cannot_open_it(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut members = project_members();
+    members["items"][0]["organisationMemberId"] = json!(common::GRACE);
+    let (window, _, screen) =
+        on_canvas(cx, &fixture, &Shop::new(3), FakeResponse::new(200, members)).await;
+    let tree = spoken(cx, window);
+    assert!(
+        tree.contains("Only project admins can open this project"),
+        "{tree}"
+    );
+    assert!(!tree.contains("web-data"), "{tree}");
+    cx.update(|cx| assert!(screen.read(cx).view().is_none()));
+}
+
+#[gpui_kit::test]
+async fn a_failed_role_read_says_access_is_unknown(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let failed = FakeResponse::problem(503, "unavailable");
+    let (window, _, screen) = on_canvas(cx, &fixture, &Shop::new(3), failed).await;
+    let tree = spoken(cx, window);
+    assert!(tree.contains("Could not check project access"), "{tree}");
+    assert!(!tree.contains("Only project admins"), "{tree}");
+    cx.update(|cx| assert!(screen.read(cx).view().is_none()));
+}
+
+#[gpui_kit::test]
+async fn managed_blocks_leave_changes_off_and_can_be_taken_over(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(3);
+    shop.vm("builder", "ready", None);
+    let stack = json!({ "kind": "stack", "id": id(0x7c, 1) });
+    let git = json!({ "kind": "gitops", "id": id(0x7c, 2) });
+    shop.services[0]["managedBy"] = stack.clone();
+    shop.vms[0]["managedBy"] = git.clone();
+    shop.routes[0]["managedBy"] = git;
+    shop.volumes[0]["managedBy"] = stack;
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    let disabled = |cx: &mut TestAppContext, action| {
+        cx.update_window(window, |_, window, _| window.find(action).disabled())
+            .unwrap()
+    };
+    let service = parsed(shop.services[0]["id"].as_str().unwrap());
+    shop.answer_panel(&fixture, 0);
+    let selected = choose(cx, window, &screen, Thing::Service(service));
+    assert!(selected.contains("A stack file manages this"), "{selected}");
+    for action in ["change", "restart", "stop-or-start", "remove"] {
+        assert_eq!(disabled(cx, action), Some(true), "{action}");
+    }
+
+    for (thing, operation, buttons, resource) in [
+        (
+            Thing::Service(service),
+            "manageService",
+            &[][..],
+            shop.services[0].clone(),
+        ),
+        (
+            Thing::Vm(parsed(shop.vms[0]["id"].as_str().unwrap())),
+            "manageVm",
+            &["edit-managed", "remove-managed"],
+            shop.vms[0].clone(),
+        ),
+        (
+            Thing::Volume(parsed(shop.volumes[0]["id"].as_str().unwrap())),
+            "manageVolume",
+            &["grow", "rename", "remove"],
+            shop.volumes[0].clone(),
+        ),
+        (
+            Thing::Route(parsed(shop.routes[0]["id"].as_str().unwrap())),
+            "manageRoute",
+            &["edit-managed", "remove-managed"],
+            shop.routes[0].clone(),
+        ),
+    ] {
+        choose(cx, window, &screen, thing);
+        for action in buttons {
+            assert_eq!(disabled(cx, *action), Some(true), "{operation} {action}");
+        }
+        click(cx, window, "take-over");
+        let dialog = spoken(cx, window);
+        assert!(dialog.contains("The file no longer decides"), "{dialog}");
+        assert!(dialog.contains("apply it again"), "{dialog}");
+        let mut direct = resource.clone();
+        direct["managedBy"] = json!({ "kind": "direct" });
+        fixture
+            .api
+            .reply(operation, FakeResponse::new(200, direct.clone()));
+        match thing {
+            Thing::Service(_) => {
+                shop.services[0] = direct;
+                shop.answer_panel(&fixture, 0);
+            }
+            Thing::Vm(_) => shop.vms[0] = direct,
+            Thing::Volume(_) => shop.volumes[0] = direct,
+            Thing::Route(_) => shop.routes[0] = direct,
+            Thing::Database(_) | Thing::Secret(_) => unreachable!(),
+        }
+        shop.answer(&fixture);
+        shop.answer_lists(&fixture);
+        click(cx, window, "submit");
+        let sent = volume_changes(&fixture, operation);
+        assert_eq!(sent.len(), 1, "{operation}");
+        assert_eq!(sent[0].body, json!({ "manager": { "kind": "direct" } }));
+        assert_eq!(sent[0].expected_version, resource["version"].as_u64());
+        assert_eq!(disabled(cx, "take-over"), None, "{operation}");
+    }
 }
 
 /// Selects a thing, as a click on its block does, and waits for what its
@@ -393,7 +529,10 @@ async fn a_selected_volume_says_how_full_it_is_and_grows(cx: &mut TestAppContext
     shop.answer(&fixture);
     reload(cx, &screen);
     let tree = spoken(cx, window);
-    assert!(!tree.contains("Make search-data larger"), "{tree}");
+    assert!(
+        tree.contains("Make search-data larger. A stack file manages this."),
+        "{tree}"
+    );
 }
 
 /// The changes of a volume that were sent.
@@ -817,16 +956,22 @@ async fn a_session_that_ends_leaves_nothing_of_the_project(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
-async fn an_admin_who_is_one_no_more_gets_the_list(cx: &mut TestAppContext) {
+async fn a_lost_project_role_closes_both_views(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let shop = Shop::new(3);
     let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    click(cx, window, "List");
+    assert!(spoken(cx, window).contains("web. 3 of 3 healthy."));
     let refused = FakeResponse::problem(403, "forbidden");
     fixture.api.reply("listProjectMembers", refused);
     answer_again(&fixture, &shop);
     wait(cx);
     let tree = spoken(cx, window);
-    assert!(tree.contains("web. 3 of 3 healthy."), "{tree}");
+    assert!(
+        tree.contains("Only project admins can open this project"),
+        "{tree}"
+    );
+    assert!(!tree.contains("web. 3 of 3 healthy."), "{tree}");
     assert!(!tree.contains("Show all"), "{tree}");
     cx.update(|cx| assert!(screen.read(cx).view().is_none()));
 }
@@ -855,6 +1000,7 @@ async fn someone_removed_from_the_project_sees_nothing_of_it(cx: &mut TestAppCon
         "listProjectMembers",
         "listRoutes",
         "getProjectCanvas",
+        "listDatabases",
     ] {
         let gone = FakeResponse::problem(404, "not_found");
         fixture.api.reply(operation, gone);
@@ -875,7 +1021,7 @@ async fn someone_removed_from_the_project_sees_nothing_of_it(cx: &mut TestAppCon
 
     // Once let in again, one press brings everything back.
     answer_again(&fixture, &shop);
-    click(cx, window, "reload");
+    click(cx, window, "check-access");
     let tree = spoken(cx, window);
     for text in ["Example Website", "Show all"] {
         assert!(tree.contains(text), "lacks {text}: {tree}");

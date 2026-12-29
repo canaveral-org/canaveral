@@ -104,6 +104,7 @@ pub struct Shop {
     pub services: Vec<Value>,
     pub vms: Vec<Value>,
     pub volumes: Vec<Value>,
+    pub databases: Vec<Value>,
     pub routes: Vec<Value>,
     pub secrets: Vec<Value>,
     /// Where the project keeps its blocks.
@@ -137,6 +138,17 @@ impl Shop {
             secret(DATABASE_PASSWORD, "database-password", 3),
             secret(MAIL_KEY, "mail-key", 1),
         ];
+        self
+    }
+
+    pub fn with_databases(mut self) -> Self {
+        let web = self.services[0]["id"].as_str().unwrap();
+        let orders = super::fixture::served_orders("running", "running", Some(web));
+        let mut storage = self.volumes[0].clone();
+        storage["id"] = orders["id"].clone();
+        storage["spec"]["name"] = json!("orders-data");
+        self.volumes.push(storage);
+        self.databases = vec![orders, super::fixture::cache()];
         self
     }
 
@@ -320,6 +332,7 @@ impl Shop {
         }
         fixture.api.reply("listVms", page(&self.vms));
         fixture.api.reply("listVolumes", page(&self.volumes));
+        fixture.api.reply("listDatabases", page(&self.databases));
         fixture.api.reply("listSecrets", page(&self.secrets));
         let places = json!({ "places": self.places });
         fixture

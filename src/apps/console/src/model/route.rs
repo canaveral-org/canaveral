@@ -49,6 +49,8 @@ pub enum Route {
     RouteDetail(Id, Id, Id),
     /// The managed databases of a project.
     Databases,
+    /// One database: its organisation, project and ID, in Storage.
+    Database(Id, Id, Id),
     /// The apps that projects show to their members.
     Dashboard,
 }
@@ -66,9 +68,11 @@ pub enum Audience {
 
 impl Audience {
     /// Whether the window goes to `route` for them. The API refuses what a
-    /// person may not see. This keeps a member from screens that only refuse.
+    /// person may not see. A project can explain who may open it.
     pub fn may_visit(self, route: Route) -> bool {
-        self != Audience::Members || route.parent().is_offered(self)
+        matches!(route, Route::ProjectCanvas(..))
+            || self != Audience::Members
+            || route.parent().is_offered(self)
     }
 }
 
@@ -194,6 +198,7 @@ impl Route {
             }
             route if route.area().main() == Route::Projects => !me.memberships.is_empty(),
             Route::Databases => !me.memberships.is_empty(),
+            Route::Database(organisation, ..) => is_member(organisation),
             Route::Home => {
                 audience != Audience::Members && (me.account.operator || !me.memberships.is_empty())
             }
@@ -258,6 +263,7 @@ impl Route {
             Route::Routes => "Routes",
             Route::RouteDetail(..) => "Route",
             Route::Databases => "Databases",
+            Route::Database(..) => "Database",
             Route::Dashboard => "Apps",
         }
     }
@@ -272,6 +278,7 @@ impl Route {
             Route::Vm(..) => Route::VirtualMachines,
             Route::Ephemeral(..) => Route::Queue,
             Route::RouteDetail(..) => Route::Routes,
+            Route::Database(..) => Route::Databases,
             route => route,
         }
     }
@@ -370,7 +377,7 @@ mod tests {
             (
                 member,
                 Some(Route::ProjectCanvas(lab, project)),
-                Route::Dashboard,
+                Route::ProjectCanvas(lab, project),
             ),
         ] {
             assert_eq!(Route::start(me, *audience, left), start, "{left:?}");

@@ -401,11 +401,17 @@ impl Screens {
                 let (_, screen) = self.route.as_ref().expect("just kept");
                 screen.clone().into_any_element()
             }
-            Route::Databases => self
-                .databases
-                .get_or_insert_with(|| cx.new(DatabasesScreen::new))
-                .clone()
-                .into_any_element(),
+            Route::Databases | Route::Database(..) => {
+                let screen = self
+                    .databases
+                    .get_or_insert_with(|| cx.new(DatabasesScreen::new));
+                let target = match route {
+                    Route::Database(organisation, project, id) => Some((organisation, project, id)),
+                    _ => None,
+                };
+                screen.update(cx, |screen, cx| screen.show(target, cx));
+                screen.clone().into_any_element()
+            }
         }
     }
 
@@ -655,7 +661,7 @@ impl Screens {
             Route::Services => ServicesScreen::tools(self.services()?, cx),
             Route::VirtualMachines => VmsScreen::tools(self.vms()?, cx),
             Route::Routes => RoutesScreen::tools(self.routes()?, cx),
-            Route::Databases => DatabasesScreen::tools(self.databases()?, cx),
+            Route::Databases | Route::Database(..) => DatabasesScreen::tools(self.databases()?, cx),
             Route::Dashboard => {
                 let screen = self.dashboard()?.clone();
                 screen.update(cx, |screen, cx| screen.tools(cx))

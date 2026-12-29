@@ -8752,6 +8752,7 @@ coverage:
           - start::the_project_that_was_open_last_opens_again
           - start::the_screen_and_the_project_chosen_last_open_again
           - start::a_last_project_that_is_gone_is_a_start_at_all_projects
+          - start::a_remembered_project_with_lost_access_explains_the_refusal
           - start::where_someone_else_was_is_no_place_to_start
           - start::a_last_place_that_is_gone_is_a_start_at_home
           - start::only_the_window_of_the_application_keeps_the_place
@@ -20419,6 +20420,10 @@ coverage:
       - job: core/console
         tests:
           - canaveral_console::project_canvas::tests::a_project_becomes_blocks_with_the_lines_that_exist
+          - canaveral_console::project_canvas::tests::access_depends_on_this_persons_project_role
+          - canaveral_console::project_canvas::tests::database_lines_follow_the_saved_connection_and_backing_volume
+          - canaveral_console::project_canvas::tests::new_marks_follow_saved_places_only
+          - canaveral_console::project_canvas::tests::managed_blocks_offer_but_refuse_every_change
           - canaveral_console::project_canvas::tests::a_secret_has_a_line_from_every_service_that_uses_it
           - canaveral_console::project_canvas::tests::what_is_gone_is_said_and_gets_no_line
           - canaveral_console::project_canvas::tests::an_address_says_whether_it_takes_traffic
@@ -20480,6 +20485,12 @@ coverage:
           - canaveral_console::api::permanent::tests::a_container_that_names_no_volumes_can_get_one
           - project_canvas::an_admin_sees_the_canvas_first_and_the_list_one_click_away
           - project_canvas::only_an_admin_gets_the_canvas
+          - project_canvas::an_organisation_owner_without_a_project_role_cannot_open_it
+          - project_canvas::a_failed_role_read_says_access_is_unknown
+          - project_canvas::managed_blocks_leave_changes_off_and_can_be_taken_over
+          - project_canvas::databases::database_blocks_show_only_saved_connections_and_reuse_storage
+          - project_canvas::databases::only_blocks_with_a_project_arrangement_can_be_new
+          - project_canvas::changing::losing_access_blocks_apply_and_keeps_the_local_draft
           - project_canvas::a_selected_service_has_its_panel_beside_the_canvas
           - project_canvas::a_selected_address_is_there_to_copy_and_opens
           - project_canvas::a_selected_volume_says_how_full_it_is_and_grows
@@ -20490,7 +20501,7 @@ coverage:
           - project_canvas::what_was_seen_stays_when_the_api_stops_answering
           - project_canvas::a_lost_connection_leaves_everything_where_it_was
           - project_canvas::a_session_that_ends_leaves_nothing_of_the_project
-          - project_canvas::an_admin_who_is_one_no_more_gets_the_list
+          - project_canvas::a_lost_project_role_closes_both_views
           - project_canvas::a_new_admin_gets_the_canvas_when_they_open_the_project_again
           - project_canvas::someone_removed_from_the_project_sees_nothing_of_it
           - project_canvas::the_panel_stops_reading_when_the_list_is_shown
@@ -20503,7 +20514,7 @@ coverage:
           - project_canvas::a_cluster_that_keeps_no_places_says_so_after_a_move
           - project_canvas::secrets::a_secret_says_who_uses_it_and_gets_a_new_value
           - project_canvas::secrets::only_a_secret_that_no_service_uses_is_deleted
-          - project_canvas::secrets::a_moved_secret_is_not_saved_and_says_so
+          - project_canvas::secrets::a_moved_secret_saves_its_place
           - project_canvas::secrets::a_new_value_from_a_service_is_known_on_the_canvas_at_once
           - project_canvas::secrets::the_canvas_works_where_secrets_are_not_shown
           - canaveral_console::project_canvas::places::tests::the_first_move_saves_every_block_and_a_later_one_only_itself

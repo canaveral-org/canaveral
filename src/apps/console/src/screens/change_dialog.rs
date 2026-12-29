@@ -177,6 +177,15 @@ pub struct Change {
 pub type Outcome = fn(&Value) -> String;
 
 impl Change {
+    pub(crate) fn guarded(mut self, check: impl Fn(&App) -> Result<(), Wording> + 'static) -> Self {
+        let send = self.send;
+        self.send = Box::new(move |values, cx| {
+            check(cx)?;
+            send(values, cx)
+        });
+        self
+    }
+
     /// A change whose failures are worded by [`describe`] and whose fields
     /// are kept after a refusal.
     pub fn new(

@@ -364,7 +364,7 @@ impl ProjectCanvas {
     /// Sends the changes: each planned service, and one edit for each of the
     /// others.
     fn apply(&mut self, cx: &mut Context<Self>) {
-        if self.is_lost() {
+        if !self.can_change(cx) {
             return;
         }
         self.waiting.dropped.clear();
@@ -604,7 +604,7 @@ impl ProjectCanvas {
 
     /// What happens to each service, in words.
     fn plan(&self, cx: &App) -> Vec<(String, Vec<String>)> {
-        let map = self.map();
+        let map = self.map(cx);
         let label = |volume| {
             let block = map.blocks.get(&Thing::Volume(volume));
             block.map_or_else(|| words::VOLUME.into(), |block| block.label.clone())
@@ -691,7 +691,7 @@ impl Render for Review {
         let canvas = self.canvas.upgrade();
         let (plan, lost) = canvas.map_or_else(Default::default, |canvas| {
             let canvas = canvas.read(cx);
-            (canvas.plan(cx), canvas.is_lost())
+            (canvas.plan(cx), !canvas.can_change(cx))
         });
         let services = plan.into_iter().enumerate().map(|(index, (name, texts))| {
             let texts: Vec<_> = std::iter::once(name).chain(texts).collect();

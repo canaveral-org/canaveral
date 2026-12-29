@@ -80,6 +80,7 @@ pub struct ServicePanel {
     measures: bool,
     /// How it closes, when it is beside a canvas.
     beside: Option<Close>,
+    take_over: Option<Close>,
     navigate: Navigate,
     /// What can be changed is shown.
     changing: bool,
@@ -132,6 +133,7 @@ impl ServicePanel {
             used: None,
             measures: false,
             beside,
+            take_over: None,
             navigate,
             changing: false,
             logs: None,
@@ -157,6 +159,16 @@ impl ServicePanel {
         if self.logs.take().is_some() {
             cx.notify();
         }
+    }
+
+    pub(crate) fn offer_takeover(&mut self, take_over: Close) {
+        self.take_over = Some(take_over);
+    }
+
+    fn managed_on_canvas(&self, service: &ServiceResource) -> Option<String> {
+        self.beside.as_ref()?;
+        crate::project_canvas::text::manager(&service.managed_by)
+            .map(crate::project_canvas::text::changed_there)
     }
 
     /// Reads what the copies use, and the volumes once the service names one.

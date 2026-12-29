@@ -740,6 +740,9 @@ async fn only_an_admin_can_add_a_service_here(cx: &mut TestAppContext) {
     let refused = FakeResponse::problem(403, "forbidden");
     let (window, _, _) = on_canvas(cx, &fixture, &Shop::default(), refused).await;
     let tree = spoken(cx, window);
-    assert!(tree.contains("This project is empty."), "{tree}");
+    assert!(
+        tree.contains("Only project admins can open this project"),
+        "{tree}"
+    );
     assert!(!tree.contains("New service"), "{tree}");
 }

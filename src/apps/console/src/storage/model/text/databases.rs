@@ -10,6 +10,7 @@ use crate::model::{databases::ServiceName, format, look::Tone, text::permanent::
 
 pub const LIST: &str = "Databases";
 pub const LOADING: &str = "Loading databases…";
+pub const DATABASE_GONE: &str = "This database is no longer listed in the project.";
 /// Said while the project has no volume either.
 pub const EMPTY: &str = "Nothing is stored here yet";
 pub const EMPTY_THEN: &str = "New database makes a PostgreSQL or SQLite database. Volumes, where services keep their files, show here too.";

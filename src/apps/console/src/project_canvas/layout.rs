@@ -25,7 +25,8 @@ fn rank(thing: Thing) -> usize {
     match thing {
         Thing::Route(_) => 0,
         Thing::Service(_) | Thing::Vm(_) => 1,
-        Thing::Volume(_) | Thing::Secret(_) => 2,
+        Thing::Database(_) => 2,
+        Thing::Volume(_) | Thing::Secret(_) => 3,
     }
 }
 
@@ -36,7 +37,7 @@ pub(super) fn height(block: &BlockVisual) -> f32 {
 
 /// Things that lines join, by rank and then in order.
 struct Group {
-    columns: [Vec<Thing>; 3],
+    columns: [Vec<Thing>; 4],
     height: f32,
 }
 
@@ -60,7 +61,7 @@ fn groups(map: &Map) -> Vec<Group> {
     let mut seen = BTreeSet::new();
     let mut groups = Vec::new();
     for start in names {
-        let mut columns = [const { Vec::new() }; 3];
+        let mut columns = [const { Vec::new() }; 4];
         let mut next = vec![start];
         while let Some(thing) = next.pop() {
             if !seen.insert(thing) {
@@ -91,7 +92,7 @@ fn groups(map: &Map) -> Vec<Group> {
 
 /// The ranks that a group uses, each of which needs a column.
 fn ranks(group: &Group) -> impl Iterator<Item = usize> + '_ {
-    (0..3).filter(|&rank| !group.columns[rank].is_empty())
+    (0..group.columns.len()).filter(|&rank| !group.columns[rank].is_empty())
 }
 
 /// Groups that stand below each other, in columns that they share.

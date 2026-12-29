@@ -59,15 +59,11 @@ fn thing(place: &CanvasPlace) -> Option<Thing> {
         CanvasKind::Service => Some(Thing::Service(place.id)),
         CanvasKind::Vm => Some(Thing::Vm(place.id)),
         CanvasKind::Volume => Some(Thing::Volume(place.id)),
+        CanvasKind::Database => Some(Thing::Database(place.id)),
+        CanvasKind::Secret => Some(Thing::Secret(place.id)),
         // Not on this canvas yet. It keeps its place in the project.
         _ => None,
     }
-}
-
-/// Whether the project keeps the place of a thing like this. It keeps none of a
-/// secret.
-pub fn is_kept(thing: Thing) -> bool {
-    place(thing, BlockPosition { x: 0., y: 0. }).is_some()
 }
 
 /// Where the project keeps its blocks, for a picture of its canvas.
@@ -79,20 +75,28 @@ pub fn kept(places: &[CanvasPlace]) -> BTreeMap<Thing, BlockPosition> {
     places.collect()
 }
 
-/// None for what the project keeps no place of, so that is never saved.
-fn place(thing: Thing, at: BlockPosition) -> Option<CanvasPlace> {
+fn place(thing: Thing, at: BlockPosition) -> CanvasPlace {
     let (kind, id) = match thing {
-        Thing::Secret(_) => return None,
+        Thing::Secret(id) => (CanvasKind::Secret, id),
         Thing::Route(id) => (CanvasKind::Route, id),
         Thing::Service(id) => (CanvasKind::Service, id),
         Thing::Vm(id) => (CanvasKind::Vm, id),
         Thing::Volume(id) => (CanvasKind::Volume, id),
+        Thing::Database(id) => (CanvasKind::Database, id),
     };
     let (x, y) = whole(at);
-    Some(CanvasPlace { id, kind, x, y })
+    CanvasPlace { id, kind, x, y }
 }
 
 impl Places {
+    pub fn saved(&self) -> impl Iterator<Item = Thing> + '_ {
+        let kept = match &self.kept {
+            Kept::Here(kept) => Some(kept),
+            Kept::Unread | Kept::Never => None,
+        };
+        kept.into_iter().flat_map(|kept| kept.keys().copied())
+    }
+
     /// Takes in what the project keeps, or that this cluster keeps nothing.
     /// `shown` is where the blocks are now.
     pub fn read(&mut self, answer: Option<&[CanvasPlace]>, shown: &At) {
@@ -211,11 +215,7 @@ impl Places {
         let held = self.held.iter().map(|(thing, at)| (*thing, *at));
         self.sending = moved.chain(held).take(AT_ONCE).collect();
         let sending = self.sending.iter();
-        Some(
-            sending
-                .filter_map(|(thing, at)| place(*thing, *at))
-                .collect(),
-        )
+        Some(sending.map(|(thing, at)| place(*thing, *at)).collect())
     }
 
     /// The save has settled. What moved again meanwhile is still to be saved.
@@ -279,7 +279,7 @@ mod tests {
     }
 
     fn place(thing: Thing, at: BlockPosition) -> CanvasPlace {
-        in_project(thing, at).unwrap()
+        in_project(thing, at)
     }
 
     fn at(x: f32, y: f32) -> BlockPosition {

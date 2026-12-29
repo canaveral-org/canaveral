@@ -31,6 +31,8 @@ const STORAGE: PortType = PortType("storage");
 
 /// A password or a key that a service reads.
 const SECRETS: PortType = PortType("secret");
+const DATABASES: PortType = PortType("database");
+const DATA: PortType = PortType("database data");
 
 const fn port(name: &'static str, side: Side, kind: PortType, direction: Direction) -> Port {
     Port {
@@ -51,27 +53,40 @@ const KEEPS: &str = "keeps data in";
 const HOLDS: &str = "holds data of";
 const READS: &str = "reads";
 const READ_BY: &str = "read by";
+const USES_DB: &str = "connects to";
+const USED_BY: &str = "connected to";
+const STORES: &str = "stores its data in";
+const DATA_FOR: &str = "holds database data";
 
 static ROUTE_PORTS: &[Port] = &[port(SENDS, Side::Right, TRAFFIC, Direction::Output)];
 static SERVICE_PORTS: &[Port] = &[
     port(RECEIVES, Side::Left, TRAFFIC, Direction::Input),
     port(KEEPS, Side::Right, STORAGE, Direction::Output),
     port(READS, Side::Right, SECRETS, Direction::Output),
+    port(USES_DB, Side::Right, DATABASES, Direction::Output),
 ];
 static VM_PORTS: &[Port] = &[port(KEEPS, Side::Right, STORAGE, Direction::Output)];
-static VOLUME_PORTS: &[Port] = &[Port {
-    // Only one can write to a volume.
-    capacity: NonZeroUsize::new(1),
-    ..port(HOLDS, Side::Left, STORAGE, Direction::Input)
-}];
+static VOLUME_PORTS: &[Port] = &[
+    Port {
+        // Only one can write to a volume.
+        capacity: NonZeroUsize::new(1),
+        ..port(HOLDS, Side::Left, STORAGE, Direction::Input)
+    },
+    port(DATA_FOR, Side::Left, DATA, Direction::Input),
+];
 
 static SECRET_PORTS: &[Port] = &[port(READ_BY, Side::Left, SECRETS, Direction::Input)];
+static DATABASE_PORTS: &[Port] = &[
+    port(USED_BY, Side::Left, DATABASES, Direction::Input),
+    port(STORES, Side::Right, DATA, Direction::Output),
+];
 
 const ROUTE: &str = "public address";
 const SERVICE: &str = "service";
 const VM: &str = "virtual machine";
 const VOLUME: &str = "volume";
 const SECRET: &str = "secret";
+const DATABASE: &str = "database";
 
 const fn color(light: u32, dark: u32) -> BlockColor {
     BlockColor {
@@ -87,6 +102,7 @@ fn kind(thing: Thing) -> &'static str {
         Thing::Vm(_) => VM,
         Thing::Volume(_) => VOLUME,
         Thing::Secret(_) => SECRET,
+        Thing::Database(_) => DATABASE,
     }
 }
 
@@ -137,9 +153,13 @@ impl Provider for Things {
             return matches!(action, Action::Look | Action::Open | Action::Move);
         }
         match action {
-            Action::Change | Action::Remove => false,
+            Action::Change | Action::Remove => map.managed.contains_key(&thing),
             Action::ConnectFrom | Action::ConnectTo => {
-                matches!(thing, Thing::Service(_) | Thing::Volume(_))
+                map.managed.contains_key(&thing)
+                    || matches!(
+                        thing,
+                        Thing::Service(_) | Thing::Volume(_) | Thing::Database(_)
+                    )
             }
             _ => true,
         }
@@ -153,34 +173,54 @@ impl Provider for Things {
         }
         let refused = |why: Option<&String>| why.map_or(Ok(()), |why| Err(Refusal::new(why)));
         let map = self.0.map.borrow();
+        if matches!(
+            action,
+            Action::Change
+                | Action::Remove
+                | Action::ConnectFrom
+                | Action::ConnectTo
+                | Action::Disconnect
+        ) {
+            if let Some(manager) = map.managed.get(&thing) {
+                return Some(Err(Refusal::new(text::changed_there(manager))));
+            }
+        }
         Some(match action {
             Action::Look => Ok(()),
             Action::Open => match thing {
-                Thing::Volume(_) => Err(Refusal::new(text::VOLUME_NOT_OPENED)),
+                Thing::Volume(_) if !map.managed.contains_key(&thing) => {
+                    Err(Refusal::new(text::VOLUME_NOT_OPENED))
+                }
                 Thing::Secret(_) => Err(Refusal::new(text::SECRET_NOT_OPENED)),
-                Thing::Route(_) | Thing::Service(_) | Thing::Vm(_) => Ok(()),
+                _ => Ok(()),
             },
             Action::Change | Action::Remove => return None,
             _ if self.0.stale.get() => Err(Refusal::new(text::STALE)),
             Action::Move => Ok(()),
             Action::ConnectFrom | Action::ConnectTo => {
-                refused(map.joins.get(&thing)?.as_ref().err())
+                if matches!(thing, Thing::Database(_)) {
+                    Err(Refusal::new(text::DATABASE_LINE))
+                } else {
+                    refused(map.joins.get(&thing)?.as_ref().err())
+                }
             }
             // The API takes a line away only with a change of what it starts at.
             Action::Disconnect => match thing {
                 Thing::Route(_) => Err(Refusal::new(text::LINE_OF_ADDRESS)),
                 Thing::Vm(_) => Err(Refusal::new(text::LINE_OF_VM)),
                 Thing::Secret(_) => Err(Refusal::new(text::LINE_OF_SECRET)),
+                Thing::Database(_) => Err(Refusal::new(text::DATABASE_LINE)),
                 Thing::Service(_) | Thing::Volume(_) => refused(map.fixed.get(&thing)),
             },
         })
     }
 
     fn connection(&self, _: BlockId, port: &Port, _: PortType) -> Option<Result<(), Refusal>> {
-        Some(if port.kind == STORAGE {
-            Ok(())
-        } else {
-            Err(Refusal::new(text::SENT_FROM_ADDRESS))
+        Some(match port.kind {
+            STORAGE => Ok(()),
+            DATABASES => Err(Refusal::new(text::DATABASE_LINE)),
+            DATA => Err(Refusal::new(text::DATABASE_DATA)),
+            _ => Err(Refusal::new(text::SENT_FROM_ADDRESS)),
         })
     }
 
@@ -217,7 +257,7 @@ impl Provider for Things {
 }
 
 /// The kinds of blocks of a project.
-fn kinds() -> [BlockKind; 5] {
+fn kinds() -> [BlockKind; 6] {
     let route = BlockKind {
         name: ROUTE,
         icon: "icons/globe.svg",
@@ -242,7 +282,13 @@ fn kinds() -> [BlockKind; 5] {
         color: color(0x8a5a00, 0xe0b04a),
         ports: SECRET_PORTS,
     };
-    [route, service_kind(), vm, volume, secret]
+    let database = BlockKind {
+        name: DATABASE,
+        icon: "icons/database.svg",
+        color: color(0x885327, 0xf3b27e),
+        ports: DATABASE_PORTS,
+    };
+    [route, service_kind(), vm, volume, secret, database]
 }
 
 fn validate_at_startup(
@@ -394,7 +440,9 @@ impl ProjectBlocks {
     /// The ports that a line joins. Both of its ends are on the canvas.
     fn endpoints(&self, line: Line) -> (Endpoint, Endpoint) {
         let (from, to) = match line.to {
+            Thing::Volume(_) if matches!(line.from, Thing::Database(_)) => (STORES, DATA_FOR),
             Thing::Volume(_) => (KEEPS, HOLDS),
+            Thing::Database(_) => (USES_DB, USED_BY),
             Thing::Secret(_) => (READS, READ_BY),
             _ => (SENDS, RECEIVES),
         };

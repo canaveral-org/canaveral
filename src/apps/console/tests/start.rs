@@ -254,6 +254,10 @@ async fn the_project_that_was_open_last_opens_again(cx: &mut TestAppContext) {
     fixture.answer_project();
     fixture.answer_empty_projects();
     fixture.answer_secrets();
+    fixture.api.reply(
+        "listDatabases",
+        FakeResponse::new(200, json!({ "items": [], "nextCursor": null })),
+    );
     left_at(&fixture, ADA, "Project", PROJECT);
     let (window, shell) = launch(cx, fixture.connection()).await;
     let website = Route::ProjectCanvas(LAB.parse().unwrap(), PROJECT.parse().unwrap());
@@ -335,6 +339,38 @@ async fn a_last_project_that_is_gone_is_a_start_at_all_projects(cx: &mut TestApp
     // The next start does not try it again.
     let place = read(&fixture, "console-place").unwrap();
     assert_eq!(place, format!("{ADA} Projects"));
+}
+
+#[gpui_kit::test]
+async fn a_remembered_project_with_lost_access_explains_the_refusal(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    fixture.answer_home();
+    left_at(&fixture, ADA, "Project", PROJECT);
+    fixture.answer_secrets();
+    fixture.answer_no_choice();
+    fixture
+        .api
+        .reply("getProject", FakeResponse::new(200, common::project()));
+    fixture.api.reply(
+        "listProjectMembers",
+        FakeResponse::problem(403, "forbidden"),
+    );
+    fixture
+        .api
+        .reply("getProjectCanvas", FakeResponse::problem(403, "forbidden"));
+    fixture
+        .api
+        .reply("listRoutes", FakeResponse::problem(403, "forbidden"));
+    let (window, shell) = launch(cx, fixture.connection()).await;
+    assert_eq!(
+        route(cx, &shell),
+        Route::ProjectCanvas(LAB.parse().unwrap(), PROJECT.parse().unwrap())
+    );
+    let tree = spoken(cx, window);
+    assert!(tree.contains("Only project admins"), "{tree}");
+    assert!(!tree.contains("Show all"), "{tree}");
+    assert!(!tree.contains("Canvas, shown now"), "{tree}");
 }
 
 /// Two people can use one profile, one after the other.

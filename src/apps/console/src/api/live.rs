@@ -5,6 +5,7 @@
 //! request (see [`crate::bridge`]).
 
 use std::{
+    collections::HashMap,
     future::Future,
     pin::Pin,
     sync::{Arc, Mutex, PoisonError},
@@ -25,7 +26,7 @@ use canaveral_sdk::{
     GetServiceMetricsOptions, GetServiceOptions, GetServiceOutput, InvalidResponseError,
     ListGrantCandidatesOptions, ListOptions,
 };
-use gpui_kit::{App, AppContext as _, Context, Entity, Global, Subscription, Task};
+use gpui_kit::{App, AppContext as _, Context, Entity, Global, Subscription, Task, WeakEntity};
 use serde_json::Value;
 
 use super::{expired, Session};
@@ -143,8 +144,8 @@ pub struct Live<T> {
     state: LiveState<T>,
     name_of: Option<fn(&T) -> &str>,
     name: Option<String>,
-    /// See [`Live::refused`].
-    refused: bool,
+    /// The HTTP status of the last failed read, when known.
+    failed_status: Option<u16>,
     /// The sign-in that the state belongs to. See [`Session::epoch`].
     epoch: Option<u64>,
     /// The pending read or the wait before the next one.
@@ -176,7 +177,7 @@ impl<T: Send + 'static> Live<T> {
             state: LiveState::SignedOut,
             name_of: None,
             name: None,
-            refused: false,
+            failed_status: None,
             epoch: None,
             reading: None,
             refresh: Refresh::default(),
@@ -266,7 +267,11 @@ impl<T: Send + 'static> Live<T> {
     /// does not exist. What was read before is then no longer theirs to see. A
     /// read that failed in another way says nothing about that.
     pub fn refused(&self) -> bool {
-        self.refused
+        matches!(self.failed_status, Some(403 | 404))
+    }
+
+    pub(crate) fn forbidden(&self) -> bool {
+        self.failed_status == Some(403)
     }
 
     /// Reads again, for Try again or after a change. Nothing happens while
@@ -296,7 +301,7 @@ impl<T: Send + 'static> Live<T> {
         }
         self.epoch = epoch;
         self.name = None;
-        self.refused = false;
+        self.failed_status = None;
         self.refresh = Refresh::default();
         if epoch.is_some() {
             self.read(true, cx);
@@ -343,7 +348,7 @@ impl<T: Send + 'static> Live<T> {
                     sight.seen = false;
                 }
                 let status = answer.as_ref().err().and_then(Error::status);
-                this.refused = matches!(status, Some(403 | 404));
+                this.failed_status = status;
                 let delay = delay.map(|delay| if answer.is_ok() { this.every } else { delay });
                 match &answer {
                     Ok(value) => this.name = this.name_of.map(|name| name(value).to_owned()),
@@ -1311,23 +1316,45 @@ pub fn organisation_ephemeral_ceiling(
     )
 }
 
+type DatabaseList = Live<Vec<DatabaseResource>>;
+
+/// Storage and the canvas can stay open on different projects.
+#[derive(Default)]
+struct DatabaseReads(HashMap<(Id, Id), WeakEntity<DatabaseList>>);
+
+impl Global for DatabaseReads {}
+
 /// The managed databases of a project: `listDatabases`, every page, shared.
-pub fn databases(
-    organisation: Id,
-    project: Id,
-    cx: &mut App,
-) -> Entity<Live<Vec<DatabaseResource>>> {
-    project_list(
-        organisation,
-        project,
+pub fn databases(organisation: Id, project: Id, cx: &mut App) -> Entity<DatabaseList> {
+    let place = (organisation, project);
+    if let Some(read) = cx
+        .default_global::<DatabaseReads>()
+        .0
+        .get(&place)
+        .and_then(WeakEntity::upgrade)
+    {
+        return read;
+    }
+    let read = list(
         move |client, page| client.list_databases(organisation, project, page),
         cx,
-    )
+    );
+    let reads = &mut cx.default_global::<DatabaseReads>().0;
+    reads.retain(|_, read| read.upgrade().is_some());
+    reads.insert(place, read.downgrade());
+    read
 }
 
 /// Reads the databases of a project again.
 pub fn reload_databases(organisation: Id, project: Id, cx: &mut App) {
-    reload_project_list::<DatabaseResource>(organisation, project, cx);
+    let read = cx
+        .default_global::<DatabaseReads>()
+        .0
+        .get(&(organisation, project))
+        .and_then(WeakEntity::upgrade);
+    if let Some(read) = read {
+        read.update(cx, |read, cx| read.reload(cx));
+    }
 }
 
 /// The services of a project, by name, with those that are being removed, which

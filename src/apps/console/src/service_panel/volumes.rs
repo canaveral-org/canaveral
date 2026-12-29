@@ -48,7 +48,8 @@ impl ServicePanel {
             parts.push(quiet("full", words::full(containers.len() > 1)));
             return parts;
         }
-        let enabled = self.service.read(cx).signed_in(cx);
+        let enabled =
+            self.service.read(cx).signed_in(cx) && self.managed_on_canvas(service).is_none();
         let mut actions = Vec::new();
         match self.machine(service, volumes, cx) {
             Ok(_) => {

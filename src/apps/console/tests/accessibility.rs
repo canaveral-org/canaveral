@@ -61,7 +61,8 @@ fn next(route: Route) -> Option<Route> {
         Route::Ephemeral(..) => Route::Routes,
         Route::Routes => Route::RouteDetail(lab, project, id(WEB)),
         Route::RouteDetail(..) => Route::Databases,
-        Route::Databases => Route::Dashboard,
+        Route::Databases => Route::Database(lab, project, id(common::ORDERS)),
+        Route::Database(..) => Route::Dashboard,
         Route::Dashboard => return None,
     })
 }
