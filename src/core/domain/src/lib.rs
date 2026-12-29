@@ -103,11 +103,12 @@ pub use canaveral_domain_storage::{
     VolumeCopy, VolumeDispatch, VolumeEngineFloor, VolumeEngineState, VolumeEvent, VolumeExposure,
     VolumeObservation, VolumeOperation, VolumePlacement, VolumeRecoveryAction, VolumeRefusal,
     VolumeReport, VolumeRequirements, VolumeSnapshot, VolumeSnapshotBlock, VolumeSnapshotData,
-    VolumeSnapshotFailure, VolumeSnapshotJob, VolumeSnapshotPreview, VolumeSnapshotReport,
-    VolumeSnapshotResult, VolumeSnapshotSource, VolumeSnapshotState, VolumeSnapshotTask,
-    VolumeSpec, VolumeState, VolumeUsage, MAX_MODEL_FILES, MAX_MODEL_NODES, MAX_PROJECT_SECRETS,
-    MAX_SECRET_VALUE_BYTES, MAX_SNAPSHOT_PAUSE_SECONDS, MAX_SNAPSHOT_RESTORES,
-    SECRET_PADDING_BYTES, VOLUME_SNAPSHOT_FEATURE, VOLUME_SNAPSHOT_FOLLOW_FEATURE,
+    VolumeSnapshotFailure, VolumeSnapshotJob, VolumeSnapshotPreview, VolumeSnapshotProblem,
+    VolumeSnapshotReport, VolumeSnapshotResult, VolumeSnapshotSchedule, VolumeSnapshotSource,
+    VolumeSnapshotState, VolumeSnapshotTask, VolumeSnapshotTimes, VolumeSpec, VolumeState,
+    VolumeUsage, MAX_MODEL_FILES, MAX_MODEL_NODES, MAX_PROJECT_SECRETS, MAX_SECRET_VALUE_BYTES,
+    MAX_SNAPSHOT_PAUSE_SECONDS, MAX_SNAPSHOT_RESTORES, SECRET_PADDING_BYTES,
+    VOLUME_SNAPSHOT_FEATURE, VOLUME_SNAPSHOT_FOLLOW_FEATURE,
 };
 pub use cluster_records::{
     check_lease_renewal, control_relay_allows, loss_detector_operation, may_retire_vm,

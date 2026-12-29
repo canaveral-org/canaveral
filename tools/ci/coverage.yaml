@@ -13688,6 +13688,42 @@ coverage:
         tests:
           - contract_lint::contract_lint
   - capabilities:
+      - api:setVolumeSnapshotSchedule
+      - api:removeVolumeSnapshotSchedule
+    checks:
+      - job: core/foundation
+        tests:
+          - http::tenant_matrix
+          - http::volume_snapshot_schedule_is_set_by_an_owner_and_shows_how_it_goes
+      - job: core/foundation-store
+        tests:
+          - contract_lint::contract_lint
+  - capabilities:
+      - cli:volume snapshot schedule
+      - cli:volume snapshot unschedule
+    checks:
+      - job: core/foundation
+        tests:
+          - http::volume_snapshot_cli_says_the_cost_and_restores
+  - capabilities:
+      - command:SetVolumeSnapshotSchedule
+      - command:RunVolumeSnapshotSchedule
+      - feature:volume-snapshot-schedule
+      - feature:volume-snapshot-retention
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::storage_tests::schedule::a_schedule_makes_one_snapshot_for_all_the_times_it_missed
+          - canaveral_domain::apply::cluster_tests::storage_tests::schedule::a_schedule_waits_for_a_snapshot_that_somebody_makes
+          - canaveral_domain::apply::cluster_tests::storage_tests::schedule::the_oldest_go_only_after_a_new_one_is_ready
+          - canaveral_domain::apply::cluster_tests::storage_tests::schedule::a_pause_that_was_too_long_is_not_tried_again_each_hour
+          - canaveral_domain::apply::cluster_tests::storage_tests::schedule::a_change_of_the_schedule_does_not_allow_another_loss
+          - canaveral_domain::apply::cluster_tests::storage_tests::schedule::a_full_disk_costs_one_old_snapshot_and_never_the_last
+          - canaveral_domain::apply::cluster_tests::storage_tests::schedule::a_full_disk_costs_one_until_a_new_one_is_ready_and_never_the_newest
+          - canaveral_domain::apply::cluster_tests::storage_tests::schedule::a_full_disk_never_costs_the_newest_when_the_other_is_in_use
+          - canaveral_domain::apply::cluster_tests::storage_tests::schedule::a_lack_of_anything_but_disk_costs_no_snapshot
+          - command_roundtrip::command_roundtrip
+  - capabilities:
       - cli:volume restore
       - cli:volume snapshot
       - cli:volume snapshot preview
@@ -19884,6 +19920,7 @@ coverage:
           - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_an_executor_restart
   - capabilities:
       - feature:enrolled-host-volume-snapshot
+      - feature:enrolled-host-scheduled-volume-snapshot
       - feature:enrolled-host-volume-restore
       - volume-operation:latest
     checks:

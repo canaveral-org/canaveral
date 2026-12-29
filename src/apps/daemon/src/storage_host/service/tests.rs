@@ -306,6 +306,7 @@ impl Store for Fixture {
                     drift: None,
                     usage: None,
                     restored_from: None,
+                    snapshot_schedule: None,
                     id: object.id,
                     project: object.collection.project().unwrap(),
                     spec: VolumeSpec {

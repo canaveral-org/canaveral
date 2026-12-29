@@ -1881,6 +1881,7 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
         }
         "editVolume" => Some(json!({"sizeBytes":8192})),
         "manageVolume" => Some(json!({"manager":{"kind":"direct"}})),
+        "setVolumeSnapshotSchedule" => Some(json!({"keep": 3})),
         "showApp" => Some(app_tile()),
         "setAppFavourite" => Some(json!({"favourite": true})),
         "clearVolumeHold" | "discardVolumeCopy" => {
@@ -2854,7 +2855,7 @@ async fn tenant_matrix() {
                     }
                 }
                 if (matches!(method, Method::PATCH | Method::DELETE) && name != "signOut" && !shown)
-                    || name == "setNodePlacement"
+                    || matches!(name, "setNodePlacement" | "setVolumeSnapshotSchedule")
                 {
                     // Confirm the current version independently using the correct
                     // actor to avoid baking state changes into the matrix.
@@ -2878,6 +2879,7 @@ async fn tenant_matrix() {
                             .path
                             .strip_suffix("/identity")
                             .or_else(|| case.path.strip_suffix("/placement"))
+                            .or_else(|| case.path.strip_suffix("/snapshot-schedule"))
                             .unwrap_or(&case.path);
                         let current = server
                             .send(Method::GET, current_path, reader, None, None)
@@ -8974,9 +8976,101 @@ async fn volume_snapshot_cli_says_the_cost_and_restores() {
     assert_eq!(created["restoredFrom"], snapshot);
     assert_eq!(created["spec"]["sizeBytes"], 4096);
     assert_eq!(created["spec"]["name"], "orders-restored");
+    let version = async || run(&["show", &volume]).await["version"].to_string();
+    let now = version().await;
+    let set = [
+        "snapshot",
+        "schedule",
+        &volume,
+        "--keep",
+        "3",
+        "--version",
+        &now,
+    ];
+    let set = run(&set).await;
+    assert_eq!(set["snapshotSchedule"]["everyHours"], 24);
+    assert_eq!(set["snapshotSchedule"]["keep"], 3);
+    let now = version().await;
+    let ended = run(&["snapshot", "unschedule", &volume, "--version", &now]).await;
+    assert_eq!(ended["snapshotSchedule"], Value::Null);
     let _ = run(&["delete", &restored, "--version", "1"]).await;
     let gone = run(&["snapshot", "delete", &snapshot, "--version", "2"]).await;
     assert_eq!(gone["state"], "deleting");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn volume_snapshot_schedule_is_set_by_an_owner_and_shows_how_it_goes() {
+    let f = Fixture::build().await;
+    let host = seed_used_volumes(&f, &[6080]).await;
+    let owner = session_actor(f.auth("project_admin"));
+    let token = key(&f.s, owner, f.project, 995, vec![KeyAction::PermanentWrite]).await;
+    let (deploy, owner) = (Auth::key(&token), f.auth("project_admin"));
+    let server = f.serve().await;
+    let volume = format!("{}/volumes/{}", f.project_path(), id(6080));
+    let path = format!("{volume}/snapshot-schedule");
+    let shown = async || {
+        server
+            .send(Method::GET, &volume, owner, None, None)
+            .await
+            .json()
+    };
+    let before = shown().await;
+    assert_eq!(before["snapshotSchedule"], Value::Null);
+    let version = before["version"].as_u64();
+
+    // One that keeps less removes snapshots, so a deploy key cannot set it.
+    server
+        .send(Method::PUT, &path, &deploy, Some(json!({})), version)
+        .await
+        .code(ErrorCode::NotFound);
+    for body in [json!({"everyHours": 0}), json!({"keep": 91})] {
+        server
+            .send(Method::PUT, &path, owner, Some(body), version)
+            .await
+            .code(ErrorCode::InvalidRequest);
+    }
+    let set = server
+        .send(Method::PUT, &path, owner, Some(json!({})), version)
+        .await;
+    set.assert_status(200);
+    let set = set.json()["snapshotSchedule"].clone();
+    assert_eq!((&set["everyHours"], &set["keep"]), (&json!(24), &json!(7)));
+    assert_eq!(set["lastReadyAt"], Value::Null);
+
+    // The node asks for its work, and the snapshot is one of the usual ones.
+    let run = Mutation::RunVolumeSnapshotSchedule {
+        object: volume_object(f.project, id(6080)),
+        snapshot_id: id(6081),
+    };
+    let ran = proposal(&f.s, Actor::Node(host), run, None, time()).await;
+    assert_eq!(ran, Applied::Empty);
+    finish_snapshot(&f, host, 6081).await;
+    let list = format!("{}/volume-snapshots", f.project_path());
+    let list = server.send(Method::GET, &list, owner, None, None).await;
+    let made = &list.json()["items"][0];
+    assert_eq!(
+        (&made["scheduled"], &made["state"]),
+        (&json!(true), &json!("ready"))
+    );
+    let after = shown().await;
+    let schedule = &after["snapshotSchedule"];
+    assert_eq!(schedule["lastReadyAt"], made["createdAt"]);
+    let next = set["nextAt"].as_u64().unwrap() + 24 * 3600;
+    assert_eq!(schedule["nextAt"], next);
+    assert_eq!(schedule["problem"], Value::Null);
+
+    let ended = server
+        .send(
+            Method::DELETE,
+            &path,
+            owner,
+            None,
+            after["version"].as_u64(),
+        )
+        .await;
+    ended.assert_status(200);
+    assert_eq!(ended.json()["snapshotSchedule"], Value::Null);
     server.stop().await;
 }
 
