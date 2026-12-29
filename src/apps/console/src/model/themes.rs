@@ -22,6 +22,8 @@ pub enum ThemeError {
     Background,
     Text,
     Accent,
+    OrangeText,
+    OrangeAccent,
 }
 
 impl Theme {
@@ -52,10 +54,17 @@ impl Theme {
         let name = object
             .get("name")
             .and_then(Value::as_str)
-            .map(str::trim)
             .filter(|name| {
-                (1..=40).contains(&name.chars().count()) && !name.chars().any(char::is_control)
+                !name.chars().any(|c| {
+                    c.is_control()
+                        || matches!(c,
+                            '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}' | '\u{2029}' |
+                            '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+                        )
+                })
             })
+            .map(str::trim)
+            .filter(|name| name.chars().count() <= 40 && name.chars().any(visible))
             .ok_or(ThemeError::Name)?;
         let colour = |field, error| {
             object
@@ -64,7 +73,7 @@ impl Theme {
                 .and_then(Rgb::from_hex)
                 .ok_or(error)
         };
-        Ok(Self {
+        let theme = Self {
             name: name.into(),
             background: colour("background", ThemeError::Background)?,
             text: colour("text", ThemeError::Text)?,
@@ -72,7 +81,14 @@ impl Theme {
                 None | Some(Value::Null) => None,
                 Some(_) => Some(colour("accent", ThemeError::Accent)?),
             },
-        })
+        };
+        if theme.text.is_change_orange() {
+            return Err(ThemeError::OrangeText);
+        }
+        if theme.accent.is_some_and(Rgb::is_change_orange) {
+            return Err(ThemeError::OrangeAccent);
+        }
+        Ok(theme)
     }
 
     fn value(&self) -> Value {
@@ -95,6 +111,16 @@ impl Theme {
     pub fn appearance(&self) -> Appearance {
         self.background.appearance()
     }
+}
+
+fn visible(c: char) -> bool {
+    !c.is_whitespace()
+        && !matches!(c,
+            '\u{00ad}' | '\u{034f}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}' |
+            '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200d}' | '\u{2060}'..='\u{2064}' |
+            '\u{206a}'..='\u{206f}' | '\u{2800}' | '\u{3164}' | '\u{ffa0}' |
+            '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{e0000}'..='\u{e01ef}'
+        )
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -137,7 +163,7 @@ impl BuiltIn {
         let (name, background, text, accent) = match self {
             Self::NeutralLight => (words::NEUTRAL_LIGHT, 0xf6f6f7, 0x1b1b1d, None),
             Self::NeutralDark => (words::NEUTRAL_DARK, 0x131314, 0xededee, None),
-            Self::Clay => (words::CLAY, 0xf7f1ea, 0x2b211b, Some(0xb4532a)),
+            Self::Clay => (words::CLAY, 0xf7f1ea, 0x2b211b, Some(0x8f4a3e)),
             Self::Harbour => (words::HARBOUR, 0x0e171b, 0xe4eef0, Some(0x3fa7b5)),
             Self::Moss => (words::MOSS, 0x141812, 0xe9ede2, Some(0x8fb255)),
         };
@@ -203,7 +229,43 @@ impl Default for Themes {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Recovery {
+    Damaged,
+    Newer,
+}
+
 impl Themes {
+    fn identity(&self, theme: &Theme) -> Option<usize> {
+        self.own.iter().position(|saved| saved == theme)
+    }
+
+    /// Returns false when an original could not be found and the edit became a new theme.
+    pub fn save_edit(&mut self, original: Option<&Theme>, theme: Theme) -> bool {
+        let index = original.and_then(|original| self.identity(original));
+        self.save(index, theme);
+        original.is_none() || index.is_some()
+    }
+
+    pub fn delete_theme(&mut self, original: &Theme) -> bool {
+        if let Some(index) = self.identity(original) {
+            self.delete(index);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn select_theme(&mut self, choice: Choice, original: &Theme) -> bool {
+        let choice = match choice {
+            Choice::BuiltIn(_) => Some(choice),
+            Choice::Own(_) => self.identity(original).map(Choice::Own),
+        };
+        if let Some(choice) = choice {
+            self.select(choice);
+        }
+        choice.is_some()
+    }
     pub fn choice(&self, appearance: Appearance) -> Choice {
         match appearance {
             Appearance::Light => self.light,
@@ -237,6 +299,10 @@ impl Themes {
     }
 
     pub fn save(&mut self, index: Option<usize>, theme: Theme) {
+        let replacing = index.is_some_and(|index| index < self.own.len());
+        let selected = index.is_some_and(|index| {
+            self.light == Choice::Own(index) || self.dark == Choice::Own(index)
+        });
         let index = match index {
             Some(index) if index < self.own.len() => {
                 self.own[index] = theme;
@@ -248,6 +314,9 @@ impl Themes {
             }
         };
         let choice = Choice::Own(index);
+        if !selected && replacing {
+            return;
+        }
         match self.own[index].appearance() {
             Appearance::Light if self.dark == choice => self.dark = Self::default().dark,
             Appearance::Dark if self.light == choice => self.light = Self::default().light,
@@ -285,40 +354,67 @@ impl Themes {
         .to_string()
     }
 
-    pub fn from_text(text: &str) -> Option<Self> {
-        let value: Value = serde_json::from_str(text).ok()?;
-        if value["version"].as_u64()? != 1 {
-            return None;
+    pub fn recovering(text: &str) -> (Self, Option<Recovery>) {
+        let text = text.trim_start_matches('\u{feff}');
+        let Ok(value) = serde_json::from_str::<Value>(text) else {
+            return (Self::default(), Some(Recovery::Damaged));
+        };
+        match value["version"].as_u64() {
+            Some(1) => {}
+            Some(version) if version > 1 => return (Self::default(), Some(Recovery::Newer)),
+            _ => return (Self::default(), Some(Recovery::Damaged)),
         }
-        let read_choice = |part: &Value| {
-            if let Some(key) = part.as_str() {
+        let mut themes = Self::default();
+        let mut damaged = false;
+        if let Some(mode) = Mode::ALL
+            .into_iter()
+            .find(|mode| Some(mode.key()) == value["mode"].as_str())
+        {
+            themes.mode = mode;
+        } else {
+            damaged = true;
+        }
+        let mut indices = Vec::new();
+        if let Some(items) = value["own"].as_array() {
+            for item in items {
+                match Theme::from_value(item) {
+                    Ok(item) => {
+                        indices.push(Some(themes.own.len()));
+                        themes.own.push(item);
+                    }
+                    Err(_) => {
+                        indices.push(None);
+                        damaged = true;
+                    }
+                }
+            }
+        } else {
+            damaged = true;
+        }
+        for (field, appearance) in [("light", Appearance::Light), ("dark", Appearance::Dark)] {
+            let part = &value[field];
+            let choice = if let Some(key) = part.as_str() {
                 BuiltIn::ALL
                     .into_iter()
                     .find(|item| item.key() == key)
                     .map(Choice::BuiltIn)
             } else {
-                usize::try_from(part.as_u64()?).ok().map(Choice::Own)
-            }
-        };
-        let themes = Self {
-            mode: Mode::ALL
-                .into_iter()
-                .find(|mode| Some(mode.key()) == value["mode"].as_str())?,
-            light: read_choice(&value["light"])?,
-            dark: read_choice(&value["dark"])?,
-            own: value["own"]
-                .as_array()?
-                .iter()
-                .map(Theme::from_value)
-                .collect::<Result<_, _>>()
-                .ok()?,
-        };
-        for appearance in [Appearance::Light, Appearance::Dark] {
-            if themes.theme(themes.choice(appearance))?.appearance() != appearance {
-                return None;
+                part.as_u64()
+                    .and_then(|index| usize::try_from(index).ok())
+                    .and_then(|index| indices.get(index).copied().flatten())
+                    .map(Choice::Own)
+            };
+            if let Some(choice) = choice.filter(|choice| {
+                themes
+                    .theme(*choice)
+                    .is_some_and(|theme| theme.appearance() == appearance)
+            }) {
+                themes.select(choice);
+            } else {
+                damaged = true;
             }
         }
-        Some(themes)
+        (themes, damaged.then_some(Recovery::Damaged))
     }
 }
 
@@ -390,6 +486,74 @@ mod tests {
             Choice::BuiltIn(BuiltIn::NeutralDark)
         );
         themes.mode = Mode::Light;
-        assert_eq!(Themes::from_text(&themes.to_text()), Some(themes));
+        assert_eq!(Themes::recovering(&themes.to_text()), (themes, None));
+    }
+}
+
+#[cfg(test)]
+mod review_tests {
+    use super::*;
+
+    #[test]
+    fn damaged_entries_leave_the_other_themes_and_remap_the_choice() {
+        let moss = BuiltIn::Moss.theme().value();
+        let clay = BuiltIn::Clay.theme().value();
+        let text = json!({
+            "version": 1, "mode": "dark", "light": "retired", "dark": 2,
+            "own": [clay, {"name":"Missing fields"}, moss],
+        });
+        let (themes, recovery) = Themes::recovering(&format!("\u{feff}{text}"));
+        assert_eq!(recovery, Some(Recovery::Damaged));
+        assert_eq!(themes.mode, Mode::Dark);
+        assert_eq!(
+            themes.own(),
+            &[BuiltIn::Clay.theme(), BuiltIn::Moss.theme()]
+        );
+        assert_eq!(themes.choice(Appearance::Dark), Choice::Own(1));
+        assert_eq!(
+            themes.chosen(Appearance::Light),
+            BuiltIn::NeutralLight.theme()
+        );
+    }
+
+    #[test]
+    fn names_need_visible_text_and_cannot_change_direction() {
+        let theme = |name| Theme::from_fields(name, "#131314", "#ededee", "");
+        for name in [
+            "\u{061c}Name",
+            "A\u{200e}",
+            "A\u{200f}",
+            "A\u{202a}",
+            "A\u{202e}",
+            "A\u{2066}",
+            "A\u{2069}",
+            "\u{2028}A",
+            "A\u{2029}",
+            "\u{200b}\u{3164}\u{115f}\u{1160}\u{ffa0}\u{2800}\u{ad} ",
+            "\u{200d}\u{fe0f}",
+        ] {
+            assert_eq!(theme(name), Err(ThemeError::Name), "{name:?}");
+        }
+        assert!(theme("👩‍💻 ✈️").is_ok());
+    }
+
+    #[test]
+    fn stale_edits_and_deletes_use_the_original_and_renames_keep_selection() {
+        let mut themes = Themes::default();
+        let first = BuiltIn::Harbour.theme();
+        let second = BuiltIn::Moss.theme();
+        themes.save_edit(None, first.clone());
+        themes.save_edit(None, second.clone());
+        let mut renamed = first.clone();
+        renamed.name = "Renamed harbour".into();
+        assert!(themes.save_edit(Some(&first), renamed.clone()));
+        assert_eq!(themes.chosen(Appearance::Dark), second);
+        assert!(!themes.delete_theme(&first));
+        assert_eq!(themes.own(), &[renamed, second.clone()]);
+        assert!(!themes.save_edit(Some(&first), first.clone()));
+        assert_eq!(themes.own().len(), 3);
+        assert_eq!(themes.chosen(Appearance::Dark), first);
+        assert!(themes.delete_theme(&second));
+        assert_eq!(themes.chosen(Appearance::Dark), first);
     }
 }

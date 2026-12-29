@@ -7,7 +7,7 @@ use std::{fs, os::unix::fs::PermissionsExt as _};
 use canaveral_console::{
     kit::{self, theme},
     model::{
-        palette::{Appearance, Contrast, Palette, Rgb},
+        palette::{Appearance, Contrast, Rgb},
         route::Route,
         text::{appearance as words, CANCEL},
         themes::{BuiltIn, Choice, Mode, Theme},
@@ -63,7 +63,7 @@ async fn the_keyboard_chooses_a_theme_for_each_system_appearance(cx: &mut TestAp
     cx.update(|cx| {
         assert_eq!(
             kit::palette(cx),
-            &Palette::derive(&BuiltIn::Clay.theme(), Contrast::Usual).palette
+            &theme::derive(&BuiltIn::Clay.theme(), Contrast::Usual).palette
         );
         theme::apply(Appearance::Dark, cx);
         assert_eq!(theme::shown(cx), Appearance::Light);
@@ -78,17 +78,17 @@ async fn the_keyboard_chooses_a_theme_for_each_system_appearance(cx: &mut TestAp
         theme::apply(Appearance::Dark, cx);
         assert_eq!(
             kit::palette(cx),
-            &Palette::derive(&BuiltIn::Harbour.theme(), Contrast::Usual).palette
+            &theme::derive(&BuiltIn::Harbour.theme(), Contrast::Usual).palette
         );
         kit::system::set_contrast(Contrast::More, cx);
         assert_eq!(
             kit::palette(cx),
-            &Palette::derive(&BuiltIn::Harbour.theme(), Contrast::More).palette
+            &theme::derive(&BuiltIn::Harbour.theme(), Contrast::More).palette
         );
         theme::apply(Appearance::Light, cx);
         assert_eq!(
             kit::palette(cx),
-            &Palette::derive(&BuiltIn::Clay.theme(), Contrast::More).palette
+            &theme::derive(&BuiltIn::Clay.theme(), Contrast::More).palette
         );
     });
 }
@@ -217,7 +217,7 @@ async fn appearance_survives_a_restart_and_recovers_from_a_damaged_file(cx: &mut
         );
         assert_eq!(
             kit::palette(cx),
-            &Palette::derive(&BuiltIn::Moss.theme(), Contrast::Usual).palette
+            &theme::derive(&BuiltIn::Moss.theme(), Contrast::Usual).palette
         );
     });
     fs::write(&file, "{").unwrap();
@@ -225,7 +225,7 @@ async fn appearance_survives_a_restart_and_recovers_from_a_damaged_file(cx: &mut
     let (window, shell) = open(&mut damaged, fixture.connection()).await;
     settle(&mut damaged);
     visit(&mut damaged, window, &shell, Route::Appearance);
-    says(&mut damaged, window, words::DAMAGED);
+    assert!(spoken(&mut damaged, window).contains(words::DAMAGED));
     damaged.update(|cx| {
         assert_eq!(theme::choices(cx).mode, Mode::System);
         assert_eq!(
@@ -238,5 +238,110 @@ async fn appearance_survives_a_restart_and_recovers_from_a_damaged_file(cx: &mut
         );
     });
     choose(&mut damaged, window, words::MOSS);
-    assert_eq!(damaged.update(|cx| theme::notice(cx)), None);
+    let backup = file.with_file_name("themes.damaged.json");
+    assert_eq!(fs::read_to_string(&backup).unwrap(), "{");
+    assert!(spoken(&mut damaged, window).contains("themes.damaged.json"));
+    choose(&mut damaged, window, words::CLAY);
+    assert!(spoken(&mut damaged, window).contains("themes.damaged.json"));
+    choose(&mut damaged, window, words::DISMISS);
+    assert!(damaged.update(|cx| theme::notice(cx).is_none()));
+
+    fs::remove_file(&file).unwrap();
+    std::os::unix::fs::symlink(&backup, &file).unwrap();
+    choose(&mut damaged, window, words::DARK);
+    says(&mut damaged, window, words::WRITE_FAILED);
+    choose(&mut damaged, window, words::HARBOUR);
+    damaged.update(|cx| {
+        assert_eq!(theme::choices(cx).mode, Mode::Dark);
+        assert_eq!(
+            theme::choices(cx).chosen(Appearance::Dark),
+            BuiltIn::Harbour.theme()
+        );
+    });
+    assert_eq!(fs::read_link(&file).unwrap(), backup);
+    visit(&mut damaged, window, &shell, Route::Account);
+    assert!(damaged.update(|cx| theme::notice(cx).is_none()));
+}
+
+#[gpui_kit::test]
+async fn a_failed_save_at_the_largest_text_shows_the_error_below_its_field(
+    cx: &mut TestAppContext,
+) {
+    use gpui_kit::test::TestQueryExt as _;
+
+    let fixture = Fixture::signed_in();
+    fixture.answer_every_read(4);
+    let (window, shell) = open(cx, fixture.connection()).await;
+    visit(cx, window, &shell, Route::Appearance);
+    VisualTestContext::from_window(window, cx)
+        .simulate_resize(canaveral_console::window_options().window_min_size.unwrap());
+    cx.update(|cx| kit::text_size::set(200, cx));
+    choose(cx, window, words::ADD);
+    enter(cx, window, words::NAME, "Test");
+    enter(cx, window, words::ACCENT, "#e6501b");
+    choose(cx, window, words::SAVE);
+    says(cx, window, words::ORANGE);
+    assert_eq!(
+        Tree::read(cx, window).focused().unwrap().name,
+        words::ACCENT
+    );
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let elements = window.elements();
+        let scroll = window
+            .find_all("scroll-area")
+            .into_iter()
+            .filter(|it| it.visible())
+            .min_by(|a, b| {
+                a.bounds()
+                    .size
+                    .height
+                    .partial_cmp(&b.bounds().size.height)
+                    .unwrap()
+            })
+            .expect("the form has its own scroll area");
+        let error = elements
+            .iter()
+            .find(|it| it.label() == Some(words::ORANGE) && it.visible())
+            .expect("the error is visible");
+        let field = elements
+            .iter()
+            .find(|it| it.label() == Some(words::ACCENT) && it.focused() == Some(true))
+            .expect("the accent field has focus");
+        assert!(field.bounds().bottom() <= error.bounds().top());
+        assert!(error.bounds().bottom() <= scroll.bounds().bottom() + gpui_kit::px(1.));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn a_second_console_sees_choices_after_its_window_becomes_active(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_every_read(12);
+    let (window, shell) = open(cx, fixture.connection()).await;
+    let mut second = cx.new_app();
+    let (other, other_shell) = open(&mut second, fixture.connection()).await;
+    visit(cx, window, &shell, Route::Appearance);
+    visit(&mut second, other, &other_shell, Route::Appearance);
+    choose(cx, window, words::CLAY);
+    choose(&mut second, other, words::MOSS);
+    cx.update(|cx| {
+        assert_eq!(
+            theme::choices(cx).chosen(Appearance::Dark),
+            BuiltIn::NeutralDark.theme()
+        )
+    });
+    cx.update_window(window, |_, window, _| window.activate_window())
+        .unwrap();
+    settle(cx);
+    cx.update(|cx| {
+        assert_eq!(
+            theme::choices(cx).chosen(Appearance::Light),
+            BuiltIn::Clay.theme()
+        );
+        assert_eq!(
+            theme::choices(cx).chosen(Appearance::Dark),
+            BuiltIn::Moss.theme()
+        );
+    });
 }

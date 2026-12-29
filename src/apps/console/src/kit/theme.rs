@@ -1,6 +1,6 @@
 //! Gives the component library the Console's palette.
 
-use std::{path::PathBuf, rc::Rc};
+use std::{collections::VecDeque, path::PathBuf, rc::Rc};
 
 use gpui_kit::{
     component::{ActiveTheme as _, Theme, ThemeConfig, ThemeConfigColors, ThemeMode},
@@ -9,14 +9,28 @@ use gpui_kit::{
 
 use super::{system, text_size, theme_store::Store};
 use crate::model::{
-    palette::{Appearance, Palette, Rgb},
-    themes::Themes,
+    palette::{Appearance, Contrast, Derived, Palette, Rgb},
+    text::appearance as words,
+    themes::{Mode, Recovery, Theme as UserTheme, Themes},
 };
+
+type Edit = Box<dyn FnOnce(&mut Themes) -> String + Send>;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Persistence {
+    Current,
+    Unsaved,
+    ThisRun,
+}
 
 struct Choices {
     themes: Themes,
     store: Option<Store>,
-    notice: Option<&'static str>,
+    notice: Option<String>,
+    seen: Option<Recovery>,
+    pending: VecDeque<Edit>,
+    writing: bool,
+    persistence: Persistence,
 }
 
 impl Global for Choices {}
@@ -28,30 +42,27 @@ struct Palettes {
 
 impl Global for Palettes {}
 
-struct SystemAppearance(Appearance);
+struct SystemAppearance {
+    known: Appearance,
+    override_mode: Mode,
+}
 
 impl Global for SystemAppearance {}
 
 pub fn kept_in(path: Option<PathBuf>, cx: &mut App) {
-    use crate::model::text::appearance::DAMAGED;
-
     let store = path.map(Store);
-    let mut notice = None;
-    let themes = store.as_ref().and_then(|store| match store.read() {
-        Ok(None) => None,
-        Ok(Some(text)) => Themes::from_text(&text).or_else(|| {
-            notice = Some(DAMAGED);
-            None
-        }),
-        Err(_) => {
-            notice = Some(DAMAGED);
-            None
-        }
-    });
+    let (themes, seen) = store.as_ref().map(Store::load).unwrap_or_default();
+    let notice = store
+        .as_ref()
+        .and_then(|store| seen.map(|reason| words::recovery(reason, &store.0)));
     cx.set_global(Choices {
-        themes: themes.unwrap_or_default(),
+        themes,
         store,
         notice,
+        seen,
+        pending: VecDeque::new(),
+        writing: false,
+        persistence: Persistence::Current,
     });
     refresh(cx);
 }
@@ -60,19 +71,109 @@ pub fn choices(cx: &App) -> &Themes {
     &cx.global::<Choices>().themes
 }
 
-pub fn notice(cx: &App) -> Option<&'static str> {
-    cx.global::<Choices>().notice
+pub fn notice(cx: &App) -> Option<&str> {
+    cx.global::<Choices>().notice.as_deref()
 }
 
-pub fn change(cx: &mut App, edit: impl FnOnce(&mut Themes)) {
+pub fn dismiss_notice(cx: &mut App) {
+    if notice(cx).is_some() {
+        cx.global_mut::<Choices>().notice = None;
+    }
+}
+
+pub fn change(cx: &mut App, edit: impl FnOnce(&mut Themes) -> String + Send + 'static) {
     let state = cx.global_mut::<Choices>();
-    edit(&mut state.themes);
-    state.notice = state
-        .store
-        .as_ref()
-        .and_then(|store| store.write(&state.themes.to_text()).err())
-        .map(|_| crate::model::text::appearance::WRITE_FAILED);
-    refresh(cx);
+    if state.store.is_none() {
+        let said = edit(&mut state.themes);
+        super::announce(&said, cx);
+        refresh(cx);
+        return;
+    }
+    state.pending.push_back(Box::new(edit));
+    write_next(cx);
+}
+
+fn write_next(cx: &mut App) {
+    let state = cx.global_mut::<Choices>();
+    if state.writing {
+        return;
+    }
+    let Some(edit) = state.pending.pop_front() else {
+        return;
+    };
+    if state.persistence == Persistence::ThisRun {
+        // Keep this run's choices together after a failed write.
+        for edit in std::iter::once(edit).chain(state.pending.drain(..)) {
+            edit(&mut state.themes);
+        }
+        state.notice = Some(words::write_failed(state.notice.take()));
+        super::announce(words::WRITE_FAILED, cx);
+        refresh(cx);
+        return;
+    }
+    let store = state.store.clone().expect("edits are queued for a store");
+    let fallback = state.themes.clone();
+    state.writing = true;
+    let write = crate::bridge::run_blocking(cx, move || store.change(fallback, edit));
+    cx.spawn(async move |cx| {
+        let changed = write.await;
+        cx.update(|cx| {
+            let state = cx.global_mut::<Choices>();
+            state.themes = changed.themes;
+            state.writing = false;
+            state.persistence = if changed.kept {
+                Persistence::Current
+            } else if changed.recovery.is_some() {
+                Persistence::ThisRun
+            } else {
+                Persistence::Unsaved
+            };
+            let recovery = changed
+                .recovery
+                .map(|(reason, path)| words::recovery(reason, &path));
+            if changed.kept {
+                state.seen = None;
+                if let Some(message) = recovery {
+                    state.notice = Some(message);
+                }
+            } else {
+                state.notice = Some(words::write_failed(
+                    recovery.or_else(|| state.notice.clone()),
+                ));
+            }
+            let said = if !changed.kept {
+                words::WRITE_FAILED.to_owned()
+            } else {
+                changed.said
+            };
+            super::announce(&said, cx);
+            refresh(cx);
+            write_next(cx);
+        });
+    })
+    .detach();
+}
+
+pub fn reload(cx: &mut App) {
+    let state = cx.global_mut::<Choices>();
+    if state.writing || state.persistence != Persistence::Current {
+        return;
+    }
+    let Some(store) = &state.store else {
+        return;
+    };
+    let (themes, recovered) = store.load();
+    let notice_changed = recovered != state.seen;
+    if notice_changed {
+        if let Some(reason) = recovered {
+            state.notice = Some(words::recovery(reason, &store.0));
+        }
+        state.seen = recovered;
+    }
+    if themes != state.themes || notice_changed {
+        state.themes = themes;
+        refresh(cx);
+    }
 }
 
 pub fn palette_for(appearance: Appearance, cx: &App) -> &Palette {
@@ -84,7 +185,10 @@ pub fn palette_for(appearance: Appearance, cx: &App) -> &Palette {
 }
 
 pub(super) fn init(cx: &mut App) {
-    cx.set_global(SystemAppearance(appearance(cx.window_appearance())));
+    cx.set_global(SystemAppearance {
+        known: appearance(cx.window_appearance()),
+        override_mode: Mode::System,
+    });
     kept_in(None, cx);
     Theme::update(cx, |theme| {
         // The outer ring is cut off on navigation rows, which clip their
@@ -93,10 +197,21 @@ pub(super) fn init(cx: &mut App) {
     });
 }
 
+// The component library composites this share of the field edge over the
+// surface behind the input and the normal outline button.
+const DARK_FIELD_SHARE: f32 = 0.30;
+
+pub fn derive(theme: &UserTheme, contrast: Contrast) -> Derived {
+    Palette::with_field(theme, contrast, |ground, edge| match theme.appearance() {
+        Appearance::Light => ground,
+        Appearance::Dark => ground.towards(edge, DARK_FIELD_SHARE),
+    })
+}
+
 fn configure(cx: &mut App) {
     let (scale, contrast) = (text_size::scale(cx), system::contrast(cx));
     let [light, dark] = [Appearance::Light, Appearance::Dark]
-        .map(|appearance| Palette::derive(&choices(cx).chosen(appearance), contrast).palette);
+        .map(|appearance| derive(&choices(cx).chosen(appearance), contrast).palette);
     cx.set_global(Palettes { light, dark });
     Theme::update(cx, |theme| {
         theme.light_theme = Rc::new(config(Appearance::Light, &light, scale));
@@ -117,10 +232,13 @@ pub fn follow_system<T: 'static>(window: &mut Window, cx: &mut Context<T>) -> Su
     apply(appearance(window.appearance()), cx);
     let look = window.observe_window_appearance(|window, cx| {
         system::read(cx);
-        apply(appearance(window.appearance()), cx);
+        if choices(cx).mode == Mode::System {
+            apply(appearance(window.appearance()), cx);
+        }
     });
     let wishes = cx.observe_window_activation(window, |_, window, cx| {
         if window.is_window_active() {
+            reload(cx);
             system::read(cx);
         }
     });
@@ -129,17 +247,33 @@ pub fn follow_system<T: 'static>(window: &mut Window, cx: &mut Context<T>) -> Su
 
 /// Applies a system appearance change to the person's choice.
 pub fn apply(appearance: Appearance, cx: &mut App) {
-    cx.set_global(SystemAppearance(appearance));
+    cx.global_mut::<SystemAppearance>().known = appearance;
     show(cx);
 }
 
 fn show(cx: &mut App) {
-    let appearance = choices(cx)
-        .mode
-        .appearance(cx.global::<SystemAppearance>().0);
+    let choice = choices(cx).mode;
+    if cx.global::<SystemAppearance>().override_mode != choice {
+        cx.global_mut::<SystemAppearance>().override_mode = choice;
+        cx.set_window_appearance(chrome_appearance(choice));
+        // The app may have stopped receiving system changes while it forced
+        // an appearance. Once released, ask for the current system value.
+        #[cfg(target_os = "macos")]
+        if choice == Mode::System {
+            cx.global_mut::<SystemAppearance>().known = appearance(cx.window_appearance());
+        }
+    }
+    let appearance = choice.appearance(cx.global::<SystemAppearance>().known);
     Theme::change(mode(appearance), None, cx);
 }
 
+fn chrome_appearance(choice: Mode) -> Option<WindowAppearance> {
+    match choice {
+        Mode::System => None,
+        Mode::Light => Some(WindowAppearance::Light),
+        Mode::Dark => Some(WindowAppearance::Dark),
+    }
+}
 /// The appearance in use.
 pub fn shown(cx: &App) -> Appearance {
     if cx.theme().is_dark() {
@@ -212,7 +346,6 @@ fn colors(palette: &Palette) -> ThemeConfigColors {
     colors.secondary = hex(palette.raised);
     colors.secondary_hover = hex(palette.hover);
     colors.secondary_active = hex(palette.selected);
-    colors.button = hex(palette.raised);
     colors.button_hover = hex(palette.hover);
     colors.button_active = hex(palette.selected);
 
@@ -276,7 +409,11 @@ mod tests {
             ] {
                 system::set_contrast(contrast, cx);
                 apply(appearance, cx);
-                let palette = Palette::of(appearance, contrast);
+                let derived = derive(
+                    &crate::model::themes::BuiltIn::neutral(appearance).theme(),
+                    contrast,
+                );
+                let palette = &derived.palette;
                 assert_eq!(super::super::palette(cx), palette);
                 let theme = cx.theme();
                 assert_eq!(theme.is_dark(), appearance == Appearance::Dark);
@@ -319,6 +456,64 @@ mod tests {
             text_size::set(100, cx);
             assert_eq!(f32::from(cx.theme().font_size), 16.);
         });
+    }
+
+    #[gpui_kit::test]
+    fn dark_fields_and_outline_buttons_keep_text_and_hints_readable(cx: &mut TestAppContext) {
+        use crate::model::themes::BuiltIn;
+        use gpui_kit::{rgb, Rgba};
+
+        cx.update(|cx| {
+            super::super::init(cx);
+            for built_in in [BuiltIn::NeutralDark, BuiltIn::Harbour, BuiltIn::Moss] {
+                for (contrast, minimum) in [(Contrast::Usual, 4.5), (Contrast::More, 7.)] {
+                    let p = derive(&built_in.theme(), contrast).palette;
+                    let mut theme = cx.theme().clone();
+                    theme.mode = ThemeMode::Dark;
+                    theme.apply_config(&Rc::new(config(Appearance::Dark, &p, 1.)));
+                    let fill = Rgba::from(theme.input_background());
+                    assert!((fill.a - DARK_FIELD_SHARE).abs() < 0.001);
+                    let border = rgb(p.control_edge.0);
+                    assert!(
+                        (fill.r - border.r).abs() < 0.003
+                            && (fill.g - border.g).abs() < 0.003
+                            && (fill.b - border.b).abs() < 0.003
+                    );
+                    assert_eq!(theme.button, theme.input_background());
+                    for ground in [p.canvas, p.raised, p.grouped, p.selected] {
+                        let pixel = rgb(ground.0).blend(fill);
+                        let [r, g, b] =
+                            [pixel.r, pixel.g, pixel.b].map(|c| (c * 255.).round() as u32);
+                        let actual = Rgb(r << 16 | g << 8 | b);
+                        let expected = ground.towards(p.control_edge, DARK_FIELD_SHARE);
+                        assert!(actual
+                            .0
+                            .to_be_bytes()
+                            .into_iter()
+                            .zip(expected.0.to_be_bytes())
+                            .all(|(a, b)| a.abs_diff(b) <= 1));
+                        assert!(
+                            p.ink.contrast(actual) >= minimum,
+                            "ink {built_in:?} {contrast:?}"
+                        );
+                        assert!(
+                            p.quiet.contrast(actual) >= minimum,
+                            "hint {built_in:?} {contrast:?}"
+                        );
+                    }
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn native_chrome_is_forced_only_for_an_explicit_mode() {
+        assert_eq!(chrome_appearance(Mode::System), None);
+        assert_eq!(
+            chrome_appearance(Mode::Light),
+            Some(WindowAppearance::Light)
+        );
+        assert_eq!(chrome_appearance(Mode::Dark), Some(WindowAppearance::Dark));
     }
 
     #[test]

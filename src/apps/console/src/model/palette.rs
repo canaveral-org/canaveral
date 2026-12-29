@@ -2,7 +2,7 @@
 
 use std::sync::OnceLock;
 
-use super::themes::{BuiltIn, Theme};
+use super::themes::{BuiltIn, Theme, ThemeError};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Appearance {
@@ -106,6 +106,7 @@ pub struct Palette {
 pub struct Derived {
     pub palette: Palette,
     pub adjusted: bool,
+    pub orange: Option<ThemeError>,
 }
 
 const BLACK: Rgb = Rgb(0);
@@ -131,18 +132,131 @@ impl Palette {
     }
 
     pub fn derive(theme: &Theme, contrast: Contrast) -> Derived {
+        Self::with_field(theme, contrast, |ground, _| ground)
+    }
+
+    pub(crate) fn with_field(
+        theme: &Theme,
+        contrast: Contrast,
+        field: impl Fn(Rgb, Rgb) -> Rgb,
+    ) -> Derived {
+        let mut seed = theme.clone();
+        let end = if theme.appearance() == Appearance::Dark {
+            WHITE
+        } else {
+            BLACK
+        };
+        let orange = |p: &Palette| {
+            [
+                p.ink,
+                p.action,
+                p.action_hover,
+                p.action_pressed,
+                p.focus,
+                p.selected,
+            ]
+            .into_iter()
+            .any(|colour| colour.is_change_orange() || colour.distance(p.change) < 0.08)
+        };
+        let mut refused = None;
+        if seed.text.is_change_orange() {
+            seed.text = end;
+            refused = Some(ThemeError::OrangeText);
+        }
+        if seed.accent.is_some_and(Rgb::is_change_orange) {
+            seed.accent = None;
+            refused = Some(ThemeError::OrangeAccent);
+        }
+        let mut palette = Self::fit_field(&seed, contrast, &field);
+        if orange(&palette) && seed.accent.take().is_some() {
+            refused = Some(ThemeError::OrangeAccent);
+            palette = Self::fit_field(&seed, contrast, &field);
+        }
+        if orange(&palette) {
+            refused = Some(ThemeError::OrangeText);
+            seed.text = end;
+            palette = Self::fit_field(&seed, contrast, &field);
+        }
+        // A chosen orange ground can tint a neutral selection towards the
+        // reserved colour. Use the plain neutral ground if that still happens.
+        if orange(&palette) {
+            seed.background = if end == WHITE { BLACK } else { WHITE };
+            palette = Self::fit_field(&seed, contrast, &field);
+        }
+        if BuiltIn::ALL
+            .into_iter()
+            .any(|built_in| built_in.theme() == *theme)
+        {
+            // The built-ins leave a larger gap around the waiting-change colour.
+            let change = palette.change;
+            let apart = |colour: Rgb| {
+                (0..=50)
+                    .map(|step| colour.towards(end, step as f32 / 50.))
+                    .find(|candidate| candidate.distance(change) >= 0.12)
+                    .unwrap_or(end)
+            };
+            palette.focus = apart(palette.focus);
+            palette.action = apart(palette.action);
+            palette.action_hover = apart(palette.action_hover);
+            palette.action_pressed = apart(palette.action_pressed);
+            palette.service = apart(palette.service);
+            palette.database = apart(palette.database);
+            palette.volume = apart(palette.volume);
+            palette.vm = apart(palette.vm);
+            palette.secret = apart(palette.secret);
+            palette.address = apart(palette.address);
+        }
+        Derived {
+            adjusted: palette.chrome != theme.background
+                || (refused != Some(ThemeError::OrangeText) && palette.ink != theme.text)
+                || (refused.is_none()
+                    && theme
+                        .accent
+                        .is_some_and(|accent| accent != palette.focus || accent != palette.action)),
+            palette,
+            orange: refused,
+        }
+    }
+
+    /// A dark field mixes a light edge into its surface. If even white cannot
+    /// be read on that mix, move the dark background a little further out.
+    fn fit_field(theme: &Theme, contrast: Contrast, field: &impl Fn(Rgb, Rgb) -> Rgb) -> Self {
+        let mut seed = theme.clone();
+        let minimum = contrast.levels().0;
+        for step in 0..50 {
+            seed.background = theme.background.towards(BLACK, step as f32 / 50.);
+            let palette = Self::derive_colours(&seed, contrast, field);
+            if theme.appearance() == Appearance::Light
+                || palette.grounds().iter().all(|ground| {
+                    let surface = field(*ground, palette.control_edge);
+                    palette.quiet.contrast(surface) >= minimum
+                        && palette.ink.contrast(surface) >= minimum
+                })
+            {
+                return palette;
+            }
+        }
+        seed.background = BLACK;
+        Self::derive_colours(&seed, contrast, field)
+    }
+
+    fn grounds(&self) -> [Rgb; 7] {
+        [
+            self.chrome,
+            self.canvas,
+            self.grouped,
+            self.raised,
+            self.hover,
+            self.selected,
+            self.tile,
+        ]
+    }
+
+    fn derive_colours(theme: &Theme, contrast: Contrast, field: &impl Fn(Rgb, Rgb) -> Rgb) -> Self {
         let dark = theme.appearance() == Appearance::Dark;
         let (end, outside) = if dark { (WHITE, BLACK) } else { (BLACK, WHITE) };
         let (text_level, edge_level) = contrast.levels();
-        let chosen = theme.background;
-        // When someone supplies the waiting-change orange, use the regular ink
-        // for that role. The same mark still means a waiting change in any theme.
-        let text = if theme.text == CHANGE {
-            end
-        } else {
-            theme.text
-        };
-        let accent = theme.accent.filter(|colour| *colour != CHANGE);
+        let (chosen, text, accent) = (theme.background, theme.text, theme.accent);
         let chrome = (0..=50)
             .map(|step| chosen.towards(outside, step as f32 / 50.))
             .find(|background| background.contrast(end) >= 14.)
@@ -182,7 +296,12 @@ impl Palette {
         let selected = chrome.towards(focus, selected_share);
         let tile = selected;
         let grounds = [chrome, canvas, grouped, raised, hover, selected, tile];
-        let ink = ink.readable(&grounds, end, text_level);
+        let control_edge = chrome.towards(ink, 0.3).readable(&grounds, end, edge_level);
+        let text_grounds = grounds
+            .into_iter()
+            .chain(grounds.map(|ground| field(ground, control_edge)))
+            .collect::<Vec<_>>();
+        let ink = ink.readable(&text_grounds, end, text_level);
         let focus = if accent.is_some() {
             focus.readable(&grounds, end, edge_level)
         } else {
@@ -190,8 +309,7 @@ impl Palette {
         };
         let quiet = ink
             .towards(chrome, 0.42)
-            .readable(&grounds, end, text_level);
-        let control_edge = chrome.towards(ink, 0.3).readable(&grounds, end, edge_level);
+            .readable(&text_grounds, end, text_level);
         let edge = if contrast == Contrast::More {
             control_edge
         } else {
@@ -228,11 +346,11 @@ impl Palette {
 
         let [good, warning, danger, service, database, volume, vm, secret] = if dark {
             [
-                0x4cc38a, 0xe0b13d, 0xf2756a, 0x7fb0f5, 0xf09a68, 0xb79af0, 0x5cc7c4, 0xe890d0,
+                0x4cc38a, 0xe0b13d, 0xf2756a, 0x7fb0f5, 0xcfa58f, 0xb79af0, 0x5cc7c4, 0xe890d0,
             ]
         } else {
             [
-                0x1f7a4a, 0x7d6200, 0xbf2f26, 0x2b5fb0, 0xa1440e, 0x7447b8, 0x0b6b6b, 0x97307f,
+                0x1f7a4a, 0x7d6200, 0xbf2f26, 0x2b5fb0, 0x7d5341, 0x7447b8, 0x0b6b6b, 0x97307f,
             ]
         }
         .map(|colour| Rgb(colour).readable(&grounds, end, text_level));
@@ -247,53 +365,65 @@ impl Palette {
             )
         };
 
-        Derived {
-            palette: Self {
-                chrome,
-                canvas,
-                grouped,
-                raised,
-                hover,
-                selected,
-                ink,
-                quiet,
-                action,
-                action_ink,
-                action_hover: action_state(0.08),
-                action_pressed: action_state(0.16),
-                edge,
-                control_edge,
-                focus,
-                warning: status(warning),
-                danger: status(danger),
-                warning_tint: tint(warning),
-                danger_tint: tint(danger),
-                alert_ink: outside,
-                good: status(good),
-                change: CHANGE.readable(&grounds, end, edge_level),
-                tile,
-                service,
-                database,
-                volume,
-                vm,
-                address: quiet,
-                secret,
-            },
-            adjusted: chrome != chosen
-                || ink != theme.text
-                || theme
-                    .accent
-                    .is_some_and(|accent| accent != focus || accent != action),
+        Self {
+            chrome,
+            canvas,
+            grouped,
+            raised,
+            hover,
+            selected,
+            ink,
+            quiet,
+            action,
+            action_ink,
+            action_hover: action_state(0.08),
+            action_pressed: action_state(0.16),
+            edge,
+            control_edge,
+            focus,
+            warning: status(warning),
+            danger: status(danger),
+            warning_tint: tint(warning),
+            danger_tint: tint(danger),
+            alert_ink: outside,
+            good: status(good),
+            change: CHANGE.readable(&grounds, end, edge_level),
+            tile,
+            service,
+            database,
+            volume,
+            vm,
+            address: quiet,
+            secret,
         }
     }
 
     /// Fits an additional provider colour to the surfaces it is drawn on.
     pub fn firm(&self, contrast: Contrast, colour: Rgb) -> Rgb {
-        colour.readable(
-            &[self.canvas, self.raised, self.tile],
-            self.alert_ink.opposite(),
-            contrast.levels().0,
-        )
+        let grounds = [
+            self.canvas,
+            self.raised,
+            self.grouped,
+            self.hover,
+            self.tile,
+        ];
+        let end = self.alert_ink.opposite();
+        let minimum = contrast.levels().1;
+        if contrast == Contrast::Usual {
+            return colour.readable(&grounds, end, minimum);
+        }
+        let tracks = grounds.map(|ground| ground.towards(self.ink, contrast.track()));
+        (0..=50)
+            .map(|step| colour.towards(end, step as f32 / 50.))
+            .find(|mark| {
+                grounds
+                    .iter()
+                    .all(|ground| mark.contrast(*ground) >= minimum)
+                    && tracks
+                        .iter()
+                        .all(|track| mark.contrast(track.towards(*mark, contrast.band(0.35))) >= 3.)
+            })
+            .unwrap_or(end)
     }
 }
 
@@ -337,7 +467,7 @@ impl Rgb {
         Self(0xffffff ^ self.0)
     }
 
-    fn luminance(self) -> f64 {
+    fn linear(self) -> [f64; 3] {
         static LINEAR: OnceLock<[f64; 256]> = OnceLock::new();
         let linear = LINEAR.get_or_init(|| {
             std::array::from_fn(|value| {
@@ -349,11 +479,39 @@ impl Rgb {
                 }
             })
         });
-        let [r, g, b] = [16, 8, 0].map(|shift| linear[(self.0 >> shift & 0xff) as usize]);
+        [16, 8, 0].map(|shift| linear[(self.0 >> shift & 0xff) as usize])
+    }
+
+    fn luminance(self) -> f64 {
+        let [r, g, b] = self.linear();
         r * 0.2126 + g * 0.7152 + b * 0.0722
     }
 
-    fn contrast(self, other: Self) -> f64 {
+    pub(crate) fn is_change_orange(self) -> bool {
+        self.distance(CHANGE) < 0.08
+    }
+
+    pub(crate) fn distance(self, other: Self) -> f64 {
+        let lab = |colour: Self| {
+            let [r, g, b] = colour.linear();
+            let l = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b).cbrt();
+            let m = (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b).cbrt();
+            let s = (0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b).cbrt();
+            [
+                0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+                1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+                0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s,
+            ]
+        };
+        lab(self)
+            .into_iter()
+            .zip(lab(other))
+            .map(|(a, b)| (a - b).powi(2))
+            .sum::<f64>()
+            .sqrt()
+    }
+
+    pub(crate) fn contrast(self, other: Self) -> f64 {
         ratio(self.luminance(), other.luminance())
     }
 
@@ -460,7 +618,10 @@ mod tests {
         for index in 0..2500 {
             let (background, text, accent) = (colour(), colour(), colour());
             let accent = if index % 4 == 0 { "" } else { &accent };
-            let theme = Theme::from_fields("Example", &background, &text, accent).unwrap();
+            let mut theme = BuiltIn::NeutralDark.theme();
+            theme.background = Rgb::from_hex(&background).unwrap();
+            theme.text = Rgb::from_hex(&text).unwrap();
+            theme.accent = Rgb::from_hex(accent);
             for contrast in [Contrast::Usual, Contrast::More] {
                 assert_palette(&theme, contrast);
             }
@@ -569,7 +730,9 @@ mod tests {
             for contrast in [Contrast::Usual, Contrast::More] {
                 let p = Palette::derive(&theme.theme(), contrast).palette;
                 let secret = hue(p.secret).expect("a colour and not a grey");
-                for other in [p.danger, p.warning, p.change, p.volume, p.service] {
+                for other in [
+                    p.danger, p.warning, p.change, p.volume, p.service, p.database, p.vm,
+                ] {
                     let apart = (secret - hue(other).unwrap()).abs();
                     let apart = apart.min(360. - apart);
                     let pair = format!("{} and {}", p.secret.hex(), other.hex());
@@ -585,7 +748,7 @@ mod tests {
         let mut orange = original.clone();
         orange.accent = Some(CHANGE);
         let derived = Palette::derive(&orange, Contrast::Usual);
-        assert!(derived.adjusted);
+        assert_eq!(derived.orange, Some(ThemeError::OrangeAccent));
         assert_eq!(
             derived.palette,
             Palette::derive(&original, Contrast::Usual).palette
@@ -595,6 +758,67 @@ mod tests {
         assert_ne!(p.ink, CHANGE);
         assert_ne!(p.action, CHANGE);
         assert_ne!(p.focus, CHANGE);
+    }
+
+    #[test]
+    fn built_in_actions_focus_selection_and_kinds_stay_apart_from_orange() {
+        use crate::model::look::Kind;
+        assert_eq!(
+            Kind::Database.color(Palette::of(Appearance::Light, Contrast::Usual)),
+            Rgb(0x7d5341)
+        );
+        assert_eq!(
+            Kind::Database.color(Palette::of(Appearance::Dark, Contrast::Usual)),
+            Rgb(0xcfa58f)
+        );
+        assert_eq!(BuiltIn::Clay.theme().accent, Some(Rgb(0x8f4a3e)));
+        for theme in BuiltIn::ALL {
+            for contrast in [Contrast::Usual, Contrast::More] {
+                let derived = Palette::derive(&theme.theme(), contrast);
+                assert_eq!(derived.orange, None, "{theme:?}");
+                let p = derived.palette;
+                let colours = [p.action, p.focus, p.selected]
+                    .into_iter()
+                    .chain(Kind::ALL.map(|kind| kind.color(&p)));
+                for colour in colours {
+                    let distance = colour.distance(p.change);
+                    assert!(
+                        distance >= 0.12,
+                        "{theme:?} {contrast:?}: {} vs {} ({distance:.3})",
+                        colour.hex(),
+                        p.change.hex()
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn orange_is_refused_even_when_contrast_moves_a_different_colour_to_it() {
+        for (accent, ink, expected) in [
+            ("#e6501b", "#ededee", ThemeError::OrangeAccent),
+            ("#44bbbb", "#e6501b", ThemeError::OrangeText),
+        ] {
+            assert_eq!(
+                Theme::from_fields("Example", "#131314", ink, accent),
+                Err(expected)
+            );
+        }
+        let mut seed = BuiltIn::NeutralDark.theme();
+        let starts_clear = (0x90..=0xe0)
+            .step_by(4)
+            .flat_map(|r| (0x10..=0x70).step_by(4).map(move |g| Rgb(r << 16 | g << 8)))
+            .filter(|rgb| !rgb.is_change_orange())
+            .find(|rgb| {
+                seed.accent = Some(*rgb);
+                Palette::derive(&seed, Contrast::More).orange == Some(ThemeError::OrangeAccent)
+            });
+        seed.accent =
+            Some(starts_clear.expect("contrast can move an accent into the reserved range"));
+        let palette = Palette::derive(&seed, Contrast::More).palette;
+        for colour in [palette.action, palette.focus, palette.selected] {
+            assert!(colour.distance(palette.change) >= 0.08);
+        }
     }
 
     #[test]

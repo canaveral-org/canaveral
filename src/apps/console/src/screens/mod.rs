@@ -127,6 +127,7 @@ pub struct Screens {
     connection: Entity<ConnectionScreen>,
     account: Option<Entity<AccountScreen>>,
     appearance: Option<Entity<appearance::AppearanceScreen>>,
+    showing_appearance: bool,
     installation: Option<Entity<InstallationScreen>>,
     organisations: Option<Entity<OrganisationsScreen>>,
     /// The last organisation visited.
@@ -168,6 +169,7 @@ impl Screens {
             connection: cx.new(|cx| ConnectionScreen::new(window, cx)),
             account: None,
             appearance: None,
+            showing_appearance: false,
             installation: None,
             organisations: None,
             organisation: None,
@@ -199,6 +201,11 @@ impl Screens {
 
     /// The screen of `route`, made now if this is its first visit.
     pub fn content(&mut self, route: Route, window: &mut Window, cx: &mut App) -> AnyElement {
+        let showing_appearance = route == Route::Appearance;
+        if self.showing_appearance && !showing_appearance {
+            kit::theme::dismiss_notice(cx);
+        }
+        self.showing_appearance = showing_appearance;
         if !matches!(route, Route::ProjectCanvas(..)) {
             change_dialog::canvas_owner(window, None, cx);
         }

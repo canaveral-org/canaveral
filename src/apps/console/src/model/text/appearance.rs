@@ -2,7 +2,7 @@
 
 use crate::model::{
     palette::Appearance,
-    themes::{Mode, ThemeError},
+    themes::{Mode, Recovery, ThemeError},
 };
 
 pub const TITLE: &str = "Appearance";
@@ -44,14 +44,39 @@ pub const SAMPLE_WAITING: (&str, &str) = ("api", "Not applied yet");
 pub const SAMPLE: &str =
     "Three blocks and a button in these colours: one healthy, one in trouble and one that waits.";
 pub const MOVED: &str = "Some colours were changed to stay readable.";
-pub const DAMAGED: &str = "The saved appearance could not be read. The neutral themes are in use.";
-pub const WRITE_FAILED: &str = "The appearance could not be saved on this computer.";
+pub const DAMAGED: &str = "Some saved appearance choices could not be read.";
+pub const WRITE_FAILED: &str = "This change lasts until you quit. It could not be saved.";
+pub const NEWER: &str = "A newer Console wrote these appearance choices.";
+pub const DISMISS: &str = "Dismiss";
+pub const ORANGE: &str = "Orange marks what is changed and not applied yet. Choose another colour.";
+pub const EDIT_CHANGED: &str =
+    "The original theme changed or was removed. Your edit was saved as a new theme.";
+pub const ALREADY_GONE: &str = "That theme changed or was already removed.";
 pub const COPIED: &str = "Theme copied.";
 pub const SAVED: &str = "Theme saved.";
 pub const DELETED: &str = "Theme deleted.";
-pub const SELECTED: &str = "Selected";
 pub const SECRET: &str = "Secret";
-pub const FAILED: &str = "Failed";
+
+pub fn recovery(reason: Recovery, path: &std::path::Path) -> String {
+    let what = match reason {
+        Recovery::Damaged => DAMAGED,
+        Recovery::Newer => NEWER,
+    };
+    format!("{what} The original is kept at {}.", path.display())
+}
+
+pub fn write_failed(detail: Option<String>) -> String {
+    detail.map_or_else(
+        || WRITE_FAILED.into(),
+        |detail| {
+            if detail.ends_with(WRITE_FAILED) {
+                detail
+            } else {
+                format!("{detail} {WRITE_FAILED}")
+            }
+        },
+    )
+}
 
 pub fn mode(mode: Mode) -> &'static str {
     match mode {
@@ -87,6 +112,7 @@ pub fn error(error: ThemeError) -> &'static str {
         ThemeError::Name => "Enter a name of 1 to 40 characters on one line.",
         ThemeError::Background => "Enter a background colour like #131314.",
         ThemeError::Text => "Enter a text colour like #ededee.",
+        ThemeError::OrangeText | ThemeError::OrangeAccent => ORANGE,
         ThemeError::Accent => "Enter an accent colour like #3fa7b5, or leave it out.",
     }
 }

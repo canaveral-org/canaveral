@@ -84,7 +84,7 @@ impl AppearanceScreen {
                     Choice::Own(index) => ElementId::from(("theme", index)),
                 };
                 let name = item.name().to_owned();
-                let palette = Palette::derive(&item, kit::system::contrast(cx)).palette;
+                let palette = theme::derive(&item, kit::system::contrast(cx)).palette;
                 let selected = choice == chosen;
                 let current = kit::palette(cx);
                 let surface = div()
@@ -115,8 +115,14 @@ impl AppearanceScreen {
                     name.clone(),
                     surface,
                     cx.listener(move |_, _, _, cx| {
-                        theme::change(cx, |themes| themes.select(choice));
-                        announce(&words::chosen(&name), cx);
+                        let (item, name) = (item.clone(), name.clone());
+                        theme::change(cx, move |themes| {
+                            if themes.select_theme(choice, &item) {
+                                words::chosen(&name)
+                            } else {
+                                words::ALREADY_GONE.into()
+                            }
+                        });
                         cx.notify();
                     }),
                 )
@@ -165,7 +171,7 @@ impl AppearanceScreen {
             .map(|(index, item)| {
                 let copied = item.clone();
                 let name = item.name().to_owned();
-                let deleted = name.clone();
+                let (edited, deleted) = (item.clone(), item.clone());
                 let mut row = vec![div().child(name.clone()).into_any_element()];
                 row.push(
                     kit::action(
@@ -174,7 +180,7 @@ impl AppearanceScreen {
                         Some(words::for_theme(words::EDIT, &name)),
                         true,
                         cx.listener(move |this, _, window, cx| {
-                            this.open(Edit::Existing(index), window, cx)
+                            this.open(Edit::Existing(edited.clone()), window, cx)
                         }),
                     )
                     .into_any_element(),
@@ -196,7 +202,7 @@ impl AppearanceScreen {
                         Some(words::for_theme(words::DELETE, &name)),
                         true,
                         cx.listener(move |_, _, window, cx| {
-                            open_delete(index, &deleted, &cx.entity(), window, cx)
+                            open_delete(&deleted, &cx.entity(), window, cx)
                         }),
                     )
                     .into_any_element(),
@@ -251,8 +257,10 @@ impl Render for AppearanceScreen {
                     label,
                     surface,
                     cx.listener(move |_, _, _, cx| {
-                        theme::change(cx, |themes| themes.mode = mode);
-                        announce(&words::chosen(label), cx);
+                        theme::change(cx, move |themes| {
+                            themes.mode = mode;
+                            words::chosen(label)
+                        });
                         cx.notify();
                     }),
                 )
@@ -274,7 +282,21 @@ impl Render for AppearanceScreen {
                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                     .child(words::TITLE),
             )
-            .children(theme::notice(cx).map(|notice| message("appearance-notice", notice, cx)))
+            .children(theme::notice(cx).map(|notice| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(message("appearance-notice", notice, cx))
+                    .child(kit::button(
+                        "dismiss-appearance-notice",
+                        words::DISMISS,
+                        cx.listener(|_, _, _, cx| {
+                            theme::dismiss_notice(cx);
+                            cx.notify();
+                        }),
+                    ))
+            }))
             .child(kit::wide_section(
                 "light-dark",
                 words::LIGHT_AND_DARK,
@@ -358,7 +380,7 @@ fn block((name, state): (&'static str, &'static str), tone: Option<Tone>, p: &Pa
 /// A piece of a project in the colours of `item`: what does well, what is in
 /// trouble, what waits, and the main button.
 fn preview(item: &Theme, cx: &App) -> impl IntoElement {
-    let derived = Palette::derive(item, kit::system::contrast(cx));
+    let derived = theme::derive(item, kit::system::contrast(cx));
     let p = derived.palette;
     let sample = div()
         .id("theme-sample")
@@ -402,10 +424,10 @@ fn preview(item: &Theme, cx: &App) -> impl IntoElement {
     )
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Edit {
     New,
-    Existing(usize),
+    Existing(Theme),
     Import,
 }
 
@@ -426,8 +448,8 @@ impl Editor {
                 cx,
             )]
         } else {
-            let theme = match edit {
-                Edit::Existing(index) => theme::choices(cx).theme(Choice::Own(index)),
+            let theme = match &edit {
+                Edit::Existing(item) => Some(item.clone()),
                 _ => None,
             };
             let name = theme
@@ -470,13 +492,27 @@ impl Editor {
 
     fn item(&self, preview: bool, cx: &App) -> Result<Theme, ThemeError> {
         let value = |index: usize| self.fields[index].value(cx);
-        match self.edit {
+        let item = match self.edit {
             Edit::Import => Theme::from_text(&value(0)),
             _ => {
                 let name = value(0);
                 let name = if preview { words::PREVIEW } else { &name };
                 Theme::from_fields(name, &value(1), &value(2), &value(3))
             }
+        }?;
+        match theme::derive(&item, kit::system::contrast(cx)).orange {
+            Some(error) => Err(error),
+            None => Ok(item),
+        }
+    }
+
+    fn error_field(&self, error: ThemeError) -> usize {
+        match (&self.edit, error) {
+            (Edit::Import, _) | (_, ThemeError::Name) => 0,
+            (_, ThemeError::Background) => 1,
+            (_, ThemeError::Text | ThemeError::OrangeText) => 2,
+            (_, ThemeError::Accent | ThemeError::OrangeAccent) => 3,
+            _ => 0,
         }
     }
 
@@ -487,23 +523,22 @@ impl Editor {
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.item(false, cx) {
             Ok(item) => {
-                let index = match self.edit {
-                    Edit::Existing(index) => Some(index),
+                let original = match &self.edit {
+                    Edit::Existing(original) => Some(original.clone()),
                     Edit::New | Edit::Import => None,
                 };
-                theme::change(cx, |themes| themes.save(index, item));
+                theme::change(cx, move |themes| {
+                    if themes.save_edit(original.as_ref(), item) {
+                        words::SAVED.into()
+                    } else {
+                        words::EDIT_CHANGED.into()
+                    }
+                });
                 kit::close_dialog(window, cx);
-                announce(words::SAVED, cx);
             }
             Err(error) => {
                 self.tried = true;
-                let index = match (self.edit, error) {
-                    (Edit::Import, _) | (_, ThemeError::Name) => 0,
-                    (_, ThemeError::Background) => 1,
-                    (_, ThemeError::Text) => 2,
-                    (_, ThemeError::Accent) => 3,
-                    _ => 0,
-                };
+                let index = self.error_field(error);
                 self.fields[index].focus(window, cx);
                 self.fields[index].reveal_in(&self.scroll);
                 kit::announce(words::error(error), cx);
@@ -516,34 +551,32 @@ impl Editor {
 impl Render for Editor {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let sample = self.preview(cx);
-        let error = if self.tried {
-            self.item(false, cx).err()
-        } else {
-            None
-        };
+        let error = self.item(false, cx).err().filter(|error| {
+            self.tried || matches!(error, ThemeError::OrangeText | ThemeError::OrangeAccent)
+        });
         div()
             .flex()
             .flex_col()
             .gap_3()
             .children(matches!(self.edit, Edit::Import).then(|| kit::quiet(words::PASTE, cx)))
-            .children(self.fields.iter().map(|field| field.render(cx)))
-            .children(error.map(|error| kit::quiet(words::error(error), cx)))
+            .children(self.fields.iter().enumerate().map(|(index, field)| {
+                let error = error
+                    .filter(|error| index == self.error_field(*error))
+                    .map(words::error);
+                field.render_with_error(false, error, cx)
+            }))
             .children(sample.map(|item| preview(&item, cx)))
     }
 }
 
-fn message(id: &'static str, text: &'static str, cx: &App) -> impl IntoElement {
+fn message(id: &'static str, text: &str, cx: &App) -> impl IntoElement {
     div()
-        .child(kit::quiet(text, cx))
-        .child(kit::announcement(id, text))
+        .child(kit::quiet(text.to_owned(), cx))
+        .child(kit::announcement(id, text.to_owned()))
 }
 fn copy(item: &Theme, cx: &mut App) {
     kit::copy(&item.to_text(), cx);
     kit::announce(words::COPIED, cx);
-}
-
-fn announce(success: &str, cx: &mut App) {
-    kit::announce(theme::notice(cx).unwrap_or(success), cx);
 }
 
 struct Delete {
@@ -561,24 +594,25 @@ impl Render for Delete {
 }
 
 fn open_delete(
-    index: usize,
-    name: &str,
+    original: &Theme,
     page: &Entity<AppearanceScreen>,
     window: &mut Window,
     cx: &mut App,
 ) {
     let content = cx.new(|_| Delete {
-        question: words::delete(name),
+        question: words::delete(original.name()),
     });
     let focus = cx.focus_handle();
     let cancel = focus.clone();
     let page = page.downgrade();
+    let original = original.clone();
     kit::open_dialog_with_footer(
         words::DELETE_TITLE,
         content.into(),
         |_| true,
         move |_| {
             let page = page.clone();
+            let original = original.clone();
             Some(
                 kit::row(
                     "delete-theme-actions",
@@ -592,9 +626,15 @@ fn open_delete(
                             words::DELETE,
                             true,
                             move |_, window, cx| {
-                                theme::change(cx, |themes| themes.delete(index));
+                                let original = original.clone();
+                                theme::change(cx, move |themes| {
+                                    if themes.delete_theme(&original) {
+                                        words::DELETED.into()
+                                    } else {
+                                        words::ALREADY_GONE.into()
+                                    }
+                                });
                                 kit::close_dialog(window, cx);
-                                announce(words::DELETED, cx);
                                 if let Some(page) = page.upgrade() {
                                     page.update(cx, |_, cx| cx.notify());
                                 }

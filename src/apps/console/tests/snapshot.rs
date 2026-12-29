@@ -19,6 +19,10 @@ mod samples;
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn main() {
+    if std::env::var_os("CANAVERAL_WAITING_PIXELS_ONLY").is_some() {
+        waiting_pictures();
+        return;
+    }
     use std::collections::HashSet;
 
     use canaveral_console::model::{
@@ -214,6 +218,7 @@ fn main() {
     println!("snapshot: drew {} images", images.len() + 2);
     canvas_pictures();
     project_pictures();
+    waiting_pictures();
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -415,4 +420,161 @@ fn canvas_pictures() {
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn main() {
     println!("snapshot: not run, because the renderer is only tried on macOS and Linux");
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn waiting_pictures() {
+    use canaveral_console::{
+        canvas::ConnectionState,
+        kit,
+        model::{
+            palette::{Appearance, Contrast, Palette, Rgb},
+            route::Route,
+            text::appearance as words,
+            themes::BuiltIn,
+        },
+    };
+    use gpui_kit::test::TestWindowExt as _;
+    use render::{render, FakeService, FakeSession, Snapshot, Step};
+
+    let output = std::env::var_os("CANAVERAL_THEME_SNAPSHOTS").map(std::path::PathBuf::from);
+    if let Some(output) = &output {
+        std::fs::create_dir_all(output).unwrap();
+    }
+    let save = |image: &image::RgbaImage, name: &str| {
+        if let Some(output) = &output {
+            image.save(output.join(name)).unwrap();
+        }
+    };
+    let rgba = |Rgb(value): Rgb| {
+        let [_, r, g, b] = value.to_be_bytes();
+        [r, g, b, 255]
+    };
+    let appearance = Appearance::Dark;
+    let change = rgba(Palette::of(appearance, Contrast::Usual).change);
+    for selected in [false, true] {
+        let (mut cx, window, view) =
+            canvas::open(samples::sample(), appearance, (1000, 720)).unwrap();
+        let change = cx.update(|cx| rgba(kit::palette(cx).change));
+        cx.simulate_window_scale_factor_change(window, 2.);
+        cx.update_window(window, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                let canvas = view.canvas();
+                let start = canvas
+                    .visible_connections()
+                    .find_map(|(id, line)| {
+                        matches!(canvas.connection_state(id), Some(ConnectionState::Draft))
+                            .then_some(line.start.block)
+                    })
+                    .expect("the sample has one waiting connection");
+                view.select(selected.then_some(start), cx);
+            });
+            window.render_frame(cx);
+        })
+        .unwrap();
+        let image = cx.capture_screenshot(window).unwrap();
+        let name = if selected {
+            "selected waiting line"
+        } else {
+            "waiting line"
+        };
+        assert!(
+            image.pixels().any(|pixel| pixel.0 == change),
+            "{name} lacks the change colour"
+        );
+    }
+
+    let route = render::detail("canvas").unwrap();
+    let mut snapshot = Snapshot {
+        route,
+        appearance,
+        contrast: Contrast::Usual,
+        session: FakeSession::SignedIn,
+        service: FakeService::Healthy,
+        panel: false,
+        logs: false,
+        offline_logs: false,
+        text_size: 100,
+        size: (1400, 900),
+        scale: 1.,
+        machines: None,
+        projects: None,
+        steps: ["New service", "Look up", "Add to the canvas"]
+            .into_iter()
+            .enumerate()
+            .flat_map(|(i, label)| {
+                let click = Step::Click(label.into());
+                if i == 0 {
+                    vec![click, Step::Type("nginx:1.29".into())]
+                } else {
+                    vec![click]
+                }
+            })
+            .collect(),
+        blocks: 3,
+        reported: false,
+        vms: 0,
+        lone: false,
+        canvas_databases: false,
+    };
+    let queued = render(&snapshot).unwrap();
+    save(&queued, "waiting-neutral-dark.png");
+    let matches = |x, y| queued.get_pixel(x, y).0 == change;
+    assert!(
+        (834..queued.height()).any(|y| (80..150).any(|x| matches(x, y))),
+        "waiting bar mark lacks the change colour"
+    );
+    let points = queued
+        .enumerate_pixels()
+        .filter(|(_, y, pixel)| *y < 822 && pixel.0 == change)
+        .map(|(x, y, _)| (x, y))
+        .collect::<Vec<_>>();
+    let (left, right) = (
+        points.iter().map(|(x, _)| *x).min().unwrap_or_default(),
+        points.iter().map(|(x, _)| *x).max().unwrap_or_default(),
+    );
+    assert!(
+        right.saturating_sub(left) > 40,
+        "waiting block edge lacks the change colour"
+    );
+    assert!(
+        points
+            .iter()
+            .any(|&(x, y)| (0..3).all(|dx| (0..3).all(|dy| matches(x + dx, y + dy)))),
+        "waiting block mark lacks the change colour"
+    );
+
+    if output.is_none() {
+        return;
+    }
+    snapshot.appearance = Appearance::Light;
+    snapshot.steps.insert(0, Step::Theme(BuiltIn::Clay));
+    save(&render(&snapshot).unwrap(), "waiting-clay.png");
+
+    snapshot.route = render::detail("service").unwrap();
+    snapshot.steps.clear();
+    snapshot.service = FakeService::Filling;
+    save(&render(&snapshot).unwrap(), "light-service-charts.png");
+
+    snapshot.route = Route::Appearance;
+    snapshot.service = FakeService::Mixed;
+    snapshot.steps = vec![Step::DamagedAppearance, Step::Click(words::CLAY.into())];
+    save(&render(&snapshot).unwrap(), "appearance-damaged.png");
+
+    snapshot.appearance = Appearance::Dark;
+    snapshot.steps = vec![
+        Step::Click(words::ADD.into()),
+        Step::Type("Evening".into()),
+        Step::Focus(words::ACCENT.into()),
+        Step::Type("#e6501b".into()),
+        Step::Focus(words::SAVE.into()),
+        Step::Press("enter".into()),
+    ];
+    save(&render(&snapshot).unwrap(), "editor-refused-orange.png");
+    snapshot.size = (720, 480);
+    snapshot.text_size = 200;
+    snapshot.contrast = Contrast::More;
+    snapshot.steps[0] = Step::Focus(words::ADD.into());
+    snapshot.steps.insert(1, Step::Press("enter".into()));
+    save(&render(&snapshot).unwrap(), "failed-save-200.png");
 }

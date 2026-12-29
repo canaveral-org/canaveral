@@ -8861,6 +8861,19 @@ coverage:
           - appearance::themes_can_be_made_changed_copied_and_deleted_with_keys
           - appearance::copying_and_pasting_theme_text_validates_before_saving
           - appearance::appearance_survives_a_restart_and_recovers_from_a_damaged_file
+          - appearance::a_failed_save_at_the_largest_text_shows_the_error_below_its_field
+          - appearance::a_second_console_sees_choices_after_its_window_becomes_active
+          - canaveral_console::model::themes::review_tests::damaged_entries_leave_the_other_themes_and_remap_the_choice
+          - canaveral_console::model::themes::review_tests::names_need_visible_text_and_cannot_change_direction
+          - canaveral_console::model::themes::review_tests::stale_edits_and_deletes_use_the_original_and_renames_keep_selection
+          - canaveral_console::model::palette::tests::built_in_actions_focus_selection_and_kinds_stay_apart_from_orange
+          - canaveral_console::model::palette::tests::orange_is_refused_even_when_contrast_moves_a_different_colour_to_it
+          - canaveral_console::kit::theme::tests::dark_fields_and_outline_buttons_keep_text_and_hints_readable
+          - canaveral_console::kit::theme::tests::native_chrome_is_forced_only_for_an_explicit_mode
+          - canaveral_console::kit::theme_store::tests::only_owned_regular_files_that_others_cannot_write_are_read
+          - canaveral_console::kit::theme_store::tests::recovery_never_replaces_an_old_backup_or_the_only_original
+          - canaveral_console::kit::theme_store::tests::competing_writes_merge_and_wait_at_most_about_a_second
+          - canaveral_console::kit::hue::tests::chart_marks_keep_amber_distinct_from_warning
   - capabilities:
       - feature:console-shared-pieces
     checks:

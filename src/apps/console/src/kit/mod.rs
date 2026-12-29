@@ -655,6 +655,15 @@ impl Field {
     }
 
     pub fn render_in(&self, full: bool, cx: &App) -> impl IntoElement {
+        self.render_with_error(full, None, cx)
+    }
+
+    pub fn render_with_error(
+        &self,
+        full: bool,
+        error: Option<&'static str>,
+        cx: &App,
+    ) -> impl IntoElement {
         let note = self.note(cx);
         let input = match &self.state {
             FieldState::Line { input, secret, .. } => Input::new(input)
@@ -705,6 +714,16 @@ impl Field {
                     .text_color(cx.theme().muted_foreground),
             )
             .child(input)
+            .children(error.map(|error| {
+                div()
+                    .id("field-error")
+                    .test_support()
+                    .role(Role::Label)
+                    .aria_label(error)
+                    .text_sm()
+                    .text_color(cx.theme().foreground)
+                    .child(error)
+            }))
             .children(note.map(|note| {
                 Label::new(note)
                     .id("lines")
