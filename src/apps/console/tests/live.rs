@@ -418,6 +418,55 @@ async fn detail_titles_keep_their_name_only_for_the_same_read_scope(cx: &mut Tes
 }
 
 #[gpui_kit::test]
+async fn detail_titles_survive_temporary_failures_but_clear_on_refusal(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    let (_window, _shell) = open(cx, fixture.connection()).await;
+    settle(cx);
+    let id = LAB.parse().unwrap();
+    for status in [429, 503, 403, 404, 401] {
+        fixture.api.reply(
+            "getOrganisation",
+            FakeResponse::new(200, common::organisation()),
+        );
+        let read = cx.update(|cx| live::organisation(id, cx));
+        settle(cx);
+        assert_eq!(
+            cx.update(|cx| read.read(cx).detail_name(cx).unwrap().to_owned()),
+            "Example Lab"
+        );
+
+        fixture.api.reply(
+            "getOrganisation",
+            FakeResponse::problem(
+                status,
+                if status == 401 {
+                    "unauthenticated"
+                } else {
+                    "unavailable"
+                },
+            ),
+        );
+        read.update(cx, |live, cx| live.reload(cx));
+        settle(cx);
+        assert_eq!(
+            cx.update(|cx| read.read(cx).detail_name(cx).map(str::to_owned)),
+            matches!(status, 429 | 503).then(|| "Example Lab".to_owned())
+        );
+        if matches!(status, 429 | 503) {
+            let retry = fixture.api.reply_later("getOrganisation");
+            read.update(cx, |live, cx| live.reload(cx));
+            assert_eq!(
+                cx.update(|cx| read.read(cx).detail_name(cx).map(str::to_owned)),
+                Some("Example Lab".into())
+            );
+            retry.send(FakeResponse::new(200, common::organisation()));
+            settle(cx);
+        }
+    }
+}
+
+#[gpui_kit::test]
 async fn a_newer_read_replaces_an_older_one(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     fixture

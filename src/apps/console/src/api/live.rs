@@ -345,9 +345,15 @@ impl<T: Send + 'static> Live<T> {
                 let status = answer.as_ref().err().and_then(Error::status);
                 this.refused = matches!(status, Some(403 | 404));
                 let delay = delay.map(|delay| if answer.is_ok() { this.every } else { delay });
-                this.name = this
-                    .name_of
-                    .and_then(|name| answer.as_ref().ok().map(|value| name(value).to_owned()));
+                match &answer {
+                    Ok(value) => this.name = this.name_of.map(|name| name(value).to_owned()),
+                    Err(error)
+                        if !error.is_transient() || matches!(status, Some(401 | 403 | 404)) =>
+                    {
+                        this.name = None
+                    }
+                    Err(_) => {}
+                }
                 this.state = LiveState::answered(
                     answer.map_err(|error| (this.describe)(&error)),
                     this.is_empty,
