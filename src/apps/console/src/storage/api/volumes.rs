@@ -32,6 +32,7 @@ pub fn create_volume(
             node_id: machine,
         }),
         size_bytes: bytes,
+        snapshot_id: None,
     };
     let call = client(cx)?.create_volume(organisation, project, id, spec);
     Ok((send(call, false, reload, cx), id))

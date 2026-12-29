@@ -460,6 +460,7 @@ async fn provision_pair(member: &str) -> (Fixture, super::StorageHost<FakeVolume
         &f.store,
         f.owner,
         Mutation::CreateVolume {
+            snapshot_id: None,
             manager: Default::default(),
             object,
             spec: VolumeSpec {

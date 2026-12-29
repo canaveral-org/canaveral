@@ -2,7 +2,7 @@
 //! gives the same plan, in the same order and the same words.
 
 use crate::{
-    live::{resource_id, stack_id, ATTEMPTS},
+    live::{made_as, stack_id},
     model::{Setting, Settings},
     Bytes, Container, File, Kind, Live, Manager, Resource, Route, Service, Volume,
 };
@@ -25,6 +25,8 @@ pub struct Support {
     /// Volumes with a name and a manager.
     pub volumes: bool,
     pub environment: bool,
+    /// Ports that are open to people's own devices.
+    pub clients: bool,
     pub internet: bool,
     pub secrets: bool,
 }
@@ -70,6 +72,11 @@ pub struct Step {
     /// The service is stopped while it changes, because all of its replicas
     /// have to be gone before it can have another size or architecture.
     pub stops: bool,
+    /// New volumes that a service gets while it had others, so it starts
+    /// without the data that it has now.
+    pub empty_volumes: Vec<String>,
+    /// Volumes that a service has now and no longer has after this.
+    pub lost_volumes: Vec<String>,
     /// Where the resource is in the file.
     pub line: Option<usize>,
 }
@@ -98,6 +105,8 @@ pub enum Reason {
     Published,
     CannotShrink,
     StillInFile,
+    /// A volume has another name than the file, which would make a new one.
+    Renamed,
     /// A choice names something that is not there.
     NothingToChoose,
 }
@@ -226,6 +235,7 @@ pub fn plan(file: &File, project: Uuid, live: &Live, support: Support, choices: 
     planner.compare(Kind::Volume, &stack.volumes, &live.volumes, shrinks);
     planner.compare(Kind::Service, &stack.services, &live.services, |_, _| None);
     planner.stops(&live.services);
+    planner.empty_volumes(live);
     planner.compare(Kind::Route, &stack.routes, &live.routes, |_, _| None);
     // Nothing is removed before what replaces it exists, and nothing while
     // something that is also going still uses it.
@@ -254,6 +264,14 @@ fn shape(service: &Service) -> impl PartialEq {
         sum(|container| container.disk.0),
         sum(|container| container.gpu_memory.0),
     )
+}
+
+/// The volumes of a service with their directories.
+fn mounts(service: &Service) -> impl Iterator<Item = (&String, &String)> {
+    service
+        .containers
+        .values()
+        .flat_map(|container| &container.volumes)
 }
 
 struct Planner<'a> {
@@ -314,6 +332,9 @@ impl Planner<'_> {
                 if !spec.environment.is_empty() && !support.environment {
                     missing.push((format!("{at}.environment"), "environment variables"));
                 }
+                if !spec.clients.is_empty() && !support.clients {
+                    missing.push((format!("{at}.clients"), "ports that are open to clients"));
+                }
                 if !spec.secrets.is_empty() && !support.secrets {
                     missing.push((format!("{at}.secrets"), "secrets"));
                 }
@@ -355,6 +376,8 @@ impl Planner<'_> {
                             changes,
                             replaces: None,
                             stops: false,
+                            empty_volumes: Vec::new(),
+                            lost_volumes: Vec::new(),
                             line,
                         });
                         continue;
@@ -457,6 +480,8 @@ impl Planner<'_> {
             changes,
             replaces,
             stops: false,
+            empty_volumes: Vec::new(),
+            lost_volumes: Vec::new(),
             line,
         });
     }
@@ -472,6 +497,79 @@ impl Planner<'_> {
                 // Its size is not known, so this can be more than it needs.
                 Err(_) => !row.stopped,
             };
+        }
+    }
+
+    /// A volume is found by its name. With another name it would stay behind,
+    /// and its service would start with a new and empty one.
+    fn empty_volumes(&mut self, live: &Live) {
+        let wanted = &self.file.stack;
+        let new: BTreeSet<String> = self
+            .steps
+            .iter()
+            .filter(|step| step.kind == Kind::Volume && step.action == Action::Create)
+            .map(|step| step.name.clone())
+            .collect();
+        // Volumes of this stack that the file does not have.
+        let left: Vec<_> = live
+            .volumes
+            .iter()
+            .filter(|row| {
+                self.mine(row) && !row.deleting && !wanted.volumes.contains_key(&row.name)
+            })
+            .collect();
+        // Each new name, with the name of the volume that was made for it.
+        let mut renamed: BTreeMap<String, String> = BTreeMap::new();
+        for name in &new {
+            let made = |row: &&&Resource<Volume>| made_as(self.stack, Kind::Volume, name, row.id);
+            if let Some(row) = left.iter().find(made) {
+                renamed.insert(name.clone(), row.name.clone());
+            }
+        }
+        for step in &mut self.steps {
+            let row = live.services.iter().find(|row| Some(row.id) == step.id);
+            let (Some(row), Some(service)) = (row, wanted.services.get(&step.name)) else {
+                continue;
+            };
+            let gets: Vec<_> = mounts(service)
+                .filter(|(name, _)| new.contains(*name))
+                .collect();
+            let Ok(now) = &row.spec else {
+                // What it has is not known, so it may have data.
+                step.empty_volumes = gets.iter().map(|(name, _)| (*name).clone()).collect();
+                continue;
+            };
+            // The ID of an adopted volume does not tell its first name. That a
+            // person changed it, and its directory, do.
+            for (name, directory) in &gets {
+                let before = mounts(now).find(|(before, place)| {
+                    let changed =
+                        |row: &&Resource<Volume>| row.name == **before && row.drift.is_some();
+                    place == directory && left.iter().any(changed)
+                });
+                if let Some((before, _)) = before {
+                    renamed
+                        .entry((*name).clone())
+                        .or_insert_with(|| before.clone());
+                }
+            }
+            let stays = |name: &String| mounts(service).any(|(kept, _)| kept == name);
+            let lost: BTreeSet<_> = mounts(now)
+                .map(|(name, _)| name.clone())
+                .filter(|name| !stays(name))
+                .collect();
+            step.lost_volumes = lost.into_iter().collect();
+            if !step.lost_volumes.is_empty() {
+                step.empty_volumes = gets.iter().map(|(name, _)| (*name).clone()).collect();
+            }
+        }
+        for (name, now) in renamed {
+            let line = Some(self.file.line(&section(Kind::Volume, &name)));
+            let why = format!(
+                "would be new and empty, because the volume with the data is called {now:?} now. \
+                 Write that name in the file, or rename the volume back"
+            );
+            self.block(Reason::Renamed, Kind::Volume, &name, line, &why);
         }
     }
 
@@ -553,6 +651,8 @@ impl Planner<'_> {
                 changes: Vec::new(),
                 replaces: None,
                 stops: false,
+                empty_volumes: Vec::new(),
+                lost_volumes: Vec::new(),
                 line: None,
             });
         }
@@ -644,9 +744,7 @@ impl Planner<'_> {
 
     /// Whether this stack made it and nothing manages it now.
     fn released<T>(&self, kind: Kind, row: &Resource<T>) -> bool {
-        row.manager == Manager::Direct
-            && (0..ATTEMPTS)
-                .any(|attempt| resource_id(self.stack, kind, &row.name, attempt) == row.id)
+        row.manager == Manager::Direct && made_as(self.stack, kind, &row.name, row.id)
     }
 
     fn has<T>(&self, kind: Kind, live: &[Resource<T>], name: &str) -> bool {
@@ -738,12 +836,15 @@ impl Plan {
         self.state != State::Blocked
     }
 
-    /// Whether something that runs is removed, or stops while it changes. Ask
-    /// before applying such a plan.
+    /// Whether something that runs is removed, stops while it changes, or
+    /// loses the data that it has now. Ask before applying such a plan.
     pub fn interrupts(&self) -> bool {
-        self.steps
-            .iter()
-            .any(|step| step.stops || step.action == Action::Remove)
+        self.steps.iter().any(|step| {
+            step.stops
+                || !step.empty_volumes.is_empty()
+                || !step.lost_volumes.is_empty()
+                || step.action == Action::Remove
+        })
     }
 
     /// Whether the project already matches the file.

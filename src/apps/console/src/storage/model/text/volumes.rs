@@ -181,6 +181,7 @@ fn condition(condition: &VolumeCondition) -> Option<(u8, Tone, String)> {
         ProvisionPending => (2, Tone::Busy, "Being made"),
         AttachmentPending => (2, Tone::Busy, "Being attached"),
         GrowthPending => (2, Tone::Busy, "Growing"),
+        RestorePending => (2, Tone::Busy, "Being filled from a snapshot"),
         DeletionPending => (3, Tone::Busy, REMOVING),
         DetachUnconfirmed => (4, Tone::Warning, "Its old machine still holds it"),
         StaleCopy => (4, Tone::Warning, "An old copy is left on a machine"),

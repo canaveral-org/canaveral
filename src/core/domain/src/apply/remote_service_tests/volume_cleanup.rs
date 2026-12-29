@@ -357,6 +357,27 @@ fn running_volume_explains_lost_contact_without_withdrawing_the_writer() {
 }
 
 #[test]
+fn a_host_that_became_a_control_node_explains_lost_contact() {
+    let mut f = service_with_volume();
+    f.attach();
+    let mut host = fixture_node(&f.tx, SECOND);
+    host.cluster.roles.control = true;
+    put_node(&mut f.tx, host.clone());
+    let later = maintenance::clock(&f.tx).unwrap().at + 5;
+    maintenance::advance(&mut f.tx, later).unwrap();
+    // A control node that serves its own volumes explains them itself.
+    assert_volume_wait(&f, None);
+    host.inventory
+        .features
+        .insert(EXECUTOR_VOLUMES_FEATURE.into());
+    put_node(&mut f.tx, host);
+    assert_volume_wait(
+        &f,
+        Some("Replica 0 is waiting for contact with the node that holds its volume."),
+    );
+}
+
+#[test]
 fn edited_service_explains_lost_contact_until_the_old_writer_can_retire() {
     for (running, keep_volume) in [(true, true), (true, false), (false, true), (false, false)] {
         let mut f = service_with_volume();

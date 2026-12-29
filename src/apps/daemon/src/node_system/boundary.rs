@@ -9,12 +9,15 @@
 
 use super::{
     details::{LogRequest, Service},
-    look, plain, Answer, GoBack, Health, HealthState, Hours, Install, Order, Request, ServiceOrder,
-    System, Track, UpdateSettings, Updates, GO_BACK, HARDWARE, LOG, REQUEST_BYTES, RESTART,
-    RESTART_SERVICE, SERVICES, SHUT_DOWN, SOCKET, UPDATE, UPDATE_SETTINGS,
+    look,
+    network::Network,
+    plain, Answer, GoBack, Health, HealthState, Hours, Install, Order, Request, ServiceOrder,
+    System, Track, UpdateSettings, Updates, GO_BACK, HARDWARE, LOG, NETWORK, REQUEST_BYTES,
+    RESTART, RESTART_SERVICE, SERVICES, SHUT_DOWN, SOCKET, UPDATE, UPDATE_SETTINGS,
 };
 use nix::sys::socket::{getsockopt, sockopt::PeerCredentials};
-use serde::de::DeserializeOwned;
+use serde::{de::DeserializeOwned, Deserialize};
+use serde_json::{json, Value};
 use std::{
     fs,
     io::{self, BufRead, BufReader, Read, Write},
@@ -60,6 +63,8 @@ const UPDATE_UNIT: &str = "canaveral-os-update-now.service";
 const LOOK_UNIT: &str = "canaveral-os-update.service";
 /// Starts the previous version again, and skips the present one from then on.
 const GO_BACK_UNIT: &str = "canaveral-os-go-back.service";
+/// Where the part of the system listens that changes the network.
+const NETWORK_SOCKET: &str = "run/canaveral-os/network.sock";
 /// What the updater and the health check of the system write.
 const UPDATES: &str = "run/canaveral-os/update.json";
 const HEALTH: &str = "run/canaveral-os/health.json";
@@ -125,6 +130,16 @@ fn read_request(stream: impl Read) -> io::Result<Request> {
     Ok(serde_json::from_slice(&line)?)
 }
 
+/// What the part of the system for the network answers.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Said {
+    Network(Network),
+    Accepted,
+    Changed,
+    Busy,
+}
+
 struct Boundary<'a, Start, Read> {
     root: &'a Path,
     start: Start,
@@ -172,6 +187,45 @@ where
                     (bytes(space.blocks()), bytes(space.blocks_available())),
                 )))
             }
+            Request::Network {} => self.network(&json!({ "do": "look" }))?,
+            Request::TryNetwork(new) => {
+                if new.boot_id != self.boot_id()? {
+                    Answer::Changed
+                } else if self.restart_asked()?.is_some() {
+                    Answer::Busy
+                } else if new.settings.as_ref().is_some_and(|new| !new.valid()) {
+                    return Err(io::ErrorKind::InvalidInput.into());
+                } else {
+                    let settings = &new.settings;
+                    self.network(
+                        &json!({ "do": "try", "id": new.operation_id, "settings": settings }),
+                    )?
+                }
+            }
+            Request::KeepNetwork(kept) => {
+                self.network(&json!({ "do": "keep", "id": kept.change_id }))?
+            }
+        })
+    }
+
+    /// Hands a request to the part of the system that changes the network. It
+    /// answers at once, and goes on after that.
+    fn network(&self, request: &Value) -> io::Result<Answer> {
+        let socket = self.path(NETWORK_SOCKET);
+        if !socket.try_exists()? {
+            return Ok(Answer::Unsupported);
+        }
+        let mut stream = UnixStream::connect(socket)?;
+        stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+        stream.set_write_timeout(Some(Duration::from_secs(2)))?;
+        stream.write_all(format!("{request}\n").as_bytes())?;
+        let mut line = Vec::new();
+        BufReader::new((&stream).take(FILE_BYTES)).read_until(b'\n', &mut line)?;
+        Ok(match serde_json::from_slice(&line)? {
+            Said::Network(network) => Answer::Network(Box::new(network)),
+            Said::Accepted => Answer::Accepted,
+            Said::Changed => Answer::Changed,
+            Said::Busy => Answer::Busy,
         })
     }
 
@@ -261,6 +315,7 @@ where
                 .into_iter()
                 .chain(self.path(SHUT_DOWN_FILE).exists().then_some(SHUT_DOWN))
                 .chain(self.path(SERVICE_FILE).exists().then_some(RESTART_SERVICE))
+                .chain(self.path(NETWORK_SOCKET).exists().then_some(NETWORK))
                 .chain(
                     updates
                         .iter()
@@ -890,6 +945,86 @@ mod tests {
             panic!("other than the hardware was read");
         };
         assert!(hardware.networks.is_empty() && hardware.space_bytes > 0);
+    }
+
+    #[test]
+    fn network_settings_go_to_the_part_that_tries_them() {
+        use super::super::network::{Keep, Settings, Try};
+        use std::os::unix::net::UnixListener;
+        let root = machine();
+        let boundary = Boundary {
+            root: root.path(),
+            start: |_| panic!("nothing starts"),
+            read: nothing_read,
+        };
+        let change = |boot_id, address: &str| {
+            Request::TryNetwork(Try {
+                boot_id,
+                operation_id: Uuid::from_u128(9),
+                settings: Some(Settings {
+                    port: "52:54:00:12:34:56".into(),
+                    address: Some(address.into()),
+                    router: None,
+                    name_servers: Vec::new(),
+                }),
+            })
+        };
+        let keep = Request::KeepNetwork(Keep {
+            operation_id: Uuid::from_u128(10),
+            change_id: Uuid::from_u128(9),
+        });
+        let right = "192.0.2.5/24";
+        let answer = boundary.answer(change(BOOT, right)).unwrap();
+        assert_eq!(answer, Answer::Unsupported);
+
+        let listener = UnixListener::bind(root.path().join(NETWORK_SOCKET)).unwrap();
+        // None of these reaches it.
+        let other = boundary.answer(change(Uuid::from_u128(2), right)).unwrap();
+        assert_eq!(other, Answer::Changed);
+        assert!(boundary.answer(change(BOOT, "192.0.2.5")).is_err());
+        let id = Uuid::from_u128(9);
+        let network = json!({
+            "settings": {"port": "52:54:00:12:34:56", "nameServers": []},
+            "change": {"id": id, "state": "waiting"},
+        });
+        for (request, heard, said, expected) in [
+            (
+                Request::Network {},
+                json!({"do": "look"}),
+                json!({ "network": network }),
+                Answer::Network(serde_json::from_value(network.clone()).unwrap()),
+            ),
+            (
+                change(BOOT, right),
+                json!({"do": "try", "id": id, "settings": {
+                    "port": "52:54:00:12:34:56", "address": right,
+                }}),
+                json!("accepted"),
+                Answer::Accepted,
+            ),
+            (
+                keep,
+                json!({"do": "keep", "id": id}),
+                json!("changed"),
+                Answer::Changed,
+            ),
+        ] {
+            let answer = std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    let (mut stream, _) = listener.accept().unwrap();
+                    let mut line = String::new();
+                    BufReader::new(&stream).read_line(&mut line).unwrap();
+                    assert_eq!(serde_json::from_str::<Value>(&line).unwrap(), heard);
+                    stream.write_all(format!("{said}\n").as_bytes()).unwrap();
+                });
+                boundary.answer(request).unwrap()
+            });
+            assert_eq!(answer, expected);
+        }
+        assert_eq!(boundary.status().unwrap().actions.last().unwrap(), NETWORK);
+        fs::write(root.path().join(RESTARTS), "").unwrap();
+        let answer = boundary.answer(change(BOOT, right)).unwrap();
+        assert_eq!(answer, Answer::Busy);
     }
 
     #[test]

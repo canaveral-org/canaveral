@@ -294,7 +294,7 @@ fn a_volume_that_was_growing_is_attached_after_a_restore() {
         f.attach();
         give_volume_room(&mut f.tx, 8192);
         let (owner, version) = (f.owner, f.volume_row().version);
-        resource_reply(run(
+        let edited = run(
             &mut f.tx,
             command(
                 owner,
@@ -307,7 +307,11 @@ fn a_volume_that_was_growing_is_attached_after_a_restore() {
                     manager: PermanentManager::Direct,
                 },
             ),
-        ));
+        );
+        assert!(
+            matches!(edited, Applied::Resource(Resource::Volume(_))),
+            "{edited:?}"
+        );
         assert_eq!(f.copy().observed_bytes, Some(4096));
         assert!(!f.copy().no_room);
 
