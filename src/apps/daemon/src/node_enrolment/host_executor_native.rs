@@ -310,7 +310,11 @@ fn reports_executor(inventory: &NodeInventory) -> bool {
     let software = NodeSoftware::from_features(&inventory.features);
     assert!(software.daemon.is_some());
     let reported = software.executor.is_some();
-    let others = [canaverald::CONTROL_CHANGE_FEATURE, VOLUME_SNAPSHOT_FEATURE];
+    let others = [
+        canaverald::CONTROL_CHANGE_FEATURE,
+        VOLUME_SNAPSHOT_FEATURE,
+        VOLUME_SNAPSHOT_FOLLOW_FEATURE,
+    ];
     for feature in SERVICE_FEATURES.into_iter().chain(others) {
         assert_eq!(inventory.features.contains(feature), reported, "{feature}");
     }
