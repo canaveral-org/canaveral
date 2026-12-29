@@ -1,7 +1,7 @@
 //! What is known of the thing selected, beside the canvas.
 
 use gpui_kit::{
-    div, px, AnyElement, App, Div, InteractiveElement as _, IntoElement, ParentElement as _, Role,
+    div, AnyElement, App, Div, InteractiveElement as _, IntoElement, ParentElement as _, Role,
     SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
 };
 
@@ -29,6 +29,7 @@ fn symbol(thing: Thing) -> Symbol {
     let kind = match thing {
         Thing::Route(_) => look::Kind::Address,
         Thing::Service(_) | Thing::New => look::Kind::Service,
+        Thing::Vm(_) => look::Kind::Vm,
         Thing::Volume(_) => look::Kind::Volume,
         Thing::Secret(_) => return Symbol::Secret,
     };
@@ -101,7 +102,7 @@ pub fn facts(facts: Vec<(String, String)>, cx: &App) -> Option<AnyElement> {
             .role(Role::ListItem)
             .flex()
             .flex_grow(1.)
-            .flex_basis(px(CARD))
+            .flex_basis(kit::points(CARD))
             .child(card)
     });
     let cards = div()

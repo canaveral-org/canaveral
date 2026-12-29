@@ -38,6 +38,6 @@ pub use host::{
     RunFailure, SimulatorTree, Supervised, SupervisorState, SupervisorStatus, TreeProbe, TreeState,
     SUPERVISOR_REFUSED,
 };
-pub use ios::{IosConfig, IosDriver, IosImage, SimulatorTarget};
+pub use ios::{IosConfig, IosDriver, IosImage, SimulatorTarget, SimulatorTools};
 pub use lease::{Grant, GrantSource};
 pub use native::{NativeHost, ProcessRunner};

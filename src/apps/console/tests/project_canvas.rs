@@ -2,6 +2,8 @@
 
 #[path = "project_canvas/adding.rs"]
 mod adding;
+#[path = "project_canvas/changing.rs"]
+mod changing;
 mod common;
 #[path = "project_canvas/secrets.rs"]
 mod secrets;
@@ -19,7 +21,7 @@ use canaveral_sdk::{testing::FakeResponse, types::Id};
 use common::{
     click, click_within, open, press, project, project_members, settle,
     shop::{id, Shop},
-    spoken, visit, Fixture, LAB, PROJECT,
+    spoken, visit, Fixture, LAB, NODE_ONE, NODE_TWO, PROJECT,
 };
 use gpui_kit::{
     test::TestWindowExt as _, AnyWindowHandle, AppContext as _, ElementId, Entity, Focusable as _,
@@ -48,6 +50,16 @@ async fn on_canvas(
     members: FakeResponse,
 ) -> (AnyWindowHandle, Entity<Shell>, Entity<ProjectCanvas>) {
     fixture.answer_me();
+    open_canvas(cx, fixture, shop, members).await
+}
+
+/// The same for someone whose account is answered already.
+async fn open_canvas(
+    cx: &mut TestAppContext,
+    fixture: &Fixture,
+    shop: &Shop,
+    members: FakeResponse,
+) -> (AnyWindowHandle, Entity<Shell>, Entity<ProjectCanvas>) {
     let (window, shell) = open(cx, fixture.connection()).await;
     settle(cx);
     shop.answer(fixture);

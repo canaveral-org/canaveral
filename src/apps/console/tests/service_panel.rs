@@ -2,6 +2,8 @@
 //! data. The same panel as a screen of its own is in `services`.
 
 mod common;
+#[path = "service_panel/volumes.rs"]
+mod volumes;
 
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
@@ -9,7 +11,9 @@ use canaveral_console::{
     model::{
         errors,
         route::Route,
-        text::{secrets as secret_words, TRY_AGAIN},
+        text::{
+            secrets as secret_words, services::standing, volume_use as volume_words, TRY_AGAIN,
+        },
     },
     service_panel::{
         self,
@@ -18,11 +22,11 @@ use canaveral_console::{
 };
 use canaveral_sdk::{
     testing::{FakeRequest, FakeResponse},
-    types::Id,
+    types::{Id, ServiceResource},
 };
 use common::{
-    click, click_within, dialog_open, open, operations, press, settle, spoken, window_options,
-    Fixture, LAB, PROJECT, SERVICE,
+    click, click_far, click_within, dialog_open, open, operations, press, settle, spoken,
+    window_options, Fixture, LAB, PROJECT, SERVICE,
 };
 use gpui_kit::{
     test::TestWindowExt as _, AnyWindowHandle, AppContext as _, ElementId, TestAppContext,
@@ -132,7 +136,7 @@ async fn the_panel_shows_a_service_without_technical_words(cx: &mut TestAppConte
         &tree,
         &[
             "example-api",
-            "Healthy. 3 of 3 copies healthy",
+            "3 of 3 healthy",
             "Processor: 0.5 CPU",
             "Memory: 512 MB",
             // Each copy is on the card of its node.
@@ -148,7 +152,7 @@ async fn the_panel_shows_a_service_without_technical_words(cx: &mut TestAppConte
             "10 GB",
             "In use",
             "/var/lib/index",
-            "Being prepared",
+            "Being made",
         ],
     );
     // The other route of the project leads elsewhere, and what only a few
@@ -156,16 +160,31 @@ async fn the_panel_shows_a_service_without_technical_words(cx: &mut TestAppConte
     for hidden in ["5432", common::IMAGE, common::UPLOADS, common::NODE_TWO] {
         assert!(!tree.contains(hidden), "shows {hidden}: {tree}");
     }
-    click(cx, window, "technical");
+    click_far(cx, window, "toggle");
     expect(&said(cx, window), &[common::IMAGE, common::UPLOADS]);
+}
+
+#[gpui_kit::test]
+async fn the_panel_says_of_a_service_what_its_block_says(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    // One of its copies works, and others do not.
+    let service = common::api_service();
+    let read: ServiceResource = serde_json::from_value(service.clone()).unwrap();
+    let (_, words, _) = standing(&read);
+    assert!(words.starts_with("1 of 4 healthy. "), "{words}");
+    let (window, _) = beside(cx, &fixture, service).await;
+    expect(&said(cx, window), &[&words]);
 }
 
 #[gpui_kit::test]
 async fn an_address_is_copied_with_one_click(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, _) = beside(cx, &fixture, common::healthy_service()).await;
-    for (row, address) in [(0, "https://app.example.com"), (1, "example-api:8080")] {
-        click_within(cx, window, ElementId::from(row as usize), "copy");
+    for (row, address) in [
+        (0_usize, "https://app.example.com"),
+        (1, "example-api:8080"),
+    ] {
+        click_within(cx, window, ElementId::named_usize("address", row), "copy");
         let copied = cx.read_from_clipboard().and_then(|item| item.text());
         assert_eq!(copied.as_deref(), Some(address));
     }
@@ -223,20 +242,21 @@ async fn removing_the_service_closes_the_panel(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-async fn a_service_without_volumes_does_not_read_them(cx: &mut TestAppContext) {
+async fn a_service_with_several_copies_cannot_have_a_volume(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, _) = beside(cx, &fixture, common::stuck_service()).await;
     let tree = said(cx, window);
     expect(
         &tree,
         &[
-            "Waiting for a machine",
             "Without a machine",
             "2 copies cannot be placed: no machine has enough room left.",
             "1 copy cannot be placed: the machine is draining.",
         ],
     );
-    assert!(!tree.contains(words::VOLUMES), "{tree}");
+    // It has three copies, and says why it cannot have one.
+    expect(&tree, &[words::VOLUMES, volume_words::ONE_COPY]);
+    assert!(!tree.contains(volume_words::NEW), "{tree}");
     assert!(!operations(&fixture)
         .iter()
         .any(|sent| sent == "listVolumes"));
@@ -287,6 +307,10 @@ async fn what_could_not_be_read_is_said_and_read_again(cx: &mut TestAppContext) 
         words::USE_UNREAD,
     ];
     expect(&tree, &unread);
+    let aloud = common::said_aloud(cx, window);
+    for text in unread {
+        assert!(aloud.iter().any(|said| said == text), "{aloud:?}");
+    }
     // The volumes are in what the service asks for, so they are shown.
     expect(&tree, &["/var/lib/uploads"]);
     for wrong in ["example-api:8080", words::NO_ADDRESS] {
@@ -622,6 +646,13 @@ fn change(cx: &mut TestAppContext, window: AnyWindowHandle, fixture: &Fixture, s
     read_again(cx, fixture, service);
 }
 
+/// Clicks a button of the first secret, which is far down in the panel.
+fn click_secret(cx: &mut TestAppContext, window: AnyWindowHandle, button: &'static str) {
+    common::scroll_to_end(cx, window);
+    let secret = gpui_kit::ElementId::named_usize("secret", 0);
+    common::click_within(cx, window, secret, button);
+}
+
 fn secrets_of(edit: &FakeRequest) -> &Value {
     &edit.body["spec"]["workload"]["config"]["containers"][0]["secrets"]
 }
@@ -669,6 +700,8 @@ async fn a_new_secret_is_given_to_the_service_and_never_shown(cx: &mut TestAppCo
     let file = "database-password, in /run/secrets/database-password";
     expect(&tree, &[secret_words::GIVE_INTRO, file]);
     assert!(!tree.contains("made up value"), "{tree}");
+    // A second Enter closes it instead of starting the copies again unread.
+    assert_eq!(common::focused(cx, window), "Cancel");
     let given = common::with_secrets(service, &[common::DATABASE_PASSWORD]);
     change(cx, window, &fixture, given);
     let edits = sent(&fixture, "editService");
@@ -700,7 +733,7 @@ async fn a_new_value_keeps_the_lines_of_a_pasted_key(cx: &mut TestAppContext) {
         ],
     );
 
-    click(cx, window, "replace");
+    click_secret(cx, window, "replace");
     expect(&said(cx, window), &[secret_words::REPLACE_INTRO]);
     click(cx, window, "submit");
     expect(&said(cx, window), &[&errors::SECRET_VALUE_MISSING.what]);
@@ -786,7 +819,7 @@ async fn a_secret_of_the_project_is_given_and_taken_away(cx: &mut TestAppContext
     let edits = sent(&fixture, "editService");
     assert_eq!(*secrets_of(&edits[0]), json!([{ "id": common::MAIL_KEY }]));
 
-    click(cx, window, "take");
+    click_secret(cx, window, "take");
     expect(&said(cx, window), &[secret_words::TAKE_INTRO]);
     change(cx, window, &fixture, service.clone());
     // Answers from before are still on their way.

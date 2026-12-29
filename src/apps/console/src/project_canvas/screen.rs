@@ -11,7 +11,7 @@ use std::{
 
 use canaveral_sdk::types::{CanvasPlace, Id, Node, Project, ProjectMember};
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, px, AnyElement, App, AppContext as _, ClickEvent, Context,
+    div, prelude::FluentBuilder as _, AnyElement, App, AppContext as _, ClickEvent, Context,
     ElementId, Entity, FocusHandle, Focusable as _, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, Role, StatefulInteractiveElement as _, Styled as _, Subscription,
     Task, WeakEntity, Window,
@@ -19,6 +19,7 @@ use gpui_kit::{
 
 use super::{
     adding::Adding,
+    applying::Waiting,
     details::{self, Joined},
     layout::covers,
     map::{Answers, Map, Thing},
@@ -89,6 +90,7 @@ pub struct ProjectCanvas {
     /// The panel of the service selected, which reads that service by itself.
     panel: Option<(Id, Entity<ServicePanel>)>,
     adding: Adding,
+    pub(super) waiting: Waiting,
     /// Where the keyboard is when the form of an empty project closes.
     empty: FocusHandle,
     /// Where blocks were put. Before the first move there are none, and the
@@ -130,7 +132,10 @@ impl ProjectCanvas {
                 cx.observe(&members, |this, _, cx| this.follow(cx)),
                 cx.observe(&things, |this, _, cx| this.read(cx)),
                 cx.observe(&saved, |this, _, cx| this.read_places(cx)),
-                cx.observe(&Mutations::global(cx), |this, _, cx| this.settle(cx)),
+                cx.observe(&Mutations::global(cx), |this, _, cx| {
+                    this.settle(cx);
+                    this.settle_changes(cx);
+                }),
                 cx.on_release(Self::save_rest),
             ],
             place: (organisation, id),
@@ -149,6 +154,7 @@ impl ProjectCanvas {
             drawn: None,
             panel: None,
             adding: Adding::default(),
+            waiting: Waiting::default(),
             empty: cx.focus_handle(),
             saved,
             asked: false,
@@ -194,6 +200,35 @@ impl ProjectCanvas {
 
     pub fn things(&self) -> &Entity<Live<ProjectThings>> {
         &self.things
+    }
+
+    pub(super) fn project_place(&self) -> (Id, Id) {
+        self.place
+    }
+
+    /// The machines, for an operator.
+    pub(super) fn nodes(&self) -> &[Node] {
+        &self.known_nodes
+    }
+
+    /// Whether the machines are for this person to see, and not read yet.
+    pub(super) fn nodes_unread(&self) -> bool {
+        self.nodes.is_some() && self.known_nodes.is_empty()
+    }
+
+    /// What was read last.
+    pub(super) fn known_things(&self) -> Option<&ProjectThings> {
+        self.known.as_ref().map(|(things, _)| things)
+    }
+
+    /// Whether what is known may be old.
+    pub(super) fn is_lost(&self) -> bool {
+        self.lost
+    }
+
+    pub(super) fn blocks(&self) -> Option<(&ProjectBlocks, &Entity<CanvasView>)> {
+        let drawn = self.drawn.as_ref();
+        drawn.map(|drawn| (&drawn.blocks, &drawn.view))
     }
 
     /// The canvas, once it has been drawn.
@@ -271,6 +306,8 @@ impl ProjectCanvas {
                 if let Some(service) = form.update(cx, |form, _| form.take_unseen()) {
                     canvas.finish(service, false, cx);
                     canvas.draw(cx);
+                } else if canvas.adding.give_up(cx) {
+                    canvas.draw(cx);
                 }
             });
             self.form_changed = Some(changed);
@@ -314,6 +351,7 @@ impl ProjectCanvas {
         self.known = None;
         self.lost = false;
         self.adding.settle();
+        self.waiting = Waiting::default();
         self.asked = false;
         self.places = Places::default();
         self.strayed = false;
@@ -519,12 +557,13 @@ impl ProjectCanvas {
 
     /// What the canvas shows: all that is in the project, and the service that
     /// is being made.
-    fn map(&self) -> Map {
+    pub(super) fn map(&self) -> Map {
         let Some((things, _)) = &self.known else {
             return Map::default();
         };
         let mut map = Map::new(Answers {
             services: &things.services,
+            vms: &things.vms,
             volumes: &things.volumes,
             routes: &things.routes,
             secrets: &things.secrets,
@@ -540,8 +579,9 @@ impl ProjectCanvas {
     }
 
     /// Makes the canvas the same as what is known.
-    fn draw(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn draw(&mut self, cx: &mut Context<Self>) {
         let map = self.map();
+        let shows = map.clone();
         // What was just made takes the place of the block that it was.
         let made = self.adding.made().map(Thing::Service);
         let made = made.filter(|made| self.drawn.is_some() && map.blocks.contains_key(made));
@@ -580,6 +620,9 @@ impl ProjectCanvas {
             if shown.is_err() {
                 self.drawn = None;
             }
+        }
+        if self.drawn.is_some() {
+            self.draw_changes(&shows, cx);
         }
         if let Some(made) = made {
             let awaited = self.adding.awaited();
@@ -661,11 +704,10 @@ impl ProjectCanvas {
                 }
             }
             CanvasEvent::Command { name, at } if *name == ADD => self.add(Some(*at), window, cx),
-            // Nothing on this canvas may be changed yet: its blocks refuse it.
+            CanvasEvent::Drafted(line) => self.drafted(*line, window, cx),
+            CanvasEvent::Removing(_) | CanvasEvent::Withdrawn => self.redrawn(cx),
+            // A block itself may not be changed here yet: it refuses it.
             CanvasEvent::Selected
-            | CanvasEvent::Drafted(_)
-            | CanvasEvent::Removing(_)
-            | CanvasEvent::Withdrawn
             | CanvasEvent::Folded { .. }
             | CanvasEvent::Change(_)
             | CanvasEvent::Remove(_)
@@ -680,6 +722,7 @@ impl ProjectCanvas {
         match thing {
             Thing::Service(id) => Some(Route::Service(organisation, project, id)),
             Thing::Route(id) => Some(Route::RouteDetail(organisation, project, id)),
+            Thing::Vm(id) => Some(Route::Vm(organisation, project, id)),
             Thing::Volume(_) | Thing::Secret(_) | Thing::New => None,
         }
     }
@@ -688,7 +731,7 @@ impl ProjectCanvas {
         let to = self.screen(thing)?;
         let navigate = self.navigate.clone();
         let id = match thing {
-            Thing::Route(id) | Thing::Service(id) | Thing::Volume(id) => id,
+            Thing::Route(id) | Thing::Service(id) | Thing::Vm(id) | Thing::Volume(id) => id,
             Thing::Secret(_) | Thing::New => return None,
         };
         let button = kit::action(
@@ -708,7 +751,6 @@ impl ProjectCanvas {
         let navigate = self.navigate.clone();
         div()
             .flex()
-            .flex_none()
             .flex_wrap()
             .items_center()
             .gap_2()
@@ -893,6 +935,9 @@ impl ProjectCanvas {
             .children(part("services", words::SERVICES, |thing| {
                 matches!(thing, Thing::Service(_))
             }))
+            .children(part("vms", words::VMS, |thing| {
+                matches!(thing, Thing::Vm(_))
+            }))
             .children(part("volumes", words::VOLUMES, |thing| {
                 matches!(thing, Thing::Volume(_))
             }))
@@ -924,22 +969,23 @@ impl ProjectCanvas {
         let (_, panel) = self.panel.as_ref().expect("just opened");
         div()
             .flex_none()
-            .w(px(service_panel::WIDTH))
+            .w(kit::points(service_panel::WIDTH))
+            .max_w(kit::most_beside())
             .h_full()
             .child(panel.clone())
             .into_any_element()
     }
 
-    fn form_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn form_panel(&self, low: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
         let canvas = cx.weak_entity();
         let close = move |window: &mut Window, cx: &mut App| Self::close_form(&canvas, window, cx);
-        self.adding.panel(close, cx)
+        self.adding.panel(close, low, cx)
     }
 
     /// What is beside the canvas: the form that is open, or what is known of
     /// the one block selected.
-    fn details(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if let Some(form) = self.form_panel(cx) {
+    fn details(&mut self, low: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if let Some(form) = self.form_panel(low, cx) {
             self.panel = None;
             return Some(form);
         }
@@ -994,7 +1040,7 @@ impl ProjectCanvas {
         Some(part.into_any_element())
     }
 
-    /// What the canvas itself knows of an address, a volume or a secret.
+    /// What the canvas itself knows of anything but a service.
     fn known_details(&self, thing: Thing, cx: &mut Context<Self>) -> Option<AnyElement> {
         let map = self.map();
         let shown = map.blocks.get(&thing)?;
@@ -1055,7 +1101,15 @@ impl ProjectCanvas {
         let canvas = cx.weak_entity();
         let close = move |window: &mut Window, cx: &mut App| Self::close(&canvas, window, cx);
         let panel = kit::side_panel("details", shown.label.clone(), close, parts, cx);
-        Some(panel.into_any_element())
+        Some(
+            div()
+                .flex()
+                .flex_none()
+                .max_w(kit::most_beside())
+                .h_full()
+                .child(panel)
+                .into_any_element(),
+        )
     }
 }
 
@@ -1127,14 +1181,27 @@ impl Render for ProjectCanvas {
             return frame.child(padded(self.rows(cx)));
         }
         let frame = frame.children(self.unsaved(cx));
+        let low = kit::is_low(window, cx);
+        // The keys of the canvas are of no use while the form is filled in, and
+        // it needs all the room there is.
+        if self.adding.is_open() && kit::is_narrow(window, cx) {
+            self.panel = None;
+            let form = self.form_panel(low, cx);
+            let form = div().size_full().flex().justify_center().children(form);
+            return frame.child(kit::beside(form, None, cx));
+        }
         let view = self.canvas(window, cx);
         let focus = view.focus_handle(cx);
         let view = kit::focus_frame(view, &focus, window, cx);
         let view = div()
             .size_full()
-            .when(self.lost, |canvas| canvas.opacity(0.5))
+            .when(self.lost, |canvas| {
+                canvas.opacity(kit::system::faded(0.5, cx))
+            })
             .child(view);
-        let details = self.details(cx);
-        frame.child(kit::beside(view, details, cx))
+        let details = self.details(low, cx);
+        frame
+            .child(kit::beside(view, details, cx))
+            .children(self.changes_bar(cx))
     }
 }

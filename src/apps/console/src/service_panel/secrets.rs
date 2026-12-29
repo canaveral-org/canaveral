@@ -4,18 +4,17 @@ use std::rc::Rc;
 
 use canaveral_sdk::types::{PermanentState, ServiceResource};
 use gpui_kit::{
-    div, px, AnyElement, App, ClickEvent, Context, ElementId, InteractiveElement as _, IntoElement,
+    div, AnyElement, App, ClickEvent, Context, ElementId, InteractiveElement as _, IntoElement,
     ParentElement as _, Role, StatefulInteractiveElement as _, Styled as _,
 };
 
 use super::{
-    look::{self, colors, said},
-    view::{answered, row, Reload},
+    view::{row, said, Reload},
     ServicePanel,
 };
 use crate::{
     api::live,
-    kit::{self, Symbol},
+    kit::{self, colors, Symbol},
     model::{
         live::LiveState,
         secrets::{self, Used},
@@ -33,16 +32,18 @@ impl ServicePanel {
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let live = self.secrets.read(cx);
-        let read = answered(live.state());
-        let services = answered(self.services.read(cx).state()).unwrap_or_default();
+        let read = live.state().items();
+        let services = self.services.read(cx).state().items().unwrap_or_default();
         let used = secrets::used(service, read.unwrap_or_default(), services);
         let quiet = |id: &'static str, text: String| {
             said(id, text)
-                .text_size(px(12.))
+                .text_size(kit::points(12.))
                 .text_color(colors(cx).quiet)
                 .into_any_element()
         };
-        let part = |content| look::part("secrets", words::SECTION, None, content, cx);
+        let part = |content: AnyElement| {
+            kit::wide_section("secrets", words::SECTION, content, cx).into_any_element()
+        };
         if live.refused() {
             let hidden = words::hidden(used.len());
             return (!used.is_empty()).then(|| part(quiet("hidden", hidden)));
@@ -68,7 +69,7 @@ impl ServicePanel {
             div()
                 .flex()
                 .flex_col()
-                .gap(px(8.))
+                .gap(kit::points(8.))
                 .children(content)
                 .into_any_element(),
         ))
@@ -86,13 +87,15 @@ impl ServicePanel {
         let name = words::name(used).to_owned();
         let file = words::file(&name);
         let small = |id: &'static str, text: String| {
-            said(id, text).text_size(px(12.)).text_color(colors.quiet)
+            said(id, text)
+                .text_size(kit::points(12.))
+                .text_color(colors.quiet)
         };
         let mut text = row(name.clone());
         let mut head = div()
             .flex()
             .items_center()
-            .gap(px(12.))
+            .gap(kit::points(12.))
             .child(kit::symbol_tile(Symbol::Secret, cx));
         if used.known.is_some() {
             let shown = small("file", file.clone()).font_family(kit::theme::mono(cx));
@@ -143,7 +146,7 @@ impl ServicePanel {
             .role(Role::ListItem)
             .flex()
             .flex_col()
-            .gap(px(8.))
+            .gap(kit::points(8.))
             .child(head)
             .children(actions)
             .into_any_element()
@@ -163,7 +166,7 @@ impl ServicePanel {
         if secrets::readers(service).is_empty() {
             let several = service.spec.workload.config.containers.len() > 1;
             return said("full", words::full(several))
-                .text_size(px(12.))
+                .text_size(kit::points(12.))
                 .text_color(colors(cx).quiet)
                 .into_any_element();
         }
@@ -173,7 +176,7 @@ impl ServicePanel {
             let service = this.service.downgrade();
             let made: screens::secrets::Made = Box::new(move |id, name, window, cx| {
                 let _ = service.update(cx, |service, cx| {
-                    service.give_secret(vec![(id, name)], window, cx);
+                    service.give_new_secret((id, name), window, cx);
                 });
             });
             screens::secrets::create((organisation, project), made, window, cx);

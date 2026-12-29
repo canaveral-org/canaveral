@@ -25,7 +25,18 @@ use crate::{
     },
 };
 
-gpui_kit::actions!(console, [GoBack, GoForward, OpenMenus, Quit]);
+gpui_kit::actions!(
+    console,
+    [
+        GoBack,
+        GoForward,
+        LargerText,
+        OpenMenus,
+        Quit,
+        SmallerText,
+        UsualText
+    ]
+);
 
 /// Goes to a screen.
 #[derive(Clone, Debug, PartialEq, gpui_kit::Action)]
@@ -34,16 +45,36 @@ pub struct GoTo(pub Route);
 
 const CONTEXT: &str = "Shell";
 
+/// Everywhere but on a canvas, where the same keys look closer.
+const OFF_CANVAS: &str = "!Canvas";
+
 /// Binds the keys and sets the application menu. The menu shows each key.
 /// `secondary` is Command on macOS and Control elsewhere.
 pub(crate) fn init(cx: &mut App) {
     cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.on_action(|_: &LargerText, cx| step_text(true, cx));
+    cx.on_action(|_: &SmallerText, cx| step_text(false, cx));
+    cx.on_action(|_: &UsualText, cx| set_text(100, cx));
     let mut keys = vec![
         ("secondary-q".into(), Quit.boxed_clone(), None),
         ("f10".into(), OpenMenus.boxed_clone(), Some(CONTEXT)),
         ("secondary-[".into(), GoBack.boxed_clone(), Some(CONTEXT)),
         ("secondary-]".into(), GoForward.boxed_clone(), Some(CONTEXT)),
+        (
+            "secondary--".into(),
+            SmallerText.boxed_clone(),
+            Some(OFF_CANVAS),
+        ),
+        (
+            "secondary-0".into(),
+            UsualText.boxed_clone(),
+            Some(OFF_CANVAS),
+        ),
     ];
+    // Plus needs Shift on many keyboards. The menu shows the last of these.
+    for key in ["secondary-=", "secondary-shift-=", "secondary-+"] {
+        keys.push((key.into(), LargerText.boxed_clone(), Some(OFF_CANVAS)));
+    }
     if !cfg!(target_os = "macos") {
         keys.push(("alt-left".into(), GoBack.boxed_clone(), Some(CONTEXT)));
         keys.push(("alt-right".into(), GoForward.boxed_clone(), Some(CONTEXT)));
@@ -62,6 +93,19 @@ pub(crate) fn init(cx: &mut App) {
         .collect();
     cx.bind_keys(bindings);
     cx.set_menus(menus(None, true, true));
+}
+
+fn step_text(larger: bool, cx: &mut App) {
+    if let Some(percent) = kit::text_size::step(larger, cx) {
+        set_text(percent, cx);
+    }
+}
+
+fn set_text(percent: u16, cx: &mut App) {
+    if percent != kit::text_size::percent(cx) {
+        kit::text_size::set(percent, cx);
+        kit::announce(&text::text_size(percent), cx);
+    }
 }
 
 /// The application's menus, with what this person is offered and whether there
@@ -89,6 +133,11 @@ fn menus(me: Option<&Me>, back: bool, forward: bool) -> Vec<Menu> {
             .chain([MenuItem::separator()])
             .chain(deeper),
         ),
+        Menu::new(text::VIEW_MENU).items([
+            MenuItem::action(text::LARGER_TEXT, LargerText),
+            MenuItem::action(text::SMALLER_TEXT, SmallerText),
+            MenuItem::action(text::USUAL_TEXT, UsualText),
+        ]),
     ]
 }
 
@@ -460,6 +509,7 @@ impl Shell {
             self.notice(cx),
             self.screens.tools(self.route(), cx),
             self.screens.main_action(self.route(), cx),
+            cx,
         )
     }
 
@@ -467,6 +517,47 @@ impl Shell {
         let route = self.route();
         // The screen is made first: the bar above it shows its name.
         let content = self.content(route, window, cx);
+        // A canvas reaches the edges and moves by itself. The form keeps its
+        // buttons in sight below what moves. The map and the panel beside it
+        // each scroll by themselves.
+        let scrolls = !matches!(
+            route,
+            Route::ProjectCanvas(..) | Route::NewService(..) | Route::Nodes | Route::Node(_)
+        );
+        let bars = div()
+            .flex_none()
+            .child(self.top_bar(cx))
+            .children(self.tabs(window, cx).map(|tabs| div().px_6().child(tabs)));
+        let around = div()
+            .id("content")
+            .test_support()
+            .role(Role::ScrollView)
+            .aria_label(route.title())
+            // Below the bars, so the first stop for Tab is on the screen.
+            .track_focus(&self.content)
+            .flex()
+            .flex_col();
+        let place = SharedString::from(format!("{route:?}"));
+        let screen = if kit::is_low(window, cx) {
+            // No bar stays in its place. A screen that scrolls by itself keeps
+            // most of the window, which the keyboard brings into view.
+            let around = around.child(match route {
+                _ if scrolls => div().p_6().child(content),
+                Route::NewService(..) => div().child(content),
+                _ => div().h(window.viewport_size().height * 0.75).child(content),
+            });
+            kit::scrolling(place, div().child(bars).child(around)).into_any_element()
+        } else {
+            let around = around.flex_1().min_h_0().map(|this| {
+                if scrolls {
+                    this.child(kit::scrolling(place, div().p_6().child(content)))
+                } else {
+                    this.child(content)
+                }
+            });
+            let whole = div().flex().flex_col().flex_1().min_h_0();
+            whole.child(bars).child(around).into_any_element()
+        };
         div()
             .id("main")
             .test_support()
@@ -477,36 +568,7 @@ impl Shell {
             .h_full()
             .flex()
             .flex_col()
-            .child(self.top_bar(cx))
-            .children(
-                self.tabs(window, cx)
-                    .map(|tabs| div().flex_none().px_6().child(tabs)),
-            )
-            .child(
-                div()
-                    .id("content")
-                    .test_support()
-                    .role(Role::ScrollView)
-                    .aria_label(route.title())
-                    // Below the bars, so the first stop for Tab is on the screen.
-                    .track_focus(&self.content)
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .child(match route {
-                        // A canvas reaches the edges and moves by itself. The
-                        // form keeps its buttons in sight below what moves.
-                        Route::ProjectCanvas(..) | Route::NewService(..) => content,
-                        // The map and the panel beside it each scroll by themselves.
-                        Route::Nodes | Route::Node(_) => content,
-                        _ => kit::scrolling(
-                            SharedString::from(format!("{route:?}")),
-                            div().p_6().child(content),
-                        )
-                        .into_any_element(),
-                    }),
-            )
+            .child(screen)
             .child(kit::announcement("screen", route.title()))
             .child(kit::announcement("session-said", self.session_status(cx)))
             .child(kit::announced(cx))
@@ -575,6 +637,7 @@ impl Render for Shell {
 
 fn symbol(area: &Area) -> Symbol {
     match area.main() {
+        Route::Home => Symbol::Home,
         Route::Nodes => Symbol::Cluster,
         Route::Databases => Symbol::Storage,
         Route::Account => Symbol::Account,

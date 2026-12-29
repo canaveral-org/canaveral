@@ -98,6 +98,7 @@ async fn a_new_value_from_a_service_is_known_on_the_canvas_at_once(cx: &mut Test
         click(cx, window, "submit");
         settle(cx);
     };
+    common::scroll_panel_to_end(cx, window);
     click_within(cx, window, ElementId::named_usize("secret", 0), "replace");
     give(cx, 4);
     choose(cx, window, &screen, password());

@@ -183,6 +183,7 @@ enum Endpoint {
     Database,
     Volumes,
     Volume,
+    VolumeManagement,
     VolumeRecovery,
     ClearVolumeHold,
     DiscardVolumeCopy,
@@ -197,6 +198,7 @@ enum Endpoint {
     ServiceConnection,
     ServiceMetrics,
     ImageLookup,
+    SystemImages,
     ControlSet,
     ControlMembership,
     Nodes,
@@ -221,6 +223,16 @@ enum Endpoint {
     NodeUsage,
     NodesMetrics,
     NodeMetrics,
+    NodeSystem,
+    RestartNode,
+    UpdateNodeSystem,
+    NodeUpdateSettings,
+    GoBackNodeSystem,
+    ShutDownNode,
+    NodeServices,
+    RestartNodeService,
+    NodeLog,
+    NodeHardware,
     JoinMaterial,
     RemoveNode,
     NodeIdentity,
@@ -652,6 +664,7 @@ impl Endpoint {
             },
             Self::Volume
             | Self::Volumes
+            | Self::VolumeManagement
             | Self::VolumeRecovery
             | Self::ClearVolumeHold
             | Self::DiscardVolumeCopy => Collection::Volumes {
@@ -696,6 +709,7 @@ impl Endpoint {
         let id = match self {
             Self::Database
             | Self::Volume
+            | Self::VolumeManagement
             | Self::VolumeRecovery
             | Self::ClearVolumeHold
             | Self::DiscardVolumeCopy
@@ -807,15 +821,36 @@ async fn dispatch<S: Store + 'static>(
     if matches!(endpoint, Endpoint::ControlMembership) {
         cluster::require_membership_operator(&state, credentials.actor).await?;
     }
+    let machine = matches!(
+        endpoint,
+        Endpoint::RestartNode
+            | Endpoint::UpdateNodeSystem
+            | Endpoint::NodeUpdateSettings
+            | Endpoint::GoBackNodeSystem
+            | Endpoint::ShutDownNode
+            | Endpoint::RestartNodeService
+    );
+    if machine {
+        crate::diagnostics::require_operator(&state, credentials.actor, Action::ManageCluster)
+            .await?;
+    }
     let id = auth::single_header(&parts.headers, "operation-id", ErrorCode::InvalidRequest)?
         .and_then(|value| Uuid::parse_str(value).ok())
         .ok_or(ErrorCode::InvalidRequest)?;
     if matches!(endpoint, Endpoint::ControlMembership) {
         return cluster::manage_membership(&state, id, Request::from_parts(parts, body)).await;
     }
+    if machine {
+        let request = Request::from_parts(parts, body);
+        return cluster::system::change(&state, endpoint, credentials.actor, &ids, id, request)
+            .await;
+    }
     let if_match = if matches!(
         endpoint,
-        Endpoint::PermanentManagement(_) | Endpoint::HostnameVerification | Endpoint::NodePlacement
+        Endpoint::PermanentManagement(_)
+            | Endpoint::VolumeManagement
+            | Endpoint::HostnameVerification
+            | Endpoint::NodePlacement
     ) || expected == Method::PATCH
         || (expected == Method::DELETE && !matches!(endpoint, Endpoint::Logout))
     {
@@ -911,8 +946,10 @@ async fn dispatch<S: Store + 'static>(
             let status = if expected == Method::PUT
                 && !(environment::replies_ok(endpoint)
                     || cluster::replies_ok(endpoint)
-                    || matches!(endpoint, Endpoint::PermanentManagement(_)))
-            {
+                    || matches!(
+                        endpoint,
+                        Endpoint::PermanentManagement(_) | Endpoint::VolumeManagement
+                    )) {
                 StatusCode::CREATED
             } else {
                 StatusCode::OK
@@ -1094,7 +1131,7 @@ async fn get<S: Store>(
         Read::Query(kind)
     } else if let Some(read) = storage::query(state, endpoint, ids, actor, query).await? {
         read
-    } else if let Some(read) = compute::query(endpoint, ids)? {
+    } else if let Some(read) = compute::query(state, endpoint, ids, actor).await? {
         read
     } else if let Some(read) = container::query(state, endpoint, ids, actor, query).await? {
         read
@@ -1545,7 +1582,9 @@ mod tests {
                 "storage" => storage::query(state, endpoint, &ids, actor, None)
                     .await
                     .map(|read| read.is_some()),
-                "compute" => compute::query(endpoint, &ids).map(|read| read.is_some()),
+                "compute" => compute::query(state, endpoint, &ids, actor)
+                    .await
+                    .map(|read| read.is_some()),
                 "container" => container::query(state, endpoint, &ids, actor, None)
                     .await
                     .map(|read| read.is_some()),
@@ -1642,17 +1681,18 @@ mod tests {
                     "deleteSecret",
                     "deleteVolume",
                     "discardVolumeCopy",
+                    "editVolume",
                     "getDatabase",
                     "getModel",
                     "getSecret",
                     "getVolume",
                     "getVolumeRecovery",
-                    "growVolume",
                     "listDatabases",
                     "listModels",
                     "listSecrets",
                     "listVolumes",
                     "lookUpModel",
+                    "manageVolume",
                     "removeModel",
                     "replaceSecret",
                     "setModelNodes",
@@ -1661,7 +1701,13 @@ mod tests {
             (
                 compute::BINDINGS,
                 &[
-                    "createVm", "deleteVm", "editVm", "getVm", "listVms", "manageVm",
+                    "createVm",
+                    "deleteVm",
+                    "editVm",
+                    "getVm",
+                    "listSystemImages",
+                    "listVms",
+                    "manageVm",
                 ],
             ),
             (

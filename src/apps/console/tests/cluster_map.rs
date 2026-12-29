@@ -12,10 +12,11 @@ use canaveral_console::{
 use canaveral_sdk::testing::FakeResponse;
 use common::{
     click, contract, dialog_open, known, machine_id, no_use, node_usage, nodes, open, operations,
-    press, settle, spoken, spread, visit, Fixture, NODE_ONE,
+    press, settle, spoken, spread, visit, walk, Fixture, NODE_ONE,
 };
 use gpui_kit::{
-    test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, TestAppContext,
+    test::{TestQueryExt as _, TestWindowExt as _},
+    AnyWindowHandle, AppContext as _, Entity, Pixels, Point, TestAppContext,
 };
 use serde_json::json;
 
@@ -108,7 +109,7 @@ async fn a_machine_opens_beside_the_map_and_closes_again(cx: &mut TestAppContext
         &tree,
         &[
             "Away for 2 hours. 4 CPUs",
-            words::LAST_KNOWN,
+            "Last heard from on 14 December 2025, 21:55 UTC.",
             words::REMOVE_AWAY,
         ],
     );
@@ -203,6 +204,80 @@ async fn a_failed_read_of_what_apps_use_can_be_repeated(cx: &mut TestAppContext)
 }
 
 #[gpui_kit::test]
+async fn the_last_hour_of_a_machine_ends_where_it_went_silent(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_cluster(6);
+    let (window, _) = on_map(cx, &fixture).await;
+    let opened = |cx: &mut TestAppContext, index: usize| {
+        fixture.answer_machine(6, &machine_id(index));
+        click(cx, window, format!("open-{}", machine_id(index)));
+        spoken(cx, window)
+    };
+    let tree = opened(cx, 1);
+    assert_spoken(&tree, &["Memory in the last hour: at most "]);
+    assert!(!tree.contains("nothing for the last"), "{tree}");
+    let tree = opened(cx, 3);
+    let silent = "Memory in the last hour: at most 97%, nothing for the last 12 minutes";
+    assert_spoken(&tree, &["Away for 12 minutes", silent]);
+    // Nothing is measured on a Mac.
+    let tree = opened(cx, 4);
+    assert!(!tree.contains("in the last hour"), "{tree}");
+}
+
+#[gpui_kit::test]
+async fn a_machine_that_does_not_say_how_much_it_has_is_not_full(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let hour = json!({
+        "nodeId": machine_id(1), "now": 1_765_756_800, "state": "current",
+        "capacity": { "cpuMillicores": 4000, "memoryBytes": 0 },
+        "points": { "start": 1_765_756_780, "stepSeconds": 10,
+                    "cpuMillicores": [1000, 2000, 1000], "memoryBytes": [100, 200, 100],
+                    "networkReceiveBytesPerSecond": [0, 0, 0],
+                    "networkSendBytesPerSecond": [0, 0, 0] },
+    });
+    let reply = FakeResponse::new(200, hour);
+    fixture.api.reply("getNodeMetrics", reply);
+    fixture.answer_cluster(2);
+    let (window, _) = on_map(cx, &fixture).await;
+    fixture.answer_machine(2, &machine_id(1));
+    click(cx, window, format!("open-{}", machine_id(1)));
+    let tree = spoken(cx, window);
+    assert_spoken(&tree, &["Processor in the last hour: at most 50%"]);
+    assert!(!tree.contains("Memory in the last hour"), "{tree}");
+
+    // The next look asks only for what is new.
+    fixture.answer_cluster(2);
+    fixture.answer_machine(2, &machine_id(1));
+    next_look(cx, window);
+    let queries: Vec<_> = fixture
+        .api
+        .requests()
+        .into_iter()
+        .filter(|sent| sent.operation == "getNodeMetrics")
+        .map(|sent| format!("{:?}", sent.query))
+        .collect();
+    assert_eq!(queries.len(), 2);
+    assert!(!queries[0].contains("since"), "{queries:?}");
+    assert!(queries[1].contains("1765756800"), "{queries:?}");
+}
+
+#[gpui_kit::test]
+async fn a_failed_read_of_the_last_hour_can_be_repeated(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let failed = FakeResponse::problem(500, "internal");
+    fixture.api.reply("getNodeMetrics", failed);
+    fixture.answer_cluster(2);
+    let (window, _) = on_map(cx, &fixture).await;
+    fixture.answer_machine(2, &machine_id(1));
+    click(cx, window, format!("open-{}", machine_id(1)));
+    assert_spoken(&spoken(cx, window), &[words::HOUR_FAILED]);
+    click(cx, window, "retry-hour");
+    let tree = spoken(cx, window);
+    assert_spoken(&tree, &["Memory in the last hour: at most "]);
+    assert!(!tree.contains(words::HOUR_FAILED), "{tree}");
+}
+
+#[gpui_kit::test]
 async fn a_machine_that_the_map_lacks_has_no_state(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     fixture.answer_operator();
@@ -257,6 +332,93 @@ async fn an_app_in_the_panel_lights_up_under_the_keyboard(cx: &mut TestAppContex
     assert_spoken(&spoken(cx, window), &["api is on 1 machine"]);
     press(cx, window, &["escape"]);
     assert_spoken(&spoken(cx, window), &[words::RINGS]);
+}
+
+/// Where the card with the focus is, and the name of its machine.
+fn focused_card(cx: &mut TestAppContext, window: AnyWindowHandle) -> (Point<Pixels>, String) {
+    assert_eq!(walk::hidden_focus(cx, window), None);
+    cx.update_window(window, |_, window, _| {
+        let elements = window.elements().into_iter();
+        let focused = elements
+            .filter(|element| element.focused() == Some(true))
+            .max_by_key(|element| element.path().len())
+            .unwrap();
+        let name = focused.label().unwrap_or_default();
+        let name = name.split('.').next().unwrap().to_owned();
+        (focused.bounds().origin, name)
+    })
+    .unwrap()
+}
+
+/// Goes past all that is above the map with the keyboard.
+fn to_the_first_machine(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    for _ in 0..60 {
+        press(cx, window, &["tab"]);
+        if common::focused(cx, window).starts_with("Birch.") {
+            return;
+        }
+    }
+    panic!("the keyboard does not come to the first machine");
+}
+
+#[gpui_kit::test]
+async fn the_arrow_keys_go_from_machine_to_machine(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_cluster(40);
+    let (window, shell) = on_map(cx, &fixture).await;
+    to_the_first_machine(cx, window);
+    let (first, name) = focused_card(cx, window);
+    assert_eq!(name, "Birch");
+    press(cx, window, &["right"]);
+    let (beside, name) = focused_card(cx, window);
+    assert_eq!(name, "Alder");
+    assert!(beside.x > first.x && beside.y == first.y);
+    // Straight down and up again, however many are in a row.
+    press(cx, window, &["down"]);
+    let (_, below) = focused_card(cx, window);
+    assert_ne!(below, "Alder");
+    press(cx, window, &["up"]);
+    assert_eq!(focused_card(cx, window).1, "Alder");
+    press(cx, window, &["left", "down"]);
+    let (under, _) = focused_card(cx, window);
+    assert!(under.x == first.x && under.y > first.y);
+    // The last one comes into view, and it is the one that adds a machine.
+    press(cx, window, &["end"]);
+    assert_eq!(focused_card(cx, window).1, words::ADD);
+    press(cx, window, &["right"]);
+    assert_eq!(focused_card(cx, window).1, words::ADD);
+    press(cx, window, &["home"]);
+    assert_eq!(focused_card(cx, window).1, "Birch");
+
+    // It opens as with a click.
+    fixture.answer_machine(40, NODE_ONE);
+    press(cx, window, &["enter"]);
+    let open = Route::Node(NODE_ONE.parse().unwrap());
+    assert_eq!(cx.update(|cx| shell.read(cx).route()), open);
+}
+
+#[gpui_kit::test]
+async fn a_row_of_cards_does_not_break_early_with_larger_text(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_cluster(40);
+    let (window, _) = on_map(cx, &fixture).await;
+    cx.update(|cx| canaveral_console::kit::text_size::set(110, cx));
+    to_the_first_machine(cx, window);
+    // At these widths the cards leave next to nothing of the row.
+    for width in [866., 899., 1_524., 1_579.] {
+        let size = gpui_kit::size(gpui_kit::px(width), gpui_kit::px(800.));
+        gpui_kit::VisualTestContext::from_window(window, cx).simulate_resize(size);
+        settle(cx);
+        spoken(cx, window);
+        settle(cx);
+        press(cx, window, &["home"]);
+        let (first, name) = focused_card(cx, window);
+        assert_eq!(name, "Birch");
+        press(cx, window, &["down"]);
+        let (under, name) = focused_card(cx, window);
+        assert_ne!(name, "Birch");
+        assert_eq!(under.x, first.x, "{name} at {width}");
+    }
 }
 
 #[gpui_kit::test]
@@ -652,6 +814,29 @@ async fn the_map_rests_while_another_screen_is_open(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+async fn a_ring_on_its_way_already_says_the_new_number(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_cluster(2);
+    let (window, _) = on_map(cx, &fixture).await;
+    assert_spoken(&spoken(cx, window), &["Processor 74% in use"]);
+    let now = 1_765_756_800;
+    let looks = [(false, 75), (true, 90)];
+    for (_, used) in looks {
+        fixture.answer_metrics(vec![json!({
+            "nodeId": machine_id(1), "now": now, "state": "current",
+            "capacity": { "cpuMillicores": 100, "memoryBytes": 100 },
+            "latest": { "at": now, "cpuMillicores": used, "memoryBytes": 50 },
+        })]);
+    }
+    for (less, used) in looks {
+        cx.update(|cx| cx.set_reduce_motion(less));
+        fixture.answer_cluster(2);
+        let tree = next_look(cx, window);
+        assert_spoken(&tree, &[&format!("Processor {used}% in use")]);
+    }
+}
+
+#[gpui_kit::test]
 async fn a_machine_that_was_out_of_sight_does_not_show_old_numbers(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     fixture.answer_cluster(2);
@@ -679,7 +864,10 @@ async fn a_machine_that_was_out_of_sight_does_not_show_old_numbers(cx: &mut Test
         })
         .unwrap();
     assert_spoken(&tree, &[r#""role": "Complementary""#]);
-    assert!(!tree.contains("% in use"), "{tree}");
+    // Neither on the bars of its apps nor on its rings.
+    for old in ["% in use", "CPUs in use"] {
+        assert!(!tree.contains(old), "{old}: {tree}");
+    }
     settle(cx);
     assert_spoken(&spoken(cx, window), &[used]);
 }

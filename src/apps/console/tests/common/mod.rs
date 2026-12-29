@@ -76,6 +76,15 @@ pub fn spoken(cx: &mut TestAppContext, window: AnyWindowHandle) -> String {
     .unwrap()
 }
 
+/// The texts of the regions that are read out when they change.
+pub fn said_aloud(cx: &mut TestAppContext, window: AnyWindowHandle) -> Vec<String> {
+    let nodes = walk::Tree::read(cx, window).nodes.into_iter();
+    nodes
+        .filter(|node| node.role == "Status")
+        .map(|node| node.name)
+        .collect()
+}
+
 /// The title that the bar at the top of the window shows.
 pub fn screen_title(cx: &mut TestAppContext, window: AnyWindowHandle) -> String {
     spoken(cx, window);
@@ -293,11 +302,34 @@ pub fn press_far(
     id: impl Into<gpui_kit::ElementId>,
 ) {
     let id = id.into();
+    scroll_to_end(cx, window);
+    cx.update_window(window, |_, window, cx| window.click(id, cx))
+        .unwrap();
+}
+
+/// Scrolls the screen to its end.
+pub fn scroll_to_end(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    // A wheel over the middle of the screen, right of the navigation.
+    scroll_at(cx, window, |_| gpui_kit::px(800.));
+}
+
+/// Scrolls the panel beside the canvas to its end.
+pub fn scroll_panel_to_end(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    scroll_at(cx, window, |width| width - gpui_kit::px(100.));
+}
+
+/// Turns the wheel all the way down, this far from the left of a window with
+/// this width.
+fn scroll_at(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    left: impl FnOnce(gpui_kit::Pixels) -> gpui_kit::Pixels,
+) {
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        // A wheel over the middle of the screen, right of the navigation.
+        let left = left(window.viewport_size().width);
         let event = gpui_kit::ScrollEvent {
-            position: gpui_kit::point(gpui_kit::px(800.), gpui_kit::px(400.)),
+            position: gpui_kit::point(left, gpui_kit::px(400.)),
             delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(
                 gpui_kit::px(0.),
                 gpui_kit::px(-100_000.),
@@ -306,7 +338,6 @@ pub fn press_far(
         };
         window.dispatch_event(gpui_kit::InputEvent::to_platform_input(event), cx);
         window.render_frame(cx);
-        window.click(id, cx);
     })
     .unwrap();
 }
