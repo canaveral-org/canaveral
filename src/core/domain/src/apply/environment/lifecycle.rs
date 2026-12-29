@@ -730,6 +730,7 @@ pub(in crate::apply) fn prepare(
             let duration = value.spec.duration_seconds.into();
             let lease = value.lease.as_mut().ok_or(StoreError::Corrupt)?;
             lease.admitted_at = at;
+            lease.startup_millis = None;
             lease.deadline = issuer_deadline(at, duration).ok_or(ErrorCode::InvalidRequest)?;
             lease.max_deadline =
                 issuer_deadline(at, max_lifetime.into()).ok_or(ErrorCode::InvalidRequest)?;

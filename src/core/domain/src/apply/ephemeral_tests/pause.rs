@@ -542,10 +542,21 @@ fn a_new_start_replaces_the_measurement_and_an_old_report_cannot() {
     tick_until(&mut world.tx, first.admitted_at + 1);
     state(world.resume(world.owner, 1), EphemeralState::Resuming);
     state(world.admit(1), EphemeralState::Admitted);
+    assert_eq!(world.lease(1).startup_millis, None);
     assert_eq!(
         world.send(HOST_ACTOR, measured(first, 999)),
         Applied::Rejected(ErrorCode::EphemeralTransition)
     );
+    state(world.stopped(1), EphemeralState::Paused);
+    assert_eq!(
+        world.lease(1).pause_problem,
+        Some(PauseProblem::StartFailed)
+    );
+    assert_eq!(world.lease(1).startup_millis, None);
+    let retry_at = world.lease(1).admitted_at + 1;
+    tick_until(&mut world.tx, retry_at);
+    state(world.resume(world.owner, 1), EphemeralState::Resuming);
+    state(world.admit(1), EphemeralState::Admitted);
     let next = world.lease(1);
     state(
         world.send(HOST_ACTOR, measured(next, 201)),
