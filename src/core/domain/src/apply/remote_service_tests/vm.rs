@@ -400,7 +400,8 @@ fn only_an_admin_of_its_project_enters_a_running_vm() {
                 ..expected.clone()
             })
         } else {
-            Err(ErrorCode::Forbidden)
+            // They do not learn that it exists.
+            Err(ErrorCode::NotFound)
         };
         assert_eq!(entered, expected, "{role:?}");
     }
