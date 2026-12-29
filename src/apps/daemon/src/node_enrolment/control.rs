@@ -5840,6 +5840,16 @@ pub(super) mod tests {
                 }
             }
             for (node, state, key) in hosts {
+                let contact = |request: placement::Request| async move {
+                    match contact_placement(state, key, request.clone(), probe.clone()).await {
+                        Err(Failure::Api(ErrorCode::RateLimited)) => {
+                            // Simulated rounds advance faster than the listener's wall clock.
+                            tokio::time::sleep(MIN_HEARTBEAT).await;
+                            contact_placement(state, key, request, probe.clone()).await
+                        }
+                        reply => reply,
+                    }
+                };
                 // The network worker confirms what the last round cleaned up.
                 let (networks, _) = store.host_project_networks(*node, None).await.unwrap();
                 for network in networks {
@@ -5870,10 +5880,7 @@ pub(super) mod tests {
                     nonce: Uuid::new_v4(),
                     after: None,
                 };
-                let placement::Reply::Dispatch { dispatch, .. } =
-                    contact_placement(state, key, poll, probe.clone())
-                        .await
-                        .unwrap()
+                let placement::Reply::Dispatch { dispatch, .. } = contact(poll).await.unwrap()
                 else {
                     panic!("unexpected placement reply")
                 };
@@ -5905,9 +5912,7 @@ pub(super) mod tests {
                         result,
                     },
                 };
-                contact_placement(state, key, report, probe.clone())
-                    .await
-                    .unwrap();
+                contact(report).await.unwrap();
             }
         };
         let drain = |node: NodeActor, draining| async move {
