@@ -900,8 +900,6 @@ pub enum CommandRules {
     HostDrain,
     /// Also recognizes the internet access of a service in an edit.
     ServiceInternet,
-    /// Also places a service that names a secret only on a host that delivers it.
-    SecretFiles,
     /// Also recognizes the environment variable of a secret in an edit.
     SecretVariables,
 }
@@ -922,7 +920,6 @@ impl CommandRules {
             | Self::VmSettings
             | Self::HostDrain
             | Self::ServiceInternet
-            | Self::SecretFiles
             | Self::SecretVariables => true,
         }
     }
@@ -938,7 +935,6 @@ impl CommandRules {
             | Self::VmSettings
             | Self::HostDrain
             | Self::ServiceInternet
-            | Self::SecretFiles
             | Self::SecretVariables => true,
         }
     }
@@ -957,7 +953,6 @@ impl CommandRules {
             | Self::VmSettings
             | Self::HostDrain
             | Self::ServiceInternet
-            | Self::SecretFiles
             | Self::SecretVariables => true,
         }
     }
@@ -976,7 +971,6 @@ impl CommandRules {
             | Self::VmSettings
             | Self::HostDrain
             | Self::ServiceInternet
-            | Self::SecretFiles
             | Self::SecretVariables => true,
         }
     }
@@ -994,9 +988,7 @@ impl CommandRules {
             | Self::ServiceClients
             | Self::ServiceSecrets
             | Self::VmSettings => false,
-            Self::HostDrain | Self::ServiceInternet | Self::SecretFiles | Self::SecretVariables => {
-                true
-            }
+            Self::HostDrain | Self::ServiceInternet | Self::SecretVariables => true,
         }
     }
 
@@ -1014,7 +1006,6 @@ impl CommandRules {
             | Self::VmSettings
             | Self::HostDrain
             | Self::ServiceInternet
-            | Self::SecretFiles
             | Self::SecretVariables => true,
         }
     }
@@ -1033,7 +1024,6 @@ impl CommandRules {
             | Self::VmSettings
             | Self::HostDrain
             | Self::ServiceInternet
-            | Self::SecretFiles
             | Self::SecretVariables => true,
         }
     }
@@ -1049,11 +1039,9 @@ impl CommandRules {
             | Self::RouteRedirects
             | Self::ServiceClients
             | Self::ServiceSecrets => false,
-            Self::VmSettings
-            | Self::HostDrain
-            | Self::ServiceInternet
-            | Self::SecretFiles
-            | Self::SecretVariables => true,
+            Self::VmSettings | Self::HostDrain | Self::ServiceInternet | Self::SecretVariables => {
+                true
+            }
         }
     }
 
@@ -1070,25 +1058,7 @@ impl CommandRules {
             | Self::ServiceSecrets
             | Self::VmSettings
             | Self::HostDrain => false,
-            Self::ServiceInternet | Self::SecretFiles | Self::SecretVariables => true,
-        }
-    }
-
-    fn secret_files(self) -> bool {
-        match self {
-            Self::MembersBuild
-            | Self::OwnersBuild
-            | Self::ServiceEdit
-            | Self::AdminsBuild
-            | Self::ServiceInputs
-            | Self::ServiceStop
-            | Self::RouteRedirects
-            | Self::ServiceClients
-            | Self::ServiceSecrets
-            | Self::VmSettings
-            | Self::HostDrain
-            | Self::ServiceInternet => false,
-            Self::SecretFiles | Self::SecretVariables => true,
+            Self::ServiceInternet | Self::SecretVariables => true,
         }
     }
 
@@ -1105,8 +1075,7 @@ impl CommandRules {
             | Self::ServiceSecrets
             | Self::VmSettings
             | Self::HostDrain
-            | Self::ServiceInternet
-            | Self::SecretFiles => false,
+            | Self::ServiceInternet => false,
             Self::SecretVariables => true,
         }
     }
@@ -1124,7 +1093,6 @@ impl CommandRules {
             | Self::VmSettings
             | Self::HostDrain
             | Self::ServiceInternet
-            | Self::SecretFiles
             | Self::SecretVariables => ProjectRules::AdminsBuild,
         }
     }

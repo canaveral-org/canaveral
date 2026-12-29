@@ -1588,11 +1588,6 @@ enum EncodedCommand {
     SecretVariables {
         secret_variables: RuleCommand,
     },
-    // Schema 74 places a service that names a secret only on a host that
-    // delivers it. An entry from before was answered without asking for that.
-    SecretFiles {
-        secret_files: RuleCommand,
-    },
     // Schema 72 recognizes the internet access of a service in raw patches.
     ServiceInternet {
         service_internet: RuleCommand,
@@ -1701,11 +1696,6 @@ impl From<EncodedCommand> for Prepared {
                 command: Box::new(vm_settings.command),
                 forwarded_by: vm_settings.forwarded_by,
                 rules: CommandRules::VmSettings,
-            },
-            EncodedCommand::SecretFiles { secret_files } => Self::Command {
-                command: Box::new(secret_files.command),
-                forwarded_by: secret_files.forwarded_by,
-                rules: CommandRules::SecretFiles,
             },
             EncodedCommand::ServiceSecrets { service_secrets } => Self::Command {
                 command: Box::new(service_secrets.command),
@@ -1836,16 +1826,6 @@ impl From<Prepared> for EncodedCommand {
                 rules: CommandRules::VmSettings,
             } => Self::VmSettings {
                 vm_settings: RuleCommand {
-                    forwarded_by,
-                    command: *command,
-                },
-            },
-            Prepared::Command {
-                command,
-                forwarded_by,
-                rules: CommandRules::SecretFiles,
-            } => Self::SecretFiles {
-                secret_files: RuleCommand {
                     forwarded_by,
                     command: *command,
                 },
