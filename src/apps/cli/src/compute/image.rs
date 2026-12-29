@@ -14,8 +14,8 @@ pub(super) enum Command {
     /// Add an image of your own by its address and checksum.
     ///
     /// Nothing is downloaded until a node needs the image. A node refuses a
-    /// file with another checksum. Everybody who can list the project's VMs
-    /// sees the address.
+    /// file with another checksum, and an address that is not on the public
+    /// internet. Everybody who can list the project's VMs sees the address.
     Add {
         /// The name people see in the list.
         name: String,

@@ -8,7 +8,7 @@ use canaveral_domain::{OwnImageFormat, OwnImageSpec, VmBoot, VmSpec};
 use canaveral_image_cache::{
     system::{
         listed::listed,
-        node::{NodeImages, Packing, Source, Sources},
+        node::{project_scope, NodeImages, Packing, Source, Sources},
         ImageFiles, ImageProblem, ImageState,
     },
     Limits, MediaKind, ProjectLimits,
@@ -39,7 +39,7 @@ pub(super) struct Machines {
     own: OwnImages,
 }
 
-/// The images that projects added, by project and image, as control sent them
+/// The images that projects added, by scope and image, as control sent them
 /// with the work that uses them. The intents on disk keep them for the next
 /// executor, and an image never changes, so one that stays here is no harm.
 #[derive(Clone, Default)]
@@ -47,20 +47,17 @@ struct OwnImages(Arc<Mutex<BTreeMap<(Uuid, Uuid), Source>>>);
 
 impl OwnImages {
     fn learn(&self, intent: &Intent) {
-        let project = intent.dispatch.work.object.collection.project();
-        let (Some(project), Some(image), Some(own)) = (
-            project,
-            system_image(intent),
-            intent.dispatch.own_image.as_deref(),
-        ) else {
+        let (Some((scope, image)), Some(own)) =
+            (system_image(intent), intent.dispatch.own_image.as_deref())
+        else {
             return;
         };
-        let Some(source) = own_source(project.project_id, own) else {
+        let Some(source) = own_source(scope, own) else {
             tracing::warn!(condition = "host_executor_machine_image_unknown", %image,
                 "this host cannot read where a system image comes from");
             return;
         };
-        self.lock().insert((project.project_id, image), source);
+        self.lock().insert((scope, image), source);
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<(Uuid, Uuid), Source>> {
@@ -71,18 +68,18 @@ impl OwnImages {
 }
 
 impl Sources for OwnImages {
-    fn find(&self, project: Uuid, image: Uuid) -> Option<Source> {
+    fn find(&self, scope: Uuid, image: Uuid) -> Option<Source> {
         listed()
             .iter()
             .find(|listed| listed.id == image)
             .map(|listed| listed.source())
-            .or_else(|| self.lock().get(&(project, image)).cloned())
+            .or_else(|| self.lock().get(&(scope, image)).cloned())
     }
 }
 
-fn own_source(project: Uuid, image: &OwnImageSpec) -> Option<Source> {
+fn own_source(scope: Uuid, image: &OwnImageSpec) -> Option<Source> {
     Some(Source {
-        project: Some(project),
+        project: Some(scope),
         url: image.source.clone(),
         checksum: image.checksum.parse().ok()?,
         size: image.download_bytes,
@@ -229,8 +226,8 @@ impl Machines {
     }
 
     /// One look at an image, which also starts getting it.
-    fn image_ready(&self, project: Uuid, image: Uuid) -> Result<bool, Failure> {
-        match self.images.prepare(project, image, MediaKind::RawDisk) {
+    fn image_ready(&self, scope: Uuid, image: Uuid) -> Result<bool, Failure> {
+        match self.images.prepare(scope, image, MediaKind::RawDisk) {
             ImageState::Ready => Ok(true),
             ImageState::Failed(problem) => {
                 let condition = image_condition(problem);
@@ -244,14 +241,13 @@ impl Machines {
     /// An executor that stopped during the copy still holds the image.
     pub(super) fn let_go(&self, intent: &Intent) {
         self.own.learn(intent);
-        let project = intent.dispatch.work.object.collection.project();
-        if let (Some(project), Some(image)) = (project, system_image(intent)) {
-            self.let_go_of(project.project_id, image, intent.generation);
+        if let Some((scope, image)) = system_image(intent) {
+            self.let_go_of(scope, image, intent.generation);
         }
     }
 
-    fn let_go_of(&self, project: Uuid, image: Uuid, user: Uuid) {
-        if let Err(problem) = self.images.release(project, image, user) {
+    fn let_go_of(&self, scope: Uuid, image: Uuid, user: Uuid) {
+        if let Err(problem) = self.images.release(scope, image, user) {
             tracing::debug!(%image, %problem, "the system image stays held");
         }
     }
@@ -262,7 +258,7 @@ impl Machines {
     fn provision(
         &self,
         machine: &Machine,
-        project: Uuid,
+        scope: Uuid,
         image: Uuid,
         user: Uuid,
     ) -> Result<bool, Failure> {
@@ -276,7 +272,7 @@ impl Machines {
         let result = machine.provision(bytes, || {
             let opened = self
                 .images
-                .open(project, image, MediaKind::RawDisk, user)
+                .open(scope, image, MediaKind::RawDisk, user)
                 .map_err(|problem| {
                     // Another image may have taken its room since.
                     gone = matches!(problem, ImageProblem::NotReady);
@@ -289,7 +285,7 @@ impl Machines {
             }
             Ok(opened.file)
         });
-        self.let_go_of(project, image, user);
+        self.let_go_of(scope, image, user);
         match (result, refusal) {
             (Ok(_), _) => Ok(true),
             _ if gone => Ok(false),
@@ -299,12 +295,15 @@ impl Machines {
     }
 }
 
-fn system_image(intent: &Intent) -> Option<Uuid> {
+/// The image a machine starts from, after the scope of its project.
+fn system_image(intent: &Intent) -> Option<(Uuid, Uuid)> {
+    let project = intent.dispatch.work.object.collection.project()?;
+    let scope = project_scope(project.organisation_id, project.project_id);
     match &intent.dispatch.spec.workload {
         PermanentConfig::Vm(VmSpec {
             boot: VmBoot::Linux { image },
             ..
-        }) => Some(image.id),
+        }) => Some((scope, image.id)),
         _ => None,
     }
 }
@@ -347,7 +346,6 @@ impl Host {
     pub(super) fn machine(
         &self,
         intent: &Intent,
-        project: ProjectScope,
         assignment: network::AssignmentId,
     ) -> Result<Option<Machine>, Failure> {
         let PermanentConfig::Vm(spec) = &intent.dispatch.spec.workload else {
@@ -357,7 +355,7 @@ impl Host {
             .machines
             .get()
             .ok_or_else(|| local("host_executor_workload_unsupported"))?;
-        let image =
+        let (scope, image) =
             system_image(intent).ok_or_else(|| local("host_executor_workload_unsupported"))?;
         machines.own.learn(intent);
         let [volume] = spec.volumes.as_slice() else {
@@ -372,7 +370,7 @@ impl Host {
         let machine = machines.hypervisor.machine(directory);
         let mut fence_read = std::time::Instant::now();
         loop {
-            while !machine.has_disk() && !machines.image_ready(project.project_id, image)? {
+            while !machine.has_disk() && !machines.image_ready(scope, image)? {
                 if fence_read.elapsed() >= Duration::from_secs(10) {
                     fence_read = std::time::Instant::now();
                     // Without an answer the download goes on.
@@ -388,7 +386,7 @@ impl Host {
                 }
                 std::thread::sleep(Duration::from_millis(500));
             }
-            if machines.provision(&machine, project.project_id, image, intent.generation)? {
+            if machines.provision(&machine, scope, image, intent.generation)? {
                 break;
             }
         }
@@ -467,43 +465,85 @@ mod tests {
         assert_eq!(started.elapsed().as_secs(), 315 + 5 * 300);
     }
 
+    fn vm(organisation: u128, project: u128, image: Uuid, own_image: OwnImageSpec) -> Intent {
+        let (subject, mut dispatch) = crate::node_enrolment::executor::tests::fixture();
+        dispatch.work.object.collection = Collection::Permanent {
+            project: ProjectScope {
+                organisation_id: Uuid::from_u128(organisation),
+                project_id: Uuid::from_u128(project),
+            },
+            resource_kind: PermanentKind::Vm,
+        };
+        dispatch.spec.workload = PermanentConfig::Vm(VmSpec {
+            architecture: "aarch64".into(),
+            resources: Default::default(),
+            boot: VmBoot::Linux {
+                image: canaveral_domain::ImageRef { id: image },
+            },
+            volumes: vec![],
+            secrets: vec![],
+            stopped: false,
+            ssh_keys: vec![],
+        });
+        dispatch.own_image = Some(Box::new(own_image));
+        Intent {
+            installation: subject.installation_id,
+            generation: Uuid::from_u128(4),
+            dispatch,
+            requires: BTreeSet::new(),
+        }
+    }
+
     #[test]
     fn an_own_image_is_known_only_to_the_project_that_added_it() {
         let own = OwnImages::default();
-        let [project, other, image] = [1, 2, 3].map(Uuid::from_u128);
-        let checksum = format!("sha256:{}", "ab".repeat(32));
-        let mut spec = OwnImageSpec {
+        let image = Uuid::from_u128(3);
+        let spec = |byte: &str, format| OwnImageSpec {
             name: "Our base".into(),
             architecture: "aarch64".into(),
-            source: "https://images.example.com/base.raw".into(),
-            checksum: checksum.clone(),
+            source: format!("https://images.example.com/{byte}"),
+            checksum: format!("sha256:{}", byte.repeat(32)),
             download_bytes: Some(4096),
-            format: OwnImageFormat::Raw,
+            format,
         };
-        let source = own_source(project, &spec).unwrap();
-        assert_eq!(
-            source,
-            Source {
-                project: Some(project),
-                url: spec.source.clone(),
-                checksum: checksum.parse().unwrap(),
-                size: Some(4096),
-                packing: Packing::Plain,
-                media: MediaKind::RawDisk,
-            }
-        );
-        own.lock().insert((project, image), source.clone());
-        assert_eq!(own.find(project, image), Some(source.clone()));
-        assert_eq!(own.find(other, image), None);
+        // The second organisation uses the same IDs, the third project not.
+        let machines = [
+            vm(1, 7, image, spec("aa", OwnImageFormat::Raw)),
+            vm(2, 7, image, spec("bb", OwnImageFormat::Qcow2)),
+        ];
+        // What an executor finds after a restart was written as JSON.
+        for machine in &machines {
+            let kept = serde_json::to_vec(machine).unwrap();
+            own.learn(&serde_json::from_slice(&kept).unwrap());
+        }
+        for (machine, packing) in machines.iter().zip([Packing::Plain, Packing::Qcow2]) {
+            let (scope, image) = system_image(machine).unwrap();
+            let sent = machine.dispatch.own_image.as_deref().unwrap();
+            assert_eq!(
+                own.find(scope, image),
+                Some(Source {
+                    project: Some(scope),
+                    url: sent.source.clone(),
+                    checksum: sent.checksum.parse().unwrap(),
+                    size: Some(4096),
+                    packing,
+                    media: MediaKind::RawDisk,
+                })
+            );
+        }
+        let other = vm(1, 8, image, spec("cc", OwnImageFormat::Raw));
+        assert_eq!(own.find(system_image(&other).unwrap().0, image), None);
+
         // A listed image stays the listed one, whatever a project says.
         let listed = &listed()[0];
-        own.lock().insert((project, listed.id), source);
-        assert_eq!(own.find(project, listed.id), Some(listed.source()));
+        let shadow = vm(1, 7, listed.id, spec("aa", OwnImageFormat::Raw));
+        own.learn(&shadow);
+        let (scope, _) = system_image(&shadow).unwrap();
+        assert_eq!(own.find(scope, listed.id), Some(listed.source()));
 
-        spec.format = OwnImageFormat::Qcow2;
-        assert_eq!(own_source(project, &spec).unwrap().packing, Packing::Qcow2);
-        spec.checksum = "latest".into();
-        assert_eq!(own_source(project, &spec), None);
+        let mut unreadable = spec("aa", OwnImageFormat::Raw);
+        unreadable.checksum = "latest".into();
+        assert_eq!(own_source(scope, &unreadable), None);
     }
 
     #[test]
