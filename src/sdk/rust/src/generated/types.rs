@@ -201,6 +201,40 @@ impl Fits for AppCrashRead {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AppFavourite {
+    #[serde(rename = "favourite")]
+    pub favourite: bool,
+}
+
+impl Fits for AppFavourite {
+    fn fits(&self) -> bool {
+        true
+            && self.favourite.fits()
+    }
+}
+
+string_enum! {
+    AppIcon {
+        App => "app",
+        Book => "book",
+        Calendar => "calendar",
+        Camera => "camera",
+        Chart => "chart",
+        Chat => "chat",
+        Checklist => "checklist",
+        Code => "code",
+        Document => "document",
+        Folder => "folder",
+        Game => "game",
+        Home => "home",
+        Mail => "mail",
+        Music => "music",
+        Shop => "shop",
+        Video => "video",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AppId {
     #[serde(rename = "app")]
     pub app: String,
@@ -344,6 +378,76 @@ impl Fits for AppPage {
             && self.cursor.fits()
             && self.entries.fits()
             && self.skipped.fits()
+    }
+}
+
+string_enum! {
+    AppState {
+        Works => "works",
+        Starting => "starting",
+        Updating => "updating",
+        Broken => "broken",
+    }
+}
+
+union! {
+    AppTarget {
+        Port(AppTargetPort),
+        Address(AppTargetAddress),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AppTargetAddress {
+    #[serde(rename = "kind")]
+    pub kind: String,
+    #[serde(rename = "routeId")]
+    pub route_id: Id,
+}
+
+impl Fits for AppTargetAddress {
+    fn fits(&self) -> bool {
+        true
+            && crate::generated_support::is_const(&self.kind, "\"address\"")
+            && self.route_id.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AppTargetPort {
+    #[serde(rename = "kind")]
+    pub kind: String,
+    #[serde(rename = "port")]
+    pub port: String,
+}
+
+impl Fits for AppTargetPort {
+    fn fits(&self) -> bool {
+        true
+            && crate::generated_support::is_const(&self.kind, "\"port\"")
+            && self.port.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AppTile {
+    #[serde(rename = "description")]
+    pub description: String,
+    #[serde(rename = "icon")]
+    pub icon: AppIcon,
+    #[serde(rename = "name")]
+    pub name: String,
+    #[serde(rename = "opens")]
+    pub opens: AppTarget,
+}
+
+impl Fits for AppTile {
+    fn fits(&self) -> bool {
+        true
+            && self.description.fits()
+            && self.icon.fits()
+            && self.name.fits()
+            && self.opens.fits()
     }
 }
 
@@ -9326,6 +9430,71 @@ impl Fits for SharedWebListeners {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ShownApp {
+    #[serde(rename = "description")]
+    pub description: String,
+    #[serde(rename = "favourite")]
+    pub favourite: bool,
+    #[serde(rename = "icon")]
+    pub icon: AppIcon,
+    #[serde(rename = "id")]
+    pub id: Id,
+    #[serde(rename = "name")]
+    pub name: String,
+    #[serde(rename = "opens", default, skip_serializing_if = "Option::is_none")]
+    pub opens: Option<AppTarget>,
+    #[serde(rename = "reportedAt")]
+    pub reported_at: Option<Timestamp>,
+    #[serde(rename = "reportedBy", default, skip_serializing_if = "Option::is_none")]
+    pub reported_by: Option<String>,
+    #[serde(rename = "since")]
+    pub since: Option<Timestamp>,
+    #[serde(rename = "state")]
+    pub state: AppState,
+    #[serde(rename = "url")]
+    pub url: Option<String>,
+}
+
+impl Fits for ShownApp {
+    fn fits(&self) -> bool {
+        true
+            && self.description.fits()
+            && self.favourite.fits()
+            && self.icon.fits()
+            && self.id.fits()
+            && self.name.fits()
+            && self.opens.fits()
+            && self.reported_at.fits()
+            && self.reported_by.fits()
+            && self.since.fits()
+            && self.state.fits()
+            && self.url.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ShownApps {
+    #[serde(rename = "admins")]
+    pub admins: Vec<String>,
+    #[serde(rename = "clock")]
+    pub clock: Timestamp,
+    #[serde(rename = "items")]
+    pub items: Vec<ShownApp>,
+    #[serde(rename = "manages")]
+    pub manages: bool,
+}
+
+impl Fits for ShownApps {
+    fn fits(&self) -> bool {
+        true
+            && self.admins.fits()
+            && self.clock.fits()
+            && self.items.fits()
+            && self.manages.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SystemImage {
     #[serde(rename = "architecture")]
     pub architecture: SystemImageArchitecture,
@@ -10715,6 +10884,8 @@ pub fn round_trip(
         "AppCrash" => again::<AppCrash>(value),
         "AppCrashPage" => again::<AppCrashPage>(value),
         "AppCrashRead" => again::<AppCrashRead>(value),
+        "AppFavourite" => again::<AppFavourite>(value),
+        "AppIcon" => again::<AppIcon>(value),
         "AppId" => again::<AppId>(value),
         "AppInstall" => again::<AppInstall>(value),
         "AppLink" => again::<AppLink>(value),
@@ -10724,6 +10895,11 @@ pub fn round_trip(
         "AppLogPage" => again::<AppLogPage>(value),
         "AppMessage" => again::<AppMessage>(value),
         "AppPage" => again::<AppPage>(value),
+        "AppState" => again::<AppState>(value),
+        "AppTarget" => again::<AppTarget>(value),
+        "AppTargetAddress" => again::<AppTargetAddress>(value),
+        "AppTargetPort" => again::<AppTargetPort>(value),
+        "AppTile" => again::<AppTile>(value),
         "BearerSession" => again::<BearerSession>(value),
         "BindDatabaseResponse" => again::<BindDatabaseResponse>(value),
         "BrowserSession" => again::<BrowserSession>(value),
@@ -11250,6 +11426,8 @@ pub fn round_trip(
         "SetupRedeemNewAccount" => again::<SetupRedeemNewAccount>(value),
         "SetupToken" => again::<SetupToken>(value),
         "SharedWebListeners" => again::<SharedWebListeners>(value),
+        "ShownApp" => again::<ShownApp>(value),
+        "ShownApps" => again::<ShownApps>(value),
         "SystemImage" => again::<SystemImage>(value),
         "SystemImageArchitecture" => again::<SystemImageArchitecture>(value),
         "SystemImageList" => again::<SystemImageList>(value),

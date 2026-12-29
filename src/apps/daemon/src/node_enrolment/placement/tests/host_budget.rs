@@ -252,6 +252,10 @@ async fn volumes(world: Arc<Mutex<World>>, hurried: bool) {
         haste.begin(now());
         if haste.disk_turn(now()) {
             world.lock().unwrap().send();
+            // The look for snapshot work.
+            if !haste.active(now()) {
+                world.lock().unwrap().send();
+            }
             if !haste.spend(now()) {
                 continue;
             }
