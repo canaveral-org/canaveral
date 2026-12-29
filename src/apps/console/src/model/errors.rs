@@ -156,6 +156,12 @@ pub const SERVICE_MAY_EXIST: Wording = w(
     "Look for it in the list of services. If it is not there, make it again.",
 );
 
+/// The same for one that is planned on a canvas, which keeps its ID.
+pub const PLANNED_MAY_EXIST: Wording = w(
+    "The service may be made already, because the answer was lost.",
+    "Applying it again does not make it twice.",
+);
+
 /// A role that the installation does not define. The command line tool
 /// refuses it too.
 pub const ROLES_INVALID: Wording = w(
@@ -447,6 +453,65 @@ pub fn describe_service_removal(error: &Error) -> Wording {
         Some(ErrorCode::ParentNotEmpty) => SERVICE_HAS_DATABASE,
         Some(ErrorCode::PermanentManagementConflict) => SERVICE_MANAGED,
         _ => describe_service_change(error),
+    }
+}
+
+/// A new size of a volume that is not a whole number of GB, or too large.
+pub const GROWTH_INVALID: Wording = w(
+    "This is not a size that a volume can have.",
+    "Enter a whole number of GB, up to 1024.",
+);
+
+/// A new size of a volume that is not larger than `now`.
+pub fn growth_too_small(now: &str) -> Wording {
+    Wording {
+        what: "A volume can only become larger.".into(),
+        then: format!("Enter more than the {now} that it has now.").into(),
+    }
+}
+
+/// A name of a volume that the contract does not take.
+pub const VOLUME_NAME_INVALID: Wording = w(
+    "The name cannot be used.",
+    "Use up to 63 small letters, digits and hyphens, with a letter or digit at both ends, such as uploads.",
+);
+
+/// The text for a volume that could not be removed.
+pub fn describe_volume_removal(error: &Error) -> Wording {
+    match error.code() {
+        Some(ErrorCode::VolumeReferenced) => w(
+            "A service or virtual machine still has this volume, so it was not removed.",
+            "Take the volume away from it first.",
+        ),
+        Some(ErrorCode::VolumeWriterBusy) => w(
+            "The machine has not let go of this volume yet, so it was not removed.",
+            "Wait a moment, then try again.",
+        ),
+        _ => describe_volume_change(error),
+    }
+}
+
+/// The text for a failed change of a volume.
+pub fn describe_volume_change(error: &Error) -> Wording {
+    match error.code() {
+        // One that may have been made before says so.
+        Some(ErrorCode::VersionConflict) if !matches!(error, Error::UncertainMutation(_)) => w(
+            "The volume changed just before this arrived, so nothing was done.",
+            "Try again. The Console has read it again, and says so if someone else changed it.",
+        ),
+        Some(ErrorCode::Forbidden) => w(
+            "Only admins of this project change its volumes.",
+            "Ask an admin of the project to make the change, or to make you an admin too.",
+        ),
+        Some(ErrorCode::VolumeQuota) => w(
+            "This is more than the volumes of the project may have together.",
+            "Choose a smaller size, or ask an owner to raise the limit.",
+        ),
+        Some(ErrorCode::VolumeContribution) => w(
+            "The machine of this volume does not give this much space to volumes.",
+            "Choose a smaller size, or let the machine give more space to volumes.",
+        ),
+        _ => describe_change(error),
     }
 }
 
@@ -1113,6 +1178,14 @@ fn known(code: &ErrorCode) -> Option<Wording> {
         LastOwner => w(
             "An organisation needs at least one owner.",
             "Make someone else an owner first.",
+        ),
+        AppLimit => w(
+            "This project already shows as many apps as it can.",
+            "Stop showing another app first.",
+        ),
+        AppTargetInvalid => w(
+            "The app cannot open that.",
+            "Choose a port of this service, or a public address that leads to it.",
         ),
         MembershipFanoutExceeded => w(
             "Your name appears in too many places to change at once.",
@@ -1788,6 +1861,7 @@ mod tests {
             variable_value("A"),
             CHANGE_UNCERTAIN,
             SERVICE_MAY_EXIST,
+            PLANNED_MAY_EXIST,
             NO_MACHINE_FITS,
             PORT_NOT_ADDED,
             IMAGE_BLOCKED,

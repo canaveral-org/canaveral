@@ -312,7 +312,7 @@ impl ChangeDialog {
         subscriptions.push(cx.on_release(move |this, cx| {
             this.forget_settled(cx);
             if let Some(id) = this.mutation.filter(|_| secret) {
-                Mutations::global(cx).update(cx, |mutations, _| mutations.leave(id));
+                Mutations::global(cx).update(cx, |mutations, _| mutations.let_go(id));
             }
         }));
         Self {

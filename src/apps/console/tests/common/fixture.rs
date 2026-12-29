@@ -1200,6 +1200,19 @@ pub fn volumes() -> Value {
     })
 }
 
+/// The same volumes, of which the first has `free` bytes left and the version
+/// `version`.
+pub fn filling_volumes(free: u64, version: u64) -> Value {
+    let mut volumes = volumes();
+    let filling = &mut volumes["items"][0];
+    filling["version"] = json!(version);
+    filling["conditions"] = json!(["nearly_full"]);
+    let total = 10_464_022_528_u64;
+    filling["usage"] = json!({ "totalBytes": total, "usedBytes": total - 536_870_912 - free,
+                               "availableBytes": free });
+    volumes
+}
+
 /// Secrets of Example Website: the one that example-api reads, and one that
 /// Example Worker reads.
 pub const DATABASE_PASSWORD: &str = "5e000000-0000-4000-8000-000000000001";

@@ -19,6 +19,8 @@ use std::{
 };
 use uuid::Uuid;
 
+#[path = "access/apps.rs"]
+mod apps;
 #[path = "cluster/backup.rs"]
 mod backup;
 #[path = "networking/client_connect.rs"]
@@ -74,6 +76,8 @@ mod service_image;
 mod simulator;
 #[path = "compute/stack.rs"]
 mod stack;
+#[path = "cluster/upgrade.rs"]
+mod upgrade;
 #[path = "access/upgrade_preview.rs"]
 mod upgrade_preview;
 #[path = "cluster/usage.rs"]
@@ -310,6 +314,13 @@ enum Operation {
         organisation: Option<Reference>,
         #[command(subcommand)]
         command: resources::Project,
+    },
+    /// Choose the apps a project shows to its members, and use them.
+    App {
+        #[command(flatten)]
+        place: Place,
+        #[command(subcommand)]
+        command: apps::Command,
     },
     /// Manage the AI models of this installation.
     Model {
@@ -1531,6 +1542,10 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
         } => {
             let organisation = context::organisation(&api, organisation.as_ref()).await?;
             command.run(&api, organisation).await?
+        }
+        Operation::App { place, command } => {
+            let scope = place.resolve(&api).await?;
+            command.run(&api, scope.organisation, scope.project).await?
         }
         Operation::Model { command } => command.run(&api).await?,
         Operation::Image { place, command } => {

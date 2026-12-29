@@ -783,11 +783,22 @@ impl Shared {
     }
 
     async fn namespace(&self, org: &str) -> Result<Option<w::Namespace>, Error> {
+        self.socket()?.open().await?.namespace(org).await
+    }
+
+    async fn snapshot(&self, org: &str, id: &str) -> Result<Option<w::Snapshot>, Error> {
+        self.socket()?.open().await?.snapshot(org, id).await
+    }
+}
+
+/// The lookups of one look at a replica, all on the connection it opened.
+impl rpc::Connection {
+    async fn namespace(&self, org: &str) -> Result<Option<w::Namespace>, Error> {
         // The pinned service's Get returns empty labels for both a missing
         // namespace and an actual unlabeled namespace. List distinguishes
         // them, without ever adopting an unlabeled object.
         let listing = required(
-            self.rpc::<w::Namespaces>(org, w::NAMESPACES, "List", w::Empty {})
+            self.invoke::<w::Namespaces>(org, w::NAMESPACES, "List", w::Empty {})
                 .await?,
         )?;
         Ok(listing
@@ -797,9 +808,29 @@ impl Shared {
     }
 
     async fn snapshot(&self, org: &str, id: &str) -> Result<Option<w::Snapshot>, Error> {
-        self.rpc::<w::SnapshotReply>(org, w::SNAPSHOTS, "Stat", snapshot_key(id))
+        self.invoke::<w::SnapshotReply>(org, w::SNAPSHOTS, "Stat", snapshot_key(id))
             .await?
             .map(|response| required(response.info))
+            .transpose()
+    }
+
+    async fn container(&self, org: &str, id: &str) -> Result<Option<w::Container>, Error> {
+        self.invoke::<w::ContainerReply>(org, w::CONTAINERS, "Get", w::Name::from(id))
+            .await?
+            .map(|response| required(response.container))
+            .transpose()
+    }
+
+    async fn task(&self, org: &str, id: &str) -> Result<Option<w::Task>, Error> {
+        self.invoke::<w::TaskReply>(org, w::TASKS, "Get", w::Name::from(id))
+            .await?
+            .map(|reply| {
+                let task = required(reply.process)?;
+                if task.id != id || (!task.container_id.is_empty() && task.container_id != id) {
+                    return Err(Error::EngineUnavailable);
+                }
+                Ok(task)
+            })
             .transpose()
     }
 }
@@ -815,23 +846,11 @@ impl Native {
     }
 
     async fn container(&self, org: &str, id: &str) -> Result<Option<w::Container>, Error> {
-        self.rpc::<w::ContainerReply>(org, w::CONTAINERS, "Get", w::Name::from(id))
-            .await?
-            .map(|response| required(response.container))
-            .transpose()
+        self.socket()?.open().await?.container(org, id).await
     }
 
     async fn task(&self, org: &str, id: &str) -> Result<Option<w::Task>, Error> {
-        self.rpc::<w::TaskReply>(org, w::TASKS, "Get", w::Name::from(id))
-            .await?
-            .map(|reply| {
-                let task = required(reply.process)?;
-                if task.id != id || (!task.container_id.is_empty() && task.container_id != id) {
-                    return Err(Error::EngineUnavailable);
-                }
-                Ok(task)
-            })
-            .transpose()
+        self.socket()?.open().await?.task(org, id).await
     }
 
     async fn waited_exit(&self, id: &str) -> Option<u32> {
@@ -977,7 +996,8 @@ impl Native {
         use EngineMember::*;
         let directory_authority_lost = self.verify_directories(target).is_err();
         let org = target.execution.namespace();
-        let namespace = self.namespace(&org).await?;
+        let engine = self.socket()?.open().await?;
+        let namespace = engine.namespace(&org).await?;
         if namespace
             .as_ref()
             .is_some_and(|namespace| !Self::owns_namespace(target, namespace))
@@ -1016,10 +1036,10 @@ impl Native {
         let mut states = Vec::new();
         for member in &target.spec.containers {
             let id = target.object(&member.name);
-            let container = self.container(&org, &id).await?;
-            let snapshot = self.snapshot(&org, &id).await?;
+            let container = engine.container(&org, &id).await?;
+            let snapshot = engine.snapshot(&org, &id).await?;
             if container.is_none() && snapshot.is_none() {
-                let absent = self.task(&org, &id).await?.is_none()
+                let absent = engine.task(&org, &id).await?.is_none()
                     && self
                         .cgroups
                         .member(target.root, target.execution, &id)?
@@ -1040,7 +1060,7 @@ impl Native {
                     if container.labels.get(STAMP) != Some(&target.stamp.to_string()) {
                         Unknown
                     } else if directory_authority_lost {
-                        match self.task(&org, &id).await? {
+                        match engine.task(&org, &id).await? {
                             None if self.cgroup_empty(target, &id)? => {
                                 if container.labels.get(PHASE).map(String::as_str)
                                     == Some("stopped")
@@ -1062,7 +1082,7 @@ impl Native {
                             _ => Unknown,
                         }
                     } else {
-                        match self.task(&org, &id).await {
+                        match engine.task(&org, &id).await {
                             Ok(Some(task))
                                 if task.state == 2
                                     && self.task_in_cgroup(target, &id, task.pid)? =>
@@ -1106,7 +1126,7 @@ impl Native {
                 }
                 (_, Some(snapshot)) if !Self::owns_snapshot(target, &id, &snapshot) => Foreign,
                 (None, Some(_))
-                    if self.task(&org, &id).await?.is_none()
+                    if engine.task(&org, &id).await?.is_none()
                         && self.cgroup_empty(target, &id)? =>
                 {
                     Stopped
@@ -1123,7 +1143,8 @@ impl Native {
             states.fill(Unknown);
         }
         let list = required(
-            self.rpc::<w::Containers>(&org, w::CONTAINERS, "List", w::Empty {})
+            engine
+                .invoke::<w::Containers>(&org, w::CONTAINERS, "List", w::Empty {})
                 .await?,
         )?;
         let wanted = labels(target);
@@ -1137,13 +1158,13 @@ impl Native {
             .map(|container| container.id)
             .collect();
         let tasks = required(
-            self.rpc::<w::Tasks>(&org, w::TASKS, "List", w::Empty {})
+            engine
+                .invoke::<w::Tasks>(&org, w::TASKS, "List", w::Empty {})
                 .await?,
         )?;
         other.extend(tasks.tasks.into_iter().map(|task| task.id));
-        let socket = self.socket()?;
         let snapshots = required(
-            socket
+            engine
                 .invoke_stream::<w::SnapshotList>(
                     &org,
                     w::SNAPSHOTS,

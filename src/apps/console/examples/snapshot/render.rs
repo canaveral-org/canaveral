@@ -19,7 +19,6 @@ use canaveral_console::{
     model::{
         palette::{Appearance, Contrast},
         route::Route,
-        text::new_service as words,
     },
     screens::Navigate,
     service_panel::{self, ServicePanel},
@@ -67,7 +66,7 @@ pub enum Step {
     Click(String),
     /// Opens the menu of what is at this point.
     RightClick(f32, f32),
-    /// Creates the service of the form beside the canvas.
+    /// Applies the changes in the review, which make one service.
     Create,
     /// Types into what has the focus. `@file` types what the file holds, so
     /// that a password is on no command line.
@@ -80,6 +79,8 @@ pub enum FakeService {
     /// One copy does well, one starts, one is broken and one has no node.
     Mixed,
     Healthy,
+    /// All its copies do well, and one of its volumes is almost full.
+    Filling,
     /// Its one copy does well, and it has a volume.
     Single,
     Starting,
@@ -102,6 +103,7 @@ impl FakeService {
                 let service = fixture::with_secrets(fixture::healthy_service(), &password);
                 [service.clone(), service]
             }
+            Self::Filling => [fixture::healthy_service(), fixture::healthy_service()],
             Self::Single => {
                 let volume =
                     serde_json::json!([{ "id": fixture::UPLOADS, "destination": "/data" }]);
@@ -122,7 +124,7 @@ impl FakeService {
     fn used(self) -> serde_json::Value {
         match self {
             Self::Mixed => fixture::full_use(),
-            Self::Healthy => fixture::healthy_use(),
+            Self::Healthy | Self::Filling => fixture::healthy_use(),
             Self::Starting => fixture::first_use(),
             Self::Broken => fixture::ended_use(),
             // One that is stopped has no copies, so the API names none. Of the
@@ -319,9 +321,13 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
                         .api
                         .reply("getService", FakeResponse::new(200, answer));
                 }
+                let volumes = match snapshot.service {
+                    FakeService::Filling => fixture::filling_volumes(96 << 20, 2),
+                    _ => fixture::volumes(),
+                };
                 fixture
                     .api
-                    .reply("listVolumes", FakeResponse::new(200, fixture::volumes()));
+                    .reply("listVolumes", FakeResponse::new(200, volumes));
                 fixture.api.reply(
                     "getServiceMetrics",
                     FakeResponse::new(200, snapshot.service.used()),
@@ -437,7 +443,7 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
         if let Some(answer) = created {
             cx.run_until_parked();
             shop.create(&fixture, answer);
-            // The form leaves when it is drawn again, and then all is read.
+            // The dialog leaves when it is drawn again, and then all is read.
             for _ in 0..2 {
                 settle(&mut cx);
                 cx.update_window(window, |_, window, cx| window.render_frame(cx))?;
@@ -628,7 +634,7 @@ fn take(step: &Step, window: &mut Window, cx: &mut App) {
         Step::RightClick(x, y) => {
             click(MouseButton::Right, point(px(*x), px(*y)), window, cx);
         }
-        Step::Create => take(&Step::Click(words::CREATE.into()), window, cx),
+        Step::Create => take(&Step::Click("Apply".into()), window, cx),
         Step::Click(name) => {
             let target = window
                 .elements()
