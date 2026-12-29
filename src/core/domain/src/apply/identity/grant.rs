@@ -229,10 +229,13 @@ pub(in crate::apply) fn authorize<'r>(
                                 | Collection::Volumes { .. }
                                 | Collection::Databases { .. }
                                 | Collection::OwnImages { .. }
+                                | Collection::VolumeSnapshots { .. }
                                 | Collection::Ephemeral { .. } => project_role.is_some(),
                                 Collection::LiveVolumes { .. }
                                 | Collection::VolumeReferences { .. }
                                 | Collection::VolumeEngineFloors { .. }
+                                | Collection::LiveVolumeSnapshots { .. }
+                                | Collection::VolumeSnapshotWork { .. }
                                 | Collection::PermanentLive { .. }
                                 | Collection::PermanentReconcile
                                 | Collection::HostnameReconcile

@@ -17,11 +17,13 @@ use canaveral_domain_foundation::*;
 mod models;
 mod own_images;
 mod secrets;
+mod snapshots;
 mod storage;
 
 pub use models::*;
 pub use own_images::*;
 pub use secrets::*;
+pub use snapshots::*;
 pub use storage::*;
 
 #[cfg(test)]

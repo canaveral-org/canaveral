@@ -477,6 +477,7 @@ fn a_volume_says_the_worst_of_what_is_wrong_with_it() {
     project.volume(json!(["being_mirrored"]));
     // Who manages it says nothing about how it does.
     project.volume(json!(["management_drift", "nearly_full"]));
+    project.volume(json!(["provision_pending", "restore_pending"]));
     let map = project.map();
     assert_eq!(
         state(&map, Thing::Volume(id(3, 1))),
@@ -493,6 +494,10 @@ fn a_volume_says_the_worst_of_what_is_wrong_with_it() {
     assert_eq!(
         state(&map, Thing::Volume(id(3, 4))),
         (Tone::Warning, "Nearly full")
+    );
+    assert_eq!(
+        state(&map, Thing::Volume(id(3, 5))),
+        (Tone::Busy, "Being filled from a snapshot")
     );
 }
 

@@ -148,6 +148,7 @@ components:
             - service
             - route
             - volume
+            - volume_snapshot
             - database
             - secret
             - system_image
@@ -187,6 +188,7 @@ components:
             - {$ref: '#/components/schemas/ServiceResource'}
             - {$ref: '#/components/schemas/RouteResource'}
             - {$ref: '#/components/schemas/VolumeResource'}
+            - {$ref: '#/components/schemas/VolumeSnapshotResource'}
             - {$ref: '#/components/schemas/DatabaseResource'}
             - {$ref: '#/components/schemas/SecretResource'}
             - {$ref: '#/components/schemas/OwnSystemImageResource'}

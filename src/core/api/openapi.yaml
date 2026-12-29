@@ -241,8 +241,6 @@ components:
                   - volume_writer_busy
                   - volume_detach_held
                   - volume_report_stale
-                  - system_image_quota
-                  - system_image_in_use
                   - secret_quota
                   - secret_in_use
                   - secret_unresolved
@@ -311,6 +309,10 @@ components:
                   - shared_web_listener_required
                   - shared_web_listener_in_use
                   - recovery_key_nonce_used
+                  - volume_snapshot_in_progress
+                  - volume_snapshot_in_use
+                  - volume_snapshot_not_ready
+                  - volume_snapshot_unsupported
                 status:
                   const: 409
       description: Operation or resource conflict
@@ -343,7 +345,7 @@ components:
       description: Resource version changed
       headers:
         ETag:
-          description: Current resource version on authorized permanent, volume, database, secret and system image mutations.
+          description: Current resource version on authorized permanent, volume, database and secret mutations.
           schema:
             type: string
     Problem413:
@@ -2894,8 +2896,10 @@ components:
       - volume_detach_held
       - volume_report_stale
       - volume_report_authority
-      - system_image_quota
-      - system_image_in_use
+      - volume_snapshot_in_progress
+      - volume_snapshot_in_use
+      - volume_snapshot_not_ready
+      - volume_snapshot_unsupported
       - secret_quota
       - secret_in_use
       - secret_unresolved
@@ -5766,60 +5770,6 @@ components:
       - active
       - disabled
       type: string
-    OwnSystemImageResource:
-      additionalProperties: false
-      properties:
-        id:
-          $ref: '#/components/schemas/Id'
-        project:
-          $ref: '#/components/schemas/ProjectScope'
-        spec:
-          $ref: '#/components/schemas/OwnSystemImageSpec'
-        version:
-          $ref: '#/components/schemas/Version'
-      required:
-      - id
-      - project
-      - version
-      - spec
-      type: object
-    OwnSystemImageSpec:
-      additionalProperties: false
-      properties:
-        architecture:
-          enum:
-          - aarch64
-          - x86_64
-        checksum:
-          pattern: ^(sha256:[0-9a-f]{64}|sha512:[0-9a-f]{128})$
-          type: string
-        downloadBytes:
-          description: The exact size of the file. Leave it out when you don't know it.
-          maximum: 9007199254740991
-          minimum: 1
-          type: integer
-        format:
-          enum:
-          - raw
-          - qcow2
-        name:
-          maxLength: 128
-          minLength: 1
-          pattern: ^[!-~]([ -~]*[!-~])?$
-          type: string
-        source:
-          description: An https address without a user name or password.
-          maxLength: 2048
-          minLength: 9
-          pattern: ^https://[!-~]+$
-          type: string
-      required:
-      - name
-      - architecture
-      - source
-      - checksum
-      - format
-      type: object
     OwnerSetup:
       description: Pending until the organisation's first owner redeems setup. Complete from creation if the operator takes ownership directly.
       enum:
@@ -7772,9 +7722,6 @@ components:
           maxLength: 128
           minLength: 1
           type: string
-        own:
-          description: The project added it. Only such an image can be removed.
-          type: boolean
         source:
           anyOf:
           - maxLength: 2048
@@ -7786,7 +7733,6 @@ components:
           description: A newer build of the same system is listed.
           type: boolean
         system:
-          description: other for an image the project added.
           maxLength: 64
           minLength: 1
           type: string
@@ -7804,7 +7750,6 @@ components:
           description: The version of the system, or null when it is not known.
       required:
       - id
-      - own
       - system
       - version
       - name
@@ -7820,7 +7765,7 @@ components:
       additionalProperties: false
       properties:
         images:
-          description: The whole list, the project's own images first, then the newest build of each system.
+          description: The whole list, the newest build of each system first.
           items:
             $ref: '#/components/schemas/SystemImage'
           type: array
@@ -8122,6 +8067,13 @@ components:
           type: array
         project:
           $ref: '#/components/schemas/PermanentProjectScope'
+        replicaSteps:
+          description: The node that the virtual machine is placed on, or why it has none yet. Present on a single read while the virtual machine is desired and not stopped. A virtual machine that moves between nodes, or with a macOS guest, has it only while it is placed. Absent from pages, watch events and write responses.
+          items:
+            $ref: '#/components/schemas/ServiceReplicaSteps'
+          maxItems: 1
+          minItems: 1
+          type: array
         spec:
           $ref: '#/components/schemas/VmSpec'
         state:
@@ -8180,7 +8132,7 @@ components:
       multipleOf: 4096
       type: integer
     VolumeCondition:
-      description: Allocation pending waits for the storage host allocator to plan and commit a copy. Engine refused and stale copy are recovery conditions. Nearly full means that less than a tenth is free.
+      description: Allocation pending waits for the storage host allocator to plan and commit a copy. Engine refused and stale copy are recovery conditions. Nearly full means that less than a tenth is free. Restore pending means that the snapshot is not in the volume yet.
       enum:
       - allocation_pending
       - provision_pending
@@ -8193,6 +8145,7 @@ components:
       - stale_copy
       - management_drift
       - nearly_full
+      - restore_pending
       type: string
     VolumeCreate:
       additionalProperties: false
@@ -8205,6 +8158,9 @@ components:
           $ref: '#/components/schemas/VolumePlacement'
         sizeBytes:
           $ref: '#/components/schemas/VolumeBytes'
+        snapshotId:
+          $ref: '#/components/schemas/Id'
+          description: Fill the volume from this snapshot. The size must be that of the snapshot, and the volume is placed on its node.
       required:
       - sizeBytes
       - placement
@@ -8353,6 +8309,11 @@ components:
           - type: 'null'
         project:
           $ref: '#/components/schemas/ProjectScope'
+        restoredFrom:
+          anyOf:
+          - $ref: '#/components/schemas/Id'
+          - type: 'null'
+          description: The snapshot the volume was filled from.
         spec:
           $ref: '#/components/schemas/VolumeSpec'
         state:
@@ -8374,8 +8335,193 @@ components:
       - drift
       - observed
       - usage
+      - restoredFrom
       - conditions
       type: object
+    VolumeSnapshotBlock:
+      description: Volume unused means that nothing has used the volume yet. Node outdated means that the software on the node cannot take snapshots.
+      enum:
+      - volume_not_ready
+      - volume_unused
+      - snapshot_in_progress
+      - node_unavailable
+      - node_outdated
+      - node_full
+      - over_quota
+      type: string
+    VolumeSnapshotCreate:
+      additionalProperties: false
+      properties:
+        volumeId:
+          $ref: '#/components/schemas/Id'
+      required:
+      - volumeId
+      type: object
+    VolumeSnapshotFailure:
+      description: Pause too long means that writes to the volume would have waited longer than allowed. Volume changed means that another writer or a new size came during the copy. Node lost means that the node and its data are gone.
+      enum:
+      - no_room
+      - pause_too_long
+      - volume_unused
+      - volume_changed
+      - node_failed
+      - node_lost
+      type: string
+    VolumeSnapshotPage:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/VolumeSnapshotResource'
+          type: array
+        nextCursor:
+          anyOf:
+          - $ref: '#/components/schemas/Cursor'
+          - type: 'null'
+        watchCursor:
+          anyOf:
+          - $ref: '#/components/schemas/Cursor'
+          - type: 'null'
+      required:
+      - items
+      - nextCursor
+      - watchCursor
+      type: object
+    VolumeSnapshotPreview:
+      additionalProperties: false
+      properties:
+        block:
+          anyOf:
+          - $ref: '#/components/schemas/VolumeSnapshotBlock'
+          - type: 'null'
+          description: Why the volume cannot get a snapshot now.
+        copySeconds:
+          maximum: 9007199254740991
+          minimum: 0
+          type: integer
+        maxPauseSeconds:
+          description: A snapshot that holds back writes for longer than this gives up. With the service stopped nothing has to wait.
+          maximum: 9007199254740991
+          minimum: 0
+          type: integer
+        measured:
+          description: The times come from an earlier snapshot on that node and not from a careful assumption.
+          type: boolean
+        neededBytes:
+          description: What the copy can take.
+          maximum: 1099511627776
+          minimum: 0
+          type: integer
+        pauseSeconds:
+          anyOf:
+          - maximum: 9007199254740991
+            minimum: 0
+            type: integer
+          - type: 'null'
+          description: How long writes would wait. Null when nothing uses the volume.
+        reservedBytes:
+          description: What it counts for until it is ready. There has to be room for this.
+          maximum: 1099511627776
+          minimum: 0
+          type: integer
+      required:
+      - block
+      - neededBytes
+      - reservedBytes
+      - copySeconds
+      - pauseSeconds
+      - maxPauseSeconds
+      - measured
+      type: object
+    VolumeSnapshotResource:
+      additionalProperties: false
+      properties:
+        createdAt:
+          $ref: '#/components/schemas/Timestamp'
+        failure:
+          anyOf:
+          - $ref: '#/components/schemas/VolumeSnapshotFailure'
+          - type: 'null'
+        id:
+          $ref: '#/components/schemas/Id'
+        nodeId:
+          $ref: '#/components/schemas/Id'
+        project:
+          $ref: '#/components/schemas/ProjectScope'
+        result:
+          anyOf:
+          - $ref: '#/components/schemas/VolumeSnapshotResult'
+          - type: 'null'
+        sizeBytes:
+          $ref: '#/components/schemas/VolumeBytes'
+        state:
+          $ref: '#/components/schemas/VolumeSnapshotState'
+        version:
+          $ref: '#/components/schemas/Version'
+        volume:
+          $ref: '#/components/schemas/VolumeSnapshotSource'
+      required:
+      - id
+      - project
+      - version
+      - volume
+      - nodeId
+      - sizeBytes
+      - state
+      - createdAt
+      - result
+      - failure
+      type: object
+    VolumeSnapshotResult:
+      additionalProperties: false
+      properties:
+        pausedMilliseconds:
+          anyOf:
+          - maximum: 9007199254740991
+            minimum: 0
+            type: integer
+          - type: 'null'
+          description: How long writes waited. Null when nothing used the volume.
+        sharesData:
+          description: It shares its blocks with the volume until either one changes.
+          type: boolean
+        storedBytes:
+          description: The room it counts for.
+          maximum: 1099511627776
+          minimum: 0
+          type: integer
+        takenAt:
+          $ref: '#/components/schemas/Timestamp'
+        tookSeconds:
+          maximum: 9007199254740991
+          minimum: 0
+          type: integer
+      required:
+      - takenAt
+      - storedBytes
+      - sharesData
+      - pausedMilliseconds
+      - tookSeconds
+      type: object
+    VolumeSnapshotSource:
+      additionalProperties: false
+      description: The volume, with the name it had then. It may no longer exist.
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        name:
+          $ref: '#/components/schemas/VolumeName'
+      required:
+      - id
+      - name
+      type: object
+    VolumeSnapshotState:
+      enum:
+      - creating
+      - ready
+      - failed
+      - deleting
+      type: string
     VolumeSpec:
       additionalProperties: false
       properties:
@@ -8552,9 +8698,9 @@ components:
           - service
           - route
           - volume
+          - volume_snapshot
           - database
           - secret
-          - system_image
           type: string
         organisationId:
           $ref: '#/components/schemas/Id'
@@ -8584,9 +8730,9 @@ components:
           - $ref: '#/components/schemas/ServiceResource'
           - $ref: '#/components/schemas/RouteResource'
           - $ref: '#/components/schemas/VolumeResource'
+          - $ref: '#/components/schemas/VolumeSnapshotResource'
           - $ref: '#/components/schemas/DatabaseResource'
           - $ref: '#/components/schemas/SecretResource'
-          - $ref: '#/components/schemas/OwnSystemImageResource'
         resourceVersion:
           $ref: '#/components/schemas/Version'
         subject:
@@ -16835,131 +16981,6 @@ paths:
       required: true
       schema:
         $ref: '#/components/schemas/Id'
-  /organisations/{organisationId}/projects/{projectId}/system-images/{resourceId}:
-    delete:
-      description: Returns system_image_in_use while a VM of the project starts from it. The version of an image is always 1. The ID cannot be used again.
-      operationId: removeSystemImage
-      parameters:
-      - $ref: '#/components/parameters/OperationId'
-      - $ref: '#/components/parameters/IfMatch'
-      responses:
-        '204':
-          description: Operation completed
-        '400':
-          $ref: '#/components/responses/Problem400'
-        '401':
-          $ref: '#/components/responses/Problem401'
-        '403':
-          $ref: '#/components/responses/Problem403'
-        '404':
-          $ref: '#/components/responses/Problem404'
-        '405':
-          $ref: '#/components/responses/Problem405'
-        '408':
-          $ref: '#/components/responses/Problem408'
-        '409':
-          $ref: '#/components/responses/Problem409'
-        '410':
-          $ref: '#/components/responses/Problem410'
-        '412':
-          $ref: '#/components/responses/Problem412'
-        '413':
-          $ref: '#/components/responses/Problem413'
-        '415':
-          $ref: '#/components/responses/Problem415'
-        '428':
-          $ref: '#/components/responses/Problem428'
-        '429':
-          $ref: '#/components/responses/Problem429'
-        '500':
-          $ref: '#/components/responses/Problem500'
-        '503':
-          $ref: '#/components/responses/Problem503'
-      security:
-      - sessionCookie: []
-      - sessionBearer: []
-      - projectKey: []
-      summary: Remove a system image of your own
-      x-authorization:
-      - action: write_permanent
-        actors:
-        - project_admin
-        - permanent_key
-        scope: project
-      x-domain-binding: Mutation::RemoveOwnImage
-    parameters:
-    - $ref: '#/components/parameters/organisationId'
-    - in: path
-      name: projectId
-      required: true
-      schema:
-        $ref: '#/components/schemas/Id'
-    - in: path
-      name: resourceId
-      required: true
-      schema:
-        $ref: '#/components/schemas/Id'
-    put:
-      description: 'Stores where the image is and its checksum. Nothing is downloaded until a node needs it, and a node refuses a file with another checksum. An image can''t be changed: add a changed file under a new ID. Everybody who can read the project sees the address, so don''t put a password in it.'
-      operationId: addSystemImage
-      parameters:
-      - $ref: '#/components/parameters/OperationId'
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/OwnSystemImageSpec'
-        required: true
-      responses:
-        '201':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/OwnSystemImageResource'
-          description: Success
-          headers:
-            ETag:
-              schema:
-                pattern: ^"[1-9][0-9]*"$
-                type: string
-        '400':
-          $ref: '#/components/responses/Problem400'
-        '401':
-          $ref: '#/components/responses/Problem401'
-        '403':
-          $ref: '#/components/responses/Problem403'
-        '404':
-          $ref: '#/components/responses/Problem404'
-        '405':
-          $ref: '#/components/responses/Problem405'
-        '408':
-          $ref: '#/components/responses/Problem408'
-        '409':
-          $ref: '#/components/responses/Problem409'
-        '410':
-          $ref: '#/components/responses/Problem410'
-        '413':
-          $ref: '#/components/responses/Problem413'
-        '415':
-          $ref: '#/components/responses/Problem415'
-        '429':
-          $ref: '#/components/responses/Problem429'
-        '500':
-          $ref: '#/components/responses/Problem500'
-        '503':
-          $ref: '#/components/responses/Problem503'
-      security:
-      - sessionCookie: []
-      - sessionBearer: []
-      - projectKey: []
-      summary: Add a system image of your own
-      x-authorization:
-      - action: write_permanent
-        actors:
-        - project_admin
-        - permanent_key
-        scope: project
-      x-domain-binding: Mutation::AddOwnImage
   /organisations/{organisationId}/projects/{projectId}/vms:
     get:
       operationId: listVms
@@ -17353,6 +17374,254 @@ paths:
         - project_admin
         scope: project
       x-domain-binding: Mutation::ManagePermanent
+  /organisations/{organisationId}/projects/{projectId}/volume-snapshots:
+    get:
+      operationId: listVolumeSnapshots
+      parameters:
+      - $ref: '#/components/parameters/ListCursor'
+      - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VolumeSnapshotPage'
+          description: Success
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      - projectKey: []
+      summary: List volume snapshots
+      x-authorization:
+      - action: read_volume
+        actors:
+        - project_admin
+        - member
+        - project_key
+        scope: project
+      x-domain-binding: QueryKind::List(VolumeSnapshots)
+    parameters:
+    - $ref: '#/components/parameters/organisationId'
+    - in: path
+      name: projectId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+  /organisations/{organisationId}/projects/{projectId}/volume-snapshots/{resourceId}:
+    delete:
+      description: Volumes that were restored from it keep their data. A project key cannot delete a snapshot.
+      operationId: deleteVolumeSnapshot
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      - $ref: '#/components/parameters/IfMatch'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VolumeSnapshotResource'
+          description: Deletion recorded. The snapshot remains visible until its node has removed the data.
+          headers:
+            ETag:
+              schema:
+                pattern: ^"[1-9][0-9]*"$
+                type: string
+        '204':
+          description: The snapshot had failed or lost its node and was deleted.
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '412':
+          $ref: '#/components/responses/Problem412'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '428':
+          $ref: '#/components/responses/Problem428'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Delete a volume snapshot
+      x-authorization:
+      - action: manage_permanent
+        actors:
+        - project_admin
+        scope: project
+      x-domain-binding: Mutation::DeleteVolumeSnapshot
+    get:
+      operationId: getVolumeSnapshot
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VolumeSnapshotResource'
+          description: Success
+          headers:
+            ETag:
+              schema:
+                pattern: ^"[1-9][0-9]*"$
+                type: string
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      - projectKey: []
+      summary: Read a volume snapshot
+      x-authorization:
+      - action: read_volume
+        actors:
+        - project_admin
+        - member
+        - project_key
+        scope: project
+      x-domain-binding: QueryKind::Get(VolumeSnapshots)
+    parameters:
+    - $ref: '#/components/parameters/organisationId'
+    - in: path
+      name: projectId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    - in: path
+      name: resourceId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    put:
+      description: Keeps what the volume holds now, on the node of the volume. It does not protect against the loss of that disk. A service that uses the volume goes on, and its writes wait until the volume is still. Until the state is ready the snapshot counts for the full size of the volume.
+      operationId: createVolumeSnapshot
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VolumeSnapshotCreate'
+        required: true
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                anyOf:
+                - $ref: '#/components/schemas/VolumeSnapshotResource'
+                - $ref: '#/components/schemas/PermanentWriteReceipt'
+          description: Success
+          headers:
+            ETag:
+              schema:
+                pattern: ^"[1-9][0-9]*"$
+                type: string
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      - projectKey: []
+      summary: Take a snapshot of a volume
+      x-authorization:
+      - action: write_volume
+        actors:
+        - project_admin
+        - permanent_key
+        scope: project
+      x-domain-binding: Mutation::CreateVolumeSnapshot
   /organisations/{organisationId}/projects/{projectId}/volumes:
     get:
       operationId: listVolumes
@@ -17916,6 +18185,66 @@ paths:
         - operator
         scope: visible
       x-domain-binding: QueryKind::VolumeRecovery
+    parameters:
+    - $ref: '#/components/parameters/organisationId'
+    - in: path
+      name: projectId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    - in: path
+      name: resourceId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+  /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/snapshot-preview:
+    get:
+      operationId: previewVolumeSnapshot
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VolumeSnapshotPreview'
+          description: Success
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      - projectKey: []
+      summary: Say what a snapshot of a volume would take
+      x-authorization:
+      - action: write_volume
+        actors:
+        - project_admin
+        - permanent_key
+        scope: project
+      x-domain-binding: QueryKind::VolumeSnapshotPreview
     parameters:
     - $ref: '#/components/parameters/organisationId'
     - in: path
