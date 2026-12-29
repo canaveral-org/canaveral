@@ -17,7 +17,7 @@ mod generated_support;
 mod join;
 #[path = "access/link.rs"]
 mod link;
-#[cfg(feature = "local-port")]
+#[cfg(all(not(target_arch = "wasm32"), feature = "local-port"))]
 #[path = "networking/local_port.rs"]
 mod local_port;
 #[path = "access/machine_keys.rs"]
@@ -29,14 +29,14 @@ mod operations;
 mod pages;
 #[path = "access/secret.rs"]
 mod secret;
-#[cfg(feature = "stack")]
+#[cfg(all(not(target_arch = "wasm32"), feature = "stack"))]
 #[path = "compute/stack.rs"]
 pub mod stack;
 #[cfg(all(unix, feature = "stored-credentials"))]
 #[path = "access/stored/mod.rs"]
 pub mod stored;
 mod stream;
-#[cfg(feature = "testing")]
+#[cfg(all(not(target_arch = "wasm32"), feature = "testing"))]
 pub mod testing;
 mod transport;
 mod watch;
@@ -59,7 +59,7 @@ pub use generated::options::*;
 pub use generated::types;
 pub use join::{compose_join_string, ControlAuthority, JoinMaterial, JoinStringError};
 pub use link::{ConnectionLink, LinkError};
-#[cfg(feature = "local-port")]
+#[cfg(all(not(target_arch = "wasm32"), feature = "local-port"))]
 pub use local_port::{
     LocalPort, LocalPortError, LocalPortEvent, ServicePortAddress, TargetPortAddress,
 };
@@ -68,7 +68,7 @@ pub use mutation::{
     establishes_outcome, refused_before_change, UncertainMutationError, UncertainReason,
 };
 pub use network::{NetworkListener, NetworkStream, MAX_FRAME_BYTES};
-#[cfg(feature = "testing")]
+#[cfg(all(not(target_arch = "wasm32"), feature = "testing"))]
 #[doc(hidden)]
 pub use operations::sample_id;
 pub use operations::{routes, Route};

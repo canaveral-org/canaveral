@@ -845,7 +845,9 @@ dependencies = [
  "canaveral-stack",
  "futures-util",
  "getrandom 0.4.3",
+ "gloo-timers",
  "httpdate",
+ "js-sys",
  "libc",
  "rcgen",
  "reqwest",
@@ -862,6 +864,9 @@ dependencies = [
  "tokio-tungstenite",
  "url",
  "uuid",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
  "zeroize",
 ]
 

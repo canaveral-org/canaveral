@@ -7,13 +7,24 @@ use std::{
 };
 
 /// Values that arrive over time. It is a [`Stream`], and [`EventStream::next`]
-/// reads it without that trait. It works only while it is polled, so a slow
-/// reader slows the sender instead of filling memory. The first error ends it,
-/// and dropping it closes its connection.
-pub struct EventStream<T>(Pin<Box<dyn Stream<Item = Result<T, Error>> + Send>>);
+/// reads it without that trait. On native targets a slow reader slows the
+/// sender. In a browser the transport bounds its receive queue. The first
+/// error ends the stream, and dropping it closes its connection.
+pub struct EventStream<T>(Inner<T>);
+
+#[cfg(not(target_arch = "wasm32"))]
+type Inner<T> = Pin<Box<dyn Stream<Item = Result<T, Error>> + Send>>;
+#[cfg(target_arch = "wasm32")]
+type Inner<T> = Pin<Box<dyn Stream<Item = Result<T, Error>>>>;
 
 impl<T> EventStream<T> {
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn new(stream: impl Stream<Item = Result<T, Error>> + Send + 'static) -> Self {
+        Self(Box::pin(stream))
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn new(stream: impl Stream<Item = Result<T, Error>> + 'static) -> Self {
         Self(Box::pin(stream))
     }
 

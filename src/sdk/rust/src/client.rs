@@ -41,6 +41,7 @@ impl ApiOrigin {
         Ok(Self(url))
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn url(&self) -> &Url {
         &self.0
     }
@@ -85,7 +86,13 @@ pub enum ConfigError {
 impl fmt::Display for ConfigError {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         out.write_str(match self {
-            Self::InvalidOrigin => "API address must be an HTTPS origin or a loopback HTTP origin",
+            Self::InvalidOrigin => {
+                if cfg!(target_arch = "wasm32") {
+                    "API address must be an HTTPS or loopback HTTP origin on the same origin as the page"
+                } else {
+                    "API address must be an HTTPS origin or a loopback HTTP origin"
+                }
+            }
             Self::InvalidCaCertificate => "invalid HTTPS CA certificate",
             Self::Unavailable => "could not configure the HTTPS client",
         })
@@ -101,7 +108,7 @@ pub struct ClientOptions {
     pub credentials: Credentials,
     /// The PEM certificate authority to trust for HTTPS, and no other one.
     /// Without it the system's public authorities are trusted, as in a
-    /// browser.
+    /// browser. On the web only the browser's trust settings are available.
     pub ca_certificate: Option<Vec<u8>>,
     /// Reach one machine with Canaveral OS itself, without its cluster. Then
     /// only these keys count, and only the operations on the system of that
@@ -146,7 +153,8 @@ pub(crate) struct Shared {
 
 /// The client of one installation. Clones are cheap and share their
 /// connections. It starts no task and no runtime and never blocks a thread:
-/// poll its futures and streams inside a tokio context of your own.
+/// poll its futures and streams on your own runtime. On native targets this
+/// is Tokio. In a browser the futures and streams run on the browser thread.
 #[derive(Clone)]
 pub struct CanaveralClient {
     pub(crate) shared: Arc<Shared>,
@@ -173,7 +181,7 @@ impl CanaveralClient {
         Ok(Self::with_transport(options, transport))
     }
 
-    #[cfg(feature = "testing")]
+    #[cfg(all(not(target_arch = "wasm32"), feature = "testing"))]
     pub(crate) fn with_fake(options: ClientOptions, api: crate::testing::FakeApi) -> Self {
         Self::with_transport(options, Transport::Fake(api))
     }
@@ -219,6 +227,7 @@ impl CanaveralClient {
             .await
         {
             Ok(Upgrade::Socket(socket)) => Ok(socket),
+            #[cfg(not(target_arch = "wasm32"))]
             Ok(Upgrade::Refused(response)) => Err(match interpret(response) {
                 Err(error) => error,
                 // Only a 101 answers an upgrade.
@@ -481,6 +490,8 @@ impl<R> Call<R> {
             query: self.query.clone(),
             headers,
             authorization: self.client.credentials.authorization(),
+            #[cfg(target_arch = "wasm32")]
+            browser_session: self.client.credentials.uses_browser_session(),
             body: self
                 .json_body()
                 .map(|body| Zeroizing::new(body.to_string().into_bytes())),
@@ -513,7 +524,10 @@ impl<R> fmt::Debug for Call<R> {
 
 impl<R: 'static> IntoFuture for Call<R> {
     type Output = Result<ApiResponse<R>, Error>;
+    #[cfg(not(target_arch = "wasm32"))]
     type IntoFuture = Pin<Box<dyn Future<Output = Self::Output> + Send>>;
+    #[cfg(target_arch = "wasm32")]
+    type IntoFuture = Pin<Box<dyn Future<Output = Self::Output>>>;
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(self.send())

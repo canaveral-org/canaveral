@@ -254,7 +254,7 @@ impl CapabilitySession {
                 reader.ended = output.output.eof;
                 reader.position = output.output.end();
                 if output.output.data.is_empty() && !reader.ended {
-                    tokio::time::sleep(POLL).await;
+                    crate::backoff::sleep(POLL).await;
                     continue;
                 }
                 return Ok(Some((output, reader)));
@@ -291,7 +291,7 @@ impl CapabilitySession {
                 reader.ended = status.state != "running"
                     && ((status.stdout.eof && status.stderr.eof) || !progressed);
                 if !progressed && !reader.ended {
-                    tokio::time::sleep(POLL).await;
+                    crate::backoff::sleep(POLL).await;
                     continue;
                 }
                 return Ok(Some((status, reader)));
@@ -336,6 +336,7 @@ impl<P> Reader<P> {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) async fn within<T>(
     limit: Duration,
     work: impl Future<Output = Result<T, Error>>,
@@ -343,6 +344,21 @@ pub(crate) async fn within<T>(
     tokio::time::timeout(limit, work)
         .await
         .unwrap_or_else(|elapsed| Err(TransportError::new(elapsed).into()))
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) async fn within<T>(
+    limit: Duration,
+    work: impl Future<Output = Result<T, Error>>,
+) -> Result<T, Error> {
+    use futures_util::{future::select, future::Either, pin_mut};
+
+    let deadline = crate::backoff::sleep(limit);
+    pin_mut!(deadline, work);
+    match select(work, deadline).await {
+        Either::Left((result, _)) => result,
+        Either::Right(_) => Err(TransportError::timed_out().into()),
+    }
 }
 
 /// An open capability stream. It carries one call at a time: open a second one

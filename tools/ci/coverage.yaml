@@ -8221,6 +8221,7 @@ coverage:
           - canaveral_sdk::client::tests::an_invalid_authority_is_refused
           - canaveral_sdk::client::tests::origins_are_https_or_loopback_http
           - canaveral_sdk::transport::http::tests::a_cleartext_localhost_reaches_only_this_machine
+          - canaveral_sdk::transport::tests::request_url_keeps_each_query_value_in_its_own_parameter
   - capabilities:
       - feature:first-release-exchange-corpus
     checks:
