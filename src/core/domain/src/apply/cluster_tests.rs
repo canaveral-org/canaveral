@@ -2008,6 +2008,8 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::DeleteVolume { .. }
         | Mutation::CreateVolumeSnapshot { .. }
         | Mutation::DeleteVolumeSnapshot { .. }
+        | Mutation::SetVolumeSnapshotSchedule { .. }
+        | Mutation::RunVolumeSnapshotSchedule { .. }
         | Mutation::ReportVolumeSnapshot { .. }
         | Mutation::AllocateVolume { .. }
         | Mutation::GrantVolumeAttachments { .. }

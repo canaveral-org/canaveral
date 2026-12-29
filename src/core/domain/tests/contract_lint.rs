@@ -374,6 +374,7 @@ fn contract_lint() {
                         id,
                         "manageVm"
                             | "manageVolume"
+                            | "setVolumeSnapshotSchedule"
                             | "manageService"
                             | "manageRoute"
                             | "verifyHostname"

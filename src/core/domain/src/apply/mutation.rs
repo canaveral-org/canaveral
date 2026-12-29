@@ -270,6 +270,16 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
             return storage::snapshots::access(object, route, false);
         }
         ReportVolumeSnapshot { object, .. } => return storage::snapshots::report_access(object),
+        SetVolumeSnapshotSchedule { object, times } => {
+            let operation = match times {
+                Some(_) => OperationId::SetVolumeSnapshotSchedule,
+                None => OperationId::RemoveVolumeSnapshotSchedule,
+            };
+            return storage::access(object, route(operation), false);
+        }
+        RunVolumeSnapshotSchedule { object, .. } => {
+            return storage::internal_access(object, "scheduled-snapshot")
+        }
         AllocateVolume { object, .. } => return storage::internal_access(object, "allocate"),
         ReportVolume { object, .. } => return storage::internal_access(object, "report"),
         ReportVolumeUsage { object, .. } => return storage::internal_access(object, "usage"),
@@ -752,6 +762,9 @@ pub(super) fn prepare_under(
         | Mutation::DeleteVolumeSnapshot { .. }
         | Mutation::ReportVolumeSnapshot { .. } => {
             storage::snapshots::prepare(reader, identity, command)
+        }
+        Mutation::SetVolumeSnapshotSchedule { .. } | Mutation::RunVolumeSnapshotSchedule { .. } => {
+            storage::schedule::prepare(reader, identity, command)
         }
         Mutation::RegisterSecretsKey { .. }
         | Mutation::CreateSecret { .. }

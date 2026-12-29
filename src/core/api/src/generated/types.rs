@@ -15369,6 +15369,8 @@ pub struct VolumeResource {
     pub project: ProjectScope,
     #[serde(deserialize_with = "validate::present")]
     pub restored_from: Option<Id>,
+    #[serde(deserialize_with = "validate::present")]
+    pub snapshot_schedule: Option<VolumeSnapshotSchedule>,
     pub spec: VolumeSpec,
     pub state: VolumeState,
     #[serde(deserialize_with = "validate::present")]
@@ -15386,6 +15388,7 @@ impl Validate for VolumeResource {
         self.observed.validate().map_err(|e| e.within("observed"))?;
         self.project.validate().map_err(|e| e.within("project"))?;
         self.restored_from.validate().map_err(|e| e.within("restoredFrom"))?;
+        self.snapshot_schedule.validate().map_err(|e| e.within("snapshotSchedule"))?;
         self.spec.validate().map_err(|e| e.within("spec"))?;
         self.state.validate().map_err(|e| e.within("state"))?;
         self.usage.validate().map_err(|e| e.within("usage"))?;
@@ -15539,6 +15542,23 @@ impl Validate for VolumeSnapshotPreview {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VolumeSnapshotProblem {
+    pub at: Timestamp,
+    pub made_room: bool,
+    pub reason: VolumeSnapshotFailure,
+}
+
+impl Validate for VolumeSnapshotProblem {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.at.validate().map_err(|e| e.within("at"))?;
+        self.made_room.validate().map_err(|e| e.within("madeRoom"))?;
+        self.reason.validate().map_err(|e| e.within("reason"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct VolumeSnapshotResource {
     pub created_at: Timestamp,
     #[serde(deserialize_with = "validate::present")]
@@ -15548,6 +15568,7 @@ pub struct VolumeSnapshotResource {
     pub project: ProjectScope,
     #[serde(deserialize_with = "validate::present")]
     pub result: Option<VolumeSnapshotResult>,
+    pub scheduled: bool,
     pub size_bytes: VolumeBytes,
     pub state: VolumeSnapshotState,
     pub version: Version,
@@ -15562,6 +15583,7 @@ impl Validate for VolumeSnapshotResource {
         self.node_id.validate().map_err(|e| e.within("nodeId"))?;
         self.project.validate().map_err(|e| e.within("project"))?;
         self.result.validate().map_err(|e| e.within("result"))?;
+        self.scheduled.validate().map_err(|e| e.within("scheduled"))?;
         self.size_bytes.validate().map_err(|e| e.within("sizeBytes"))?;
         self.state.validate().map_err(|e| e.within("state"))?;
         self.version.validate().map_err(|e| e.within("version"))?;
@@ -15591,6 +15613,50 @@ impl Validate for VolumeSnapshotResult {
         self.taken_at.validate().map_err(|e| e.within("takenAt"))?;
         validate::field(&self.took_seconds, "tookSeconds", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
         self.took_seconds.validate().map_err(|e| e.within("tookSeconds"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VolumeSnapshotSchedule {
+    pub every_hours: u64,
+    pub keep: u64,
+    #[serde(deserialize_with = "validate::present")]
+    pub last_ready_at: Option<Timestamp>,
+    pub next_at: Timestamp,
+    #[serde(deserialize_with = "validate::present")]
+    pub problem: Option<VolumeSnapshotProblem>,
+}
+
+impl Validate for VolumeSnapshotSchedule {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.every_hours, "everyHours", &[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(720))])?;
+        self.every_hours.validate().map_err(|e| e.within("everyHours"))?;
+        validate::field(&self.keep, "keep", &[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(90))])?;
+        self.keep.validate().map_err(|e| e.within("keep"))?;
+        self.last_ready_at.validate().map_err(|e| e.within("lastReadyAt"))?;
+        self.next_at.validate().map_err(|e| e.within("nextAt"))?;
+        self.problem.validate().map_err(|e| e.within("problem"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VolumeSnapshotScheduleInput {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub every_hours: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep: Option<u64>,
+}
+
+impl Validate for VolumeSnapshotScheduleInput {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.every_hours, "everyHours", &[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(720))])?;
+        self.every_hours.validate().map_err(|e| e.within("everyHours"))?;
+        validate::field(&self.keep, "keep", &[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(90))])?;
+        self.keep.validate().map_err(|e| e.within("keep"))?;
         Ok(())
     }
 }

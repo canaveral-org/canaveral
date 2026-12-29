@@ -1758,6 +1758,26 @@ pub(crate) const PREVIEW_VOLUME_SNAPSHOT: Route = Route {
     body: false,
 };
 
+/// `setVolumeSnapshotSchedule`: `PUT /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/snapshot-schedule`
+pub(crate) const SET_VOLUME_SNAPSHOT_SCHEDULE: Route = Route {
+    operation_id: "setVolumeSnapshotSchedule",
+    method: "PUT",
+    path: "/organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/snapshot-schedule",
+    query: &[],
+    versioned: true,
+    body: true,
+};
+
+/// `removeVolumeSnapshotSchedule`: `DELETE /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/snapshot-schedule`
+pub(crate) const REMOVE_VOLUME_SNAPSHOT_SCHEDULE: Route = Route {
+    operation_id: "removeVolumeSnapshotSchedule",
+    method: "DELETE",
+    path: "/organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/snapshot-schedule",
+    query: &[],
+    versioned: true,
+    body: false,
+};
+
 /// `getProjectWorkQueue`: `GET /organisations/{organisationId}/projects/{projectId}/work-queue`
 pub(crate) const GET_PROJECT_WORK_QUEUE: Route = Route {
     operation_id: "getProjectWorkQueue",
@@ -2035,6 +2055,8 @@ pub(crate) const ROUTES: &[Route] = &[
     MANAGE_VOLUME,
     GET_VOLUME_RECOVERY,
     PREVIEW_VOLUME_SNAPSHOT,
+    SET_VOLUME_SNAPSHOT_SCHEDULE,
+    REMOVE_VOLUME_SNAPSHOT_SCHEDULE,
     GET_PROJECT_WORK_QUEUE,
     LIST_SETUP_AUDIT,
     GET_SETUP_AUDIT,

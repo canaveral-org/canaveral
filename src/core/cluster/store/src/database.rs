@@ -1507,9 +1507,10 @@ fn migrate(
             // Format 77 gates the clock and placement with several voters.
             // Format 78 gates the environment variables of secrets.
             // Format 79 gates one secrets key for several control nodes.
-            // Format 80 gates priority levels.
+            // Format 80 gates the snapshot schedule of a volume.
+            // Format 81 gates priority levels.
             // None of them changes the SQLite tables.
-            56..=80 => {
+            56..=81 => {
                 snapshot::migrate_snapshot_format(&tx, directory)
                     .map_err(|_| OpenError::InvalidSchema)?;
             }

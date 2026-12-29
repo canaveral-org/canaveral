@@ -1,7 +1,10 @@
 //! Coupled persistent and replication formats.
 //!
-//! Schema 80 gates priority levels. An earlier reader would refuse a waiting
+//! Schema 81 gates priority levels. An earlier reader would refuse a waiting
 //! environment that names a level, and would admit another one first.
+//!
+//! Schema 80 gates the snapshot schedule of a volume. An earlier reader knows
+//! neither its commands nor the new fields of a volume and of a snapshot.
 //!
 //! Schema 79 gates one secrets key for several control nodes. An earlier
 //! reader refuses the key's identifier unless there is a single voter.
@@ -81,17 +84,24 @@
 //! entry alone decides, so voters that applied different prefixes before the
 //! upgrade still agree. Older entries are read as they are, so the log keeps
 //! its format number.
-pub(crate) const SCHEMA_VERSION: u32 = 80;
+pub(crate) const SCHEMA_VERSION: u32 = 81;
 pub(crate) const RAFT_FORMAT: u32 = 47;
-pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP68";
+pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP69";
 pub(crate) const FRAME_MAGIC: &[u8; 4] = b"CNVV";
-pub(crate) const ALPN: &[u8] = b"canaveral-store/56";
+pub(crate) const ALPN: &[u8] = b"canaveral-store/57";
 /// The same protocol, offered by a peer that supports protected VM dispatch.
-pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/56-vm-dispatch";
+pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/57-vm-dispatch";
 
 #[cfg(test)]
 pub(crate) mod before_priority_levels {
-    pub(crate) const SCHEMA_VERSION: u32 = 79;
+    pub(crate) const SCHEMA_VERSION: u32 = 80;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP68";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/56";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/56-vm-dispatch";
+}
+
+#[cfg(test)]
+pub(crate) mod before_volume_schedule {
     pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP67";
     pub(crate) const ALPN: &[u8] = b"canaveral-store/55";
     pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/55-vm-dispatch";
