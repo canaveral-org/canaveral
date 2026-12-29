@@ -100,6 +100,7 @@ fn samples() -> Golden {
                 time,
                 // Left out by every command from before hosts delivered secrets.
                 secret_files: matches!(action, RemotePlacement::DeliverSecrets { .. }),
+                service_steps: matches!(action, RemotePlacement::Move { .. }),
                 action: Box::new(action),
             },
         )
@@ -406,7 +407,10 @@ fn samples() -> Golden {
         }),
         remote(RemotePlacement::Move {
             object: remote_service,
-            next: ServiceMove::Rehome { slot: 31 },
+            next: ServiceMove::Rehome {
+                slot: 31,
+                yield_replica: Some(0),
+            },
         }),
         remote(RemotePlacement::Move {
             object: remote_service,
@@ -415,6 +419,13 @@ fn samples() -> Golden {
         remote(RemotePlacement::Move {
             object: remote_service,
             next: ServiceMove::Retire { slot: 31 },
+        }),
+        remote(RemotePlacement::Move {
+            object: remote_service,
+            next: ServiceMove::MakeRoom {
+                slot: 31,
+                cover: 30,
+            },
         }),
         remote(RemotePlacement::DeliverSecrets {
             work: remote_work,

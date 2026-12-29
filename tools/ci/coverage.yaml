@@ -17906,6 +17906,10 @@ coverage:
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_host_empties_while_a_change_is_stuck
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::with_room_for_one_extra_copy_the_drain_goes_before_a_stuck_change
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_drain_copy_gives_its_room_to_the_new_home_copy
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_good_change_at_any_pass_of_a_drain_finishes_in_tight_room
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_broken_change_cannot_withdraw_the_last_healthy_covers
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::rollout_moves_keep_the_rule_that_was_logged
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::mixed_rollout_events_recover_with_tight_and_spare_room
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_healthy_extra_copy_moves_while_a_later_change_is_stuck
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_change_retries_its_extra_copy_after_forced_host_removal
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::work_queue::an_extra_copy_of_a_change_waits_for_a_higher_priority_app

@@ -103,8 +103,23 @@ pub struct StandIn {
     /// The extra copy on a draining host that this copy is taking over from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replaces: Option<u16>,
+    /// An unready generation that gave up its room for this one. The replica
+    /// is the desired slot whose availability this copy now protects.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub yielded: Option<YieldedCopy>,
+    /// Until when an offered rollout copy may try to become ready before a
+    /// drain reuses its room.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trial_until: Option<Timestamp>,
     /// The home slot serves again: stop this copy and forget it.
     pub retiring: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct YieldedCopy {
+    pub replica: u16,
+    pub generation: Version,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -141,10 +156,6 @@ pub struct ServiceRollout {
         deserialize_with = "by_number"
     )]
     pub settings: BTreeMap<Version, EarlierSettings>,
-    /// A restart asked for new copies from this generation on. An earlier
-    /// copy has to go even when its settings are the same.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub restart_from: Option<Version>,
     /// New copies without a health check, and since when each keeps running.
     #[serde(
         default,
@@ -183,11 +194,17 @@ pub enum ServiceMove {
     /// Add an extra copy for the slot `home`.
     Cover { home: u16 },
     /// Start another copy with the settings of this extra copy.
-    Rehome { slot: u16 },
+    Rehome {
+        slot: u16,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        yield_replica: Option<u16>,
+    },
     /// Tell the copy in `replica` to stop and give up its reservation.
     Vacate { replica: u16 },
     /// The home slot serves again: stop the extra copy in `slot`.
     Retire { slot: u16 },
+    /// Give a drain cover the room used by a new copy that never became ready.
+    MakeRoom { slot: u16, cover: u16 },
     /// After a change, start an extra copy with the new settings.
     StartNew { home: u16 },
     /// Stop the copy in `replica`, which runs earlier settings, and start one

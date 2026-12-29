@@ -10,7 +10,7 @@ const SAMPLE: PlacementTime = PlacementTime {
 };
 
 fn remote(tx: &mut MemoryTransaction, controller: NodeActor, action: RemotePlacement) -> Applied {
-    let Outcome::V1(applied) = apply(
+    let Outcome::V1(applied) = apply_under(
         tx,
         Command::V2(CommandV2 {
             actor: Actor::Internal,
@@ -22,8 +22,10 @@ fn remote(tx: &mut MemoryTransaction, controller: NodeActor, action: RemotePlace
                 time: SAMPLE,
                 action: Box::new(action),
                 secret_files: true,
+                service_steps: true,
             },
         }),
+        CommandRules::OwnersBuild,
     )
     .unwrap();
     applied

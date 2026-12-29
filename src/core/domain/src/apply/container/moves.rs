@@ -213,11 +213,35 @@ pub(in crate::apply) fn cover(
             generation,
             reason,
             replaces: None,
+            yielded: None,
+            trial_until: None,
             retiring: false,
         },
     );
     save(plan, reader, object, moves)?;
     Ok(slot)
+}
+
+/// Gives an offered copy time to start before a drain takes its reservation.
+pub(in crate::apply) fn offer_trial(
+    plan: &mut Plan,
+    reader: &impl Reader,
+    object: Object,
+    slot: u16,
+    clock: Timestamp,
+) -> Decision<()> {
+    const TRIAL_SECONDS: Timestamp = 30;
+    let mut moves = moves(reader, object)?;
+    if let Some(copy) = moves.standins.get_mut(&slot) {
+        if copy.reason == MoveReason::Change
+            && copy.replaces.is_none()
+            && copy.trial_until.is_none()
+        {
+            copy.trial_until = Some(clock.saturating_add(TRIAL_SECONDS));
+            save(plan, reader, object, moves)?;
+        }
+    }
+    Ok(())
 }
 
 /// Starts a replacement for an extra copy that still serves from its host.
@@ -227,6 +251,7 @@ pub(in crate::apply) fn rehome(
     object: Object,
     value: &PermanentResource,
     source: u16,
+    yielding: Option<u16>,
 ) -> Decision<()> {
     let slot = free_slot(reader, object, value)?.ok_or(ErrorCode::PermanentBusy)?;
     let mut moves = moves(reader, object)?;
@@ -234,10 +259,21 @@ pub(in crate::apply) fn rehome(
         .standins
         .get(&source)
         .ok_or(ErrorCode::PermanentReportStale)?;
+    let yielded = if let Some(replica) = yielding {
+        let reservation = held(reader, object, replica)?.ok_or(ErrorCode::PermanentReportStale)?;
+        moves.withdrawn.insert(replica, reservation);
+        Some(YieldedCopy {
+            replica,
+            generation: value.generation,
+        })
+    } else {
+        copy.yielded
+    };
     moves.standins.insert(
         slot,
         StandIn {
             replaces: Some(source),
+            yielded,
             ..copy
         },
     );
@@ -264,6 +300,7 @@ pub(in crate::apply) fn retire(
     reader: &impl Reader,
     object: Object,
     slot: u16,
+    protects: Option<(u16, Version)>,
 ) -> Decision<()> {
     let mut moves = moves(reader, object)?;
     moves
@@ -271,6 +308,13 @@ pub(in crate::apply) fn retire(
         .get_mut(&slot)
         .ok_or(ErrorCode::PermanentReportStale)?
         .retiring = true;
+    if let Some((cover, generation)) = protects {
+        let cover = moves.standins.get_mut(&cover).ok_or(StoreError::Corrupt)?;
+        cover.yielded = Some(YieldedCopy {
+            replica: cover.home,
+            generation,
+        });
+    }
     save(plan, reader, object, moves)
 }
 

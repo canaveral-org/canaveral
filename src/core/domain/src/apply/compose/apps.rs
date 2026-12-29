@@ -51,12 +51,13 @@ fn health(
     let state = ServiceView::of(object).ok_or(StoreError::Corrupt)?;
     let mut failing = false;
     for replica in 0..value.spec.replica_count() {
+        let generation = permanent::slot_resource(reader, object, value, replica)?.generation;
         let restart = state
             .restart(&view, replica)?
-            .filter(|restart| restart.generation == value.generation);
+            .filter(|restart| restart.generation == generation);
         let streak = state
             .restart_streak(&view, replica)?
-            .filter(|streak| streak.generation == value.generation);
+            .filter(|streak| streak.generation == generation);
         failing |= restart
             .is_some_and(|restart| restart.retry_at.is_none() || restart.attempts >= FAILED_STARTS)
             || streak.is_some_and(|streak| streak.count >= FAILED_STARTS);
@@ -187,8 +188,24 @@ pub(in crate::apply) fn follow(
             Record::Resource(Resource::Permanent(value))
                 if value.state == PermanentState::Desired =>
             {
+                let view = plan.view(reader);
+                let state = ServiceView::of(*object).ok_or(StoreError::Corrupt)?;
+                let rollout = state.rollout(&view)?;
+                let images = storage::current_images(&view, *object, value.generation)?;
                 let ready = value.observed.iter().any(|report| {
-                    report.generation == value.generation && report.state == ReplicaState::Ready
+                    if report.state != ReplicaState::Ready {
+                        return false;
+                    }
+                    report.generation == value.generation
+                        || (rollout.kept.get(&report.replica) == Some(&report.generation)
+                            && rollout
+                                .settings
+                                .get(&report.generation)
+                                .is_some_and(|earlier| {
+                                    permanent::same_copies(&earlier.spec, &value.spec)
+                                        && images.is_some()
+                                        && images == earlier.images
+                                }))
                 });
                 Some((value.generation, value.spec.stopped(), ready))
             }

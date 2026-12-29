@@ -457,6 +457,7 @@ fn logged(tx: &mut MemoryTransaction, action: &RemotePlacement, secret_files: bo
             time: SAMPLE,
             action: Box::new(action.clone()),
             secret_files,
+            service_steps: false,
         },
     });
     let Outcome::V1(applied) = apply_under(tx, entry, CommandRules::OwnersBuild).unwrap();

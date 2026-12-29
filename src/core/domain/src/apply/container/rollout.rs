@@ -98,9 +98,6 @@ pub(in crate::apply) fn outdated(
     let Some(&generation) = rollout.kept.get(&slot) else {
         return Ok(false);
     };
-    if rollout.restart_from.is_some_and(|from| generation < from) {
-        return Ok(true);
-    }
     let earlier = rollout
         .settings
         .get(&generation)
@@ -375,7 +372,6 @@ pub(in crate::apply) fn release(
     // What stood in this slot before says nothing about the next copy.
     rollout.settling.remove(&replica);
     if rollout.kept.is_empty() {
-        rollout.restart_from = None;
         // With an extra copy, one more step follows.
         if !moves
             .standins

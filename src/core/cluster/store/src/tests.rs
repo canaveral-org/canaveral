@@ -4574,7 +4574,7 @@ async fn assert_snapshot_restores(source: &SqliteStore, keys: impl IntoIterator<
 async fn service_moves_survive_snapshot_install() {
     use canaveral_domain::{
         persistence::Transaction, Collection, MoveReason, NodeActor, Object, PermanentKind,
-        ProjectScope, ServiceMoves, StandIn, WithdrawnSlot,
+        ProjectScope, ServiceMoves, StandIn, WithdrawnSlot, YieldedCopy,
     };
     let dir = tempdir().unwrap();
     let source = create(&dir.path().join("store.db")).await;
@@ -4594,6 +4594,11 @@ async fn service_moves_survive_snapshot_install() {
             300,
             StandIn {
                 replaces: None,
+                yielded: Some(YieldedCopy {
+                    replica: 0,
+                    generation: 2,
+                }),
+                trial_until: None,
                 home: 0,
                 generation: 1,
                 reason: MoveReason::Drain,
@@ -4658,7 +4663,6 @@ async fn service_rollout_survives_snapshot_install() {
             },
         )]
         .into(),
-        restart_from: None,
         settling: [(
             1,
             SettlingCopy {

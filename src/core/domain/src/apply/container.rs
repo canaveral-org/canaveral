@@ -363,6 +363,8 @@ mod tests {
                 31,
                 StandIn {
                     replaces: None,
+                    yielded: None,
+                    trial_until: None,
                     home: 1,
                     generation: 2,
                     reason: MoveReason::Drain,

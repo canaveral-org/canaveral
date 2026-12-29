@@ -376,6 +376,18 @@ impl Cluster {
     /// A new copy still has to show that it keeps running.
     fn settling(&self) -> bool {
         let now = maintenance::clock(&self.tx).unwrap().at;
+        let moves = self.moves();
+        if moves
+            .standins
+            .values()
+            .any(|copy| copy.reason == MoveReason::Drain && !copy.retiring)
+            && moves
+                .standins
+                .values()
+                .any(|copy| !copy.retiring && copy.trial_until.is_some_and(|until| now < until))
+        {
+            return true;
+        }
         container::rollout::rollout(&self.tx, self.service())
             .unwrap()
             .settling

@@ -12,7 +12,7 @@ pub(super) mod own_images;
 pub(in crate::apply) mod schedule;
 pub(super) mod secrets;
 pub(in crate::apply) mod snapshots;
-pub(super) use images::{forget_images, latest_images, pin_images, pinned_images};
+pub(super) use images::{current_images, forget_images, latest_images, pin_images, pinned_images};
 use keys::{
     ConsumerStoppedKey, CopyIdentityKey, CopyOwner, ExecutionVolumesKey, FloorKey,
     FloorRevisionKey, LiveKey, NameKey, OperationSequenceKey, RecoveryAuditKey, ReferenceKey,

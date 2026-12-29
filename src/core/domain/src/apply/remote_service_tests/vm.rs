@@ -238,6 +238,7 @@ fn a_host_that_runs_only_vms_joins_the_network_of_its_project() {
                     range_prefix: 24,
                 }),
                 secret_files: true,
+                service_steps: false,
             },
         });
         // The log applies a leader's command under these rules.
