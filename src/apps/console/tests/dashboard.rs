@@ -579,6 +579,7 @@ async fn a_dialog_that_failed_to_open_does_not_come_up_later(cx: &mut TestAppCon
             .api
             .reply("listServices", ok(common::service_resources()));
         fixture.api.reply("listShownApps", ok(nothing_shown()));
+        fixture.answer_secrets();
     }
     cx.executor().advance_clock(Duration::from_secs(16));
     settle(cx);
@@ -708,6 +709,7 @@ async fn on_service(
         .api
         .reply("listServices", ok(common::service_resources()));
     fixture.api.reply("listShownApps", ok(nothing_shown()));
+    fixture.answer_secrets();
     let service = Route::Service(id(LAB), id(PROJECT), id(SERVICE));
     visit(cx, window, &shell, service);
     (fixture, window, shell)

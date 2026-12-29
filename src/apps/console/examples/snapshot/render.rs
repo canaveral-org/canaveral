@@ -101,9 +101,13 @@ impl FakeService {
     fn answers(self) -> [serde_json::Value; 2] {
         match self {
             Self::Mixed => [fixture::api_service(), fixture::api_service_output()],
-            Self::Healthy | Self::Filling => {
-                [fixture::healthy_service(), fixture::healthy_service()]
+            // It also reads a password.
+            Self::Healthy => {
+                let password = [fixture::DATABASE_PASSWORD];
+                let service = fixture::with_secrets(fixture::healthy_service(), &password);
+                [service.clone(), service]
             }
+            Self::Filling => [fixture::healthy_service(), fixture::healthy_service()],
             Self::Single => {
                 let volume =
                     serde_json::json!([{ "id": fixture::UPLOADS, "destination": "/data" }]);
@@ -342,6 +346,8 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
                     .api
                     .reply("getHostname", FakeResponse::new(200, fixture::hostname()));
             }
+            let secrets = FakeResponse::new(200, fixture::secrets(1));
+            fixture.api.reply("listSecrets", secrets);
             if matches!(
                 snapshot.route,
                 Route::NewService(..) | Route::ProjectCanvas(..)

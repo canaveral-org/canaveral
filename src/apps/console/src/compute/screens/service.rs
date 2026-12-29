@@ -14,9 +14,13 @@ use crate::{
         errors::{self, Wording},
         live::LiveState,
         route::Route,
+        secrets,
         service_forms::{self, ContainerForm},
         services::{self, Copy, CopyState},
-        text::{permanent as shared, services as words, volume_use as volume_words},
+        text::{
+            permanent as shared, secrets as secret_words, services as words,
+            volume_use as volume_words,
+        },
         volume_use::{self, Around, Offer},
     },
 };
@@ -376,6 +380,115 @@ impl ServiceScreen {
                 api::edit_container(place, version, &spec, changed, move |cx| reload(cx), cx)
             }),
         );
+        let form = Form {
+            note,
+            ..Form::default()
+        };
+        self.open(change, form, None, window, cx);
+    }
+
+    /// Opens the dialog that gives a container of the service one of these
+    /// secrets. What there is only one of is not asked.
+    pub fn give_secret(
+        &mut self,
+        offers: Vec<(Id, String)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(read) = self.loaded(cx) else {
+            return;
+        };
+        let readers = secrets::readers(&read.resource);
+        let only = match offers.as_slice() {
+            [(_, name)] => Some(name.as_str()),
+            _ => None,
+        };
+        let note = secret_words::moving(only, &read.resource);
+        let mut choices = Vec::new();
+        let asks_secret = only.is_none();
+        if asks_secret {
+            let options = offers
+                .iter()
+                .map(|(id, name)| (id.to_string(), name.clone()));
+            choices.push(ChoiceSpec {
+                id: "secret-choice",
+                name: secret_words::SECRET_CHOICE,
+                options: options.collect(),
+                selected: None,
+            });
+        }
+        let asks_reader = readers.len() > 1;
+        if asks_reader {
+            let options = readers.iter().map(|(_, name)| (name.clone(), name.clone()));
+            choices.push(ChoiceSpec {
+                id: "reader-choice",
+                name: secret_words::READER_CHOICE,
+                options: options.collect(),
+                selected: None,
+            });
+        }
+        let intro = match services::rest(&read.resource) {
+            None => secret_words::GIVE_INTRO,
+            Some(_) => secret_words::GIVE_LATER_INTRO,
+        };
+        let (place, version, reload) = (self.place, self.version(&read), self.reload(cx));
+        let send = Box::new(move |values: &Values, cx: &mut App| {
+            let mut chosen = values.choices.iter().copied();
+            let mut choose = |asked: bool| if asked { chosen.next()? } else { Some(0) };
+            let secret = choose(asks_secret).and_then(|index| offers.get(index));
+            let reader = choose(asks_reader).and_then(|index| readers.get(index));
+            let (secret, _) = secret.ok_or(errors::SECRET_MISSING)?;
+            let (container, _) = reader.ok_or(errors::READER_MISSING)?;
+            let given = (*container, *secret, true);
+            let (version, reload) = (version(cx)?, reload.clone());
+            api::edit_secrets(place, version, &read.spec, given, move |cx| reload(cx), cx)
+        });
+        let title = secret_words::GIVE_TITLE;
+        let change = Change::new(title, intro, Vec::new(), secret_words::GIVE, send);
+        let form = Form {
+            note,
+            choices,
+            ..Form::default()
+        };
+        self.open(change, form, None, window, cx);
+    }
+
+    /// Gives the service a secret that was just made, as the next step.
+    pub fn give_new_secret(
+        &mut self,
+        made: (Id, String),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.give_secret(vec![made], window, cx);
+        change_dialog::start_at_cancel(&self.dialog, window, cx);
+    }
+
+    /// Opens the dialog that takes a secret from a container of the service.
+    /// The project keeps it.
+    pub fn take_secret(
+        &mut self,
+        container: usize,
+        (secret, name): (Id, String),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(read) = self.loaded(cx) else {
+            return;
+        };
+        let note = secret_words::moving(Some(&name), &read.resource);
+        let intro = match services::rest(&read.resource) {
+            None => secret_words::TAKE_INTRO,
+            Some(_) => secret_words::TAKE_LATER_INTRO,
+        };
+        let (place, version, reload) = (self.place, self.version(&read), self.reload(cx));
+        let send = Box::new(move |_: &Values, cx: &mut App| -> Result<_, Wording> {
+            let (version, reload) = (version(cx)?, reload.clone());
+            let taken = (container, secret, false);
+            api::edit_secrets(place, version, &read.spec, taken, move |cx| reload(cx), cx)
+        });
+        let title = secret_words::TAKE_TITLE;
+        let change = Change::new(title, intro, Vec::new(), secret_words::TAKE, send);
         let form = Form {
             note,
             ..Form::default()
