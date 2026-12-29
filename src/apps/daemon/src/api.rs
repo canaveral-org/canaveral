@@ -275,6 +275,11 @@ enum Endpoint {
     NodeIdentity,
     NodePlacement,
     NodeDefaults,
+    Settings,
+    NodeSettings,
+    ProjectSettings,
+    SettingChanges,
+    ProjectSettingChanges,
     RecoveryKey,
     JoinTokens,
     JoinToken,
@@ -723,6 +728,10 @@ impl Endpoint {
             },
             Self::Node | Self::Nodes => Collection::Nodes,
             Self::JoinTokens => Collection::JoinTokens,
+            Self::SettingChanges => Collection::SettingChanges { project: None },
+            Self::ProjectSettingChanges => Collection::SettingChanges {
+                project: Some(ids.project()?),
+            },
             Self::Models | Self::Model => Collection::Models,
             Self::Operators | Self::Operator => Collection::Operators,
             Self::EphemeralRequest | Self::EphemeralRequests => Collection::Ephemeral {
@@ -1245,6 +1254,12 @@ async fn get<S: Store>(
         View::ShownApps(apps) => Ok(Json(apps).into_response()),
         View::Me(me) => Ok(Json(me).into_response()),
         View::RecoveryKey(status) => Ok(Json(status).into_response()),
+        View::Settings(list) => {
+            let version = list.version;
+            let mut response = Json(list).into_response();
+            set_etag(&mut response, version);
+            Ok(response)
+        }
         View::VolumeRecovery(status) => Ok(Json(status).into_response()),
         View::VolumeSnapshotPreview(preview) => Ok(Json(preview).into_response()),
         View::NodeUsage(usage) => Ok(Json(usage).into_response()),

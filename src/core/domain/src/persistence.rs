@@ -150,6 +150,27 @@ pub fn check_snapshot_row(
         (RecordKey::InstallationEpoch, _) | (_, Record::InstallationEpoch(_)) => {
             return Err("invalid installation epoch row in snapshot");
         }
+        (RecordKey::Settings(_), Record::Settings(choices)) if choices.valid() => {}
+        (RecordKey::Settings(_), _) | (_, Record::Settings(_)) => {
+            return Err("invalid settings row in snapshot");
+        }
+        (
+            RecordKey::Subject(Subject::Object(Object {
+                collection: Collection::SettingChanges { .. },
+                id,
+            })),
+            Record::Resource(Resource::SettingChange(change)),
+        ) if *id == change.id && change.valid() => {}
+        (
+            RecordKey::Subject(Subject::Object(Object {
+                collection: Collection::SettingChanges { .. },
+                ..
+            })),
+            _,
+        )
+        | (_, Record::Resource(Resource::SettingChange(_))) => {
+            return Err("invalid setting change row in snapshot");
+        }
         (
             RecordKey::Subject(Subject::Object(Object {
                 collection: Collection::ProjectRoleChanges { project },

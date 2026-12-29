@@ -185,10 +185,12 @@ pub enum RecordKey {
     EphemeralGeneration(ProjectScope),
     EphemeralHold(Uuid),
     EphemeralTrigger(Object),
+    /// Join defaults chosen before settings existed, until the next change.
     NodeDefaults,
     PriorityLevels,
     ProjectPriority(ProjectScope),
     WaitingForRoom,
+    Settings(crate::settings::SettingsPlace),
     JoinVerifier(Verifier),
     JoinBinding(Uuid),
     Subject(Subject),
@@ -483,6 +485,7 @@ pub enum Record {
     JoinBinding(Node),
     ProjectPriority(Box<ProjectPriority>),
     WaitingForRoom(Vec<WaitingSlot>),
+    Settings(crate::settings::SettingChoices),
     Resource(Resource),
     ShownApp(Box<ShownApp>),
     Tombstone,
@@ -713,6 +716,10 @@ impl CollectionAccess for Collection {
             | Self::EphemeralPriority { .. } => return Action::Internal,
             Self::Nodes => route(OperationId::GetNode),
             Self::JoinTokens => route(OperationId::ListJoinTokens),
+            Self::SettingChanges { project: None } => route(OperationId::ListSettingChanges),
+            Self::SettingChanges { project: Some(_) } => {
+                route(OperationId::ListProjectSettingChanges)
+            }
             Self::Models => route(OperationId::GetModel),
             Self::Operators => route(OperationId::GetOperator),
             Self::Organisations => route(OperationId::GetOrganisation),
@@ -752,6 +759,10 @@ impl CollectionAccess for Collection {
             | Self::EphemeralPriority { .. } => return Action::Internal,
             Self::Nodes => route(OperationId::ListNodes),
             Self::JoinTokens => route(OperationId::ListJoinTokens),
+            Self::SettingChanges { project: None } => route(OperationId::ListSettingChanges),
+            Self::SettingChanges { project: Some(_) } => {
+                route(OperationId::ListProjectSettingChanges)
+            }
             Self::Models => route(OperationId::ListModels),
             Self::Operators => route(OperationId::ListOperators),
             Self::Organisations => route(OperationId::ListOrganisations),
@@ -912,10 +923,12 @@ pub enum CommandRules {
     SecretVariables,
     /// Borrowed environments wait by priority level instead of by number.
     LevelOrder,
+    /// Also knows stored settings and the record of their changes.
+    Settings,
 }
 
 impl CommandRules {
-    pub const CURRENT: Self = Self::LevelOrder;
+    pub const CURRENT: Self = Self::Settings;
 
     fn service_volume_destinations(self) -> bool {
         match self {
@@ -931,7 +944,8 @@ impl CommandRules {
             | Self::HostDrain
             | Self::ServiceInternet
             | Self::SecretVariables
-            | Self::LevelOrder => true,
+            | Self::LevelOrder
+            | Self::Settings => true,
         }
     }
 
@@ -947,7 +961,28 @@ impl CommandRules {
             | Self::HostDrain
             | Self::ServiceInternet
             | Self::SecretVariables
-            | Self::LevelOrder => true,
+            | Self::LevelOrder
+            | Self::Settings => true,
+        }
+    }
+
+    fn settings(self) -> bool {
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::VmSettings
+            | Self::HostDrain
+            | Self::ServiceInternet
+            | Self::SecretVariables
+            | Self::LevelOrder => false,
+            Self::Settings => true,
         }
     }
 
@@ -966,7 +1001,8 @@ impl CommandRules {
             | Self::HostDrain
             | Self::ServiceInternet
             | Self::SecretVariables
-            | Self::LevelOrder => true,
+            | Self::LevelOrder
+            | Self::Settings => true,
         }
     }
 
@@ -985,7 +1021,8 @@ impl CommandRules {
             | Self::HostDrain
             | Self::ServiceInternet
             | Self::SecretVariables
-            | Self::LevelOrder => true,
+            | Self::LevelOrder
+            | Self::Settings => true,
         }
     }
 
@@ -1002,9 +1039,11 @@ impl CommandRules {
             | Self::ServiceClients
             | Self::ServiceSecrets
             | Self::VmSettings => false,
-            Self::HostDrain | Self::ServiceInternet | Self::SecretVariables | Self::LevelOrder => {
-                true
-            }
+            Self::HostDrain
+            | Self::ServiceInternet
+            | Self::SecretVariables
+            | Self::LevelOrder
+            | Self::Settings => true,
         }
     }
 
@@ -1023,7 +1062,8 @@ impl CommandRules {
             | Self::HostDrain
             | Self::ServiceInternet
             | Self::SecretVariables
-            | Self::LevelOrder => true,
+            | Self::LevelOrder
+            | Self::Settings => true,
         }
     }
 
@@ -1042,7 +1082,8 @@ impl CommandRules {
             | Self::HostDrain
             | Self::ServiceInternet
             | Self::SecretVariables
-            | Self::LevelOrder => true,
+            | Self::LevelOrder
+            | Self::Settings => true,
         }
     }
 
@@ -1061,7 +1102,8 @@ impl CommandRules {
             | Self::HostDrain
             | Self::ServiceInternet
             | Self::SecretVariables
-            | Self::LevelOrder => true,
+            | Self::LevelOrder
+            | Self::Settings => true,
         }
     }
 
@@ -1078,7 +1120,9 @@ impl CommandRules {
             | Self::ServiceSecrets
             | Self::VmSettings
             | Self::HostDrain => false,
-            Self::ServiceInternet | Self::SecretVariables | Self::LevelOrder => true,
+            Self::ServiceInternet | Self::SecretVariables | Self::LevelOrder | Self::Settings => {
+                true
+            }
         }
     }
 
@@ -1096,7 +1140,7 @@ impl CommandRules {
             | Self::VmSettings
             | Self::HostDrain
             | Self::ServiceInternet => false,
-            Self::SecretVariables | Self::LevelOrder => true,
+            Self::SecretVariables | Self::LevelOrder | Self::Settings => true,
         }
     }
 
@@ -1115,7 +1159,7 @@ impl CommandRules {
             | Self::HostDrain
             | Self::ServiceInternet
             | Self::SecretVariables => false,
-            Self::LevelOrder => true,
+            Self::LevelOrder | Self::Settings => true,
         }
     }
 
@@ -1133,7 +1177,8 @@ impl CommandRules {
             | Self::HostDrain
             | Self::ServiceInternet
             | Self::SecretVariables
-            | Self::LevelOrder => ProjectRules::AdminsBuild,
+            | Self::LevelOrder
+            | Self::Settings => ProjectRules::AdminsBuild,
         }
     }
 }
@@ -1411,6 +1456,16 @@ fn apply_command(
     rules: CommandRules,
     proposed_at: Timestamp,
 ) -> Decision<Outcome> {
+    // An entry from before settings existed never carries one, so no voter
+    // may change a setting that an earlier version could not.
+    if !rules.settings()
+        && matches!(
+            command.mutation,
+            Mutation::ChangeSetting { .. } | Mutation::ChangeJoinDefaults { .. }
+        )
+    {
+        return Err(ErrorCode::InvalidRequest.into());
+    }
     let (identity, receipt_key, binding_replay) = match settle(tx, command, rules.project_rules())?
     {
         Settled::Replay(outcome) => return Ok(outcome),
@@ -2150,6 +2205,9 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                 mutation::levels::levels(reader)?.for_project(&chosen),
             ))
         }
+        QueryKind::Settings(place) => {
+            View::Settings(mutation::settings::view(reader, identity, place)?)
+        }
         QueryKind::NodeDefaults => {
             check(
                 reader,
@@ -2342,6 +2400,7 @@ fn list(
     let watch = match collection {
         Collection::Nodes => Some(WatchScope::Installation),
         Collection::JoinTokens
+        | Collection::SettingChanges { .. }
         | Collection::Operators
         | Collection::ProjectRoleChanges { .. }
         | Collection::ShownApps { .. }

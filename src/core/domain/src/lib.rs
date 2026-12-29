@@ -35,6 +35,7 @@ pub use apps::{
     APP_REPORT_SECONDS, APP_START_SECONDS, MAX_SHOWN_APPS,
 };
 pub(crate) use canaveral_domain_cluster as cluster;
+pub use canaveral_domain_cluster::settings;
 pub use canaveral_domain_compute::{VmBoot, VmSpec, LINUX_VM_FEATURE};
 pub(crate) use canaveral_domain_environment::*;
 pub(crate) use canaveral_domain_network::{hostname::*, hostname_order::*, ingress::*};

@@ -307,6 +307,8 @@ fn credential_authorized(mutation: &Mutation) -> bool {
         | Mutation::SetPriorityLevels { .. }
         | Mutation::SetProjectPriorityMaximum { .. }
         | Mutation::SetWorkPriority { .. }
+        | Mutation::ChangeSetting { .. }
+        | Mutation::ChangeJoinDefaults { .. }
         | Mutation::AddModel { .. }
         | Mutation::SetModelNodes { .. }
         | Mutation::RemoveModel { .. }

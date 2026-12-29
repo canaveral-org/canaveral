@@ -315,6 +315,8 @@ pub enum QueryKind {
     },
     ScanEphemeralExpiry(EphemeralExpiryCursor),
     NodeDefaults,
+    /// The settings that can be changed at this place, with the values in use.
+    Settings(crate::settings::SettingsPlace),
     /// The registered installation recovery key's fingerprint.
     RecoveryKey,
     ExplainPlacement(crate::PlacementRequest),
@@ -471,6 +473,7 @@ pub enum View {
     },
     SecretsKey(Option<crate::SecretsKeyId>),
     RecoveryKey(crate::RecoveryKeyStatus),
+    Settings(crate::settings::SettingList),
     HostnameIngressCertificate {
         hostname: String,
         material: Box<crate::HostnameCertificateMaterial>,

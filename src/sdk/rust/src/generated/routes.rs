@@ -198,6 +198,36 @@ pub(crate) const ROTATE_RECOVERY_KEY: Route = Route {
     body: true,
 };
 
+/// `listSettingChanges`: `GET /installation/setting-changes`
+pub(crate) const LIST_SETTING_CHANGES: Route = Route {
+    operation_id: "listSettingChanges",
+    method: "GET",
+    path: "/installation/setting-changes",
+    query: &["cursor", "limit"],
+    versioned: false,
+    body: false,
+};
+
+/// `listSettings`: `GET /installation/settings`
+pub(crate) const LIST_SETTINGS: Route = Route {
+    operation_id: "listSettings",
+    method: "GET",
+    path: "/installation/settings",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
+/// `changeSetting`: `PATCH /installation/settings`
+pub(crate) const CHANGE_SETTING: Route = Route {
+    operation_id: "changeSetting",
+    method: "PATCH",
+    path: "/installation/settings",
+    query: &[],
+    versioned: true,
+    body: true,
+};
+
 /// `listJoinTokens`: `GET /join-tokens`
 pub(crate) const LIST_JOIN_TOKENS: Route = Route {
     operation_id: "listJoinTokens",
@@ -423,6 +453,26 @@ pub(crate) const SET_NODE_PLACEMENT: Route = Route {
     operation_id: "setNodePlacement",
     method: "PUT",
     path: "/nodes/{nodeId}/placement",
+    query: &[],
+    versioned: true,
+    body: true,
+};
+
+/// `listNodeSettings`: `GET /nodes/{nodeId}/settings`
+pub(crate) const LIST_NODE_SETTINGS: Route = Route {
+    operation_id: "listNodeSettings",
+    method: "GET",
+    path: "/nodes/{nodeId}/settings",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
+/// `changeNodeSetting`: `PATCH /nodes/{nodeId}/settings`
+pub(crate) const CHANGE_NODE_SETTING: Route = Route {
+    operation_id: "changeNodeSetting",
+    method: "PATCH",
+    path: "/nodes/{nodeId}/settings",
     query: &[],
     versioned: true,
     body: true,
@@ -1548,6 +1598,36 @@ pub(crate) const RESTART_SERVICE: Route = Route {
     body: false,
 };
 
+/// `listProjectSettingChanges`: `GET /organisations/{organisationId}/projects/{projectId}/setting-changes`
+pub(crate) const LIST_PROJECT_SETTING_CHANGES: Route = Route {
+    operation_id: "listProjectSettingChanges",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/setting-changes",
+    query: &["cursor", "limit"],
+    versioned: false,
+    body: false,
+};
+
+/// `listProjectSettings`: `GET /organisations/{organisationId}/projects/{projectId}/settings`
+pub(crate) const LIST_PROJECT_SETTINGS: Route = Route {
+    operation_id: "listProjectSettings",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/settings",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
+/// `changeProjectSetting`: `PATCH /organisations/{organisationId}/projects/{projectId}/settings`
+pub(crate) const CHANGE_PROJECT_SETTING: Route = Route {
+    operation_id: "changeProjectSetting",
+    method: "PATCH",
+    path: "/organisations/{organisationId}/projects/{projectId}/settings",
+    query: &[],
+    versioned: true,
+    body: true,
+};
+
 /// `listSystemImages`: `GET /organisations/{organisationId}/projects/{projectId}/system-images`
 pub(crate) const LIST_SYSTEM_IMAGES: Route = Route {
     operation_id: "listSystemImages",
@@ -1919,6 +1999,9 @@ pub(crate) const ROUTES: &[Route] = &[
     GET_RECOVERY_KEY,
     REGISTER_RECOVERY_KEY,
     ROTATE_RECOVERY_KEY,
+    LIST_SETTING_CHANGES,
+    LIST_SETTINGS,
+    CHANGE_SETTING,
     LIST_JOIN_TOKENS,
     CREATE_JOIN_TOKEN,
     REVOKE_JOIN_TOKEN,
@@ -1942,6 +2025,8 @@ pub(crate) const ROUTES: &[Route] = &[
     SET_INGRESS_ADDRESSES,
     GET_NODE_METRICS,
     SET_NODE_PLACEMENT,
+    LIST_NODE_SETTINGS,
+    CHANGE_NODE_SETTING,
     GET_SHARED_WEB_LISTENERS,
     SET_SHARED_WEB_LISTENERS,
     GET_NODE_SYSTEM,
@@ -2054,6 +2139,9 @@ pub(crate) const ROUTES: &[Route] = &[
     GET_SERVICE_METRICS,
     CONNECT_SERVICE,
     RESTART_SERVICE,
+    LIST_PROJECT_SETTING_CHANGES,
+    LIST_PROJECT_SETTINGS,
+    CHANGE_PROJECT_SETTING,
     LIST_SYSTEM_IMAGES,
     LIST_VMS,
     GET_VM,

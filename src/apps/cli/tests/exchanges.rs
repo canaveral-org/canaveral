@@ -851,3 +851,134 @@ async fn member_history_reads_role_changes_and_passes_paging_options() {
     assert!(String::from_utf8_lossy(&refused.stderr).contains("history requires --project"));
     assert_eq!(api.requests().len(), 2);
 }
+
+/// Every settings command reads the list first: it knows the type, the
+/// version to change and what a refusal should say is allowed.
+#[tokio::test(flavor = "multi_thread")]
+async fn settings_commands_use_the_list_and_explain_refusals() {
+    use axum::{
+        body::Bytes,
+        http::{HeaderMap, Method, Uri},
+        routing::any,
+        Router,
+    };
+
+    const KEY: &str = "paused_microvm.retention";
+    let [organisation, project] = [Uuid::from_u128(1), Uuid::from_u128(2)].map(|id| id.to_string());
+    let list = json!({
+        "version": 4,
+        "items": [{"key": KEY, "type": "integer", "value": 14, "source": "default",
+            "minimum": 1, "maximum": 365, "limits": {"minimum": null, "maximum": 7},
+            "allowed": "1 to 365 days"}],
+    });
+    let api = Replay::start_with(|state| {
+        let list = list.clone();
+        let handler = move |method: Method, uri: Uri, headers: HeaderMap, bytes: Bytes| {
+            state.take(&method, &uri, &headers, &bytes);
+            let response = if method == Method::GET {
+                json!({
+                    "status": 200,
+                    "headers": {"content-type": "application/json", "etag": "\"4\""},
+                    "body": list,
+                })
+            } else if let Some(code) =
+                match &serde_json::from_slice::<Value>(&bytes).unwrap()["value"] {
+                    value if *value == 900 => Some("setting_out_of_range"),
+                    value if *value == 50 => Some("setting_outside_limits"),
+                    _ => None,
+                }
+            {
+                json!({
+                    "status": 422,
+                    "headers": {"content-type": "application/problem+json"},
+                    "body": {
+                        "type": format!("urn:canaveral:problem:{code}"),
+                        "title": "The value was refused",
+                        "status": 422,
+                        "code": code,
+                    },
+                })
+            } else {
+                json!({"status": 204, "headers": {}, "body": null})
+            };
+            async move { replay::respond(&json!({"response": response})) }
+        };
+        Router::new().route("/api/v1/{*path}", any(handler))
+    })
+    .await;
+    let session = Session::new(&api);
+    let scope = format!("/organisations/{organisation}/projects/{project}/settings");
+    let in_project = ["--organisation", &organisation, "--project", &project];
+
+    let shown = session.ok(&["settings", "show", KEY]).await;
+    assert_eq!(
+        (&shown["source"], &shown["version"]),
+        (&json!("default"), &json!(4))
+    );
+    assert_eq!(api.requests()[0]["path"], "/installation/settings");
+
+    for (args, body) in [
+        (
+            vec!["settings", "set", KEY, "30"],
+            json!({"key": KEY, "value": 30}),
+        ),
+        (
+            vec!["settings", "reset", KEY],
+            json!({"key": KEY, "reset": true}),
+        ),
+    ] {
+        let mut args = args;
+        args.extend(in_project);
+        session.ok(&args).await;
+        let [read, change] = api.requests().try_into().unwrap();
+        assert_eq!(
+            (&read["method"], &read["path"]),
+            (&json!("GET"), &json!(scope))
+        );
+        assert_eq!(
+            (&change["method"], &change["path"]),
+            (&json!("PATCH"), &json!(scope))
+        );
+        assert_eq!(change["headers"]["if-match"], "\"4\"");
+        assert_eq!(change["body"], body);
+    }
+
+    let refused = session
+        .run_with_output("text", &["settings", "set", KEY, "900"])
+        .await;
+    assert!(!refused.status.success());
+    let message = String::from_utf8_lossy(&refused.stderr);
+    assert!(message.contains("Allowed: 1 to 365 days"), "{message}");
+    assert_eq!(api.requests().len(), 2);
+
+    // Within the range, but outside the limits that the cluster has.
+    let refused = session
+        .run_with_output("text", &["settings", "set", KEY, "50"])
+        .await;
+    let message = String::from_utf8_lossy(&refused.stderr);
+    assert!(message.contains("Allowed: 1 to 7, the limits"), "{message}");
+    assert!(!message.contains("365"), "{message}");
+    api.requests();
+
+    // One end alone keeps the other.
+    session
+        .ok(&["settings", "set", KEY, "--minimum", "2"])
+        .await;
+    assert_eq!(
+        api.requests()[1]["body"],
+        json!({"key": KEY, "limits": {"minimum": 2, "maximum": 7}})
+    );
+
+    // Neither reaches the API with a change.
+    let id = Uuid::from_u128(9).to_string();
+    for args in [
+        vec!["settings", "set", KEY, "30 days"],
+        vec!["--operation-id", &id, "settings", "set", KEY, "30"],
+    ] {
+        assert_eq!(session.run(&args).await.status.code(), Some(2));
+        assert!(api
+            .requests()
+            .iter()
+            .all(|request| request["method"] == "GET"));
+    }
+}

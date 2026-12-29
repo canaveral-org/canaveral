@@ -31,6 +31,7 @@ impl Resource {
                     .remove("replaced");
                 Ok(body)
             }
+            Self::SettingChange(value) => Ok(value.api_body()),
             Self::JoinToken(value) => serde_json::to_value(value),
             Self::Permanent(value) => serde_json::to_value(value),
             Self::Volume(value) => serde_json::to_value(value),
@@ -202,7 +203,10 @@ impl WatchMessage {
                 _ => return Ok(None),
             },
             Subject::Object(Object {
-                collection: Collection::ProjectRoleChanges { .. } | Collection::Operators,
+                collection:
+                    Collection::SettingChanges { .. }
+                    | Collection::ProjectRoleChanges { .. }
+                    | Collection::Operators,
                 ..
             }) => return Ok(None),
             Subject::Object(object) => WireSubject::from(object),
@@ -248,7 +252,8 @@ impl From<Object> for WireSubject {
                 PermanentKind::Route => "route",
             },
             Collection::Ephemeral { .. } => "ephemeral",
-            Collection::ProjectRoleChanges { .. }
+            Collection::SettingChanges { .. }
+            | Collection::ProjectRoleChanges { .. }
             | Collection::ShownApps { .. }
             | Collection::Models
             | Collection::Operators
