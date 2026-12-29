@@ -284,6 +284,7 @@ impl Fixture {
                 }),
                 Box::new(HttpWorker::new(certificates.clone())),
             )),
+            None,
             false,
         )
         .unwrap();

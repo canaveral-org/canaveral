@@ -217,6 +217,25 @@ async fn serve(
         return Err(io::ErrorKind::PermissionDenied.into());
     }
 
+    serve_http(tls, hostname, Some(peer), upstream, activity).await
+}
+
+pub(in crate::ingress) async fn serve_tunnel(
+    stream: tokio::net::UnixStream,
+    hostname: String,
+    upstream: Upstream,
+) -> io::Result<()> {
+    let activity = upstream.activity();
+    serve_http(activity.track(stream), hostname, None, upstream, activity).await
+}
+
+async fn serve_http(
+    stream: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    hostname: String,
+    peer: Option<IpAddr>,
+    upstream: Upstream,
+    activity: Activity,
+) -> io::Result<()> {
     let (links, mut opened) = mpsc::unbounded_channel();
     let proxy = Arc::new(Proxy {
         host: HeaderValue::from_str(&hostname).map_err(|_| io::ErrorKind::InvalidData)?,
@@ -236,7 +255,7 @@ async fn serve(
         .max_buf_size(MAX_HEADER_BYTES)
         .timer(TokioTimer::new())
         .header_read_timeout(HEADER_TIMEOUT)
-        .serve_connection(TokioIo::new(tls), service)
+        .serve_connection(TokioIo::new(stream), service)
         .with_upgrades();
     // Replica connections run here and not as tasks of their own, so none of
     // them can outlive this future.
@@ -264,7 +283,7 @@ async fn serve(
 struct Proxy {
     hostname: String,
     host: HeaderValue,
-    peer: IpAddr,
+    peer: Option<IpAddr>,
     upstream: Upstream,
     activity: Activity,
     links: mpsc::UnboundedSender<Pending>,
@@ -388,6 +407,22 @@ impl Proxy {
             StatusCode::MISDIRECTED_REQUEST,
             "This address does not serve that name.",
         );
+        const NOT_FOUND: (StatusCode, &str) = (
+            StatusCode::NOT_FOUND,
+            "This address does not serve that name.",
+        );
+        if self.peer.is_none() {
+            let mut hosts = request.headers().get_all(header::HOST).iter();
+            if hosts.next() != Some(&self.host)
+                || hosts.next().is_some()
+                || request
+                    .uri()
+                    .authority()
+                    .is_some_and(|authority| authority.as_str() != self.hostname)
+            {
+                return Err(NOT_FOUND);
+            }
+        }
         let invalid = (StatusCode::BAD_REQUEST, "This request is not valid.");
         if request.method() == Method::CONNECT {
             return Err((
@@ -430,8 +465,6 @@ impl Proxy {
             .ok_or(StatusCode::BAD_REQUEST)?;
         *request.uri_mut() = Uri::from(target);
         *request.version_mut() = Version::HTTP_11;
-        let peer =
-            HeaderValue::from_str(&self.peer.to_string()).map_err(|_| StatusCode::BAD_REQUEST)?;
         let length = hyper::body::Body::size_hint(request.body()).exact();
         let headers = request.headers_mut();
         strip_connection_headers(headers);
@@ -440,7 +473,11 @@ impl Proxy {
         headers.remove(header::EXPECT);
         drop_claims_of_origin(headers);
         headers.insert(header::HOST, self.host.clone());
-        headers.insert(X_FORWARDED_FOR, peer);
+        if let Some(peer) = self.peer {
+            let peer =
+                HeaderValue::from_str(&peer.to_string()).map_err(|_| StatusCode::BAD_REQUEST)?;
+            headers.insert(X_FORWARDED_FOR, peer);
+        }
         headers.insert(X_FORWARDED_HOST, self.host.clone());
         headers.insert(X_FORWARDED_PROTO, HeaderValue::from_static("https"));
         if websocket {

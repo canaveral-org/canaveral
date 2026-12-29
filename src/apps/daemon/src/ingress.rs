@@ -32,6 +32,8 @@ mod challenge;
 mod http;
 mod https;
 mod reactor;
+mod tunnel;
+pub use tunnel::{TunnelDirectory, TunnelGrant};
 mod upstream;
 pub use challenge::ChallengeResponder;
 pub use https::{
@@ -60,6 +62,19 @@ pub fn descriptor_budget_allows(limit: Option<u64>, listeners: u16, connections:
         + 2 * u64::from(listeners)
         + 2 * u64::from(connections);
     limit.is_none_or(|limit| demand <= limit)
+}
+
+/// Include the private origin's accepted sockets when enabling the tunnel front.
+pub fn tunnel_descriptor_budget_allows(
+    limit: Option<u64>,
+    listeners: u16,
+    connections: u16,
+) -> bool {
+    descriptor_budget_allows(
+        limit.map(|limit| limit.saturating_sub(tunnel::QUEUE as u64)),
+        listeners,
+        connections,
+    )
 }
 
 /// An independent, suspend-counting clock for forwarding and deadline tests.
@@ -216,6 +231,26 @@ impl Engine {
             connector,
             Box::new(http::bind),
             Some((Box::new(https::bind), worker)),
+            None,
+            #[cfg(test)]
+            false,
+        )
+    }
+
+    pub fn spawn_with_tunnel(
+        node: NodeActor,
+        clock: Arc<dyn Clock>,
+        connector: Arc<dyn Connector>,
+        worker: Box<dyn HostnameWorker>,
+        directory: TunnelDirectory,
+    ) -> io::Result<Self> {
+        Self::spawn_configured(
+            node,
+            clock,
+            connector,
+            Box::new(http::bind),
+            Some((Box::new(https::bind), worker)),
+            Some(directory),
             #[cfg(test)]
             false,
         )
@@ -234,6 +269,7 @@ impl Engine {
             connector,
             http_bind,
             None,
+            None,
             #[cfg(test)]
             fail_first_accept,
         )
@@ -245,6 +281,7 @@ impl Engine {
         connector: Arc<dyn Connector>,
         http_bind: http::Binder,
         https: Option<https::Configuration>,
+        tunnel: Option<TunnelDirectory>,
         #[cfg(test)] fail_first_accept: bool,
     ) -> io::Result<Self> {
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -258,7 +295,7 @@ impl Engine {
                     node,
                     clock,
                     connector,
-                    (http_bind, https),
+                    (http_bind, https, tunnel),
                     receiver,
                     #[cfg(test)]
                     fail_first_accept,
@@ -278,7 +315,8 @@ impl Engine {
         projection: IngressProjection,
         ports: Vec<BoundPort>,
     ) -> io::Result<Report> {
-        self.apply(horizon, projection, ports, None).await
+        self.apply(horizon, projection, ports, None, Vec::new())
+            .await
     }
 
     pub async fn reconcile_prepared(
@@ -287,8 +325,27 @@ impl Engine {
         projection: IngressProjection,
         prepared: PreparedPorts,
     ) -> io::Result<Report> {
-        self.apply(horizon, projection, prepared.ports, Some(prepared.gates))
+        self.reconcile_with_tunnels(horizon, projection, prepared, Vec::new())
             .await
+    }
+
+    /// The caller prepares packet gates for these upstreams in the same
+    /// batch as the other ingress routes and sends a complete grant set.
+    pub async fn reconcile_with_tunnels(
+        &self,
+        horizon: Horizon,
+        projection: IngressProjection,
+        prepared: PreparedPorts,
+        tunnels: Vec<TunnelGrant>,
+    ) -> io::Result<Report> {
+        self.apply(
+            horizon,
+            projection,
+            prepared.ports,
+            Some(prepared.gates),
+            tunnels,
+        )
+        .await
     }
 
     async fn apply(
@@ -297,6 +354,7 @@ impl Engine {
         projection: IngressProjection,
         ports: Vec<BoundPort>,
         gates: Option<BTreeMap<(Object, u64), GateWindow>>,
+        tunnels: Vec<TunnelGrant>,
     ) -> io::Result<Report> {
         let (result, reply) = oneshot::channel();
         self.commands
@@ -307,6 +365,7 @@ impl Engine {
                 horizon,
                 ports,
                 gates,
+                tunnels,
                 result,
             })
             .await
@@ -359,11 +418,23 @@ impl Engine {
         sent_nanos: u64,
         projection: IngressProjection,
     ) -> io::Result<Report> {
+        self.restrict_with_tunnels(boot, sent_nanos, projection, Vec::new())
+            .await
+    }
+
+    pub async fn restrict_with_tunnels(
+        &self,
+        boot: Uuid,
+        sent_nanos: u64,
+        projection: IngressProjection,
+        tunnels: Vec<TunnelGrant>,
+    ) -> io::Result<Report> {
         let (result, reply) = oneshot::channel();
         self.commands
             .as_ref()
             .ok_or_else(closed)?
             .send(Update::Restrict {
+                tunnels,
                 boot,
                 sent_nanos,
                 projection,
@@ -399,9 +470,11 @@ enum Update {
         horizon: Horizon,
         ports: Vec<BoundPort>,
         gates: Option<BTreeMap<(Object, u64), GateWindow>>,
+        tunnels: Vec<TunnelGrant>,
         result: oneshot::Sender<io::Result<Report>>,
     },
     Restrict {
+        tunnels: Vec<TunnelGrant>,
         projection: IngressProjection,
         boot: Uuid,
         sent_nanos: u64,
@@ -442,7 +515,9 @@ impl Policy {
         clock: &dyn Clock,
         horizon: Horizon,
         projection: &IngressProjection,
+        tunnels: &[TunnelGrant],
     ) -> io::Result<Self> {
+        tunnel::validate(tunnels)?;
         let (boot, now) = clock.sample().ok_or_else(invalid)?;
         let headroom = projection
             .grant_deadline
@@ -470,7 +545,8 @@ impl Policy {
             || headroom > INGRESS_GRANT_SECONDS + 10
             || projection.withdrawals.len() > usize::from(MAX_INGRESS_LISTENERS_PER_NODE)
             || projection.preparations.len() > usize::from(MAX_INGRESS_LISTENERS_PER_NODE)
-            || projection.backend_routes().count() > usize::from(MAX_INGRESS_LISTENERS_PER_NODE)
+            || projection.backend_routes().count() + tunnels.len()
+                > usize::from(MAX_INGRESS_LISTENERS_PER_NODE)
             || projection
                 .hostname_upstreams
                 .iter()
@@ -481,7 +557,10 @@ impl Policy {
         let mut publications = BTreeMap::new();
         let mut scopes = BTreeMap::new();
         let mut binds = BTreeSet::new();
-        for publication in projection.backend_routes() {
+        for publication in projection
+            .backend_routes()
+            .chain(tunnels.iter().map(|grant| &grant.upstream))
+        {
             let project = project(publication.route).ok_or_else(invalid)?;
             if publication.generation == 0
                 || publication.source_slice_generation == 0
@@ -514,7 +593,7 @@ impl Policy {
             .iter()
             .any(|publication| publication.addresses.is_empty())
             || scopes.len() > 8
-            || binds.len() > usize::from(projection.limits.node_listeners)
+            || binds.len() + tunnels.len() > usize::from(projection.limits.node_listeners)
             || projection.withdrawals.iter().any(|row| {
                 row.generation == 0
                     || project(row.route).is_none()

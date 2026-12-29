@@ -19757,6 +19757,27 @@ coverage:
           - canaveral_domain::apply::network::hostname::order::tests::challenge_requires_current_acknowledgements_from_every_advertised_node
           - canaveral_store::tests::sealed_hostname_keys_survive_snapshot_without_plaintext
   - capabilities:
+      - feature:ingress-tunnel-provider
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald::tunnel::cloudflare::tests::lost_create_and_delete_answers_reconcile_owned_objects
+          - canaverald::tunnel::cloudflare::tests::refuses_foreign_dns_and_tunnels_and_preserves_changed_records
+          - canaverald::tunnel::cloudflare::tests::reports_retry_and_key_actions_and_waits_for_connections
+          - canaverald::tunnel::cloudflare::tests::route_replacement_has_only_private_origins_and_a_final_404
+  - capabilities:
+      - feature:ingress-tunnel-connector
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald::tunnel::connector::tests::connector_recovers_stale_files_retries_and_replaces_the_token
+  - capabilities:
+      - feature:ingress-tunnel-private-origin
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald::ingress::tests::tunnel_cases::unix_origin_checks_host_streams_and_closes_upgrades_before_withdrawal_ack
+  - capabilities:
       - feature:service-secret-value-custody
       - feature:service-secret-leak-test
       - command:RegisterSecretsKey
