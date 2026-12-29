@@ -5,7 +5,7 @@ use canaveral_sdk::{
 use serde_json::json;
 
 use super::{click, common, field, list_dialog, retype, visit, Route, TestAppContext};
-use common::daemon::{next_poll, shows, Installation};
+use common::daemon::{next_poll, shows, wait_for_screen, Installation};
 
 #[gpui_kit::test]
 async fn a_route_record_can_be_changed_without_publishing_it(cx: &mut TestAppContext) {
@@ -105,4 +105,11 @@ async fn a_route_record_can_be_changed_without_publishing_it(cx: &mut TestAppCon
         ),
         Err(error) => assert_eq!(error.code(), Some(&ErrorCode::NotFound)),
     }
+    let name = "sdk-route";
+    wait_for_screen(cx, &format!("{name} to disappear"), |cx| {
+        !common::walk::Tree::read(cx, window)
+            .nodes
+            .iter()
+            .any(|node| node.role != "Status" && node.name.contains(name))
+    });
 }

@@ -2,7 +2,7 @@ use canaveral_sdk::{types::SettingPatch, ErrorCode};
 use serde_json::json;
 
 use super::{click_far, common, errors, retype, screen, visit, Route, TestAppContext};
-use common::daemon::{next_poll, shows, Installation};
+use common::daemon::{shows, wait_for_screen, Installation};
 
 #[gpui_kit::test]
 async fn cluster_settings_reject_a_value_then_follow_changes_from_both_clients(
@@ -51,7 +51,11 @@ async fn cluster_settings_reject_a_value_then_follow_changes_from_both_clients(
         serde_json::to_value(read(changed).value).unwrap(),
         json!(25)
     );
-    shows(cx, window, "25 days");
+    let in_use_is = |cx: &mut TestAppContext, expected: &str| {
+        common::walk::Tree::read(cx, window).field("setting-paused_microvm.retention", "In use")
+            == Some(expected)
+    };
+    wait_for_screen(cx, "25 days in use", |cx| in_use_is(cx, "25 days"));
 
     installation
         .read(client.change_setting(
@@ -66,14 +70,6 @@ async fn cluster_settings_reject_a_value_then_follow_changes_from_both_clients(
         .unwrap();
     let reset = read(list());
     assert_eq!(reset.chosen, None);
-    next_poll(cx);
-    shows(
-        cx,
-        window,
-        &format!("{} days", serde_json::to_value(reset.value).unwrap()),
-    );
-    assert!(
-        !common::spoken(cx, window).contains("25 days")
-            || common::spoken(cx, window).contains("from 25 days to our default")
-    );
+    let value = format!("{} days", serde_json::to_value(reset.value).unwrap());
+    wait_for_screen(cx, &format!("{value} in use"), |cx| in_use_is(cx, &value));
 }

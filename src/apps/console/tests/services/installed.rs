@@ -4,7 +4,7 @@ use canaveral_sdk::{
 };
 
 use super::{change, click, common, errors, retype, visit, Route, TestAppContext};
-use common::daemon::{next_poll, shows, Installation};
+use common::daemon::{next_poll, shows, wait_for_screen, Installation};
 
 #[gpui_kit::test]
 async fn service_changes_persist_without_an_executor(cx: &mut TestAppContext) {
@@ -28,7 +28,9 @@ async fn service_changes_persist_without_an_executor(cx: &mut TestAppContext) {
     shows(
         cx,
         window,
-        "The installation refused the request as invalid.",
+        canaveral_console::model::errors::code(&ErrorCode::InvalidRequest)
+            .what
+            .as_ref(),
     );
     spec["name"] = valid_name;
     retype(cx, window, &field, &spec.to_string());
@@ -89,32 +91,42 @@ async fn service_changes_persist_without_an_executor(cx: &mut TestAppContext) {
     submit_change(cx, window);
     let stopped = read();
     assert_eq!(stopped.spec.workload.config.stopped, Some(true));
-    shows(cx, window, r#""label": "Start""#);
+    shows_button(cx, window, "Start");
 
     click(cx, window, "stop-or-start");
     submit_change(cx, window);
     let running = read();
     assert!(!running.spec.workload.config.stopped.unwrap_or(false));
     assert_eq!(running.spec.workload.config.replicas, 2);
-    shows(cx, window, r#""label": "Stop""#);
+    shows_button(cx, window, "Stop");
 
-    let mut spec = running.spec;
-    spec.workload.config.stopped = Some(true);
-    installation
-        .read(server.edit_service(
+    let mut current = running;
+    let mut attempts = 0;
+    loop {
+        attempts += 1;
+        let mut spec = serde_json::to_value(&current.spec).unwrap();
+        spec["workload"]["config"]["stopped"] = serde_json::json!(true);
+        let outcome = installation.read(server.edit_service(
             organisation,
             project,
             id,
-            running.version,
+            current.version,
             PermanentPatch {
                 manager: None,
-                spec: serde_json::from_value(serde_json::to_value(spec).unwrap()).unwrap(),
+                spec: serde_json::from_value(spec).unwrap(),
             },
-        ))
-        .unwrap();
+        ));
+        match outcome {
+            Ok(_) => break,
+            Err(error) if error.code() == Some(&ErrorCode::VersionConflict) && attempts < 3 => {
+                current = read();
+            }
+            Err(error) => panic!("stop through the SDK: {error}"),
+        }
+    }
     next_poll(cx);
     assert_eq!(read().spec.workload.config.stopped, Some(true));
-    shows(cx, window, r#""label": "Start""#);
+    shows_button(cx, window, "Start");
 
     change(cx, window, "remove");
     submit_change(cx, window);
@@ -126,6 +138,13 @@ async fn service_changes_persist_without_an_executor(cx: &mut TestAppContext) {
         ),
         Err(error) => assert_eq!(error.code(), Some(&ErrorCode::NotFound)),
     }
+    let name = "fixture-web";
+    wait_for_screen(cx, &format!("{name} to disappear"), |cx| {
+        !common::walk::Tree::read(cx, window)
+            .nodes
+            .iter()
+            .any(|node| node.role != "Status" && node.name.contains(name))
+    });
 }
 
 // Reconciliation can update the service between reading it and confirming a change.
@@ -139,4 +158,14 @@ fn submit_change(cx: &mut TestAppContext, window: gpui_kit::AnyWindowHandle) {
         shows(cx, window, errors::SERVICE_MOVED.what.as_ref());
     }
     panic!("the service kept changing during confirmation");
+}
+
+fn shows_button(cx: &mut TestAppContext, window: gpui_kit::AnyWindowHandle, name: &str) {
+    let tree = common::walk::Tree::read(cx, window);
+    assert!(
+        tree.nodes
+            .iter()
+            .any(|node| node.role == "Button" && node.name == name),
+        "the service screen is missing its {name} button"
+    );
 }

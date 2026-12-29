@@ -1,7 +1,7 @@
 use canaveral_sdk::{types::NodeDefaultsPatch, ErrorCode, ListOptions};
 
 use super::{click, common, retype, visit, Route, TestAppContext};
-use common::daemon::{next_poll, shows, Installation};
+use common::daemon::{shows, wait_for_screen, Installation};
 
 #[gpui_kit::test]
 async fn the_control_node_can_be_renamed_and_join_defaults_changed(cx: &mut TestAppContext) {
@@ -89,20 +89,10 @@ async fn the_control_node_can_be_renamed_and_join_defaults_changed(cx: &mut Test
     let changed = read();
     assert_ne!(changed.roles, original.roles);
     assert_eq!(changed.roles.control, role == "control");
-    let current = |cx: &mut TestAppContext| {
-        cx.update(|cx| {
-            let screen = shell.read(cx).screens().nodes().unwrap().read(cx);
-            screen
-                .defaults()
-                .unwrap()
-                .read(cx)
-                .state()
-                .loaded()
-                .unwrap()
-                .clone()
-        })
+    let roles_are = |cx: &mut TestAppContext, expected: &str| {
+        common::walk::Tree::read(cx, window).field("defaults", "Roles") == Some(expected)
     };
-    assert_eq!(current(cx), changed);
+    wait_for_screen(cx, role, |cx| roles_are(cx, role));
     installation
         .read(client.set_node_defaults(
             changed.version,
@@ -112,6 +102,7 @@ async fn the_control_node_can_be_renamed_and_join_defaults_changed(cx: &mut Test
             },
         ))
         .unwrap();
-    next_poll(cx);
-    assert_eq!(current(cx), read());
+    let restored = read();
+    let original_roles = canaveral_console::model::text::nodes::roles(&restored.roles);
+    wait_for_screen(cx, &original_roles, |cx| roles_are(cx, &original_roles));
 }

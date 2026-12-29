@@ -5,7 +5,7 @@ use canaveral_sdk::{
 use serde_json::json;
 
 use super::{click, common, field, list_dialog, retype, visit, Route, TestAppContext};
-use common::daemon::{next_poll, shows, Installation};
+use common::daemon::{next_poll, shows, wait_for_screen, Installation};
 
 #[gpui_kit::test]
 async fn vm_specs_can_be_created_edited_and_deleted_without_booting(cx: &mut TestAppContext) {
@@ -48,7 +48,9 @@ async fn vm_specs_can_be_created_edited_and_deleted_without_booting(cx: &mut Tes
     shows(
         cx,
         window,
-        "The installation refused the request as invalid.",
+        canaveral_console::model::errors::code(&ErrorCode::InvalidRequest)
+            .what
+            .as_ref(),
     );
     spec["name"] = json!("fixture-vm");
     retype(cx, window, &input, &spec.to_string());
@@ -118,4 +120,11 @@ async fn vm_specs_can_be_created_edited_and_deleted_without_booting(cx: &mut Tes
         ),
         Err(error) => assert_eq!(error.code(), Some(&ErrorCode::NotFound)),
     }
+    let name = "sdk-vm";
+    wait_for_screen(cx, &format!("{name} to disappear"), |cx| {
+        !common::walk::Tree::read(cx, window)
+            .nodes
+            .iter()
+            .any(|node| node.role != "Status" && node.name.contains(name))
+    });
 }

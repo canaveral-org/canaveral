@@ -5,7 +5,7 @@ use canaveral_sdk::{
 use gpui_kit::AppContext as _;
 
 use super::{choose, click, common, press, visit, Route, TestAppContext, Thing};
-use common::daemon::{next_poll, shows, Installation};
+use common::daemon::{next_poll, shows, wait_for_screen, Installation};
 
 fn type_at_focus(cx: &mut TestAppContext, window: gpui_kit::AnyWindowHandle, value: &str) {
     use gpui_kit::test::TestWindowExt as _;
@@ -187,4 +187,11 @@ async fn the_canvas_follows_volume_records_and_explains_the_missing_machine(
         Ok(response) => assert_eq!(response.value().unwrap().value.state, VolumeState::Deleting),
         Err(error) => assert_eq!(error.code(), Some(&ErrorCode::NotFound)),
     }
+    let name = "renamed-volume";
+    wait_for_screen(cx, &format!("{name} to disappear"), |cx| {
+        !common::walk::Tree::read(cx, window)
+            .nodes
+            .iter()
+            .any(|node| node.role != "Status" && node.name.contains(name))
+    });
 }
