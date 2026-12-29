@@ -83,6 +83,16 @@ impl Way {
         }
     }
 
+    /// As [`Self::turn`], or without a way when rings stay `still`. Then
+    /// nothing is left to repeat when motion is wanted again.
+    fn follow(&mut self, to: Parts, now: Instant, still: bool) {
+        if still {
+            *self = Self::new(to, now);
+        } else {
+            self.turn(to, now);
+        }
+    }
+
     /// How much of the way is done.
     fn done(&self, now: Instant) -> f32 {
         let passed = now.saturating_duration_since(self.since);
@@ -107,12 +117,7 @@ impl RenderOnce for Moving {
         let still = cx.reduce_motion();
         let way = window.use_keyed_state(self.id.clone(), cx, |_, _| Way::new(to, now));
         let way = way.update(cx, |way, _| {
-            if still {
-                // Nothing is left to repeat when motion is wanted again.
-                *way = Way::new(to, now);
-            } else {
-                way.turn(to, now);
-            }
+            way.follow(to, now, still);
             *way
         });
         let color = self.color;
@@ -217,6 +222,18 @@ mod tests {
         // Once it has arrived, it starts from there.
         way.turn([Some(0.1), Some(0.8)], start + TIME * 3);
         assert_eq!(way.at(0.), [Some(0.6), Some(0.8)]);
+    }
+
+    #[test]
+    fn a_ring_repeats_nothing_after_less_motion() {
+        let now = Instant::now();
+        let mut way = Way::new([Some(0.2), None], now);
+        way.follow([Some(0.6), None], now, false);
+        assert_eq!(way.changes, 1);
+        way.follow([Some(0.8), None], now, true);
+        assert_eq!((way.changes, way.at(0.)), (0, [Some(0.8), None]));
+        way.follow([Some(0.8), None], now, false);
+        assert_eq!(way.changes, 0);
     }
 
     #[test]

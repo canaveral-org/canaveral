@@ -8765,6 +8765,7 @@ coverage:
           - cluster_map::a_ring_on_its_way_already_says_the_new_number
           - canaveral_console::kit::gauge::tests::a_ring_moves_from_where_it_was_to_where_it_is
           - canaveral_console::kit::gauge::tests::a_ring_that_is_still_on_its_way_goes_on_from_there
+          - canaveral_console::kit::gauge::tests::a_ring_repeats_nothing_after_less_motion
           - canaveral_console::kit::gauge::tests::a_ring_does_not_move_out_of_what_was_not_known
           - cluster_map::a_machine_that_was_out_of_sight_does_not_show_old_numbers
           - cluster_map::the_last_hour_of_a_machine_ends_where_it_went_silent
@@ -8808,6 +8809,7 @@ coverage:
           - canaveral_console::model::map::tests::nothing_on_a_machine_that_is_away_looks_healthy
           - canaveral_console::model::map::tests::a_virtual_machine_is_healthy_only_while_every_machine_is_there
           - canaveral_console::model::map::tests::a_machine_is_empty_only_when_nothing_can_be_there_unseen
+          - canaveral_console::model::map::tests::a_virtual_machine_is_drawn_on_its_machine
           - canaveral_console::model::map::tests::everything_is_healthy_only_when_each_thing_is
           - canaveral_console::model::map::tests::a_volume_is_on_a_machine_only_where_that_is_known
           - canaveral_console::model::map::tests::apps_have_colours_of_their_own_while_there_are_enough
