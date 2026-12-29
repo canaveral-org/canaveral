@@ -413,7 +413,7 @@ async fn the_daemon_learns_the_features_of_the_executor_on_its_socket() {
     assert_eq!(features(own()), all);
     assert!(features(own() + 1).is_empty());
     // It can start to run machines while its socket stays open.
-    host.door().publish_features(true).unwrap();
+    host.door().publish_features(false, true).unwrap();
     let with_machines = features(own());
     assert!(with_machines.is_superset(&all));
     assert!(with_machines.contains(canaveral_domain::LINUX_VM_FEATURE));
@@ -436,6 +436,22 @@ async fn the_daemon_learns_the_features_of_the_executor_on_its_socket() {
     std::fs::create_dir(&file).unwrap();
     drop(host.bind().unwrap());
     assert!(features(own()).is_empty());
+}
+
+/// The internet comes and goes while the executor runs, and the file that
+/// says so also names the virtual machines.
+#[tokio::test]
+async fn a_change_of_the_internet_keeps_the_virtual_machines() {
+    let (subject, _) = fixture();
+    let host = Host::new(subject);
+    let door = host.door();
+    let _listener = door.bind(true).unwrap();
+    for internet in [false, true, false] {
+        door.publish_features(internet, true).unwrap();
+        let features = canaverald::executor_features_beside(&host.socket, own());
+        assert!(features.contains(LINUX_VM_FEATURE));
+        assert_eq!(features.contains(INTERNET_READY_FEATURE), internet);
+    }
 }
 
 /// The kernel's own account checks, with the executor as root and callers

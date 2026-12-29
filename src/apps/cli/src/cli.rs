@@ -161,7 +161,7 @@ enum Operation {
         #[command(subcommand)]
         command: cluster::Token,
     },
-    /// Make an install medium for Canaveral OS.
+    /// Install Canaveral OS on a machine.
     Os {
         #[command(subcommand)]
         command: os::Os,
