@@ -6,14 +6,18 @@ set -euo pipefail
 umask 077
 : "${CVL_TEST_TMP:?}" "${CVL_RESULTS:?}" "${CVL_NODES:?}" "${CVL_IMAGE:?}" "${CVL_SSH:?}" "${CVL_SESSION:?}" "${CVL_CLI:?}" "${CVL_PORT:?}"
 group=$1
-case "$group" in A|B|C) ;; *) exit 2 ;; esac
+case "$group" in A|B|C|D|E|F|G|H|promotion) ;; *) exit 2 ;; esac
 scratch=$(mktemp -d "$CVL_TEST_TMP/scenario-$group.XXXXXXXX")
 org=$(cat "$CVL_TEST_TMP/org")
 status=0
 tunnel=
+record_visitor=
+record_updater=
 trap 'printf "{\"groupError\":\"%s\",\"line\":%d}\n" "$group" "$LINENO" >>"$CVL_RESULTS"' ERR
 # shellcheck disable=SC2329 # Invoked by the EXIT trap.
 cleanup() {
+  if [[ -n $record_updater ]]; then kill "$record_updater" 2>/dev/null || true; wait "$record_updater" 2>/dev/null || true; fi
+  if [[ -n $record_visitor ]]; then kill "$record_visitor" 2>/dev/null || true; wait "$record_visitor" 2>/dev/null || true; fi
   if [[ -n $tunnel ]]; then kill "$tunnel" 2>/dev/null || true; wait "$tunnel" 2>/dev/null || true; fi
   rm -rf -- "$scratch"
 }
@@ -28,7 +32,8 @@ cli() {
 check() {
   local name=$1 result=pass measurement exit_code=0
   shift
-  measurement=$("$@") || exit_code=$?
+  "$@" >"$scratch/measurement" || exit_code=$?
+  measurement=$(cat "$scratch/measurement")
   if ((exit_code != 0)); then result=fail; status=1; fi
   jq -cn --arg group "$group" --arg check "$name" --arg status "$result" --arg measurement "$measurement" \
     --argjson exit "$exit_code" '{group:$group,check:$check,status:$status,measurement:$measurement,exit:$exit}' >>"$CVL_RESULTS"
@@ -70,10 +75,11 @@ make_stack() {
 plan() { cli stack plan "${1:-$app}" "${@:2}"; }
 apply() { cli stack apply "${1:-$app}" --yes "${@:2}"; }
 connect() {
-  local service=$1
+  local service=$1 port=${2:-http}
+  if (( $# >= 2 )); then shift 2; else shift; fi
   if [[ -n $tunnel ]]; then kill "$tunnel" 2>/dev/null || true; wait "$tunnel" 2>/dev/null || true; fi
   "$CVL_CLI" --api "http://127.0.0.1:$CVL_PORT" --session-file "$CVL_SESSION" --output json \
-    connect --organisation "$org" --project "$project" "$service" http --listen 19808 >"$scratch/connect.json" 2>"$scratch/connect.log" &
+    connect --organisation "$org" --project "$project" "$service" "$port" --listen 19808 "$@" >"$scratch/connect.json" 2>"$scratch/connect.log" &
   tunnel=$!
   wait_for 80 jq -e '.address == "127.0.0.1:19808"' "$scratch/connect.json" >/dev/null
 }
@@ -180,7 +186,6 @@ env_secret() {
       resources:{cpuMillicores:100,memoryBytes:33554432,diskBytes:0,gpuMemoryBytes:0},
       command:["/bin/sh","-ec"],args:[$script],ports:[{name:"http",port:8080,clients:true}],
       restartPolicy:"always",volumes:[],secrets:[{id:$id,environmentVariable:"LAB_SECRET"}]}]}}}' >"$scratch/env.json"
-  trap 'if [[ -n $tunnel ]]; then kill "$tunnel" 2>/dev/null || true; wait "$tunnel" 2>/dev/null || true; fi' EXIT
   cli service create --spec "$scratch/env.json" >/dev/null && connect env-secret && wait_for 80 check_hash "$(secret_hash "$scratch/old")" || return 1
   printf 'matching_hashes=1'
 }
@@ -272,6 +277,13 @@ scan_api() {
   [[ $result == 1 ]] || return 1
   printf 'api_reads=6 matches=0'
 }
+here=$(cd "$(dirname "$0")" && pwd -P)
+if [[ $group == [D-H] || $group == promotion ]]; then
+  # shellcheck source=/dev/null
+  source "$here/group-$group.sh"
+  scenario
+  exit "$status"
+fi
 make_stack
 case "$group" in
   A)

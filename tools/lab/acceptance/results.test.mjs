@@ -4,8 +4,8 @@ import { unrun } from './results.mjs';
 
 test('three-node inventory marks every check not run and supports individual groups', () => {
   const results = unrun('all', 'no guests');
-  const counts = {A: 9, B: 3, C: 6, D: 5, E: 5, F: 3, G: 5, H: 8};
-  assert.equal(results.length, 44);
+  const counts = {A: 9, B: 3, C: 6, D: 5, E: 5, F: 3, G: 5, H: 8, promotion: 2};
+  assert.equal(results.length, 46);
   assert.equal(new Set(results.map(({group, check}) => `${group}:${check}`)).size, results.length);
   for (const [group, count] of Object.entries(counts)) {
     const selected = unrun(group, 'no guests');
@@ -30,5 +30,5 @@ test('three-node summary distinguishes observed checks from checks never reached
   assert.match(summary, /\| cluster \| fail \| 1 \|/);
   assert.match(summary, /\| A \| plan before mutation \| pass \| steps=5 \|/);
   assert.match(summary, /\| H \| stop and resume \| not run \| no observation \|/);
-  assert.equal((summary.match(/\| not run \|/g) ?? []).length, 43);
+  assert.equal((summary.match(/\| not run \|/g) ?? []).length, 45);
 });

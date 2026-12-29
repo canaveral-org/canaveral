@@ -6,7 +6,7 @@ world=$1
 mkdir -p "$world/root/bin" "$world/root/www/cgi-bin"
 busybox=$(command -v busybox)
 install -m 0755 "$busybox" "$world/root/bin/busybox"
-for name in sh httpd sleep mkdir cat test sha256sum cut printf hostname; do ln -s busybox "$world/root/bin/$name"; done
+for name in sh httpd sleep mkdir cat test sha256sum cut printf hostname nc; do ln -s busybox "$world/root/bin/$name"; done
 cat >"$world/root/www/cgi-bin/value" <<'CGI'
 #!/bin/sh
 printf 'Content-Type: text/plain\r\n\r\n'
@@ -15,7 +15,21 @@ case "$QUERY_STRING" in
 esac
 cat /data/value
 CGI
-chmod 0755 "$world/root/www/cgi-bin/value"
+cat >"$world/root/www/cgi-bin/reach" <<'CGI'
+#!/bin/sh
+printf 'Content-Type: text/plain\r\n\r\n'
+case "$QUERY_STRING" in
+  internet) address=1.1.1.1; port=443 ;;
+  node1|node2|node3|node4|node5|node6) address="172.30.57.1${QUERY_STRING#node}"; port=22 ;;
+  *) exit 1 ;;
+esac
+if nc -w 2 "$address" "$port" </dev/null >/dev/null 2>&1; then
+  printf 'reachable\n'
+else
+  printf 'closed\n'
+fi
+CGI
+chmod 0755 "$world/root/www/cgi-bin/"*
 chmod 0755 "$world/root/www" "$world/root/www/cgi-bin" "$world/root/bin"
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj '/CN=Canaveral test authority' \
   -keyout "$world/ca.key" -out "$world/ca.pem" 2>/dev/null
@@ -25,7 +39,22 @@ for name in authority registry; do
   openssl x509 -req -in "$world/$name.csr" -CA "$world/ca.pem" -CAkey "$world/ca.key" -days 2 \
     -extfile <(printf 'subjectAltName=DNS:%s.example.com\n' "$name") -out "$world/$name.pem" 2>/dev/null
 done
-tar --owner=0 --group=0 --numeric-owner --mtime=@0 -C "$world/root" -cf "$world/layer.tar" bin www
+if [[ ${CVL_CHOICE:-all} == E || ${CVL_CHOICE:-all} == all ]]; then
+  pg=/usr/lib/postgresql/16
+  mkdir -p "$world/root/usr/lib/postgresql" "$world/root/usr/share/postgresql" "$world/root/etc"
+  cp -a "$pg" "$world/root/usr/lib/postgresql/"
+  cp -a /usr/share/postgresql/16 "$world/root/usr/share/postgresql/"
+  printf 'nobody:x:65534:65534:fixture:/tmp:/bin/sh\n' >"$world/root/etc/passwd"
+  printf 'nogroup:x:65534:\n' >"$world/root/etc/group"
+  for binary in "$pg/bin/postgres" "$pg/bin/initdb" "$pg"/lib/*.so; do
+    ldd "$binary" | awk '{for(i=1;i<=NF;i++) if($i ~ /^\//) print $i}'
+  done | sort -u >"$world/postgres-libraries"
+  while IFS= read -r library; do
+    install -D -m 0755 "$library" "$world/root$library"
+  done <"$world/postgres-libraries"
+fi
+chmod 0755 "$world/root"
+tar --owner=0 --group=0 --numeric-owner --mtime=@0 -C "$world/root" -cf "$world/layer.tar" .
 digest() { printf 'sha256:%s' "$(sha256sum "$1" | cut -d' ' -f1)"; }
 jq -cn --arg layer "$(digest "$world/layer.tar")" \
   '{architecture:"amd64",os:"linux",config:{Entrypoint:["/bin/sh"],Env:["PATH=/bin"]},rootfs:{type:"layers",diff_ids:[$layer]}}' >"$world/config.json"

@@ -22,6 +22,7 @@ const checks = {
     'majority at risk pause and resume', 'insufficient capacity pause and resume',
     'first installation fails and rolls back', 'stop and resume',
     'chosen setting survives', 'new default reaches unconfigured nodes'],
+  promotion: ['host becomes a control voter and keeps containers', 'promoted host keeps both roles after installer upgrade'],
 };
 
 export function unrun(selection, reason) {

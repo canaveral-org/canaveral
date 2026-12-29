@@ -13,6 +13,16 @@ report=$RUNNER_TEMP/cvl-acceptance-results.jsonl
 scratch=$(mktemp -d "$RUNNER_TEMP/cvl-acceptance.XXXXXXXX")
 : >"$report"
 exec 3>>"$report"
+choice=${CVL_CHOICE:-}
+if [[ -z $choice ]]; then
+  case "${CVL_BRANCH:-}" in
+    *-a|*-b|*-c|*-d|*-e|*-f|*-g|*-h) choice=${CVL_BRANCH##*-}; choice=${choice^^} ;;
+    *-promotion) choice=promotion ;;
+    *) choice=all ;;
+  esac
+fi
+case "$choice" in all|A|B|C|D|E|F|G|H|promotion) ;; *) exit 2 ;; esac
+export CVL_CHOICE=$choice
 phase=kvm
 bridge=cvlacc0
 subnet=172.30.57
@@ -24,7 +34,7 @@ taps=()
 pids=()
 # shellcheck disable=SC2329 # Invoked by the EXIT trap.
 cleanup() {
-  local status=$? pid tap
+  local status=$? pid tap guest
   trap - EXIT
   set +e
   if ((status != 0)); then
@@ -33,6 +43,9 @@ cleanup() {
   fi
   for pid in ${pids[@]+"${pids[@]}"}; do kill "$pid" 2>/dev/null; done
   for pid in ${pids[@]+"${pids[@]}"}; do wait "$pid" 2>/dev/null; done
+  for guest in "$scratch"/n*/qemu.pid; do
+    if [[ -f $guest ]]; then kill "$(cat "$guest")" 2>/dev/null; fi
+  done
   if $made_bridge; then
     sudo -n iptables -D FORWARD -i "$bridge" -o "$wan" -s "$subnet.0/24" -j ACCEPT 2>/dev/null
     sudo -n iptables -D FORWARD -i "$wan" -o "$bridge" -d "$subnet.0/24" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT 2>/dev/null
@@ -59,7 +72,7 @@ curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 --max-time 240 \
 ( cd "$scratch" && printf '%s  %s\n' 04e8f2461a16a44e78a370284471f29616cdd9baf1893df25807b71f985b6c94 "$image" | sha256sum -c --status )
 ssh-keygen -q -t ed25519 -N '' -f "$scratch/key"
 export CVL_SSH_KEY=$scratch/key CVL_SSH_HOSTS=$scratch/known-hosts
-export CVL_SSH=$here/ssh.sh CVL_TEST_TMP=$scratch CVL_RESULTS=$report
+export CVL_POWER=$here/power.sh CVL_SSH=$here/ssh.sh CVL_TEST_TMP=$scratch CVL_RESULTS=$report
 export CVL_NODES="$subnet.11 $subnet.12 $subnet.13 $subnet.14 $subnet.15 $subnet.16"
 export CVL_CLI=$PWD/target/debug/canaveral CVL_DAEMON=$PWD/target/debug/canaverald
 
@@ -100,8 +113,6 @@ for address in $CVL_NODES; do
   slot=$((slot + 1))
   guest=$scratch/n$slot
   mkdir "$guest"
-  memory=3072
-  if ((slot <= 3)); then memory=1100; fi
   tap=cvlacc$slot
   sudo -n ip tuntap add "$tap" mode tap user "$(id -un)"
   taps+=("$tap")
@@ -142,11 +153,7 @@ CLOUD
   } >"$guest/user-data"
   cloud-localds --network-config="$guest/network-config" "$guest/seed.img" "$guest/user-data" "$guest/meta-data" >"$guest/seed.log" 2>&1
   qemu-img create -q -f qcow2 -F qcow2 -b "$scratch/$image" "$guest/root.qcow2" 16G
-  qemu-system-x86_64 -enable-kvm -cpu host -smp 1 -m "$memory" -display none -monitor none -serial "file:$guest/serial.log" \
-    -drive "file=$guest/root.qcow2,if=virtio,format=qcow2,discard=unmap" \
-    -drive "file=$guest/seed.img,if=virtio,format=raw,readonly=on" \
-    -netdev "tap,id=nic,ifname=$tap,script=no,downscript=no" -device "virtio-net-pci,netdev=nic,mac=$mac" >"$guest/qemu.log" 2>&1 &
-  pids+=("$!")
+  bash "$CVL_POWER" on "$slot"
 done
 for address in $CVL_NODES; do
   for attempt in {1..90}; do
@@ -173,7 +180,9 @@ bash "$here/cluster.sh" >"$scratch/cluster.log" 2>&1
 printf '{"preflight":"installed cluster","status":"pass","voters":3,"containerHosts":3}\n' >&3
 phase=groups
 status=0
-for group in A B C; do
+groups=(A B C D E F G H promotion)
+if [[ $choice != all ]]; then groups=("$choice"); fi
+for group in "${groups[@]}"; do
   bash "$here/groups.sh" "$group" >"$scratch/group-$group.log" 2>&1 || status=1
 done
 exit "$status"

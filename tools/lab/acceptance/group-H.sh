@@ -1,0 +1,164 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2034,SC2154,SC2329 # Sourced by groups.sh.
+upgrade_line() { grep -Fq -- "$1" "$scratch/upgrade.log"; }
+start_upgrade() {
+  : >"$scratch/upgrade.log"
+  "$CVL_CLI" --api "http://127.0.0.1:$CVL_PORT" --session-file "$CVL_SESSION" --output json \
+    node upgrade --to "$next_version" --state-format "$format" >"$scratch/upgrade.json" 2>"$scratch/upgrade.log" &
+  updater=$!
+  record_updater=$updater
+}
+upgrade_stop() {
+  kill "$updater" 2>/dev/null || true
+  wait "$updater" 2>/dev/null || true
+  record_updater=
+}
+install_ready() { upgrade_line "\"${names[$1]}\" can go down."; }
+active() { "$CVL_SSH" "$1" sudo -n systemctl is-active --quiet canaveral-core.service; }
+version_is() {
+  api --output json node maintenance | jq -e --arg id "$1" --arg v "$2" '
+    any(.items[]; .nodeId==$id and .software.daemon.version==$v and ((.host|not) or .software.executor.version==$v))' >/dev/null
+}
+paused_then_back() {
+  local slot=$1 reason=$2
+  "$CVL_SSH" "${addresses[slot]}" sudo -n systemctl stop canaveral-core.service >/dev/null || return 1
+  start_upgrade
+  local outcome=0
+  wait_for 80 upgrade_line "$reason" || outcome=1
+  "$CVL_SSH" "${addresses[slot]}" sudo -n systemctl start canaveral-core.service >/dev/null || outcome=1
+  wait_for 90 install_ready 0 || outcome=1
+  upgrade_stop
+  ((outcome == 0)) && printf 'pause_observed=1 resumed=1'
+}
+installer() { "$CVL_SSH" "${addresses[$1]}" sudo -n /opt/cvl-acceptance/canaverald-next install; }
+rollback() {
+  local old=$1 first=${addresses[0]} returned=0
+  "$CVL_SSH" "$first" sudo -n bash -euc '
+    dir=/etc/systemd/system/service.d
+    install -d "$dir"
+    cat >"$dir/95-acceptance-fault.conf"
+    systemctl daemon-reload
+  ' <<'SYSTEMD' || return 1
+[Service]
+ExecStartPre=/bin/sh -ec 'test "$1" != canaveral-core.service || ! cmp -s /usr/lib/canaveral-core/canaverald /opt/cvl-acceptance/canaverald-next' sh %n
+SYSTEMD
+  start_upgrade
+  if wait_for 50 install_ready 0 && installer 0 >"$scratch/rollback.log" 2>&1; then returned=1; fi
+  "$CVL_SSH" "$first" sudo -n rm -f /etc/systemd/system/service.d/95-acceptance-fault.conf || return 1
+  "$CVL_SSH" "$first" sudo -n systemctl daemon-reload || return 1
+  upgrade_stop
+  ((returned == 0)) && grep -iq 'rolled back\|previous release restored' "$scratch/rollback.log" || return 1
+  local slot
+  for slot in 0 1 2 3 4 5; do wait_for 35 version_is "${nodes[slot]}" "$old" || return 1; done
+  printf 'rolled_back_nodes=1 nodes_on_old_version=6'
+}
+nodes_on_new() {
+  api --output json node maintenance | jq -er --arg version "$next_version" '[.items[] | select(.software.daemon.version == $version)] | length'
+}
+set_budget() {
+  local id=$1 file=$2 version
+  version=$(api --output json node show "$id" | jq -er .version) || return
+  api --output json node update "$id" --version "$version" --budgets-file "$file" >/dev/null
+}
+capacity_block() {
+  local slot charged
+  for slot in 4 5; do
+    api --output json node show "${nodes[slot]}" | jq -e '.cluster.budgets' >"$scratch/budget-$slot" || return
+    charged=$(api --output json node usage "${nodes[slot]}" | jq -ce .permanent.reserved) || return
+    jq --argjson charged "$charged" '.permanent=$charged' "$scratch/budget-$slot" >"$scratch/blocked-$slot" || return
+    set_budget "${nodes[slot]}" "$scratch/blocked-$slot" || return
+  done
+}
+capacity_pause() {
+  local slot outcome=0
+  wait_for 80 upgrade_line 'no other machine has room for' || outcome=1
+  for slot in 4 5; do set_budget "${nodes[slot]}" "$scratch/budget-$slot" || outcome=1; done
+  wait_for 90 install_ready 3 || outcome=1
+  ((outcome == 0)) && printf 'pause_observed=1 resumed=1'
+}
+probe_limit() {
+  local slot=$1 limit=$2 gate result=0
+  local port=$((19451 + slot))
+  "$CVL_SSH" "${addresses[slot]}" --forward "$port" "$CVL_PORT" >"$scratch/limit-tunnel.log" 2>&1 &
+  gate=$!
+  sleep 2
+  node "$here/limit.mjs" "$port" "$limit" || result=$?
+  kill "$gate" 2>/dev/null || true
+  wait "$gate" 2>/dev/null || true
+  return "$result"
+}
+record_rollout() {
+  local count
+  count=$(nodes_on_new) || return
+  awk -v count="$count" '{requests++;if(!$2)failed++} END {printf "updated_nodes=%d requests=%d failed=%d\n",count,requests,failed; exit !(count==6&&requests>0)}' "$scratch/requests"
+}
+resume_upgrade() {
+  upgrade_stop
+  start_upgrade
+  wait_for 80 install_ready 3 || return 1
+  printf 'stops=1 resumes=1'
+}
+scenario() {
+  local build=$RUNNER_TEMP/cvl-upgrade-build binary slot old installed_count
+  binary=$build/canaverald-next
+  [[ -f $binary ]]
+  next_version=$(cat "$build/version")
+  format=$("$CVL_SSH" "$(awk 'NR == 1 {print $1}' "$CVL_TEST_TMP/nodes.tsv")" /usr/lib/canaveral-core/canaverald --state-format-version | sed -n 's/.*schema=\([0-9][0-9]*\).*/\1/p')
+  [[ -n $format ]]
+  jq -cn --arg image "$CVL_IMAGE" --arg script "$app_start" '{stack:"upgrade",services:{web:{architecture:"x86_64",replicas:3,
+    containers:{web:{image:$image,memory:"32MiB",cpu:"0.2",command:["/bin/sh","-ec"],args:[$script],ports:{http:8080},clients:["http"]}}}}}' >"$app"
+  apply "$app" >/dev/null
+  wait_for 80 replicas_ready web 3
+  connect web
+  wait_for 40 visit / >/dev/null
+  for slot in 0 1 2 3 4 5; do
+    read -r address id < <(awk -v line="$((slot+1))" 'NR == line {print $1, $2}' "$CVL_TEST_TMP/nodes.tsv")
+    addresses[slot]=$address
+    nodes[slot]=$id
+    names[slot]=$(api --output json node show "$id" | jq -er .name)
+    "$CVL_SSH" "$address" sudo -n tee /opt/cvl-acceptance/canaverald-next <"$binary" >/dev/null
+    "$CVL_SSH" "$address" sudo -n chmod 0755 /opt/cvl-acceptance/canaverald-next
+  done
+  # The installer accepts shared service defaults and owns its unit/config.
+  "$CVL_SSH" "${addresses[1]}" sudo -n bash -euc '
+    dir=/etc/systemd/system/service.d
+    install -d "$dir"
+    printf "[Service]\nEnvironment=CANAVERAL_CORE_MAX_CONNECTIONS=16\n" >"$dir/90-acceptance-choice.conf"
+    systemctl daemon-reload
+    systemctl restart canaveral-core.service
+  '
+  old=$(api --output json node maintenance | jq -er --arg id "${nodes[0]}" '.items[] | select(.nodeId==$id) | .software.daemon.version')
+  traffic() {
+    while :; do
+      if [[ $(visit /) == acceptance ]]; then printf '%s 1\n' "$(date +%s%3N)"; else printf '%s 0\n' "$(date +%s%3N)"; fi
+      sleep .25
+    done
+  }
+  traffic >"$scratch/requests" &
+  record_visitor=$!
+  check 'missing node pause and resume' paused_then_back 5 'does not report' || true
+  check 'majority at risk pause and resume' paused_then_back 2 'too few control machines' || true
+  check 'first installation fails and rolls back' rollback "$old" || true
+  capacity_block
+  start_upgrade
+  for slot in 0 1 2; do
+    wait_for 90 install_ready "$slot"
+    installed_count=$(nodes_on_new)
+    [[ $installed_count == "$slot" ]]
+    installer "$slot" >"$scratch/install-$slot.log" 2>&1
+    wait_for 80 version_is "${nodes[slot]}" "$next_version"
+  done
+  check 'insufficient capacity pause and resume' capacity_pause || true
+  check 'stop and resume' resume_upgrade || true
+  for slot in 3 4 5; do
+    wait_for 90 install_ready "$slot"
+    installed_count=$(nodes_on_new)
+    [[ $installed_count == "$slot" ]]
+    installer "$slot" >"$scratch/install-$slot.log" 2>&1
+    wait_for 80 version_is "${nodes[slot]}" "$next_version"
+  done
+  wait_for 90 upgrade_line 'Every machine runs'
+  check 'one node at a time with continuous requests' record_rollout || true
+  check 'chosen setting survives' probe_limit 1 16 || true
+  check 'new default reaches unconfigured nodes' probe_limit 2 8 || true
+}

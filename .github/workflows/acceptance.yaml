@@ -3,6 +3,12 @@ on:
   push:
     branches: ['acceptance/**']
   workflow_dispatch:
+    inputs:
+      group:
+        description: Acceptance group
+        type: choice
+        options: [all, A, B, C, D, E, F, G, H, promotion]
+        default: all
 permissions:
   contents: read
 concurrency:
@@ -26,9 +32,12 @@ jobs:
           node-version: '24.22.3'
       - run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils busybox-static acl libcap2-bin
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils busybox-static acl libcap2-bin postgresql-16 postgresql-client-16
       - run: cargo build --locked -p canaverald -p canaveral-cli --features lab-acme-authority
       - run: bash tools/lab/acceptance/hosted.sh
+        env:
+          CVL_CHOICE: ${{ inputs.group }}
+          CVL_BRANCH: ${{ github.ref_name }}
       - if: always()
         run: node tools/lab/acceptance/summary.mjs
       - if: always()
