@@ -79,7 +79,12 @@ async fn echo(mut socket: WebSocket) {
     }
 }
 
+/// One case at a time. A program that is being written cannot start, and a
+/// child of another case would hold it open for a moment.
+static ALONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 struct Fixture {
+    _alone: tokio::sync::MutexGuard<'static, ()>,
     api: Api,
     origin: String,
     directory: tempfile::TempDir,
@@ -87,6 +92,7 @@ struct Fixture {
 
 impl Fixture {
     async fn start(names: &[&str]) -> Self {
+        let alone = ALONE.lock().await;
         let api = Api::default();
         let vms: Vec<_> = names
             .iter()
@@ -124,6 +130,7 @@ impl Fixture {
         let program = directory.path().join("canaveral");
         std::fs::copy(env!("CARGO_BIN_EXE_canaveral"), program).unwrap();
         Self {
+            _alone: alone,
             api,
             origin,
             directory,
