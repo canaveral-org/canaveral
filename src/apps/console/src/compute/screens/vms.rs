@@ -138,7 +138,7 @@ impl VmsScreen {
             vm_fields(Default::default()),
             shared::CREATE,
             Box::new(move |values, cx| {
-                let entry = specs::vm(&vm_form(values), None)?;
+                let entry = specs::vm(&vm_form(values))?;
                 let reload = reload.clone();
                 api::create_vm(organisation, project, &entry, move |cx| reload(cx), cx)
             }),

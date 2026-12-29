@@ -151,7 +151,7 @@ async fn the_routes_of_a_project_are_listed(cx: &mut TestAppContext) {
     assert!(list.path.contains(LAB) && list.path.contains(PROJECT));
     let tree = spoken(cx, window);
     for expected in [
-        "Open route Example Web, HTTPS app.example.com, to Example API, port http, \
+        "Open route example-web, HTTPS app.example.com, to Example API, port http, \
          Waiting for its DNS record, Anyone",
         "Open route Example Database, TCP port 5432, to Something on loan, port 5432, Published",
         words::NEW,
@@ -375,7 +375,7 @@ async fn an_https_route_shows_its_claim_and_the_proof_it_needs(cx: &mut TestAppC
         cx.update(|cx| shell.read(cx).route()),
         Route::RouteDetail(id(LAB), id(PROJECT), id(WEB))
     );
-    assert_eq!(common::screen_title(cx, window), "Example Web");
+    assert_eq!(common::screen_title(cx, window), "example-web");
     // An HTTPS route has no TCP publication to read.
     // The cards of the list asked for the one of the other route.
     assert_eq!(count(&fixture, "getIngressPublication"), 1);
@@ -627,15 +627,16 @@ async fn a_route_is_created_from_the_form_and_from_json(cx: &mut TestAppContext)
 
     click(cx, window, "new-route-json");
     let dialog = list_dialog(cx, &shell);
-    let mut spec = common::web()["spec"].clone();
+    let spec = common::web()["spec"].clone();
     let json_field = field(cx, &dialog, 0);
-    retype(cx, window, &json_field, &spec.to_string());
+    let mut invalid = spec.clone();
+    invalid["name"] = json!("Example Web");
+    retype(cx, window, &json_field, &invalid.to_string());
     click(cx, window, "submit");
     assert_eq!(
         stage(cx, &dialog),
         Stage::Editing(Some(errors::SERVICE_NAME_INVALID))
     );
-    spec["name"] = json!("example-web");
     // A spec of another kind is refused before sending.
     retype(
         cx,

@@ -655,7 +655,7 @@ impl Fixture {
     }
 }
 
-/// The ID of Example Builder, a virtual machine of Example Website.
+/// The ID of example-builder, a virtual machine of Example Website.
 pub const BUILDER: &str = "5c000000-0000-4000-8000-000000000001";
 /// The ID of Example Mac, a virtual machine of Example Website that cannot be
 /// placed.
@@ -668,7 +668,7 @@ fn scope() -> Value {
     json!({ "organisationId": LAB, "projectId": PROJECT })
 }
 
-/// Example Builder, as `getVm` answers, with a field this version does not
+/// example-builder, as `getVm` answers, with a field this version does not
 /// know in its spec.
 pub fn builder() -> Value {
     json!({
@@ -679,7 +679,7 @@ pub fn builder() -> Value {
                         "stopEvidence": null } ],
         "project": scope(),
         "spec": {
-            "name": "Example Builder", "schemaVersion": 1, "future": "kept",
+            "name": "example-builder", "schemaVersion": 1, "future": "kept",
             "workload": { "kind": "vm", "config": {
                 "architecture": "x86_64",
                 "boot": { "platform": "linux", "image": { "id": IMAGE } },
@@ -718,7 +718,7 @@ pub fn vms() -> Value {
     json!({ "items": [builder(), mac()], "nextCursor": null, "watchCursor": "v1" })
 }
 
-/// The ID of Example Web, an HTTPS route of Example Website.
+/// The ID of example-web, an HTTPS route of Example Website.
 pub const WEB: &str = "6d000000-0000-4000-8000-000000000001";
 /// The ID of Example Database, a TCP route of Example Website.
 pub const DATABASE: &str = "6d000000-0000-4000-8000-000000000002";
@@ -727,14 +727,14 @@ pub const SERVICE: &str = "2c000000-0000-4000-8000-000000000001";
 pub const WAITING: &str = "2e000000-0000-4000-8000-000000000001";
 pub const LEASED: &str = "2e000000-0000-4000-8000-000000000002";
 
-/// Example Web, as `getRoute` answers.
+/// example-web, as `getRoute` answers.
 pub fn web() -> Value {
     json!({
         "id": WEB, "version": 2, "generation": 3, "state": "desired",
         "managedBy": { "kind": "direct" }, "drift": null, "conditions": [], "observed": [],
         "ingressRoutes": null, "project": scope(),
         "spec": {
-            "name": "Example Web", "schemaVersion": 1,
+            "name": "example-web", "schemaVersion": 1,
             "workload": { "kind": "route", "config": {
                 "listener": { "kind": "https", "hostname": "app.example.com" },
                 "backend": { "kind": "service", "serviceId": SERVICE, "port": "http" },

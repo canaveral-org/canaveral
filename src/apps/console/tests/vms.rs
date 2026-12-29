@@ -34,7 +34,7 @@ async fn on_vms(cx: &mut TestAppContext, fixture: &Fixture) -> (AnyWindowHandle,
     (window, shell)
 }
 
-/// Ada Example on the screen of Example Builder.
+/// Ada Example on the screen of example-builder.
 async fn on_builder(
     cx: &mut TestAppContext,
     fixture: &Fixture,
@@ -130,7 +130,7 @@ async fn the_virtual_machines_of_a_project_are_listed(cx: &mut TestAppContext) {
     for expected in [
         r#""label": "Organisation, Example Lab""#,
         r#""label": "Project, Example Website""#,
-        "Open virtual machine Example Builder, Running, Linux, Intel or AMD, 64-bit, \
+        "Open virtual machine example-builder, Running, Linux, Intel or AMD, 64-bit, \
          Processor 2 CPUs, Memory 4 GB",
         // A block reason is worded, not given as a code.
         "Example Mac, No machine has the processor it needs, macOS, ARM, 64-bit",
@@ -182,18 +182,18 @@ async fn a_virtual_machine_shows_its_spec_in_plain_labels(cx: &mut TestAppContex
     let (window, shell) = on_builder(cx, &fixture).await;
     assert_eq!(cx.update(|cx| shell.read(cx).route()), builder_route());
     assert!(request(&fixture, "getVm").path.ends_with(BUILDER));
-    assert_eq!(common::screen_title(cx, window), "Example Builder");
+    assert_eq!(common::screen_title(cx, window), "example-builder");
     let tree = spoken(cx, window);
     for expected in [
         r#""label": "Virtual machine""#,
-        "Example Builder",
+        "example-builder",
         &format!("Linux from image {IMAGE}"),
         "Copy 1 is ready, after 1 restart.",
         shared::DIRECT,
         BUILDER,
         shared::EDIT_JSON,
         shared::MANAGE,
-        "Edit Example Builder",
+        "Edit example-builder",
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
@@ -496,6 +496,10 @@ async fn json_edit_keeps_lines_and_unknown_fields_after_a_conflict(cx: &mut Test
         .api
         .reply("editVm", FakeResponse::problem(403, "permission_denied"));
     press(cx, window, &["secondary-enter"]);
+    request(&fixture, "editVm");
+    let dialog = detail_dialog(cx, &shell);
+    let refused = stage(cx, &dialog);
+    assert!(matches!(refused, Stage::Editing(Some(_))), "{refused:?}");
     assert_eq!(common::walk::hidden_focus(cx, window), None);
 }
 
@@ -505,7 +509,7 @@ async fn management_names_the_vm_and_changes_on_the_version_read(cx: &mut TestAp
     let (window, shell) = on_builder(cx, &fixture).await;
     click(cx, window, "manage");
     let dialog = detail_dialog(cx, &shell);
-    cx.update(|cx| assert_eq!(dialog.read(cx).note()[0], "Example Builder"));
+    cx.update(|cx| assert_eq!(dialog.read(cx).note()[0], "example-builder"));
     click(cx, window, "manager-stack");
     let stack = field(cx, &dialog, 0);
     retype(cx, window, &stack, "not a stack");

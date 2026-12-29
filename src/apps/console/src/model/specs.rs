@@ -82,20 +82,19 @@ pub struct VmEntry {
     pub volumes: Vec<Id>,
 }
 
-/// A name that the contract takes, or `kept`, which the resource has already.
-fn name(text: &str, kept: Option<&str>) -> Result<String, Wording> {
+/// A name that the contract takes. It is checked with every edit, also when it
+/// stays as it is, because the API does so too.
+fn name(text: &str) -> Result<String, Wording> {
     let name = forms::name(text).map_err(|error| error.at(0))?;
-    if label(&name) || kept == Some(name.as_str()) {
-        Ok(name)
-    } else {
-        Err(errors::SERVICE_NAME_INVALID.at(0))
+    match label(&name) {
+        true => Ok(name),
+        false => Err(errors::SERVICE_NAME_INVALID.at(0)),
     }
 }
 
-/// Checks the form of a virtual machine, which is named `kept` when it is
-/// there already.
-pub fn vm(form: &VmForm<'_>, kept: Option<&str>) -> Result<VmEntry, Wording> {
-    let name = name(form.name, kept)?;
+/// Checks the form of a virtual machine.
+pub fn vm(form: &VmForm<'_>) -> Result<VmEntry, Wording> {
+    let name = name(form.name)?;
     let architecture = form
         .architecture
         .and_then(|index| ARCHITECTURES.get(index).cloned())
@@ -230,10 +229,9 @@ fn port(text: &str, wording: Wording) -> Result<u64, Wording> {
         .ok_or(wording)
 }
 
-/// Checks the form of a route, which is named `kept` when it is there already.
-/// The API checks the hostname itself.
-pub fn route(form: &RouteForm<'_>, kept: Option<&str>) -> Result<RouteEntry, Wording> {
-    let name = name(form.name, kept)?;
+/// Checks the form of a route. The API checks the hostname itself.
+pub fn route(form: &RouteForm<'_>) -> Result<RouteEntry, Wording> {
+    let name = name(form.name)?;
     let listener = match form.listener {
         Some(0) => match form.address.trim() {
             "" => return Err(errors::HOSTNAME_MISSING.at(1)),
@@ -402,7 +400,7 @@ mod tests {
 
     #[test]
     fn a_virtual_machine_form_is_checked_before_it_is_sent() {
-        let entry = vm(&vm_form(IMAGE, ["2", "4 GB", "20 GB", "0"], IMAGE), None).unwrap();
+        let entry = vm(&vm_form(IMAGE, ["2", "4 GB", "20 GB", "0"], IMAGE)).unwrap();
         assert_eq!(entry.name, "build");
         assert_eq!(entry.architecture, PermanentVmConfigArchitecture::Aarch64);
         assert_eq!(entry.platform, Platform::Linux);
@@ -410,7 +408,7 @@ mod tests {
         assert_eq!(entry.secrets, [IMAGE.parse::<Id>().unwrap()]);
         assert!(entry.volumes.is_empty());
 
-        let refused = |form: VmForm<'_>| vm(&form, None).unwrap_err();
+        let refused = |form: VmForm<'_>| vm(&form).unwrap_err();
         assert_eq!(
             refused(vm_form("image", ["2", "4 GB", "20 GB", "0"], "")),
             errors::IMAGE_ID_INVALID
@@ -438,7 +436,7 @@ mod tests {
             port,
             audience: Some(0),
         };
-        let https = route(&form(0, " app.example.com ", 0, "http"), None).unwrap();
+        let https = route(&form(0, " app.example.com ", 0, "http")).unwrap();
         assert_eq!(https.listener, Listener::Https("app.example.com".into()));
         assert_eq!(
             https.backend,
@@ -448,25 +446,25 @@ mod tests {
             }
         );
         assert_eq!(https.audience, PermanentRouteConfigAudience::Public);
-        let tcp = route(&form(1, "5432", 1, "5432"), None).unwrap();
+        let tcp = route(&form(1, "5432", 1, "5432")).unwrap();
         assert_eq!(tcp.listener, Listener::Tcp(5432));
 
         assert_eq!(
-            route(&form(0, " ", 0, "http"), None).unwrap_err(),
+            route(&form(0, " ", 0, "http")).unwrap_err(),
             errors::HOSTNAME_MISSING
         );
         for port in ["0", "65536", "web"] {
             assert_eq!(
-                route(&form(1, port, 0, "http"), None).unwrap_err(),
+                route(&form(1, port, 0, "http")).unwrap_err(),
                 errors::PORT_INVALID
             );
             assert_eq!(
-                route(&form(1, "80", 1, port), None).unwrap_err(),
+                route(&form(1, "80", 1, port)).unwrap_err(),
                 errors::BACKEND_PORT_INVALID
             );
         }
         assert_eq!(
-            route(&form(1, "80", 0, ""), None).unwrap_err(),
+            route(&form(1, "80", 0, "")).unwrap_err(),
             errors::BACKEND_PORT_INVALID
         );
     }

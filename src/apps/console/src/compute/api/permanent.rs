@@ -753,9 +753,7 @@ pub fn edit_from_json(
 ) -> Result<MutationId, Wording> {
     let read = spec_object(read)?;
     let mut spec = spec_object(text).map_err(|error| error.at(0))?;
-    if spec["name"] != read["name"] {
-        check_json_name(&spec)?;
-    }
+    check_json_name(&spec)?;
     take_out(&read, &mut spec);
     edit(kind, place, version, spec, reload, cx)
 }

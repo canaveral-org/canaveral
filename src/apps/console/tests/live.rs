@@ -352,7 +352,7 @@ async fn detail_titles_keep_their_name_only_for_the_same_read_scope(cx: &mut Tes
         (
             Route::Vm(lab, project, builder),
             "getVm",
-            "Example Builder",
+            "example-builder",
             common::builder(),
         ),
         (
@@ -364,7 +364,7 @@ async fn detail_titles_keep_their_name_only_for_the_same_read_scope(cx: &mut Tes
         (
             Route::RouteDetail(lab, project, web),
             "getRoute",
-            "Example Web",
+            "example-web",
             common::web(),
         ),
     ] {

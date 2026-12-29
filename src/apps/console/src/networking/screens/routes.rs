@@ -332,7 +332,7 @@ impl RoutesScreen {
             shared::CREATE,
             Box::new(move |values, cx| {
                 let target = target_id(values, None, &services, cx)?;
-                let entry = specs::route(&route_form(values, &target), None)?;
+                let entry = specs::route(&route_form(values, &target))?;
                 let reload = reload.clone();
                 api::create_route(organisation, project, &entry, move |cx| reload(cx), cx)
             }),
@@ -532,7 +532,7 @@ mod tests {
             "managedBy": { "kind": "direct" }, "drift": null, "conditions": [], "observed": [],
             "ingressRoutes": null,
             "project": { "organisationId": organisation, "projectId": organisation },
-            "spec": { "name": "Example Web", "schemaVersion": 1, "workload": {
+            "spec": { "name": "example-web", "schemaVersion": 1, "workload": {
                 "kind": "route", "config": {
                     "listener": { "kind": "https", "hostname": "app.example.com" },
                     "backend": { "kind": "service", "serviceId": id, "port": "http" },

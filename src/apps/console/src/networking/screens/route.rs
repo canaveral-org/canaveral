@@ -210,7 +210,7 @@ impl RouteScreen {
             shared::SAVE,
             Box::new(move |values, cx| {
                 let target = target_id(values, Some(&shown), &services, cx)?;
-                let entry = specs::route(&route_form(values, &target), spec["name"].as_str())?;
+                let entry = specs::route(&route_form(values, &target))?;
                 let reload = reload.clone();
                 api::edit_route(place, version, &spec, &entry, move |cx| reload(cx), cx)
             }),
