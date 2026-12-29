@@ -39,18 +39,21 @@ pub struct SecretRef {
 }
 
 pub fn attachments(volumes: &[VolumeRef], secrets: &[SecretRef]) -> bool {
-    attachment_ids(volumes.iter().map(|value| value.id), secrets)
+    attachment_ids(
+        volumes.iter().map(|value| value.id),
+        secrets.iter().map(|value| value.id),
+    )
 }
 
 /// Shared bounds for guest-specific volume references and secrets.
 pub fn attachment_ids(
     mut volumes: impl ExactSizeIterator<Item = Uuid>,
-    secrets: &[SecretRef],
+    mut secrets: impl ExactSizeIterator<Item = Uuid>,
 ) -> bool {
     volumes.len() <= 8
         && secrets.len() <= 8
         && volumes.all(|id| !id.is_nil())
-        && secrets.iter().all(|value| !value.id.is_nil())
+        && secrets.all(|id| !id.is_nil())
 }
 
 pub fn architecture(value: &str) -> bool {

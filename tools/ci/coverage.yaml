@@ -13419,6 +13419,7 @@ coverage:
           - canaveral_domain::apply::cluster_tests::canvas_tests::moving_blocks_leaves_room_for_every_other_change
           - canaveral_domain::apply::cluster_tests::canvas_tests::a_removed_project_takes_its_canvas_along
           - canaveral_domain::apply::cluster_tests::canvas_tests::a_snapshot_with_a_broken_canvas_is_refused
+          - canaveral_domain::apply::cluster_tests::secret_tests::a_secret_keeps_its_place_on_the_canvas_until_it_is_deleted
   - capabilities:
       - command:CreateDatabase
       - command:BindDatabase
@@ -14695,6 +14696,7 @@ coverage:
       - container-operation:Runtime.bind_directory
       - container-operation:Runtime.bind_service_directory
       - container-operation:Runtime.bind_secrets_directory
+      - container-operation:Runtime.bind_launcher_directory
       - container-operation:Runtime.service_volume_mounts
       - container-operation:Runtime.discard_unused_directory_bindings
       - feature:container-directory-binding-loss-containment
@@ -19151,6 +19153,24 @@ coverage:
           - canaveral_domain::apply::cluster_tests::secret_tests::the_first_key_stays_and_only_its_values_are_stored
           - canaveral_domain_storage::secrets::tests::a_sealed_secret_has_one_format_and_a_bounded_size
           - canaveral_store::snapshot::a_sealed_secret_its_key_and_receipt_survive_restart_and_snapshot
+  - capabilities:
+      - feature:service-secret-environment-variable
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::executor::worker::secrets::tests::a_variable_gets_the_file_of_its_own_secret
+          - canaverald-bin::node_enrolment::executor::worker::secrets::tests::the_launcher_is_removed_with_the_start
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain_container::tests::a_secret_variable_has_one_source_and_needs_a_newer_host
+      - job: core/container
+        tests:
+          - canaveral_container::launch::tests::a_secret_as_a_variable_starts_through_the_launcher
+          - canaveral_container::native::launcher::tests::a_program_starts_with_its_secrets_as_variables
+          - canaveral_container::native::launcher::tests::a_launch_that_fails_says_why_and_never_repeats_a_value
+      - job: core/host-executor-native
+        tests:
+          - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_exit
   - capabilities:
       - feature:service-secret-delivery-as-files
       - feature:service-secret-delivery-record

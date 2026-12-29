@@ -1,5 +1,8 @@
 //! Coupled persistent and replication formats.
 //!
+//! Schema 78 gates the environment variable of a secret. An earlier reader
+//! would drop it on a typed create and reject it on a raw edit.
+//!
 //! Schema 77 gates the clock and placement while several control nodes vote.
 //! An earlier reader applies those entries as refused.
 //!
@@ -72,17 +75,24 @@
 //! entry alone decides, so voters that applied different prefixes before the
 //! upgrade still agree. Older entries are read as they are, so the log keeps
 //! its format number.
-pub(crate) const SCHEMA_VERSION: u32 = 77;
+pub(crate) const SCHEMA_VERSION: u32 = 78;
 pub(crate) const RAFT_FORMAT: u32 = 47;
-pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP65";
+pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP66";
 pub(crate) const FRAME_MAGIC: &[u8; 4] = b"CNVV";
-pub(crate) const ALPN: &[u8] = b"canaveral-store/53";
+pub(crate) const ALPN: &[u8] = b"canaveral-store/54";
 /// The same protocol, offered by a peer that supports protected VM dispatch.
-pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/53-vm-dispatch";
+pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/54-vm-dispatch";
+
+#[cfg(test)]
+pub(crate) mod before_secret_variables {
+    pub(crate) const SCHEMA_VERSION: u32 = 77;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP65";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/53";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/53-vm-dispatch";
+}
 
 #[cfg(test)]
 pub(crate) mod before_several_voters {
-    pub(crate) const SCHEMA_VERSION: u32 = 76;
     pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP64";
     pub(crate) const ALPN: &[u8] = b"canaveral-store/52";
     pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/52-vm-dispatch";

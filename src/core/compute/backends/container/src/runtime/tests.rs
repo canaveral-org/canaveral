@@ -423,6 +423,7 @@ fn replica() -> ReplicaSpec {
         working_directory: None,
         command: vec!["/bin/process".into()],
         environment: BTreeMap::new(),
+        secret_variables: BTreeMap::new(),
         limits: Limits {
             cpu_millis: 100,
             memory_bytes: 16 << 20,
