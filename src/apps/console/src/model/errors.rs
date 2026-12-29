@@ -151,7 +151,9 @@ pub fn describe_app_connection(error: &Error) -> Wording {
             "This app is closed to connections from your computer.",
             "Ask a project admin to make it available.",
         ),
-        Some(ErrorCode::ClientNoHealthyCopy) => w("This app is still getting ready.", TRY_AGAIN),
+        Some(ErrorCode::ClientNoHealthyCopy) => {
+            w("The Console could not connect just now.", TRY_AGAIN)
+        }
         Some(ErrorCode::ClientConnectionLimit) => {
             w("This app has too many connections right now.", TRY_AGAIN)
         }

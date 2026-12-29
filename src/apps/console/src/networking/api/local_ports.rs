@@ -193,18 +193,14 @@ impl LocalPorts {
                     entry.app = app.or(entry.app.take());
                     return;
                 }
-                LocalPortState::Open {
-                    address,
-                    waiting: None,
-                } => {
+                LocalPortState::Open { address, .. } => {
                     if let Some(app) = app {
                         entry.app = Some(app);
                         browse(address, cx);
                     }
                     return;
                 }
-                LocalPortState::Open { .. } if app.is_none() => return,
-                _ => {}
+                LocalPortState::Closed(_) => {}
             }
         }
         let session = Session::global(cx).read(cx);
@@ -229,15 +225,23 @@ impl LocalPorts {
                         } else {
                             errors::describe(&error)
                         };
-                        let waiting = waiting.filter(|_| entry.app.is_none());
-                        entry.state = match waiting {
+                        // A dashboard app needs a successful initial probe before
+                        // opening the browser. A later refusal can affect only
+                        // the new connection, so keep the listener.
+                        let needs_probe =
+                            entry.app.is_some() && matches!(entry.state, LocalPortState::Opening);
+                        let waiting = waiting.filter(|_| !needs_probe);
+                        let state = match waiting {
                             Some(address) => LocalPortState::Open {
                                 address,
                                 waiting: Some(wording),
                             },
                             None => LocalPortState::Closed(wording),
                         };
-                        cx.notify();
+                        if entry.state != state {
+                            entry.state = state;
+                            cx.notify();
+                        }
                         waiting.is_some()
                     });
                     // The port closes with its sign-in, so this is about that one.
@@ -271,23 +275,31 @@ impl LocalPorts {
             let ready = |first, cx: &mut gpui_kit::AsyncApp| {
                 let _ = this.update(cx, |this, cx| {
                     if let Some(entry) = this.entries.get_mut(&entry) {
-                        entry.state = LocalPortState::Open {
+                        let state = LocalPortState::Open {
                             address,
                             waiting: None,
                         };
+                        if entry.state != state {
+                            entry.state = state;
+                            cx.notify();
+                        }
                         if first && entry.app.is_some() {
                             browse(address, cx);
                         }
-                        cx.notify();
                     }
                 });
             };
-            if let Some(LocalPortEvent::Waiting(error)) = port.try_event() {
-                if !failed(error, Some(address), cx) {
+            match port.try_event() {
+                Some(LocalPortEvent::Waiting(error)) => {
+                    if !failed(error, Some(address), cx) {
+                        return;
+                    }
+                }
+                Some(LocalPortEvent::Ended(error)) => {
+                    failed(error, None, cx);
                     return;
                 }
-            } else {
-                ready(true, cx);
+                Some(LocalPortEvent::Connected) | None => ready(true, cx),
             }
             while let Some(event) = port.event().await {
                 match event {

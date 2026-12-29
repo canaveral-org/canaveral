@@ -206,15 +206,29 @@ impl DashboardScreen {
         let state = ports.read(cx).state(service, port);
         let (label, status, problem) = match state {
             Some(LocalPortState::Opening) => (Some(words::OPEN), Some(words::CONNECTING), None),
-            Some(LocalPortState::Open { waiting: None, .. }) => {
-                (Some(words::OPEN), Some(words::CONNECTED), None)
-            }
-            Some(LocalPortState::Closed(why)) => {
+            Some(LocalPortState::Open { waiting, .. }) => (
+                Some(words::OPEN),
+                Some(
+                    waiting
+                        .as_ref()
+                        .map_or(words::CONNECTED, |why| why.what.as_ref()),
+                ),
+                None,
+            ),
+            Some(LocalPortState::Closed(why)) if works => {
                 (Some(crate::model::text::TRY_AGAIN), None, Some(why))
             }
             _ => (Some(words::OPEN), None, None),
         };
-        if let Some(label) = label.filter(|_| works) {
+        let may_open = works
+            || matches!(
+                state,
+                Some(LocalPortState::Open {
+                    waiting: Some(_),
+                    ..
+                })
+            );
+        if let Some(label) = label.filter(|_| may_open) {
             let port = port.to_owned();
             let app = tile.app.name.clone();
             actions.push(
