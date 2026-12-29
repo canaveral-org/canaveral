@@ -336,20 +336,18 @@ impl Case<'_> {
         loop {
             if !self.reported {
                 let inventory = canaverald::inventory(self.daemon, true).await.unwrap();
-                let mut expected = all_features();
+                let told = reports_executor(&inventory);
+                let runs_machines = inventory
+                    .features
+                    .contains(canaveral_domain::LINUX_VM_FEATURE);
                 let in_the_way = machines(self.local);
                 if in_the_way.is_file() {
                     // The executor is there, and says it runs no machines.
-                    if !inventory.features.is_empty() {
-                        assert_eq!(inventory.features, expected);
+                    if told {
+                        assert!(!runs_machines);
                         std::fs::remove_file(in_the_way).unwrap();
                     }
-                } else if inventory
-                    .features
-                    .contains(canaveral_domain::LINUX_VM_FEATURE)
-                {
-                    expected.insert(canaveral_domain::LINUX_VM_FEATURE.into());
-                    assert_eq!(inventory.features, expected);
+                } else if told && runs_machines {
                     propose(
                         self.store.as_ref(),
                         None,

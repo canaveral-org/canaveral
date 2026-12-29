@@ -27,6 +27,8 @@ pub fn look_at(count: usize) -> String {
 pub const NOTHING_SEEN: &str = "Nothing runs that you can see";
 /// The headline when all is well, where some projects are hidden.
 pub const SEEN_HEALTHY: &str = "Everything you can see is healthy";
+/// The same where nobody knows how each machine is.
+pub const SEEN_NO_ATTENTION: &str = "Nothing you can see needs attention";
 /// An address does not take traffic yet, or not any more.
 pub const ADDRESSES_NOT_READY: &str = "not every address is ready";
 /// Nothing says how an address does.

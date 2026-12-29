@@ -74,6 +74,8 @@ mod storage_host;
 #[doc(hidden)]
 pub use storage_host::member as member_volumes;
 mod secret_custody;
+#[doc(hidden)]
+pub mod software;
 mod transport;
 mod unknown_callers;
 mod watch;
