@@ -128,11 +128,15 @@ impl CanvasView {
             Some(Entry::new(label, Choice::Do(action), answer))
         };
         let line = offered(Action::ConnectFrom, "Draw a line").and_then(|entry| {
+            if entry.answer.is_err() {
+                return Some(entry);
+            }
             let starts = node.dots.iter().filter(|dot| dot.starts);
             let mut answers = starts.map(|dot| self.canvas.may_start(dot.block, &dot.port));
             let answer = match answers.next() {
                 Some(Err(_)) if answers.any(|answer| answer.is_ok()) => Ok(()),
                 Some(first) => first,
+                // Ports that never offer a new line do not put one in the menu.
                 None => Err(self.refusal_to_start(node)?),
             };
             Some(Entry { answer, ..entry })

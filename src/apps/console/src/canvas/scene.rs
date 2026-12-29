@@ -12,7 +12,7 @@ use gpui_kit::point;
 use super::{
     geometry::{End, Place, Rect, Route, GRID},
     paint::Texts,
-    BlockColor, BlockId, BlockKind, BlockRow, BlockState, BlockView, BlockVisual, Canvas,
+    Action, BlockColor, BlockId, BlockKind, BlockRow, BlockState, BlockView, BlockVisual, Canvas,
     ConnectionId, ConnectionState, DisplayEndpoint, DisplayNode, Endpoint, GroupId, Port,
     RemovalDraftId, RemovalState, Side, Tone, Zoom,
 };
@@ -58,6 +58,7 @@ pub(super) struct Dot {
     pub connected: bool,
     /// A line can start here, unless its block has a reason why not now.
     pub starts: bool,
+    pub start_disabled: bool,
 }
 
 pub(super) struct Node {
@@ -445,14 +446,17 @@ fn group(
 }
 
 /// The ports of these blocks that a line can start at.
-fn starting(canvas: &Canvas, blocks: &[BlockId]) -> HashSet<(BlockId, &'static str)> {
+fn starting(canvas: &Canvas, blocks: &[BlockId]) -> HashMap<(BlockId, &'static str), bool> {
     let ports = blocks.iter().flat_map(|&id| {
         let ports = canvas.ports(id).unwrap_or_default();
         ports.iter().map(move |port| (id, port))
     });
     ports
         .filter(|(id, port)| matches!(canvas.starts_at(*id, port), Some(Ok(()))))
-        .map(|(id, port)| (id, port.name))
+        .map(|(id, port)| {
+            let disabled = canvas.action(id, Action::ConnectFrom).is_err();
+            ((id, port.name), disabled)
+        })
         .collect()
 }
 
@@ -460,7 +464,7 @@ fn starting(canvas: &Canvas, blocks: &[BlockId]) -> HashSet<(BlockId, &'static s
 /// two blocks side by side runs straight. When there are too many for that,
 /// they share the whole edge.
 fn dots(
-    starting: &HashSet<(BlockId, &'static str)>,
+    starting: &HashMap<(BlockId, &'static str), bool>,
     ports: Vec<(BlockId, Port)>,
     area: Rect,
 ) -> Vec<Dot> {
@@ -488,7 +492,8 @@ fn dots(
                     port,
                     at,
                     connected: false,
-                    starts: starting.contains(&(block, port.name)),
+                    starts: starting.contains_key(&(block, port.name)),
+                    start_disabled: starting.get(&(block, port.name)).copied().unwrap_or(false),
                 }
             })
         })

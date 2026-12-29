@@ -20278,6 +20278,7 @@ coverage:
           - canaveral_console::canvas::tests::revoking_look_blocks_move_and_undo_until_access_returns
           - canaveral_console::canvas::tests::changed_answers_take_effect_during_a_gesture_and_before_submission
           - canaveral_console::canvas::tests::missing_and_failing_providers_do_not_break_other_blocks
+          - canaveral_console::canvas::tests::the_feature_scan_checks_words_and_plural_acronyms
           - canaveral_console::canvas::tests::engine_sources_do_not_name_application_features
           - canaveral_console::canvas::tests::collapsing_groups_projects_lines_and_preserves_original_endpoints
           - canaveral_console::canvas::tests::group_projection_respects_live_member_visibility
@@ -20287,6 +20288,8 @@ coverage:
       - feature:console-canvas-view
     checks:
       - job: core/console
+        localCommands:
+          - cd src/apps/console && cargo test --locked --example canvas
         # The harnessless snapshot program also draws the canvas in both appearances.
         tests:
           - canaveral_console::canvas::tests::arrange::all_blocks_are_arranged_from_the_menu_and_come_back_in_one_step
@@ -20337,6 +20340,7 @@ coverage:
           - canaveral_console::canvas::tests::view::blocks_dragged_together_settle_and_come_back_in_one_step
           - canaveral_console::canvas::tests::view::a_block_that_may_not_move_stays_and_says_why
           - canaveral_console::canvas::tests::view::a_drawn_line_lights_what_fits_and_becomes_a_draft_on_the_drop
+          - canaveral_console::canvas::tests::view::a_refused_line_shows_what_is_needed_and_reads_it_out
           - canaveral_console::canvas::tests::view::answers_that_change_while_drawing_take_effect_at_once
           - canaveral_console::canvas::tests::view::everything_works_with_only_the_keyboard
           - canaveral_console::canvas::tests::view::from_far_away_a_press_beside_a_port_is_for_the_block
@@ -20350,10 +20354,11 @@ coverage:
           - canaveral_console::canvas::tests::view::the_selected_block_stays_in_sight_when_the_view_gets_smaller
           - canaveral_console::canvas::tests::view::a_block_is_brought_into_sight_for_the_application
           - canaveral_console::canvas::tests::view::a_port_without_a_line_shows_when_its_block_is_in_use
+          - canaveral_console::canvas::tests::view::an_unanswered_start_shows_a_disabled_port_with_a_reason
           - canaveral_console::canvas::tests::view::no_line_starts_at_a_block_that_does_not_offer_it
           - canaveral_console::canvas::tests::view::a_line_starts_only_at_a_port_that_its_provider_accepts
           - canaveral_console::canvas::tests::view::no_line_starts_at_a_full_port
-          - canaveral_console::canvas::tests::view::copies_are_drawn_one_by_one_until_there_are_too_many
+          - canaveral_console::canvas::tests::view::indicators_are_drawn_one_by_one_until_there_are_too_many
           - canaveral_console::canvas::tests::view::the_view_glides_unless_less_motion_is_wanted
 
   - capabilities:
@@ -20380,6 +20385,7 @@ coverage:
           - canaveral_console::project_canvas::tests::a_service_names_the_public_image_that_it_runs
           - canaveral_console::project_canvas::tests::a_thing_is_described_in_one_line_without_repeating_it
           - canaveral_console::project_canvas::tests::a_service_that_is_not_made_yet_is_a_draft_that_counts_its_copies
+          - canaveral_console::project_canvas::provider::tests::startup_refuses_duplicate_block_kinds
           - canaveral_console::project_canvas::provider::tests::every_kind_of_block_has_an_icon_that_the_application_carries
           - canaveral_console::project_canvas::tests::a_volume_comes_only_where_the_api_takes_one
 

@@ -39,13 +39,14 @@ pub(super) struct ReadoutState {
     pub(super) rule_override: RefCell<Option<Answer>>,
     /// The answer for one port, before that for all of them.
     pub(super) port_override: RefCell<Option<(&'static str, Answer)>>,
+    pub(super) unsupported: Cell<Option<Action>>,
     pub(super) action_override: RefCell<Option<(Action, Answer)>>,
     pub(super) removal: RefCell<Option<(RemovalSubmissionId, Submission)>>,
     pub(super) submission: RefCell<Option<SubmissionId>>,
     pub(super) panic_in_overview: Cell<bool>,
     pub(super) warning: Cell<bool>,
     pub(super) state: RefCell<Option<BlockState>>,
-    pub(super) copies: Cell<usize>,
+    pub(super) indicators: Cell<usize>,
 }
 
 struct Readout(Rc<ReadoutState>);
@@ -95,9 +96,13 @@ impl Provider for Readout {
                     text: "Almost full".into(),
                 })
             }),
-            copies: vec![Tone::Active; self.0.copies.get()],
+            indicators: vec![Tone::Active; self.0.indicators.get()],
             draft: false,
         }
+    }
+
+    fn offers(&self, _: BlockId, action: Action) -> bool {
+        self.0.unsupported.get() != Some(action)
     }
 
     fn action(&self, _: BlockId, action: Action) -> Answer {

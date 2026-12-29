@@ -29,9 +29,9 @@ pub(super) const NAMELESS: f32 = 0.3;
 const BEND: f32 = 10.;
 const MARGIN: f32 = 14.;
 const TILE: f32 = 32.;
-/// The side of the square for a copy, and the space before the next.
-const COPY: f32 = 8.;
-const COPY_GAP: f32 = 4.;
+/// The side of the square for an indicator, and the space before the next.
+const INDICATOR: f32 = 8.;
+const INDICATOR_GAP: f32 = 4.;
 
 #[derive(Clone)]
 struct Colors {
@@ -138,10 +138,12 @@ pub(super) struct Texts {
 const INNER: f32 = WIDTH - MARGIN * 2.;
 const BESIDE_ICON: f32 = MARGIN + TILE + 12.;
 
-/// How wide the squares of the copies are, with the space before them.
-fn copies_width(copies: usize) -> f32 {
-    match copies {
-        1..=BlockVisual::MOST_COPIES => 8. + copies as f32 * (COPY + COPY_GAP) - COPY_GAP,
+/// How wide the squares of the indicators are, with the space before them.
+fn indicators_width(indicators: usize) -> f32 {
+    match indicators {
+        1..=BlockVisual::MOST_INDICATORS => {
+            8. + indicators as f32 * (INDICATOR + INDICATOR_GAP) - INDICATOR_GAP
+        }
         _ => 0.,
     }
 }
@@ -175,7 +177,7 @@ impl Texts {
                 })
                 .collect(),
             state: node.visual.state.as_ref().map(|state| {
-                let room = INNER - 14. - copies_width(node.visual.copies.len());
+                let room = INNER - 14. - indicators_width(node.visual.indicators.len());
                 shape(&state.text, 12., FontWeight::NORMAL, room)
             }),
         }
@@ -870,22 +872,22 @@ impl Pen<'_> {
                 _ => colors.quiet,
             };
             self.text(text, place.x, place.y, color);
-            self.copies(node, at(WIDTH - MARGIN, top + FOOT / 2.));
+            self.indicators(node, at(WIDTH - MARGIN, top + FOOT / 2.));
         }
     }
 
-    /// A square for each copy, up to `end`. One that does not run is hollow.
-    fn copies(&mut self, node: &Node, end: Place) {
+    /// A square for each indicator, up to `end`. One that does not run is hollow.
+    fn indicators(&mut self, node: &Node, end: Place) {
         let zoom = self.camera.zoom;
-        let copies = &node.visual.copies;
-        if copies.len() > BlockVisual::MOST_COPIES {
+        let indicators = &node.visual.indicators;
+        if indicators.len() > BlockVisual::MOST_INDICATORS {
             return;
         }
         let color = self.colors.kind(node);
-        for (index, tone) in copies.iter().rev().enumerate() {
-            let side = COPY * zoom;
+        for (index, tone) in indicators.iter().rev().enumerate() {
+            let side = INDICATOR * zoom;
             let area = self.area(Rect {
-                x: end.x - side - index as f32 * (COPY + COPY_GAP) * zoom,
+                x: end.x - side - index as f32 * (INDICATOR + INDICATOR_GAP) * zoom,
                 y: end.y - side / 2.,
                 width: side,
                 height: side,
@@ -1041,7 +1043,13 @@ impl Pen<'_> {
             }
         }
         let hovered = view.hovered_port == Some(tip);
-        let color = if hovered { colors.ink } else { colors.strong };
+        let color = if dot.start_disabled {
+            colors.quiet
+        } else if hovered {
+            colors.ink
+        } else {
+            colors.strong
+        };
         // An output is filled once something is connected; an input keeps an
         // open middle, so the direction of a line can be read at its ends.
         let inside = match dot.port.direction {

@@ -20,7 +20,8 @@ use super::{
 use crate::canvas::{
     Action, BlockColor, BlockId, BlockKind, BlockPosition, BlockVisual, Canvas, Command,
     ConnectionId, ConnectionRequest, ConnectionState, Direction, Endpoint, Port, PortType,
-    Provider, Refusal, Registry, RemovalState, RemovalSubmissionId, Rgb, Side, SubmissionId, Zoom,
+    Provider, Refusal, RegistrationError, Registry, RemovalState, RemovalSubmissionId, Rgb, Side,
+    SubmissionId, Zoom,
 };
 
 /// A connection to a port of a service.
@@ -112,6 +113,7 @@ pub fn service_kind() -> BlockKind {
     }
 }
 
+#[derive(Clone)]
 struct Things(Rc<Known>);
 
 impl Provider for Things {
@@ -125,13 +127,29 @@ impl Provider for Things {
             .unwrap_or_default()
     }
 
+    fn offers(&self, block: BlockId, action: Action) -> bool {
+        let Some(thing) = self.0.things.borrow().get(&block).copied() else {
+            return true;
+        };
+        let map = self.0.map.borrow();
+        if map.planned.contains(&thing) {
+            // A planned block is changed in its form and can stand elsewhere.
+            return matches!(action, Action::Look | Action::Open | Action::Move);
+        }
+        match action {
+            Action::Change | Action::Remove => false,
+            Action::ConnectFrom | Action::ConnectTo => {
+                matches!(thing, Thing::Service(_) | Thing::Volume(_))
+            }
+            _ => true,
+        }
+    }
+
     fn action(&self, block: BlockId, action: Action) -> Option<Result<(), Refusal>> {
         let thing = *self.0.things.borrow().get(&block)?;
         self.0.map.borrow().blocks.get(&thing)?;
         if self.0.map.borrow().planned.contains(&thing) {
-            // It is changed in its form, and can stand elsewhere.
-            let can = matches!(action, Action::Look | Action::Open | Action::Move);
-            return can.then_some(Ok(()));
+            return Some(Ok(()));
         }
         let refused = |why: Option<&String>| why.map_or(Ok(()), |why| Err(Refusal::new(why)));
         let map = self.0.map.borrow();
@@ -142,14 +160,12 @@ impl Provider for Things {
                 Thing::Secret(_) => Err(Refusal::new(text::SECRET_NOT_OPENED)),
                 Thing::Route(_) | Thing::Service(_) | Thing::Vm(_) => Ok(()),
             },
-            // Not possible on the canvas yet, so the menu leaves it out.
             Action::Change | Action::Remove => return None,
-            Action::ConnectFrom | Action::ConnectTo if !map.joins.contains_key(&thing) => {
-                return None
-            }
             _ if self.0.stale.get() => Err(Refusal::new(text::STALE)),
             Action::Move => Ok(()),
-            Action::ConnectFrom | Action::ConnectTo => refused(map.joins[&thing].as_ref().err()),
+            Action::ConnectFrom | Action::ConnectTo => {
+                refused(map.joins.get(&thing)?.as_ref().err())
+            }
             // The API takes a line away only with a change of what it starts at.
             Action::Disconnect => match thing {
                 Thing::Route(_) => Err(Refusal::new(text::LINE_OF_ADDRESS)),
@@ -229,6 +245,25 @@ fn kinds() -> [BlockKind; 5] {
     [route, service_kind(), vm, volume, secret]
 }
 
+fn validate_at_startup(
+    kinds: impl IntoIterator<Item = BlockKind>,
+) -> Result<Registry, RegistrationError> {
+    let provider = Things(Rc::new(Known::default()));
+    let mut registry = Registry::default();
+    for kind in kinds {
+        registry.register(kind, provider.clone())?;
+    }
+    Ok(registry)
+}
+
+thread_local! {
+    static KINDS: RefCell<Result<Registry, RegistrationError>> = RefCell::new(validate_at_startup(kinds()));
+}
+
+pub(crate) fn validate_kinds() -> Result<(), RegistrationError> {
+    KINDS.with(|result| result.borrow().as_ref().map(|_| ()).map_err(|error| *error))
+}
+
 /// Keeps a canvas the same as the project.
 pub struct ProjectBlocks {
     known: Rc<Known>,
@@ -241,12 +276,13 @@ impl ProjectBlocks {
     /// An empty canvas that knows the kinds of blocks of a project.
     pub fn canvas() -> (Self, Canvas) {
         let known = Rc::new(Known::default());
-        let mut registry = Registry::default();
-        for kind in kinds() {
-            registry
-                .register(kind, Things(known.clone()))
-                .expect("each kind has its own name");
-        }
+        let registry = KINDS.with(|result| {
+            result
+                .borrow()
+                .as_ref()
+                .expect("validated project canvas block kinds")
+                .with_provider(Things(known.clone()))
+        });
         let blocks = Self {
             known,
             ids: BTreeMap::new(),
@@ -517,6 +553,27 @@ mod tests {
 
     use super::*;
     use crate::kit;
+
+    #[gpui_kit::test]
+    fn startup_refuses_duplicate_block_kinds(cx: &mut gpui_kit::TestAppContext) {
+        assert_eq!(validate_kinds(), Ok(()));
+        let duplicate = validate_at_startup(kinds().into_iter().chain([service_kind()]));
+        let previous = KINDS.with(|kinds| kinds.replace(duplicate));
+        let directory = tempfile::tempdir().unwrap();
+        let connection = crate::api::Connection::from_settings(crate::api::Settings {
+            api: Some("invalid address".into()),
+            profiles_root: Some(directory.path().to_owned()),
+            ..Default::default()
+        });
+        let result = cx.update(|cx| crate::init(connection, cx));
+        let _ = KINDS.with(|kinds| kinds.replace(previous));
+        let error = result.unwrap_err();
+        assert_eq!(error, RegistrationError::DuplicateKind(SERVICE));
+        assert_eq!(
+            error.to_string(),
+            format!("The block kind {SERVICE:?} is registered twice.")
+        );
+    }
 
     #[test]
     fn every_kind_of_block_has_an_icon_that_the_application_carries() {

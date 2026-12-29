@@ -490,7 +490,7 @@ fn the_worst_copy_decides_how_a_service_does() {
     );
     assert_eq!(map.blocks[&thing].detail.as_deref(), Some("On 2 machines"));
     assert_eq!(
-        map.blocks[&thing].copies,
+        map.blocks[&thing].indicators,
         [Tone::Active, Tone::Danger, Tone::Warning]
     );
 
@@ -522,7 +522,7 @@ fn a_service_that_someone_stopped_is_not_shown_as_broken() {
     let map = project.map();
     assert_eq!(state(&map, thing), (Tone::Idle, "Stopped"));
     // It keeps its number of copies for when it starts again, none of them on.
-    assert_eq!(map.blocks[&thing].copies, [Tone::Idle]);
+    assert_eq!(map.blocks[&thing].indicators, [Tone::Idle]);
 }
 
 #[test]
@@ -1159,7 +1159,7 @@ fn a_service_that_is_not_made_yet_is_a_draft_that_counts_its_copies() {
         ("shop", Some("Service"))
     );
     // None of them runs, so none is filled.
-    assert_eq!(draft.copies, [Tone::Idle; 2]);
+    assert_eq!(draft.indicators, [Tone::Idle; 2]);
     assert_eq!(draft.state.unwrap().text, "Not created yet");
 
     // More than a block can draw are counted in words.

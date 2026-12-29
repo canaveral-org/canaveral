@@ -349,6 +349,7 @@ core/console:
         CANAVERAL_CONSOLE_TEST_DAEMON: $REPO_ROOT/target/debug/canaverald
       working-directory: src/apps/console
       run: cargo test --locked --features daemon-integration
+    - run: cd src/apps/console && cargo test --locked --example canvas
     - run: node tools/ci/check-coverage.mjs --job core/console
 
 core/console-app:
