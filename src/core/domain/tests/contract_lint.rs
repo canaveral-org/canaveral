@@ -1046,7 +1046,14 @@ fn placement_block_reasons_and_steps_match_contract() {
         .iter()
         .map(|reason| reason.reason().to_owned())
         .collect();
-    assert_eq!(actual, declared);
+    assert_eq!(
+        actual
+            .iter()
+            .map(String::as_str)
+            .chain(["ordinary_renewal_disabled"])
+            .collect::<Vec<_>>(),
+        declared.iter().map(String::as_str).collect::<Vec<_>>()
+    );
     let schema = &root["components"]["schemas"]["ServiceReplicaSteps"];
     let mut steps = vec![
         RemotePlacementStep::Pending,

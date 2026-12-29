@@ -889,10 +889,10 @@ async fn verify_update(
 fn tells(failure: &Failure) -> u8 {
     match failure {
         Failure::Api(_) => 0,
-        Failure::Local(canaverald::CONTAINER_RENEWAL_DISABLED) => 4,
-        Failure::Local(CONTROL_ENDPOINT_UNREACHABLE) => 1,
-        Failure::Local(CONTROL_TLS_INCOMPLETE) | Failure::Network => 2,
-        _ => 3,
+        Failure::Local(canaverald::CONTAINER_RENEWAL_DISABLED) => 1,
+        Failure::Local(CONTROL_ENDPOINT_UNREACHABLE) => 2,
+        Failure::Local(CONTROL_TLS_INCOMPLETE) | Failure::Network => 3,
+        _ => 4,
     }
 }
 
@@ -2782,16 +2782,24 @@ where
     let per_endpoint = DEADLINE / count;
     tokio::time::timeout(DEADLINE, async {
         let mut uncertain = Failure::Network;
+        let mut renewal_refused = false;
         for &endpoint in endpoints {
             match tokio::time::timeout(per_endpoint, exchange(endpoint)).await {
                 Err(_) => uncertain = Failure::Network,
                 Ok(Err(failure @ (Failure::Network | Failure::Api(ErrorCode::Unavailable)))) => {
                     uncertain = failure;
                 }
+                Ok(Err(Failure::Local(canaverald::CONTAINER_RENEWAL_DISABLED))) => {
+                    renewal_refused = true
+                }
                 Ok(outcome) => return outcome,
             }
         }
-        Err(uncertain)
+        if renewal_refused {
+            Err(local(canaverald::CONTAINER_RENEWAL_DISABLED))
+        } else {
+            Err(uncertain)
+        }
     })
     .await
     .map_err(|_| Failure::Network)?
@@ -3600,7 +3608,7 @@ mod tests {
             attempted.borrow_mut().push(address);
             async move {
                 match address.port() {
-                    1001 => Err(Failure::Api(ErrorCode::Unavailable)),
+                    1001 => Err(local(canaverald::CONTAINER_RENEWAL_DISABLED)),
                     1002 => std::future::pending().await,
                     _ => Ok(address),
                 }

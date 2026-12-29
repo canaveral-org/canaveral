@@ -121,6 +121,7 @@ pub fn block_reason(reason: &PlacementBlockReason) -> String {
         ImageSourceNotAllowed => "its image source is not allowed",
         ImagesUnresolved => "looking up its image",
         VolumeUnavailable => "a volume it needs is unavailable",
+        OrdinaryRenewalDisabled => "ordinary renewal is disabled on the control leader",
         Unknown(other) => return format!("a reason this Console does not know ({other})"),
     };
     text.into()

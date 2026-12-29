@@ -677,6 +677,27 @@ impl Listener {
         Ok(())
     }
 
+    /// A default-enabled listener can start before its bind or its roster is
+    /// ready. Each grant still verifies leadership, the roster and its clock.
+    pub(crate) async fn prepare_automatic_renewal(&mut self, store: &SqliteStore) {
+        let feature = OrdinaryRenewal::LeaseAware;
+        let lane = match renewal::Lane::for_applied_roster(store, feature).await {
+            Ok(lane) => lane,
+            Err(_) => match renewal::Lane::for_joining_replica(feature) {
+                Ok(lane) => lane,
+                Err(error) => {
+                    tracing::warn!(
+                        condition = error.condition(),
+                        "ordinary renewal is waiting for its clock"
+                    );
+                    renewal::Lane::new(feature)
+                }
+            },
+        };
+        self.renewal = feature;
+        self.renewal_lane = Some(Arc::new(lane));
+    }
+
     // A joining replica may start before it has caught up or become a voter.
     // Granting still requires the applied roster and current leader authority.
     pub(crate) async fn prepare_joined_renewal(
@@ -2131,13 +2152,28 @@ async fn lending_node(
 }
 
 fn require_placement_renewal(replicated: bool, enabled: bool) -> Result<(), Failure> {
+    if !replicated {
+        return Err(local(canaverald::CONTAINER_RENEWAL_REQUIRES_REPLICATION));
+    }
     if !enabled {
         return Err(local(canaverald::CONTAINER_RENEWAL_DISABLED));
     }
-    if !replicated {
-        return Err(Failure::Api(ErrorCode::Unavailable));
-    }
     Ok(())
+}
+
+async fn require_leader_placement_renewal(services: Services<'_>) -> Result<(), Failure> {
+    if services.replicated && !services.renewal.enabled() {
+        let local = services.store.identity().node_id;
+        if !services
+            .store
+            .leader_barrier()
+            .await
+            .is_ok_and(|barrier| barrier.leader.node_id == local)
+        {
+            return Err(Failure::Api(ErrorCode::Unavailable));
+        }
+    }
+    require_placement_renewal(services.replicated, services.renewal.enabled())
 }
 
 async fn placement_reply(
@@ -2506,7 +2542,7 @@ async fn placement_reply(
             }
         }
         placement::Request::AuthorizeVm { claim } => {
-            require_placement_renewal(services.replicated, services.renewal.enabled())?;
+            require_leader_placement_renewal(services).await?;
             let checkpoint = current
                 .checkpoint
                 .as_ref()
@@ -2525,7 +2561,7 @@ async fn placement_reply(
             }
         }
         placement::Request::Authorize { claim } => {
-            require_placement_renewal(services.replicated, services.renewal.enabled())?;
+            require_leader_placement_renewal(services).await?;
             let checkpoint = current
                 .checkpoint
                 .as_ref()
@@ -3670,10 +3706,14 @@ pub(super) mod tests {
             require_placement_renewal(true, false),
             Err(Failure::Local(canaverald::CONTAINER_RENEWAL_DISABLED))
         ));
-        assert!(matches!(
-            require_placement_renewal(false, true),
-            Err(Failure::Api(ErrorCode::Unavailable))
-        ));
+        for enabled in [false, true] {
+            assert!(matches!(
+                require_placement_renewal(false, enabled),
+                Err(Failure::Local(
+                    canaverald::CONTAINER_RENEWAL_REQUIRES_REPLICATION
+                ))
+            ));
+        }
         assert!(require_placement_renewal(true, true).is_ok());
         let reply = renewal::Refused::Disabled.reply();
         assert_eq!(

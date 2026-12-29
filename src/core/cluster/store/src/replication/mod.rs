@@ -304,6 +304,11 @@ pub enum GateDecision {
 }
 
 pub trait ConsensusGate: Send + Sync {
+    /// Whether this voter is configured to provide ordinary execution renewal.
+    fn ordinary_renewal_enabled(&self) -> bool {
+        false
+    }
+
     /// Require activation-scoped seals for managed final configurations.
     fn lease_aware_membership(&self) -> bool {
         false
@@ -1748,7 +1753,10 @@ impl Replication {
                     .map(Response::Progress)
                     .map_err(|_| unavailable())
             }
-            Request::Barrier => {
+            Request::RenewalMode => Ok(Response::RenewalMode(
+                self.options.gate.lease_aware_membership(),
+            )),
+            Request::Barrier | Request::RenewalStatus => {
                 self.require_voter().await?;
                 self.allow_local(&[]).await?;
                 let (boundary, _) = node
@@ -1757,7 +1765,15 @@ impl Replication {
                     .map_err(|_| unavailable())?;
                 self.require_voter().await?;
                 self.authorize_role(from, PeerRole::Control).await?;
-                Ok(Response::Boundary(*boundary.log_id()))
+                let boundary = *boundary.log_id();
+                if matches!(request, Request::RenewalStatus) {
+                    Ok(Response::RenewalStatus {
+                        boundary,
+                        enabled: self.options.gate.ordinary_renewal_enabled(),
+                    })
+                } else {
+                    Ok(Response::Boundary(boundary))
+                }
             }
             Request::MeshReadBack { survivor, through } => self
                 .write_mesh_fence(mesh_fencing::MeshFenceCommand::ReadBack {
@@ -2018,6 +2034,60 @@ impl Replication {
         })
         .await
         .map_err(|_| StoreError::Unavailable)
+    }
+
+    // An enabled learner would refuse the unsealed joint entry. Check before
+    // appending it so that the old voter set can continue to commit writes.
+    pub(super) async fn check_renewal_promotions(
+        self: &Arc<Self>,
+        old: &Membership,
+        proposed: &crate::raft::Voters,
+    ) -> Result<(), MembershipError> {
+        if self.options.gate.lease_aware_membership() {
+            return Ok(());
+        }
+        let checks = proposed
+            .voter_ids()
+            .filter_map(|id| {
+                old.get_node(&id)
+                    .filter(|_| !old.voter_ids().any(|voter| voter == id))
+            })
+            .map(|member| async move {
+                let peer = self.routed_peer(&member.peer(self.local));
+                self.rpc(&peer, Request::RenewalMode, RPC_TIMEOUT).await
+            });
+        if futures_util::future::join_all(checks)
+            .await
+            .into_iter()
+            .any(|reply| matches!(reply, Ok(Response::RenewalMode(true))))
+        {
+            tracing::warn!(
+                condition = "renewal_mode_mismatch",
+                "enable ordinary renewal on the leader before promoting control voters that use it"
+            );
+            return Err(MembershipError::EvidenceUnavailable);
+        }
+        Ok(())
+    }
+
+    pub(super) async fn forward_renewal_status(
+        self: &Arc<Self>,
+        expected: PeerIdentity,
+    ) -> io::Result<bool> {
+        let leader = self.known_leader().await?;
+        if leader.identity != expected {
+            return Err(unavailable());
+        }
+        let response = self
+            .rpc(&leader, Request::RenewalStatus, RPC_TIMEOUT)
+            .await?;
+        let Response::RenewalStatus { boundary, enabled } = response else {
+            return Err(unavailable());
+        };
+        if LogPosition::from_log_id(&boundary).leader != leader.identity.node_id {
+            return Err(unavailable());
+        }
+        Ok(enabled)
     }
 
     pub(super) fn routed_peer(&self, peer: &Peer) -> Peer {
@@ -2413,10 +2483,14 @@ fn request_policy(request: &Request) -> (PeerRole, PeerRole, bool) {
         Request::SnapshotBegin { .. } | Request::SnapshotChunk { .. } | Request::SnapshotFinish => {
             (Consensus, Connection, false)
         }
-        Request::Progress | Request::ActiveLeafPin => (Control, Connection, false),
+        Request::Progress | Request::ActiveLeafPin | Request::RenewalMode => {
+            (Control, Connection, false)
+        }
         // Any member may ask; only a voter the asker trusts is believed.
         Request::Voters => (Connection, Consensus, false),
-        Request::Barrier | Request::MeshReadBack { .. } => (Control, Control, false),
+        Request::Barrier | Request::RenewalStatus | Request::MeshReadBack { .. } => {
+            (Control, Control, false)
+        }
         Request::SealMembership { .. } => (Consensus, Consensus, true),
         Request::RenewalRound { .. } => (Consensus, Consensus, true),
         Request::Propose(_) => (Member, Control, false),

@@ -1398,6 +1398,55 @@ async fn serve_refuses_ordinary_renewal_without_the_control_store_and_listener()
 }
 
 #[tokio::test]
+async fn implicit_renewal_allows_startup_without_a_bound_enrolment_listener() {
+    let standalone_work = WorkingDirectory::new();
+    let mut standalone = Daemon::from_child(
+        Daemon::command(&standalone_work, 0)
+            .env_remove("CANAVERAL_CORE_ORDINARY_RENEWAL")
+            .spawn()
+            .unwrap(),
+    )
+    .await;
+    assert!(standalone.enrolment.is_none());
+    standalone.stop("-TERM").await;
+
+    let work = WorkingDirectory::new();
+    let busy = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let enrolment = busy.local_addr().unwrap();
+    let replicated = replication_address();
+    let start = || {
+        Daemon::command(&work, 0)
+            .env_remove("CANAVERAL_CORE_ORDINARY_RENEWAL")
+            .args([
+                "--replication-bind",
+                &replicated.to_string(),
+                "--enrolment-bind",
+                &enrolment.to_string(),
+            ])
+            .spawn()
+            .unwrap()
+    };
+    let mut daemon = Daemon::from_child(start()).await;
+    assert!(daemon.enrolment.is_none());
+    assert_eq!(
+        wait_for_raft_leader(&work, |leader| leader["status"] == "known").await["status"],
+        "known"
+    );
+    drop(busy);
+    timeout(TIMEOUT, async {
+        loop {
+            if tokio::net::TcpStream::connect(enrolment).await.is_ok() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("the enrolment listener did not retry its configured bind");
+    daemon.stop("-TERM").await;
+}
+
+#[tokio::test]
 async fn flat_store_is_refused_without_provisioning() {
     let work = WorkingDirectory::new();
     let state = work.path().join("state");
@@ -2381,6 +2430,15 @@ async fn store_rolls_back_control_authority_removal() {
 
 #[tokio::test]
 async fn three_daemons_grow_and_fence_lost_quorum() {
+    grow_three_daemons(false).await;
+}
+
+#[tokio::test]
+async fn mixed_renewal_modes_leave_writes_available_until_the_leader_enables_renewal() {
+    grow_three_daemons(true).await;
+}
+
+async fn grow_three_daemons(mixed: bool) {
     let started = Instant::now();
     let seed: u64 = std::env::var("CANAVERAL_TEST_SEED")
         .map_or(Ok(1729), |value| value.parse())
@@ -2388,9 +2446,16 @@ async fn three_daemons_grow_and_fence_lost_quorum() {
     eprintln!("three-daemon scenario seed {seed}");
     let control = WorkingDirectory::new();
     let hosts = [WorkingDirectory::new(), WorkingDirectory::new()];
+    let leader_off = std::cell::Cell::new(mixed);
     let start = |phase: &str, work: &WorkingDirectory, api: u16, raft: u16, join: u16| {
         eprintln!("{phase}: API {api}, Raft {raft}, enrolment {join}");
-        Daemon::command(work, api)
+        let mut command = Daemon::command(work, api);
+        if leader_off.get() && work.path() == control.path() {
+            command.env("CANAVERAL_CORE_ORDINARY_RENEWAL", "false");
+        } else {
+            command.env_remove("CANAVERAL_CORE_ORDINARY_RENEWAL");
+        }
+        command
             .args([
                 "--replication-bind",
                 &format!("127.0.0.1:{raft}"),
@@ -2883,7 +2948,44 @@ async fn three_daemons_grow_and_fence_lost_quorum() {
     )
     .await;
     assert_eq!(prepared.status(), 200, "{}", prepared.text().await.unwrap());
-    finalize(live.clone(), op, expected.clone(), true).await;
+    if mixed {
+        let blocked = submit(
+            leader.address,
+            op,
+            json!({"action":"apply","expectedRevision":expected}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(blocked.status(), 503, "{}", blocked.text().await.unwrap());
+        let unchanged = control_set(leader.address).await;
+        assert_eq!(revision(unchanged.clone()), expected);
+        assert!(unchanged["pending"]["jointRevision"].is_null());
+        let (organisation, member) = (Uuid::new_v4(), Uuid::new_v4());
+        let write = client
+            .put(format!(
+                "{}/api/v1/organisations/{organisation}",
+                leader.origin()
+            ))
+            .bearer_auth(token)
+            .header("Operation-Id", Uuid::new_v4().to_string())
+            .json(&json!({"name":"While a promotion waits","firstOwnerId":member,"setup":null}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(write.status(), 201, "{}", write.text().await.unwrap());
+        let ports = (leader.address.port(), leader.enrolment.unwrap().port());
+        leader.kill().await;
+        leader_off.set(false);
+        leader = Daemon::from_child(start(
+            "enable renewal while promotion waits",
+            &control,
+            ports.0,
+            raft,
+            ports.1,
+        ))
+        .await;
+    }
+    finalize(live.clone(), op, expected.clone(), !mixed).await;
     timeout(TIMEOUT, async {
         loop {
             if hosts[0].local_status().await["controlJoinRole"] == "voter" {
@@ -3149,6 +3251,41 @@ async fn three_daemons_grow_and_fence_lost_quorum() {
         .unwrap();
     assert_eq!(node["cluster"]["roles"]["control"], false);
     assert_eq!(node["cluster"]["controlCa"], Value::Null);
+    let demoted_ports = (leader.address.port(), leader.enrolment.unwrap().port());
+    let applied = control_set(active).await["current"]["index"]
+        .as_u64()
+        .unwrap();
+    leader = Daemon::from_child(start(
+        "catch up original voter after demotion",
+        &control,
+        demoted_ports.0,
+        raft,
+        demoted_ports.1,
+    ))
+    .await;
+    timeout(TIMEOUT, async {
+        loop {
+            if control.local_status().await["lastApplied"]
+                .as_u64()
+                .is_some_and(|index| index >= applied)
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the demoted control did not apply its demotion");
+    leader.kill().await;
+    let mut demoted = Daemon::from_child(start(
+        "restart after applied demotion",
+        &control,
+        demoted_ports.0,
+        raft,
+        demoted_ports.1,
+    ))
+    .await;
+    demoted.kill().await;
     let material: Value = get("/installation/join-material")
         .await
         .unwrap()

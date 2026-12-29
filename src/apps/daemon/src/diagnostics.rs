@@ -40,11 +40,13 @@ type Membership<S> = Arc<
         > + Send
         + Sync,
 >;
-pub const CONTAINER_RENEWAL_DISABLED: &str = "Ordinary renewal is disabled on a control voter. Enable ordinary_renewal on every control voter after the voter set settles.";
+pub const CONTAINER_RENEWAL_REQUIRES_REPLICATION: &str =
+    "Container placement requires replicated control.";
+pub const CONTAINER_RENEWAL_DISABLED: &str = "Ordinary renewal is disabled on the control leader. Enable ordinary_renewal on the control voters.";
 
 /// Local context supplied by the control process, separate from replicated state.
 pub struct Diagnostics<S> {
-    pub container_renewal_enabled: Option<bool>,
+    pub container_renewal_enabled: Option<Probe<S, Option<bool>>>,
     pub node_id: Uuid,
     pub incarnation: u64,
     pub acme_directory: crate::acme::Directory,
@@ -103,6 +105,7 @@ impl Diagnostics<SqliteStore> {
 
     pub fn with_replication(mut self, membership: Membership<SqliteStore>) -> Self {
         self.join_material = Some(|store| Box::pin(replicated_join_material(store)));
+        self.container_renewal_enabled = Some(|store| Box::pin(store.leader_ordinary_renewal()));
         self.control_set = Some(|store| Box::pin(replicated_control_set(store)));
         self.membership = Some(membership);
         self

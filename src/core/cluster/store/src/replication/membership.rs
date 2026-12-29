@@ -521,6 +521,9 @@ impl Replication {
         } else {
             None
         };
+        if step == MembershipStep::Joint {
+            self.check_renewal_promotions(old, &proposed).await?;
+        }
         self.certify_dispatch_promotions(old, &proposed).await?;
         let guard = deadline(self.clock(), RPC_TIMEOUT, async {
             Ok(self.authority.clone().lock_owned().await)
@@ -1415,6 +1418,24 @@ impl SqliteStore {
             through,
             api_address,
         })
+    }
+
+    /// Read the configured renewal mode of a quorum-qualified leader. An old
+    /// peer may refuse this diagnostic read, in which case the mode is unknown.
+    pub async fn leader_ordinary_renewal(&self) -> StorageResult<Option<bool>> {
+        let Some(cluster) = self.replication.as_ref() else {
+            return Ok(None);
+        };
+        let barrier = self
+            .leader_barrier()
+            .await
+            .map_err(|_| StoreError::Unavailable)?;
+        if barrier.leader == cluster.local {
+            return Ok(Some(cluster.options.gate.ordinary_renewal_enabled()));
+        }
+        super::timeout(cluster, cluster.forward_renewal_status(barrier.leader))
+            .await
+            .map(Some)
     }
 
     /// Returns local durable evidence for this exact applied membership entry.

@@ -32,6 +32,8 @@ pub(super) enum Request {
     },
     Append(AppendEntriesRequest<Types>, bool),
     Barrier,
+    RenewalStatus,
+    RenewalMode,
     Progress,
     ActiveLeafPin,
     Propose(Command),
@@ -82,6 +84,8 @@ impl Request {
             Self::Vote { .. }
             | Self::Append(..)
             | Self::Barrier
+            | Self::RenewalStatus
+            | Self::RenewalMode
             | Self::Progress
             | Self::ActiveLeafPin
             | Self::Propose(_)
@@ -99,6 +103,11 @@ pub(super) enum Response {
     Vote(VoteResponse<Types>),
     Append(StreamAppendResult<Types>, Option<LogId>),
     Boundary(LogId),
+    RenewalStatus {
+        boundary: LogId,
+        enabled: bool,
+    },
+    RenewalMode(bool),
     Progress(Option<LogId>),
     ActiveLeafPin(Option<Vec<u8>>),
     Outcome(Outcome),

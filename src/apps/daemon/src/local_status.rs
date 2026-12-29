@@ -64,6 +64,8 @@ struct Report {
     #[serde(skip_serializing_if = "Option::is_none")]
     renewal_roster_pin: Option<RenewalRosterPin>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    leader_renewal_enabled: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     bootstrap_options: Option<BootstrapOptions>,
     #[serde(default)]
     member: bool,
@@ -360,7 +362,14 @@ impl Monitor {
                 tracing::error!("local Raft has stopped");
                 stopped_logged = true;
             }
-            let (installation_name, control_join_role, raft_leader, renewal_roster_pin, loss_pins) = tokio::join!(
+            let (
+                installation_name,
+                control_join_role,
+                raft_leader,
+                renewal_roster_pin,
+                loss_pins,
+                leader_renewal_enabled,
+            ) = tokio::join!(
                 async {
                     if running == Some(true) {
                         installation_status(store, setup_file).await
@@ -401,6 +410,13 @@ impl Monitor {
                         None
                     }
                 },
+                async {
+                    if replicated && running == Some(true) {
+                        store.leader_ordinary_renewal().await.ok().flatten()
+                    } else {
+                        None
+                    }
+                },
             );
             let loss_timing = if replicated {
                 loss_timing_sampler
@@ -437,6 +453,7 @@ impl Monitor {
                 raft_running: running,
                 raft_leader: Some(raft_leader),
                 renewal_roster_pin,
+                leader_renewal_enabled,
                 bootstrap_options,
                 member: false,
                 control_join_role,
@@ -467,6 +484,7 @@ impl Monitor {
                 reason: LeaderUnknown::NotReplicated,
             }),
             renewal_roster_pin: None,
+            leader_renewal_enabled: None,
             bootstrap_options: None,
             member: true,
             control_join_role: None,
@@ -618,9 +636,14 @@ pub(crate) fn inspect(state: &Path, runtime: &Path) -> Result<Value, Failure> {
         .and_then(|report| report.bootstrap_options)
     {
         status["bootstrapOptions"] = json!(options);
-        if !options.ordinary_renewal {
-            status["containerPlacement"] = container_renewal_disabled_status();
-        }
+    }
+    if report
+        .as_ref()
+        .filter(|_| live)
+        .and_then(|report| report.leader_renewal_enabled)
+        == Some(false)
+    {
+        status["containerPlacement"] = container_renewal_disabled_status();
     }
     if let Some(loss_timing) = report
         .as_ref()
@@ -836,8 +859,9 @@ mod tests {
                 raft_running: Some(true),
                 raft_leader: None,
                 renewal_roster_pin: None,
+                leader_renewal_enabled: Some(false),
                 bootstrap_options: Some(BootstrapOptions {
-                    ordinary_renewal: false,
+                    ordinary_renewal: true,
                     protected_host_failover: false,
                     lab_loss_timing: true,
                 }),
@@ -1024,6 +1048,7 @@ mod tests {
                 raft_running: Some(true),
                 raft_leader: Some(leader),
                 renewal_roster_pin: None,
+                leader_renewal_enabled: None,
                 bootstrap_options: None,
                 member: false,
                 control_join_role: None,

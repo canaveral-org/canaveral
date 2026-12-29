@@ -150,6 +150,10 @@ impl ControlRenewalGate {
 }
 
 impl ConsensusGate for ControlRenewalGate {
+    fn ordinary_renewal_enabled(&self) -> bool {
+        self.feature.enabled()
+    }
+
     fn lease_aware_membership(&self) -> bool {
         self.feature == OrdinaryRenewal::LeaseAware
     }

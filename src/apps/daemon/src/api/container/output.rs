@@ -25,13 +25,7 @@ pub(super) async fn get<S: Store>(
         .map_err(|_| ErrorCode::InvalidRequest)?;
     let Some(output) = output else {
         let mut service = read(state, actor, QueryKind::Get(Subject::Object(object))).await?;
-        mark_renewal_disabled(
-            &mut service,
-            state
-                .diagnostics
-                .as_ref()
-                .and_then(|d| d.container_renewal_enabled),
-        );
+        explain_renewal(state, &mut service).await;
         return resource_response(StatusCode::OK, Resource::Permanent(service), None);
     };
     let service = read(state, actor, QueryKind::ServiceOutput(object)).await?;
@@ -43,13 +37,7 @@ pub(super) async fn get<S: Store>(
         })
     })
     .await?;
-    mark_renewal_disabled(
-        &mut service,
-        state
-            .diagnostics
-            .as_ref()
-            .and_then(|d| d.container_renewal_enabled),
-    );
+    explain_renewal(state, &mut service).await;
     // Before the escaping, which leaves one line without any breaks.
     let unwritable = super::unwritable::folders(&tails);
     for entry in &mut tails {
@@ -68,23 +56,44 @@ pub(super) async fn get<S: Store>(
     Ok(response)
 }
 
-fn mark_renewal_disabled(service: &mut PermanentResource, enabled: Option<bool>) {
-    if enabled != Some(false) || service.state != PermanentState::Desired {
+async fn explain_renewal<S: Store>(state: &State<S>, service: &mut PermanentResource) {
+    if !waiting_for_renewal(service) {
         return;
     }
-    let PermanentConfig::Service(config) = &service.spec.workload else {
-        return;
-    };
-    if config.stopped
+    if let Some(probe) = state
+        .diagnostics
+        .as_ref()
+        .and_then(|d| d.container_renewal_enabled)
+    {
+        mark_renewal_disabled(service, probe(&state.store).await.ok().flatten());
+    }
+}
+
+fn waiting_for_renewal(service: &PermanentResource) -> bool {
+    if service.state != PermanentState::Desired
         || service
+            .conditions
+            .iter()
+            .any(|condition| condition.kind == PermanentConditionType::PlacementBlocked)
+    {
+        return false;
+    }
+    let PermanentConfig::Service(config) = &service.spec.workload else {
+        return false;
+    };
+    !config.stopped
+        && service
             .observed
             .iter()
             .filter(|copy| {
                 copy.generation == service.generation && copy.state == ReplicaState::Ready
             })
             .count()
-            >= usize::from(config.replicas)
-    {
+            < usize::from(config.replicas)
+}
+
+fn mark_renewal_disabled(service: &mut PermanentResource, enabled: Option<bool>) {
+    if enabled != Some(false) || !waiting_for_renewal(service) {
         return;
     }
     let mut condition = PermanentConditionType::PlacementBlocked.condition();
@@ -475,6 +484,41 @@ mod tests {
             service.conditions[0].message.as_deref(),
             Some(crate::CONTAINER_RENEWAL_DISABLED)
         );
+    }
+
+    #[tokio::test]
+    async fn service_show_uses_the_leader_mode_without_hiding_capacity() {
+        for blocked in [false, true] {
+            let mut fixture = placed().await;
+            let state = Arc::get_mut(&mut fixture.state).unwrap();
+            state
+                .diagnostics
+                .as_mut()
+                .unwrap()
+                .container_renewal_enabled = Some(|_| Box::pin(async { Ok(Some(false)) }));
+            if blocked {
+                drop(fixture.store);
+                let mut condition = PermanentConditionType::PlacementBlocked.condition();
+                condition.reason = "no_eligible_host".into();
+                Arc::get_mut(&mut state.store)
+                    .unwrap()
+                    .service
+                    .conditions
+                    .push(condition);
+            }
+            let response = get(state, state.store.reader, state.store.object, None)
+                .await
+                .unwrap();
+            let bytes = to_bytes(response.into_body(), 16 * 1024).await.unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            let reason = if blocked {
+                "no_eligible_host"
+            } else {
+                "ordinary_renewal_disabled"
+            };
+            assert_eq!(body["conditions"][0]["reason"], reason);
+            assert_eq!(body["conditions"].as_array().unwrap().len(), 1);
+        }
     }
 
     async fn placed() -> Placed {
