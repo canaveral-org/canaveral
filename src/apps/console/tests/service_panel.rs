@@ -378,6 +378,7 @@ async fn with_filling_volume(
     let answer = |operation: &str, body| fixture.api.reply(operation, FakeResponse::new(200, body));
     answer("listRoutes", common::routes());
     answer("listVolumes", common::filling_volumes(free, 2));
+    fixture.answer_secrets();
     answer("listServices", common::service_resources());
     answer("getServiceMetrics", common::no_use());
     let service = common::healthy_service();
@@ -816,7 +817,7 @@ async fn a_new_secret_is_given_to_the_service_and_never_shown(cx: &mut TestAppCo
     expect(&tree, &[secret_words::NONE, secret_words::NEW]);
     assert!(!tree.contains(secret_words::USE), "{tree}");
 
-    click(cx, window, "new-secret");
+    common::click_far(cx, window, "new-secret");
     typed(cx, window, "Database Password");
     press(cx, window, &["tab"]);
     typed(cx, window, "made up value ");
@@ -944,7 +945,7 @@ async fn a_secret_of_the_project_is_given_and_taken_away(cx: &mut TestAppContext
     let service = common::healthy_service();
     let secrets = FakeResponse::new(200, common::secrets(3));
     let window = with_secrets(cx, &fixture, service.clone(), secrets).await;
-    click(cx, window, "use-secret");
+    common::click_far(cx, window, "use-secret");
     expect(&said(cx, window), &["database-password", "mail-key"]);
     click(cx, window, "submit");
     expect(&said(cx, window), &[&errors::SECRET_MISSING.what]);
