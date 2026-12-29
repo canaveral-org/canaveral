@@ -224,11 +224,15 @@ pub fn headline(map: &ClusterMap, work: &Work, concerns: &[Concern]) -> (Tone, S
         return (tone, says);
     }
     let unsure = says == map_text::NO_ATTENTION;
+    let says = match (all, unsure) {
+        (true, _) => says,
+        (false, true) => text::SEEN_NO_ATTENTION.into(),
+        (false, false) => text::SEEN_HEALTHY.into(),
+    };
     match addresses(work) {
         Some(but) if unsure => (Tone::Busy, format!("{says}, but {but}")),
         Some(but) => (Tone::Busy, text::healthy_but(all, but)),
-        None if all || unsure => (tone, says),
-        None => (tone, text::SEEN_HEALTHY.into()),
+        None => (tone, says),
     }
 }
 
@@ -404,7 +408,10 @@ mod tests {
         let both = [node(TWO, "Two", 1_100), silent];
         let calm = (Tone::Active, map_text::NO_ATTENTION.into());
         assert_eq!(says(&both, &nothing), calm);
-        assert_eq!(says(&both, &hidden), calm);
+        let seen = (Tone::Active, text::SEEN_NO_ATTENTION.into());
+        assert_eq!(says(&both, &hidden), seen);
+        let but = "Nothing needs attention, but not every address is ready";
+        assert_eq!(says(&both, &site("http", "pending")).1, but);
         // Its copy has not said yet that it runs.
         let work = Work {
             services: vec![api(vec![on(TWO)], vec![], json!([]))],
