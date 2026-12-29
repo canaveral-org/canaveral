@@ -92,6 +92,7 @@ impl Fixture {
                 .unwrap(),
             ),
             dispatch: None,
+            no_room: false,
         };
         Self {
             work,
@@ -152,8 +153,8 @@ impl Fixture {
                         architecture: "aarch64".into(),
                         replicas: 1,
                         containers: vec![],
-                        engine: None,
                         stopped: false,
+                        internet_access: false,
                     }),
                 },
                 version: 1,
@@ -187,6 +188,7 @@ impl Fixture {
                 },
             },
             restart_due: false,
+            drained: false,
             granted_volumes: state
                 .copy
                 .attachment
@@ -304,6 +306,7 @@ impl Store for Fixture {
                     drift: None,
                     usage: None,
                     restored_from: None,
+                    snapshot_schedule: None,
                     id: object.id,
                     project: object.collection.project().unwrap(),
                     spec: VolumeSpec {

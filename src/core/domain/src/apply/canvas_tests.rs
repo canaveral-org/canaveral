@@ -22,9 +22,7 @@ impl Fixture {
                 spec: DatabaseSpec {
                     name: format!("database-{number}"),
                     engine: DatabaseEngine::Sqlite,
-                    server: None,
                 },
-                launch: None,
             };
             assert!(matches!(
                 self.send(self.owner, None, create),
@@ -72,11 +70,11 @@ fn a_move_keeps_every_other_block_where_it_is_for_everyone() {
     assert_eq!(f.place(f.owner, &first), Applied::Empty);
     assert_eq!(f.place(f.owner, &[database(771, 680, 10)]), Applied::Empty);
     let expected = vec![database(770, -20, 40), database(771, 680, 10)];
-    for actor in [f.owner, f.member, f.viewer] {
-        assert_eq!(f.places(actor), Ok(expected.clone()));
-    }
+    assert_eq!(f.places(f.owner), Ok(expected.clone()));
 
+    // The places name services and databases, which only an admin may see.
     for actor in [f.member, f.viewer] {
+        assert_eq!(f.places(actor), Err(ErrorCode::Forbidden));
         assert_eq!(
             f.place(actor, &[database(770, 0, 0)]),
             Applied::Rejected(ErrorCode::Forbidden)
@@ -102,6 +100,7 @@ fn only_what_the_project_holds_keeps_a_place() {
         block(CanvasKind::Vm, 770, 680, 0),
         block(CanvasKind::Route, 770, 680, 0),
         block(CanvasKind::Volume, 770, 680, 0),
+        block(CanvasKind::Secret, 770, 680, 0),
     ];
     assert_eq!(f.place(f.owner, &moved), Applied::Empty);
     assert_eq!(f.places(f.owner), Ok(moved[..2].to_vec()));
@@ -161,9 +160,7 @@ fn moving_blocks_leaves_room_for_every_other_change() {
         spec: DatabaseSpec {
             name: "database-772".into(),
             engine: DatabaseEngine::Sqlite,
-            server: None,
         },
-        launch: None,
     };
     assert!(matches!(
         f.send(f.owner, None, create),

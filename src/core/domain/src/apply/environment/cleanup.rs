@@ -276,7 +276,7 @@ fn sweep(
     let kept = if state.counted_from.is_some() {
         keep(tx, at, waiting).map_err(projection_failure)?
     } else {
-        None
+        Vec::new()
     };
     state = queue(tx)?;
     state.kept = kept;

@@ -1,12 +1,17 @@
 //! What the Nodes and Node screens say: the nodes, their capacity, their
 //! configuration and the defaults for joining nodes.
 
+use std::{borrow::Cow, collections::HashMap};
+
 use canaveral_sdk::types::{
-    BucketUsage, Node, NodeBudgets, NodeDefaults, NodeInventoryPlatform, NodeRoles, NodeState,
+    BucketUsage, Id, Node, NodeBudgets, NodeDefaults, NodeInventoryPlatform, NodeRoles, NodeState,
     NodeTenancy, NodeUsage, ResourceAmounts,
 };
 
-use super::{super::format, NO, YES};
+use super::{
+    super::{errors::Wording, format},
+    NO, YES,
+};
 
 pub const LOADING_NODE: &str = "Loading the machine…";
 pub const LOADING_USAGE: &str = "Loading the room…";
@@ -15,6 +20,7 @@ pub const CAPACITY_SECTION: &str = "Room";
 pub const CAPACITY_INTRO: &str =
     "Each budget beside what is reserved in it and what is free, at one revision of the ledger.";
 pub const NONE: &str = "None";
+pub const NO_LIMIT: &str = "No limit";
 
 /// What a person who is not an operator sees instead of the nodes.
 pub fn operator_only() -> Vec<String> {
@@ -31,6 +37,23 @@ pub fn state(state: &NodeState) -> &str {
         NodeState::Removed => "Removed",
         // A state that this version does not know, as the API names it.
         other => other.as_str(),
+    }
+}
+
+/// The names of machines by their ID, for a record that has only IDs. One
+/// that is not known, such as a machine removed since, is shown by its ID.
+#[derive(Default)]
+pub struct Names(HashMap<Id, String>);
+
+impl FromIterator<(Id, String)> for Names {
+    fn from_iter<T: IntoIterator<Item = (Id, String)>>(names: T) -> Self {
+        Self(names.into_iter().collect())
+    }
+}
+
+impl Names {
+    pub fn of(&self, id: Id) -> String {
+        self.0.get(&id).cloned().unwrap_or_else(|| id.to_string())
     }
 }
 
@@ -65,16 +88,28 @@ fn tenancy(tenancy: &NodeTenancy) -> String {
     }
 }
 
-/// Resource amounts in a few words, such as "4 CPUs, 8.0 GiB memory, 100.0
-/// GiB disk, 0 bytes GPU memory".
+/// Resource amounts in a few words, such as "4 CPUs, 8 GB memory, 100
+/// GB disk, 0 bytes GPU memory". The largest amount that the API accepts
+/// stands for no limit.
 pub fn amounts(amounts: &ResourceAmounts) -> String {
-    format!(
-        "{}, {} memory, {} disk, {} GPU memory",
-        format::cpu(amounts.cpu_millicores),
-        format::bytes(amounts.memory_bytes),
-        format::bytes(amounts.disk_bytes),
-        format::bytes(amounts.gpu_memory_bytes)
-    )
+    let sizes = [
+        (amounts.memory_bytes, "memory"),
+        (amounts.disk_bytes, "disk"),
+        (amounts.gpu_memory_bytes, "GPU memory"),
+    ];
+    let unlimited = |amount: &u64| *amount == format::MAX_AMOUNT;
+    if unlimited(&amounts.cpu_millicores) && sizes.iter().all(|(size, _)| unlimited(size)) {
+        return NO_LIMIT.into();
+    }
+    let cpu = match amounts.cpu_millicores {
+        format::MAX_AMOUNT => "any number of CPUs".into(),
+        millicores => format::cpu(millicores),
+    };
+    let sizes = sizes.map(|(size, name)| match size {
+        format::MAX_AMOUNT => format!("any amount of {name}"),
+        size => format!("{} {name}", format::bytes(size)),
+    });
+    format!("{cpu}, {}", sizes.join(", "))
 }
 
 fn list(items: &[String]) -> String {
@@ -127,7 +162,7 @@ pub fn facts(node: &Node) -> Vec<(&'static str, String)> {
 }
 
 /// The kind of processor, which decides what images run there.
-fn processor(architecture: &str) -> String {
+pub fn processor(architecture: &str) -> String {
     match architecture {
         "x86_64" | "amd64" => "Intel or AMD, 64-bit".into(),
         "aarch64" | "arm64" => "ARM, 64-bit".into(),
@@ -149,7 +184,7 @@ pub fn fields(node: &Node) -> Vec<(&'static str, String)> {
     let identity = &cluster.identity;
     let mut fields = vec![
         ("Name", node.name.clone()),
-        ("Node ID", node.id.to_string()),
+        ("Machine ID", node.id.to_string()),
         ("State", state(&cluster.state).into()),
         ("Roles", roles(&cluster.roles)),
         ("Tenancy", tenancy(&cluster.tenancy)),
@@ -244,7 +279,7 @@ pub fn fields(node: &Node) -> Vec<(&'static str, String)> {
             match &identity.certificate_issuer {
                 Some(Some(issuer)) => {
                     format!(
-                        "Node {}, authority {}",
+                        "Machine {}, authority {}",
                         issuer.node_id, issuer.ca_fingerprint
                     )
                 }
@@ -377,9 +412,39 @@ pub fn about(node: &Node) -> String {
     format!("Machine: {}", node.name)
 }
 
+pub const EMPTY: &str = "Empty this machine";
+pub const EMPTY_INTRO: &str =
+    "Nothing new starts here. An app moves once another machine has room for it.";
+pub const MOVES: &str = "Moves without stopping";
+/// Its copy here does not wait until one on another machine is healthy.
+pub const MOVES_UNWELL: &str = "May stop, because it is not healthy now";
+pub const STOPS: &str = "Stops, because its data is here";
+pub const RESTARTS: &str = "Stops until another machine has room for it";
+pub const VMS_STOP: &str =
+    "Virtual machines here stop at once. To start again, they need room on another machine.";
+pub const VMS_WITH_DISKS_STOP: &str = "Virtual machines here stop at once. One with a disk here starts again only when this machine is used again. Others need room on another machine.";
+/// Taking an address away is final and emptying a machine is not, so it keeps
+/// those it has.
+pub const ADDRESSES_STAY: &str =
+    "Public addresses on this machine keep working until you turn it off.";
+pub const USE_AGAIN: &str = "Use this machine again";
+pub const USE_AGAIN_INTRO: &str = "New work can come here again. What stopped here starts again.";
+/// The installation did not say that it empties the machine. It never does
+/// while it can have protected virtual machines that not every control node can
+/// move.
+pub const EMPTY_UNAVAILABLE: Wording = Wording {
+    what: Cow::Borrowed("The installation did not confirm this."),
+    then: Cow::Borrowed("Try again. If you use protected virtual machines, first update every machine that runs the cluster."),
+};
+/// An earlier version empties only machines that have nothing but virtual
+/// machines.
+pub const EMPTY_NEEDS_UPDATE: Wording = Wording {
+    what: Cow::Borrowed("This installation cannot empty a machine with apps yet."),
+    then: Cow::Borrowed("Update the installation, then try again."),
+};
 pub const REMOVE: &str = "Remove";
 pub const REMOVE_TITLE: &str = "Remove the machine";
-pub const REMOVE_INTRO: &str = "The machine leaves the installation and must join again to come back. The installation refuses while work is reserved on it.";
+pub const REMOVE_INTRO: &str = "The machine leaves the installation and must join again to come back. While something runs on it, it cannot be removed: empty it first.";
 pub const FORCE_REMOVE: &str = "Remove with reservations";
 pub const FORCE_REMOVE_TITLE: &str = "Remove the machine with its reservations";
 pub const FORCE_REMOVE_INTRO: &str = "The machine leaves the installation even though work is reserved on it. Its apps lose their permission to run and stop within minutes, but nothing here confirms that they did. What they have reserved stays recorded until it is released, and the copies of volumes on it count as outdated. The machine can join again only when neither is left.";
@@ -440,23 +505,40 @@ mod tests {
             fields[1],
             (
                 "Permanent memory",
-                "2.0 GiB reserved of 8.0 GiB, 6.0 GiB free".into()
+                "2 GB reserved of 8 GB, 6 GB free".into()
             )
         );
         assert_eq!(
             fields[5],
             (
                 "Ephemeral memory",
-                "0 bytes reserved of 4.0 GiB, 4.0 GiB free".into()
+                "0 bytes reserved of 4 GB, 4 GB free".into()
             )
         );
         assert_eq!(
             fields[8],
             (
                 "Headroom",
-                "0.5 CPUs, 1.0 GiB memory, 10.0 GiB disk, 0 bytes GPU memory".into()
+                "0.5 CPU, 1 GB memory, 10 GB disk, 0 bytes GPU memory".into()
             )
         );
         assert_eq!(fields[9], ("Ledger revision", "7".into()));
+    }
+
+    #[test]
+    fn the_largest_amount_means_no_limit() {
+        let max = format::MAX_AMOUNT;
+        let mut limit = ResourceAmounts {
+            cpu_millicores: max,
+            memory_bytes: max,
+            disk_bytes: max,
+            gpu_memory_bytes: max,
+        };
+        assert_eq!(amounts(&limit), NO_LIMIT);
+        limit.memory_bytes = 1 << 30;
+        assert_eq!(
+            amounts(&limit),
+            "any number of CPUs, 1 GB memory, any amount of disk, any amount of GPU memory"
+        );
     }
 }

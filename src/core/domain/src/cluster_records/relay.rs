@@ -147,6 +147,7 @@ fn node_bound(actor: NodeActor, command: &CommandV2) -> Option<RelayAuthority> {
         // The lease may be on any node; the domain checks the actor's active
         // control role.
         Mutation::AdmitEphemeral { .. }
+        | Mutation::AdmitOfferedEphemeral { .. }
         | Mutation::ExpireEphemeral { .. }
         | Mutation::NoticeEphemeralPreemption { .. }
         | Mutation::CancelEphemeralPreemption { .. }
@@ -169,6 +170,7 @@ fn node_bound(actor: NodeActor, command: &CommandV2) -> Option<RelayAuthority> {
         | Mutation::ReportVolume { .. }
         | Mutation::ReportVolumeUsage { .. }
         | Mutation::ReportVolumeSnapshot { .. }
+        | Mutation::RunVolumeSnapshotSchedule { .. }
         | Mutation::RefreshPermanentVolumes { .. } => Some(RelayAuthority::OwnNode),
         Mutation::GrantVolumeAttachments { work } => {
             (work.node() == actor).then_some(RelayAuthority::OwnNode)
@@ -269,6 +271,7 @@ fn credential_authorized(mutation: &Mutation) -> bool {
         | Mutation::AdvanceClock { .. }
         | Mutation::RemotePlacement { .. }
         | Mutation::AdmitEphemeral { .. }
+        | Mutation::AdmitOfferedEphemeral { .. }
         | Mutation::ReadyEphemeral { .. }
         | Mutation::ExpireEphemeral { .. }
         | Mutation::NoticeEphemeralPreemption { .. }
@@ -293,6 +296,7 @@ fn credential_authorized(mutation: &Mutation) -> bool {
         | Mutation::ReportVolume { .. }
         | Mutation::ReportVolumeUsage { .. }
         | Mutation::ReportVolumeSnapshot { .. }
+        | Mutation::RunVolumeSnapshotSchedule { .. }
         | Mutation::RefreshPermanentVolumes { .. }
         | Mutation::GrantVolumeAttachments { .. } => false,
         // `relay_authority` unwraps a relative lifetime before this match.
@@ -346,16 +350,20 @@ fn credential_authorized(mutation: &Mutation) -> bool {
         | Mutation::EditPermanent { .. }
         | Mutation::DeletePermanent { .. }
         | Mutation::ManagePermanent { .. }
+        | Mutation::ShowApp { .. }
+        | Mutation::HideApp { .. }
+        | Mutation::SetAppFavourite { .. }
+        | Mutation::ReportApp { .. }
+        | Mutation::ClearAppReport { .. }
         | Mutation::CreateDatabase { .. }
         | Mutation::BindDatabase { .. }
-        | Mutation::SetDatabaseRunning { .. }
-        | Mutation::DeleteDatabase { .. }
         | Mutation::CreateSecret { .. }
         | Mutation::ReplaceSecret { .. }
         | Mutation::DeleteSecret { .. }
         | Mutation::CreateVolume { .. }
         | Mutation::CreateVolumeSnapshot { .. }
         | Mutation::DeleteVolumeSnapshot { .. }
+        | Mutation::SetVolumeSnapshotSchedule { .. }
         | Mutation::GrowVolume { .. }
         | Mutation::EditVolume { .. }
         | Mutation::ManageVolume { .. }

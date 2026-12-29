@@ -248,6 +248,13 @@ pub(crate) fn running(raft: &Node) -> bool {
     metrics.running_state.is_ok() && metrics.state != openraft::ServerState::Shutdown
 }
 
+/// Returns once Raft has ended. It ends for good when the store fails to read
+/// or write, or refuses a change.
+pub(crate) async fn stopped(raft: &Node) {
+    let mut changes = raft.metrics();
+    while running(raft) && changes.changed().await.is_ok() {}
+}
+
 pub(crate) fn local_role_term(raft: &Node) -> (&'static str, u64) {
     let metrics = raft.metrics();
     let metrics = metrics.borrow_watched();
@@ -1144,7 +1151,7 @@ impl RaftStateMachine<Types> for Backend {
                                         )
                                 }
                             };
-                            Some(if database.gate().is_some_and(|(_, gate)| gate.requires_leader_proof(&command) || gate.requires_single_voter(&command) || gate.is_renewal(&command) || gate.loss_subject(&command).is_some()) {
+                            Some(if database.gate().is_some_and(|(_, gate)| gate.requires_leader_proof(&command) || gate.clock_bound(&command) || gate.requires_single_voter(&command) || gate.is_renewal(&command) || gate.loss_subject(&command).is_some()) {
                                 // A command that needs leader proof applies
                                 // only through its confirmation entry.
                                 crate::replication::rejected_leader_command()
@@ -1182,13 +1189,14 @@ impl RaftStateMachine<Types> for Backend {
                                 let (_, gate) = database.gate().ok_or(StoreError::Unavailable)?;
                                 let renewal = gate.is_renewal(&request.command);
                                 let loss = gate.loss_subject(&request.command);
-                                let single_voter = crate::replication::single_voter_command(gate.as_ref(), &request.command);
-                                if !gate.requires_leader_proof(&request.command) && !single_voter && !renewal && loss.is_none() {
+                                let clock_bound = crate::replication::clock_bound(gate.as_ref(), &request.command);
+                                let single_voter = gate.requires_single_voter(&request.command);
+                                if !gate.requires_leader_proof(&request.command) && !clock_bound && !single_voter && !renewal && loss.is_none() {
                                     return Err(StoreError::Unavailable);
                                 }
                                 if single_voter {
                                     let membership: Membership = raft_state(&tx, MEMBERSHIP)?.ok_or(StoreError::Corrupt)?;
-                                    if !matches!(membership.get_joint_config().as_slice(), [voters] if voters.len() == 1) {
+                                    if !crate::replication::votes_alone(&membership) {
                                         previous = Some(entry.log_id);
                                         responses.push((Some(crate::replication::rejected_leader_command()), responder));
                                         continue;
@@ -1223,6 +1231,7 @@ impl RaftStateMachine<Types> for Backend {
                                     outcome
                                 } else if let Some(subject) = loss {
                                     if !loss_operation || renewal
+                                        || clock_bound
                                         || single_voter
                                         || !crate::replication::loss_history::loss_apply_eligible(&tx, subject, request.authority)?
                                         || !gate.validate_loss_target(subject, &request.command, &rows)
@@ -1580,12 +1589,21 @@ enum EncodedCommand {
     LevelOrder {
         level_order: RuleCommand,
     },
+    // Schema 78 recognizes the environment variable of a secret in raw service
+    // patches.
+    SecretVariables {
+        secret_variables: RuleCommand,
+    },
+    // Schema 72 recognizes the internet access of a service in raw patches.
+    ServiceInternet {
+        service_internet: RuleCommand,
+    },
     // Before schema 71 a drain of a host with services was refused. Keep
     // that answer for the entries that were logged then.
     HostDrain {
         host_drain: RuleCommand,
     },
-    // Schema 70 recognizes a stopped VM and its SSH keys in raw VM patches.
+    // Schema 69 recognizes a stopped VM and its SSH keys in raw VM patches.
     VmSettings {
         vm_settings: RuleCommand,
     },
@@ -1680,6 +1698,11 @@ impl From<EncodedCommand> for Prepared {
                 forwarded_by: route_redirects.forwarded_by,
                 rules: CommandRules::RouteRedirects,
             },
+            EncodedCommand::SecretVariables { secret_variables } => Self::Command {
+                command: Box::new(secret_variables.command),
+                forwarded_by: secret_variables.forwarded_by,
+                rules: CommandRules::SecretVariables,
+            },
             EncodedCommand::VmSettings { vm_settings } => Self::Command {
                 command: Box::new(vm_settings.command),
                 forwarded_by: vm_settings.forwarded_by,
@@ -1699,6 +1722,11 @@ impl From<EncodedCommand> for Prepared {
                 command: Box::new(service_inputs.command),
                 forwarded_by: service_inputs.forwarded_by,
                 rules: CommandRules::ServiceInputs,
+            },
+            EncodedCommand::ServiceInternet { service_internet } => Self::Command {
+                command: Box::new(service_internet.command),
+                forwarded_by: service_internet.forwarded_by,
+                rules: CommandRules::ServiceInternet,
             },
             EncodedCommand::HostDrain { host_drain } => Self::Command {
                 command: Box::new(host_drain.command),
@@ -1806,6 +1834,16 @@ impl From<Prepared> for EncodedCommand {
             Prepared::Command {
                 command,
                 forwarded_by,
+                rules: CommandRules::SecretVariables,
+            } => Self::SecretVariables {
+                secret_variables: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
                 rules: CommandRules::VmSettings,
             } => Self::VmSettings {
                 vm_settings: RuleCommand {
@@ -1839,6 +1877,16 @@ impl From<Prepared> for EncodedCommand {
                 rules: CommandRules::ServiceInputs,
             } => Self::ServiceInputs {
                 service_inputs: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::ServiceInternet,
+            } => Self::ServiceInternet {
+                service_internet: RuleCommand {
                     forwarded_by,
                     command: *command,
                 },

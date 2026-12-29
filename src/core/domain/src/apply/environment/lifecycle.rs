@@ -64,10 +64,38 @@ pub(super) fn put_request(plan: &mut Plan, request: EphemeralRequest) -> Decisio
     Ok(())
 }
 
+/// Raise the version of a request that may still run on its node past what the
+/// control node before a restore can have used. The node keeps the last version
+/// it saw and refuses an older one, also to end the lease. `None` when no node
+/// has the request.
+pub(in crate::apply) fn raise_version(
+    reader: &impl Reader,
+    object: Object,
+    margin: u64,
+) -> Decision<Option<Plan>> {
+    let Some(Record::Resource(Resource::Ephemeral(mut value))) =
+        reader.get(&RecordKey::Subject(Subject::Object(object)))?
+    else {
+        return Ok(None);
+    };
+    if value.lease.is_none() || value.state == EphemeralState::Destroyed {
+        return Ok(None);
+    }
+    value.version = value
+        .version
+        .checked_add(margin)
+        .filter(|version| *version <= MAX_API_INTEGER)
+        .ok_or(StoreError::Corrupt)?;
+    let mut plan = Plan::new(Applied::Empty);
+    plan.upsert(Subject::Object(object), Resource::Ephemeral(value));
+    Ok(Some(plan))
+}
+
 pub(in crate::apply) fn internal_command(mutation: &Mutation) -> bool {
     matches!(
         mutation,
         Mutation::AdmitEphemeral { .. }
+            | Mutation::AdmitOfferedEphemeral { .. }
             | Mutation::ReadyEphemeral { .. }
             | Mutation::FailEphemeral { .. }
             | Mutation::ExpireEphemeral { .. }
@@ -206,6 +234,27 @@ pub(in crate::apply) fn assigned(
         }
         _ => Err(StoreError::Corrupt.into()),
     }
+}
+
+/// Every request that still holds capacity on `node`, ended ones included
+/// until the node confirms that they are gone.
+pub(in crate::apply) fn on_node(
+    reader: &impl Reader,
+    node: NodeActor,
+) -> Decision<Vec<EphemeralRequest>> {
+    let ledger = mutation::cluster_view::ledger(&OwnerView::reader(reader), node.node_id)?;
+    let mut found = Vec::new();
+    for (id, reservation) in &ledger.reservations {
+        if reservation.bucket != Bucket::Ephemeral {
+            continue;
+        }
+        if let Some(value) = assigned(reader, *id)? {
+            if value.lease.is_some_and(|lease| lease.node == node) {
+                found.push(value);
+            }
+        }
+    }
+    Ok(found)
 }
 
 pub(in crate::apply) fn fence_lease(
@@ -379,8 +428,14 @@ pub(in crate::apply) fn prepare(
             records::stage(&mut plan, QueueKey, queue);
             put_request(&mut plan, value)?;
         }
-        Mutation::AdmitEphemeral { expected, lease_id } => {
-            if choose(reader, at, order)? != Some(*expected) {
+        Mutation::AdmitEphemeral { expected, lease_id }
+        | Mutation::AdmitOfferedEphemeral { expected, lease_id } => {
+            let holds = if matches!(command.mutation, Mutation::AdmitEphemeral { .. }) {
+                choose(reader, at, order)? == Some(*expected)
+            } else {
+                still_admissible(reader, at, expected)?
+            };
+            if !holds {
                 return Err(ErrorCode::EphemeralAdmissionChanged.into());
             }
             let mut value = live(

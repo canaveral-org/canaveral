@@ -6,13 +6,19 @@
 #[cfg(unix)]
 mod config;
 #[cfg(unix)]
+mod host_keeper;
+#[cfg(unix)]
 mod host_network;
+#[cfg(unix)]
+mod host_runtime;
 #[cfg(any(feature = "installer", all(unix, test)))]
 mod install_cli;
 #[cfg(unix)]
 mod local_cli;
 #[cfg(unix)]
 mod local_status;
+#[cfg(unix)]
+mod microvm_scheduler;
 #[cfg(unix)]
 mod node_enrolment;
 #[cfg(unix)]
@@ -24,6 +30,10 @@ mod registry_fixture;
 mod remote_placement;
 #[cfg(unix)]
 mod service_secrets;
+#[cfg(unix)]
+mod state_backup;
+#[cfg(all(feature = "installer", target_os = "linux"))]
+mod takeover;
 
 #[cfg(unix)]
 use clap::{CommandFactory, Parser};
@@ -54,6 +64,37 @@ fn main() -> ExitCode {
                 return run_supervisor(command);
             }
         }
+    }
+    // Canaveral OS starts this with rights that the daemon does not have. It
+    // reads no arguments, environment or configuration.
+    #[cfg(target_os = "linux")]
+    if std::env::args_os().skip(1).eq(["--machine-control"]) {
+        use std::io::Write;
+        return match canaverald::node_system::serve_boundary() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                let _ = writeln!(std::io::stderr(), "refused a request: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    // Canaveral OS starts this too, as an account without rights. Standard input
+    // is the socket that it listens on.
+    #[cfg(target_os = "linux")]
+    if std::env::args_os().skip(1).eq(["--machine-direct"]) {
+        use std::io::Write;
+        return match serve_direct() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                let _ = writeln!(std::io::stderr(), "direct access is off: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    // The daemon starts itself as the helper that keeps a borrowed simulator
+    // to its deadline.
+    if let Some(code) = canaveral_mobile_native::lease_helper() {
+        return code;
     }
     // This installer probe must bypass CLI environment and config parsing.
     if std::env::args_os().skip(1).eq(["--state-format-version"]) {
@@ -108,6 +149,25 @@ where
         // The default reports a failed write with `eprintln!`.
         .log_internal_errors(false)
         .finish()
+}
+
+/// Serves the operators that reach this machine without its cluster.
+#[cfg(target_os = "linux")]
+#[tokio::main(flavor = "current_thread")]
+async fn serve_direct() -> std::io::Result<()> {
+    use canaverald::node_system::{direct::Door, SOCKET};
+    use std::os::fd::AsFd;
+    let _ = tracing::subscriber::set_global_default(supervisor_logger(std::io::stderr));
+    let folder = std::env::var_os("CREDENTIALS_DIRECTORY")
+        .ok_or_else(|| std::io::Error::other("the system gave no keys"))?;
+    let door = Door::read(std::path::Path::new(&folder))?;
+    let socket = std::io::stdin().as_fd().try_clone_to_owned()?;
+    let listener = std::net::TcpListener::from(socket);
+    listener.set_nonblocking(true)?;
+    let listener = tokio::net::TcpListener::from_std(listener)?;
+    let router = canaverald::machine_router(door.machine, std::path::Path::new(SOCKET));
+    door.serve(listener, router).await;
+    Ok(())
 }
 
 /// Prints the API contract this build serves and nothing else.
@@ -299,7 +359,7 @@ fn main() -> ExitCode {
     }
 
     let args = Args::parse();
-    match args.command.run() {
+    match args.command.run(None) {
         Ok(_) => ExitCode::SUCCESS,
         Err(error) => {
             match args.output {

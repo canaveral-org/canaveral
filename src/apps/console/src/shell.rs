@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use canaveral_sdk::types::Me;
+use canaveral_sdk::types::Id;
 use gpui_kit::{
     div, prelude::FluentBuilder as _, Action as _, AnyElement, App, AppContext as _, Context,
     Entity, FocusHandle, InteractiveElement as _, IntoElement, KeyBinding,
@@ -11,12 +11,14 @@ use gpui_kit::{
 };
 
 use crate::{
-    api::Session,
-    kit::{self, Icon, Place, Symbol},
+    api::{self, Live, Session},
+    kit::{self, app_menu::AppMenus, Icon, Place, Symbol},
     model::{
+        apps::{self, ProjectApps},
         history::History,
+        live::LiveState,
         look::Tone,
-        route::{Area, Route, AREAS},
+        route::{Area, Audience, Route, AREAS},
         session::Session as State,
         text,
     },
@@ -25,7 +27,18 @@ use crate::{
     },
 };
 
-gpui_kit::actions!(console, [GoBack, GoForward, Quit]);
+gpui_kit::actions!(
+    console,
+    [
+        GoBack,
+        GoForward,
+        LargerText,
+        OpenMenus,
+        Quit,
+        SmallerText,
+        UsualText
+    ]
+);
 
 /// Goes to a screen.
 #[derive(Clone, Debug, PartialEq, gpui_kit::Action)]
@@ -34,15 +47,36 @@ pub struct GoTo(pub Route);
 
 const CONTEXT: &str = "Shell";
 
+/// Everywhere but on a canvas, where the same keys look closer.
+const OFF_CANVAS: &str = "!Canvas";
+
 /// Binds the keys and sets the application menu. The menu shows each key.
 /// `secondary` is Command on macOS and Control elsewhere.
 pub(crate) fn init(cx: &mut App) {
     cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.on_action(|_: &LargerText, cx| step_text(true, cx));
+    cx.on_action(|_: &SmallerText, cx| step_text(false, cx));
+    cx.on_action(|_: &UsualText, cx| set_text(100, cx));
     let mut keys = vec![
         ("secondary-q".into(), Quit.boxed_clone(), None),
+        ("f10".into(), OpenMenus.boxed_clone(), Some(CONTEXT)),
         ("secondary-[".into(), GoBack.boxed_clone(), Some(CONTEXT)),
         ("secondary-]".into(), GoForward.boxed_clone(), Some(CONTEXT)),
+        (
+            "secondary--".into(),
+            SmallerText.boxed_clone(),
+            Some(OFF_CANVAS),
+        ),
+        (
+            "secondary-0".into(),
+            UsualText.boxed_clone(),
+            Some(OFF_CANVAS),
+        ),
     ];
+    // Plus needs Shift on many keyboards. The menu shows the last of these.
+    for key in ["secondary-=", "secondary-shift-=", "secondary-+"] {
+        keys.push((key.into(), LargerText.boxed_clone(), Some(OFF_CANVAS)));
+    }
     if !cfg!(target_os = "macos") {
         keys.push(("alt-left".into(), GoBack.boxed_clone(), Some(CONTEXT)));
         keys.push(("alt-right".into(), GoForward.boxed_clone(), Some(CONTEXT)));
@@ -60,26 +94,40 @@ pub(crate) fn init(cx: &mut App) {
         })
         .collect();
     cx.bind_keys(bindings);
-    set_menus(None, cx);
+    cx.set_menus(menus(Audience::Operators, true, true));
 }
 
-/// The application menu, with what this person is offered.
-fn set_menus(me: Option<&Me>, cx: &mut App) {
+fn step_text(larger: bool, cx: &mut App) {
+    if let Some(percent) = kit::text_size::step(larger, cx) {
+        set_text(percent, cx);
+    }
+}
+
+fn set_text(percent: u16, cx: &mut App) {
+    if percent != kit::text_size::percent(cx) {
+        kit::text_size::set(percent, cx);
+        kit::announce(&text::text_size(percent), cx);
+    }
+}
+
+/// The application's menus, with what these people are offered and whether there
+/// is a screen to go back or forward to. macOS finds the latter out by itself.
+fn menus(audience: Audience, back: bool, forward: bool) -> Vec<Menu> {
     // The main places first, and then what is inside them.
     let main = AREAS
         .iter()
-        .filter(|area| area.entrance(me).is_some())
+        .filter(|area| area.entrance(audience).is_some())
         .map(|area| MenuItem::action(area.title, GoTo(area.main())));
     let deeper = AREAS.iter().flat_map(|area| &area.routes[1..]);
     let deeper = deeper
-        .filter(|route| route.is_offered(me))
+        .filter(|route| route.is_offered(audience))
         .map(|route| MenuItem::action(route.title(), GoTo(*route)));
-    cx.set_menus([
+    vec![
         Menu::new(text::APP_NAME).items([MenuItem::action(text::QUIT, Quit)]),
         Menu::new(text::GO_MENU).items(
             [
-                MenuItem::action(text::BACK, GoBack),
-                MenuItem::action(text::FORWARD, GoForward),
+                MenuItem::action(text::BACK, GoBack).disabled(!back),
+                MenuItem::action(text::FORWARD, GoForward).disabled(!forward),
                 MenuItem::separator(),
             ]
             .into_iter()
@@ -87,12 +135,18 @@ fn set_menus(me: Option<&Me>, cx: &mut App) {
             .chain([MenuItem::separator()])
             .chain(deeper),
         ),
-    ]);
+        Menu::new(text::VIEW_MENU).items([
+            MenuItem::action(text::LARGER_TEXT, LargerText),
+            MenuItem::action(text::SMALLER_TEXT, SmallerText),
+            MenuItem::action(text::USUAL_TEXT, UsualText),
+        ]),
+    ]
 }
 
 pub struct Shell {
     session: Entity<Session>,
     screens: Screens,
+    menus: Entity<AppMenus>,
     history: History,
     back: FocusHandle,
     forward: FocusHandle,
@@ -104,8 +158,30 @@ pub struct Shell {
     /// Whether the next sign-in leads from the Connection screen to where the
     /// person works. A connection that comes back does not move them.
     leads_home: bool,
-    /// Whether the menu is made for an operator, while someone is signed in.
-    menus_for: Option<bool>,
+    /// Whom the bars and the menu are for. While nobody is signed in they
+    /// offer everything, and no screen shows anything.
+    audience: Audience,
+    /// Whether `audience` is an answer and not what holds until there is one.
+    settled: bool,
+    /// Whether a sign-in leads anywhere.
+    follows: bool,
+    /// The account that `audience` belongs to. It stays while the connection is
+    /// lost, which comes back for the same person.
+    account: Option<Id>,
+    /// Who was signed in last, also once they are signed out.
+    person: Option<Id>,
+    /// Whether the projects have said before what this account may do.
+    heard: bool,
+    /// Whether the person is on the dashboard only because what they may do
+    /// could not be read. Once it is, they go to where they work.
+    waits: bool,
+    /// What the projects show, which tells whom the window is for when the
+    /// account does not.
+    apps: Option<(Entity<Live<Vec<ProjectApps>>>, Subscription)>,
+    /// Until it is known whether the project that opened at the start may still
+    /// be opened.
+    restored: Option<Subscription>,
+    _announced: Subscription,
     _appearance: Subscription,
     _focus: Subscription,
     _session: Subscription,
@@ -125,20 +201,11 @@ impl Shell {
 
     fn new(home: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let session = Session::global(cx);
-        let observing = cx.observe_in(&session, window, move |shell, _, window, cx| {
-            if home {
-                shell.follow_sign_in(window, cx);
-            }
-            // Someone else may be offered other places and tabs.
-            if shell.on_hidden_place(window, cx) {
-                window.focus(&shell.content, cx);
-            }
-            let me = shell.session.read(cx).state().me().cloned();
-            let menus_for = me.as_ref().map(|me| me.account.operator);
-            if menus_for != std::mem::replace(&mut shell.menus_for, menus_for) {
-                set_menus(me.as_ref(), cx);
-            }
-            cx.notify();
+        if home {
+            session.update(cx, |session, _| session.follow_places());
+        }
+        let observing = cx.observe_in(&session, window, |shell, _, window, cx| {
+            shell.follow_audience(window, cx);
         });
         let content = cx.focus_handle();
         // Keys reach the window's actions only while something has focus.
@@ -147,8 +214,9 @@ impl Shell {
         let navigate: crate::screens::Navigate = Rc::new(move |route, window, cx| {
             let _ = shell.update(cx, |shell, cx| shell.go_to(route, window, cx));
         });
-        Self {
+        let mut this = Self {
             session,
+            menus: cx.new(AppMenus::new),
             screens: Screens::new(navigate, window, cx),
             history: History::new(Route::Connection),
             back: cx.focus_handle(),
@@ -157,7 +225,16 @@ impl Shell {
             places: AREAS.iter().map(|_| cx.focus_handle()).collect(),
             tabs: Route::all().map(|_| cx.focus_handle()).collect(),
             leads_home: home,
-            menus_for: None,
+            audience: Audience::Operators,
+            settled: true,
+            follows: home,
+            account: None,
+            person: None,
+            heard: false,
+            waits: false,
+            apps: None,
+            restored: None,
+            _announced: cx.observe_global::<kit::Announced>(|_, cx| cx.notify()),
             _appearance: kit::theme::follow_system(window, cx),
             // What had the focus can go away, such as the button that opened
             // another screen. Without a focus no key would reach the window.
@@ -166,29 +243,171 @@ impl Shell {
                 window.focus(nearest.as_ref().unwrap_or(&shell.content), cx);
             }),
             _session: observing,
-        }
+        };
+        this.follow_audience(window, cx);
+        this.show_menus(cx);
+        this
     }
 
-    /// Goes from the Connection screen to where the person works, once each
-    /// time they sign in. Someone who went elsewhere meanwhile stays there.
+    /// Offers the person the screens that are for them. Someone who signs in
+    /// is a member until their account or a project says otherwise. The same
+    /// person who comes back keeps what they had until then, and nobody is
+    /// moved while it is not known.
+    fn follow_audience(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let menus_before = self.menus_now();
+        let session = self.session.read(cx);
+        let waiting = session.is_reconnecting() || *session.state() == State::Connecting;
+        if waiting && self.account.is_some() {
+            cx.notify();
+            return;
+        }
+        let account = session.state().me().map(|me| me.account.id);
+        let arrived = account != std::mem::replace(&mut self.account, account);
+        self.heard &= !arrived;
+        let before = self.person;
+        self.person = account.or(before);
+        let someone_else = before.is_some() && before != self.person;
+        let known = match session.state().me() {
+            None => Some(Audience::Operators),
+            // Nobody has a role in a project without one in its organisation.
+            Some(me) if me.memberships.is_empty() && !me.account.operator => {
+                Some(Audience::Members)
+            }
+            Some(me) => apps::runs(me),
+        };
+        let audience = if let Some(audience) = known {
+            self.apps = None;
+            self.settled = true;
+            audience
+        } else {
+            let (live, _) = self.apps.get_or_insert_with(|| {
+                let live = api::shown_apps(cx);
+                let observing = cx.observe_in(&live, window, |shell, _, window, cx| {
+                    shell.follow_audience(window, cx);
+                });
+                (live, observing)
+            });
+            let state = live.read(cx).state();
+            // Only a cluster from before the dashboard has none of it. It cannot
+            // say who only uses apps, so everyone keeps the screens of then. Once
+            // it answered, a refusal means that something of the person is gone.
+            let unheard = live.read(cx).refused() && !self.heard;
+            self.heard |= state.has_answered();
+            self.settled = state.has_answered() || live.read(cx).refused();
+            match state {
+                LiveState::Loaded(projects) => apps::audience(projects),
+                LiveState::Empty => Audience::Members,
+                _ if unheard => Audience::Builders,
+                // A read that fails takes no screen away.
+                _ if arrived => Audience::Members,
+                _ => self.audience,
+            }
+        };
+        if audience != std::mem::replace(&mut self.audience, audience) {
+            cx.set_menus(menus(audience, true, true));
+        }
+        if self.follows {
+            self.follow_sign_in(window, cx);
+        }
+        // Nothing that they may not see stays on screen or behind Back. It waits
+        // for an answer, unless it was someone else who went there.
+        let may_visit = |route| audience.may_visit(route);
+        if (self.settled || someone_else) && self.history.retain(may_visit, Route::Dashboard) {
+            self.waits = !self.settled;
+            self.moved(true, window, cx);
+        }
+        let back = self.back.is_focused(window) && !self.history.can_go_back();
+        let forward = self.forward.is_focused(window) && !self.history.can_go_forward();
+        if back || forward || self.on_hidden_place(window) {
+            window.focus(&self.content, cx);
+        }
+        // Showing them closes one that is open.
+        if menus_before != self.menus_now() {
+            self.show_menus(cx);
+        }
+        cx.notify();
+    }
+
+    /// What the menus are made of: whom they are for, and whether there is a
+    /// screen to go back or forward to.
+    fn menus_now(&self) -> (Audience, bool, bool) {
+        let history = &self.history;
+        (
+            self.audience,
+            history.can_go_back(),
+            history.can_go_forward(),
+        )
+    }
+
+    /// Shows the menus of the window as they are now.
+    fn show_menus(&self, cx: &mut Context<Self>) {
+        let (audience, back, forward) = self.menus_now();
+        let menus = menus(audience, back, forward);
+        self.menus.update(cx, |bar, cx| bar.show(menus, cx));
+    }
+
+    /// Goes from the Connection screen to where the person left off, once each
+    /// time they sign in and it is known whom the window is for. Someone who went
+    /// elsewhere meanwhile stays there.
     fn follow_sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let session = self.session.read(cx);
-        let home = match session.state() {
-            State::SignedIn(me) => Route::home(me),
+        // The Connection screen shows the ID of an account just set up, which
+        // the person needs to sign in again.
+        let stays = session.new_account().is_some();
+        let start = match session.state() {
+            State::SignedIn(_) if !self.settled => {
+                let apps = self.apps.as_ref();
+                let failed = apps.is_some_and(|(apps, _)| {
+                    let state = apps.read(cx).state();
+                    matches!(state, LiveState::Failed(_))
+                });
+                if failed && self.leads_home && !stays && self.route() == Route::Connection {
+                    // The dashboard says what went wrong and tries again.
+                    self.waits = true;
+                    self.history = History::new(Route::Dashboard);
+                    self.show_menus(cx);
+                    window.focus(&self.content, cx);
+                }
+                return;
+            }
+            State::SignedIn(me) => Route::start(me, self.audience, session.last_place()),
             State::SignedOut(_) | State::Expired => {
                 self.leads_home = true;
+                self.waits = false;
                 return;
             }
             State::Connecting | State::ConnectionLost(_) => return,
         };
-        // The Connection screen shows the ID of an account just set up, which
-        // the person needs to sign in again.
-        let stays = session.new_account().is_some();
-        if std::mem::take(&mut self.leads_home) && !stays && self.route() == Route::Connection {
-            // Back does not lead to a form that is no longer there.
-            self.history = History::new(home);
+        let waits = std::mem::take(&mut self.waits) && self.route() == Route::Dashboard;
+        let from_here = waits || self.route() == Route::Connection;
+        if std::mem::take(&mut self.leads_home) && !stays && from_here {
+            // Back leads from a project to all of them, but not to a form that is
+            // no longer there.
+            self.history = History::new(start.parent());
+            self.history.visit(start);
+            self.show_menus(cx);
             window.focus(&self.content, cx);
+            if let Route::ProjectCanvas(organisation, project) = start {
+                let canvas = self.screens.open_canvas(organisation, project, cx);
+                let restored = cx.observe_in(&canvas, window, move |shell, canvas, window, cx| {
+                    let Some(is_open) = canvas.read(cx).is_open(cx) else {
+                        return;
+                    };
+                    shell.restored = None;
+                    if !is_open && shell.route() == start {
+                        shell.leave_restored(window, cx);
+                    }
+                });
+                self.restored = Some(restored);
+            }
         }
+    }
+
+    /// Goes to all projects instead of one that is gone, or that the person may
+    /// no longer look into. Back does not lead there.
+    fn leave_restored(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.history = History::new(Route::Projects);
+        self.moved(true, window, cx);
     }
 
     /// The current screen.
@@ -211,6 +430,9 @@ impl Shell {
     }
 
     pub fn go_to(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.audience.may_visit(route) {
+            return;
+        }
         let moved = self.history.visit(route);
         self.moved(moved, window, cx);
     }
@@ -239,6 +461,12 @@ impl Shell {
                 choice.choose_project(project, cx);
             });
         }
+        self.screens.reopened(self.route(), cx);
+        self.screens.left_for(self.route(), cx);
+        // Where they work is not where they are only for now.
+        if self.settled {
+            self.session.read(cx).keep_place(self.route());
+        }
         // A button at the end of the history is disabled and cannot keep the
         // focus. The other one leads back, so it takes over.
         if self.back.is_focused(window) && !self.history.can_go_back() {
@@ -248,37 +476,37 @@ impl Shell {
         }
         // Keys reach the window's actions only while something has the focus.
         // What had it on the last screen is gone, and so may be its tab or place.
-        if !self.keeps_focus(window, cx) {
+        if !self.keeps_focus(window) {
             window.focus(&self.content, cx);
         }
+        self.show_menus(cx);
         cx.notify();
     }
 
     /// Whether the focus is on something that is still there on this screen.
-    fn keeps_focus(&self, window: &Window, cx: &App) -> bool {
+    fn keeps_focus(&self, window: &Window) -> bool {
         let mut bars = [&self.back, &self.forward]
             .into_iter()
             .chain(&self.places)
             .chain(&self.tabs);
-        bars.any(|focus| focus.is_focused(window)) && !self.on_hidden_place(window, cx)
+        bars.any(|focus| focus.is_focused(window)) && !self.on_hidden_place(window)
     }
 
     /// Whether a place or a tab that the bars do not show has the focus.
-    fn on_hidden_place(&self, window: &Window, cx: &App) -> bool {
-        let shown = self.tab_routes(cx);
+    fn on_hidden_place(&self, window: &Window) -> bool {
+        let shown = self.tab_routes();
         let mut tabs = Route::all().zip(&self.tabs);
         let mut places = AREAS.iter().zip(&self.places);
         tabs.any(|(tab, focus)| focus.is_focused(window) && !shown.contains(&tab))
-            || places.any(|(area, focus)| {
-                focus.is_focused(window) && self.place_route(area, cx).is_none()
-            })
+            || places
+                .any(|(area, focus)| focus.is_focused(window) && self.place_route(area).is_none())
     }
 
     /// Where a place in the side bar leads. A place that this person is not
     /// offered is left out, except while they are in it.
-    fn place_route(&self, area: &Area, cx: &App) -> Option<Route> {
+    fn place_route(&self, area: &Area) -> Option<Route> {
         let current = self.route();
-        let entrance = area.entrance(self.session.read(cx).state().me());
+        let entrance = area.entrance(self.audience);
         entrance.or_else(|| (area == current.area()).then_some(current))
     }
 
@@ -311,7 +539,7 @@ impl Shell {
             .zip(&self.places)
             .filter_map(|(area, focus)| {
                 let symbol = Some(symbol(area));
-                let route = self.place_route(area, cx)?;
+                let route = self.place_route(area)?;
                 Some(self.place(area.title, symbol, route, area == current, focus, cx))
             })
             .collect();
@@ -322,15 +550,14 @@ impl Shell {
 
     /// The screens beside this one in its place. A screen of one thing has
     /// none: Back leads from it to where it was opened.
-    fn tab_routes(&self, cx: &App) -> Vec<Route> {
+    fn tab_routes(&self) -> Vec<Route> {
         let current = self.route();
         let routes = current.area().routes;
         if !routes.contains(&current) {
             return Vec::new();
         }
-        let me = self.session.read(cx).state().me();
         // The current screen keeps its tab, so it is clear where one is.
-        let offered = |route: &Route| *route == current || route.is_offered(me);
+        let offered = |route: &Route| *route == current || route.is_offered(self.audience);
         let shown: Vec<_> = routes.iter().copied().filter(offered).collect();
         if shown.len() > 1 {
             shown
@@ -342,7 +569,7 @@ impl Shell {
     fn tabs(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let route = self.route();
         let area = route.area();
-        let shown = self.tab_routes(cx);
+        let shown = self.tab_routes();
         if shown.is_empty() {
             return None;
         }
@@ -377,8 +604,12 @@ impl Shell {
             State::Expired => Tone::Warning,
             State::ConnectionLost(_) => Tone::Danger,
         };
-        let word = text::session_status(session.state(), session.profile());
-        Some(kit::status("session", tone, word, cx).into_any_element())
+        Some(kit::status("session", tone, self.session_status(cx), cx).into_any_element())
+    }
+
+    fn session_status(&self, cx: &App) -> String {
+        let session = self.session.read(cx);
+        text::session_status(session.state(), session.profile())
     }
 
     fn top_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -405,6 +636,7 @@ impl Shell {
             self.notice(cx),
             self.screens.tools(self.route(), cx),
             self.screens.main_action(self.route(), cx),
+            cx,
         )
     }
 
@@ -412,6 +644,47 @@ impl Shell {
         let route = self.route();
         // The screen is made first: the bar above it shows its name.
         let content = self.content(route, window, cx);
+        // A canvas reaches the edges and moves by itself. The form keeps its
+        // buttons in sight below what moves. The map and the panel beside it
+        // each scroll by themselves.
+        let scrolls = !matches!(
+            route,
+            Route::ProjectCanvas(..) | Route::NewService(..) | Route::Nodes | Route::Node(_)
+        );
+        let bars = div()
+            .flex_none()
+            .child(self.top_bar(cx))
+            .children(self.tabs(window, cx).map(|tabs| div().px_6().child(tabs)));
+        let around = div()
+            .id("content")
+            .test_support()
+            .role(Role::ScrollView)
+            .aria_label(route.title())
+            // Below the bars, so the first stop for Tab is on the screen.
+            .track_focus(&self.content)
+            .flex()
+            .flex_col();
+        let place = SharedString::from(format!("{route:?}"));
+        let screen = if kit::is_low(window, cx) {
+            // No bar stays in its place. A screen that scrolls by itself keeps
+            // most of the window, which the keyboard brings into view.
+            let around = around.child(match route {
+                _ if scrolls => div().p_6().child(content),
+                Route::NewService(..) => div().child(content),
+                _ => div().h(window.viewport_size().height * 0.75).child(content),
+            });
+            kit::scrolling(place, div().child(bars).child(around)).into_any_element()
+        } else {
+            let around = around.flex_1().min_h_0().map(|this| {
+                if scrolls {
+                    this.child(kit::scrolling(place, div().p_6().child(content)))
+                } else {
+                    this.child(content)
+                }
+            });
+            let whole = div().flex().flex_col().flex_1().min_h_0();
+            whole.child(bars).child(around).into_any_element()
+        };
         div()
             .id("main")
             .test_support()
@@ -422,43 +695,21 @@ impl Shell {
             .h_full()
             .flex()
             .flex_col()
-            .child(self.top_bar(cx))
-            .children(
-                self.tabs(window, cx)
-                    .map(|tabs| div().flex_none().px_6().child(tabs)),
-            )
-            .child(
-                div()
-                    .id("content")
-                    .test_support()
-                    .role(Role::ScrollView)
-                    .aria_label(route.title())
-                    // Below the bars, so the first stop for Tab is on the screen.
-                    .track_focus(&self.content)
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .child(match route {
-                        // A canvas reaches the edges and moves by itself. The
-                        // form keeps its buttons in sight below what moves.
-                        Route::ProjectCanvas(..) | Route::NewService(..) => content,
-                        // The map and the panel beside it each scroll by themselves.
-                        Route::Nodes | Route::Node(_) => content,
-                        _ => kit::scrolling(
-                            SharedString::from(format!("{route:?}")),
-                            div().p_6().child(content),
-                        )
-                        .into_any_element(),
-                    }),
-            )
+            .child(screen)
             .child(kit::announcement("screen", route.title()))
+            .child(kit::announcement("session-said", self.session_status(cx)))
+            .child(kit::announced(cx))
     }
 }
 
 impl Shell {
     /// What the current screen shows below its title.
     fn content(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let session = self.session.read(cx);
+        if let Some(found) = session.compatibility().filter(|found| found.lacks(route)) {
+            let texts = text::compatibility::missing_screen(route, found);
+            return kit::paragraphs("missing-screen", texts, cx).into_any_element();
+        }
         self.screens.content(route, window, cx)
     }
 }
@@ -475,7 +726,7 @@ impl Render for Shell {
                 // nothing where there is no button.
                 let area = route.area();
                 let route = if *route == area.main() {
-                    shell.place_route(area, cx)
+                    shell.place_route(area)
                 } else {
                     Some(*route)
                 };
@@ -494,7 +745,12 @@ impl Render for Shell {
                     shell.go_forward(window, cx);
                 }))
             })
-            .children(kit::title_bar(text::APP_NAME, window))
+            .when(AppMenus::is_shown(window), |this| {
+                this.on_action(cx.listener(|shell, _: &OpenMenus, window, cx| {
+                    shell.menus.update(cx, |menus, cx| menus.focus(window, cx));
+                }))
+                .child(self.menus.clone())
+            })
             .child(
                 div()
                     .flex()
@@ -508,8 +764,10 @@ impl Render for Shell {
 
 fn symbol(area: &Area) -> Symbol {
     match area.main() {
+        Route::Home => Symbol::Home,
         Route::Nodes => Symbol::Cluster,
         Route::Databases => Symbol::Storage,
+        Route::Dashboard => Symbol::Apps,
         Route::Account => Symbol::Account,
         _ => Symbol::Projects,
     }

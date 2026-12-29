@@ -17,6 +17,11 @@ mod generated_support;
 mod join;
 #[path = "access/link.rs"]
 mod link;
+#[cfg(feature = "local-port")]
+#[path = "networking/local_port.rs"]
+mod local_port;
+#[path = "access/machine_keys.rs"]
+mod machine_keys;
 mod mutation;
 #[path = "networking/network.rs"]
 mod network;
@@ -24,6 +29,9 @@ mod operations;
 mod pages;
 #[path = "access/secret.rs"]
 mod secret;
+#[cfg(feature = "stack")]
+#[path = "compute/stack.rs"]
+pub mod stack;
 #[cfg(all(unix, feature = "stored-credentials"))]
 #[path = "access/stored/mod.rs"]
 pub mod stored;
@@ -51,6 +59,11 @@ pub use generated::options::*;
 pub use generated::types;
 pub use join::{compose_join_string, ControlAuthority, JoinMaterial, JoinStringError};
 pub use link::{ConnectionLink, LinkError};
+#[cfg(feature = "local-port")]
+pub use local_port::{
+    LocalPort, LocalPortError, LocalPortEvent, ServicePortAddress, TargetPortAddress,
+};
+pub use machine_keys::MachineKeys;
 pub use mutation::{
     establishes_outcome, refused_before_change, UncertainMutationError, UncertainReason,
 };

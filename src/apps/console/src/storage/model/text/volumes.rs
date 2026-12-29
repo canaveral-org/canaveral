@@ -1,25 +1,119 @@
 //! What the Storage screen says of the volumes of a project.
 
-use canaveral_sdk::types::{VolumeCondition, VolumeResource, VolumeState};
+use canaveral_sdk::types::{Id, PermanentManager, VolumeCondition, VolumeResource, VolumeState};
 
-use crate::model::{format, look::Tone, volumes::VolumeRow};
+use crate::model::{
+    format,
+    look::Tone,
+    volumes::{self, Room, Space, VolumeRow},
+};
 
 pub const LIST: &str = "Volumes";
 pub const LOADING: &str = "Loading volumes…";
 pub const UNUSED: &str = "Not used by a service";
-/// A node holds it, though no service names it.
+/// A machine holds it, though no service names it.
 pub const MAYBE_MACHINE: &str = "A virtual machine may use it";
 pub const SERVICES_UNKNOWN: &str = "Services not read";
 
-/// The name a volume gets when nothing else names it.
-pub fn name(volume: &VolumeResource) -> String {
-    let id = volume.id.to_string();
-    format!("volume-{}", &id[id.len() - 12..])
+pub const SPACE: &str = "Space";
+pub const GROW: &str = "Make larger";
+pub const GROW_TITLE: &str = "Make a volume larger";
+pub const GROW_INTRO: &str =
+    "What uses the volume keeps running, and gets the space without a restart.";
+pub const GROW_FIELD: &str = "New size in GB";
+pub const RENAME: &str = "Rename";
+pub const RENAME_TITLE: &str = "Rename a volume";
+pub const RENAME_INTRO: &str = "What uses the volume keeps running. Its data and folders stay.";
+pub const NAME_FIELD: &str = "Name, such as uploads";
+pub const REMOVE: &str = "Remove";
+pub const REMOVE_TITLE: &str = "Remove a volume";
+pub const REMOVE_INTRO: &str = "This cannot be undone.";
+/// Why a volume that something uses has no button to remove it.
+pub const IN_USE: &str = "It can be removed once nothing uses it.";
+pub const FULL: &str = "Full";
+pub const NEARLY_FULL: &str = "Nearly full";
+pub const MACHINE_FULL: &str = "Its machine is full";
+/// What a machine without room means for a volume on it.
+pub const MACHINE_FULL_THEN: &str =
+    "The machine has no room for this size. Canaveral tries again until there is. The data already in the volume is safe.";
+
+/// The name of the button that makes one volume larger.
+pub fn grow_name(name: &str) -> String {
+    format!("Make {name} larger")
 }
 
-/// Its size, such as "20 GiB".
+/// The name of the button that does this with one volume.
+pub fn named(does: &str, name: &str) -> String {
+    format!("{does} {name}")
+}
+
+/// How much is used and free. `now` says whether something uses the volume,
+/// because it is measured only then.
+pub fn space(space: &Space, now: bool) -> String {
+    let (used, free) = (format::bytes(space.used), format::bytes(space.free));
+    let text = format!("{used} used, {free} free");
+    match now {
+        true => text,
+        false => format!("{text} when it was last used"),
+    }
+}
+
+/// What little room means, and what to do about it.
+pub fn little_room(volume: &VolumeResource) -> Option<String> {
+    let means = match volumes::room(volume)? {
+        Room::Enough => return None,
+        Room::Little => "When it is full, nothing new can be saved in it.",
+        Room::Hardly => "Less than 1% is free, so new data may not be saved.",
+    };
+    let place = match &volume.managed_by {
+        PermanentManager::Direct(_) => "",
+        PermanentManager::Stack(_) => " in the stack that manages it",
+        PermanentManager::Gitops(_) => " in the Git repository that manages it",
+        PermanentManager::Terraform(_) => " in the Terraform configuration that manages it",
+    };
+    Some(format!(
+        "{means} Make it larger{place}, or remove something from it."
+    ))
+}
+
+/// What the dialog that makes a volume larger says of it.
+pub fn growing(name: &str, volume: &VolumeResource) -> Vec<String> {
+    let size = size(volume);
+    let now = match Space::of(volume) {
+        Some(used) => format!("{name} is {size} now: {}.", space(&used, true)),
+        None => format!("{name} is {size} now."),
+    };
+    vec![now, "It cannot be made smaller later.".into()]
+}
+
+/// Data that someone wants to be rid of may still be in one.
+const SNAPSHOTS_STAY: &str = "Snapshots made of it stay.";
+
+/// What the dialog that removes a volume says goes with it, and what does not.
+pub fn removing(name: &str, volume: &VolumeResource) -> Vec<String> {
+    let lost = match Space::of(volume) {
+        Some(space) => format!(
+            "It had {} in it when it was last used. All of that is gone for good.",
+            format::bytes(space.used)
+        ),
+        None => "Everything in it is gone for good.".into(),
+    };
+    vec![
+        format!("{name}, {}.", size(volume)),
+        lost,
+        SNAPSHOTS_STAY.into(),
+    ]
+}
+
+/// The name that the API gives a volume that nobody named: its whole ID,
+/// without the dashes.
+pub fn unnamed(id: Id) -> String {
+    format!("volume-{}", id.simple())
+}
+
+/// Its size, such as "20 GB".
 pub fn size(volume: &VolumeResource) -> String {
-    format::bytes(volume.spec.size_bytes).replace(".0 ", " ")
+    format::bytes(volume.spec.size_bytes)
 }
 
 pub fn on(node: &str) -> String {
@@ -58,41 +152,54 @@ pub fn row_name(row: &VolumeRow) -> String {
 
 /// How a volume does. The worst of what is reported decides. `used` says
 /// whether a service names it, when that is known.
-pub fn state(volume: &VolumeResource, used: Option<bool>) -> (Tone, &'static str) {
+pub fn state(volume: &VolumeResource, used: Option<bool>) -> (Tone, String) {
     if volume.state == VolumeState::Deleting {
-        return (Tone::Busy, REMOVING);
+        return (Tone::Busy, REMOVING.into());
     }
     let worst = volume.conditions.iter().filter_map(condition);
     if let Some((_, tone, words)) = worst.max_by_key(|(rank, ..)| *rank) {
-        return (tone, words);
+        return match volumes::room(volume) {
+            // Its machine without room is why it cannot grow, and that it is
+            // full is what stops its services.
+            Some(Room::Hardly) if [NEARLY_FULL, MACHINE_FULL].contains(&&*words) => {
+                (Tone::Danger, FULL.into())
+            }
+            _ => (tone, words),
+        };
     }
-    match (&volume.observed, used) {
+    let (tone, words) = match (&volume.observed, used) {
         (None, _) => (Tone::Idle, "Not reported yet"),
         // Something that is not a service holds it, or did until now.
         (Some(seen), Some(false)) if seen.attached => (Tone::Idle, "Attached"),
         (Some(seen), _) if seen.attached => (Tone::Active, "In use"),
         (Some(_), Some(true)) => (Tone::Idle, "Waiting for its service"),
-        (Some(_), _) => (Tone::Idle, "Not attached"),
-    }
+        (Some(_), _) => (Tone::Idle, NOT_ATTACHED),
+    };
+    (tone, words.into())
 }
 
+pub const NOT_ATTACHED: &str = "Not attached";
 const REMOVING: &str = "Being removed";
 
-fn condition(condition: &VolumeCondition) -> Option<(u8, Tone, &'static str)> {
+fn condition(condition: &VolumeCondition) -> Option<(u8, Tone, String)> {
     use VolumeCondition::*;
-    Some(match condition {
-        AllocationPending => (1, Tone::Busy, "Choosing a node"),
-        ProvisionPending => (1, Tone::Busy, "Being made"),
-        AttachmentPending => (1, Tone::Busy, "Being attached"),
+    let (rank, tone, words) = match condition {
+        AllocationPending => (2, Tone::Busy, "Choosing a machine"),
+        ProvisionPending => (2, Tone::Busy, "Being made"),
+        AttachmentPending => (2, Tone::Busy, "Being attached"),
         GrowthPending => (2, Tone::Busy, "Growing"),
         RestorePending => (2, Tone::Busy, "Being filled from a snapshot"),
         DeletionPending => (3, Tone::Busy, REMOVING),
-        DetachUnconfirmed => (4, Tone::Warning, "Its old node still holds it"),
-        StaleCopy => (4, Tone::Warning, "An old copy is left on a node"),
-        NearlyFull => (4, Tone::Warning, "Nearly full"),
+        DetachUnconfirmed => (4, Tone::Warning, "Its old machine still holds it"),
+        StaleCopy => (4, Tone::Warning, "An old copy is left on a machine"),
+        NearlyFull => (1, Tone::Warning, NEARLY_FULL),
+        NodeFull => (4, Tone::Warning, MACHINE_FULL),
         Unavailable => (5, Tone::Danger, "Not available"),
-        EngineRefused => (5, Tone::Danger, "The node refused it"),
+        EngineRefused => (5, Tone::Danger, "The machine refused it"),
         // Who manages it says nothing about how it does.
-        ManagementDrift | Unknown(_) => return None,
-    })
+        ManagementDrift => return None,
+        // A newer cluster can say more than this Console knows.
+        Unknown(other) => return Some((0, Tone::Idle, format!("Other state ({other})"))),
+    };
+    Some((rank, tone, words.into()))
 }

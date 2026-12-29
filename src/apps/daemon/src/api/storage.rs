@@ -27,8 +27,6 @@ pub(super) const BINDINGS: &[Binding] = &[
     (OperationId::GetDatabase, Endpoint::Database),
     (OperationId::CreateDatabase, Endpoint::Database),
     (OperationId::BindDatabase, Endpoint::Database),
-    (OperationId::DeleteDatabase, Endpoint::Database),
-    (OperationId::SetDatabaseRunning, Endpoint::DatabaseRunning),
     (OperationId::ListVolumes, Endpoint::Volumes),
     (OperationId::GetVolume, Endpoint::Volume),
     (OperationId::CreateVolume, Endpoint::Volume),
@@ -41,6 +39,14 @@ pub(super) const BINDINGS: &[Binding] = &[
     (
         OperationId::PreviewVolumeSnapshot,
         Endpoint::VolumeSnapshotPreview,
+    ),
+    (
+        OperationId::SetVolumeSnapshotSchedule,
+        Endpoint::VolumeSnapshotSchedule,
+    ),
+    (
+        OperationId::RemoveVolumeSnapshotSchedule,
+        Endpoint::VolumeSnapshotSchedule,
     ),
     (OperationId::ListVolumeSnapshots, Endpoint::VolumeSnapshots),
     (OperationId::GetVolumeSnapshot, Endpoint::VolumeSnapshot),
@@ -70,7 +76,6 @@ struct DatabaseBinding {
     service_id: Option<Uuid>,
 }
 
-input!(DatabaseRunningInput { running: bool });
 // A missing licence must not read as "the publisher states none".
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -92,6 +97,10 @@ input!(VolumeCreate {
     snapshot_id: Option<Uuid>
 });
 input!(VolumeSnapshotCreate { volume_id: Uuid });
+input!(VolumeSnapshotScheduleInput {
+    every_hours: Option<u16>,
+    keep: Option<u16>
+});
 input!(VolumeEdit {
     name: Option<String>,
     size_bytes: Option<u64>,
@@ -211,9 +220,8 @@ pub(super) async fn mutation(
     use Endpoint::*;
     match (endpoint, method) {
         (ClearVolumeHold | DiscardVolumeCopy | VolumeManagement, &Method::PUT)
-        | (Database, &Method::PUT | &Method::PATCH | &Method::DELETE)
-        | (VolumeSnapshot, &Method::PUT | &Method::DELETE)
-        | (DatabaseRunning, &Method::PUT)
+        | (Database, &Method::PUT | &Method::PATCH)
+        | (VolumeSnapshot | VolumeSnapshotSchedule, &Method::PUT | &Method::DELETE)
         | (Volume | Model, &Method::PUT | &Method::PATCH | &Method::DELETE)
         | (Secret, &Method::DELETE) => Ok(decode(endpoint, method, ids, request).await),
         _ => Err(Box::new(request)),
@@ -247,6 +255,10 @@ async fn decode(
         }
         (Model, &Method::PUT) => {
             let input: ModelPut = body(request).await?;
+            // Loading a file of another kind, such as a pickle, can run code.
+            if !input.files.iter().all(|file| file.path.ends_with(".gguf")) {
+                return Err(ErrorCode::InvalidRequest.into());
+            }
             Mutation::AddModel {
                 id: endpoint.object(ids)?.id,
                 spec: Box::new(ModelSpec {
@@ -265,32 +277,9 @@ async fn decode(
         (Model, &Method::DELETE) => Mutation::RemoveModel {
             id: endpoint.object(ids)?.id,
         },
-        (Database, &Method::PUT) => {
-            let mut spec: DatabaseSpec = body(request).await?;
-            let served = spec.engine == DatabaseEngine::Postgresql;
-            if served {
-                spec.server.get_or_insert_default();
-            }
-            Mutation::CreateDatabase {
-                object: endpoint.object(ids)?,
-                spec,
-                launch: served.then(|| Box::new(postgresql_launch())),
-            }
-        }
-        (Database, &Method::DELETE) => Mutation::DeleteDatabase {
+        (Database, &Method::PUT) => Mutation::CreateDatabase {
             object: endpoint.object(ids)?,
-        },
-        (DatabaseRunning, &Method::PUT) => Mutation::SetDatabaseRunning {
-            object: endpoint.object(ids)?,
-            start: body::<DatabaseRunningInput>(request)
-                .await?
-                .running
-                .then(|| {
-                    Box::new(DatabaseStart {
-                        server: DatabaseServer::default(),
-                        launch: postgresql_launch(),
-                    })
-                }),
+            spec: body::<DatabaseSpec>(request).await?,
         },
         (Database, &Method::PATCH) => Mutation::BindDatabase {
             object: endpoint.object(ids)?,
@@ -330,6 +319,21 @@ async fn decode(
         (VolumeSnapshot, &Method::PUT) => Mutation::CreateVolumeSnapshot {
             object: endpoint.object(ids)?,
             volume_id: body::<VolumeSnapshotCreate>(request).await?.volume_id,
+        },
+        (VolumeSnapshotSchedule, &Method::PUT) => {
+            let input: VolumeSnapshotScheduleInput = body(request).await?;
+            let usual = VolumeSnapshotTimes::default();
+            Mutation::SetVolumeSnapshotSchedule {
+                object: endpoint.object(ids)?,
+                times: Some(VolumeSnapshotTimes {
+                    every_hours: input.every_hours.unwrap_or(usual.every_hours),
+                    keep: input.keep.unwrap_or(usual.keep),
+                }),
+            }
+        }
+        (VolumeSnapshotSchedule, &Method::DELETE) => Mutation::SetVolumeSnapshotSchedule {
+            object: endpoint.object(ids)?,
+            times: None,
         },
         (VolumeSnapshot, &Method::DELETE) => Mutation::DeleteVolumeSnapshot {
             object: endpoint.object(ids)?,

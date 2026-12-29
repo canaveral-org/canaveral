@@ -20,6 +20,9 @@ lab-raft-faults = ["canaveral-store/lab-raft-faults"]
 # execution, by root-owned request on a marked lab guest.
 # Only tools/lab/build-phase1.sh turns it on.
 lab-sleep-rehearsal = []
+# Points the staging directory at the certificate authority that
+# tools/lab/https runs beside the test node. No release turns it on.
+lab-acme-authority = []
 
 [dependencies]
 canaveral-install = { path = "install", optional = true }
@@ -37,6 +40,8 @@ canaveral-domain = { path = "../../core/domain" }
 canaveral-domain-access = { path = "../../core/access" }
 canaveral-mesh = { path = "../../core/cluster/mesh" }
 canaveral-mobile = { path = "../../core/compute/backends/mobile" }
+canaveral-mobile-control = { path = "../../core/compute/backends/mobile/control" }
+canaveral-mobile-native = { path = "../../core/compute/backends/mobile/native" }
 canaveral-store = { path = "../../core/cluster/store" }
 curve25519-dalek = { version = "5.1.0", default-features = false }
 futures-util = "0.3"
@@ -48,13 +53,13 @@ instant-acme = { version = "0.8.6", default-features = false, features = ["ring"
 http-body-util = "0.1"
 hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "ring", "native-tokio"] }
 hickory-resolver = { version = "0.26.4", default-features = false, features = ["system-config", "tokio"] }
-hyper = { version = "1", features = ["server", "http1"] }
+hyper = { version = "1", features = ["client", "server", "http1"] }
 hyper-util = { version = "0.1", features = ["client-legacy", "service", "tokio"] }
 ring = "0.17"
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring", "pem", "x509-parser"] }
 time = "0.3"
 x509-parser = "0.18"
-rustix = { version = "1", features = ["fs", "process"] }
+rustix = { version = "1", features = ["fs", "process", "time"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde.workspace = true
 serde_urlencoded = "0.7"
@@ -74,7 +79,7 @@ canaveral-volume = { path = "../../core/storage/volumes" }
 [target.'cfg(target_os = "linux")'.dependencies]
 canaveral-network = { path = "../../core/networking/workloads" }
 nix = { version = "0.31", features = ["fs", "socket", "user"] }
-rustix = { version = "1", features = ["mount", "thread"] }
+rustix = { version = "1", features = ["mm", "mount", "thread"] }
 socket2 = { version = "0.6", features = ["all"] }
 zbus = { version = "6.9", default-features = false, features = ["tokio"] }
 

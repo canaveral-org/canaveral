@@ -283,11 +283,8 @@ fn waiting_apps_are_listed_by_level_and_then_by_how_long_they_wait() {
             spec: crate::DatabaseSpec {
                 name: "orders".into(),
                 engine: crate::DatabaseEngine::Postgresql,
-                server: None,
             },
             service_id: Some(first.id),
-            runtime: None,
-            status: None,
         })),
     );
     assert_eq!(listed(&tx)[0].1, "Critical");
@@ -377,18 +374,20 @@ fn only_a_project_admin_chooses_a_level_and_only_for_what_exists() {
         })
     };
     assert_eq!(view(&tx, stranger), Err(ErrorCode::NotFound));
-    let before = view(&tx, member).unwrap();
+    // It names apps, which a member does not see.
+    assert_eq!(view(&tx, member), Err(ErrorCode::Forbidden));
+    let before = view(&tx, owner).unwrap();
     assert_eq!((before.maximum, before.work.len()), (HIGH, 0));
     let allowed = before.levels.iter().map(|option| option.allowed);
     assert!(allowed.eq([false, true, true, true]));
 
     let generation = shown(&tx, owner, first).generation;
     assert_eq!(sent(&mut tx, owner, app(Some(LOW))), Applied::Empty);
-    assert_eq!(view(&tx, member).unwrap().work[0].level, LOW);
+    assert_eq!(view(&tx, owner).unwrap().work[0].level, LOW);
     // Nothing about the app itself changed, so nothing restarts.
     assert_eq!(shown(&tx, owner, first).generation, generation);
     assert_eq!(sent(&mut tx, owner, app(None)), Applied::Empty);
-    assert_eq!(view(&tx, member).unwrap().work, []);
+    assert_eq!(view(&tx, owner).unwrap().work, []);
     assert_eq!(tx.get(&RecordKey::ProjectPriority(project)).unwrap(), None);
 }
 

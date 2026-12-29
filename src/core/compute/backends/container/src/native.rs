@@ -2,12 +2,19 @@ mod disk;
 use disk::Disk;
 pub use disk::ImageDiskBudget;
 mod cgroup;
+mod images;
 use crate::attached_volumes::DirectoryBindings;
 use crate::attached_volumes::DirectoryMount;
 use crate::oci;
-use crate::registry::PulledImage;
+use crate::registry::local::{self, Checks, Importer};
+use crate::registry::unused;
+use crate::registry::{Archive, LocalImage, PulledImage, RegistryProject, ResolvedImage};
+use canaveral_domain::ProjectImage;
 use cgroup::Cgroups;
 pub use cgroup::{CgroupBudget, ExitCutoffs};
+pub(crate) mod keeper;
+mod launcher;
+pub use launcher::LAUNCHER;
 mod output;
 pub use output::OutputReader;
 mod rpc;
@@ -17,7 +24,7 @@ pub use stop_watchdog::StopWatchdog;
 
 use crate::runtime::{
     retain_member_exit, without_task, Engine, EngineMember, ExclusionInventory, PrepareImages,
-    Probe, PruneResult, Target,
+    Probe, PruneResult, Target, UnusedImages,
 };
 use crate::{
     spec, AttachedNetwork, AuthorityFloors, ContainerSpec, Effect, Error, Id, MemberName,
@@ -127,9 +134,7 @@ struct Shared {
     cgroups: Cgroups,
     disk: Disk,
     uid: u32,
-    /// Serializes imports. A preparer unpacking outside the runtime lock and
-    /// a create importing under it never run `ctr import` at once.
-    imports: tokio::sync::Mutex<()>,
+    checks: Checks,
 }
 
 impl std::ops::Deref for Native {
@@ -181,7 +186,7 @@ impl Runtime {
                 cgroups,
                 disk,
                 uid,
-                imports: tokio::sync::Mutex::new(()),
+                checks: Checks::default(),
             }),
             executor,
             exit_watches: Mutex::new(BTreeMap::new()),
@@ -246,29 +251,23 @@ impl Engine for Native {
     fn fence_execution(&mut self, target: &Target<'_>) -> Result<(), Error> {
         self.cgroups.fence_replica(target.root, target.execution)
     }
-    fn request_stop(&mut self, target: &Target<'_>, signal: u32) -> Result<(), Error> {
-        let org = target.execution.namespace();
+    fn request_exit(&mut self, target: &Target<'_>, member: &MemberName) -> Result<bool, Error> {
         self.executor.block_on(async {
-            for member in &target.spec.containers {
-                let id = target.object(&member.name);
-                let task = self.task(&org, &id).await?.ok_or(Error::NoEffect)?;
-                // Never signal a PID that left this replica's own group.
-                if task.state != 2 || !self.task_in_cgroup(target, &id, task.pid)? {
-                    return Err(Error::NoEffect);
-                }
-                self.rpc::<w::Empty>(
-                    &org,
-                    w::TASKS,
-                    "Kill",
-                    w::Kill {
-                        container_id: id,
-                        signal,
-                        all: false,
-                    },
-                )
-                .await?;
+            let (org, id) = (target.execution.namespace(), target.object(member));
+            let Some(task) = self.task(&org, &id).await? else {
+                return Ok(false);
+            };
+            if task.state != 2 || !self.task_in_cgroup(target, &id, task.pid)? {
+                return Ok(false);
             }
-            Ok(())
+            let read = |file| {
+                std::fs::read_to_string(format!("/proc/{}/{file}", task.pid)).unwrap_or_default()
+            };
+            if !crate::stop_task::acts_on_term(&read("status"), &read("wchan")) {
+                return Ok(false);
+            }
+            self.signal(&org, &id, 15, false).await?;
+            Ok(true)
         })
     }
     fn arm_stop_watchdog(
@@ -278,6 +277,36 @@ impl Engine for Native {
     ) -> Result<StopWatchdog, Error> {
         let group = self.cgroups.prepare(target.root, target.execution)?;
         StopWatchdog::arm(group, target.root, target.execution, deadline)
+    }
+
+    fn resume_stop_watchdog(
+        &mut self,
+        target: &Target<'_>,
+        group: u64,
+        deadline: u64,
+    ) -> Result<StopWatchdog, Error> {
+        let group = self.cgroups.running(target.root, target.execution, group)?;
+        StopWatchdog::resume(group, target.root, target.execution, deadline)
+    }
+
+    fn resume_output(&mut self, target: &Target<'_>) -> Result<(), Error> {
+        let Some(output) = self.output.get() else {
+            // Nobody would empty the pipes these containers write to.
+            return Err(Error::EngineUnavailable);
+        };
+        target.spec.containers.iter().try_for_each(|member| {
+            output.resume_member(
+                target.execution,
+                member.name.as_str(),
+                &target.object(&member.name),
+            )
+        })
+    }
+
+    fn discard_output_left(&mut self) {
+        if let Some(output) = self.output.get() {
+            output.discard_left();
+        }
     }
 
     fn containment_confirmed(&self, target: &Target<'_>) -> Result<bool, Error> {
@@ -300,7 +329,7 @@ impl Engine for Native {
             .filter(|member| !member.volumes.is_empty())
             .map(|member| {
                 let id = target.object(&member.name);
-                let spec = self.member_spec(target, member, &id, oci::Sockets::TcpAndUdp)?;
+                let spec = self.member_spec(target, member, &id, oci::Rendering::CURRENT)?;
                 Ok((member.name.clone(), Sha256::digest(spec).into()))
             })
             .collect()
@@ -309,10 +338,10 @@ impl Engine for Native {
     fn namespace_claim(
         &mut self,
         root: uuid::Uuid,
-        execution: crate::Execution,
+        organisation: crate::Id,
     ) -> Result<crate::NamespaceClaim, Error> {
         use crate::NamespaceClaim::*;
-        let org = execution.namespace();
+        let org = crate::spec::organisation_namespace(organisation);
         let namespace = self.executor.block_on(self.namespace(&org))?;
         Ok(match namespace {
             None => Absent,
@@ -332,6 +361,7 @@ impl Engine for Native {
         &mut self,
         root: uuid::Uuid,
         organisation: crate::Id,
+        keep_images: bool,
     ) -> Result<Result<usize, crate::ClearRefusal>, Error> {
         use crate::ClearRefusal::*;
         self.executor.block_on(async {
@@ -387,7 +417,7 @@ impl Engine for Native {
                 snapshots
                     .into_iter()
                     .flat_map(|batch| batch.infos)
-                    .filter(|snapshot| snapshot.kind != 3)
+                    .filter(|snapshot| snapshot.kind != 3 && !images::is_view(root, snapshot))
                     .map(|snapshot| format!("snapshot {}", snapshot.name)),
             );
             let leases = required(
@@ -418,6 +448,9 @@ impl Engine for Native {
                 return Ok(Err(Present(present)));
             }
             let removed = owned.len();
+            if keep_images && removed > 0 {
+                return Ok(Err(ImagesKept(removed)));
+            }
             for image in owned {
                 required(
                     self.rpc::<w::Empty>(
@@ -638,17 +671,17 @@ fn matches_member_spec(
     Ok(actual == render()?)
 }
 
-/// Whether `actual` is the spec this release writes for a member, or the one
-/// the previous release wrote. Without the second, an upgraded host would
-/// read its own earlier containers as foreign and never remove them.
+/// Whether `actual` is a description of this member that this release or an
+/// earlier one wrote. Without the earlier ones, an upgraded host would read
+/// its own running containers as foreign and never stop or remove them.
 fn matches_rendered_spec(
     actual: &[u8],
     recorded: Option<&[u8; 32]>,
     cleanup: bool,
-    render: impl Fn(oci::Sockets) -> Result<Vec<u8>, Error>,
+    render: impl Fn(oci::Rendering) -> Result<Vec<u8>, Error>,
 ) -> Result<bool, Error> {
-    for sockets in [oci::Sockets::TcpAndUdp, oci::Sockets::AnyProtocol] {
-        if matches_member_spec(actual, recorded, cleanup, || render(sockets))? {
+    for rendering in oci::Rendering::ALL {
+        if matches_member_spec(actual, recorded, cleanup, || render(rendering))? {
             return Ok(true);
         }
     }
@@ -657,15 +690,10 @@ fn matches_rendered_spec(
 
 #[cfg(test)]
 #[test]
-fn containers_of_the_previous_release_stay_owned_after_an_upgrade() {
-    let render = |sockets| {
-        Ok(match sockets {
-            oci::Sockets::TcpAndUdp => b"current".to_vec(),
-            oci::Sockets::AnyProtocol => b"previous".to_vec(),
-        })
-    };
+fn containers_of_an_earlier_release_stay_owned_after_an_upgrade() {
+    let render = |rendering: oci::Rendering| Ok(format!("{rendering:?}").into_bytes());
     for cleanup in [false, true] {
-        for owned in ["current", "previous"] {
+        for owned in ["FileCalls", "LowPorts", "TcpAndUdp", "AnyProtocol"] {
             assert!(matches_rendered_spec(owned.as_bytes(), None, cleanup, render).unwrap());
         }
         assert!(!matches_rendered_spec(b"foreign", None, cleanup, render).unwrap());
@@ -673,7 +701,7 @@ fn containers_of_the_previous_release_stay_owned_after_an_upgrade() {
     // A recorded digest still decides cleanup alone.
     let recorded: [u8; 32] = Sha256::digest(b"recorded").into();
     assert!(matches_rendered_spec(b"recorded", Some(&recorded), true, render).unwrap());
-    assert!(!matches_rendered_spec(b"previous", Some(&recorded), true, render).unwrap());
+    assert!(!matches_rendered_spec(b"AnyProtocol", Some(&recorded), true, render).unwrap());
 }
 
 #[cfg(test)]
@@ -757,11 +785,22 @@ impl Shared {
     }
 
     async fn namespace(&self, org: &str) -> Result<Option<w::Namespace>, Error> {
+        self.socket()?.open().await?.namespace(org).await
+    }
+
+    async fn snapshot(&self, org: &str, id: &str) -> Result<Option<w::Snapshot>, Error> {
+        self.socket()?.open().await?.snapshot(org, id).await
+    }
+}
+
+/// The lookups of one look at a replica, all on the connection it opened.
+impl rpc::Connection {
+    async fn namespace(&self, org: &str) -> Result<Option<w::Namespace>, Error> {
         // The pinned service's Get returns empty labels for both a missing
         // namespace and an actual unlabeled namespace. List distinguishes
         // them, without ever adopting an unlabeled object.
         let listing = required(
-            self.rpc::<w::Namespaces>(org, w::NAMESPACES, "List", w::Empty {})
+            self.invoke::<w::Namespaces>(org, w::NAMESPACES, "List", w::Empty {})
                 .await?,
         )?;
         Ok(listing
@@ -771,9 +810,29 @@ impl Shared {
     }
 
     async fn snapshot(&self, org: &str, id: &str) -> Result<Option<w::Snapshot>, Error> {
-        self.rpc::<w::SnapshotReply>(org, w::SNAPSHOTS, "Stat", snapshot_key(id))
+        self.invoke::<w::SnapshotReply>(org, w::SNAPSHOTS, "Stat", snapshot_key(id))
             .await?
             .map(|response| required(response.info))
+            .transpose()
+    }
+
+    async fn container(&self, org: &str, id: &str) -> Result<Option<w::Container>, Error> {
+        self.invoke::<w::ContainerReply>(org, w::CONTAINERS, "Get", w::Name::from(id))
+            .await?
+            .map(|response| required(response.container))
+            .transpose()
+    }
+
+    async fn task(&self, org: &str, id: &str) -> Result<Option<w::Task>, Error> {
+        self.invoke::<w::TaskReply>(org, w::TASKS, "Get", w::Name::from(id))
+            .await?
+            .map(|reply| {
+                let task = required(reply.process)?;
+                if task.id != id || (!task.container_id.is_empty() && task.container_id != id) {
+                    return Err(Error::EngineUnavailable);
+                }
+                Ok(task)
+            })
             .transpose()
     }
 }
@@ -789,23 +848,11 @@ impl Native {
     }
 
     async fn container(&self, org: &str, id: &str) -> Result<Option<w::Container>, Error> {
-        self.rpc::<w::ContainerReply>(org, w::CONTAINERS, "Get", w::Name::from(id))
-            .await?
-            .map(|response| required(response.container))
-            .transpose()
+        self.socket()?.open().await?.container(org, id).await
     }
 
     async fn task(&self, org: &str, id: &str) -> Result<Option<w::Task>, Error> {
-        self.rpc::<w::TaskReply>(org, w::TASKS, "Get", w::Name::from(id))
-            .await?
-            .map(|reply| {
-                let task = required(reply.process)?;
-                if task.id != id || (!task.container_id.is_empty() && task.container_id != id) {
-                    return Err(Error::EngineUnavailable);
-                }
-                Ok(task)
-            })
-            .transpose()
+        self.socket()?.open().await?.task(org, id).await
     }
 
     async fn waited_exit(&self, id: &str) -> Option<u32> {
@@ -912,7 +959,7 @@ impl Native {
             &spec.value,
             target.directory_spec_digests.get(&member.name),
             cleanup,
-            |sockets| self.member_spec(target, member, id, sockets),
+            |rendering| self.member_spec(target, member, id, rendering),
         )
     }
 
@@ -921,7 +968,7 @@ impl Native {
         target: &Target<'_>,
         member: &ContainerSpec,
         id: &str,
-        sockets: oci::Sockets,
+        rendering: oci::Rendering,
     ) -> Result<Vec<u8>, Error> {
         oci::spec(
             member,
@@ -929,7 +976,7 @@ impl Native {
             &target.execution.owner(),
             target.network,
             &self.directory_mounts(target, member)?,
-            sockets,
+            rendering,
         )
     }
 
@@ -951,7 +998,8 @@ impl Native {
         use EngineMember::*;
         let directory_authority_lost = self.verify_directories(target).is_err();
         let org = target.execution.namespace();
-        let namespace = self.namespace(&org).await?;
+        let engine = self.socket()?.open().await?;
+        let namespace = engine.namespace(&org).await?;
         if namespace
             .as_ref()
             .is_some_and(|namespace| !Self::owns_namespace(target, namespace))
@@ -990,10 +1038,10 @@ impl Native {
         let mut states = Vec::new();
         for member in &target.spec.containers {
             let id = target.object(&member.name);
-            let container = self.container(&org, &id).await?;
-            let snapshot = self.snapshot(&org, &id).await?;
+            let container = engine.container(&org, &id).await?;
+            let snapshot = engine.snapshot(&org, &id).await?;
             if container.is_none() && snapshot.is_none() {
-                let absent = self.task(&org, &id).await?.is_none()
+                let absent = engine.task(&org, &id).await?.is_none()
                     && self
                         .cgroups
                         .member(target.root, target.execution, &id)?
@@ -1014,7 +1062,7 @@ impl Native {
                     if container.labels.get(STAMP) != Some(&target.stamp.to_string()) {
                         Unknown
                     } else if directory_authority_lost {
-                        match self.task(&org, &id).await? {
+                        match engine.task(&org, &id).await? {
                             None if self.cgroup_empty(target, &id)? => {
                                 if container.labels.get(PHASE).map(String::as_str)
                                     == Some("stopped")
@@ -1036,7 +1084,7 @@ impl Native {
                             _ => Unknown,
                         }
                     } else {
-                        match self.task(&org, &id).await {
+                        match engine.task(&org, &id).await {
                             Ok(Some(task))
                                 if task.state == 2
                                     && self.task_in_cgroup(target, &id, task.pid)? =>
@@ -1080,7 +1128,7 @@ impl Native {
                 }
                 (_, Some(snapshot)) if !Self::owns_snapshot(target, &id, &snapshot) => Foreign,
                 (None, Some(_))
-                    if self.task(&org, &id).await?.is_none()
+                    if engine.task(&org, &id).await?.is_none()
                         && self.cgroup_empty(target, &id)? =>
                 {
                     Stopped
@@ -1097,7 +1145,8 @@ impl Native {
             states.fill(Unknown);
         }
         let list = required(
-            self.rpc::<w::Containers>(&org, w::CONTAINERS, "List", w::Empty {})
+            engine
+                .invoke::<w::Containers>(&org, w::CONTAINERS, "List", w::Empty {})
                 .await?,
         )?;
         let wanted = labels(target);
@@ -1111,13 +1160,13 @@ impl Native {
             .map(|container| container.id)
             .collect();
         let tasks = required(
-            self.rpc::<w::Tasks>(&org, w::TASKS, "List", w::Empty {})
+            engine
+                .invoke::<w::Tasks>(&org, w::TASKS, "List", w::Empty {})
                 .await?,
         )?;
         other.extend(tasks.tasks.into_iter().map(|task| task.id));
-        let socket = self.socket()?;
         let snapshots = required(
-            socket
+            engine
                 .invoke_stream::<w::SnapshotList>(
                     &org,
                     w::SNAPSHOTS,
@@ -1126,11 +1175,15 @@ impl Native {
                 )
                 .await?,
         )?;
-        // Committed layers belong to the immutable image cache. All active
-        // snapshots and views are independently visible to the ownership gate.
+        // Committed layers belong to the immutable image cache, and so does a
+        // view that only looks up where they are. All other snapshots are
+        // independently visible to the ownership gate.
         let mut committed = BTreeSet::new();
         for snapshot in snapshots.into_iter().flat_map(|batch| batch.infos) {
             owned_artifacts |= has(&snapshot.labels, &wanted);
+            if images::is_view(target.root, &snapshot) {
+                continue;
+            }
             if snapshot.kind != 3 {
                 other.push(snapshot.name);
             } else {
@@ -1212,7 +1265,7 @@ impl Native {
                     })
                     .ok_or(Error::NoEffect)?;
                 let chain = self
-                    .import(target.root, &org, image)
+                    .import(target.root, &org, image, Importer::Create)
                     .await
                     .map_err(|error| {
                         #[cfg(feature = "native-fixture")]
@@ -1258,7 +1311,7 @@ impl Native {
                 }),
                 spec: Some(w::Any {
                     type_url: oci::SPEC_TYPE.into(),
-                    value: self.member_spec(target, member, &id, oci::Sockets::TcpAndUdp)?,
+                    value: self.member_spec(target, member, &id, oci::Rendering::CURRENT)?,
                 }),
                 snapshotter: SNAPSHOTTER.into(),
                 snapshot_key: id,
@@ -1290,6 +1343,29 @@ impl Native {
 }
 
 impl Shared {
+    /// Runs `task` on the organisation's images, without the runtime. `None`
+    /// means that its namespace is not there.
+    fn with_images<T>(
+        &self,
+        root: uuid::Uuid,
+        owner: crate::Execution,
+        task: impl AsyncFnOnce(&images::Images<'_>) -> Result<T, Error>,
+    ) -> Result<Option<T>, Error> {
+        let executor = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        executor.block_on(async {
+            let org = owner.namespace();
+            let Some(namespace) = self.namespace(&org).await? else {
+                return Ok(None);
+            };
+            if !owns_namespace(root, owner, Some(owner), &namespace) {
+                return Err(Error::EngineUnavailable);
+            }
+            task(&self.images(root, &org)).await.map(Some)
+        })
+    }
+
     async fn registered_image(
         &self,
         org: &str,
@@ -1306,60 +1382,37 @@ impl Shared {
         root: uuid::Uuid,
         org: &str,
         verified: &PulledImage,
+        importer: Importer,
     ) -> Result<String, Error> {
         self.config.ctr.verify()?;
+        if let Some(archive) = &verified.archive {
+            if archive.compressed > self.disk.max_image_bytes
+                || archive.expanded > self.disk.max_image_bytes
+                || self.disk.cache_block_size()? > archive.block_size
+            {
+                return Err(Error::ImageUnpackBudget);
+            }
+        }
+        // A create under the runtime lock finds here what a preparer already
+        // unpacked outside it, and does not unpack it again.
+        local::import(&self.images(root, org), &self.checks, verified, importer).await?;
+        verified.layers.last().cloned().ok_or(Error::NoEffect)
+    }
+
+    async fn unpack(&self, root: uuid::Uuid, org: &str, image: &Archive) -> Result<(), Error> {
         let platform = match std::env::consts::ARCH {
             "x86_64" => "linux/amd64",
             "aarch64" => "linux/arm64",
             _ => return Err(Error::NoEffect),
         };
-        let image = verified.image_digest();
-        let owns = |registered: w::Image| -> Result<(), Error> {
-            if registered.name != image.as_str()
-                || registered.labels.get(ROOT) != Some(&root.to_string())
-                || required(registered.target)?.digest != image.digest()
-            {
-                return Err(Error::EngineUnavailable);
-            }
-            Ok(())
-        };
-        // Registered by this root and unpacked to its committed top layer:
-        // nothing is left to import, so a create under the runtime lock does
-        // not unpack again what a preparer already did outside it.
-        let unpacked = || async {
-            let Some(registered) = self.registered_image(org, image).await? else {
-                return Ok(false);
-            };
-            owns(registered)?;
-            Ok::<_, Error>(
-                self.snapshot(org, &verified.chain)
-                    .await?
-                    .is_some_and(|layer| layer.name == verified.chain && layer.kind == 3),
-            )
-        };
-        if let Some(registered) = self.registered_image(org, image).await? {
-            owns(registered)?;
-        }
-        if verified.compressed > self.disk.max_image_bytes
-            || verified.expanded > self.disk.max_image_bytes
-            || self.disk.cache_block_size()? > verified.block_size
-        {
-            return Err(Error::ImageUnpackBudget);
-        }
-        if unpacked().await? {
-            return Ok(verified.chain.clone());
-        }
-        let _import = self.imports.lock().await;
-        if unpacked().await? {
-            return Ok(verified.chain.clone());
-        }
-        self.disk.check_cache(
-            verified
-                .archive_bytes
-                .saturating_add(verified.expanded)
-                .saturating_add(16 * 1024 * 1024),
-        )?;
-        let mut archive = verified.archive.try_clone()?;
+        let bytes = image
+            .bytes
+            .saturating_add(image.expanded)
+            .saturating_add(16 * 1024 * 1024);
+        self.disk
+            .check_cache(bytes)
+            .map_err(|_| Error::ImageRoom(bytes))?;
+        let mut archive = image.file.try_clone()?;
         archive.rewind()?;
         let label = format!("{ROOT}={root}");
         self.ctr_import(
@@ -1379,9 +1432,7 @@ impl Shared {
             ],
             archive,
         )
-        .await?;
-        owns(required(self.registered_image(org, image).await?)?)?;
-        Ok(verified.chain.clone())
+        .await
     }
 
     async fn ctr_import(&self, org: &str, arguments: &[&str], archive: File) -> Result<(), Error> {
@@ -1815,6 +1866,17 @@ impl Native {
         }
     }
 
+    async fn signal(&self, org: &str, id: &str, signal: u32, all: bool) -> Result<(), Error> {
+        let kill = w::Kill {
+            container_id: id.into(),
+            signal,
+            all,
+        };
+        self.rpc::<w::Empty>(org, w::TASKS, "Kill", kill)
+            .await
+            .map(|_| ())
+    }
+
     async fn stop_task(&self, target: &Target<'_>, org: &str, id: &str) -> Result<(), Error> {
         use crate::stop_task::{self, Task};
 
@@ -1842,18 +1904,7 @@ impl Native {
         stop_task::stop(
             inspect,
             async |signal, all| {
-                let _ = self
-                    .rpc::<w::Empty>(
-                        org,
-                        w::TASKS,
-                        "Kill",
-                        w::Kill {
-                            container_id: id.into(),
-                            signal,
-                            all,
-                        },
-                    )
-                    .await;
+                let _ = self.signal(org, id, signal, all).await;
             },
             async || {
                 let _ = self
@@ -1899,9 +1950,53 @@ impl PrepareImages for Shared {
                 return Err(Error::EngineUnavailable);
             }
             for image in images {
-                self.import(root, &org, image).await?;
+                self.import(root, &org, image, Importer::Preparer).await?;
             }
             Ok(())
         })
+    }
+
+    fn find(
+        &self,
+        root: uuid::Uuid,
+        owner: crate::Execution,
+        project: RegistryProject,
+        pin: &ResolvedImage,
+    ) -> Result<LocalImage, Error> {
+        let found = self.with_images(root, owner, async |store| {
+            local::find(store, &self.checks, project, pin).await
+        });
+        Ok(found?.unwrap_or(LocalImage::Absent))
+    }
+
+    fn unused(&self, images: &UnusedImages) -> Result<BTreeSet<ProjectImage>, Error> {
+        let found = self.with_images(images.root, images.owner, async |store| {
+            unused::fetched(store, &self.checks, &images.reserved).await
+        });
+        Ok(found?.unwrap_or_default())
+    }
+
+    fn sweep(&self, images: &UnusedImages, passed: Duration) -> Result<usize, Error> {
+        let removed = self.with_images(images.root, images.owner, async |store| {
+            unused::sweep(store, &self.checks, &images.reserved, passed).await
+        });
+        Ok(removed?.unwrap_or_default())
+    }
+
+    fn make_room(
+        &self,
+        images: &UnusedImages,
+        bytes: u64,
+        needed: &BTreeSet<ProjectImage>,
+    ) -> Result<usize, Error> {
+        // Nothing makes room for an image that is larger than the disk.
+        if bytes > self.disk.cache_size()? {
+            return Ok(0);
+        }
+        let enough = || self.disk.check_cache(bytes).is_ok();
+        let removed = self.with_images(images.root, images.owner, async |store| {
+            unused::make_room(store, &self.checks, &images.reserved, needed, enough).await
+        });
+        Ok(removed?.unwrap_or_default())
     }
 }

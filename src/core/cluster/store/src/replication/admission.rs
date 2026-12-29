@@ -134,6 +134,7 @@ mod tests {
             | "report_volume"
             | "report_volume_usage"
             | "report_volume_snapshot"
+            | "run_volume_snapshot_schedule"
             | "grant_volume_attachments"
             | "refresh_permanent_volumes"
             | "ready_ephemeral"
@@ -150,6 +151,7 @@ mod tests {
             "relative_time" => Some(Relay::Voter),
             "allocate_volume"
             | "admit_ephemeral"
+            | "admit_offered_ephemeral"
             | "expire_ephemeral"
             | "notice_ephemeral_preemption"
             | "cancel_ephemeral_preemption"
@@ -173,14 +175,18 @@ mod tests {
             | "remove_model"
             | "create_database"
             | "bind_database"
-            | "set_database_running"
-            | "delete_database"
+            | "show_app"
+            | "hide_app"
+            | "set_app_favourite"
+            | "report_app"
+            | "clear_app_report"
             | "create_secret"
             | "replace_secret"
             | "delete_secret"
             | "create_volume"
             | "create_volume_snapshot"
             | "delete_volume_snapshot"
+            | "set_volume_snapshot_schedule"
             | "grow_volume"
             | "edit_volume"
             | "manage_volume"
@@ -521,7 +527,7 @@ mod tests {
         let learner = peer(3, 1);
         let commands = fixtures();
         let kinds: BTreeSet<_> = commands.iter().map(|(kind, _)| kind.as_str()).collect();
-        assert_eq!(kinds.len(), 133, "the fixture names every mutation kind");
+        assert_eq!(kinds.len(), 139, "the fixture names every mutation kind");
         for (kind, command) in &commands {
             let Command::V2(envelope) = command;
             let control_only = matches!(

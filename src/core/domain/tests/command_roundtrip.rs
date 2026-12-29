@@ -91,6 +91,8 @@ fn samples() -> Golden {
             Mutation::RemotePlacement {
                 controller,
                 time,
+                // Left out by every command from before hosts delivered secrets.
+                secret_files: matches!(action, RemotePlacement::DeliverSecrets { .. }),
                 action: Box::new(action),
             },
         )
@@ -402,6 +404,10 @@ fn samples() -> Golden {
         remote(RemotePlacement::Move {
             object: remote_service,
             next: ServiceMove::Retire { slot: 31 },
+        }),
+        remote(RemotePlacement::DeliverSecrets {
+            work: remote_work,
+            enrolment_key: "fixture-key".into(),
         }),
         remote(RemotePlacement::ActivateNetwork {
             project: remote_service.collection.project().unwrap(),
@@ -1116,6 +1122,19 @@ fn samples() -> Golden {
         ),
         (
             Actor::Node(node),
+            Mutation::AdmitOfferedEphemeral {
+                expected: EphemeralAdmission {
+                    project,
+                    request_id: id,
+                    generation: 7,
+                    node,
+                    expected_revision: 3,
+                },
+                lease_id: id,
+            },
+        ),
+        (
+            Actor::Node(node),
             Mutation::ReadyEphemeral {
                 project,
                 request_id: id,
@@ -1215,7 +1234,6 @@ fn samples() -> Golden {
         workload: PermanentConfig::Service(ServiceSpec {
             architecture: "aarch64".into(),
             replicas: 3,
-            engine: None,
             containers: vec![
                 ServiceContainer {
                     name: "web".into(),
@@ -1265,6 +1283,7 @@ fn samples() -> Golden {
                 },
             ],
             stopped: false,
+            internet_access: false,
         }),
     };
     let route_spec = PermanentSpec {
@@ -1416,6 +1435,63 @@ fn samples() -> Golden {
         ),
         (
             Actor::Session(verifier),
+            Mutation::ShowApp {
+                project,
+                service_id: id,
+                tile: AppTile {
+                    name: name.clone(),
+                    icon: AppIcon::Calendar,
+                    description: "Plan the week".to_owned(),
+                    opens: AppTarget::Port {
+                        port: "http".to_owned(),
+                    },
+                },
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::ShowApp {
+                project,
+                service_id: id,
+                tile: AppTile {
+                    name: name.clone(),
+                    icon: AppIcon::App,
+                    description: "Plan the week".to_owned(),
+                    opens: AppTarget::Address { route_id: id },
+                },
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::SetAppFavourite {
+                project,
+                service_id: id,
+                favourite: true,
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::ReportApp {
+                project,
+                service_id: id,
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::ClearAppReport {
+                project,
+                service_id: id,
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::HideApp {
+                project,
+                service_id: id,
+            },
+        ),
+        (
+            Actor::Session(verifier),
             Mutation::ManagePermanent {
                 object: permanent_object,
                 manager: PermanentManager::Stack { id },
@@ -1540,7 +1616,6 @@ fn samples() -> Golden {
     let database_spec = DatabaseSpec {
         name: "fixture-db".into(),
         engine: DatabaseEngine::Postgresql,
-        server: None,
     };
     let model_spec = ModelSpec {
         repository: "example/tiny".into(),
@@ -1633,43 +1708,7 @@ fn samples() -> Golden {
             Mutation::CreateDatabase {
                 object: database,
                 spec: database_spec.clone(),
-                launch: None,
             },
-        ),
-        (
-            Actor::Session(verifier),
-            Mutation::CreateDatabase {
-                object: database,
-                spec: DatabaseSpec {
-                    server: Some(DatabaseServer {
-                        node_id: Some(id),
-                        ..DatabaseServer::default()
-                    }),
-                    ..database_spec.clone()
-                },
-                launch: Some(Box::new(postgresql_launch())),
-            },
-        ),
-        (
-            Actor::Session(verifier),
-            Mutation::SetDatabaseRunning {
-                object: database,
-                start: Some(Box::new(DatabaseStart {
-                    server: DatabaseServer::default(),
-                    launch: postgresql_launch(),
-                })),
-            },
-        ),
-        (
-            Actor::Session(verifier),
-            Mutation::SetDatabaseRunning {
-                object: database,
-                start: None,
-            },
-        ),
-        (
-            Actor::Session(verifier),
-            Mutation::DeleteDatabase { object: database },
         ),
         (
             Actor::Session(verifier),
@@ -1722,6 +1761,20 @@ fn samples() -> Golden {
         (
             Actor::Session(verifier),
             Mutation::DeleteVolumeSnapshot { object: snapshot },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::SetVolumeSnapshotSchedule {
+                object: volume,
+                times: Some(VolumeSnapshotTimes::default()),
+            },
+        ),
+        (
+            Actor::Node(node),
+            Mutation::RunVolumeSnapshotSchedule {
+                object: volume,
+                snapshot_id: id,
+            },
         ),
         (
             Actor::Node(node),
@@ -1931,6 +1984,7 @@ fn samples() -> Golden {
             project,
             name: "fixture-secret".into(),
             version,
+            left_on: Vec::new(),
         })),
         Resource::Database(Box::new(Database {
             id,
@@ -1938,8 +1992,6 @@ fn samples() -> Golden {
             version,
             spec: database_spec,
             service_id: Some(id),
-            runtime: None,
-            status: None,
         })),
         Resource::VolumeSnapshot(Box::new(VolumeSnapshot {
             id,
@@ -1948,7 +2000,6 @@ fn samples() -> Golden {
             volume: VolumeSnapshotSource {
                 id,
                 name: "fixture-volume".into(),
-                database: false,
             },
             node_id: id,
             size_bytes: 4096,
@@ -1956,9 +2007,21 @@ fn samples() -> Golden {
             created_at: 100,
             result: Some(snapshot_result),
             failure: None,
+            scheduled: true,
         })),
         Resource::Volume(Box::new(Volume {
             restored_from: Some(id),
+            snapshot_schedule: Some(VolumeSnapshotSchedule {
+                every_hours: 24,
+                keep: 7,
+                next_at: 200,
+                last_ready_at: Some(100),
+                problem: Some(VolumeSnapshotProblem {
+                    at: 100,
+                    reason: VolumeSnapshotFailure::NoRoom,
+                    made_room: true,
+                }),
+            }),
             managed_by: PermanentManager::Stack { id },
             drift: Some(PermanentManager::Direct),
             usage: Some(volume_usage),
@@ -2222,6 +2285,7 @@ fn command_roundtrip() {
                             | "release_network"
                             | "release_network_address"
                             | "activate_network"
+                            | "deliver_secrets"
                     )
                 )
             );

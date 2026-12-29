@@ -5,15 +5,17 @@
 use std::collections::{BTreeMap, HashMap};
 
 use canaveral_sdk::types::{
-    Id, MetricsReason, MetricsState, Node, NodeInventoryPlatform, NodeMetrics, NodeState,
-    NodeUsage, PermanentConditionType, PermanentReplicaState, PermanentState, PlacementBlockReason,
-    ServiceResource, VmResource, VolumeCondition, VolumePlacement, VolumeResource, VolumeState,
+    HostRoleV1, HostnameStatus, Id, MetricsReason, MetricsState, Node, NodeInventoryPlatform,
+    NodeMetrics, NodeState, NodeUsage, PermanentConditionType, PermanentReplicaState,
+    PermanentResourceAmounts, PermanentState, PlacementBlockReason, RemotePlacementStep,
+    RouteResource, ServiceResource, VmResource, VolumeCondition, VolumePlacement, VolumeResource,
+    VolumeState,
 };
 
 use super::{
+    look::Tone,
     route::Route,
     services::{self, CopyState},
-    tone::Tone,
 };
 
 /// A node reports every 15 seconds. The installation counts one as gone after
@@ -27,6 +29,10 @@ pub struct Work {
     pub services: Vec<ServiceResource>,
     pub vms: Vec<VmResource>,
     pub volumes: Vec<VolumeResource>,
+    /// The addresses, and the claims of those with a hostname. The map has no
+    /// place for them, so only Home reads them.
+    pub routes: Vec<RouteResource>,
+    pub hostnames: Vec<HostnameStatus>,
     /// The name of each project that these are in.
     pub projects: HashMap<Id, String>,
     /// How many projects the account cannot see inside.
@@ -53,7 +59,7 @@ pub struct Share {
 }
 
 impl Share {
-    fn new(part: u64, whole: u64) -> Option<Self> {
+    pub fn new(part: u64, whole: u64) -> Option<Self> {
         (whole > 0).then_some(Self { part, whole })
     }
 
@@ -104,9 +110,10 @@ pub enum Condition {
     /// It only runs the cluster, and such a machine sends no reports. So its
     /// silence says nothing about it.
     Unheard,
-    /// The same, but it sends what it uses. So it is there, which does not say
-    /// that it is well.
+    /// It is there, and never said that it is well.
     Unreported,
+    /// It only runs the cluster, and it is there. More than that it never says.
+    Control,
     Working,
 }
 
@@ -117,7 +124,7 @@ impl Condition {
             Self::Joining | Self::Draining => Tone::Busy,
             Self::Overcommitted => Tone::Warning,
             Self::Away(_) | Self::Unwell | Self::Fenced => Tone::Danger,
-            Self::Working => Tone::Good,
+            Self::Control | Self::Working => Tone::Active,
         }
     }
 
@@ -132,6 +139,14 @@ pub enum Kind {
     App,
     Vm,
     Volume,
+}
+
+/// What one copy of an app reserves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Room {
+    /// In thousandths of a CPU.
+    pub processor: u64,
+    pub memory: u64,
 }
 
 /// An app, a virtual machine or a volume, on one machine or on none.
@@ -149,6 +164,11 @@ pub struct Tile {
     pub copies: usize,
     /// The size of a volume.
     pub bytes: Option<u64>,
+    /// What each copy of an app reserves.
+    pub room: Option<Room>,
+    /// Whether it has a volume. It then stays on the machine that has its
+    /// data.
+    pub keeps_data: bool,
     /// Whether it is being removed.
     pub removing: bool,
     /// The worst of its copies.
@@ -168,6 +188,8 @@ pub struct Machine {
     pub control: bool,
     pub cpus: u64,
     pub memory_bytes: u64,
+    /// When it was last heard from.
+    pub reported_at: u64,
     pub condition: Condition,
     /// Whether its budget for permanent work holds anything, so that new apps
     /// can come here.
@@ -182,9 +204,48 @@ pub struct Machine {
     /// What is in use on its disk, where it reports that.
     pub disk: Option<Share>,
     pub tiles: Vec<Tile>,
+    /// Whether more can run here than the tiles say.
+    pub unseen: bool,
+    /// Whether a virtual machine can be here that has no tile.
+    pub vms: bool,
+    /// Whether such a one can have a disk, which stays here too.
+    pub vm_disks: bool,
+    /// Whether it can have public addresses.
+    pub public: bool,
     /// Whether it is certain that nothing runs here. Without tiles that is so
     /// only when nothing is reserved either, and nothing is out of sight.
     pub empty: bool,
+}
+
+/// What becomes of what runs on a machine when it is emptied.
+#[derive(Debug, PartialEq)]
+pub struct Leaving<'a> {
+    /// Another machine takes over before they stop here.
+    pub moves: Vec<&'a Tile>,
+    /// These are not well now, so nothing keeps them up while they move.
+    pub unwell: Vec<&'a Tile>,
+    /// These stop until the machine is used again, because their data is here.
+    pub stops: Vec<&'a Tile>,
+    /// These virtual machines stop, and start again on another machine.
+    pub restarts: Vec<&'a Tile>,
+}
+
+impl Machine {
+    pub fn leaving(&self) -> Leaving<'_> {
+        let runs = self.tiles.iter().filter(|tile| tile.kind != Kind::Volume);
+        let (stops, goes): (Vec<_>, Vec<_>) = runs.partition(|tile| tile.keeps_data);
+        let (restarts, moves): (Vec<_>, Vec<_>) =
+            goes.into_iter().partition(|tile| tile.kind == Kind::Vm);
+        let (moves, unwell) = moves
+            .into_iter()
+            .partition(|tile| tile.tone == Tone::Active);
+        Leaving {
+            moves,
+            unwell,
+            stops,
+            restarts,
+        }
+    }
 }
 
 /// Why work is on no machine.
@@ -208,6 +269,65 @@ pub struct ClusterMap {
     pub waiting: Vec<Waiting>,
     /// What runs without the API saying on which machine.
     pub elsewhere: Vec<Tile>,
+}
+
+impl ClusterMap {
+    /// On how many machines the app is, with its name.
+    pub fn spread(&self, app: Id) -> Option<(&Tile, usize)> {
+        let of = |tile: &&Tile| tile.app == app && tile.kind != Kind::Volume;
+        let machines = self.machines.iter();
+        let here = machines.filter_map(|machine| machine.tiles.iter().find(of));
+        let machines = here.clone().count();
+        let nowhere = self.waiting.iter().map(|waiting| &waiting.tile);
+        let tile = here.chain(nowhere).chain(&self.elsewhere).find(of)?;
+        Some((tile, machines))
+    }
+
+    /// One tile for each app on the machines, by name.
+    pub fn apps(&self) -> Vec<&Tile> {
+        let tiles = self.machines.iter().flat_map(|machine| &machine.tiles);
+        let mut apps: Vec<&Tile> = Vec::new();
+        for tile in tiles.filter(|tile| tile.kind != Kind::Volume || tile.name.is_none()) {
+            if !apps.iter().any(|known| known.app == tile.app) {
+                apps.push(tile);
+            }
+        }
+        apps.sort_by_key(|tile| &tile.name);
+        apps
+    }
+}
+
+/// The most tiles that a card shows. The rest is a number.
+const TILES: usize = 6;
+/// The same for the small squares of a `dense` map.
+const SQUARES: usize = 12;
+
+/// Which `tiles` a card shows, and how many more there are. On a `dense` map
+/// the app that is `lit` up is one of them if it is there at all.
+pub fn shown(tiles: &[Tile], dense: bool, lit: Option<Id>) -> (Vec<&Tile>, usize) {
+    let most = if dense { SQUARES } else { TILES };
+    // One more in place of a number that would say "+1".
+    if tiles.len() <= most + 1 {
+        return (tiles.iter().collect(), 0);
+    }
+    let (first, rest) = tiles.split_at(most);
+    let mut shown: Vec<_> = first.iter().collect();
+    // A tile with a name can take another line, which moves the cards below
+    // it away from the pointer. Squares are all in one line.
+    if dense && hides(tiles, &shown, lit) {
+        // In the last place, so that the others stay where they are.
+        let hidden = rest.iter().find(|tile| Some(tile.app) == lit);
+        if let (Some(hidden), Some(last)) = (hidden, shown.last_mut()) {
+            *last = hidden;
+        }
+    }
+    (shown, rest.len())
+}
+
+/// Whether `lit` is one of the `tiles`, and none of those that are `shown`.
+pub fn hides(tiles: &[Tile], shown: &[&Tile], lit: Option<Id>) -> bool {
+    let is = |tile: &Tile| Some(tile.app) == lit;
+    tiles.iter().any(is) && !shown.iter().any(|tile| is(tile))
 }
 
 /// How many colours the apps share.
@@ -277,6 +397,7 @@ fn machine(
     usage: Option<&NodeUsage>,
     metrics: Option<&NodeMetrics>,
     now: u64,
+    answered: bool,
 ) -> Machine {
     let inventory = &node.inventory;
     let budget = &node.cluster.budgets.permanent;
@@ -301,18 +422,30 @@ fn machine(
         && !reserves(processor)
         && !reserves(memory);
     let current = metrics.is_some_and(|metrics| metrics.state == MetricsState::Current);
-    let condition = match condition(node, now) {
+    let said = match condition(node, now) {
         // Anything at all is more than a budget of nothing. That says that no
         // budget was set, and not that the machine is too full.
         Condition::Overcommitted if !takes_apps && !beyond(processor) && !beyond(memory) => {
             Condition::Working
         }
+        condition => condition,
+    };
+    // It never renews its record, so a new one says nothing about it either.
+    let control = if answered || current {
+        Condition::Control
+    } else {
+        Condition::Unheard
+    };
+    let condition = match said {
         // What the cluster has on record about it holds without its reports.
         Condition::Away(_) if only_control => match condition(node, inventory.reported_at) {
-            known @ (Condition::Fenced | Condition::Unwell) => known,
-            _ if current => Condition::Unreported,
-            _ => Condition::Unheard,
+            known @ (Condition::Fenced | Condition::Unwell | Condition::Draining) => known,
+            _ => control,
         },
+        Condition::Working if only_control => control,
+        // Nothing says that it is well, however new its record is. One that has
+        // room set aside for apps can still lack the role that reports it.
+        Condition::Working if inventory.health.is_none() => Condition::Unreported,
         condition => condition,
     };
     let unmeasured = metrics.filter(|_| !current).map(|metrics| Unmeasured {
@@ -329,6 +462,7 @@ fn machine(
         control: node.cluster.roles.control,
         cpus: inventory.logical_cpus,
         memory_bytes: inventory.memory_bytes,
+        reported_at: inventory.reported_at,
         condition,
         takes_apps,
         only_control,
@@ -350,13 +484,17 @@ fn machine(
             Share::new(used, disk.total_bytes)
         }),
         tiles: Vec::new(),
+        unseen: true,
+        vms: roles.host.contains(&HostRoleV1::Vm),
+        vm_disks: true,
+        public: roles.host.contains(&HostRoleV1::Ingress),
         empty: false,
     }
 }
 
 fn copy_tone(state: &CopyState) -> Tone {
     match state {
-        CopyState::Healthy => Tone::Good,
+        CopyState::Healthy => Tone::Active,
         CopyState::Starting
         | CopyState::Waiting
         | CopyState::Replacing
@@ -368,21 +506,39 @@ fn copy_tone(state: &CopyState) -> Tone {
     }
 }
 
-fn vm_tone(vm: &VmResource) -> Tone {
+/// What its machine said last about `vm`.
+fn last_state(vm: &VmResource) -> Option<&PermanentReplicaState> {
     let newest = vm
         .observed
         .iter()
         .max_by_key(|report| (report.generation, report.permit_id, report.sequence));
+    newest.map(|report| &report.state)
+}
+
+/// Whether its machine said something about `vm` as it has to be now.
+fn is_current(vm: &VmResource) -> bool {
+    let mut reports = vm.observed.iter();
+    reports.any(|report| report.generation == vm.generation)
+}
+
+/// Whether `vm` has to be off.
+fn is_off(vm: &VmResource) -> bool {
+    vm.spec.workload.config.stopped == Some(true)
+}
+
+fn vm_tone(vm: &VmResource) -> Tone {
     // Its machine is out of reach, so its last report may no longer hold.
     let uncertain = vm
         .conditions
         .iter()
         .any(|condition| condition.r#type == PermanentConditionType::HostUncertain);
-    match newest.map(|report| &report.state) {
-        _ if vm.state == PermanentState::Deleting => Tone::Busy,
+    match last_state(vm) {
+        _ if vm.state == PermanentState::Deleting || is_off(vm) => Tone::Busy,
         Some(PermanentReplicaState::Stopped) => Tone::Danger,
         _ if uncertain => Tone::Warning,
-        Some(PermanentReplicaState::Ready) => Tone::Good,
+        // The version before an edit says nothing about this one.
+        Some(PermanentReplicaState::Ready) if !is_current(vm) => Tone::Busy,
+        Some(PermanentReplicaState::Ready) => Tone::Active,
         Some(PermanentReplicaState::Starting | PermanentReplicaState::NotReady) => Tone::Busy,
         Some(PermanentReplicaState::Uncertain) => Tone::Warning,
         _ => Tone::Idle,
@@ -400,12 +556,14 @@ fn volume_tone(volume: &VolumeResource) -> Tone {
     let busy = |condition: &VolumeCondition| !matches!(condition, ManagementDrift | NearlyFull);
     if volume.conditions.iter().any(broken) {
         Tone::Danger
+    } else if volume.conditions.contains(&NodeFull) {
+        Tone::Warning
     } else if volume.conditions.iter().any(busy) || volume.state == VolumeState::Deleting {
         Tone::Busy
     } else if volume.conditions.contains(&NearlyFull) {
         Tone::Warning
     } else if volume.observed.is_some() {
-        Tone::Good
+        Tone::Active
     } else {
         Tone::Idle
     }
@@ -463,12 +621,14 @@ pub fn map(
     let mut machines: Vec<_> = nodes
         .iter()
         .map(|node| {
-            let now = if answered == Some(node.id) {
+            let answered = answered == Some(node.id);
+            let now = if answered {
                 node.inventory.reported_at
             } else {
                 now
             };
-            machine(node, usage.get(&node.id), metrics.get(&node.id), now)
+            let (usage, metrics) = (usage.get(&node.id), metrics.get(&node.id));
+            machine(node, usage, metrics, now, answered)
         })
         .collect();
     machines.sort_by_cached_key(|machine| {
@@ -485,12 +645,22 @@ pub fn map(
         ..ClusterMap::default()
     };
     if let Some(work) = work {
-        place(&mut map, work);
+        place(&mut map, work, true);
     }
     map
 }
 
-fn place(map: &mut ClusterMap, work: &Work) {
+/// The same for someone who may not see the machines. All that runs is
+/// elsewhere then, and is as well as it says itself.
+pub fn without_machines(work: &Work) -> ClusterMap {
+    let mut map = ClusterMap::default();
+    place(&mut map, work, false);
+    map
+}
+
+/// Puts what runs where it is. `listed` is whether the machines are known, so
+/// that one that is not among them is gone.
+fn place(map: &mut ClusterMap, work: &Work, listed: bool) {
     // The app that uses each volume, and where that app runs.
     let mut users: HashMap<Id, &ServiceResource> = HashMap::new();
     for service in &work.services {
@@ -530,6 +700,17 @@ fn place(map: &mut ClusterMap, work: &Work) {
     let mut placed: HashMap<Id, Vec<Tile>> = HashMap::new();
     let mut homes: HashMap<Id, Vec<Id>> = HashMap::new();
     for service in &work.services {
+        let containers = &service.spec.workload.config.containers;
+        let sum = |pick: fn(&PermanentResourceAmounts) -> u64| {
+            let each = containers
+                .iter()
+                .map(|container| pick(&container.resources));
+            each.fold(0, u64::saturating_add)
+        };
+        let room = Room {
+            processor: sum(|amounts| amounts.cpu_millicores),
+            memory: sum(|amounts| amounts.memory_bytes),
+        };
         let tile = |copies: usize, tone| Tile {
             app: service.id,
             kind: Kind::App,
@@ -537,6 +718,10 @@ fn place(map: &mut ClusterMap, work: &Work) {
             colour: colours[&service.id],
             copies,
             bytes: None,
+            room: Some(room),
+            keeps_data: containers
+                .iter()
+                .any(|container| !container.volumes.is_empty()),
             removing: service.state == PermanentState::Deleting,
             tone,
             project: project(service.project.project_id),
@@ -547,13 +732,13 @@ fn place(map: &mut ClusterMap, work: &Work) {
             )),
         };
         let mut here: BTreeMap<Id, (usize, Tone)> = BTreeMap::new();
-        let mut unknown = (0, Tone::Good);
+        let mut unknown = (0, Tone::Active);
         let mut waiting: Vec<(Reason, usize)> = Vec::new();
         for copy in services::copies(service) {
             let tone = copy_tone(&copy.state);
             let reason = match (&copy.state, copy.node) {
                 (_, Some(node)) => {
-                    let entry = here.entry(node).or_insert((0, Tone::Good));
+                    let entry = here.entry(node).or_insert((0, Tone::Active));
                     *entry = (entry.0 + 1, entry.1.max(tone));
                     continue;
                 }
@@ -583,13 +768,27 @@ fn place(map: &mut ClusterMap, work: &Work) {
             }));
     }
     for vm in &work.vms {
-        let tile = Tile {
+        let step = vm.replica_steps.as_ref().and_then(|steps| steps.first());
+        let step = step.map(|step| &step.remote_placement);
+        let node = match step {
+            Some(RemotePlacementStep::Placed(placed)) => Some(placed.node_id),
+            _ => None,
+        };
+        // One that is off runs nowhere, like an app without copies.
+        let ended = matches!(last_state(vm), None | Some(PermanentReplicaState::Stopped));
+        if is_off(vm) && ended {
+            continue;
+        }
+        homes.insert(vm.id, node.into_iter().collect());
+        let mut tile = Tile {
             app: vm.id,
             kind: Kind::Vm,
             name: Some(vm.spec.name.clone()),
             colour: colours[&vm.id],
             copies: 1,
             bytes: None,
+            room: None,
+            keeps_data: !vm.spec.workload.config.volumes.is_empty(),
             removing: vm.state == PermanentState::Deleting,
             tone: vm_tone(vm),
             project: project(vm.project.project_id),
@@ -603,13 +802,22 @@ fn place(map: &mut ClusterMap, work: &Work) {
             .conditions
             .iter()
             .find(|condition| condition.r#type == PermanentConditionType::PlacementBlocked);
-        match blocked {
-            Some(condition) => map.waiting.push(Waiting {
-                tile,
-                reason: Reason::Blocked(condition.reason.as_str().into()),
-            }),
-            // The API does not say which machine has it.
-            None => map.elsewhere.push(tile),
+        let reason = match (blocked, step) {
+            (Some(condition), _) => Some(Reason::Blocked(condition.reason.as_str().into())),
+            (None, Some(RemotePlacementStep::Pending(_))) if vm.observed.is_empty() => {
+                Some(Reason::Choosing)
+            }
+            _ => None,
+        };
+        match (node, reason) {
+            (Some(node), _) => placed.entry(node).or_default().push(tile),
+            (None, Some(reason)) => {
+                // Its last report is from the machine that it had before.
+                tile.tone = Tone::Warning;
+                map.waiting.push(Waiting { tile, reason });
+            }
+            // An earlier version does not say which machine has it.
+            (None, None) => map.elsewhere.push(tile),
         }
     }
     for volume in &work.volumes {
@@ -622,6 +830,8 @@ fn place(map: &mut ClusterMap, work: &Work) {
             colour: colours[&app],
             copies: 1,
             bytes: Some(volume.spec.size_bytes),
+            room: None,
+            keeps_data: true,
             removing: volume.state == VolumeState::Deleting,
             tone: volume_tone(volume),
             project: project(volume.project.project_id),
@@ -633,7 +843,7 @@ fn place(map: &mut ClusterMap, work: &Work) {
             .is_some_and(|observed| observed.attached);
         let home = match &volume.spec.placement {
             VolumePlacement::Local(local) => Some(local.node_id),
-            // A volume in use is on the machine of the app that has it.
+            // A volume in use is on the machine of what has it.
             VolumePlacement::Scheduled(_) if attached => match homes.get(&app).map(Vec::as_slice) {
                 Some([home]) => Some(*home),
                 _ => None,
@@ -653,6 +863,10 @@ fn place(map: &mut ClusterMap, work: &Work) {
             .sort_by(|a, b| (&a.name, a.app, a.kind).cmp(&(&b.name, b.app, b.kind)));
         let runs = machine.tiles.iter().any(|tile| tile.kind != Kind::Volume);
         machine.only_control &= !runs;
+        if runs && matches!(machine.condition, Condition::Control | Condition::Unheard) {
+            // It does more than that, so it should have said how it is.
+            machine.condition = Condition::Unreported;
+        }
         if work.hidden > 0 || runs {
             // Work that reserves nothing still uses the machine, so nothing
             // reserved does not say that it is empty.
@@ -667,25 +881,35 @@ fn place(map: &mut ClusterMap, work: &Work) {
             }
         }
     }
-    // On a machine that the list does not have, so one that is gone.
+    // On a machine that is not on the map.
     let mut lost: Vec<_> = placed.into_values().flatten().collect();
     lost.sort_by(|a, b| (&a.name, a.app, a.kind).cmp(&(&b.name, b.app, b.kind)));
-    for tile in &mut lost {
-        tile.tone = Tone::Idle;
+    if listed {
+        // It is gone, so nobody knows how they are.
+        for tile in &mut lost {
+            tile.tone = Tone::Idle;
+        }
     }
     // Any of these may be on the machine that is away.
     let away = |machine: &Machine| matches!(machine.condition, Condition::Away(_));
     if map.machines.iter().any(away) {
         for tile in &mut map.elsewhere {
-            if tile.tone == Tone::Good {
+            if tile.tone == Tone::Active {
                 tile.tone = Tone::Idle;
             }
         }
     }
+    // Such an app, for example in the middle of an update, can be on any.
+    let unplaced = map.elsewhere.iter().any(|tile| tile.kind == Kind::App);
+    let vms = map.elsewhere.iter().filter(|tile| tile.kind == Kind::Vm);
+    let disks: Vec<_> = vms.map(|tile| tile.keeps_data).collect();
     map.elsewhere.extend(lost);
     let all_seen = work.hidden == 0 && map.elsewhere.is_empty();
     let nothing = |gauge: Gauge| gauge.reserved.is_some_and(|share| share.part == 0);
     for machine in &mut map.machines {
+        machine.unseen = work.hidden > 0 || unplaced;
+        machine.vms &= work.hidden > 0 || !disks.is_empty();
+        machine.vm_disks = work.hidden > 0 || disks.contains(&true);
         machine.empty = all_seen
             && machine.tiles.is_empty()
             && nothing(machine.processor)
@@ -724,8 +948,13 @@ pub fn layout(width: f32, machines: usize, beside: bool) -> Layout {
     // Beside an open panel there may be no room for a large card either.
     let dense = machines > ROOMY || room < 296.;
     let (least, most) = if dense { (184., 260.) } else { (296., 420.) };
-    let columns = (((room + GAP) / (least + GAP)).floor() as usize).max(1);
-    let card = ((room - GAP * (columns - 1) as f32) / columns as f32).min(most);
+    // Large text makes a card and a gap a part of a pixel wide, and the window
+    // rounds each of them. Without some room for that the last card of a row
+    // would go to the next one.
+    const SPARE: f32 = 1.;
+    let columns = (((room + GAP) / (least + GAP + SPARE)).floor() as usize).max(1);
+    let spare = if columns > 1 { SPARE } else { 0. };
+    let card = ((room - GAP * (columns - 1) as f32) / columns as f32 - spare).min(most);
     Layout {
         columns,
         card: card.floor(),
@@ -735,26 +964,73 @@ pub fn layout(width: f32, machines: usize, beside: bool) -> Layout {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use serde_json::{json, Value};
 
     use super::*;
 
-    const ONE: &str = "4d000000-0000-4000-8000-000000000001";
-    const TWO: &str = "4d000000-0000-4000-8000-000000000002";
+    #[test]
+    fn a_card_with_too_little_room_still_says_that_the_lit_app_is_there() {
+        let tile = |index: usize| Tile {
+            app: format!("2c000000-0000-4000-8000-{index:012}")
+                .parse()
+                .unwrap(),
+            kind: Kind::App,
+            name: Some(format!("app {index}")),
+            colour: 0,
+            copies: 1,
+            bytes: None,
+            room: None,
+            keeps_data: false,
+            removing: false,
+            tone: Tone::Active,
+            project: None,
+            opens: None,
+        };
+        let tiles: Vec<_> = (0..16).map(tile).collect();
+        let shows = |count: usize, dense, lit: Option<usize>| {
+            let tiles = &tiles[..count];
+            let lit = lit.map(|index| tiles[index].app);
+            let (shown, more) = shown(tiles, dense, lit);
+            let hides = hides(tiles, &shown, lit);
+            let place = |shown: &Tile| tiles.iter().position(|tile| tile == shown).unwrap();
+            let places: Vec<_> = shown.into_iter().map(place).collect();
+            (places, more, hides)
+        };
+        let first = |count| (0..count).collect::<Vec<_>>();
+        assert_eq!(shows(16, true, None), (first(12), 4, false));
+        // It is in sight already.
+        assert_eq!(shows(16, true, Some(1)), (first(12), 4, false));
+        // The other squares stay where they are.
+        let mut with = first(11);
+        with.push(14);
+        assert_eq!(shows(16, true, Some(14)), (with, 4, false));
+        // Tiles with names all stay, whatever is lit up, and the number says
+        // that it is there.
+        assert_eq!(shows(9, false, None), (first(6), 3, false));
+        assert_eq!(shows(9, false, Some(1)), (first(6), 3, false));
+        assert_eq!(shows(9, false, Some(8)), (first(6), 3, true));
+        // Never "+1", which takes as much room as the tile.
+        assert_eq!(shows(13, true, Some(12)), (first(13), 0, false));
+        assert_eq!(shows(7, false, Some(6)), (first(7), 0, false));
+    }
+
+    pub(crate) const ONE: &str = "4d000000-0000-4000-8000-000000000001";
+    pub(crate) const TWO: &str = "4d000000-0000-4000-8000-000000000002";
     const API: &str = "2c000000-0000-4000-8000-000000000001";
 
     fn amounts(cpu: u64, memory: u64) -> Value {
         json!({ "cpuMillicores": cpu, "memoryBytes": memory, "diskBytes": 0, "gpuMemoryBytes": 0 })
     }
 
-    fn node(id: &str, name: &str, reported_at: u64) -> Node {
+    pub(crate) fn node(id: &str, name: &str, reported_at: u64) -> Node {
         serde_json::from_value(json!({
             "id": id, "name": name, "createdAt": 1, "version": 1,
             "inventory": {
                 "architecture": "aarch64", "platform": "linux", "logicalCpus": 4,
                 "memoryBytes": 8_u64 << 30, "reportedAt": reported_at,
                 "disk": { "availableBytes": 25, "totalBytes": 100 },
+                "health": { "healthy": true, "reportedAt": reported_at },
             },
             "cluster": {
                 "budgets": { "permanent": amounts(2000, 4 << 30), "ephemeral": amounts(0, 0),
@@ -784,7 +1060,11 @@ mod tests {
     }
 
     /// The service api, with a step for each copy and what is seen of it.
-    fn api(steps: Vec<Value>, seen: Vec<(u64, &str, u64)>, volumes: Value) -> ServiceResource {
+    pub(crate) fn api(
+        steps: Vec<Value>,
+        seen: Vec<(u64, &str, u64)>,
+        volumes: Value,
+    ) -> ServiceResource {
         let steps: Vec<_> = steps
             .into_iter()
             .enumerate()
@@ -812,7 +1092,7 @@ mod tests {
         .unwrap()
     }
 
-    fn volume(id: &str, placement: Value) -> VolumeResource {
+    pub(crate) fn volume(id: &str, placement: Value) -> VolumeResource {
         serde_json::from_value(json!({
             "id": id, "version": 1, "generation": 1, "state": "desired", "conditions": [],
             "project": { "organisationId": ONE, "projectId": ONE },
@@ -823,11 +1103,11 @@ mod tests {
         .unwrap()
     }
 
-    fn on(node: &str) -> Value {
+    pub(crate) fn on(node: &str) -> Value {
         json!({ "state": "placed", "nodeId": node })
     }
 
-    fn draw(nodes: &[Node], work: Option<&Work>, clock: u64) -> ClusterMap {
+    pub(crate) fn draw(nodes: &[Node], work: Option<&Work>, clock: u64) -> ClusterMap {
         map(nodes, &HashMap::new(), &HashMap::new(), work, clock)
     }
 
@@ -871,6 +1151,7 @@ mod tests {
 
     #[test]
     fn a_machine_that_only_runs_the_cluster_is_not_measured() {
+        use crate::model::text::map::{summary, NO_ATTENTION};
         let mut nodes = [node(ONE, "One", 1_100), node(TWO, "Two", 1_000)];
         assert!(!draw(&nodes, None, 1_100).machines[0].only_control);
         // As the first machine is: a role for work, and nothing to do it with.
@@ -881,12 +1162,18 @@ mod tests {
         let machine = draw(&nodes, None, 1_100).machines.remove(0);
         assert_eq!(machine.name, "Two");
         assert!(machine.only_control);
-        assert_eq!(machine.condition, Condition::Working);
+        // It is there, and never says more than that.
+        assert_eq!(machine.condition, Condition::Control);
+        let healthy = (Tone::Active, "Every machine is healthy".to_owned());
+        assert_eq!(summary(&draw(&nodes, None, 1_100), false), healthy);
         // It sends no reports, so among several nobody knows how it is.
         nodes[0].cluster.roles.control = true;
         let map = draw(&nodes, None, 1_100);
         let two = map.machines.iter().find(|machine| machine.name == "Two");
         assert_eq!(two.unwrap().condition, Condition::Unheard);
+        // Its card says that. It is no news, and not healthy either.
+        let calm = (Tone::Active, NO_ATTENTION.to_owned());
+        assert_eq!(summary(&map, false), calm);
         // An app that runs there says that it is measured after all.
         let work = Work {
             services: vec![api(vec![on(TWO)], Vec::new(), json!([]))],
@@ -894,6 +1181,8 @@ mod tests {
         };
         let map = draw(&nodes, Some(&work), 1_100);
         assert!(map.machines.iter().all(|machine| !machine.only_control));
+        let two = map.machines.iter().find(|machine| machine.name == "Two");
+        assert_eq!(two.unwrap().condition, Condition::Unreported);
     }
 
     #[test]
@@ -1004,7 +1293,20 @@ mod tests {
     }
 
     #[test]
-    fn a_machine_that_sends_only_what_it_uses_is_not_called_healthy() {
+    fn a_machine_for_apps_that_never_said_how_it_is_is_not_called_healthy() {
+        let mut nodes = [node(ONE, "One", 1_100)];
+        let says = |nodes: &[Node]| draw(nodes, None, 1_100).machines.remove(0);
+        assert_eq!(says(&nodes).condition, Condition::Working);
+        nodes[0].inventory.health = None;
+        assert!(!says(&nodes).only_control);
+        assert_eq!(says(&nodes).condition, Condition::Unreported);
+        // What the cluster decided about it comes first.
+        nodes[0].cluster.placement.draining = true;
+        assert_eq!(says(&nodes).condition, Condition::Draining);
+    }
+
+    #[test]
+    fn a_machine_that_only_runs_the_cluster_is_there_while_it_sends_what_it_uses() {
         let mut nodes = [node(ONE, "One", 1_100), node(TWO, "Two", 1_000)];
         nodes[0].cluster.roles.control = true;
         let two = &mut nodes[1];
@@ -1021,11 +1323,26 @@ mod tests {
             let two = map.machines.into_iter().find(|of| of.name == "Two");
             two.unwrap().condition
         };
-        assert_eq!(condition(&nodes, "current"), Condition::Unreported);
+        assert_eq!(condition(&nodes, "current"), Condition::Control);
         assert_eq!(condition(&nodes, "outdated"), Condition::Unheard);
+        // A record that is the newest says no more, because it is never renewed.
+        nodes[1].inventory.reported_at = 1_100;
+        assert_eq!(condition(&nodes, "current"), Condition::Control);
+        assert_eq!(condition(&nodes, "outdated"), Condition::Unheard);
+        // What is on record about it is said, however old it is.
+        nodes[1].inventory.reported_at = 1_000;
         nodes[1].cluster.placement.fenced = true;
         assert_eq!(condition(&nodes, "current"), Condition::Fenced);
         assert_eq!(condition(&nodes, "outdated"), Condition::Fenced);
+        nodes[1].cluster.placement.fenced = false;
+        nodes[1].cluster.placement.draining = true;
+        assert_eq!(condition(&nodes, "current"), Condition::Draining);
+        assert_eq!(condition(&nodes, "outdated"), Condition::Draining);
+        nodes[1].cluster.placement.draining = false;
+        nodes[1].cluster.roles.host.clear();
+        let unwell = json!({ "healthy": false, "reportedAt": 1_000 });
+        nodes[1].inventory.health = serde_json::from_value(unwell).unwrap();
+        assert_eq!(condition(&nodes, "current"), Condition::Unwell);
     }
 
     #[test]
@@ -1048,7 +1365,7 @@ mod tests {
                 .map(|tile| (tile.copies, tile.tone))
                 .collect::<Vec<_>>()
         };
-        assert_eq!(tiles(0), [(1, Tone::Good)]);
+        assert_eq!(tiles(0), [(1, Tone::Active)]);
         // The tile of two copies shows the worse one.
         assert_eq!(tiles(1), [(2, Tone::Danger)]);
         assert_eq!(
@@ -1101,12 +1418,72 @@ mod tests {
             };
             draw(nodes, Some(&work), 1_000).elsewhere[0].tone
         };
-        assert_eq!(tone(&nodes, json!([])), Tone::Good);
+        assert_eq!(tone(&nodes, json!([])), Tone::Active);
         let uncertain = json!([{ "type": "host_uncertain", "reason": "host_unreachable" }]);
         assert_eq!(tone(&nodes, uncertain), Tone::Warning);
         // It may be on the one that is away.
         let nodes = [node(ONE, "One", 1), node(TWO, "Two", 1_000)];
         assert_eq!(tone(&nodes, json!([])), Tone::Idle);
+    }
+
+    #[test]
+    fn a_virtual_machine_is_drawn_on_its_machine() {
+        let nodes = [node(ONE, "One", 1), node(TWO, "Two", 1)];
+        let with = |step: Value, change: fn(&mut Value)| {
+            let mut value = serde_json::to_value(vm(json!([]))).unwrap();
+            value["replicaSteps"] = json!([{ "replica": 0, "remotePlacement": step }]);
+            change(&mut value);
+            Work {
+                vms: vec![serde_json::from_value(value).unwrap()],
+                ..Work::default()
+            }
+        };
+        let on_two = json!({ "state": "placed", "nodeId": TWO });
+        let map = draw(&nodes, Some(&with(on_two.clone(), |_| {})), 1);
+        assert!(map.elsewhere.is_empty() && map.waiting.is_empty());
+        // "Two" runs the cluster, so it comes first.
+        assert!(map.machines[1].tiles.is_empty());
+        let [tile] = &map.machines[0].tiles[..] else {
+            panic!("{:?}", map.machines[0].tiles);
+        };
+        assert_eq!((tile.kind, tile.tone), (Kind::Vm, Tone::Active));
+        // Without a disk it can start on another machine, and with one not.
+        let leaving = map.machines[0].leaving();
+        assert_eq!((leaving.restarts.len(), leaving.stops.len()), (1, 0));
+        let disk = |vm: &mut Value| {
+            vm["spec"]["workload"]["config"]["volumes"] = json!([{ "id": TWO }]);
+        };
+        let map = draw(&nodes, Some(&with(on_two, disk)), 1);
+        let leaving = map.machines[0].leaving();
+        assert_eq!((leaving.restarts.len(), leaving.stops.len()), (0, 1));
+
+        // A new one has no machine yet, and one that is off needs none.
+        let pending = json!({ "state": "pending" });
+        let new = |vm: &mut Value| vm["observed"] = json!([]);
+        let map = draw(&nodes, Some(&with(pending.clone(), new)), 1);
+        assert_eq!(map.waiting[0].reason, Reason::Choosing);
+        // After an edit it can still be where it was, and is not itself yet.
+        let edited = |vm: &mut Value| vm["generation"] = json!(2);
+        let map = draw(&nodes, Some(&with(pending.clone(), edited)), 1);
+        assert_eq!((map.waiting.len(), map.elsewhere[0].tone), (0, Tone::Busy));
+        // It lost its machine, which said last that it was well.
+        let lost = |vm: &mut Value| {
+            vm["conditions"] = json!([
+                { "type": "placement_blocked", "reason": "insufficient_budget" }
+            ]);
+        };
+        let map = draw(&nodes, Some(&with(pending.clone(), lost)), 1);
+        assert_eq!(map.waiting[0].tile.tone, Tone::Warning);
+        let off = |vm: &mut Value| {
+            vm["spec"]["workload"]["config"]["stopped"] = json!(true);
+            vm.as_object_mut().unwrap().remove("replicaSteps");
+        };
+        let mut work = with(pending, off);
+        // It still has to stop.
+        assert_eq!(draw(&nodes, Some(&work), 1).elsewhere[0].tone, Tone::Busy);
+        work.vms[0].observed.clear();
+        let map = draw(&nodes, Some(&work), 1);
+        assert_eq!((map.waiting.len(), map.elsewhere.len()), (0, 0));
     }
 
     #[test]
@@ -1144,6 +1521,33 @@ mod tests {
             ..Work::default()
         };
         assert!(!empty(Some(0), &elsewhere));
+
+        // What can be there is said before the machine is emptied.
+        let mut nodes = nodes;
+        nodes[0].cluster.roles.host.push(HostRoleV1::Vm);
+        let can = |work: Option<&Work>| {
+            let machine = &draw(&nodes, work, 1).machines[0];
+            (machine.unseen, machine.vms, machine.vm_disks)
+        };
+        assert_eq!(can(None), (true, true, true));
+        assert_eq!(can(Some(&hidden)), (true, true, true));
+        assert_eq!(can(Some(&elsewhere)), (false, true, false));
+        assert_eq!(can(Some(&nothing)), (false, false, false));
+        // One of them has its disk on a machine that the API does not name.
+        let mut disk = elsewhere;
+        let mut vm = serde_json::to_value(vm(json!([]))).unwrap();
+        vm["spec"]["workload"]["config"]["volumes"] = json!([{ "id": TWO }]);
+        disk.vms.push(serde_json::from_value(vm).unwrap());
+        assert_eq!(can(Some(&disk)), (false, true, true));
+        // In the middle of an update an app is on no machine by name.
+        let updating = |seen| Work {
+            services: vec![api(vec![json!({ "state": "pending" })], seen, json!([]))],
+            ..Work::default()
+        };
+        let running = updating(vec![(0, "ready", 0)]);
+        assert_eq!(can(Some(&running)), (true, false, false));
+        // This one runs nowhere yet.
+        assert_eq!(can(Some(&updating(Vec::new()))), (false, false, false));
     }
 
     #[test]
@@ -1163,12 +1567,12 @@ mod tests {
             };
             summary(&draw(nodes, Some(&work), 1), true)
         };
-        let healthy = (Tone::Good, "Everything is healthy".to_owned());
+        let healthy = (Tone::Active, "Everything is healthy".to_owned());
         assert_eq!(says(&nodes, "ready", Vec::new()), healthy);
         let (tone, text) = says(&nodes, "starting", Vec::new());
         assert_eq!((tone, text.as_str()), (Tone::Busy, "1 app is changing"));
         let (tone, text) = says(&nodes, "", Vec::new());
-        assert_ne!(tone, Tone::Good, "{text}");
+        assert_ne!(tone, Tone::Active, "{text}");
         let mut unseen = volume(TWO, json!({ "kind": "local", "nodeId": ONE }));
         unseen.observed = None;
         let (tone, text) = says(&nodes, "ready", vec![unseen]);
@@ -1250,6 +1654,8 @@ mod tests {
                         cards + aside <= width,
                         "{width}, {machines}: {columns} of {card}"
                     );
+                    let spare = width - cards - aside;
+                    assert!(columns == 1 || spare >= columns as f32, "{width}: {spare}");
                     assert!(card >= if dense { 184. } else { 296. }, "{width}: {card}");
                     assert!(waiting || !beside);
                 }

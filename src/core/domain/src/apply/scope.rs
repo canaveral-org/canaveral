@@ -115,6 +115,7 @@ pub(crate) enum Owner {
     Container,
     Storage,
     Network,
+    Access,
     /// The execution owner by kind, for keys and handlers that carry no
     /// permanent kind, until CVRL-97 and CVRL-98 split them.
     Execution,
@@ -270,6 +271,7 @@ pub(crate) fn key_owner(key: &RecordKey) -> Owner {
         | K::DatabaseService(_)
         | K::SecretValue(_)
         | K::SecretName(..)
+        | K::SecretDeliveries(_)
         | K::SecretCount(_)
         | K::SecretsKey
         | K::PinnedServiceImages(_)
@@ -410,6 +412,7 @@ fn object_owner(object: &Object) -> Owner {
         | Collection::ProjectMembers { .. }
         | Collection::ProjectKeys { .. }
         | Collection::SetupCredentials { .. } => Owner::Identity,
+        Collection::ShownApps { .. } => Owner::Access,
     }
 }
 
@@ -450,12 +453,6 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::WithdrawIngress { .. }
         | M::ConfirmIngressWithdrawal { .. } => Owner::Network,
         M::RemotePlacement { .. } => Owner::Container,
-        // These stage a database with its volume and its service.
-        M::CreateDatabase {
-            launch: Some(_), ..
-        }
-        | M::SetDatabaseRunning { .. }
-        | M::DeleteDatabase { .. } => Owner::Composition,
         M::AddModel { .. }
         | M::SetModelNodes { .. }
         | M::RemoveModel { .. }
@@ -481,6 +478,8 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::ClearVolumeHold { .. }
         | M::CreateVolumeSnapshot { .. }
         | M::DeleteVolumeSnapshot { .. }
+        | M::SetVolumeSnapshotSchedule { .. }
+        | M::RunVolumeSnapshotSchedule { .. }
         | M::ReportVolumeSnapshot { .. } => Owner::Storage,
         M::CreatePermanent { object, .. }
         | M::CreateClusterVm { object, .. }
@@ -493,6 +492,11 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::ConfirmPermanentRemoval { object } => by_kind(object),
         M::UpdatePermanentRun { work, .. } => by_kind(&work.object),
         M::ReportServiceProbe { .. } | M::RefreshServiceReadiness { .. } => Owner::Container,
+        M::ShowApp { .. }
+        | M::HideApp { .. }
+        | M::SetAppFavourite { .. }
+        | M::ReportApp { .. }
+        | M::ClearAppReport { .. } => Owner::Access,
         M::RelativeTime { .. } => Owner::Foundation,
         M::AdvanceClock { .. } => Owner::Environment,
         // Initialise stages the installation, the first node, the receipt
@@ -562,6 +566,7 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::SubmitEphemeral { .. }
         | M::CancelEphemeral { .. }
         | M::AdmitEphemeral { .. }
+        | M::AdmitOfferedEphemeral { .. }
         | M::ReadyEphemeral { .. }
         | M::RenewEphemeral { .. }
         | M::ReleaseEphemeral { .. }
@@ -603,16 +608,6 @@ pub(crate) fn check_plan(
         ported,
         LEGACY_FOREIGN_WRITES,
     );
-}
-
-/// Checks a part of a composed plan against the owner that staged it.
-#[cfg(any(test, feature = "testing"))]
-pub(crate) fn check_staged(
-    owner: Owner,
-    writes: &[(RecordKey, super::Record)],
-    ported: &[RecordKey],
-) {
-    check_writes(owner, writes, ported, LEGACY_FOREIGN_WRITES);
 }
 
 #[cfg(any(test, feature = "testing"))]
