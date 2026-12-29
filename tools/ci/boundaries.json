@@ -164,6 +164,7 @@
     "canaverald::reconcile::journal": "host converted",
     "canaverald::reconcile::slot": "host converted",
     "canaverald::secret_custody": "access converted",
+    "canaverald::software": "cluster converted",
     "canaverald::storage_compose": "composition converted",
     "canaverald::storage_host": "host converted",
     "canaverald::storage_host::fake": "storage converted",
