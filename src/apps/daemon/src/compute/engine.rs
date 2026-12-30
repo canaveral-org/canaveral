@@ -113,6 +113,13 @@ pub fn installed(root: &Path) -> io::Result<Engine> {
     installed_set(root, &set)
 }
 
+/// Open the exact, read-only set supplied by the node's runtime provider.
+pub fn provided(directory: &Path) -> io::Result<Engine> {
+    let set = serde_json::from_str::<Pins>(PINS)?.set()?;
+    set.verified(directory.to_owned())
+        .ok_or_else(|| io::Error::other("provided QEMU files do not match this release"))
+}
+
 fn installed_set(root: &Path, set: &Set) -> io::Result<Engine> {
     set.verified(root.join(set.name()))
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "QEMU is not downloaded yet"))

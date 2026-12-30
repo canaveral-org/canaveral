@@ -166,6 +166,16 @@ impl Runtime {
         floors: &AuthorityFloors,
         capture_unavailable: fn(crate::Execution),
     ) -> Result<(Self, OutputReader), Error> {
+        Self::open_monitored(path, config, floors, capture_unavailable)
+            .map(|(runtime, output, _)| (runtime, output))
+    }
+
+    pub fn open_monitored(
+        path: &Path,
+        config: ContainerdConfig,
+        floors: &AuthorityFloors,
+        capture_unavailable: fn(crate::Execution),
+    ) -> Result<(Self, OutputReader, ContainerdHealth), Error> {
         let uid = rustix::process::geteuid().as_raw();
         verify_socket(&config.socket, uid)?;
         config.ctr.verify()?;
@@ -195,6 +205,7 @@ impl Runtime {
         };
         native.executor.block_on(native.check_version())?;
         native.cgroups.configure()?;
+        let health = ContainerdHealth(Arc::clone(&native.shared));
         let runtime = Self::build(
             path,
             native.config.organisation,
@@ -218,7 +229,20 @@ impl Runtime {
                 OutputReader::default()
             }
         };
-        Ok((runtime, reader))
+        Ok((runtime, reader, health))
+    }
+}
+
+/// Checks the same containerd service the runtime will use, without taking
+/// the execution journal lock or touching workloads.
+pub struct ContainerdHealth(Arc<Shared>);
+
+impl ContainerdHealth {
+    pub async fn check(&self) -> Result<(), Error> {
+        for tool in [&self.0.config.ctr, &self.0.config.shim, &self.0.config.runc] {
+            std::fs::metadata(&tool.path)?;
+        }
+        self.0.check_version().await
     }
 }
 

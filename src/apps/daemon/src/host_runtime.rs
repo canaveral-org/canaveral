@@ -12,6 +12,9 @@ enum Action {
     Check,
     /// Download this release's runtime, if it is not there yet.
     Fetch,
+    /// Fail where nobody provides this runtime, so that its service does not
+    /// start.
+    Provided,
     /// Set up storage, then become containerd.
     Run,
     /// Write the host executor's settings for this machine.
@@ -46,6 +49,8 @@ pub(crate) struct HostRuntime {
 }
 
 pub(crate) const STATE: &str = "/var/lib/canaveral-containers";
+#[cfg(target_os = "linux")]
+pub(crate) use linux::{container_programs, prepare_cgroups, RuntimeSource};
 /// Settings from a setup that this one took over.
 #[cfg(target_os = "linux")]
 const KEPT_SETTINGS: &str = "adopted.json";
@@ -102,6 +107,90 @@ mod linux {
         Failure::Startup(format!("container runtime: {error}"))
     }
 
+    /// Where the programs of the container and VM runtimes come from.
+    #[derive(Clone, Debug)]
+    pub(crate) enum RuntimeSource {
+        /// Canaveral downloads the pinned sets of its release itself.
+        Managed,
+        /// Something else provides them under this folder, which Canaveral
+        /// only reads: `containers` and `vms`, each with the layout of a
+        /// downloaded set. Either may be absent.
+        Provided(PathBuf),
+    }
+
+    impl RuntimeSource {
+        pub(crate) fn read() -> io::Result<Self> {
+            match std::env::var_os("CANAVERAL_RUNTIME_DIRECTORY").map(PathBuf::from) {
+                None => Ok(Self::Managed),
+                Some(path) if path.is_absolute() => Ok(Self::Provided(path)),
+                Some(_) => Err(io::Error::other(
+                    "CANAVERAL_RUNTIME_DIRECTORY must be absolute",
+                )),
+            }
+        }
+
+        /// A missing selection is normal. A selected directory that cannot
+        /// be opened, including a dangling link, is a provider failure.
+        pub(crate) fn bundle(&self, name: &str) -> io::Result<Option<PathBuf>> {
+            let Self::Provided(root) = self else {
+                return Ok(None);
+            };
+            let bundle = root.join(name);
+            match bundle.symlink_metadata() {
+                Ok(_) if bundle.metadata()?.is_dir() => bundle.canonicalize().map(Some),
+                Ok(_) => Err(io::Error::other("runtime bundle is not a directory")),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+                Err(error) => Err(error),
+            }
+        }
+
+        /// A folder that cannot be read is not absent. Its service then starts
+        /// and fails with the reason.
+        fn lacks_containers(&self) -> bool {
+            matches!(self, Self::Provided(_)) && matches!(self.bundle("containers"), Ok(None))
+        }
+
+        fn containers(&self, root: &Path) -> Result<Option<PinnedRuntime>, Failure> {
+            match self {
+                Self::Managed => fetch(root).map(Some),
+                Self::Provided(_) => self.installed_containers(root).map_err(failed),
+            }
+        }
+
+        pub(crate) fn installed_containers(
+            &self,
+            root: &Path,
+        ) -> io::Result<Option<PinnedRuntime>> {
+            match self {
+                Self::Managed => {
+                    canaveral_container::installed_pinned_runtime(&root.join("runtime")).map(Some)
+                }
+                Self::Provided(_) => self
+                    .bundle("containers")?
+                    .as_deref()
+                    .map(PinnedRuntime::provided)
+                    .transpose(),
+            }
+        }
+
+        pub(crate) fn qemu(
+            &self,
+            managed: &Path,
+            get: impl FnOnce(&Path) -> io::Result<engine::Engine>,
+        ) -> io::Result<engine::Engine> {
+            match self {
+                Self::Managed => {
+                    private_state_dir(managed)?;
+                    get(managed)
+                }
+                Self::Provided(_) => {
+                    let bundle = self.bundle("vms")?.ok_or(io::ErrorKind::NotFound)?;
+                    engine::provided(&bundle)
+                }
+            }
+        }
+    }
+
     impl HostRuntime {
         pub(crate) fn run(self) -> Result<Value, Failure> {
             match self.action {
@@ -110,13 +199,34 @@ mod linux {
                     Ok(json!({"ready": true}))
                 }
                 Action::Fetch => {
-                    let runtime = fetch(&self.root)?;
-                    fetch_engine(&self.root);
-                    Ok(json!({"version": runtime.version(), "directory": runtime.directory}))
+                    let source = RuntimeSource::read().map_err(failed)?;
+                    let runtime = source.containers(&self.root)?;
+                    if matches!(source, RuntimeSource::Managed) {
+                        fetch_engine(&self.root);
+                    }
+                    Ok(match runtime {
+                        Some(runtime) => {
+                            json!({"version": runtime.version(), "directory": runtime.directory})
+                        }
+                        None => json!({"present": false}),
+                    })
+                }
+                Action::Provided => {
+                    let source = RuntimeSource::read().map_err(failed)?;
+                    if source.lacks_containers() {
+                        return Err(Failure::Local("no container runtime is provided"));
+                    }
+                    Ok(json!({"provided": true}))
                 }
                 Action::Run => {
-                    check(&self.root, false)?;
-                    Err(failed(self.become_containerd()))
+                    let source = RuntimeSource::read().map_err(failed)?;
+                    if matches!(source, RuntimeSource::Managed) {
+                        check(&self.root, false)?;
+                    }
+                    let Some(runtime) = source.containers(&self.root)? else {
+                        return Err(Failure::Local("no container runtime is provided"));
+                    };
+                    Err(failed(self.become_containerd(&source, &runtime)))
                 }
                 Action::Configure => {
                     self.configure().map_err(failed)?;
@@ -134,25 +244,21 @@ mod linux {
             }
         }
 
-        fn become_containerd(&self) -> io::Error {
+        fn become_containerd(&self, source: &RuntimeSource, runtime: &PinnedRuntime) -> io::Error {
             let prepare = || {
-                let runtime =
-                    fetch(&self.root).map_err(|error| io::Error::other(error.to_string()))?;
                 self.storage()?;
-                runtime.use_now()?;
-                std::fs::write(
-                    "/sys/fs/cgroup/cgroup.subtree_control",
-                    "+cpu +memory +pids",
-                )?;
-                present(std::fs::create_dir(CGROUP))?;
+                if matches!(source, RuntimeSource::Managed) {
+                    runtime.use_now()?;
+                }
+                prepare_cgroups(Path::new(CGROUP))?;
                 let config = self.root.join("containerd.toml");
                 replace(
                     &config,
                     containerd_config(&self.data("images"), &self.runtime_dir).as_bytes(),
                 )?;
-                Ok((runtime, config))
+                Ok(config)
             };
-            let (runtime, config) = match prepare() {
+            let config = match prepare() {
                 Ok(prepared) => prepared,
                 Err(error) => return error,
             };
@@ -175,18 +281,8 @@ mod linux {
         /// The image cache is a file system of its own with a fixed size, so
         /// that images never fill the machine's disk.
         fn storage(&self) -> io::Result<()> {
-            private_state_dir(&self.root)?;
-            for name in [
-                "images",
-                "volumes",
-                "mounts",
-                "runtime",
-                "network",
-                "registry-staging",
-            ] {
-                // Another file system hides the first one once it is mounted.
-                private_state_dir(&self.data(name))?;
-            }
+            self.shared_storage()?;
+            private_state_dir(&self.data("images"))?;
             private_state_dir(&self.runtime_dir)?;
             let mounts = std::fs::read_to_string("/proc/self/mountinfo")?;
             let mounted = |path: &Path| mount_points(&mounts, path).any(|point| point == path);
@@ -216,10 +312,25 @@ mod linux {
                 })?;
                 private_mode(&images)?;
             }
+            Ok(())
+        }
+
+        fn shared_storage(&self) -> io::Result<()> {
+            private_state_dir(&self.root)?;
+            for name in [
+                "volumes",
+                "mounts",
+                "runtime",
+                "network",
+                "registry-staging",
+            ] {
+                private_state_dir(&self.data(name))?;
+            }
+            let mounts = std::fs::read_to_string("/proc/self/mountinfo")?;
             // Volume mounts must not appear in other mount namespaces, and
             // systemd shares every mount by default.
             let volumes = self.data("mounts");
-            if !mounted(&volumes) {
+            if !mount_points(&mounts, &volumes).any(|point| point == volumes) {
                 rustix::mount::mount_bind(&volumes, &volumes)?;
             }
             rustix::mount::mount_change(&volumes, rustix::mount::MountPropagationFlags::PRIVATE)?;
@@ -227,30 +338,41 @@ mod linux {
         }
 
         fn configure(&self) -> io::Result<()> {
-            let other = |error: Failure| io::Error::other(error.to_string());
-            let runtime = fetch(&self.root).map_err(other)?;
-            let mut settings = self.settings(&runtime, Machine::read()?)?;
+            let source = RuntimeSource::read()?;
+            self.shared_storage()?;
+            let mut settings = self.settings(Machine::read()?)?;
             settings["virtualMachines"] = self.virtual_machines()?;
+            // Keep the installed configuration format for an ordinary,
+            // working install. Retry reading the set in the executor if the
+            // runtime service has not finished starting.
+            let installed = match source {
+                RuntimeSource::Managed => source.installed_containers(&self.root).ok().flatten(),
+                RuntimeSource::Provided(_) => None,
+            };
+            if let Some((runtime, programs)) = installed.and_then(|runtime| {
+                let programs = container_programs(&self.root, &runtime).ok()?;
+                Some((runtime, programs))
+            }) {
+                for (name, (path, sha256)) in ["ctr", "shim", "runc"].into_iter().zip(programs) {
+                    settings[name] = json!({"path": path, "sha256": sha256});
+                }
+                settings["containerdVersion"] = json!(runtime.version());
+            }
             replace(
                 &self.root.join("executor.json"),
                 &serde_json::to_vec(&settings)?,
             )
         }
 
-        fn settings(&self, runtime: &PinnedRuntime, machine: Machine) -> io::Result<Value> {
-            let pinned = |name: &str| {
-                runtime
-                    .program(name)
-                    .map(|(path, sha256)| json!({"path": path, "sha256": sha256}))
-                    .ok_or_else(|| io::Error::other(format!("the container runtime lacks {name}")))
-            };
+        fn settings(&self, machine: Machine) -> io::Result<Value> {
             let own = |name: &str| {
                 let path = tool(name)
                     .ok_or_else(|| io::Error::other(format!("{name} is not installed")))?;
                 let sha256 = sha256(&path)?;
                 Ok::<_, io::Error>(json!({"path": path, "sha256": sha256}))
             };
-            let cache = std::fs::metadata(self.root.join("cache.ext4"))?.len();
+            let cache =
+                std::fs::metadata(self.root.join("cache.ext4")).map_or(0, |file| file.len());
             let mut settings = json!({
                 "runtimeRoot": self.data("runtime"),
                 "networkRoot": self.data("network"),
@@ -261,7 +383,6 @@ mod linux {
                 "volumeRoot": self.data("volumes"),
                 "volumeMount": {"root": self.data("mounts"), "mkfs": own("mkfs.ext4")?},
                 "containerdSocket": self.runtime_dir.join("containerd.sock"),
-                "containerdVersion": runtime.version(),
                 "cgroupParent": CGROUP,
                 "keeperSocket": crate::host_keeper::SOCKET,
                 "cpuMillis": machine.cpu_millis,
@@ -276,9 +397,6 @@ mod linux {
                     "projectGuard": self.executor_dir.join("project-guard.json"),
                 },
                 "ingress": SERVES_ROUTES,
-                "ctr": pinned("ctr")?,
-                "shim": pinned("containerd-shim-runc-v2")?,
-                "runc": self.runc(runtime)?,
                 "ip": own("ip")?,
                 "nft": own("nft")?,
                 "nsenter": own("nsenter")?,
@@ -301,18 +419,6 @@ mod linux {
                 "imageCacheBytes": machine_image_bytes(disk_size(&self.root)?),
                 "engineRoot": self.root.join(ENGINE),
             }))
-        }
-
-        /// A container records the path of its runc, and the executor takes a
-        /// container with another path for one of somebody else, for good.
-        /// So this release's runc goes to a path that no release changes.
-        fn runc(&self, runtime: &PinnedRuntime) -> io::Result<Value> {
-            let (pinned, digest) = runtime
-                .program("runc")
-                .ok_or_else(|| io::Error::other("the container runtime lacks runc"))?;
-            let path = self.root.join("bin/runc");
-            place(&pinned, digest, &path)?;
-            Ok(json!({"path": path, "sha256": digest}))
         }
 
         /// Refuses before it stops anything while a volume still has writes that
@@ -374,6 +480,35 @@ mod linux {
             }
             Ok(())
         }
+    }
+
+    pub(crate) fn prepare_cgroups(parent: &Path) -> io::Result<()> {
+        std::fs::write(
+            "/sys/fs/cgroup/cgroup.subtree_control",
+            "+cpu +memory +pids",
+        )?;
+        present(std::fs::create_dir(parent))
+    }
+
+    pub(crate) fn container_programs(
+        root: &Path,
+        runtime: &PinnedRuntime,
+    ) -> io::Result<[(PathBuf, String); 3]> {
+        let program = |name| {
+            runtime
+                .program(name)
+                .map(|(path, digest)| (path, digest.to_owned()))
+                .ok_or_else(|| io::Error::other(format!("the container runtime lacks {name}")))
+        };
+        let (pinned, digest) = program("runc")?;
+        // Keep the path stable so the executor can recognize an earlier run.
+        let runc = root.join("bin/runc");
+        place(&pinned, &digest, &runc)?;
+        Ok([
+            program("ctr")?,
+            program("containerd-shim-runc-v2")?,
+            (runc, digest),
+        ])
     }
 
     /// A setup that this one replaced can have left settings that its records
@@ -946,6 +1081,38 @@ mod linux {
                 "/var/lib/canaveral-containers/data/images",
             ];
             assert_eq!(points, expected.map(PathBuf::from));
+        }
+
+        #[test]
+        fn supplied_runtime_directories_are_independent_and_offline() {
+            let directory = tempfile::tempdir().unwrap();
+            let root = directory.path();
+            let source = RuntimeSource::Provided(root.to_owned());
+            let managed = root.join("managed");
+            let qemu = || source.qemu(&managed, |_| panic!("provided QEMU must never fetch"));
+            assert!(source.installed_containers(&managed).unwrap().is_none());
+            assert!(source.lacks_containers() && !RuntimeSource::Managed.lacks_containers());
+            assert_eq!(qemu().unwrap_err().kind(), io::ErrorKind::NotFound);
+
+            let containers = root.join("containers");
+            std::fs::create_dir(&containers).unwrap();
+            assert_eq!(
+                source.bundle("containers").unwrap().as_ref(),
+                Some(&containers)
+            );
+            assert!(source.installed_containers(&managed).is_err());
+            assert!(source.bundle("vms").unwrap().is_none());
+            let vms = root.join("vms");
+            std::fs::create_dir(&vms).unwrap();
+            assert_eq!(source.bundle("vms").unwrap().as_ref(), Some(&vms));
+            assert_eq!(qemu().unwrap_err().kind(), io::ErrorKind::Other);
+            std::fs::remove_dir(&containers).unwrap();
+            assert!(source.installed_containers(&managed).unwrap().is_none());
+            assert_eq!(source.bundle("vms").unwrap(), Some(vms));
+            std::os::unix::fs::symlink("missing", &containers).unwrap();
+            assert!(source.bundle("containers").is_err());
+            assert!(!source.lacks_containers());
+            assert!(!managed.exists());
         }
     }
 }

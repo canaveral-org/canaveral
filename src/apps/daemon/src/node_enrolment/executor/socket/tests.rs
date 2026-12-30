@@ -52,7 +52,11 @@ impl Host {
     }
 
     fn bind(&self, moves: bool) -> std::io::Result<UnixListener> {
-        self.door().bind(false, moves)
+        self.door().bind(Offer {
+            containers: Availability::Ready,
+            moves,
+            ..Offer::default()
+        })
     }
 
     fn serve(&mut self, account: u32) {
@@ -407,15 +411,25 @@ async fn the_daemon_learns_the_features_of_the_executor_on_its_socket() {
     let (subject, _) = fixture();
     let host = Host::new(subject);
     let features = |account| canaverald::executor_features_beside(&host.socket, account);
-    let all = super::super::features(false, false, false);
+    let containers = Offer {
+        containers: Availability::Ready,
+        ..Offer::default()
+    };
+    let all = super::super::features(containers);
     assert!(features(own()).is_empty());
     drop(host.bind(false).unwrap());
     assert_eq!(features(own()), all);
     assert!(features(own() + 1).is_empty());
     // It can start to run machines while its socket stays open.
-    host.door().publish_features(false, true, false).unwrap();
+    host.door()
+        .publish_features(Offer {
+            machines: Availability::Ready,
+            ..containers
+        })
+        .unwrap();
     let with_machines = features(own());
-    assert!(with_machines.is_superset(&all));
+    assert!(with_machines.contains(SERVICE_IMAGE_FEATURE));
+    assert!(!with_machines.contains(VM_RUNTIME_ABSENT));
     assert!(with_machines.contains(canaveral_domain::LINUX_VM_FEATURE));
     // An older executor opens the socket again and leaves the newer file.
     std::fs::remove_file(&host.socket).unwrap();
@@ -451,9 +465,15 @@ async fn a_change_of_the_internet_keeps_the_virtual_machines() {
     let (subject, _) = fixture();
     let host = Host::new(subject);
     let door = host.door();
-    let _listener = door.bind(true, true).unwrap();
+    let both = Offer {
+        containers: Availability::Ready,
+        machines: Availability::Ready,
+        moves: true,
+        internet: false,
+    };
+    let _listener = door.bind(both).unwrap();
     for internet in [false, true, false] {
-        door.publish_features(internet, true, true).unwrap();
+        door.publish_features(Offer { internet, ..both }).unwrap();
         let features = canaverald::executor_features_beside(&host.socket, own());
         assert!(features.contains(LINUX_VM_FEATURE));
         assert!(features.contains(VOLUME_MOVE_FEATURE));
@@ -503,7 +523,12 @@ async fn only_the_daemons_account_gets_through() {
         },
     };
     let served = tokio::spawn(serve(
-        served.bind(false, false).unwrap(),
+        served
+            .bind(Offer {
+                containers: Availability::Ready,
+                ..Offer::default()
+            })
+            .unwrap(),
         DAEMON,
         host.queue.clone(),
     ));
@@ -533,7 +558,10 @@ async fn only_the_daemons_account_gets_through() {
     assert!(as_account(OTHER, OTHER, features.clone()).is_empty());
     assert_eq!(
         as_account(DAEMON, DAEMON, features),
-        super::super::features(false, false, false)
+        super::super::features(Offer {
+            containers: Availability::Ready,
+            ..Offer::default()
+        })
     );
     // The daemon can ask for a launch but neither read nor replace one, nor
     // change what its executor says it can do.

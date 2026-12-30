@@ -26,6 +26,38 @@ pub(in crate::apply) fn supported(node: &Node, spec: &PermanentSpec, secret_file
     }
 }
 
+/// Whether this node says that it lacks a working runtime for the workload.
+/// An older executor says nothing, and may run it.
+fn runtime_missing(node: &Node, spec: &PermanentSpec) -> bool {
+    let names = match spec.kind() {
+        PermanentKind::Vm => [crate::VM_RUNTIME_ABSENT, crate::VM_RUNTIME_BROKEN],
+        PermanentKind::Service => [
+            crate::CONTAINER_RUNTIME_ABSENT,
+            crate::CONTAINER_RUNTIME_BROKEN,
+        ],
+        _ => return false,
+    };
+    names
+        .iter()
+        .any(|name| node.inventory.features.contains(*name))
+}
+
+/// Whether the host that the placement rules choose lacks the runtime. Only a
+/// service that asks for no feature gets that far. Earlier control nodes
+/// apply those rules too, so they stay as they are, and control does not
+/// propose the choice instead.
+fn chosen_without_runtime(
+    reader: &impl Reader,
+    decision: &PlacementDecision,
+    spec: &PermanentSpec,
+) -> Decision<bool> {
+    let PlacementDecision::Place { node, .. } = decision else {
+        return Ok(false);
+    };
+    let node = mutation::cluster_view::node_at(reader, *node)?;
+    Ok(runtime_missing(&node, spec))
+}
+
 /// The role a host needs to run this workload.
 fn host_role(spec: &PermanentSpec) -> HostRole {
     match spec.kind() {
@@ -583,7 +615,12 @@ fn check_host_request(
     } else if required.is_some_and(|required| required != actor) {
         Some(VolumeHostMismatch)
     } else if !supported(node, &value.spec, secret_files) {
-        Some(HostOutdated)
+        // Both refuse the host for good, so the reason only tells people why.
+        Some(if runtime_missing(node, &value.spec) {
+            RoleMissing
+        } else {
+            HostOutdated
+        })
     } else if !allow_transient && !network::mesh_admitted(reader, node, clock, gate)? {
         Some(MeshAdmissionMissing)
     } else if !internet_ready(node, &value.spec) {
@@ -792,6 +829,25 @@ fn host_step(
             reason: PlacementBlockReason::VolumeUnavailable,
         });
     }
+    if nodes.iter().any(|node| runtime_missing(node, &value.spec)) {
+        let chosen = place_with_settings(
+            reader,
+            holds,
+            object,
+            replica,
+            service,
+            value,
+            Gate::Committed,
+            true,
+            true,
+        )?
+        .decision;
+        if chosen_without_runtime(reader, &chosen, &value.spec)? {
+            return Ok(RemotePlacementStep::Blocked {
+                reason: PlacementBlockReason::RoleMissing,
+            });
+        }
+    }
     let assignment = permanent_assignment(object, replica);
     // Ranked by whether the host could ever take the replica, then by
     // progress, so a host waiting on admission, a network slot, a hold or
@@ -823,6 +879,8 @@ fn host_step(
                     // Only the host that holds the volumes counts, so its
                     // own reason is shown over every other host's mismatch.
                     VolumeHostMismatch => false,
+                    // A runtime can come, unlike the role itself.
+                    RoleMissing => node.cluster.roles.host.contains(&host_role(&value.spec)),
                     _ => !never_eligible(reason),
                 };
                 (possible, reason)
@@ -2551,12 +2609,16 @@ pub(in crate::apply) fn placement(
     };
     let value = placed(reader, object)?;
     let slot = permanent::slot_resource(reader, object, &value, replica)?;
+    let mut decision = choose(
+        reader, holds, controller, object, replica, &value, time, true, true,
+    )?;
+    if chosen_without_runtime(reader, &decision, &slot.spec)? {
+        decision = PlacementDecision::blocked(ErrorCode::NoEligibleNode);
+    }
     Ok(View::ServicePlacement {
         images_pinned: launch_images(reader, object, &slot.spec, slot.generation)?.is_some(),
         registry_allowed: source_allowed(reader, quota, &value)?,
-        decision: choose(
-            reader, holds, controller, object, replica, &value, time, true, true,
-        )?,
+        decision,
     })
 }
 

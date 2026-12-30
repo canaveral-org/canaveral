@@ -45,6 +45,14 @@ struct Receipt {
 }
 
 impl PinnedRuntime {
+    /// Open a set from the node's trusted runtime provider without using the
+    /// network or writing a usage marker into its directory.
+    pub fn provided(directory: &Path) -> io::Result<Self> {
+        Self::verified(directory.to_owned()).ok_or_else(|| {
+            io::Error::other("provided container runtime has invalid programs or receipt")
+        })
+    }
+
     /// The version `containerd` reports.
     pub fn version(&self) -> &str {
         &self.receipt.version
@@ -86,12 +94,30 @@ impl PinnedRuntime {
 /// downloaded when it is not there yet. Every other set stays: one of them can
 /// be running.
 pub fn install_pinned_runtime(root: &Path) -> io::Result<PinnedRuntime> {
+    let [engine, runc] = pins()?;
+    install(root, &engine, &runc, download)
+}
+
+/// Read the installed set for this release without fetching it.
+pub fn installed_pinned_runtime(root: &Path) -> io::Result<PinnedRuntime> {
+    let [engine, runc] = pins()?;
+    PinnedRuntime::provided(&root.join(set_name(&engine, &runc)))
+}
+
+fn pins() -> io::Result<[Pin; 2]> {
     let mut catalog: BTreeMap<String, serde_json::Value> = serde_json::from_str(PINS)?;
     let pins = catalog.remove(std::env::consts::ARCH).ok_or_else(|| {
         io::Error::other("this release has no container runtime for this processor")
     })?;
-    let [engine, runc]: [Pin; 2] = serde_json::from_value(pins)?;
-    install(root, &engine, &runc, download)
+    Ok(serde_json::from_value(pins)?)
+}
+
+fn set_name(engine: &Pin, runc: &Pin) -> String {
+    format!(
+        "{}-{}",
+        engine.version,
+        &hex(Sha256::digest(format!("{} {}", engine.sha256, runc.sha256)))[..16]
+    )
 }
 
 fn install(
@@ -100,12 +126,7 @@ fn install(
     runc: &Pin,
     fetch: impl Fn(&Pin) -> io::Result<Vec<u8>>,
 ) -> io::Result<PinnedRuntime> {
-    let set = format!(
-        "{}-{}",
-        engine.version,
-        &hex(Sha256::digest(format!("{} {}", engine.sha256, runc.sha256)))[..16]
-    );
-    let target = root.join(&set);
+    let target = root.join(set_name(engine, runc));
     if let Some(runtime) = PinnedRuntime::verified(target.clone()) {
         return Ok(runtime);
     }

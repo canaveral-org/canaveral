@@ -37,6 +37,8 @@ pub(super) struct Machines {
     hypervisor: Arc<Hypervisor>,
     images: NodeImages,
     own: OwnImages,
+    firmware: [PathBuf; 2],
+    engine_directory: PathBuf,
 }
 
 /// The images that projects added, by scope and image, as control sent them
@@ -97,21 +99,14 @@ impl Settings {
         installation: Uuid,
         cgroups: &Path,
         io: &tokio::runtime::Handle,
-        engine: GetEngine,
+        source: &RuntimeSource,
+        get: GetEngine,
     ) -> Result<Machines, Failure> {
-        // Most hosts for containers stay like this, so it is no error.
-        if !engine::has_kvm() {
-            return Err(local("host_executor_without_kvm"));
-        }
         let unavailable = |step: &'static str| {
-            move |error: &dyn std::fmt::Display| {
-                tracing::error!(condition = UNAVAILABLE, step, %error,
-                    "this host cannot run virtual machines");
-                local(UNAVAILABLE)
-            }
+            move |error: &dyn std::fmt::Display| Failure::Startup(format!("{step}: {error}"))
         };
-        let engine = self
-            .engine(engine)
+        let engine = source
+            .qemu(&self.engine_root, get)
             .map_err(|error| unavailable("QEMU")(&error))?;
         private_file::private_state_dir(&self.root)
             .map_err(|error| unavailable("state folder")(&error))?;
@@ -151,45 +146,33 @@ impl Settings {
         )
         .map_err(|error| unavailable("images")(&error))?;
         // This only clears away sets that nothing uses any more.
-        if let Err(error) = engine.use_now() {
-            tracing::warn!(%error, "an older QEMU could not be removed");
+        if matches!(source, RuntimeSource::Managed) {
+            let _ = engine.use_now().inspect_err(|error| {
+                tracing::warn!(%error, "an older QEMU could not be removed");
+            });
         }
         Ok(Machines {
             hypervisor,
             images,
             own,
+            firmware: [engine.firmware_code(), engine.firmware_variables()],
+            engine_directory: engine.directory,
         })
-    }
-
-    fn engine(
-        &self,
-        get: impl FnOnce(&Path) -> std::io::Result<Engine>,
-    ) -> std::io::Result<Engine> {
-        private_file::private_state_dir(&self.engine_root)?;
-        get(&self.engine_root)
     }
 }
 
-/// Tries again until `open` succeeds. What was missing can come after the
-/// executor started, such as KVM itself or a connection to download QEMU, and
-/// a restart would leave the containers alone for a while.
-pub(super) async fn until_open(open: impl Fn() -> Result<(), Failure> + Send + Sync + 'static) {
-    const LONGEST: Duration = Duration::from_secs(300);
-    let open = Arc::new(open);
-    let mut pause = Duration::from_secs(5);
-    loop {
-        tokio::time::sleep(pause).await;
-        pause = (pause * 2).min(LONGEST);
-        let open = open.clone();
-        let (done, opened) = tokio::sync::oneshot::channel();
-        // An executor that ends would wait for a blocking task of its runtime.
-        std::thread::spawn(move || {
-            let _ = done.send(open());
-        });
-        if let Ok(Ok(())) = opened.await {
-            tracing::info!("this host can run virtual machines now");
-            return;
+impl Machines {
+    /// Whether machines can still start here, from the same files.
+    pub(super) fn check(&self, provided: Option<&Path>) -> Result<(), Failure> {
+        let broken = |error: &dyn std::fmt::Display| Failure::Startup(format!("QEMU: {error}"));
+        if provided.is_some_and(|bundle| bundle != self.engine_directory) {
+            return Err(broken(&"its files changed while this executor ran"));
         }
+        self.hypervisor.check().map_err(|error| broken(&error))?;
+        for file in &self.firmware {
+            fs::metadata(file).map_err(|error| broken(&error))?;
+        }
+        Ok(())
     }
 }
 
@@ -202,8 +185,6 @@ fn helper() -> std::io::Result<PathBuf> {
     }
     std::env::current_exe()
 }
-
-const UNAVAILABLE: &str = "host_executor_machines_unavailable";
 
 impl Machines {
     /// Ends an execution that may still run. `recovering` gives a guest that
@@ -450,19 +431,63 @@ impl Host {
 mod tests {
     use super::*;
 
-    #[tokio::test(start_paused = true)]
-    async fn a_host_that_could_not_run_machines_tries_again() {
-        let tries = Arc::new(AtomicUsize::new(0));
-        let started = tokio::time::Instant::now();
-        let seen = tries.clone();
-        until_open(move || match seen.fetch_add(1, Ordering::Relaxed) {
-            0..=9 => Err(local(UNAVAILABLE)),
-            _ => Ok(()),
+    #[test]
+    fn a_host_that_could_not_run_machines_tries_again() {
+        let (mut pause, longest) = (PROBE_PAUSE, Duration::from_secs(300));
+        for seconds in [10, 20, 40, 80, 160, 300, 300] {
+            pause = next_probe(pause, Availability::Broken, longest);
+            assert_eq!(pause.as_secs(), seconds);
+        }
+        for state in [Availability::Absent, Availability::Ready] {
+            assert_eq!(next_probe(pause, state, longest), PROBE_PAUSE);
+        }
+    }
+
+    #[test]
+    fn a_runtime_watch_lets_go_of_the_host_when_the_executor_stops() {
+        let io = Arc::new(tokio::runtime::Runtime::new().unwrap());
+        let held = io.clone();
+        let watch = RuntimeWatch::start(move |pause| {
+            let _ = &held;
+            pause
         })
-        .await;
-        assert_eq!(tries.load(Ordering::Relaxed), 11);
-        // 5, 10, 20, 40, 80 and 160 seconds, then every five minutes.
-        assert_eq!(started.elapsed().as_secs(), 315 + 5 * 300);
+        .unwrap();
+        assert_eq!(Arc::strong_count(&io), 2);
+        drop(watch);
+        assert_eq!(Arc::strong_count(&io), 1);
+    }
+
+    #[test]
+    fn one_broken_runtime_leaves_the_other_and_is_told_until_it_works() {
+        let queue = tempfile::tempdir().unwrap();
+        let offers = Offers {
+            served: None,
+            queue: queue.path().to_owned(),
+            told: Mutex::default(),
+        };
+        let told = || {
+            let file = queue.path().join(canaverald::EXECUTOR_FEATURES_FILE);
+            serde_json::from_slice::<BTreeSet<String>>(&fs::read(file).unwrap()).unwrap()
+        };
+        let broken = || Err(Failure::Startup("QEMU: no KVM".into()));
+        assert!(offers.note(false, Ok(true)).unwrap());
+        assert!(offers.note(true, broken()).unwrap());
+        // The same finding again is no news.
+        assert!(!offers.note(true, broken()).unwrap());
+        assert_eq!(
+            offers.told.lock().unwrap().machines.as_deref(),
+            Some("QEMU: no KVM")
+        );
+        offers.publish(None).unwrap();
+        assert!(told().contains(VM_RUNTIME_BROKEN) && told().contains(SERVICE_IMAGE_FEATURE));
+
+        assert!(offers.note(true, Ok(true)).unwrap());
+        assert!(offers.note(false, Ok(false)).unwrap());
+        offers.publish(Some(true)).unwrap();
+        assert!(told().contains(LINUX_VM_FEATURE) && told().contains(CONTAINER_RUNTIME_ABSENT));
+        assert!(!told().contains(SERVICE_IMAGE_FEATURE));
+        assert!(!told().contains(INTERNET_READY_FEATURE));
+        assert!(offers.told.lock().unwrap().machines.is_none());
     }
 
     fn vm(organisation: u128, project: u128, image: Uuid, own_image: OwnImageSpec) -> Intent {

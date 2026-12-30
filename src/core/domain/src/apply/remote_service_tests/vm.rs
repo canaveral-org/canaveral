@@ -104,6 +104,15 @@ fn a_linux_vm_waits_for_the_host_with_its_disk_and_runs_there() {
     );
     drive(&mut f.tx, vm);
     assert_eq!(assigned(&f.tx, vm, 0), None);
+    report_features(
+        &mut f.tx,
+        SECOND,
+        &[VM_RUNTIME_ABSENT, SERVICE_IMAGE_FEATURE],
+    );
+    assert_eq!(
+        steps(&f.tx, f.owner, vm),
+        [blocked(PlacementBlockReason::RoleMissing)]
+    );
     report_features(&mut f.tx, SECOND, &[LINUX_VM_FEATURE]);
     assert_eq!(steps(&f.tx, f.owner, vm), [PENDING]);
 

@@ -11,8 +11,8 @@ use crate::storage_host::{
 };
 use canaveral_container::{Runtime, VerifiedTool};
 use canaveral_domain::{
-    volume_engine_id, volume_object, ErrorCode, NodeActor, PermanentWork, ServiceSpec, Version,
-    VolumeEngineFloor, VolumeOperation, VolumeUsage,
+    volume_engine_id, volume_object, Collection, ErrorCode, NodeActor, PermanentKind,
+    PermanentWork, ServiceSpec, Version, VolumeEngineFloor, VolumeOperation, VolumeUsage,
 };
 use std::{
     collections::BTreeMap,
@@ -230,7 +230,8 @@ impl ServiceWriters {
     pub(crate) fn apply(
         &self,
         driver: &LocalVolumeDriver,
-        runtime: &Mutex<Runtime>,
+        runtime: Option<&Mutex<Runtime>>,
+        machines: bool,
         job: &WriterJob,
     ) -> Result<WriterReceipt, ErrorCode> {
         let receipt = job.receipt()?;
@@ -242,10 +243,33 @@ impl ServiceWriters {
         if work.node() != self.host || job.copy.node != self.host || fresh.object != job.object {
             return Err(ErrorCode::VolumeReportAuthority);
         }
-        let before_release = || {
-            let mut runtime = runtime.lock().map_err(|_| VolumeFault::Closed)?;
-            unpin(&mut runtime, work)
+        let service = |work: PermanentWork| {
+            matches!(
+                work.object.collection,
+                Collection::Permanent {
+                    resource_kind: PermanentKind::Service,
+                    ..
+                }
+            )
         };
+        // A missing engine cannot say its previous writer stopped. VM
+        // writers have no pins in the container journal.
+        if (service(work) && runtime.is_none()) || (!service(work) && !machines) {
+            return Err(HELD);
+        }
+        let release_pins = |work| {
+            if service(work) {
+                let mut runtime = runtime
+                    .ok_or(VolumeFault::Closed)?
+                    .lock()
+                    .map_err(|_| VolumeFault::Closed)?;
+                unpin(&mut runtime, work)?;
+            } else if !machines {
+                return Err(VolumeFault::Closed);
+            }
+            Ok(())
+        };
+        let before_release = || release_pins(work);
         let releasing = dispatch.operation == VolumeOperation::Detach;
         let growing = dispatch.operation == VolumeOperation::Grow;
         let slot = if growing {
@@ -278,8 +302,7 @@ impl ServiceWriters {
             // without knowing this one. The runtime refuses to drop the pins
             // of an execution that is still there.
             if let Some(lapsed) = slots.get_mut(&key).filter(|slot| slot.lapsed(job, work)) {
-                let mut runtime = runtime.lock().map_err(|_| HELD)?;
-                unpin(&mut runtime, lapsed.work).map_err(|_| ErrorCode::VolumeWriterBusy)?;
+                release_pins(lapsed.work).map_err(|_| ErrorCode::VolumeWriterBusy)?;
                 if let Some(writer) = &mut lapsed.writer {
                     writer
                         .holder

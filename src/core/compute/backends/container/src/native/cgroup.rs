@@ -49,6 +49,12 @@ pub struct CgroupBudget {
 }
 
 impl CgroupBudget {
+    /// Applies the budget to the group and lets its children have limits of
+    /// their own. Opening the container runtime does the same.
+    pub fn prepare(&self) -> Result<(), Error> {
+        Cgroups::open(self)?.configure()
+    }
+
     /// Contain surviving workloads in this executor's exclusively delegated
     /// subtree before contacting the engine or replaying its journal. The
     /// groups in `keep`, by name and number, go on: a keeper ends those.

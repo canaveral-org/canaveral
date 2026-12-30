@@ -162,7 +162,8 @@ impl Sweep {
                 let mut step = "local_disk";
                 let result = host.io.block_on(disk.worker_step(
                     host.writers.as_deref(),
-                    &host.runtime,
+                    host.containers.get().map(|host| &*host.runtime),
+                    host.machines.get().is_some(),
                     async |request| {
                         step = match &request {
                             Request::Floors { .. } => "floors",

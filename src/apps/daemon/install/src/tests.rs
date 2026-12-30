@@ -3683,9 +3683,13 @@ fn a_container_host_starts_its_runtime_and_takes_everything_back() {
                 .contains("\nRuntimeDirectoryPreserve=yes\n")
         );
     }
-    assert!(text("/etc/systemd/system/canaveral-executor.service").contains(
-        "\nRequires=canaveral-network.service canaveral-keeper.service canaveral-containerd.service\n"
-    ));
+    let definition = text("/etc/systemd/system/canaveral-executor.service");
+    assert!(definition.contains("\nRequires=canaveral-network.service canaveral-keeper.service\n"));
+    // It also works on a machine without the container runtime.
+    assert!(definition.contains("\nWants=canaveral-containerd.service\n"));
+    assert!(text("/etc/systemd/system/canaveral-containerd.service")
+        .contains("\nExecCondition=/usr/lib/canaveral-core/canaverald host-runtime provided\n"));
+    assert!(definition.contains("\nAfter=canaveral-network.service canaveral-keeper.service canaveral-containerd.service canaveral-core.service\n"));
 
     // What only starts at its second attempt brings the services that need it.
     let brings = |unit: &str, others: &str| {

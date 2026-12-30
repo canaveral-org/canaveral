@@ -3494,6 +3494,57 @@ fn report_features(tx: &mut MemoryTransaction, host: NodeActor, features: &[&str
     put_node(tx, node);
 }
 
+/// Control proposes nothing for a host without the runtime and says why. The
+/// rules that every voter applies stay those of the earlier release, so an
+/// entry that an earlier control node proposed has the same outcome on both.
+#[test]
+fn container_runtime_loss_prevents_new_placement_but_keeps_accepted_work() {
+    let (mut tx, object, owner, _) = fixture_with_hosts(&[HOST], 1, None);
+    attest(&mut tx, HOST);
+    let _ = remote(
+        &mut tx,
+        CONTROL,
+        RemotePlacement::ResolveImages {
+            failure: None,
+            object,
+            generation: 1,
+            images: Some(images()),
+        },
+    );
+    for missing in [CONTAINER_RUNTIME_ABSENT, CONTAINER_RUNTIME_BROKEN] {
+        report_features(&mut tx, HOST, &[missing, LINUX_VM_FEATURE]);
+        assert_eq!(
+            steps(&tx, owner, object),
+            [blocked(PlacementBlockReason::RoleMissing)]
+        );
+        assert!(matches!(
+            placement(&tx, object, 0),
+            View::ServicePlacement {
+                decision: PlacementDecision::Blocked { .. },
+                ..
+            }
+        ));
+    }
+    report_features(&mut tx, HOST, &[VM_RUNTIME_ABSENT]);
+    assert_eq!(steps(&tx, owner, object), [PENDING]);
+    let node = reserve_replica(&mut tx, object, 0);
+    report_features(&mut tx, HOST, &[CONTAINER_RUNTIME_ABSENT]);
+    let offer = RemotePlacement::Offer {
+        object,
+        replica: 0,
+        generation: 1,
+        node,
+    };
+    assert!(matches!(
+        remote(&mut tx, CONTROL, offer),
+        Applied::PermanentPermit(_)
+    ));
+    let accepted = dispatch(&tx, HOST, None).0.unwrap().work;
+    stop::report(&mut tx, accepted, 1, RemoteResult::Accepted);
+    assert_eq!(dispatch(&tx, HOST, None).0.unwrap().work, accepted);
+    assert_eq!(assigned(&tx, object, 0), Some(HOST.node_id));
+}
+
 /// A host that does not report the features a service needs would refuse or
 /// misread it, so the service waits with that reason and is placed once the
 /// host reports them.
@@ -3525,6 +3576,13 @@ fn a_service_waits_for_a_host_that_understands_it() {
             steps(&tx, owner, object),
             [blocked(PlacementBlockReason::HostOutdated)],
             "{features:?}"
+        );
+    }
+    for missing in [CONTAINER_RUNTIME_ABSENT, CONTAINER_RUNTIME_BROKEN] {
+        report_features(&mut tx, HOST, &[missing]);
+        assert_eq!(
+            steps(&tx, owner, object),
+            [blocked(PlacementBlockReason::RoleMissing)]
         );
     }
     assert!(dispatch(&tx, HOST, None).0.is_none());

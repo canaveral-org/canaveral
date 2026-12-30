@@ -39,8 +39,11 @@ impl Sweep {
         if stopping || !self.idle() || passed < INTERVAL {
             return Ok(());
         }
+        let Some(containers) = host.containers.get() else {
+            return Ok(());
+        };
         self.last = std::time::Instant::now();
-        let unused = host.runtime.lock().map_err(engine_unavailable)?;
+        let unused = containers.runtime.lock().map_err(engine_unavailable)?;
         let Some(unused) = unused.unused_images() else {
             return Ok(());
         };
@@ -72,7 +75,11 @@ impl Host {
         images: &[registry::PulledImage],
     ) -> Result<(), Failure> {
         let (preparer, unused) = {
-            let runtime = self.runtime.lock().map_err(engine_unavailable)?;
+            let runtime = self
+                .container_host()?
+                .runtime
+                .lock()
+                .map_err(engine_unavailable)?;
             (runtime.image_preparer(execution), runtime.unused_images())
         };
         // The first replica of an organisation on this host has neither. It

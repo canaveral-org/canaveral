@@ -242,7 +242,11 @@ impl Host {
                 .any(|secret| secret.environment_variable.is_some())
                 .then(|| launcher(private, container))
                 .transpose()?;
-            let mut runtime = self.runtime.lock().map_err(engine_unavailable)?;
+            let mut runtime = self
+                .container_host()?
+                .runtime
+                .lock()
+                .map_err(engine_unavailable)?;
             let mount = containers::launch::SecretMounts {
                 directory: runtime
                     .bind_secrets_directory(scope, execution, &name, &source)

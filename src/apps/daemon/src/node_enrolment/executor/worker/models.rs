@@ -68,6 +68,7 @@ impl Host {
             mount_remount(&target, READ_ONLY, "").map_err(unavailable)?;
             let name = member.name.clone().try_into().map_err(engine_unavailable)?;
             let mount = self
+                .container_host()?
                 .runtime
                 .lock()
                 .map_err(engine_unavailable)?

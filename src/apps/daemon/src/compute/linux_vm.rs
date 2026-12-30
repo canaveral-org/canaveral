@@ -107,6 +107,14 @@ fn patient<T>(mut call: impl FnMut() -> Result<T>) -> Result<T> {
 }
 
 impl Hypervisor {
+    pub fn check(&self) -> Result<()> {
+        let probe = self.driver.probe()?;
+        if !probe.accelerator_present || probe.architectures.is_empty() {
+            return Err(DriverError::Refused(ErrorCode::KvmIsUnavailable));
+        }
+        Ok(())
+    }
+
     /// Opens the hypervisor and asks every guest that an earlier executor
     /// left behind to shut down.
     pub fn open(settings: Settings) -> Result<Arc<Self>> {
@@ -129,14 +137,11 @@ impl Hypervisor {
                 variables_template: settings.firmware_variables,
             }),
         })?;
-        let probe = driver.probe()?;
-        if !probe.accelerator_present || probe.architectures.is_empty() {
-            return Err(DriverError::Refused(ErrorCode::KvmIsUnavailable));
-        }
         let hypervisor = Arc::new(Self {
             driver,
             opened: Instant::now(),
         });
+        hypervisor.check()?;
         hypervisor.ask_left_to_shut_down();
         Ok(hypervisor)
     }

@@ -7531,6 +7531,28 @@ coverage:
           - canaverald-bin::install_cli::tests::install_dispatches_the_staged_role_and_network
           - canaverald-bin::install_cli::tests::an_upgrade_without_flags_prepares_the_runtime_of_the_node
   - capabilities:
+      - feature:independent-linux-runtimes
+      - feature:provided-offline-runtime-files
+      - feature:runtime-loss-retains-work-and-fencing
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::executor::tests::runtime_availability_controls_offers_and_local_admission_independently
+          - canaverald-bin::node_enrolment::executor::tests::runtime_loss_cannot_refuse_an_intent_with_a_durable_cut
+          - canaverald-bin::host_runtime::linux::tests::supplied_runtime_directories_are_independent_and_offline
+          - canaverald-bin::node_enrolment::executor::worker::machine::tests::one_broken_runtime_leaves_the_other_and_is_told_until_it_works
+          - canaverald-bin::node_enrolment::executor::worker::machine::tests::a_runtime_watch_lets_go_of_the_host_when_the_executor_stops
+          - canaverald-bin::node_enrolment::executor::worker::machine::tests::a_host_that_could_not_run_machines_tries_again
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::container_runtime_loss_prevents_new_placement_but_keeps_accepted_work
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::a_service_waits_for_a_host_that_understands_it
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::vm::a_linux_vm_waits_for_the_host_with_its_disk_and_runs_there
+      - job: core/installer
+        tests:
+          - canaveral_install::tests::a_container_host_starts_its_runtime_and_takes_everything_back
+          - canaveral_install::tests::fresh_install
+  - capabilities:
       - feature:host-executor-keeps-project-bridges-unfiltered
     checks:
       - job: core/linux-mesh-wire
