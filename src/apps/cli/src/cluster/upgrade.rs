@@ -1047,7 +1047,7 @@ mod tests {
         );
         for report in reports {
             let reply = match &report[..] {
-                [] => FakeResponse::problem(503, "unavailable"),
+                [] => FakeResponse::problem(503, "unavailable").header("retry-after", "60"),
                 nodes => {
                     let pending = nodes.iter().filter(|node| node["installerPending"] == true)
                         .map(|node| json!({"id": node["nodeId"], "inventory": {"features": ["installer_pending"]}}))
@@ -1329,7 +1329,7 @@ mod tests {
         let fake = FakeApi::new();
         fake.reply(
             "setNodePlacement",
-            FakeResponse::problem(503, "unavailable"),
+            FakeResponse::problem(503, "unavailable").header("retry-after", "60"),
         );
         let back = with(updated(1), json!({"draining": true}));
         let told = follow_on(
@@ -1570,7 +1570,10 @@ mod tests {
     #[tokio::test]
     async fn a_moment_without_an_answer_does_not_end_the_update() {
         let fake = FakeApi::new();
-        fake.reply("getNode", FakeResponse::problem(503, "unavailable"));
+        fake.reply(
+            "getNode",
+            FakeResponse::problem(503, "unavailable").header("retry-after", "60"),
+        );
         let back = || with(updated(1), json!({"draining": true}));
         let told = follow_on(
             fake,

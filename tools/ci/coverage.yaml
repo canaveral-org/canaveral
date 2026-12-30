@@ -78,6 +78,7 @@ coverage:
           - canaveral-bin::cli::wait::tests::a_deletion_is_over_when_the_service_is_gone
           - canaveral-bin::cli::wait::tests::a_change_beside_the_stack_does_not_hold_up_the_wait
           - canaveral-bin::cli::wait::tests::a_timeout_is_a_week_at_most
+          - canaveral-bin::cli::wait::tests::a_store_retry_respects_the_service_wait_deadline
           - client_binary::a_change_says_whether_it_may_have_been_made
   - capabilities:
       - feature:cli-status-overview
@@ -399,6 +400,7 @@ coverage:
         tests:
           - canaveral_store::replication::activation::tests::a_probe_only_shares_with_current_callers_until_its_first_reply
           - canaveral_store::replication::tests::automatic_renewal::shared_readiness_is_refused_when_the_leader_changes_during_the_probe
+          - canaveral_store::replication::tests::automatic_renewal::a_parked_witness_probe_yields_to_each_callers_deadline
           - canaveral_store::replication::tests::automatic_renewal::concurrent_readiness_keeps_the_enabled_majority_with_one_voter_off
   - capabilities:
       - feature:renewal-repair-checks-a-contended-witness
@@ -2937,6 +2939,16 @@ coverage:
         tests:
           - canaveral_store::tests::snapshot_build_keeps_its_view_while_writes_continue
   - capabilities:
+      - feature:committed-reads-and-cancellable-queue-during-apply
+      - feature:indexed-project-apply
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_store::tests::backup_health_and_log_reads_continue_during_a_parked_apply
+          - canaveral_store::tests::cancelled_writer_waiter_never_runs_its_sqlite_work
+          - canaveral_store::tests::cancellation_at_writer_start_keeps_the_durable_work_and_its_place
+          - canaveral_store::tests::apply_work::project_apply_reuses_point_reads_and_does_not_scan_unrelated_state
+  - capabilities:
       - feature:snapshot-install
     checks:
       - job: core/foundation-store
@@ -3810,6 +3822,7 @@ coverage:
       - job: core/foundation-store
         tests:
           - canaveral_store::replication::tests::leaf_rotation_waits_for_offline_learner_to_apply_overlap
+          - canaveral_store::replication::tests::leaf_rotation_waits_for_online_learner_to_publish_overlap
           - canaveral_store::replication::tests::committed_endpoint_update_supplies_the_leader_api_address
           - canaveral_store::replication::control::checkpoint_bytes_golden
   - capabilities:
@@ -8365,6 +8378,7 @@ coverage:
           - stack::a_name_that_was_deleted_before_gets_the_next_id
           - stack::two_runs_at_once_do_not_create_a_service_twice
           - stack::a_report_from_a_host_does_not_stop_a_run_and_a_person_does
+          - stack::a_busy_replay_keeps_the_operation_and_a_version_conflict_stays_unknown
           - stack::a_removal_releases_waits_and_deletes
           - stack::a_removal_that_was_begun_is_finished_when_it_is_named
           - stack::a_service_stops_changes_and_starts_when_its_size_changes
@@ -13458,6 +13472,16 @@ coverage:
       - job: core/foundation
         tests:
           - canaveral-bin::cli::outcome_tests::a_mutation_answered_with_a_server_error_has_an_unknown_outcome
+  - capabilities:
+      - feature:cli-retries-short-store-outages
+    checks:
+      - job: core/foundation
+        tests:
+          - canaveral-bin::cli::outcome_tests::a_short_store_outage_retries_the_exact_write_and_read
+          - canaveral-bin::cli::outcome_tests::a_store_retry_stops_at_a_refusal_and_keeps_the_unknown_outcome
+          - canaveral-bin::cli::outcome_tests::a_hung_store_retry_does_not_extend_the_retry_budget
+          - canaveral-bin::cli::stack::tests::stack_apply_replays_a_store_refusal_with_the_same_operation
+          - client_binary::store_retries_show_the_operation_only_in_person_output
   # The CLI keeps a sign-in per installation in the SDK's profiles.
   - capabilities:
       - feature:cli-profiles
@@ -17178,6 +17202,7 @@ coverage:
       - job: core/foundation-store
         tests:
           - canaveral_store::replication::tests::leaf_rotation_waits_for_offline_learner_to_apply_overlap
+          - canaveral_store::replication::tests::leaf_rotation_waits_for_online_learner_to_publish_overlap
   - capabilities:
       - feature:promotion-around-failed-departing-voter
       - feature:seeded-managed-membership-model
@@ -20830,11 +20855,13 @@ coverage:
         tests:
           - canaveral-bin::cli::run_tests::a_run_that_cannot_start_fails_and_leaves_no_request_behind
           - canaveral-bin::cli::run::tests::a_request_whose_answer_was_lost_is_withdrawn
+          - canaveral-bin::cli::run::tests::a_refusal_after_an_unconfirmed_submit_still_withdraws_the_request
           - canaveral-bin::cli::run::tests::a_refused_request_leaves_nothing_to_withdraw
           - canaveral-bin::cli::run::tests::an_interrupted_run_gives_its_microvm_back_and_outlasts_a_short_outage
           - canaveral-bin::cli::run::tests::a_second_interrupt_does_not_stop_the_release
           - canaveral-bin::cli::run::tests::a_second_interrupt_stops_the_wait_for_the_removal
           - client_binary::a_run_whose_terminal_closed_withdraws_its_request
+          - client_binary::a_refused_withdrawal_reports_how_to_cancel_the_request
           - canaverald-bin::node_enrolment::microvm_agents::tests::only_the_asked_worker_answers_and_an_abandoned_wait_is_withdrawn
           - canaveral_domain_access::target_tests::a_target_on_another_node_is_served_only_when_the_connector_reaches_it
       - job: core/microvm-native
