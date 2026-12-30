@@ -489,6 +489,135 @@ async fn a_public_address_waits_for_deploy_with_its_chosen_port(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
+async fn overlapping_saved_places_make_room_for_growing_blocks_without_a_write(
+    cx: &mut TestAppContext,
+) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(0);
+    for (index, name) in ["web", "api", "mailer"].into_iter().enumerate() {
+        let service = shop.service(name, 1);
+        shop.places.push(json!({ "kind": "service", "id": service,
+            "x": 64, "y": ([64, 169, 281][index]) }));
+    }
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    spoken(cx, window);
+    let placed = |cx: &mut TestAppContext| {
+        let mut shown = visible_positions(cx, &screen);
+        shown.sort_by(|a, b| a.y.total_cmp(&b.y));
+        shown
+    };
+    assert_eq!(
+        placed(cx).iter().map(|one| one.y).collect::<Vec<_>>(),
+        [64., 176., 288.]
+    );
+    let mut volumes = Vec::new();
+    for count in 1..=3 {
+        let id = shop.free_volume();
+        volumes.push(json!({ "id": id, "destination": format!("/mount-{count}") }));
+        shop.attach(0, json!(volumes));
+        shop.answer(&fixture);
+        reload(cx, &screen);
+        let shown = placed(cx);
+        assert_eq!(shown.len(), 3);
+        let extra = 32. * count as f32;
+        assert_eq!(
+            (shown[0].y, shown[1].y, shown[2].y),
+            (64., 176. + extra, 288. + extra)
+        );
+        assert!(shown.iter().all(|one| one.x == 64.));
+        assert!(saves(&fixture).is_empty());
+    }
+}
+
+#[gpui_kit::test]
+async fn the_keyboard_and_volume_row_choose_parts_of_a_service(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let shop = Shop::new(3);
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    shop.answer_panel(&fixture, 0);
+    choose(cx, window, &screen, web());
+    cx.update(|cx| cx.set_reduce_motion(true));
+    cx.update_window(window, |_, window, cx| {
+        let view = screen.read(cx).view().unwrap();
+        window.focus(&view.focus_handle(cx), cx);
+    })
+    .unwrap();
+    let active = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let view = screen.read(cx).view().unwrap().read(cx);
+            let id = view.selection().next().unwrap();
+            let Some(BlockView::Known(block)) = view.canvas().view(id, Zoom::Normal) else {
+                panic!("the selected part is not known");
+            };
+            block.label
+        })
+    };
+    press(cx, window, &["down"]);
+    assert_eq!(active(cx), "shop.example.com");
+    press(cx, window, &["down"]);
+    assert_eq!(active(cx), "web-data");
+    shop.answer_panel(&fixture, 0);
+    press(cx, window, &["up", "up"]);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let view = screen.read(cx).view().unwrap().read(cx);
+        let block = view.block_bounds(view.selection().next().unwrap()).unwrap();
+        let row = gpui_kit::point(block.center().x, block.bottom() - gpui_kit::px(10.));
+        window.dispatch_event(
+            gpui_kit::PlatformInput::MouseDown(gpui_kit::MouseDownEvent {
+                position: row,
+                button: gpui_kit::MouseButton::Left,
+                click_count: 1,
+                modifiers: Default::default(),
+                first_mouse: false,
+            }),
+            cx,
+        );
+        window.dispatch_event(
+            gpui_kit::PlatformInput::MouseUp(gpui_kit::MouseUpEvent {
+                position: row,
+                button: gpui_kit::MouseButton::Left,
+                click_count: 1,
+                modifiers: Default::default(),
+            }),
+            cx,
+        );
+    })
+    .unwrap();
+    assert_eq!(active(cx), "web-data");
+}
+
+#[gpui_kit::test]
+async fn find_uses_the_project_parts_the_canvas_already_read(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let shop = Shop::new(3).with_secrets();
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    let count = |op| volume_changes(&fixture, op).len();
+    let before = (count("listRoutes"), count("listSecrets"));
+    fixture.answer_every_read(12);
+    for name in ["shop.example.com", "mail-key"] {
+        click(cx, window, "find-or-do");
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.input(name, cx);
+        })
+        .unwrap();
+        let results = spoken(cx, window);
+        assert!(results.contains(name), "{results}");
+        press(cx, window, &["enter"]);
+        cx.update(|cx| {
+            let view = screen.read(cx).view().unwrap().read(cx);
+            let id = view.selection().next().unwrap();
+            let Some(BlockView::Known(block)) = view.canvas().view(id, Zoom::Normal) else {
+                panic!("Find did not select a project part");
+            };
+            assert_eq!(block.label, name);
+        });
+    }
+    assert_eq!((count("listRoutes"), count("listSecrets")), before);
+}
+
+#[gpui_kit::test]
 async fn the_menu_of_a_block_has_only_what_works(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     fixture.api.reply("listProjectMembers", admin());
@@ -893,10 +1022,12 @@ async fn moves_that_follow_each_other_are_saved_together(cx: &mut TestAppContext
     move_web(cx, &fixture, window, &screen);
     press(cx, window, &["alt-shift-up", "alt-shift-up"]);
     assert_eq!(saves(&fixture), Vec::<Value>::new());
-    let web = visible_positions(cx, &screen)
-        .into_iter()
-        .map(|at| json!([at.x.round() as i64, at.y.round() as i64]));
-    let mut shown: Vec<_> = web.map(|at| at.to_string()).collect();
+    let shown = visible_positions(cx, &screen);
+    let web = cx.update(|cx| {
+        let view = screen.read(cx).view().unwrap().read(cx);
+        let selected = view.selection().next().unwrap();
+        view.canvas().block_position(selected).unwrap()
+    });
     let api = &fixture.api;
     api.reply("placeCanvasBlocks", FakeResponse::new(204, Value::Null));
     // They are read again before and after a save, here both times from
@@ -904,21 +1035,18 @@ async fn moves_that_follow_each_other_are_saved_together(cx: &mut TestAppContext
     answer_places(&fixture, &json!([]));
     answer_places(&fixture, &json!([]));
     stop_moving(cx);
-    let after = visible_positions(cx, &screen);
-    let after = after
-        .iter()
-        .map(|at| json!([at.x.round() as i64, at.y.round() as i64]).to_string());
-    assert_eq!(after.collect::<Vec<_>>(), shown, "nothing jumps back");
+    assert_eq!(visible_positions(cx, &screen), shown, "nothing jumps back");
     let [saved] = &saves(&fixture)[..] else {
         panic!("three quick moves are one save");
     };
-    let saved = saved["places"].as_array().unwrap().iter();
-    let mut saved: Vec<_> = saved
-        .map(|place| json!([place["x"], place["y"]]).to_string())
-        .collect();
-    saved.sort();
-    shown.sort();
-    assert_eq!(saved, shown, "the last place counts");
+    let saved = saved["places"].as_array().unwrap();
+    assert_eq!(saved.len(), shown.len());
+    let web_place = saved
+        .iter()
+        .find(|place| place["id"] == id(0x2c, 1))
+        .expect("the move is saved");
+    assert_eq!(web_place["x"], web.x.round() as i64, "the last move counts");
+    assert_eq!(web_place["y"], web.y.round() as i64, "the last move counts");
 }
 
 #[gpui_kit::test]

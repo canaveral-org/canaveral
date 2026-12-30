@@ -156,6 +156,7 @@ impl ProjectCanvas {
                     service: Some(service),
                 });
                 self.draw(cx);
+                self.reveal_thing(Thing::Database(database), cx);
                 return true;
             }
         }

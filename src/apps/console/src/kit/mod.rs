@@ -67,7 +67,6 @@ pub use dialog::{close_dialog, has_dialog, open_dialog};
 pub use field::Field;
 pub use layout::{height, is_low, is_narrow};
 pub(crate) use message::Removal;
-pub(crate) use message::Removal;
 pub use message::{
     badge, health_heading, live, note, nothing_found, paragraphs, signed_out, LiveText,
 };

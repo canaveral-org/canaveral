@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use canaveral_sdk::types::{CanvasKind, CanvasPlace};
+use serde_json::{json, Value};
 
 use super::map::Thing;
 use crate::canvas::BlockPosition;
@@ -94,18 +95,28 @@ fn place(thing: Thing, at: BlockPosition) -> CanvasPlace {
 
 impl Places {
     pub fn draft(&self) -> Option<String> {
+        if self.moved.is_empty() {
+            return None;
+        }
         let moves: Vec<_> = self
             .moved
             .iter()
-            .map(|(thing, moved)| (place(*thing, moved.at), &moved.seen))
+            .map(|(&thing, moved)| (place(thing, moved.at), &moved.seen))
             .collect();
-        (!moves.is_empty())
-            .then(|| serde_json::to_string(&moves).ok())
-            .flatten()
+        let held: Vec<_> = self
+            .held
+            .iter()
+            .map(|(&thing, &at)| place(thing, at))
+            .collect();
+        Some(json!({ "moves": moves, "held": held }).to_string())
     }
 
     pub fn restore(&mut self, draft: &str) {
-        let Ok(moves) = serde_json::from_str::<Vec<MoveDraft>>(draft) else {
+        let Ok(value) = serde_json::from_str::<Value>(draft) else {
+            return;
+        };
+        let moves = value.get("moves").unwrap_or(&value);
+        let Ok(moves) = serde_json::from_value::<Vec<MoveDraft>>(moves.clone()) else {
             return;
         };
         for (place, seen) in moves {
@@ -123,6 +134,11 @@ impl Places {
                         from_draft: true,
                     },
                 );
+            }
+        }
+        if let Some(held) = value.get("held").filter(|_| !self.moved.is_empty()) {
+            if let Ok(held) = serde_json::from_value::<Vec<CanvasPlace>>(held.clone()) {
+                self.held.extend(kept(&held));
             }
         }
     }

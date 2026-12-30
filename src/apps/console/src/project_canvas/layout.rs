@@ -210,19 +210,32 @@ fn layout(map: &Map) -> BTreeMap<Thing, BlockPosition> {
     places
 }
 
-/// A place for each block of the map. `saved` places are kept. What has none
-/// comes beside what it is joined to, or else below everything.
+/// A place for each block of the map. An overlap is resolved in the drawing
+/// without editing the saved places. What has no place yet comes beside a
+/// block it is joined to, or below what is already there.
 pub fn arrange(
     map: &Map,
     saved: &BTreeMap<Thing, BlockPosition>,
 ) -> BTreeMap<Thing, BlockPosition> {
-    let mut places: BTreeMap<_, _> = saved
+    let mut fixed: Vec<_> = saved
         .iter()
         .filter(|(thing, _)| map.blocks.contains_key(thing))
         .map(|(thing, place)| (*thing, *place))
         .collect();
-    if places.is_empty() {
+    if fixed.is_empty() {
         return layout(map);
+    }
+    fixed.sort_by(|(first, a), (second, b)| {
+        a.y.total_cmp(&b.y)
+            .then_with(|| a.x.total_cmp(&b.x))
+            .then_with(|| first.cmp(second))
+    });
+    let mut places = BTreeMap::new();
+    for (thing, mut at) in fixed {
+        while let Some(bottom) = covered(map, &places, thing, at) {
+            at.y = above_grid(bottom);
+        }
+        places.insert(thing, at);
     }
     let mut rest = Map {
         blocks: map.blocks.clone(),

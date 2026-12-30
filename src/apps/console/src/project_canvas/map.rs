@@ -98,6 +98,8 @@ pub struct Map {
     pub lines: BTreeSet<Line>,
     /// What there is to copy of each public address.
     pub addresses: BTreeMap<Thing, Address>,
+    /// An address still belongs to its destination if that port is missing.
+    pub addresses_without_ports: BTreeMap<Thing, Thing>,
     /// Whether a new line between a service and a volume may come to each of
     /// them, or why not.
     pub joins: BTreeMap<Thing, Result<(), String>>,
@@ -177,10 +179,15 @@ impl Map {
         block
             .rows
             .push(row(text::REPORTED, text::NOT_WORKING.into()));
-        if let Some(state) = &mut block.state {
-            if state.tone == Tone::Active {
-                state.tone = Tone::Warning;
-            }
+        if block
+            .state
+            .as_ref()
+            .is_none_or(|state| state.tone < Tone::Danger)
+        {
+            block.state = Some(BlockState {
+                tone: Tone::Warning,
+                text: text::NOT_WORKING.into(),
+            });
         }
     }
 
@@ -469,16 +476,18 @@ impl Map {
                 let service = services.find(|known| known.id == backend.service_id);
                 match service {
                     Some(service) if has_port(service, &backend.port) => {
-                        facts.push((text::PORT, backend.port.clone()));
                         self.lines.insert(Line {
                             from: thing,
                             to: Thing::Service(service.id),
                         });
+                        facts.push((text::PORT, backend.port.clone()));
                         stopped = matches!(services::rest(service), Some(Rest::Stopped(_)));
                         // A service without published ports answers without a list.
                         published = Some(service.ingress_routes.as_deref().unwrap_or_default());
                     }
                     Some(service) => {
+                        self.addresses_without_ports
+                            .insert(thing, Thing::Service(service.id));
                         gone = Some(text::port_gone(&service.spec.name, &backend.port));
                     }
                     None => gone = Some(text::SERVICE_GONE.into()),

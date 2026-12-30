@@ -26,6 +26,30 @@ pub(crate) fn over_panel(changes: Option<AnyElement>) -> Option<impl IntoElement
     })
 }
 
+pub(crate) fn detail_panel(contents: AnyElement, narrow: bool, compact_logs: bool) -> AnyElement {
+    div()
+        .h_full()
+        .min_h_0()
+        .min_w_0()
+        .when(narrow, |panel| panel.w_full())
+        .flex()
+        .flex_col()
+        .when(!compact_logs, |panel| panel.pt(measure::LG))
+        .child(contents)
+        .into_any_element()
+}
+
+pub(crate) fn content_below(contents: AnyElement) -> impl IntoElement {
+    super::scrolling(
+        "content-below",
+        div()
+            .px(measure::LG)
+            .pt(measure::LG)
+            .pb(measure::XL)
+            .child(contents),
+    )
+}
+
 fn actions_room(window: &Window, beside_panel: bool, cx: &App) -> f32 {
     let panel = if beside_panel {
         measure::PANEL
@@ -147,7 +171,7 @@ pub(crate) fn viewport(
     actions: Actions,
     changes: Option<AnyElement>,
     tools: Vec<Vec<Tool>>,
-    measured_changes: impl Fn(Bounds<Pixels>, &mut App) + 'static,
+    measured_controls: impl Fn(Bounds<Pixels>, Bounds<Pixels>, &mut App) + 'static,
     (beside_panel, window): (bool, &Window),
     cx: &App,
 ) -> impl IntoElement {
@@ -173,47 +197,26 @@ pub(crate) fn viewport(
     let room = actions_room(window, beside_panel, cx);
     let icons = room < if changes.is_some() { 720. } else { 200. };
     let below = changes.is_some() && room < 560.;
-    let actions = div()
+    let beside = changes.is_some() && !below;
+    let actions = card::surface(cx)
         .id("canvas-actions")
         .test_support()
         .occlude()
-        .when(!below, |actions| {
+        .when(beside, |actions| {
             actions.absolute().top_0().right(measure::LG)
         })
-        .when(below, |actions| actions.mr(measure::LG))
+        .when(!beside, |actions| actions.mr(measure::LG))
         .child(actions.render(icons));
-    let measured_changes = std::rc::Rc::new(measured_changes);
-    let measure_bar = measured_changes.clone();
-    let changes = changes.map(|changes| {
-        div()
-            .when(!below, |bar| bar.absolute().top_0().left_0().right_0())
-            .when(below, |bar| bar.w_full())
-            .flex()
-            .justify_center()
-            .on_children_prepainted(move |children, _, cx| {
-                if !below {
-                    if let Some(bounds) = children.first() {
-                        measure_bar(*bounds, cx);
-                    }
-                }
-            })
-            .child(changes)
-    });
+    let changes = changes.map(|changes| div().w_full().flex().justify_center().child(changes));
     let top = div()
         .absolute()
-        .top_0()
+        .top(measure::LG)
         .left_0()
         .right_0()
-        .when(below, |bar| {
-            bar.flex().flex_col().items_end().gap(measure::SM)
-        })
-        .on_children_prepainted(move |children, _, cx| {
-            if below {
-                if let [bar, actions] = children.as_slice() {
-                    measured_changes(bar.union(actions), cx);
-                }
-            }
-        })
+        .flex()
+        .flex_col()
+        .items_end()
+        .gap(measure::SM)
         .children(changes)
         .child(actions);
     div()
@@ -222,6 +225,11 @@ pub(crate) fn viewport(
         .child(work)
         .child(top)
         .child(tools)
+        .on_children_prepainted(move |children, _, cx| {
+            if let [_, top, tools] = children.as_slice() {
+                measured_controls(*top, *tools, cx);
+            }
+        })
 }
 
 /// The main changes action and the way to review it.
@@ -243,7 +251,8 @@ pub(crate) fn changes(
         .w(measure::CANVAS_CHANGE_BAR)
         .max_w_full()
         .min_h(measure::CONTROL_LARGE)
-        .px(measure::SM)
+        .pl(measure::canvas_change_inset(super::text_size::scale(cx)))
+        .pr(measure::scaled(6.))
         .gap(measure::SM)
         .flex()
         .flex_wrap()
@@ -260,22 +269,30 @@ pub(crate) fn changes(
                 .child(
                     gpui_kit::svg()
                         .path("icons/pencil.svg")
+                        .id("canvas-change-icon")
+                        .test_support()
                         .size(measure::ICON)
                         .text_color(hsla(palette(cx).change)),
                 )
                 .child(div().truncate().child(title)),
         )
-        .child(super::button::action_sized(
-            "review",
-            details,
-            Some(review.into()),
-            true,
-            true,
-            move |_, window, cx| on_details(window, cx),
-        ))
+        .child(
+            super::button::button_kind("review", ButtonKind::Usual)
+                .small()
+                .h(measure::CANVAS_CHANGE_BUTTON)
+                .text_size(measure::DETAIL)
+                .bg(gpui_kit::transparent_black())
+                .border_color(card::edge(cx))
+                .label(details)
+                .accessibility_label(review)
+                .on_click(move |_, window, cx| on_details(window, cx)),
+        )
         .child(
             super::button::button_kind("canvas-deploy", ButtonKind::Main)
                 .small()
+                .h(measure::CANVAS_CHANGE_BUTTON)
+                .text_size(measure::DETAIL)
+                .font_semibold()
                 .label(deploy)
                 .disabled(!ready)
                 .on_click(move |_, window, cx| on_deploy(window, cx)),

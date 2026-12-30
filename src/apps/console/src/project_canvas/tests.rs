@@ -486,6 +486,39 @@ fn an_address_says_whether_it_takes_traffic() {
 }
 
 #[test]
+fn the_canvas_shows_an_address_problem_on_its_service_block() {
+    let mut project = Project::default();
+    project.service("web", &[]);
+    project.route("shop.example", 1, "http");
+    let service = Thing::Service(id(2, 1));
+    let address = Thing::Route(id(1, 1));
+    let map = project.map();
+    let (drawing, _) = super::presentation::drawing(&map);
+    assert_eq!(
+        state(&drawing, service),
+        (Tone::Idle, "shop.example: Publication unknown"),
+    );
+
+    project.hostnames = Some(Vec::new());
+    let (drawing, _) = super::presentation::drawing(&project.map());
+    assert_eq!(
+        state(&drawing, service),
+        (Tone::Idle, "shop.example: Not published"),
+    );
+
+    project.routes.clear();
+    project.route("shop.example", 1, "metrics");
+    let map = project.map();
+    assert!(map.lines.is_empty());
+    let (drawing, parents) = super::presentation::drawing(&map);
+    assert_eq!(parents.get(&address), Some(&service));
+    assert_eq!(
+        state(&drawing, service),
+        (Tone::Danger, "shop.example: web has no port metrics"),
+    );
+}
+
+#[test]
 fn a_hostname_does_as_its_claim_says() {
     let mut project = Project::default();
     project.service("web", &[]);

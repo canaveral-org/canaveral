@@ -6,8 +6,8 @@ use std::thread;
 use canaveral_console::screens::new_service::NewServiceScreen;
 use canaveral_sdk::testing::FakeRequest;
 use gpui_kit::{
-    point, px, size, InputEvent as _, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point,
-    ScrollDelta, ScrollEvent, VisualTestContext,
+    point, px, size, InputEvent as _, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    Pixels, Point, ScrollDelta, ScrollEvent, VisualTestContext,
 };
 use serde_json::json;
 
@@ -188,10 +188,16 @@ async fn canvas_grid(cx: &mut TestAppContext, count: usize) {
             .read(cx)
             .block_bounds(BlockId(0))
             .unwrap();
-        assert_eq!((first.left(), first.top()), (px(112.), px(112.)));
-        assert_eq!((tools.left(), tools.size.width), (px(64.), px(32.)));
+        assert_eq!(
+            (first.left() - frame.left(), first.top() - frame.top()),
+            (px(64.), px(64.))
+        );
+        assert_eq!(
+            (tools.left() - frame.left(), tools.size.width),
+            (px(16.), px(32.))
+        );
         assert_eq!(first.left() - tools.right(), px(16.));
-        assert_eq!(canvas.top(), frame.top() + px(16.));
+        assert_eq!(canvas.top(), frame.top());
         assert_eq!(canvas.bottom(), frame.bottom());
         window.focus(&screen.read(cx).view().unwrap().focus_handle(cx), cx);
     })
@@ -218,8 +224,6 @@ async fn canvas_grid(cx: &mut TestAppContext, count: usize) {
                 cx.update_window(window, |_, window, cx| {
                     window.render_frame(cx);
                     let view = screen.read(cx).view().unwrap().clone();
-                    view.update(cx, |view, cx| view.fit(cx));
-                    window.render_frame(cx);
                     let canvas = window.find("canvas").bounds();
                     let tools = window.find("canvas-tools").bounds();
                     assert_eq!(tools.left() - canvas.left(), px(16. * scale), "{context:?}");
@@ -231,10 +235,17 @@ async fn canvas_grid(cx: &mut TestAppContext, count: usize) {
                     );
                     let actions = window.find("canvas-actions").bounds();
                     let bar = window.try_find("canvas-changes").map(|bar| bar.bounds());
+                    let map = window.try_find("overview").map(|map| map.bounds());
                     assert_eq!(waiting, bar.is_some(), "{context:?}");
                     if let Some(bar) = bar {
-                        assert_eq!(bar.top(), canvas.top(), "{context:?}");
+                        assert_eq!(bar.top() - canvas.top(), px(16. * scale), "{context:?}");
                         assert_eq!(bar.center().x, canvas.center().x, "{context:?}");
+                        for button in ["review", "canvas-deploy"] {
+                            let size = window.find(button).bounds().size;
+                            assert_eq!(size.height, px(28. * scale), "{button} {context:?}");
+                        }
+                        let pencil = window.find("canvas-change-icon").bounds();
+                        assert_eq!(pencil.left() - bar.left(), px(16. * scale), "{context:?}");
                         if actions.top() == bar.top() {
                             assert!(actions.left() >= bar.right(), "{context:?}");
                         } else {
@@ -252,7 +263,9 @@ async fn canvas_grid(cx: &mut TestAppContext, count: usize) {
                         let canaveral_console::canvas::DisplayNode::Block { id, .. } = shown else {
                             continue;
                         };
-                        let block = fitted.block_bounds(id).unwrap();
+                        let Some(block) = fitted.visible_block_bounds(id) else {
+                            continue;
+                        };
                         assert!(
                             block.left() >= tools.right() - px(0.5),
                             "{context:?}: {block:?}"
@@ -269,8 +282,17 @@ async fn canvas_grid(cx: &mut TestAppContext, count: usize) {
                             block.bottom() <= canvas.bottom() + px(0.5),
                             "{context:?}: {block:?}"
                         );
+                        if let Some(map) = map {
+                            assert!(block.bottom() <= map.top(), "{context:?}: {block:?}");
+                        }
                     }
-                    assert!(window.try_find("overview").is_none(), "{context:?}");
+                    if count == 100 && !beside && !waiting && percent == 100 {
+                        assert!(map.is_some(), "{context:?}");
+                        let first = fitted.block_bounds(BlockId(0)).unwrap();
+                        let magnification =
+                            f32::from(first.size.width) / kit::measure::CANVAS_BLOCK;
+                        assert!((magnification - 0.55).abs() <= 0.001, "{magnification}");
+                    }
                     if beside {
                         assert!(window.try_find("canvas-focus").is_none(), "{context:?}");
                     } else if !waiting {
@@ -284,19 +306,14 @@ async fn canvas_grid(cx: &mut TestAppContext, count: usize) {
                             "{context:?}"
                         );
                     }
-                    view.update(cx, |view, cx| view.zoom_to(1., cx));
-                    window.render_frame(cx);
-                    let first = view.read(cx).block_bounds(BlockId(0)).unwrap();
-                    assert_eq!(first.size.width, px(208. * scale), "{context:?}");
-                    view.update(cx, |view, cx| view.zoom_to(2., cx));
-                    window.render_frame(cx);
-                    let map = window.find("overview").bounds();
-                    assert_eq!(canvas.right() - map.right(), px(16. * scale), "{context:?}");
-                    assert_eq!(
-                        canvas.bottom() - map.bottom(),
-                        px(16. * scale),
-                        "{context:?}"
-                    );
+                    if let Some(map) = map {
+                        assert_eq!(canvas.right() - map.right(), px(16. * scale), "{context:?}");
+                        assert_eq!(
+                            canvas.bottom() - map.bottom(),
+                            px(16. * scale),
+                            "{context:?}"
+                        );
+                    }
                 })
                 .unwrap();
                 let after = visible_positions(cx, &screen);
@@ -311,7 +328,7 @@ async fn canvas_grid(cx: &mut TestAppContext, count: usize) {
                         let bar = window.find("canvas-changes").bounds();
                         let actions = window.find("canvas-actions").bounds();
                         assert_eq!(bar.center().x, canvas.center().x);
-                        assert_eq!(actions.size.width, px(208.));
+                        assert_eq!(actions.size.width, px(210.));
                         assert_eq!(canvas.right() - actions.right(), px(32.));
                         if second_row {
                             assert!(actions.top() >= bar.bottom());
@@ -343,6 +360,118 @@ async fn canvas_grid(cx: &mut TestAppContext, count: usize) {
             }
         }
     }
+    cx.update_window(window, |_, window, cx| {
+        let view = screen.read(cx).view().unwrap().clone();
+        view.update(cx, |view, cx| view.zoom_to(1., cx));
+        window.render_frame(cx);
+        let first = view.read(cx).block_bounds(BlockId(0)).unwrap();
+        assert_eq!(first.size.width, px(208. * 2.));
+        view.update(cx, |view, cx| view.zoom_to(2., cx));
+        window.render_frame(cx);
+        let canvas = window.find("canvas").bounds();
+        let map = window.find("overview").bounds();
+        assert_eq!(canvas.right() - map.right(), px(32.));
+        assert_eq!(canvas.bottom() - map.bottom(), px(32.));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn the_canvas_fills_a_short_window_at_the_largest_text_size(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let shop = Shop::new(15);
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    cx.update(|cx| {
+        canaveral_console::kit::text_size::set(200, cx);
+        cx.set_reduce_motion(true);
+    });
+    VisualTestContext::from_window(window, cx).simulate_resize(size(px(720.), px(480.)));
+    settle(cx);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let frame = window.find("work-frame").bounds();
+        let canvas = window.find("canvas").bounds();
+        assert_eq!(frame.top(), canvas.top());
+        assert_eq!(frame.bottom(), canvas.bottom());
+        let first = screen
+            .read(cx)
+            .view()
+            .unwrap()
+            .read(cx)
+            .block_bounds(BlockId(0))
+            .unwrap();
+        let actions = window.find("canvas-actions").bounds();
+        assert!(
+            first.top() >= actions.bottom() || first.right() <= actions.left(),
+            "{first:?} {actions:?}"
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn another_service_does_not_move_a_held_block(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(3);
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    shop.answer_panel(&fixture, 0);
+    choose(cx, window, &screen, web());
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let position = |cx: &mut TestAppContext| {
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let view = screen.read(cx).view().unwrap().read(cx);
+            let selected = view.selection().next().unwrap();
+            view.block_bounds(selected).unwrap().center()
+        })
+        .unwrap()
+    };
+    let start = position(cx);
+    let held = start + point(px(48.), px(16.));
+    cx.update_window(window, |_, window, cx| {
+        window.dispatch_event(
+            MouseDownEvent {
+                button: MouseButton::Left,
+                position: start,
+                click_count: 1,
+                modifiers: Default::default(),
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.dispatch_event(
+            MouseMoveEvent {
+                position: held,
+                pressed_button: Some(MouseButton::Left),
+                modifiers: Default::default(),
+            }
+            .to_platform_input(),
+            cx,
+        );
+    })
+    .unwrap();
+    let before = position(cx);
+    assert!(f32::from(before.x - start.x) > 16.);
+    shop.service("aaa", 1);
+    shop.answer(&fixture);
+    reload(cx, &screen);
+    assert_eq!(position(cx), before);
+    assert!(saves(&fixture).is_empty());
+    cx.update_window(window, |_, window, cx| {
+        window.dispatch_event(
+            MouseUpEvent {
+                position: held,
+                button: MouseButton::Left,
+                modifiers: Default::default(),
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+    })
+    .unwrap();
+    assert_eq!(position(cx), before);
 }
 
 pub fn right_click(cx: &mut TestAppContext, window: AnyWindowHandle, at: Point<Pixels>) {

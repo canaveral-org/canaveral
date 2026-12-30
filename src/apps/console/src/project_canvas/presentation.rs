@@ -21,6 +21,11 @@ pub(super) fn parents(map: &Map) -> BTreeMap<Thing, Thing> {
             }
             _ => None,
         })
+        .chain(
+            map.addresses_without_ports
+                .iter()
+                .map(|(&part, &parent)| (part, parent)),
+        )
         .collect()
 }
 
@@ -29,6 +34,9 @@ pub(super) fn drawing(map: &Map) -> (Map, BTreeMap<Thing, Thing>) {
     let mut parts = BTreeMap::<_, Vec<_>>::new();
     for (&part, &parent) in &parents {
         parts.entry(parent).or_default().push(part);
+    }
+    for parts in parts.values_mut() {
+        order_parts(parts, map);
     }
     let blocks = map
         .blocks
@@ -45,6 +53,9 @@ pub(super) fn drawing(map: &Map) -> (Map, BTreeMap<Thing, Thing>) {
             }
             if matches!(thing, Thing::Volume(_)) {
                 shown.decorate().footer.push(volume(block, None));
+            }
+            if matches!(thing, Thing::Route(_)) {
+                shown.state.get_or_insert_with(text::address_unknown);
             }
             if let Some(parts) = parts.get(&thing) {
                 dress(&mut shown, parts, map);
@@ -68,6 +79,19 @@ pub(super) fn drawing(map: &Map) -> (Map, BTreeMap<Thing, Thing>) {
     )
 }
 
+pub(super) fn order_parts(parts: &mut [Thing], map: &Map) {
+    parts.sort_by(|first, second| {
+        let address = |&thing| !matches!(thing, Thing::Route(_));
+        let first_block = &map.blocks[first];
+        let second_block = &map.blocks[second];
+        let tone = |block| trouble(block).map(|state| state.tone);
+        address(first)
+            .cmp(&address(second))
+            .then_with(|| tone(second_block).cmp(&tone(first_block)))
+            .then_with(|| first_block.label.cmp(&second_block.label))
+    });
+}
+
 fn dress(shown: &mut BlockVisual, parts: &[Thing], map: &Map) {
     let address = |part| {
         map.addresses.get(part).map(|address| {
@@ -85,12 +109,11 @@ fn dress(shown: &mut BlockVisual, parts: &[Thing], map: &Map) {
             shown.decorate().detail_tail = Some(text::more_addresses(addresses.len() - 1));
         }
     }
-    let mut volumes: Vec<_> = parts
+    let volumes: Vec<_> = parts
         .iter()
         .filter(|part| matches!(part, Thing::Volume(_)))
         .filter_map(|part| map.blocks.get(part))
         .collect();
-    volumes.sort_by(|first, second| first.label.cmp(&second.label));
     for block in volumes.iter().take(VOLUMES_SHOWN) {
         shown
             .decorate()
@@ -103,10 +126,20 @@ fn dress(shown: &mut BlockVisual, parts: &[Thing], map: &Map) {
             ..Default::default()
         });
     }
+    let unknown = text::address_unknown();
     let trouble = parts
         .iter()
-        .filter_map(|part| map.blocks.get(part))
-        .filter_map(|block| Some((block, trouble(block)?)))
+        .filter_map(|part| {
+            let block = map.blocks.get(part)?;
+            let state = match part {
+                Thing::Route(_) => {
+                    let state = block.state.as_ref().unwrap_or(&unknown);
+                    (state.tone != Tone::Active).then_some(state)
+                }
+                _ => trouble(block),
+            }?;
+            Some((block, state))
+        })
         .max_by_key(|(_, state)| state.tone);
     if let Some((part, state)) = trouble {
         if shown.state.as_ref().is_none_or(|own| own.tone < state.tone) {
@@ -114,6 +147,7 @@ fn dress(shown: &mut BlockVisual, parts: &[Thing], map: &Map) {
                 tone: state.tone,
                 text: text::part_trouble(&part.label, &state.text),
             });
+            shown.decorate().part_state = Some((part.label.clone(), state.text.clone()));
         }
     }
 }
@@ -131,6 +165,7 @@ fn volume(block: &BlockVisual, icon: Option<&'static str>) -> BlockFooter {
         _ => None,
     });
     BlockFooter {
+        part: None,
         icon,
         label: if icon.is_some() {
             block.label.clone()

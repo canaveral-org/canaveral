@@ -6,7 +6,7 @@
 
 use std::rc::Rc;
 
-use gpui_kit::{point, Point};
+use gpui_kit::{point, px, size, Bounds, Pixels, Point};
 
 use super::Side;
 
@@ -28,6 +28,14 @@ pub(super) struct Rect {
 }
 
 impl Rect {
+    /// Positions a viewport rectangle inside its window.
+    pub fn in_window(self, viewport: Bounds<Pixels>) -> Bounds<Pixels> {
+        Bounds {
+            origin: viewport.origin + point(px(self.x), px(self.y)),
+            size: size(px(self.width), px(self.height)),
+        }
+    }
+
     pub fn between(a: Place, b: Place) -> Self {
         Self {
             x: a.x.min(b.x),

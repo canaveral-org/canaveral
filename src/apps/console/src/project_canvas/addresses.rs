@@ -210,14 +210,16 @@ impl ProjectCanvas {
                 blocks.withdraw_binding(line, false, canvas)
             });
         }
+        let address = link.address;
         self.waiting.addresses.insert(
-            link.address,
+            address,
             Draft {
                 link,
                 state: State::Draft,
             },
         );
         self.draw(cx);
+        self.reveal_thing(Thing::Route(address), cx);
         Ok(())
     }
 

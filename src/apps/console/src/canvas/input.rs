@@ -107,7 +107,23 @@ impl CanvasView {
         }
         let place = self.camera.to_canvas(at);
         if let Some(index) = self.block_at(place) {
-            let block = self.scene.nodes[index].id;
+            let node = &self.scene.nodes[index];
+            let block = node.id;
+            if !event.modifiers.modified() {
+                if let Some(part) = node.part_at(place, self.camera.zoom) {
+                    self.select(Some(part), cx);
+                    if event.click_count == 2 {
+                        self.open(block, cx);
+                    } else {
+                        self.gesture = Gesture::Press {
+                            block,
+                            at,
+                            only: false,
+                        };
+                    }
+                    return;
+                }
+            }
             if event.click_count == 2 {
                 self.open(block, cx);
                 return;
@@ -232,6 +248,9 @@ impl CanvasView {
                         Gesture::Refused { refusal, at }
                     }
                 };
+                if matches!(self.gesture, Gesture::Drag(_)) {
+                    self.moved_camera();
+                }
                 self.drag(place, command(&event.modifiers));
             }
             Gesture::Drag(_) => self.drag(place, command(&event.modifiers)),
@@ -268,7 +287,9 @@ impl CanvasView {
             Gesture::Press {
                 block: Item::Block(block),
                 ..
-            } if self.report_clicks && !event.modifiers.modified() => Some(block),
+            } if self.report_clicks && !event.modifiers.modified() => {
+                Some(self.selected_part.unwrap_or(block))
+            }
             _ => None,
         };
         self.release(cx);
@@ -405,6 +426,7 @@ impl CanvasView {
             (_, Some(way)) if alt => {
                 let far = if shift { GRID * 5. } else { GRID };
                 if self.move_selection(point(way.x * far, way.y * far), cx) {
+                    self.moved_camera();
                     self.say_where();
                 }
             }
@@ -478,6 +500,7 @@ impl CanvasView {
 
     /// Zooms around the middle, where 1 is 100%.
     pub fn zoom_to(&mut self, zoom: f32, cx: &mut Context<Self>) {
+        self.moved_camera();
         let viewport = self.viewport();
         let middle = point(viewport.x / 2., viewport.y / 2.);
         self.glide_to(self.camera.zoomed(zoom, middle), cx);
@@ -486,6 +509,9 @@ impl CanvasView {
     /// Selects the nearest block that way, or the one nearest the middle, and
     /// keeps the others selected if asked.
     fn walk(&mut self, way: Place, extend: bool, cx: &mut Context<Self>) {
+        if !extend && way.x == 0. && self.walk_part(way.y > 0., cx) {
+            return;
+        }
         let from = self
             .current
             .or_else(|| self.selection.last().copied())
@@ -515,6 +541,37 @@ impl CanvasView {
             Some((id, _)) => self.select_item(Some(id), cx),
             None => {}
         }
+    }
+
+    /// Walks the parts of the visible block before leaving it.
+    fn walk_part(&mut self, down: bool, cx: &mut Context<Self>) -> bool {
+        let Some(Item::Block(parent)) = self.current.or_else(|| self.only_selected()) else {
+            return false;
+        };
+        let Some(parts) = self
+            .scene
+            .node(Item::Block(parent))
+            .and_then(|node| node.visual.decoration.as_ref())
+            .map(|decoration| &decoration.parts)
+        else {
+            return false;
+        };
+        let current = self
+            .selected_part
+            .and_then(|part| parts.iter().position(|&id| id == part));
+        let next = match (current, down) {
+            (None, false) => None,
+            (None, true) => parts.first().copied(),
+            (Some(current), true) => parts.get(current + 1).copied(),
+            (Some(current), false) => {
+                Some(current.checked_sub(1).map_or(parent, |prior| parts[prior]))
+            }
+        };
+        if let Some(next) = next {
+            self.select(Some(next), cx);
+            return true;
+        }
+        false
     }
 
     /// Starts a line at the first port of the selected block, or moves on to

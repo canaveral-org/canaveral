@@ -105,10 +105,18 @@ pub struct CanvasView {
 
     placed: bool,
     start_inset: Option<Place>,
-    overlay: Option<Bounds<Pixels>>,
+    controls: Option<(Bounds<Pixels>, Bounds<Pixels>)>,
+    framing: Framing,
     glide: Option<(Camera, Camera, Instant)>,
     started: Instant,
     _appearance: Subscription,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Framing {
+    First,
+    All,
+    Moved,
 }
 
 /// What the pointer or the keyboard is in the middle of.
@@ -243,7 +251,8 @@ impl CanvasView {
 
             placed: false,
             start_inset: None,
-            overlay: None,
+            controls: None,
+            framing: Framing::First,
             glide: None,
             started: cx.background_executor().now(),
             _appearance: appearance,
@@ -381,6 +390,15 @@ impl CanvasView {
         })
     }
 
+    /// What can actually be seen of a block in the window.
+    pub fn visible_block_bounds(&self, id: BlockId) -> Option<Bounds<Pixels>> {
+        let clip = self
+            .automatic_area()
+            .map_or(self.bounds, |area| area.in_window(self.bounds));
+        let shown = self.block_bounds(id)?.intersect(&clip);
+        (!shown.is_empty()).then_some(shown)
+    }
+
     /// The selected blocks, without those in a collapsed group.
     pub fn selection(&self) -> impl Iterator<Item = BlockId> + '_ {
         self.selection
@@ -449,6 +467,7 @@ impl CanvasView {
 
     /// Shows the whole graph, no larger than 100%.
     pub fn fit(&mut self, cx: &mut Context<Self>) {
+        self.framing = Framing::All;
         if let Some(area) = self.scene.area() {
             self.glide_to(self.fitted(area), cx);
         }
@@ -457,29 +476,59 @@ impl CanvasView {
     pub(super) fn fitted(&self, area: Rect) -> Camera {
         let viewport = self.viewport();
         if self.start_inset.is_some() {
-            self.camera.fitting(area, self.free_area(viewport))
+            let free = self.free_area(viewport, None);
+            let mut camera = self.camera.fitting(area, free);
+            if self.framing == Framing::First {
+                camera.zoom = camera.zoom.max(Self::FIRST_ZOOM);
+                self.align_first(area, &mut camera, free);
+                if let Some(map) = self.corner_map(camera) {
+                    let free = self.free_area(viewport, Some(map.place));
+                    camera = camera.fitting(area, free);
+                    camera.zoom = camera.zoom.max(Self::FIRST_ZOOM);
+                    self.align_first(area, &mut camera, free);
+                }
+            }
+            camera
         } else {
             self.camera
                 .fitting(area.grown(48.), Rect::between(Place::default(), viewport))
         }
     }
 
-    fn free_area(&self, viewport: Place) -> Rect {
+    const FIRST_ZOOM: f32 = 0.55;
+
+    fn align_first(&self, area: Rect, camera: &mut Camera, free: Rect) {
+        let scale = camera.magnification();
+        camera.origin = point(area.x - free.x / scale, area.y - free.y / scale);
+    }
+
+    fn free_area(&self, viewport: Place, overview: Option<Rect>) -> Rect {
         let scale = self.camera.text_scale;
         let inset = self.start_inset.unwrap_or_default();
-        let left = (inset.x * scale).min(viewport.x * 0.4);
-        let mut top = (inset.y * scale).min(viewport.y * 0.4);
-        if let Some(overlay) = self.overlay {
-            let bottom = f32::from(overlay.bottom() - self.bounds.top());
-            top = top.max(bottom + 8. * scale).min(viewport.y * 0.55);
+        let gap = crate::kit::measure::CANVAS_GRID * scale;
+        let mut left = inset.x * scale;
+        let mut top = inset.y * scale;
+        let bottom = overview.map_or(viewport.y, |map| map.y) - gap;
+        if let Some((headers, tools)) = self.controls {
+            let from = self.bounds.origin;
+            left = left.max(f32::from(tools.bottom_right().x - from.x) + gap);
+            top = top.max(f32::from(headers.bottom_right().y - from.y) + gap / 2.);
         }
-        let edge = crate::kit::measure::CANVAS_GRID * scale;
+        let left = left.min((viewport.x - gap - 1.).max(0.));
+        let top = top.min((bottom - 1.).max(0.));
         Rect {
             x: left,
             y: top,
-            width: (viewport.x - left - edge).max(1.),
-            height: (viewport.y - top - edge).max(1.),
+            width: (viewport.x - left - gap).max(1.),
+            height: (bottom - top).max(1.),
         }
+    }
+
+    pub(super) fn automatic_area(&self) -> Option<Rect> {
+        (self.framing != Framing::Moved && self.controls.is_some()).then(|| {
+            self.free_area(self.viewport(), self.map().map(|map| map.place))
+                .grown(3. * self.camera.text_scale)
+        })
     }
 
     pub(super) fn viewport(&self) -> Place {
@@ -499,64 +548,53 @@ impl CanvasView {
     }
 
     pub(super) fn reveal_area(&mut self, area: Rect, cx: &mut Context<Self>) {
+        let aimed = self.aimed();
+        let map = |camera| {
+            self.corner_map(camera)
+                .filter(|_| !matches!(self.gesture, Gesture::Connect(_)))
+        };
         let camera = if self.start_inset.is_some() {
-            self.aimed()
-                .revealing_with_margin(area, self.free_area(self.viewport()), 0.)
+            let free = self.free_area(self.viewport(), map(aimed).map(|map| map.place));
+            aimed.revealing_with_margin(area, free, 0.)
         } else {
-            self.aimed().revealing(area, self.viewport())
+            let camera = aimed.revealing(area, self.viewport());
+            map(camera).map_or(camera, |map| map.uncover(area, camera))
         };
-        // It is not there while a line is drawn.
-        let connecting = matches!(self.gesture, Gesture::Connect(_));
-        let map = self.corner_map(camera).filter(|_| !connecting);
-        let camera = map.map_or(camera, |map| map.uncover(area, camera));
-        self.glide_to(self.uncover_overlay(area, camera), cx);
-    }
-
-    fn uncover_overlay(&self, area: Rect, camera: Camera) -> Camera {
-        let Some(overlay) = self.overlay else {
-            return camera;
-        };
-        let origin = overlay.origin - self.bounds.origin;
-        let overlay = Rect {
-            x: origin.x.into(),
-            y: origin.y.into(),
-            width: overlay.size.width.into(),
-            height: overlay.size.height.into(),
-        };
-        let seen = camera.project(area);
-        let room = self.viewport().y - seen.bottom();
-        let down = overlay.bottom() + 8. - seen.y;
-        if seen.meets(&overlay.grown(8.)) && down > 0. && down <= room {
-            camera.panned(point(0., down))
-        } else {
-            camera
+        if self.start_inset.is_some() && self.framing == Framing::Moved && camera != aimed {
+            self.framing = Framing::First;
         }
+        self.glide_to(camera, cx);
     }
 
-    pub(crate) fn set_overlay(&mut self, overlay: Option<Bounds<Pixels>>, cx: &mut Context<Self>) {
-        if self.overlay == overlay {
+    pub(crate) fn set_controls(
+        &mut self,
+        top: Bounds<Pixels>,
+        tools: Bounds<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let controls = Some((top, tools));
+        if self.controls == controls {
             return;
         }
-        let opened = self.overlay.is_none() && overlay.is_some();
-        self.overlay = overlay;
-        if overlay.is_some() {
-            if let Some(Item::Block(block)) = self.only_selected() {
-                self.reveal(block, cx);
-            } else if opened && self.start_inset.is_some() {
-                if let Some(area) = self.scene.area() {
-                    let shown = self.camera.project(area);
-                    let viewport = self.viewport();
-                    let free = self.free_area(viewport);
-                    if shown.x >= 0.
-                        && shown.right() <= viewport.x
-                        && shown.y >= 0.
-                        && shown.bottom() <= viewport.y
-                        && shown.y < free.y
-                    {
-                        self.glide_to(self.fitted(area), cx);
-                    }
-                }
+        self.controls = controls;
+        if matches!(self.gesture, Gesture::Idle | Gesture::Press { .. }) {
+            if let Some(area) = self
+                .only_selected()
+                .and_then(|id| self.scene.node(id))
+                .map(|node| node.area)
+            {
+                self.reveal_area(area, cx);
+            } else if self.framing != Framing::Moved {
+                self.frame_now(cx);
             }
+        }
+    }
+
+    fn frame_now(&mut self, cx: &mut Context<Self>) {
+        if let Some(area) = self.scene.area() {
+            self.camera = self.fitted(area);
+            self.glide = None;
+            cx.notify();
         }
     }
 
@@ -656,9 +694,14 @@ impl CanvasView {
 
     /// The pointer takes the camera over from a glide.
     pub(super) fn look(&mut self, camera: Camera, cx: &mut Context<Self>) {
+        self.moved_camera();
         self.glide = None;
         self.camera = camera;
         cx.notify();
+    }
+
+    pub(super) fn moved_camera(&mut self) {
+        self.framing = Framing::Moved;
     }
 
     pub(super) fn refuse(&mut self, refusal: Refusal) {
@@ -969,6 +1012,9 @@ impl CanvasView {
     /// The port to start a line from at a place in the viewport. From far
     /// away there is none, because a block is too small to be pressed beside it.
     pub(super) fn port_at(&self, at: Place) -> Option<Tip> {
+        if self.automatic_area().is_some_and(|area| !area.contains(at)) {
+            return None;
+        }
         (self.camera.zoom >= paint::NAMELESS)
             .then(|| {
                 self.port_near(at, PORT_REACH, |tip| {
@@ -1001,6 +1047,12 @@ impl CanvasView {
 
     /// The block on top at a place on the canvas.
     pub(super) fn block_at(&self, at: Place) -> Option<usize> {
+        if self
+            .automatic_area()
+            .is_some_and(|area| !area.contains(self.camera.to_view(at)))
+        {
+            return None;
+        }
         let under = |index: &usize| self.scene.nodes[*index].area.contains(at);
         let selected = |index: &usize| self.selection.contains(&self.scene.nodes[*index].id);
         let all = || (0..self.scene.nodes.len()).rev().filter(under);
@@ -1072,6 +1124,15 @@ impl CanvasView {
         }
         let revealing = self.revealing.take();
         if self.placed {
+            let resized = before != self.viewport() || camera.text_scale != self.camera.text_scale;
+            if resized
+                && self.start_inset.is_some()
+                && self.framing != Framing::Moved
+                && self.selection.is_empty()
+                && matches!(self.gesture, Gesture::Idle)
+            {
+                self.frame_now(cx);
+            }
             self.keep_in_sight(before, window, cx);
             let node = revealing.and_then(|id| self.scene.node_for(id));
             if let Some(area) = node.map(|node| node.area) {
@@ -1083,13 +1144,7 @@ impl CanvasView {
         } else {
             self.placed = true;
             if let Some(area) = self.scene.area() {
-                let viewport = self.free_area(self.viewport());
-                let mut fitted = self.fitted(area);
-                if self.start_inset.is_some() {
-                    let scale = fitted.magnification();
-                    fitted.origin = point(area.x - viewport.x / scale, area.y - viewport.y / scale);
-                }
-                self.camera = fitted;
+                self.camera = self.fitted(area);
             }
         }
         // The items for a screen reader are where the blocks were before this.

@@ -345,6 +345,9 @@ pub struct ProjectBlocks {
     ids: BTreeMap<Thing, BlockId>,
     lines: BTreeMap<Line, ConnectionId>,
     next: u64,
+    /// The positions of the first drawing, and the places made for arrivals
+    /// since. Shared places or moves take precedence over these.
+    anchors: Option<BTreeMap<Thing, BlockPosition>>,
 }
 
 impl ProjectBlocks {
@@ -363,6 +366,7 @@ impl ProjectBlocks {
             ids: BTreeMap::new(),
             lines: BTreeMap::new(),
             next: 0,
+            anchors: None,
         };
         (blocks, Canvas::new(registry))
     }
@@ -378,6 +382,17 @@ impl ProjectBlocks {
 
     pub fn block(&self, thing: Thing) -> Option<BlockId> {
         self.ids.get(&thing).copied()
+    }
+
+    pub(super) fn keep_layout(&mut self, canvas: &Canvas) {
+        if self.anchors.is_none() {
+            self.anchors = Some(
+                self.all()
+                    .filter(|(_, block)| !self.is_part(*block))
+                    .filter_map(|(thing, block)| Some((thing, canvas.block_position(block)?)))
+                    .collect(),
+            );
+        }
     }
 
     pub(super) fn is_part(&self, block: BlockId) -> bool {
@@ -425,14 +440,15 @@ impl ProjectBlocks {
             self.known.things.borrow_mut().remove(&id);
             canvas.forget_block(id)?;
         }
-        let mut kept: BTreeMap<_, _> = self
+        let drafts = self
             .all()
             .filter(|(thing, _)| map.planned.contains(thing))
-            .filter_map(|(thing, block)| Some((thing, canvas.block_position(block)?)))
-            .collect();
+            .filter_map(|(thing, block)| Some((thing, canvas.block_position(block)?)));
+        let mut kept = self.anchors.clone().unwrap_or_default();
+        kept.extend(drafts);
         kept.extend(saved);
-        let (drawing, parents) = super::presentation::drawing(&map);
-        if !map.planned.is_empty() {
+        let (mut drawing, parents) = super::presentation::drawing(&map);
+        if self.anchors.is_none() && !map.planned.is_empty() {
             // An unfinished addition takes a free place among the project
             // blocks. Its own place must not anchor their automatic layout.
             let mut settled = drawing.clone();
@@ -443,6 +459,12 @@ impl ProjectBlocks {
             kept.extend(settled);
         }
         let mut places = arrange(&drawing, &kept);
+        if let Some(anchors) = &mut self.anchors {
+            anchors.retain(|thing, _| map.blocks.contains_key(thing));
+            for (&thing, &at) in &places {
+                anchors.entry(thing).or_insert(at);
+            }
+        }
         places.extend(
             parents
                 .iter()
@@ -450,8 +472,6 @@ impl ProjectBlocks {
                 .collect::<Vec<_>>(),
         );
         let lines = map.lines.clone();
-        self.known.map.replace(map);
-        self.known.drawing.replace(drawing.blocks);
         for (thing, place) in places {
             if let Some(id) = self.ids.get(&thing) {
                 canvas.place_block(*id, place)?;
@@ -463,6 +483,27 @@ impl ProjectBlocks {
             self.ids.insert(thing, id);
             canvas.observe_block_at(id, kind(thing), place)?;
         }
+        let mut attached = BTreeMap::<_, Vec<_>>::new();
+        for (&part, &parent) in &parents {
+            attached.entry(parent).or_default().push(part);
+        }
+        for (parent, mut parts) in attached {
+            super::presentation::order_parts(&mut parts, &map);
+            let block = drawing.blocks.get_mut(&parent).expect("a visible parent");
+            let decoration = block.decorate();
+            decoration.parts = parts.iter().map(|part| self.ids[part]).collect();
+            let volumes = parts.iter().filter(|part| matches!(part, Thing::Volume(_)));
+            for (row, part) in decoration
+                .footer
+                .iter_mut()
+                .filter(|row| row.icon.is_some())
+                .zip(volumes)
+            {
+                row.part = self.ids.get(part).copied();
+            }
+        }
+        self.known.map.replace(map);
+        self.known.drawing.replace(drawing.blocks);
         self.known.parents.replace(
             parents
                 .into_iter()

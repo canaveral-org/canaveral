@@ -34,6 +34,8 @@ pub const CANVAS_START: f32 = 4. * CANVAS_GRID;
 pub const CANVAS_HEAD: f32 = 56.;
 pub const CANVAS_STATE: f32 = 56.;
 pub const CANVAS_PART_ROW: f32 = 32.;
+pub const CANVAS_DETAIL_STEP: f32 = 17.7;
+pub const CANVAS_TEXT_SIZE: f32 = 12.5;
 pub const CANVAS_TEXT_START: f32 = 48.;
 pub const CANVAS_ICON_CENTRE: f32 = 26.;
 pub const CANVAS_ICON: f32 = 20.;
@@ -124,6 +126,11 @@ pub(super) const OUTLINE_HEIGHT: Rems = scaled(88.);
 pub(super) const OUTLINE_WIDTH: Rems = scaled(232.);
 
 pub(super) const CANVAS_CHANGE_BAR: Rems = scaled(320.);
+pub(super) const CANVAS_CHANGE_BUTTON: Rems = scaled(28.);
+pub(super) fn canvas_change_inset(text_scale: f32) -> Pixels {
+    px(CANVAS_GRID * text_scale) - EDGE
+}
+
 pub(super) const CONTROL_LARGE: Rems = scaled(40.);
 pub(super) const WIDE_CONTROL: Rems = scaled(192.);
 pub(super) const ACCOUNT_MENU_ROW: Rems = scaled(34.);

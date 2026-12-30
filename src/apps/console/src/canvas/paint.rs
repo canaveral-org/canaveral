@@ -5,8 +5,8 @@
 //! zooming never shapes text again.
 
 use gpui_kit::{
-    fill, point, px, quad, rgb, size, App, BorderStyle, Bounds, ContentMask, Corners, FontWeight,
-    Hsla, PathBuilder, Pixels, Rgba, ShapedLine, SharedString, TransformationMatrix, Window,
+    fill, point, px, quad, rgb, App, BorderStyle, Bounds, ContentMask, Corners, FontWeight, Hsla,
+    PathBuilder, Pixels, Rgba, ShapedLine, SharedString, TransformationMatrix, Window,
 };
 
 use super::{
@@ -87,9 +87,8 @@ impl Colors {
             canvas,
             card: faded(palette.chrome),
             tile: faded(palette.tile),
-            // The palette's own edge would be lost against the card.
             edge: mix(
-                mix(base(palette.control_edge), base(palette.edge), softer(0.78)),
+                mix(base(palette.control_edge), base(palette.edge), softer(0.93)),
                 canvas,
                 fade,
             )
@@ -138,8 +137,60 @@ pub(super) struct Texts {
     detail: Option<(ShapedLine, Option<ShapedLine>)>,
     /// The name and value of each row that has them.
     rows: Vec<Option<(ShapedLine, ShapedLine)>>,
-    state: Option<ShapedLine>,
+    state: Option<StateLines>,
     footer: Vec<(ShapedLine, ShapedLine)>,
+}
+
+struct StateLines {
+    name: Option<ShapedLine>,
+    line: ShapedLine,
+    rest: Option<ShapedLine>,
+}
+
+impl StateLines {
+    fn one(line: ShapedLine) -> Self {
+        Self {
+            name: None,
+            line,
+            rest: None,
+        }
+    }
+
+    fn part(name: &str, state: &str, room: f32, window: &Window) -> Self {
+        let line = |text, room| {
+            shape(
+                text,
+                measure::CANVAS_TEXT_SIZE,
+                FontWeight::NORMAL,
+                room,
+                window,
+            )
+        };
+        let reason = line(state, f32::INFINITY);
+        let width = f32::from(reason.width);
+        if width <= room {
+            let space = f32::from(line(": ", f32::INFINITY).width);
+            let name_room = room - width - space;
+            if name_room < 8. {
+                return Self::one(reason);
+            }
+            let short = line(name, name_room);
+            let name = line(&format!("{}: ", short.text), f32::INFINITY);
+            return Self {
+                name: Some(name),
+                line: reason,
+                rest: None,
+            };
+        }
+        let at = reason.index_for_x(px(room)).unwrap_or_default();
+        let at = state[..at].rfind(' ').filter(|&at| at > 0).unwrap_or(at);
+        let (first, rest) = state.split_at(at);
+        Self {
+            name: None,
+            line: line(first.trim_end(), f32::INFINITY),
+            rest: Some(line(rest.trim_start(), f32::INFINITY)),
+        }
+    }
 }
 
 const INNER: f32 = WIDTH - MARGIN * 2.;
@@ -160,20 +211,35 @@ impl Texts {
         let shape = |text: &str, size, weight, room| shape(text, size, weight, room, window);
         let beside = WIDTH - BESIDE_ICON - MARGIN;
         let row = |name: &str, value: &str| {
-            let value = shape(value, 12., FontWeight::NORMAL, INNER * 0.6);
+            let value = shape(
+                value,
+                measure::CANVAS_TEXT_SIZE,
+                FontWeight::NORMAL,
+                INNER * 0.6,
+            );
             let room = INNER - f32::from(value.width) - 8.;
-            (shape(name, 12., FontWeight::NORMAL, room), value)
+            (
+                shape(name, measure::CANVAS_TEXT_SIZE, FontWeight::NORMAL, room),
+                value,
+            )
         };
         Self {
             label: shape(&node.visual.label, 14., FontWeight::SEMIBOLD, beside),
             small: shape(&node.overview, 22., FontWeight::SEMIBOLD, beside),
             detail: node.visual.detail.as_ref().map(|text| {
-                let tail = node
-                    .visual
-                    .detail_tail()
-                    .map(|tail| shape(&format!(", {tail}"), 12., FontWeight::NORMAL, beside * 0.6));
+                let tail = node.visual.detail_tail().map(|tail| {
+                    shape(
+                        &format!(", {tail}"),
+                        measure::CANVAS_TEXT_SIZE,
+                        FontWeight::NORMAL,
+                        beside * 0.6,
+                    )
+                });
                 let room = beside - tail.as_ref().map_or(0., |text| f32::from(text.width));
-                (shape(text, 12., FontWeight::NORMAL, room), tail)
+                (
+                    shape(text, measure::CANVAS_TEXT_SIZE, FontWeight::NORMAL, room),
+                    tail,
+                )
             }),
             rows: node
                 .visual
@@ -193,11 +259,30 @@ impl Texts {
                     .as_ref()
                     .is_some_and(|state| matches!(state.tone, Tone::Warning | Tone::Danger));
                 let room = if alarm { beside - 16. } else { beside };
-                Some(shape(&change.label, 12., FontWeight::NORMAL, room))
+                Some(StateLines::one(shape(
+                    &change.label,
+                    measure::CANVAS_TEXT_SIZE,
+                    FontWeight::NORMAL,
+                    room,
+                )))
             } else {
                 node.visual.state.as_ref().map(|state| {
                     let room = beside - indicators_width(node.visual.indicators.len());
-                    shape(&state.text, 12., FontWeight::NORMAL, room)
+                    if let Some((name, reason)) = node
+                        .visual
+                        .decoration
+                        .as_ref()
+                        .and_then(|part| part.part_state.as_ref())
+                    {
+                        StateLines::part(name, reason, room, window)
+                    } else {
+                        StateLines::one(shape(
+                            &state.text,
+                            measure::CANVAS_TEXT_SIZE,
+                            FontWeight::NORMAL,
+                            room,
+                        ))
+                    }
                 })
             },
             footer: node
@@ -205,11 +290,16 @@ impl Texts {
                 .footer()
                 .iter()
                 .map(|part| {
-                    let value = shape(&part.value, 11., FontWeight::NORMAL, beside * 0.5);
+                    let value = shape(
+                        &part.value,
+                        measure::CANVAS_TEXT_SIZE,
+                        FontWeight::NORMAL,
+                        beside * 0.5,
+                    );
                     let between = if part.value.is_empty() { 0. } else { 8. };
                     let label = shape(
                         &part.label,
-                        11.,
+                        measure::CANVAS_TEXT_SIZE,
                         FontWeight::NORMAL,
                         beside - f32::from(value.width) - between,
                     );
@@ -358,6 +448,7 @@ pub(super) fn paint(view: &CanvasView, bounds: Bounds<Pixels>, window: &mut Wind
         .collect();
     let on_top = |index: &usize| view.selection.contains(&scene.nodes[*index].id);
     let (upper, lower): (Vec<_>, Vec<_>) = visible.into_iter().partition(on_top);
+    let clipping = view.automatic_area();
     for index in lower.into_iter().chain(upper) {
         let node = &scene.nodes[index];
         let takes_part = view.matches(node.id)
@@ -373,15 +464,17 @@ pub(super) fn paint(view: &CanvasView, bounds: Bounds<Pixels>, window: &mut Wind
             hovered: view.hovered == Some(node.id),
             focused: view.focused,
         };
-        pen.layer(|pen| pen.node(touch, node, area));
-        // The ports sit on the edge, over it, when they can be of use.
-        pen.layer(|pen| {
-            for dot in 0..node.dots.len() {
-                let tip = Tip { node: index, dot };
-                if shows_port(view, tip, keyboard) {
-                    pen.port(view, tip, moved(node.id));
+        pen.clipped(clipping, |pen| {
+            pen.layer(|pen| pen.node(touch, node, area));
+            // The ports sit on the edge, over it, when they can be of use.
+            pen.layer(|pen| {
+                for dot in 0..node.dots.len() {
+                    let tip = Tip { node: index, dot };
+                    if shows_port(view, tip, keyboard) {
+                        pen.port(view, tip, moved(node.id));
+                    }
                 }
-            }
+            });
         });
     }
     pen.colors = &colors;
@@ -470,6 +563,31 @@ struct Pen<'a> {
 }
 
 impl Pen<'_> {
+    fn clipped(&mut self, area: Option<Rect>, draw: impl FnOnce(&mut Pen<'_>)) {
+        let mask = area.map(|area| ContentMask {
+            bounds: self.area(area),
+        });
+        let Pen {
+            window,
+            cx,
+            bounds,
+            camera,
+            colors,
+            scale,
+        } = self;
+        let (cx, bounds, camera, colors, scale) = (*cx, *bounds, *camera, *colors, *scale);
+        window.with_content_mask(mask, |window| {
+            draw(&mut Pen {
+                window,
+                cx,
+                bounds,
+                camera,
+                colors,
+                scale,
+            });
+        });
+    }
+
     /// Everything in one layer is drawn by kind: shadows, areas, paths and
     /// then text. That order suits a block, and one layer is one step in the
     /// window's sorting.
@@ -498,10 +616,7 @@ impl Pen<'_> {
 
     /// An area of the viewport in the window.
     fn area(&self, area: Rect) -> Bounds<Pixels> {
-        Bounds {
-            origin: self.bounds.origin + point(px(area.x), px(area.y)),
-            size: size(px(area.width), px(area.height)),
-        }
+        area.in_window(self.bounds)
     }
 
     /// An area of the canvas in the viewport.
@@ -769,6 +884,15 @@ impl Pen<'_> {
         let height = f32::from(line.ascent + line.descent) * zoom;
         let baseline = middle - height / 2. + f32::from(line.ascent) * zoom;
         let origin = self.bounds.origin + point(px(x), px(self.snap(baseline)));
+        #[cfg(test)]
+        tests::record(tests::Painted::Text(
+            line.text.to_string(),
+            point(
+                origin.x.into(),
+                f32::from(origin.y) + height / 2. - f32::from(line.ascent) * zoom,
+            ),
+            color,
+        ));
         for run in &line.runs {
             for glyph in &run.glyphs {
                 let at = origin + point(glyph.position.x * zoom, glyph.position.y * zoom);
@@ -792,6 +916,11 @@ impl Pen<'_> {
             height: side,
         };
         let bounds = self.area(area);
+        #[cfg(test)]
+        tests::record(tests::Painted::Icon(
+            path,
+            point(bounds.center().x.into(), bounds.center().y.into()),
+        ));
         let (transformation, cx) = (TransformationMatrix::unit(), self.cx);
         // An image that is missing leaves its tile empty.
         let _ = self
@@ -840,19 +969,28 @@ impl Pen<'_> {
         let small = self.camera.zoom < OVERVIEW;
 
         let current = touch.focused && touch.current;
-        if selected || current {
-            let strong = touch.focused && selected;
-            let ring = colors.focus.opacity(if strong { 0.16 } else { 0.08 });
-            self.fill(area.grown(4.), radius + 4., ring);
-        }
         // From far away, trouble shows on the edge as well.
         let alarm =
             state.filter(|state| small && matches!(state.tone, Tone::Warning | Tone::Danger));
         let changed = node.visual.change();
+        if current && (node.visual.draft || changed.is_some()) {
+            let outside = 2. * zoom;
+            let ring = self.area(area.grown(outside));
+            self.window.paint_quad(quad(
+                ring,
+                px(radius + outside),
+                gpui_kit::transparent_black(),
+                px(outside),
+                colors.focus,
+                BorderStyle::Solid,
+            ));
+        }
         let (width, edge) = if node.visual.draft || changed.is_some() {
             (1.5, colors.change)
-        } else if selected || current {
-            (1.5, colors.focus)
+        } else if current {
+            (2. * zoom, colors.focus)
+        } else if selected {
+            (2. * zoom, colors.ink)
         } else if let Some(state) = alarm {
             (1.5, colors.tone(state.tone))
         } else if state.is_some_and(|state| state.tone == Tone::Danger) {
@@ -882,6 +1020,11 @@ impl Pen<'_> {
             self.window.paint_quad(card);
         }
         let bounds = self.area(area);
+        #[cfg(test)]
+        tests::record(tests::Painted::Card(point(
+            bounds.left().into(),
+            bounds.top().into(),
+        )));
         self.window.paint_quad(quad(
             bounds,
             px(radius),
@@ -922,7 +1065,7 @@ impl Pen<'_> {
             Some((detail, tail)) => {
                 let place = at(BESIDE_ICON, ICON_CENTRE);
                 self.text(&texts.label, place.x, place.y, colors.ink);
-                let place = at(BESIDE_ICON, ICON_CENTRE + GRID);
+                let place = at(BESIDE_ICON, ICON_CENTRE + measure::CANVAS_DETAIL_STEP);
                 self.text(detail, place.x, place.y, colors.quiet);
                 if let Some(tail) = tail {
                     self.text(
@@ -981,7 +1124,7 @@ impl Pen<'_> {
                 colors.change,
             );
             let place = at(BESIDE_ICON, middle);
-            self.text(text, place.x, place.y, colors.ink);
+            self.text(&text.line, place.x, place.y, colors.ink);
             if let Some(state) =
                 state.filter(|state| matches!(state.tone, Tone::Warning | Tone::Danger))
             {
@@ -994,7 +1137,7 @@ impl Pen<'_> {
                 Tone::Active | Tone::Warning | Tone::Danger => colors.tone(state.tone),
                 _ => colors.quiet,
             };
-            self.text(text, place.x, place.y, color);
+            self.state_text(text, place, color);
             self.indicators(node, at(WIDTH - MARGIN, middle));
         }
 
@@ -1056,6 +1199,21 @@ impl Pen<'_> {
             let end = at(WIDTH - MARGIN, middle);
             self.text(value, end.x - f32::from(value.width) * zoom, end.y, ink);
             top += measure::CANVAS_PART_ROW;
+        }
+    }
+
+    fn state_text(&mut self, text: &StateLines, at: Place, color: Hsla) {
+        let zoom = self.camera.magnification();
+        let leading = text.name.as_ref().map_or(0., |name| {
+            self.text(name, at.x, at.y, color);
+            f32::from(name.width) * zoom
+        });
+        if let Some(rest) = &text.rest {
+            let half = measure::CANVAS_TEXT_SIZE / 2. * zoom;
+            self.text(&text.line, at.x, at.y - half, color);
+            self.text(rest, at.x, at.y + half, color);
+        } else {
+            self.text(&text.line, at.x + leading, at.y, color);
         }
     }
 
@@ -1123,6 +1281,11 @@ impl Pen<'_> {
 
     fn mark(&mut self, at: Place, radius: f32, tone: Tone) {
         let center = self.bounds.origin + point(px(at.x), px(at.y));
+        #[cfg(test)]
+        tests::record(tests::Painted::Mark(
+            point(center.x.into(), center.y.into()),
+            tone,
+        ));
         mark::draw(tone, center, radius, self.colors.tone(tone), self.window);
     }
 
@@ -1339,6 +1502,10 @@ impl Pen<'_> {
         ));
     }
 }
+
+#[cfg(test)]
+#[path = "tests/paint_grid.rs"]
+mod tests;
 
 impl CanvasView {
     /// How far a block is from its place while it is being moved.

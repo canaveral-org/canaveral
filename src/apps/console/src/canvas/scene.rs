@@ -78,6 +78,21 @@ pub(super) struct Node {
     pub texts: OnceCell<Texts>,
 }
 
+impl Node {
+    pub fn part_at(&self, at: Place, zoom: f32) -> Option<BlockId> {
+        if zoom < super::paint::OVERVIEW {
+            return None;
+        }
+        let rows = self.visual.footer();
+        let height = measure::CANVAS_PART_ROW;
+        let start = self.area.bottom() - height * rows.len() as f32;
+        let index = ((at.y - start) / height).floor();
+        (index >= 0.)
+            .then(|| rows.get(index as usize)?.part)
+            .flatten()
+    }
+}
+
 /// One port of one block in this scene.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(super) struct Tip {

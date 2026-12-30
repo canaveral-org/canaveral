@@ -217,6 +217,31 @@ impl ProjectCanvas {
         self.name.clone()
     }
 
+    /// Find may reuse what this canvas has already read. It does not start
+    /// another request for an address or a secret.
+    pub(crate) fn find_parts(&self, cx: &App) -> Vec<(Thing, String)> {
+        let Some(things) = self
+            .known_things()
+            .filter(|_| self.admin == Some(true) && self.owner(cx).is_some())
+        else {
+            return Vec::new();
+        };
+        let addresses = things.routes.iter().map(|route| {
+            let name = match &route.spec.workload.config.listener {
+                canaveral_sdk::types::PermanentRouteConfigListener::Https(listener) => {
+                    listener.hostname.clone()
+                }
+                _ => route.spec.name.clone(),
+            };
+            (Thing::Route(route.id), name)
+        });
+        let secrets = things
+            .secrets
+            .iter()
+            .map(|secret| (Thing::Secret(secret.id), secret.name.clone()));
+        addresses.chain(secrets).collect()
+    }
+
     fn read_name(&mut self, cx: &mut Context<Self>) {
         let project = self.project.read(cx);
         if let Some(project) = project.state().loaded() {
@@ -334,6 +359,14 @@ impl ProjectCanvas {
     /// The canvas, once it has been drawn.
     pub fn view(&self) -> Option<&Entity<CanvasView>> {
         self.drawn.as_ref().map(|drawn| &drawn.view)
+    }
+
+    pub(super) fn reveal_thing(&self, thing: Thing, cx: &mut Context<Self>) {
+        if let Some((blocks, view)) = self.blocks() {
+            if let Some(block) = blocks.block(thing) {
+                view.update(cx, |view, cx| view.reveal(block, cx));
+            }
+        }
     }
 
     /// Shows one thing selected on the canvas, beside the panel that opens for
@@ -908,7 +941,11 @@ impl ProjectCanvas {
             let chosen = self.adding.at.take();
             places.extend(chosen.map(|(id, at)| (Thing::Service(id), at)));
             let shown = drawn.view.update(cx, |view, cx| {
-                view.update(cx, |canvas| blocks.show(map, &places, canvas))
+                view.update(cx, |canvas| {
+                    blocks.show(map, &places, canvas)?;
+                    blocks.keep_layout(canvas);
+                    Ok::<_, crate::canvas::Refusal>(())
+                })
             });
             // The canvas and what it knows differ, so it starts again.
             if shown.is_err() {
@@ -928,10 +965,7 @@ impl ProjectCanvas {
             let view = cx.new(|cx| {
                 let mut view = CanvasView::new(canvas, window, cx);
                 view.report_clicks = true;
-                view.start_inset(
-                    kit::measure::CANVAS_START,
-                    kit::measure::CANVAS_START - kit::measure::CANVAS_GRID,
-                );
+                view.start_inset(kit::measure::CANVAS_START, kit::measure::CANVAS_START);
                 view
             });
             let events = cx.subscribe_in(&view, window, Self::on_canvas);
@@ -1013,6 +1047,7 @@ impl ProjectCanvas {
                     self.places.moved(moved, &shown);
                     self.keep_moves(cx);
                     self.save_soon(cx);
+                    self.draw(cx);
                 }
                 cx.notify();
             }
@@ -1955,13 +1990,8 @@ impl ProjectCanvas {
 
 impl Render for ProjectCanvas {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let frame = div().size_full().flex().flex_col().when(
-            !kit::is_low(window, cx) || !self.showing_service_logs(cx),
-            |frame| frame.pt_4(),
-        );
-        let padded = |content: AnyElement| {
-            kit::scrolling("content-below", div().px_4().pb_6().child(content))
-        };
+        let frame = div().size_full().flex().flex_col();
+        let padded = kit::canvas_controls::content_below;
         // A panel that nobody sees must not go on reading.
         if !self.shows_canvas(cx) {
             self.remember_panel_tab(cx);
@@ -1997,8 +2027,12 @@ impl Render for ProjectCanvas {
                     .child(padded(self.access(cx))),
             );
         }
+        let initial_databases_pending = self.drawn.is_none()
+            && self.databases.as_ref().is_some_and(|(databases, _)| {
+                matches!(databases.read(cx).state(), LiveState::Loading)
+            });
         let (known, since) = match &self.known {
-            Some((things, since)) if self.asked => (things, *since),
+            Some((things, since)) if self.asked && !initial_databases_pending => (things, *since),
             _ => {
                 let state = match self.things.read(cx).state() {
                     LiveState::Failed(wording) => LiveState::<()>::Failed(wording.clone()),
@@ -2097,9 +2131,6 @@ impl Render for ProjectCanvas {
         let actions = self.canvas_actions(cx);
         let tools = Self::canvas_tools(&view, cx);
         let changes = self.floating_changes(cx);
-        if changes.is_none() {
-            view.update(cx, |view, cx| view.set_overlay(None, cx));
-        }
         let overlay = view.downgrade();
         let view = div()
             .size_full()
@@ -2157,8 +2188,8 @@ impl Render for ProjectCanvas {
             actions,
             changes,
             tools,
-            move |bounds, cx| {
-                let _ = overlay.update(cx, |view, cx| view.set_overlay(Some(bounds), cx));
+            move |top, tools, cx| {
+                let _ = overlay.update(cx, |view, cx| view.set_controls(top, tools, cx));
             },
             (details.is_some(), window),
             cx,

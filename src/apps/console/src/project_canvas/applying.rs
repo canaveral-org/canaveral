@@ -140,6 +140,7 @@ impl ProjectCanvas {
         }
         self.add_service_edit(edit);
         self.draw(cx);
+        self.reveal_thing(Thing::Service(service), cx);
         Ok(())
     }
 
@@ -230,6 +231,7 @@ impl ProjectCanvas {
                 Some(folder) if canvas.can_change(cx) && canvas.databases_current(cx) => {
                     canvas.waiting.changes.add(ends, Change::Attach(folder));
                     canvas.draw(cx);
+                    canvas.reveal_thing(Thing::Service(ends.0), cx);
                 }
                 _ => canvas.withdraw(ends, cx),
             });

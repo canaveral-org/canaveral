@@ -147,6 +147,10 @@ impl BlockVisual {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BlockDecoration {
+    /// The status of a part is kept whole when its name needs shortening.
+    pub part_state: Option<(String, String)>,
+    /// Attached resources, in the order they are visited in this block.
+    pub parts: Vec<BlockId>,
     /// Compact rows presented below the state.
     pub footer: Vec<BlockFooter>,
     /// What the outline can describe in addition to the painted rows.
@@ -159,6 +163,7 @@ pub struct BlockDecoration {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BlockFooter {
+    pub part: Option<BlockId>,
     pub icon: Option<&'static str>,
     pub label: String,
     pub value: String,

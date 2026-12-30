@@ -231,6 +231,7 @@ impl ProjectCanvas {
             },
         );
         self.draw(cx);
+        self.reveal_thing(removal.thing, cx);
         Ok(())
     }
 

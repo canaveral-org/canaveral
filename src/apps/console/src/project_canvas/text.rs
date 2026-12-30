@@ -474,6 +474,10 @@ pub fn volume_state(volume: &VolumeResource, used: bool) -> BlockState {
 
 const NOT_PUBLISHED: &str = "Not published";
 
+pub fn address_unknown() -> BlockState {
+    state(Tone::Idle, "Publication unknown")
+}
+
 /// Nothing is wrong with an address when someone stopped what is behind it.
 fn service_stopped() -> BlockState {
     state(Tone::Idle, "Its service is stopped")

@@ -21039,6 +21039,7 @@ coverage:
           - canaveral_console::project_canvas::tests::a_secret_has_a_line_from_every_service_that_uses_it
           - canaveral_console::project_canvas::tests::what_is_gone_is_said_and_gets_no_line
           - canaveral_console::project_canvas::tests::an_address_says_whether_it_takes_traffic
+          - canaveral_console::project_canvas::tests::the_canvas_shows_an_address_problem_on_its_service_block
           - canaveral_console::project_canvas::tests::a_hostname_does_as_its_claim_says
           - canaveral_console::project_canvas::tests::the_worst_copy_decides_how_a_service_does
           - canaveral_console::project_canvas::tests::a_service_that_someone_stopped_is_not_shown_as_broken
@@ -21164,6 +21165,12 @@ coverage:
           - project_canvas::an_empty_project_says_so
           - project_canvas::adding::a_new_service_goes_to_the_spot_that_was_chosen
           - project_canvas::adding::canvas_blocks_controls_and_changes_share_the_window_grid
+          - project_canvas::adding::the_canvas_fills_a_short_window_at_the_largest_text_size
+          - project_canvas::adding::another_service_does_not_move_a_held_block
+          - project_canvas::overlapping_saved_places_make_room_for_growing_blocks_without_a_write
+          - project_canvas::the_keyboard_and_volume_row_choose_parts_of_a_service
+          - project_canvas::find_uses_the_project_parts_the_canvas_already_read
+          - canaveral_console::canvas::paint::tests::project_blocks_paint_text_and_marks_on_the_same_grid
           - project_canvas::adding::thirty_blocks_fit_around_canvas_controls
           - project_canvas::adding::a_hundred_blocks_fit_around_canvas_controls
           - project_canvas::adding::closing_the_form_keeps_what_was_typed_and_the_canvas

@@ -95,6 +95,8 @@ pub enum Step {
     DamagedAppearance,
     Theme(canaveral_console::model::themes::BuiltIn),
     CanvasReference,
+    CanvasDrafts(usize),
+    CanvasSavedPlaces,
     /// Opens the menu of what is at this point.
     RightClick(f32, f32),
     /// Applies the changes in the review, which make one service.
@@ -309,16 +311,39 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
     if !reference && snapshot.blocks > 0 {
         shop = shop.with_secrets();
     }
-    let reference_drafts = reference.then(|| {
-        let volumes = shop.volumes.len();
-        let api = shop.services[1]["id"].as_str().unwrap().to_owned();
-        let first = shop.free_volume();
-        let second = shop.free_volume();
-        shop.services[1]["spec"]["workload"]["config"]["replicas"] = 1.into();
-        shop.keeps_on(volumes, fixture::NODE_ONE);
-        shop.keeps_on(volumes + 1, fixture::NODE_ONE);
-        format!("attach {api} {first} /first main\nattach {api} {second} /second main\n")
-    });
+    let restored_drafts = reference
+        .then(|| {
+            let volumes = shop.volumes.len();
+            let api = shop.services[1]["id"].as_str().unwrap().to_owned();
+            let first = shop.free_volume();
+            let second = shop.free_volume();
+            shop.services[1]["spec"]["workload"]["config"]["replicas"] = 1.into();
+            shop.keeps_on(volumes, fixture::NODE_ONE);
+            shop.keeps_on(volumes + 1, fixture::NODE_ONE);
+            format!("attach {api} {first} /first main\nattach {api} {second} /second main\n")
+        })
+        .or_else(|| {
+            let count = snapshot.steps.iter().find_map(|step| match step {
+                Step::CanvasDrafts(count) => Some(*count),
+                _ => None,
+            })?;
+            let service = shop
+                .services
+                .iter()
+                .position(|service| service["spec"]["workload"]["config"]["replicas"] == 1)
+                .expect("the project fixture has a service with one copy");
+            let service = shop.services[service]["id"].as_str().unwrap().to_owned();
+            let mut drafts = String::new();
+            for one in 1..=count {
+                use std::fmt::Write as _;
+                let volume = shop.free_volume();
+                let index = shop.volumes.len() - 1;
+                shop.volumes[index]["spec"]["name"] = format!("draft-data-{one}").into();
+                shop.keeps_on(index, fixture::NODE_ONE);
+                writeln!(drafts, "attach {service} {volume} /draft-{one} main").unwrap();
+            }
+            Some(drafts)
+        });
     if snapshot.canvas_databases {
         shop = shop.with_databases();
         let stack = shop::id(0x7c, 1);
@@ -332,6 +357,18 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
         ] {
             shop.places
                 .push(serde_json::json!({ "kind": kind, "id": id, "x": x, "y": y }));
+        }
+    }
+    if snapshot
+        .steps
+        .iter()
+        .any(|step| matches!(step, Step::CanvasSavedPlaces))
+    {
+        shop.places.clear();
+        for (index, service) in shop.services.iter().take(3).enumerate() {
+            shop.places.push(serde_json::json!({
+                "kind": "service", "id": service["id"], "x": 64, "y": 64 + 80 * index,
+            }));
         }
     }
     if snapshot.reported {
@@ -693,7 +730,7 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
 
     let (mut cx, window, drawn) = open(connection, snapshot, Drawn::build)?;
     cx.update_window(window, |_, window, cx| {
-        if let Some(drafts) = &reference_drafts {
+        if let Some(drafts) = &restored_drafts {
             use canaveral_console::api::Session;
             let account = fixture::ADA.parse().unwrap();
             let project = fixture::PROJECT.parse().unwrap();
@@ -1212,6 +1249,7 @@ fn take(step: &Step, window: &mut Window, cx: &mut App) {
         }
         Step::Create => take(&Step::Click("Apply".into()), window, cx),
         Step::CanvasReference => unreachable!("the reference uses the project canvas"),
+        Step::CanvasDrafts(_) | Step::CanvasSavedPlaces => {}
         #[cfg(test)]
         Step::Focus(name) => {
             for _ in 0..100 {

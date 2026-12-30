@@ -79,12 +79,12 @@ impl Shell {
     fn perform_find(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
         match target {
             Target::Route(route) => self.go_to(route, window, cx),
-            Target::Volume(organisation, project, volume) => {
+            Target::Part(organisation, project, part) => {
                 let route = Route::ProjectCanvas(organisation, project);
                 self.go_to(route, window, cx);
                 let canvas = self.screens.open_canvas(organisation, project, cx);
                 if canvas.read(cx).view().is_some() {
-                    canvas.update(cx, |canvas, cx| canvas.select(Thing::Volume(volume), cx));
+                    canvas.update(cx, |canvas, cx| canvas.select(part, cx));
                 } else {
                     self.find_volume = Some(cx.observe_in(
                         &canvas,
@@ -101,9 +101,7 @@ impl Shell {
                                 let _ = shell.update(cx, |shell, cx| {
                                     if shell.route() == route && canvas.read(cx).view().is_some() {
                                         shell.find_volume = None;
-                                        canvas.update(cx, |canvas, cx| {
-                                            canvas.select(Thing::Volume(volume), cx)
-                                        });
+                                        canvas.update(cx, |canvas, cx| canvas.select(part, cx));
                                     }
                                 });
                             });
@@ -128,7 +126,7 @@ impl Shell {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Target {
     Route(Route),
-    Volume(Id, Id, Id),
+    Part(Id, Id, Thing),
     App(Id, Option<String>),
     Text(bool),
     UsualText,
@@ -164,7 +162,14 @@ impl Target {
             }
             Self::Route(Route::Vm(..)) => (Kind::Vm.word(), kit::Symbol::Kind(Kind::Vm)),
             Self::Route(Route::Node(..)) => (words::MACHINE, kit::Symbol::Cluster),
-            Self::Volume(..) => (Kind::Volume.word(), kit::Symbol::Kind(Kind::Volume)),
+            Self::Part(_, _, part) => {
+                let kind = match part {
+                    Thing::Route(_) => Kind::Address,
+                    Thing::Secret(_) => Kind::Secret,
+                    _ => Kind::Volume,
+                };
+                (kind.word(), kit::Symbol::Kind(kind))
+            }
             Self::App(..) => (words::APP, kit::Symbol::Apps),
             _ => (words::ACTION, kit::Symbol::Settings),
         }
@@ -338,7 +343,7 @@ impl Workloads {
             rows.push(ResultRow::new(
                 &item.spec.name,
                 name,
-                Target::Volume(organisation, project, item.id),
+                Target::Part(organisation, project, Thing::Volume(item.id)),
             ));
         }
     }
@@ -700,6 +705,22 @@ impl Find {
             || (Vec::new(), Progress::default()),
             |directory| directory.rows(cx),
         );
+        if let Some(shell) = self.shell.upgrade() {
+            let shell = shell.read(cx);
+            if let Some((organisation, project)) = shell.route().project_scope() {
+                if let Some(canvas) = shell.screens.project_canvas(organisation, project) {
+                    let canvas = canvas.read(cx);
+                    let project_name = canvas.name().unwrap_or_default();
+                    things.extend(canvas.find_parts(cx).into_iter().map(|(part, name)| {
+                        ResultRow::new(
+                            name,
+                            &project_name,
+                            Target::Part(organisation, project, part),
+                        )
+                    }));
+                }
+            }
+        }
         let session = api::Session::global(cx);
         if matches!(session.read(cx).state(), State::ConnectionLost(_)) {
             progress.failed = true;
