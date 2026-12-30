@@ -1158,6 +1158,10 @@ coverage:
       - job: core/lab-linux
         tests:
           - "lab::disk inspection separates matches, read errors and a vanished file"
+          - "lab::device probe sends the same proof to each voter and distinguishes a refusal from an upgrade"
+          - "lab::ordinary project history requires a refusal and a nonempty personal page with only that account"
+          - "lab::device listener diagnostics show the refusal with credential values removed"
+          - "lab::device listener evidence rejects a client that died for a different reason"
           - "lab::three-node inventory marks every check not run and supports individual groups"
           - "lab::three-node inventory rejects unsupported group names"
           - "lab::three-node summary distinguishes observed checks from checks never reached"
@@ -1173,6 +1177,7 @@ coverage:
       - job: core/lab-macos
         tests:
           - "lab::disk inspection separates matches, read errors and a vanished file"
+          - "lab::device probe sends the same proof to each voter and distinguishes a refusal from an upgrade"
           - "lab::three-node inventory marks every check not run and supports individual groups"
           - "lab::three-node inventory rejects unsupported group names"
           - "lab::three-node summary distinguishes observed checks from checks never reached"
