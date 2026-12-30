@@ -1,10 +1,12 @@
 //! The same virtual log list in the canvas panel and on a service's own screen.
 
+use std::rc::Rc;
+
 use canaveral_sdk::types::ServiceReplicaLogsState;
 use gpui_kit::{
     div, px, AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FollowMode,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ListAlignment, ListOffset, ListState,
-    ParentElement, Pixels, Render, Styled, TestSupportExt as _, Window,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ListAlignment, ListState, ParentElement,
+    Render, Styled, TestSupportExt as _, Window,
 };
 use jiff::tz::TimeZone;
 
@@ -350,34 +352,105 @@ impl LogView {
         cx.notify();
     }
 
-    /// Scrolls by about this much, so that a line starts at the top of the view.
-    fn step(&self, by: Pixels) {
-        if by > px(0.) && self.list.is_following_tail() {
-            return;
-        }
-        let from = self.list.logical_scroll_top();
-        self.list.scroll_by(by);
-        let to = self.list.logical_scroll_top();
-        if let Some(line) = self.list.bounds_for_item(to.item_ix) {
-            let view = self.list.viewport_bounds().size.height;
-            let rest = to_line_start(from, to, by, line.size.height, view);
-            self.list.scroll_by(rest);
+    fn key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        if log_view::scroll_key(&self.list, event, true) {
+            if event.keystroke.key == "end" {
+                self.seen = self.reader.read(cx).history.serial;
+                self.new_lines = 0;
+            }
+            cx.stop_propagation();
+            cx.notify();
         }
     }
 
-    fn key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
-        let page = (self.list.viewport_bounds().size.height - px(36.)).max(px(36.));
-        match event.keystroke.key.as_str() {
-            "up" => self.step(-px(36.)),
-            "down" => self.step(px(36.)),
-            "pageup" => self.list.scroll_by(-page),
-            "pagedown" => self.list.scroll_by(page),
-            "home" => self.list.scroll_to(ListOffset::default()),
-            "end" => self.bottom(cx),
-            _ => return,
+    fn compact_controls(
+        &self,
+        copies: &[u64],
+        containers: &[String],
+        shown: usize,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        use crate::kit::menu::MenuEntry;
+        let entry = |label: String, unavailable| MenuEntry {
+            label,
+            unavailable,
+            danger: false,
+        };
+        let panel = cx.weak_entity();
+        let copy: kit::OnSelect = Rc::new(move |_, cx| {
+            let _ = panel.update(cx, |panel, cx| panel.copy(cx));
+        });
+        let following = self.list.is_following_tail();
+        let list = self.list.clone();
+        let follow: kit::OnSelect = Rc::new(move |window, _| {
+            list.set_follow_mode(if following {
+                FollowMode::Normal
+            } else {
+                FollowMode::Tail
+            });
+            window.refresh();
+        });
+        let mut choices = vec![
+            (
+                entry(
+                    words::COPY_LINES.into(),
+                    (shown == 0).then(|| "There are no lines to copy.".into()),
+                ),
+                copy,
+            ),
+            (
+                entry(
+                    if following {
+                        crate::model::text::PAUSE_FOLLOWING_LOGS.into()
+                    } else {
+                        crate::model::text::FOLLOW_LOGS.into()
+                    },
+                    None,
+                ),
+                follow,
+            ),
+        ];
+        for copy in std::iter::once(None).chain(copies.iter().copied().map(Some)) {
+            if copies.len() <= 1 && self.filter.copy.is_none() {
+                break;
+            }
+            let label = copy.map_or_else(|| words::ALL_COPIES.into(), words::copy);
+            let name = if self.filter.copy == copy {
+                format!("{label} (shown)")
+            } else {
+                label
+            };
+            let panel = cx.weak_entity();
+            let action: kit::OnSelect = Rc::new(move |_, cx| {
+                let _ = panel.update(cx, |this, cx| {
+                    this.filter.copy = copy;
+                    this.refilter(cx);
+                });
+            });
+            choices.push((entry(name, None), action));
         }
-        cx.stop_propagation();
-        cx.notify();
+        for container in std::iter::once(None).chain(containers.iter().cloned().map(Some)) {
+            if containers.len() <= 1 && self.filter.container.is_none() {
+                break;
+            }
+            let label = container
+                .clone()
+                .unwrap_or_else(|| words::ALL_CONTAINERS.into());
+            let name = if self.filter.container == container {
+                format!("{label} (shown)")
+            } else {
+                label
+            };
+            let panel = cx.weak_entity();
+            let action: kit::OnSelect = Rc::new(move |_, cx| {
+                let _ = panel.update(cx, |this, cx| {
+                    this.filter.container = container.clone();
+                    this.refilter(cx);
+                });
+            });
+            choices.push((entry(name, None), action));
+        }
+        kit::menu::more_entries("log-options", "Log controls".into(), true, choices)
     }
 
     fn copy(&self, cx: &mut App) {
@@ -644,36 +717,42 @@ impl Render for LogView {
             self.compact,
             cx.listener(|this, _, _, cx| this.copy(cx)),
         );
-        let tools = log_view::toolbar(
-            self.compact,
-            search,
-            [
-                copy.into_any_element(),
-                log_view::follow(&self.list, self.compact).into_any_element(),
-            ],
-            [
-                pick(
-                    self.compact,
-                    ("log-copy", words::COPIES, words::ALL_COPIES),
-                    copies,
-                    self.filter.copy.as_ref(),
-                    |copy| words::copy(*copy),
-                    |filter, value| filter.copy = value,
-                    cx,
-                ),
-                pick(
-                    self.compact,
-                    ("log-container", words::CONTAINERS, words::ALL_CONTAINERS),
-                    containers,
-                    self.filter.container.as_ref(),
-                    Clone::clone,
-                    |filter, value| filter.container = value,
-                    cx,
-                ),
-            ]
-            .into_iter()
-            .flatten(),
-        );
+        let tools = if self.compact && kit::is_narrow(window, cx) {
+            let options = self.compact_controls(&copies, &containers, shown, cx);
+            log_view::compact_toolbar(search, options).into_any_element()
+        } else {
+            log_view::toolbar(
+                self.compact,
+                search,
+                [
+                    copy.into_any_element(),
+                    log_view::follow(&self.list, self.compact).into_any_element(),
+                ],
+                [
+                    pick(
+                        self.compact,
+                        ("log-copy", words::COPIES, words::ALL_COPIES),
+                        copies,
+                        self.filter.copy.as_ref(),
+                        |copy| words::copy(*copy),
+                        |filter, value| filter.copy = value,
+                        cx,
+                    ),
+                    pick(
+                        self.compact,
+                        ("log-container", words::CONTAINERS, words::ALL_CONTAINERS),
+                        containers,
+                        self.filter.container.as_ref(),
+                        Clone::clone,
+                        |filter, value| filter.container = value,
+                        cx,
+                    ),
+                ]
+                .into_iter()
+                .flatten(),
+            )
+            .into_any_element()
+        };
         let view = cx.entity();
         let body = log_view::lines(
             ("log-lines", words::LINES),
@@ -744,76 +823,5 @@ impl ServicePanel {
             service.update(cx, |service, cx| service.reload(cx));
         });
         self.logs = Some((logs, observe));
-    }
-}
-
-/// How much further a step goes to end where a line starts: at the furthest
-/// start that it passed or, when it passed none, at the next one if that is
-/// near. In a low view with large text no line would be whole otherwise. A long
-/// line is read part by part. `line` is the height of the line at `to`.
-fn to_line_start(
-    from: ListOffset,
-    to: ListOffset,
-    by: Pixels,
-    line: Pixels,
-    view: Pixels,
-) -> Pixels {
-    let hidden = to.offset_in_item;
-    if hidden == px(0.) {
-        return hidden;
-    }
-    let up = by < px(0.);
-    let next = to.item_ix + 1;
-    let (passed, back, on) = if up {
-        let passed = next < from.item_ix || (next == from.item_ix && from.offset_in_item > px(0.));
-        (passed, line - hidden, -hidden)
-    } else {
-        (to.item_ix > from.item_ix, -hidden, line - hidden)
-    };
-    if passed {
-        back
-    } else if on.abs() < by.abs() && (by + on).abs() <= view {
-        on
-    } else {
-        px(0.)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Where a step ends in a list of lines that are all this high.
-    fn step(from: f32, by: f32, line: f32, view: f32) -> f32 {
-        let at = |place: f32| ListOffset {
-            item_ix: (place / line).floor() as usize,
-            offset_in_item: px(place.rem_euclid(line)),
-        };
-        let to = (from + by).max(0.);
-        to + f32::from(to_line_start(at(from), at(to), px(by), px(line), px(view)))
-    }
-
-    #[test]
-    fn a_step_in_a_log_ends_where_a_line_starts() {
-        // Several short lines in a step: the furthest that it passes.
-        assert_eq!(step(100., -36., 20., 300.), 80.);
-        assert_eq!(step(100., 36., 20., 300.), 120.);
-        assert_eq!(step(110., -36., 20., 300.), 80.);
-        assert_eq!(step(100., -36., 18., 300.), 72.);
-        // Large text in a low view. The line that was cut off comes first.
-        assert_eq!(step(130.5, -36., 60., 109.5), 120.);
-        assert_eq!(step(120., -36., 60., 109.5), 60.);
-        assert_eq!(step(178.5, -36., 60., 61.5), 120.);
-        assert_eq!(step(60., 36., 60., 61.5), 120.);
-        assert_eq!(step(10., -36., 60., 61.5), 0.);
-    }
-
-    #[test]
-    fn a_step_never_skips_a_part_of_a_long_line() {
-        assert_eq!(step(500., -36., 400., 100.), 464.);
-        assert_eq!(step(500., 36., 400., 100.), 536.);
-        // Its start and its end are in reach again.
-        assert_eq!(step(450., -36., 400., 100.), 400.);
-        assert_eq!(step(740., 36., 400., 100.), 800.);
     }
 }

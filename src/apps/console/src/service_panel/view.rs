@@ -28,7 +28,7 @@ use crate::{
         route::Route,
         services::{self, Copy, CopyState, Rest},
         text::{
-            apps, new_service as form, permanent as shared, services as list_words,
+            new_service as form, permanent as shared, services as list_words,
             volume_use as volume_words, volumes as space_words, TECHNICAL, TRY_AGAIN,
         },
         usage::{self, Measure, Usage},
@@ -40,7 +40,6 @@ use crate::{
 /// The narrowest card for a number.
 const CARD: f32 = 140.;
 /// The narrowest chart. The panel has them below each other.
-const CHART: f32 = 240.;
 
 type Act = fn(&mut ServicePanel, &mut Window, &mut Context<ServicePanel>);
 pub(super) type Reload = fn(&mut ServicePanel, &mut Context<ServicePanel>);
@@ -112,13 +111,7 @@ impl ServicePanel {
         rows: Vec<AnyElement>,
         cx: &App,
     ) -> AnyElement {
-        self.surface(id, cx)
-            .role(Role::List)
-            .aria_label(name)
-            .gap(kit::points(12.))
-            .py(kit::points(12.))
-            .children(rows)
-            .into_any_element()
+        detail_panel::detail_card_list(id, name, rows, cx).into_any_element()
     }
 
     /// How the service does, in the words of its card and its block, with a
@@ -243,13 +236,7 @@ impl ServicePanel {
                     said("copy", list_words::error_of(&[replica]))
                         .font_weight(FontWeight::SEMIBOLD),
                 )
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap(kit::points(16.))
-                        .children(charts),
-                )
+                .child(kit::column("copy-charts", kit::Gap::Sections).children(charts))
         });
         div()
             .id("usage")
@@ -258,13 +245,7 @@ impl ServicePanel {
             .flex()
             .flex_col()
             .gap(kit::points(8.))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(kit::points(16.))
-                    .children(charts),
-            )
+            .child(kit::column("service-charts", kit::Gap::Sections).children(charts))
             .children(old.map(|wording| quiet(0, words::no_newer(&wording.what))))
             .children(copies)
             .children(messages)
@@ -279,7 +260,6 @@ impl ServicePanel {
         answers: bool,
         cx: &App,
     ) -> AnyElement {
-        let colors = colors(cx);
         let title = words::measure(measure, copy.is_none() && used.copies() > 1);
         let last = match copy {
             Some((replica, history)) => history.last(measure).map(|(value, current)| usage::Last {
@@ -345,55 +325,18 @@ impl ServicePanel {
                 })
                 .into_any_element()
         };
-        let axis = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(kit::points(8.))
-            .text_size(kit::points(12.))
-            .text_color(colors.quiet)
-            .child(words::HOUR_AGO)
-            .child(mark)
-            .child(words::NOW);
-        div()
-            .id(id)
-            .flex_grow(1.)
-            .flex_shrink(1.)
-            .flex_basis(kit::points(CHART))
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .gap(kit::points(8.))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(kit::points(8.))
-                    .child(
-                        said("name", title)
-                            .min_w_0()
-                            .truncate()
-                            .text_size(kit::points(12.))
-                            .text_color(colors.quiet),
-                    )
-                    .child(
-                        said("value", value)
-                            .flex_none()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .when(!current, |this| this.text_color(colors.quiet)),
-                    ),
-            )
-            .child(kit::timeline::timeline(
-                "chart",
-                name,
-                lines.collect(),
-                limit,
-                color,
-                cx,
-            ))
-            .child(axis)
-            .into_any_element()
+        let axis = (words::HOUR_AGO, mark, words::NOW);
+        let graph = kit::timeline::timeline("chart", name, lines.collect(), limit, color, cx);
+        detail_panel::detail_chart(
+            id,
+            title,
+            value,
+            current,
+            graph.into_any_element(),
+            axis,
+            cx,
+        )
+        .into_any_element()
     }
 
     /// What a copy may use at most.
@@ -786,7 +729,7 @@ impl ServicePanel {
             .children(rows)
             .children(unread)
             .children(adding);
-        Some(kit::wide_section("volumes", words::VOLUMES, content, cx).into_any_element())
+        Some(content.into_any_element())
     }
 
     /// Whether members see it on their dashboard, for who chooses that, and
@@ -794,10 +737,10 @@ impl ServicePanel {
     fn members(&self, cx: &App) -> (bool, Option<AnyElement>) {
         let tile = self.service.read(cx).tile().clone();
         let reported = tile.read(cx).is_reported(cx);
-        let part = tile.read(cx).is_offered(cx).then(|| {
-            let content = div().text_size(kit::points(14.)).child(tile);
-            kit::wide_section("members", apps::MEMBERS_SECTION, content, cx).into_any_element()
-        });
+        let part = tile
+            .read(cx)
+            .is_offered(cx)
+            .then(|| tile.into_any_element());
         (reported, part)
     }
 
@@ -1069,7 +1012,7 @@ impl ServicePanel {
         Some(card.into_any_element())
     }
 
-    /// The panel's own head, beside a canvas. A screen has its title above.
+    /// The name, standing and controls share the panel's heading.
     pub(super) fn head(
         &self,
         known: Option<&ServiceResource>,
@@ -1077,10 +1020,8 @@ impl ServicePanel {
         cx: &Context<Self>,
     ) -> AnyElement {
         let compact = low && kit::text_size::percent(cx) > 100;
-        // The frame supplies the title on the service's own screen.
-        let title = known
-            .filter(|_| self.beside.is_some())
-            .map(|service| (Kind::Service, SharedString::from(service.spec.name.clone())));
+        let title =
+            known.map(|service| (Kind::Service, SharedString::from(service.spec.name.clone())));
         let standing = known.map(|service| {
             let (tone, state, _) = list_words::standing(service);
             kit::status("service-standing", tone, state, cx)
@@ -1143,19 +1084,18 @@ impl ServicePanel {
                     this.close(window, cx);
                 }
             }))
-            .when(self.beside.is_none() && self.tab != Tab::Logs, |frame| {
-                if kit::is_low(window, cx) {
-                    if self.tab == Tab::Settings {
-                        frame.h(kit::height(window, cx) * 0.9)
-                    } else {
+            .when(
+                self.beside.is_none() && !matches!(self.tab, Tab::Logs | Tab::Settings),
+                |frame| {
+                    if kit::is_low(window, cx) {
                         frame.h_auto()
+                    } else {
+                        let height = kit::height(window, cx);
+                        let bars = px(120.) * (f32::from(kit::text_size::percent(cx)) / 100.);
+                        frame.h((height - bars).max(height * 0.72))
                     }
-                } else {
-                    let height = kit::height(window, cx);
-                    let bars = px(120.) * (f32::from(kit::text_size::percent(cx)) / 100.);
-                    frame.h((height - bars).max(height * 0.72))
-                }
-            })
+                },
+            )
     }
 
     fn managed_deployment(&self, service: &ServiceResource) -> Option<AnyElement> {
@@ -1229,25 +1169,16 @@ impl ServicePanel {
         let scroll = &self.settings_scroll;
         let low = kit::is_low(window, cx);
         let item = index + usize::from(low);
-        let reveal = if low {
-            scroll.bounds_for_item(item).map(|mut section| {
-                let offset = scroll.offset().y;
-                let top = (offset + scroll.bounds().top() - section.top())
-                    .clamp(-scroll.max_offset().y, px(0.));
-                section.origin.y += top - offset;
-                section.size.height = kit::points(44.).to_pixels(window.rem_size());
-                kit::RevealBounds(section)
-            })
-        } else {
-            None
-        };
         scroll.scroll_to_top_of_item(item);
+        if index == 6 {
+            self.technical.update(cx, |open, cx| {
+                *open = true;
+                cx.notify();
+            });
+        }
         let heading = self.settings[index].clone();
         window.defer(cx, move |window, cx| {
             window.focus(&heading, cx);
-            if let Some(reveal) = reveal {
-                heading.dispatch_action(&reveal, window, cx);
-            }
         });
         window.refresh();
         cx.notify();
@@ -1262,20 +1193,37 @@ impl ServicePanel {
         cx: &Context<Self>,
     ) -> AnyElement {
         let config = &service.spec.workload.config;
+        let mutation = self.edit_refusal(service, cx);
+        let panel = cx.weak_entity();
         let images = config
             .containers
             .iter()
             .enumerate()
             .map(|(index, container)| {
-                let image = words::image(&container.image);
-                div()
-                    .id(("container-image", index))
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(said("container", container.name.clone()))
-                    .child(said("image", image).text_color(colors(cx).quiet))
-            });
+                let label = if config.containers.len() > 1 {
+                    container.name.as_str()
+                } else {
+                    "Container image"
+                };
+                let image = words::deployment_names_for_image(&container.image);
+                let row = kit::SettingRow::new(("container-image", index), label, image);
+                let panel = panel.clone();
+                if let Some(why) = &mutation {
+                    row.note(why.clone())
+                } else {
+                    row.action(
+                        "edit-image",
+                        "Change",
+                        Rc::new(move |window, cx| {
+                            let _ = panel.update(cx, |this, cx| {
+                                this.service
+                                    .update(cx, |service, cx| service.edit_as_json(window, cx));
+                            });
+                        }),
+                    )
+                }
+            })
+            .collect();
         let health = config
             .containers
             .iter()
@@ -1309,6 +1257,7 @@ impl ServicePanel {
                     .child(said("health-check", check))
                     .child(edit)
             });
+
         let tech = kit::technical_in(
             "technical",
             TECHNICAL.to_owned(),
@@ -1316,16 +1265,9 @@ impl ServicePanel {
             self.technical(service, cx),
             cx,
         );
-        let edit_image = self.edit_action(
-            "edit-image",
-            shared::EDIT_JSON,
-            service,
-            |this, window, cx| {
-                this.service
-                    .update(cx, |service, cx| service.edit_as_json(window, cx));
-            },
-            cx,
-        );
+        let edit_image_disabled = mutation
+            .is_some()
+            .then(|| self.edit_action("edit-image", "Change", service, |_, _, _| {}, cx));
         let remove = self.edit_action(
             "remove",
             list_words::REMOVE,
@@ -1345,10 +1287,10 @@ impl ServicePanel {
                 .flex()
                 .flex_col()
                 .gap_2()
-                .children(images)
-                .child(edit_image)
+                .child(kit::setting_rows("images", "Container images", images, cx))
+                .children(edit_image_disabled)
                 .into_any_element(),
-            self.address_rows(service, None, cx),
+            self.address_rows(service, Some(copies), cx),
             div()
                 .flex()
                 .flex_col()
@@ -1375,8 +1317,8 @@ impl ServicePanel {
                 .flex()
                 .flex_col()
                 .gap(kit::points(8.))
-                .child(self.glance(service, copies, false, cx))
                 .child(self.run_actions(service, cx))
+                .child(self.glance(service, copies, false, cx))
                 .into_any_element(),
             remove,
         ];
@@ -1396,7 +1338,6 @@ impl ServicePanel {
         } else {
             (None, Some(menu))
         };
-        let selected_color = hsla(kit::palette(cx).selected);
         let items = sections
             .into_iter()
             .zip(words::SETTING_NAMES)
@@ -1408,7 +1349,13 @@ impl ServicePanel {
                     .flex()
                     .flex_col()
                     .flex_none()
-                    .gap(kit::points(8.))
+                    .gap(kit::measure::SM)
+                    .when(index > 0, |section| {
+                        section
+                            .border_t_1()
+                            .border_color(kit::card::edge(cx))
+                            .pt(kit::measure::LG)
+                    })
                     .child(
                         div()
                             .id("setting-title")
@@ -1417,9 +1364,8 @@ impl ServicePanel {
                             .aria_level(3)
                             .aria_label(title)
                             .track_focus(&self.settings[index])
-                            .focus_visible(|style| style.bg(selected_color))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(title)
+                            .when(index != 6, |heading| heading.child(title))
                             .a11y_disabled(false),
                     )
                     .child(section)
@@ -1434,8 +1380,7 @@ impl ServicePanel {
             .min_w_0()
             .flex()
             .flex_col()
-            .when(low, |body| body.p(kit::points(super::INSET)))
-            .gap(kit::points(24.))
+            .gap(kit::measure::LG)
             .overflow_y_scroll()
             .children(inline.map(|menu| div().flex_none().child(menu)))
             .children(items);
@@ -1461,8 +1406,9 @@ impl ServicePanel {
             .flex_1()
             .min_h_0()
             .flex()
-            .gap(kit::points(12.))
-            .when(!low, |frame| frame.p(kit::points(super::INSET)))
+            .gap(kit::measure::XL)
+            .px(kit::measure::XL)
+            .py(kit::measure::LG)
             .when(narrow, |frame| frame.flex_col())
             .children(beside.map(|menu| {
                 div()
@@ -1470,7 +1416,7 @@ impl ServicePanel {
                     .min_h_0()
                     .flex()
                     .flex_col()
-                    .when(!narrow, |index| index.w(kit::points(125.)))
+                    .when(!narrow, |index| index.w(kit::measure::PANEL_INDEX))
                     .child(menu)
             }))
             .child(body)
@@ -1565,7 +1511,8 @@ impl Render for ServicePanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let narrow = kit::is_narrow(window, cx);
         let low = kit::is_low(window, cx);
-        let outer_scroll = low && self.beside.is_none() && self.tab != Tab::Logs;
+        let outer_scroll =
+            low && self.beside.is_none() && !matches!(self.tab, Tab::Logs | Tab::Settings);
         if self.tab == Tab::Deployments {
             self.versions.update(cx, |versions, cx| versions.seen(cx));
         }
@@ -1665,7 +1612,12 @@ impl Render for ServicePanel {
                     .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .px(kit::points(super::INSET))
+                    .px(kit::measure::XL)
+                    .pt(if low {
+                        kit::measure::XS
+                    } else {
+                        kit::measure::LG
+                    })
                     .child(body)
                     .into_any_element(),
                 Tab::Settings => body,
@@ -1677,13 +1629,10 @@ impl Render for ServicePanel {
                     detail_panel::detail_content(body),
                 )
                 .into_any_element(),
-                _ if outer_scroll => div()
-                    .p(kit::points(super::INSET))
-                    .child(body)
-                    .into_any_element(),
+                _ if outer_scroll => detail_panel::detail_content(body).into_any_element(),
                 _ => kit::scrolling(
                     ("panel-body", self.tab as usize),
-                    div().p(kit::points(super::INSET)).child(body),
+                    detail_panel::detail_content(body),
                 )
                 .into_any_element(),
             });

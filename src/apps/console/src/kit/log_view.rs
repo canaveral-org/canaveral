@@ -5,9 +5,9 @@ use std::ops::Range;
 
 use gpui_kit::{
     base::A11yDisabledExt as _, component::StyledExt as _, div, list, prelude::FluentBuilder as _,
-    AnyElement, App, Div, ElementId, FocusHandle, FollowMode, HighlightStyle,
+    px, AnyElement, App, Div, ElementId, FocusHandle, FollowMode, HighlightStyle,
     InteractiveElement as _, IntoElement, KeyDownEvent, ListOffset, ListState, ParentElement as _,
-    Role, SharedString, StatefulInteractiveElement as _, Styled as _, StyledText,
+    Pixels, Role, SharedString, StatefulInteractiveElement as _, Styled as _, StyledText,
     TestSupportExt as _, UnderlineStyle, Window,
 };
 
@@ -22,7 +22,7 @@ pub fn frame(compact: bool) -> Div {
         .flex_1()
         .min_h_0()
         .min_w_0()
-        .gap(measure::SM)
+        .gap(measure::MD)
         .when(compact, |frame| frame.gap(measure::LOG_FRAME_COMPACT_GAP))
         .text_size(measure::DETAIL)
         .line_height(if compact {
@@ -40,6 +40,9 @@ pub fn toolbar(
 ) -> impl IntoElement {
     let space = if compact { measure::XS } else { measure::SM };
     div()
+        .id("log-controls")
+        .test_support()
+        .min_h(measure::BAR_BUTTON)
         .flex()
         .items_center()
         .flex_wrap()
@@ -78,6 +81,23 @@ pub fn toolbar(
                 .gap(measure::XS)
                 .children(filters),
         )
+}
+
+/// A search and one menu leave more of a short window for the lines.
+pub(crate) fn compact_toolbar(
+    search: impl IntoElement,
+    choices: impl IntoElement,
+) -> impl IntoElement {
+    div()
+        .id("log-controls")
+        .test_support()
+        .flex()
+        .flex_none()
+        .min_h(measure::BAR_BUTTON)
+        .items_center()
+        .gap(measure::XS)
+        .child(div().flex_1().min_w_0().child(search))
+        .child(choices)
 }
 
 pub fn clock(millis: Option<u64>, zone: &jiff::tz::TimeZone) -> String {
@@ -150,12 +170,12 @@ pub fn lines(
         .track_control_focus(focus)
 }
 
-pub fn scroll_key(state: &ListState, event: &KeyDownEvent) -> bool {
+pub fn scroll_key(state: &ListState, event: &KeyDownEvent, align_lines: bool) -> bool {
     let step = measure::LOG_KEY_STEP;
     let page = (state.viewport_bounds().size.height - step).max(step);
     match event.keystroke.key.as_str() {
-        "up" => state.scroll_by(-step),
-        "down" => state.scroll_by(step),
+        "up" => scroll_step(state, -step, align_lines),
+        "down" => scroll_step(state, step, align_lines),
         "pageup" => state.scroll_by(-page),
         "pagedown" => state.scroll_by(page),
         "home" => state.scroll_to(ListOffset::default()),
@@ -163,6 +183,27 @@ pub fn scroll_key(state: &ListState, event: &KeyDownEvent) -> bool {
         _ => return false,
     }
     true
+}
+
+fn scroll_step(state: &ListState, by: Pixels, align_lines: bool) {
+    if align_lines && by > px(0.) && state.is_following_tail() {
+        return;
+    }
+    let from = state.logical_scroll_top();
+    state.scroll_by(by);
+    if align_lines {
+        let to = state.logical_scroll_top();
+        if let Some(line) = state.bounds_for_item(to.item_ix) {
+            let rest = to_line_start(
+                from,
+                to,
+                by,
+                line.size.height,
+                state.viewport_bounds().size.height,
+            );
+            state.scroll_by(rest);
+        }
+    }
 }
 
 pub struct Line {
@@ -382,4 +423,75 @@ pub(crate) fn notices(notes: &[String], cx: &App) -> impl IntoElement {
                 div().whitespace_normal().child(note.clone()),
             )
         }))
+}
+
+/// How much further a step goes to end where a line starts: at the furthest
+/// start that it passed or, when it passed none, at the next one if that is
+/// near. In a low view with large text no line would be whole otherwise. A long
+/// line is read part by part. `line` is the height of the line at `to`.
+fn to_line_start(
+    from: ListOffset,
+    to: ListOffset,
+    by: Pixels,
+    line: Pixels,
+    view: Pixels,
+) -> Pixels {
+    let hidden = to.offset_in_item;
+    if hidden == px(0.) {
+        return hidden;
+    }
+    let up = by < px(0.);
+    let next = to.item_ix + 1;
+    let (passed, back, on) = if up {
+        let passed = next < from.item_ix || (next == from.item_ix && from.offset_in_item > px(0.));
+        (passed, line - hidden, -hidden)
+    } else {
+        (to.item_ix > from.item_ix, -hidden, line - hidden)
+    };
+    if passed {
+        back
+    } else if on.abs() < by.abs() && (by + on).abs() <= view {
+        on
+    } else {
+        px(0.)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Where a step ends in a list of lines that are all this high.
+    fn step(from: f32, by: f32, line: f32, view: f32) -> f32 {
+        let at = |place: f32| ListOffset {
+            item_ix: (place / line).floor() as usize,
+            offset_in_item: px(place.rem_euclid(line)),
+        };
+        let to = (from + by).max(0.);
+        to + f32::from(to_line_start(at(from), at(to), px(by), px(line), px(view)))
+    }
+
+    #[test]
+    fn a_step_in_a_log_ends_where_a_line_starts() {
+        // Several short lines in a step: the furthest that it passes.
+        assert_eq!(step(100., -36., 20., 300.), 80.);
+        assert_eq!(step(100., 36., 20., 300.), 120.);
+        assert_eq!(step(110., -36., 20., 300.), 80.);
+        assert_eq!(step(100., -36., 18., 300.), 72.);
+        // Large text in a low view. The line that was cut off comes first.
+        assert_eq!(step(130.5, -36., 60., 109.5), 120.);
+        assert_eq!(step(120., -36., 60., 109.5), 60.);
+        assert_eq!(step(178.5, -36., 60., 61.5), 120.);
+        assert_eq!(step(60., 36., 60., 61.5), 120.);
+        assert_eq!(step(10., -36., 60., 61.5), 0.);
+    }
+
+    #[test]
+    fn a_step_never_skips_a_part_of_a_long_line() {
+        assert_eq!(step(500., -36., 400., 100.), 464.);
+        assert_eq!(step(500., 36., 400., 100.), 536.);
+        // Its start and its end are in reach again.
+        assert_eq!(step(450., -36., 400., 100.), 400.);
+        assert_eq!(step(740., 36., 400., 100.), 800.);
+    }
 }

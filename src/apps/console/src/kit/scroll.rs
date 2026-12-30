@@ -3,6 +3,7 @@
 use super::{in_points, measure};
 use gpui_kit::{
     base::{InteractiveElementExt as _, ScrollBounce},
+    canvas,
     component::{
         button::{Button, ButtonVariants as _},
         scroll::{ScrollableElement, Scrollbar, ScrollbarHandle, ScrollbarMode},
@@ -47,10 +48,6 @@ pub fn scrolling_page(
     }
 }
 
-#[derive(Clone, Debug, PartialEq, gpui_kit::Action)]
-#[action(namespace = console, no_json)]
-pub(crate) struct RevealBounds(pub(crate) Bounds<Pixels>);
-
 #[derive(IntoElement)]
 struct Scrolling {
     id: ElementId,
@@ -69,17 +66,37 @@ impl RenderOnce for Scrolling {
             .use_keyed_state(self.id.clone(), cx, |_, _| ScrollHandle::new())
             .read(cx)
             .clone();
-        let scroll = handle.clone();
-        if let Some(header) = self.header {
-            let previous = window.use_keyed_state("page-has-header", cx, |_, _| header.present);
-            if *previous.read(cx) != header.present {
-                previous.update(cx, |present, _| *present = header.present);
-                if header.present && header.page_has_focus {
-                    // A new bar leaves room for the control the keyboard is on.
-                    handle.scroll_to_top_of_item(1);
-                }
-            }
-        }
+        let measure_header = self.header.map(|header| {
+            let previous = window.use_keyed_state("page-header-height", cx, |_, _| measure::ORIGIN);
+            let scroll = handle.clone();
+            canvas(
+                |_, _, _| (),
+                move |_, (), window, cx| {
+                    let height = if header.present {
+                        scroll
+                            .bounds_for_item(0)
+                            .map_or(measure::ORIGIN, |bounds| bounds.size.height)
+                    } else {
+                        measure::ORIGIN
+                    };
+                    let before = *previous.read(cx);
+                    if before == height {
+                        return;
+                    }
+                    let previous = previous.clone();
+                    let scroll = scroll.clone();
+                    window.defer(cx, move |window, cx| {
+                        previous.update(cx, |previous, _| *previous = height);
+                        if height > before && header.page_has_focus {
+                            scroll.scroll_to_top_of_item(1);
+                            window.refresh();
+                        }
+                    });
+                },
+            )
+            .absolute()
+            .inset_0()
+        });
         let area = div()
             .id(self.id.clone())
             .flex()
@@ -97,25 +114,14 @@ impl RenderOnce for Scrolling {
             .flex_col()
             .flex_1()
             .min_h_0()
-            .on_action(move |reveal: &RevealBounds, window, cx| {
-                let viewport = scroll.bounds();
-                let mut offset = scroll.offset();
-                let shift = if reveal.0.top() < viewport.top() {
-                    viewport.top() - reveal.0.top()
-                } else {
-                    (viewport.bottom() - reveal.0.bottom()).min(measure::ORIGIN)
-                };
-                offset.y = (offset.y + shift).clamp(-scroll.max_offset().y, measure::ORIGIN);
-                scroll.set_offset(offset);
-                window.refresh();
-                cx.stop_propagation();
-            })
+            .relative()
             .child(gpui_kit::base::ScrollBounce::new(
                 (self.id, "bounce"),
                 &handle,
                 area,
             ))
             .vertical_scrollbar(&handle)
+            .children(measure_header)
     }
 }
 

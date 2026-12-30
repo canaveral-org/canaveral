@@ -507,7 +507,7 @@ impl ProjectLogs {
                     )
                 },
                 cx.listener(|this, event, _, cx| {
-                    if log_view::scroll_key(&this.list, event) {
+                    if log_view::scroll_key(&this.list, event, false) {
                         if this.list.is_following_tail() {
                             this.index.mark_seen();
                         }

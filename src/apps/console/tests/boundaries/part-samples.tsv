@@ -79,6 +79,7 @@ kit/charts.rs::waiting_for_chart	- The unread Project Charts row reserves space 
 kit/choice.rs::check	- The Choice sample uses this square for an independent choice.
 kit/choice.rs::choice	Choice
 kit/choice.rs::choice_check	Choice
+kit/clipboard.rs::once_secret	- Every reveal-once credential dialog contains this scrollable value.
 kit/clipboard.rs::copy_button	Text to copy
 kit/description.rs::head	Find
 kit/detail_panel.rs::detail_address	- The Deployments tab draws this shared panel part in the panel reference snapshots.
@@ -87,6 +88,11 @@ kit/detail_panel.rs::detail_fold	- The Deployments tab draws this shared panel p
 kit/detail_panel.rs::detail_heading	- The Deployments tab draws this shared panel part in the panel reference snapshots.
 kit/detail_panel.rs::detail_surface	- The Deployments tab draws this shared panel part in the panel reference snapshots.
 kit/detail_panel.rs::inset_panel	- The Deployments tab draws this shared panel part in the panel reference snapshots.
+kit/detail_panel.rs::detail_chart	- The Metrics tab draws this chart in the panel snapshots.
+kit/detail_panel.rs::detail_value	- The Variables tab draws this row in the panel snapshots.
+kit/detail_panel.rs::detail_section	- The Variables tab draws these sections in the panel snapshots.
+kit/detail_panel.rs::detail_card_list	- The Settings tab draws this boxed list in the panel snapshots.
+kit/detail_panel.rs::version_action	- The Deployments tab draws this action in the panel snapshots.
 kit/detail_panel.rs::version_card	- The Deployments tab draws this shared panel part in the panel reference snapshots.
 kit/dialog.rs::open_dialog	Dialog
 kit/dialog.rs::open_dialog_with_footer	- The same dialog surface is drawn by Dialog and its sticky footer by the join dialog.
@@ -121,6 +127,7 @@ kit/machine.rs::summary	Machine
 kit/mark.rs::mark	State
 kit/mark.rs::mark_in	- The State sample draws this mark inside a labelled state.
 kit/menu.rs::checklist	Menu
+kit/menu.rs::more_entries	- The service Logs tab uses this menu at 200% in a short window.
 kit/menu.rs::more	Menu
 kit/menu.rs::pick	Menu
 kit/menu.rs::pick_compact	- Legacy menu adapter goes when compact controls move to Choice.
@@ -164,5 +171,4 @@ kit/tile.rs::square	- The Icon sample uses this square inside an app tile.
 kit/tile.rs::tile	Icon
 kit/timeline.rs::limit_mark	- The Service Charts screen shows this dashed limit beside its label.
 kit/timeline.rs::timeline	Chart
-src/kit/detail_panel.rs	version_action	The Deployments tab draws this shared panel part in the panel reference snapshots.
 kit/setting_row.rs::setting_rows	Setting rows

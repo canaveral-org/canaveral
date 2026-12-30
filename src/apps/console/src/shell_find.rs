@@ -245,7 +245,7 @@ impl<T: Clone + Send + 'static> Read<T> {
         let live = self.live.read(cx);
         match live.state() {
             LiveState::Loading => progress.reading = true,
-            LiveState::Failed(_) => progress.failed = true,
+            LiveState::Failed(_) if !live.refused() => progress.failed = true,
             _ => {}
         }
         let session = api::Session::global(cx);

@@ -1085,8 +1085,16 @@ pub(crate) fn heading(
                 .child(super::title(title)),
         )
         .children(place)
-        .children(tools)
-        .children(action.map(|action| div().ml_auto().flex_none().child(action.render())))
+        .children((tools.is_some() || action.is_some()).then(|| {
+            div()
+                .ml_auto()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(measure::SM)
+                .children(tools)
+                .children(action.map(MainAction::render))
+        }))
 }
 
 pub fn find_button(

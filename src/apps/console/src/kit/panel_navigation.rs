@@ -2,10 +2,9 @@
 
 use super::measure;
 use gpui_kit::{
-    base::A11yDisabledExt as _, div, prelude::FluentBuilder as _, AnyElement, App, FocusHandle,
-    InteractiveElement as _, IntoElement, KeyDownEvent, Orientation, ParentElement as _,
-    RenderOnce, Role, ScrollHandle, StatefulInteractiveElement as _, Styled as _,
-    TestSupportExt as _, Window,
+    base::A11yDisabledExt as _, canvas, div, AnyElement, App, FocusHandle, InteractiveElement as _,
+    IntoElement, KeyDownEvent, Orientation, ParentElement as _, RenderOnce, Role, ScrollHandle,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
 };
 use std::rc::Rc;
 
@@ -106,14 +105,25 @@ pub fn index<const N: usize>(
         let move_to = move_to.clone();
         let surface = div()
             .flex_none()
-            .rounded(measure::CONTROL_CORNER)
-            .px(measure::SM)
+            .relative()
+            .pl(measure::SM)
+            .pr(measure::XS)
             .py(measure::INDEX_INSET)
-            .when(index == selected, |item| {
-                item.bg(hsla(palette.selected))
-                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-            })
-            .hover(|item| item.bg(hsla(palette.hover)))
+            .text_color(hsla(if index == selected {
+                palette.ink
+            } else {
+                palette.quiet
+            }))
+            .children((index == selected).then(|| {
+                div()
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .bottom_0()
+                    .w(measure::DOUBLE_EDGE)
+                    .bg(hsla(palette.ink))
+            }))
+            .hover(|item| item.text_color(hsla(palette.ink)))
             .child(label);
         super::pressable(
             ("setting-link", index),
@@ -143,17 +153,30 @@ struct SideIndex {
 impl RenderOnce for SideIndex {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = window.use_keyed_state("side-index", cx, |_, _| (ScrollHandle::new(), None));
-        let (scroll, previous) = state.read(cx);
-        let scroll = scroll.clone();
-        let layout = (
-            self.selected,
-            window.viewport_size(),
-            super::text_size::percent(cx),
-        );
-        if *previous != Some(layout) {
-            scroll.scroll_to_item(self.selected);
-            state.update(cx, |(_, previous), _| *previous = Some(layout));
-        }
+        let scroll = state.read(cx).0.clone();
+        let selected = self.selected;
+        let size = super::text_size::percent(cx);
+        let viewport = canvas(
+            |_, _, _| (),
+            move |bounds, (), window, cx| {
+                let layout = (selected, bounds.size.height, size);
+                if state.read(cx).1 == Some(layout) {
+                    return;
+                }
+                window.defer(cx, {
+                    let state = state.clone();
+                    move |window, cx| {
+                        state.update(cx, |(scroll, previous), _| {
+                            scroll.scroll_to_item(selected);
+                            *previous = Some(layout);
+                        });
+                        window.refresh();
+                    }
+                });
+            },
+        )
+        .absolute()
+        .inset_0();
         let area = div()
             .id("settings-index")
             .test_support()
@@ -167,7 +190,14 @@ impl RenderOnce for SideIndex {
             .overflow_y_scroll()
             .track_scroll(&scroll)
             .children(self.items);
-        super::indexed_scroll(area, &scroll)
+        div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(viewport)
+            .child(super::indexed_scroll(area, &scroll))
     }
 }
 

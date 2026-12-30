@@ -86,7 +86,7 @@ impl Render for SecretDialog {
                 vec![text::dialogs::SHOWN_ONCE.into()],
                 cx,
             ))
-            .child(kit::paragraphs("secret", vec![shown], cx))
+            .child(kit::once_secret(shown, cx))
             .when(!self.details.is_empty(), |this| {
                 this.child(kit::paragraphs("details", self.details.clone(), cx))
             })

@@ -192,14 +192,17 @@ mod tests {
 
     impl Render for Example {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            crate::kit::inset(setting_rows(
-                "example",
-                "Settings",
-                vec![SettingRow::new("disk", "Disk space", "40 GB")
-                    .note("Available to every copy.")
-                    .action("change-disk", "Change", Rc::new(|_, _| {}))],
-                cx,
-            ))
+            crate::kit::detail_panel::detail_content(
+                setting_rows(
+                    "example",
+                    "Settings",
+                    vec![SettingRow::new("disk", "Disk space", "40 GB")
+                        .note("Available to every copy.")
+                        .action("change-disk", "Change", Rc::new(|_, _| {}))],
+                    cx,
+                )
+                .into_any_element(),
+            )
         }
     }
 

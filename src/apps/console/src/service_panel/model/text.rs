@@ -268,23 +268,33 @@ pub fn deployment_names(spec: &canaveral_sdk::types::ServiceSpec) -> String {
         .config
         .containers
         .iter()
-        .map(|container| match &container.image {
-            canaveral_sdk::types::ServiceImage::RegistryImageRef(image) => {
-                let name = if image.registry == "docker.io" {
-                    image.repository.clone()
-                } else {
-                    format!("{}/{}", image.registry, image.repository)
-                };
-                image.tag.as_ref().map_or_else(
-                    || format!("{name}@{}", words::short_digest(&image.digest)),
-                    |tag| format!("{name}:{tag}"),
-                )
-            }
-            canaveral_sdk::types::ServiceImage::ImageRef(_) => IMAGE_UNKNOWN.into(),
-        })
+        .map(|container| named_image(&container.image, true))
         .collect::<Vec<_>>()
         .join(", ")
 }
+pub fn deployment_names_for_image(image: &canaveral_sdk::types::ServiceImage) -> String {
+    named_image(image, false)
+}
+
+fn named_image(image: &canaveral_sdk::types::ServiceImage, show_digest: bool) -> String {
+    use canaveral_sdk::types::ServiceImage;
+    match image {
+        ServiceImage::RegistryImageRef(image) => {
+            let name = if image.registry == "docker.io" {
+                image.repository.clone()
+            } else {
+                format!("{}/{}", image.registry, image.repository)
+            };
+            match &image.tag {
+                Some(tag) => format!("{name}:{tag}"),
+                None if show_digest => format!("{name}@{}", words::short_digest(&image.digest)),
+                None => name,
+            }
+        }
+        ServiceImage::ImageRef(_) => IMAGE_UNKNOWN.into(),
+    }
+}
+
 pub fn deployment_images(spec: &canaveral_sdk::types::ServiceSpec) -> String {
     spec.workload
         .config

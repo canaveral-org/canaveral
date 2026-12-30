@@ -63,6 +63,7 @@ pub use button::{button_of, icon_button, views, ButtonKind, ButtonState, Pressab
 pub use caption::caption;
 pub(crate) use choice::check;
 pub use choice::{choice, choice_check};
+pub(crate) use clipboard::once_secret;
 pub use clipboard::{copy, copy_button, SelectableCode};
 pub use description::{Description, Identity};
 pub(crate) use dialog::open_dialog_with_footer;
@@ -73,9 +74,9 @@ pub(crate) use message::Removal;
 pub use message::{
     badge, health_heading, live, note, nothing_found, paragraphs, signed_out, LiveText,
 };
+pub(crate) use scroll::scrolling_gestures;
 pub(crate) use scroll::{focus_frame, indexed_sections, scrollbar};
 pub use scroll::{indexed_scroll, scroll_to, scrolling, scrolling_page};
-pub(crate) use scroll::{scrolling_gestures, RevealBounds};
 pub use section::{fields, group, section, table, title, wide_section};
 pub(crate) use section::{row, section_with};
 

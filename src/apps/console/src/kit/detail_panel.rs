@@ -401,3 +401,125 @@ pub(crate) fn detail_fold(
         .child(toggle)
         .when(expanded, |fold| fold.child(content))
 }
+
+/// A full-width plot with its current value on the title line.
+pub(crate) fn detail_chart(
+    id: &'static str,
+    title: String,
+    value: String,
+    current: bool,
+    graph: AnyElement,
+    axis: (&'static str, AnyElement, &'static str),
+    cx: &App,
+) -> impl IntoElement {
+    let (start, middle, end) = axis;
+    column(id, Gap::Small)
+        .test_support()
+        .child(
+            line("chart-heading", Gap::Small)
+                .justify_between()
+                .child(super::card_title(title))
+                .child(
+                    div()
+                        .ml_auto()
+                        .font_semibold()
+                        .text_color(hsla(if current {
+                            palette(cx).ink
+                        } else {
+                            palette(cx).quiet
+                        }))
+                        .child(value),
+                ),
+        )
+        .child(graph)
+        .child(
+            line("chart-axis", Gap::Small)
+                .justify_between()
+                .text_size(measure::DETAIL)
+                .text_color(hsla(palette(cx).quiet))
+                .child(start)
+                .child(middle)
+                .child(end),
+        )
+}
+
+/// A compact label and value, with optional controls and a kind mark.
+pub(crate) fn detail_value(
+    id: ElementId,
+    name: String,
+    value: Option<String>,
+    mark: Option<Symbol>,
+    action: Option<AnyElement>,
+    cx: &App,
+) -> impl IntoElement {
+    let quiet = hsla(palette(cx).quiet);
+    div()
+        .id(id)
+        .test_support()
+        .role(Role::ListItem)
+        .flex()
+        .min_w_0()
+        .items_center()
+        .gap(measure::MD)
+        .min_h(measure::BAR_BUTTON)
+        .border_b_1()
+        .border_color(card::edge(cx))
+        .children(mark.map(|mark| {
+            mark.icon()
+                .size(measure::ICON)
+                .flex_none()
+                .text_color(quiet)
+        }))
+        .child(div().flex_1().min_w_0().child(name))
+        .children(value.map(|value| {
+            div()
+                .min_w_0()
+                .max_w(gpui_kit::relative(0.5))
+                .text_right()
+                .font_family(super::theme::mono(cx))
+                .text_color(quiet)
+                .child(value)
+        }))
+        .children(action)
+}
+
+pub(crate) fn detail_section(
+    id: &'static str,
+    title: &'static str,
+    actions: Vec<AnyElement>,
+    content: impl IntoElement,
+) -> impl IntoElement {
+    column(id, Gap::Small)
+        .child(
+            line("section-heading", Gap::Small)
+                .justify_between()
+                .child(super::spoken("title", title, super::card_title(title)))
+                .child(
+                    line("section-actions", Gap::Small)
+                        .ml_auto()
+                        .children(actions),
+                ),
+        )
+        .child(content)
+}
+
+/// The inset of a boxed list inside the panel.
+pub(crate) fn detail_card_list(
+    id: &'static str,
+    name: &'static str,
+    rows: Vec<AnyElement>,
+    cx: &App,
+) -> impl IntoElement {
+    let inset = measure::MD.to_pixels(measure::rem_size(cx)) - measure::EDGE;
+    card::surface(cx)
+        .id(id)
+        .test_support()
+        .role(Role::List)
+        .aria_label(name)
+        .flex()
+        .flex_col()
+        .min_w_0()
+        .gap(measure::MD)
+        .p(inset)
+        .children(rows)
+}

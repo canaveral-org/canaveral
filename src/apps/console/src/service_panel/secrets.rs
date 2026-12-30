@@ -4,18 +4,18 @@ use std::rc::Rc;
 
 use canaveral_sdk::types::ServiceResource;
 use gpui_kit::{
-    div, AnyElement, App, ClickEvent, Context, ElementId, InteractiveElement as _, IntoElement,
-    ParentElement as _, Role, StatefulInteractiveElement as _, Styled as _,
+    AnyElement, App, Context, ElementId, IntoElement, ParentElement as _, Role,
+    StatefulInteractiveElement as _, Styled as _, Window,
 };
 
 use super::{
     model::text as panel,
-    view::{row, said, Reload},
+    view::{said, Reload},
     ServicePanel,
 };
 use crate::{
     api::live,
-    kit::{self, colors, Symbol},
+    kit::{self, colors, detail_panel, menu::MenuEntry, Symbol},
     model::{
         live::LiveState,
         secrets::{self, Used},
@@ -43,7 +43,8 @@ impl ServicePanel {
                 .into_any_element()
         };
         let part = |content: AnyElement| {
-            kit::wide_section("secrets", words::SECTION, content, cx).into_any_element()
+            detail_panel::detail_section("secrets", words::SECTION, Vec::new(), content)
+                .into_any_element()
         };
         if live.refused() {
             let hidden = words::hidden(used.len());
@@ -57,7 +58,13 @@ impl ServicePanel {
         } else {
             let rows = used.iter().enumerate();
             let rows = rows.map(|(index, used)| self.secret(index, used, service, cx));
-            content.push(self.listed("secret-rows", words::SECTION, rows.collect(), cx));
+            content.push(
+                kit::column("secret-rows", kit::Gap::None)
+                    .role(Role::List)
+                    .aria_label(words::SECTION)
+                    .children(rows)
+                    .into_any_element(),
+            );
         }
         if matches!(live.state(), LiveState::Failed(_)) {
             let reload: Reload = |this, cx| this.secrets.update(cx, |live, cx| live.reload(cx));
@@ -67,10 +74,7 @@ impl ServicePanel {
             content.push(self.add(service, secrets::offers(service, read), cx));
         }
         Some(part(
-            div()
-                .flex()
-                .flex_col()
-                .gap(kit::points(8.))
+            kit::column("secret-content", kit::Gap::Small)
                 .children(content)
                 .into_any_element(),
         ))
@@ -84,80 +88,74 @@ impl ServicePanel {
         service: &ServiceResource,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let colors = colors(cx);
         let name = words::name(used).to_owned();
-        let file = words::file(&name);
-        let small = |id: &'static str, text: String| {
-            said(id, text)
-                .text_size(kit::points(12.))
-                .text_color(colors.quiet)
-        };
-        let mut text = row(name.clone());
-        let mut head = div()
-            .flex()
-            .items_center()
-            .gap(kit::points(12.))
-            .child(kit::symbol_tile(Symbol::Secret, cx));
-        if used.known.is_some() {
-            let shown = small("file", file.clone()).font_family(kit::theme::mono(cx));
-            text = text.child(shown.truncate());
-            let copy = kit::copy_button("copy-file", file, words::copy_file(&name));
-            head = head
-                .child(text.children(words::shared(used).map(|who| small("shared", who))))
-                .child(copy);
-        } else {
-            head = head.child(text);
-        }
-        let actions = used.known.as_ref().map(|(_, version)| {
+        let menu = used.known.as_ref().map(|(_, version)| {
             let why = self.edit_refusal(service, cx);
-            let enabled = why.is_none();
             let (organisation, project, _) = self.place;
             let (place, version) = ((organisation, project, used.id), *version);
             let note = words::replacing(used);
-            let replace = move |_: &ClickEvent, window: &mut gpui_kit::Window, cx: &mut App| {
+            let replace: kit::OnSelect = Rc::new(move |window, cx| {
                 let reload = move |cx: &mut App| live::reload_secrets(organisation, project, cx);
-                let (note, reload) = (note.clone(), Rc::new(reload));
-                screens::secrets::replace(place, version, note, reload, window, cx);
-            };
+                screens::secrets::replace(
+                    place,
+                    version,
+                    note.clone(),
+                    Rc::new(reload),
+                    window,
+                    cx,
+                );
+            });
             let (container, id) = (used.container, used.id);
             let taken = name.clone();
-            let take = cx.listener(move |this, _, window, cx| {
-                this.service.update(cx, |service, cx| {
-                    service.take_secret(container, (id, taken.clone()), window, cx);
+            let panel = cx.weak_entity();
+            let take: kit::OnSelect = Rc::new(move |window: &mut Window, cx: &mut App| {
+                let _ = panel.update(cx, |this, cx| {
+                    this.service.update(cx, |service, cx| {
+                        service.take_secret(container, (id, taken.clone()), window, cx);
+                    });
                 });
             });
-            let label = |action| {
-                let name = words::named(action, &name);
-                Some(match &why {
-                    Some(why) => panel::disabled(&name, why),
-                    None => name,
-                })
+            let file = words::file(&name);
+            let copy: kit::OnSelect = Rc::new({
+                let file = file.clone();
+                move |_, cx| {
+                    kit::copy(&file, cx);
+                    kit::announce("Copied to the clipboard.", cx);
+                }
+            });
+            let entry = |label, danger| MenuEntry {
+                label: words::named(label, &name),
+                unavailable: why.clone(),
+                danger,
             };
-            kit::row(
-                "actions",
+            kit::menu::more_entries(
+                ("secret-menu", index),
+                format!("Actions for {name}"),
+                true,
                 vec![
-                    kit::action(
-                        "replace",
-                        words::REPLACE,
-                        label(words::REPLACE),
-                        enabled,
-                        replace,
-                    )
-                    .into_any_element(),
-                    kit::action("take", words::TAKE, label(words::TAKE), enabled, take)
-                        .into_any_element(),
+                    (
+                        MenuEntry {
+                            label: format!("Copy {file}"),
+                            unavailable: None,
+                            danger: false,
+                        },
+                        copy,
+                    ),
+                    (entry(words::REPLACE, false), replace),
+                    (entry(words::TAKE, true), take),
                 ],
             )
-        });
-        div()
-            .id(ElementId::named_usize("secret", index))
-            .role(Role::ListItem)
-            .flex()
-            .flex_col()
-            .gap(kit::points(8.))
-            .child(head)
-            .children(actions)
             .into_any_element()
+        });
+        detail_panel::detail_value(
+            ElementId::named_usize("secret", index),
+            name,
+            words::shared(used),
+            Some(Symbol::Secret),
+            menu,
+            cx,
+        )
+        .into_any_element()
     }
 
     /// The buttons that give the service one more, or why there are none.

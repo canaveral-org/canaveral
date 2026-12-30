@@ -1,9 +1,9 @@
 //! One appearance for each tab of a page or panel.
 
 use gpui_kit::{
-    base::ObservedElement, component::ActiveTheme as _, div, App, Div, FocusHandle,
-    InteractiveElement as _, ParentElement as _, Role, Stateful, StatefulInteractiveElement as _,
-    Styled as _, TestSupportExt as _,
+    base::ObservedElement, component::ActiveTheme as _, div, point, App, BoxShadow, Div,
+    FocusHandle, InteractiveElement as _, ParentElement as _, Role, Stateful,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
 };
 
 use super::{colors, measure};
@@ -22,6 +22,7 @@ pub(super) fn tab(
     cx: &App,
 ) -> ObservedElement<Stateful<Div>> {
     let colors = colors(cx);
+    let ring = cx.theme().ring;
     div()
         .id(label)
         .test_support()
@@ -43,6 +44,14 @@ pub(super) fn tab(
         })
         .text_size(measure::BODY)
         .text_color(if current { colors.ink } else { colors.quiet })
-        .focus_visible(|style| style.border_color(cx.theme().ring))
+        .focus_visible(move |style| {
+            style.shadow(vec![BoxShadow {
+                color: ring,
+                offset: point(measure::ORIGIN, measure::ORIGIN),
+                blur_radius: measure::ORIGIN,
+                spread_radius: measure::EDGE,
+                inset: false,
+            }])
+        })
         .child(label)
 }
