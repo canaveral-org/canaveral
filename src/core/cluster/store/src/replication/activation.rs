@@ -152,10 +152,8 @@ impl Replication {
             self.activation_lineage(revision).await?
         };
         let witnesses = |mode: RenewalMode| {
-            mode.applied == Some(revision)
-                && mode
-                    .activated
-                    .is_some_and(|position| lineage.contains(&position))
+            mode.activated
+                .is_some_and(|position| lineage.contains(&position))
         };
         let voters = committed.voter_ids().collect::<BTreeSet<_>>();
         let peers = voters
@@ -177,6 +175,7 @@ impl Replication {
             })
             .collect::<FuturesUnordered<_>>();
         let mut enabled = BTreeSet::from([self.local.node_id]);
+        let mut reachable = enabled.clone();
         let mut witnessed = continuing || witnesses(local);
         while !(majority(&committed, &enabled) && witnessed) && (continue_only || enabled != voters)
         {
@@ -184,6 +183,9 @@ impl Replication {
                 break;
             };
             if let Ok(mode) = response {
+                if mode.enabled {
+                    reachable.insert(id);
+                }
                 if eligible(mode, revision) {
                     enabled.insert(id);
                 }
@@ -191,15 +193,28 @@ impl Replication {
             }
         }
         drop(responses);
-        if !majority(&committed, &enabled)
-            || (!witnessed && (continue_only || enabled != voters))
-            || self.command_authority().await? != authority
-        {
+        if !majority(&committed, &enabled) || (!witnessed && (continue_only || enabled != voters)) {
+            // A live enabled majority can carry the old activation as soon
+            // as it applies the joint entry. Finalization must retry in that
+            // case. A change that repairs a disabled electorate can proceed.
+            if continue_only && witnessed && majority(&committed, &reachable) {
+                return Err(unavailable());
+            }
+            return Ok(false);
+        }
+        if self.command_authority().await? != authority {
             return Ok(false);
         }
         if !continuing {
+            let retry = || {
+                if continue_only {
+                    Err(unavailable())
+                } else {
+                    Ok(false)
+                }
+            };
             if !self.remember_activation(self.local, authority).await? {
-                return Ok(false);
+                return retry();
             }
             let mut replies = peers
                 .into_iter()
@@ -220,7 +235,7 @@ impl Replication {
             let mut durable = BTreeSet::from([self.local.node_id]);
             while !majority(&committed, &durable) {
                 let Some(reply) = replies.next().await else {
-                    return Ok(false);
+                    return retry();
                 };
                 if let Some(id) = reply {
                     durable.insert(id);
