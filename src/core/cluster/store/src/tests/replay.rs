@@ -395,7 +395,9 @@ async fn schema_upgrade_reseals_the_first_release_snapshot() {
         }
         drop(db);
 
-        let reopened = SqliteStore::open(&path, options()).await.unwrap();
+        let reopened = SqliteStore::open(&path, options())
+            .await
+            .unwrap_or_else(|error| panic!("opening schema {schema}: {error}"));
         let mut snapshot = snapshot::current(&reopened.database)
             .await
             .unwrap()
