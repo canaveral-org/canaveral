@@ -24,6 +24,39 @@ external_connect() {
   connect web && wait_for 80 page_answer || return 1
   printf 'external_requests=1 distinct_cluster_nodes=2'
 }
+shown_app_visibility() {
+  local service member account refused
+  local invitation=$scratch/member-invitation password=$scratch/member-password session=$scratch/member-session.json
+  service=$(cli service show web | jq -er .id) || return
+  api --output json member --organisation "$org" create member >"$invitation" || return
+  member=$(jq -er .member.id "$invitation") || return
+  jq -er .setupCredential "$invitation" >"$scratch/member-setup" || return
+  bash "${CVL_MASK:?}" <"$scratch/member-setup" || return
+  openssl rand -hex 32 >"$password" && bash "$CVL_MASK" <"$password" || return
+  account=$(CVL_SESSION="$session" api --output json setup --credential-file "$scratch/member-setup" \
+    --password-file "$password" --display-name 'Acceptance member' | jq -er .id) || return
+  CVL_SESSION="$session" api login "$account" --password-file "$password" >/dev/null || return
+  jq -er .token "$session" | bash "$CVL_MASK" || return
+  rm -f -- "$invitation" "$scratch/member-setup" "$password"
+  cli member create member --organisation-member "$member" >/dev/null || return
+
+  # Use the known ID and port so refusals come from the server's connect
+  # endpoint and cannot be explained by hiding the service from discovery.
+  connect "$service" http && wait_for 80 page_answer || return
+  refused=$(CVL_SESSION="$session" connect_refused "$service" http not_found) || return
+  printf 'admin_hidden_marked=1 member_hidden_before="%s"\n' "$refused"
+
+  cli app show "$service" --name 'Acceptance app' --description 'Verifies client access' --port http >/dev/null || return
+  CVL_SESSION="$session" connect "$service" http && wait_for 80 page_answer || return
+  refused=$(CVL_SESSION="$session" connect_refused "$service" admin client_port_closed) || return
+  printf 'member_shown_marked=1 member_shown_unmarked="%s"\n' "$refused"
+
+  cli app hide "$service" >/dev/null || return
+  refused=$(CVL_SESSION="$session" connect_refused "$service" http not_found) || return
+  printf 'member_hidden_after="%s"\n' "$refused"
+  connect "$service" http && wait_for 80 page_answer || return
+  printf 'admin_after_hide_marked=1\n'
+}
 permitted_key() {
   keyfile "$scratch/allowed" --client-connect && connect web http --key-file "$scratch/allowed" &&
     wait_for 80 page_answer || return 1
@@ -83,5 +116,6 @@ scenario() {
   else
     skip_check 'project key without client:connect' 'the same client did not connect with a permitted project key'
   fi
+  check 'members reach only marked ports of shown apps' shown_app_visibility || true
   check 'concurrent PostgreSQL connections' postgres_connections || true
 }
