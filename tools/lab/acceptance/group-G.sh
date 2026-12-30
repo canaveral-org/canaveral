@@ -32,7 +32,7 @@ running_tasks() {
       done <<<"$tasks"
     done
     printf "%d\n" "$count"
-  '
+  ' </dev/null
 }
 # How many containers each container host runs, for a failure report.
 task_counts() {
