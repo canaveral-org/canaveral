@@ -128,6 +128,22 @@ fn reload(cx: &mut TestAppContext, screen: &Entity<ProjectCanvas>) {
         let things = screen.read(cx).things().clone();
         things.update(cx, |things, cx| things.reload(cx));
     });
+    settle_in_turn(cx);
+}
+
+/// Settles after a request to read again. A list that was read a moment ago
+/// waits for its turn, on the clock of the test and for two seconds at most.
+fn settle_in_turn(cx: &mut TestAppContext) {
+    for _ in 0..8 {
+        for _ in 0..100 {
+            cx.run_until_parked();
+            if cx.update(|cx| canaveral_console::bridge::pending(cx)) == 0 {
+                return settle(cx);
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        cx.executor().advance_clock(Duration::from_millis(250));
+    }
     settle(cx);
 }
 
