@@ -579,13 +579,12 @@ pub(in crate::node_enrolment) async fn release_scheduled(
     }
 }
 
-/// Delete the scheduled copy through the same disk that provisioned it.
+/// Use the authenticated delete dispatch after the modeled writer receipts.
 pub(in crate::node_enrolment) async fn delete_scheduled(
     store: &SqliteStore,
     operator: Actor,
     pin: Object,
     worker: NodeActor,
-    disks: &std::path::Path,
     rpc: impl AsyncFn(usize, Uuid, Request) -> Result<Reply, ErrorCode>,
     ready: impl AsyncFn() -> Option<PermanentWork>,
 ) {
@@ -619,16 +618,34 @@ pub(in crate::node_enrolment) async fn delete_scheduled(
     tokio::time::sleep(crate::node_enrolment::MIN_HEARTBEAT).await;
     assert!(ready().await.is_none());
     let tenant = pin.collection.project().unwrap().organisation_id;
-    let mut disk = MemberDisk::new(disks.canonicalize().unwrap());
-    for _ in 0..4 {
-        disk.step(async |request| rpc(1, tenant, request).await)
-            .await
-            .unwrap();
-        if matches!(copy().await, Err(ErrorCode::NotFound)) {
-            return;
-        }
-    }
-    panic!("the scheduled volume was not removed");
+    // The writer fixture models its attach, grow and detach receipts. Its
+    // real provision journal has not executed those effects, so model the
+    // last receipt too after verifying the authenticated delete dispatch.
+    let Reply::Next {
+        work: Some(work), ..
+    } = rpc(1, tenant, Request::Next { after: None }).await.unwrap()
+    else {
+        panic!("no deletion was dispatched for the scheduled copy");
+    };
+    let encoded = serde_json::to_value(work).unwrap();
+    let call: canaverald::storage_host::VolumeCall =
+        serde_json::from_value(encoded["call"].clone()).unwrap();
+    assert_eq!(call.volume, volume_engine_id(pin));
+    assert_eq!(call.effect, canaverald::storage_host::VolumeEffect::Delete);
+    assert!(matches!(
+        rpc(
+            1,
+            tenant,
+            Request::Report {
+                after: None,
+                call,
+                event: VolumeEvent::Deleted
+            }
+        )
+        .await,
+        Ok(Reply::Reported)
+    ));
+    assert_eq!(copy().await.err(), Some(ErrorCode::NotFound));
 }
 
 /// Both hosts on this machine. The port is where the source last listened.

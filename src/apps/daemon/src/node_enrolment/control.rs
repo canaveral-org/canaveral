@@ -5560,7 +5560,7 @@ pub(super) mod tests {
                     .await;
                 }
                 if scheduled {
-                    scheduled_copy = Some((disks, pin, report));
+                    scheduled_copy = Some((pin, report));
                 }
             }
             let closed = matches!(case, PlacementCase::ClosedVolumeWriter);
@@ -5586,7 +5586,7 @@ pub(super) mod tests {
                     &ready,
                 )
                 .await;
-                if let Some((disks, pin, _)) = &scheduled_copy {
+                if let Some((pin, _)) = &scheduled_copy {
                     volume_fixture::release_scheduled(
                         &store,
                         controller,
@@ -5600,7 +5600,6 @@ pub(super) mod tests {
                         operator,
                         *pin,
                         second.subject.actor(),
-                        disks.path(),
                         &rpc,
                         &ready,
                     )
@@ -5668,7 +5667,7 @@ pub(super) mod tests {
                 ));
             }
             if matches!(case, PlacementCase::ScheduledVolume) {
-                let (_, pin, previous_report) = scheduled_copy.unwrap();
+                let (pin, previous_report) = scheduled_copy.unwrap();
                 let previous = second.subject.actor();
                 let (networks, _) = store.host_project_networks(previous, None).await.unwrap();
                 for network in networks {
