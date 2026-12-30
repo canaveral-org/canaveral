@@ -491,7 +491,7 @@ async fn service_logs_work_with_a_keyboard_and_the_largest_text(cx: &mut TestApp
     fully_visible(cx, "Connection released");
     press(cx, window, &["up"]);
     fully_visible(cx, "Request complete");
-    press(cx, window, &["up", "up"]);
+    press(cx, window, &["up"]);
     fully_visible(cx, "Health check passed");
     press(cx, window, &["end"]);
     fully_visible(cx, "Connection released");
@@ -1040,7 +1040,7 @@ async fn the_apps_stay_while_two_screens_read_them(cx: &mut TestAppContext) {
     let at_first = stars(cx);
     assert!(!at_first.is_empty());
     for turn in 0..20 {
-        click(cx, window, star.clone());
+        common::click_far(cx, window, star.clone());
         assert_eq!(stars(cx), at_first, "after {turn}");
     }
 }

@@ -143,7 +143,12 @@ pub fn is_narrow(window: &Window, cx: &App) -> bool {
 
 /// Whether what is around a screen has to scroll with it.
 pub fn is_low(window: &Window, cx: &App) -> bool {
-    in_points(window.viewport_size().height, cx) < ROOM_FOR_BARS
+    in_points(height(window, cx), cx) < ROOM_FOR_BARS
+}
+
+/// The height of the window below the menus, which are in it on Linux.
+pub fn height(window: &Window, cx: &App) -> Pixels {
+    window.viewport_size().height - app_menu::AppMenus::height(window, cx)
 }
 
 /// A button for the bar above a screen, beside the main one. In a small window

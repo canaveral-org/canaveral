@@ -4,7 +4,7 @@ use canaveral_sdk::types::ServiceReplicaLogsState;
 use gpui_kit::{
     base::A11yDisabledExt as _, div, list, px, AnyElement, App, AppContext as _, Context, Entity,
     EventEmitter, FollowMode, HighlightStyle, InteractiveElement as _, IntoElement, KeyDownEvent,
-    ListAlignment, ListOffset, ListState, ParentElement, Render, Role, SharedString,
+    ListAlignment, ListOffset, ListState, ParentElement, Pixels, Render, Role, SharedString,
     StatefulInteractiveElement, Styled, StyledText, TestSupportExt as _, UnderlineStyle, Window,
 };
 use jiff::tz::TimeZone;
@@ -351,11 +351,29 @@ impl LogView {
         cx.notify();
     }
 
+    /// Scrolls by this much, and on to the start of a line that is less than
+    /// that away. In a low view with large text no line would be whole otherwise.
+    fn step(&self, by: Pixels) {
+        self.list.scroll_by(by);
+        let top = self.list.logical_scroll_top();
+        let hidden = top.offset_in_item;
+        let rest = if by < px(0.) {
+            -hidden
+        } else {
+            let line = self.list.bounds_for_item(top.item_ix);
+            line.map_or(px(0.), |line| line.size.height - hidden)
+        };
+        let height = self.list.viewport_bounds().size.height;
+        if rest.abs() < by.abs() && (by + rest).abs() <= height {
+            self.list.scroll_by(rest);
+        }
+    }
+
     fn key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
         let page = (self.list.viewport_bounds().size.height - px(36.)).max(px(36.));
         match event.keystroke.key.as_str() {
-            "up" => self.list.scroll_by(-px(36.)),
-            "down" => self.list.scroll_by(px(36.)),
+            "up" => self.step(-px(36.)),
+            "down" => self.step(px(36.)),
             "pageup" => self.list.scroll_by(-page),
             "pagedown" => self.list.scroll_by(page),
             "home" => self.list.scroll_to(ListOffset::default()),
@@ -623,7 +641,7 @@ impl Render for LogView {
             .flex_1()
             .min_h_0()
             .min_w_0()
-            .gap(px(if self.compact { 4. } else { 10. }))
+            .gap(px(if self.compact { 2. } else { 10. }))
             .text_size(kit::points(13.))
             .line_height(kit::points(if self.compact { 14. } else { 17. }));
         if !self.authorized(cx) {

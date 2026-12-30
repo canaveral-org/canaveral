@@ -3,10 +3,15 @@
 
 use gpui_kit::{
     base::actions::Cancel,
-    component::{menu::AppMenuBar, ActiveTheme as _, GlobalState, TitleBar},
-    div, App, Context, Decorations, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    Menu, ParentElement as _, Render, Styled as _, Subscription, Window,
+    component::{menu::AppMenuBar, ActiveTheme as _, GlobalState, TitleBar, TITLE_BAR_HEIGHT},
+    div, px, App, Context, Decorations, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    Menu, ParentElement as _, Pixels, Rems, Render, Styled as _, Subscription, Window,
 };
+
+/// How high the bar is, in points of the usual text. In a low window it is
+/// little more than its words, so that the screen keeps the room.
+const HEIGHT: f32 = 34.;
+const LOW: f32 = 24.;
 
 /// The bar with the menus. Without decorations by the desktop, as in GNOME on
 /// Wayland, it is also the top of the window: it has the window's buttons and
@@ -39,6 +44,17 @@ impl AppMenus {
         cfg!(target_os = "linux") || is_undecorated(window)
     }
 
+    /// The height that the bar takes from what is below it.
+    pub fn height(window: &Window, cx: &App) -> Pixels {
+        if is_undecorated(window) {
+            TITLE_BAR_HEIGHT
+        } else if Self::is_shown(window) {
+            bar(window, cx).to_pixels(window.rem_size())
+        } else {
+            px(0.)
+        }
+    }
+
     /// Moves the focus to the first menu. Escape takes it back.
     pub fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.focus.contains_focused(window, cx) {
@@ -69,6 +85,12 @@ impl AppMenus {
     }
 }
 
+fn bar(window: &Window, cx: &App) -> Rems {
+    let height = super::text_size::in_points(window.viewport_size().height, cx);
+    let low = height < super::ROOM_FOR_BARS;
+    super::points(if low { LOW } else { HEIGHT })
+}
+
 fn is_undecorated(window: &Window) -> bool {
     matches!(window.window_decorations(), Decorations::Client { .. })
 }
@@ -87,7 +109,7 @@ impl Render for AppMenus {
         }
         div()
             .flex_none()
-            .h(super::points(34.))
+            .h(bar(window, cx))
             .px_2()
             .border_b_1()
             .border_color(cx.theme().border)

@@ -817,7 +817,7 @@ impl Shell {
             let around = around.child(match route {
                 _ if scrolls => bars::screen_inset(content, in_project),
                 Route::NewService(..) => div().child(content),
-                _ => div().h(window.viewport_size().height * 0.75).child(content),
+                _ => div().h(kit::height(window, cx) * 0.75).child(content),
             });
             div()
                 .flex()
@@ -882,9 +882,7 @@ impl Render for Shell {
             .flex()
             .flex_1()
             .min_h_0()
-            .when(low, |body| {
-                body.flex_none().min_h(window.viewport_size().height)
-            })
+            .when(low, |body| body.flex_none().min_h(kit::height(window, cx)))
             .pr(kit::points(bars::INSET))
             .child(self.navigation(narrow, window, cx))
             .child(bars::frame(screen, !compact_logs, cx));

@@ -1256,12 +1256,12 @@ impl ServicePanel {
             .when(self.beside.is_none() && self.tab != Tab::Logs, |frame| {
                 if kit::is_low(window, cx) {
                     if self.tab == Tab::Settings {
-                        frame.h(window.viewport_size().height * 0.9)
+                        frame.h(kit::height(window, cx) * 0.9)
                     } else {
                         frame.h_auto()
                     }
                 } else {
-                    let height = window.viewport_size().height;
+                    let height = kit::height(window, cx);
                     let bars = px(120.) * (f32::from(kit::text_size::percent(cx)) / 100.);
                     frame.h((height - bars).max(height * 0.72))
                 }
