@@ -849,6 +849,28 @@ fn serving_extra(cluster: &mut Cluster) -> (u16, NodeActor) {
 }
 
 #[test]
+fn a_change_extra_cannot_stand_in_for_an_unproven_neighbour() {
+    let mut cluster = Cluster::new(&HOSTS, 2);
+    let service = cluster.service();
+    let new = rename(&mut cluster, "new-settings");
+    let (extra, _) = serving_extra(&mut cluster);
+    assert_eq!(
+        cluster.next_move(service),
+        Some(ServiceMove::Settle { slot: extra })
+    );
+    cluster.control();
+    for _ in 0..3 {
+        cluster.tick(4);
+    }
+    assert_eq!(
+        cluster.next_move(service),
+        Some(ServiceMove::Settle { slot: 1 })
+    );
+    cluster.settle(2);
+    assert_eq!(generations(&cluster, 2), [new; 2]);
+}
+
+#[test]
 fn a_broken_home_gives_room_to_the_drain_that_covers_the_other_home() {
     for crash in [false, true] {
         let mut cluster = Cluster::new(&HOSTS, 2);
@@ -958,6 +980,10 @@ fn editing_while_the_extra_copy_is_briefly_up_keeps_the_old_permits() {
     assert_eq!(copies(&cluster, 2), before);
     cluster.crashing = Some(first);
     cluster.broken_from = rename(&mut cluster, "also-broken");
+    assert_eq!(
+        cluster.next_move(cluster.service()),
+        Some(ServiceMove::Settle { slot: extra })
+    );
     cluster.tick(4);
     cluster.control();
     assert_eq!(
@@ -1172,6 +1198,41 @@ fn shuffled_rollout_events_recover() {
 
 #[test]
 fn a_briefly_running_home_does_not_retire_its_old_drain_cover() {
+    let mut cluster = Cluster::new(&HOSTS, 2);
+    let service = cluster.service();
+    for host in HOSTS {
+        cluster.resize(host, 32);
+    }
+    let (home, draining) = cluster.serving(service)[0];
+    cluster.drain(draining, true);
+    cluster.settle(2);
+    let cover = *cluster.moves().standins.keys().next().unwrap();
+    assert!(cluster.view(service, home).reservation.is_none());
+
+    let changed = rename(&mut cluster, "crashes-on-start");
+    cluster.launches.insert(changed, Launch::Crash);
+    cluster.drain(draining, false);
+    for _ in 0..15 {
+        pass(&mut cluster, 2, "the older drain cover keeps serving");
+        if cluster
+            .serving(service)
+            .iter()
+            .any(|(slot, _)| *slot == home)
+        {
+            break;
+        }
+    }
+    assert_eq!(
+        cluster.next_move(service),
+        Some(ServiceMove::Settle { slot: home })
+    );
+    cluster.control();
+    assert_ne!(
+        cluster.next_move(service),
+        Some(ServiceMove::Retire { slot: cover })
+    );
+    cluster.hosts();
+    assert!(cluster.moves().standins.contains_key(&cover));
     shuffled_rollout(17);
 }
 
@@ -1236,6 +1297,50 @@ fn a_removed_hosts_ready_report_does_not_replace_a_live_cover() {
 
 #[test]
 fn a_home_trial_keeps_its_room_and_settings_through_restoration() {
+    use crate::remote_service::{HomeTrial, HomeTrialPhase};
+
+    let mut cluster = Cluster::new(&HOSTS, 2);
+    let service = cluster.service();
+    let earlier = generations(&cluster, 1)[0];
+    rename(&mut cluster, "trial-settings");
+    scale(&mut cluster, 4);
+    let mut rollout = container::rollout::rollout(&cluster.tx, service).unwrap();
+    assert!(rollout.settings.contains_key(&earlier));
+    for phase in [HomeTrialPhase::Starting, HomeTrialPhase::Restoring] {
+        rollout.home_trial = Some(HomeTrial {
+            replica: 3,
+            earlier,
+            startup: None,
+            phase,
+        });
+        if phase == HomeTrialPhase::Restoring {
+            rollout.kept.insert(3, earlier);
+        }
+        cluster
+            .tx
+            .put(
+                RecordKey::ServiceRollout(service),
+                Record::ServiceRollout(rollout.clone()),
+            )
+            .unwrap();
+        assert!(matches!(
+            placement(&cluster.tx, service, 2),
+            View::ServicePlacement {
+                decision: PlacementDecision::Blocked {
+                    reason: ErrorCode::PermanentBusy,
+                    ..
+                },
+                ..
+            }
+        ));
+        assert!(matches!(
+            placement(&cluster.tx, service, 3),
+            View::ServicePlacement {
+                decision: PlacementDecision::Place { .. },
+                ..
+            }
+        ));
+    }
     shuffled_rollout(4224);
 }
 

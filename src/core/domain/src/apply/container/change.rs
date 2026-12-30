@@ -220,6 +220,19 @@ mod tests {
     }
 
     #[test]
+    fn an_unproven_overtaken_extra_gives_room_to_a_waiting_home() {
+        let mut now = copies(&[false, true]);
+        now[0].healthy = false;
+        let extra = Extra {
+            slot: EXTRA,
+            healthy: false,
+            new: false,
+            leaving: false,
+        };
+        assert_eq!(due(&now, Some(extra)), Due::GiveUp { slot: EXTRA });
+    }
+
+    #[test]
     fn without_room_only_one_healthy_copy_is_missing_at_a_time() {
         let mut now = copies(&[true, true, true]);
         assert!(in_place(&now, 0));
