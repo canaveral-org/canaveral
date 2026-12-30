@@ -9648,6 +9648,7 @@ coverage:
           - service_panel::the_panel_shows_a_service_without_technical_words
           - service_panel::the_panel_says_of_a_service_what_its_block_says
           - service_panel::an_address_is_copied_with_one_click
+          - service_panel::a_published_port_says_when_it_takes_no_visitors
           - service_panel::the_panel_closes_and_leads_to_the_screen_of_the_service
           - service_panel::escape_closes_a_dialog_before_the_panel
           - service_panel::removing_the_service_closes_the_panel

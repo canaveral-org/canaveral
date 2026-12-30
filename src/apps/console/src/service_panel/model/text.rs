@@ -202,8 +202,31 @@ pub fn copy_address(shown: &Shown) -> String {
     format!("{COPY} {}", address(shown))
 }
 
+/// Whom an address is for, and whether it takes visitors now.
 pub fn reach(reach: &Reach, open: Option<Open>) -> String {
-    let who = match reach {
+    let who = audience(reach);
+    match open {
+        Some(Open::No) => format!("{who}. {NOT_OPEN}"),
+        Some(Open::Full) => format!("{who}. {FULL}"),
+        Some(Open::Yes) | None => who,
+    }
+}
+
+/// Why an address takes no new visitors. Nothing when it does, or when the
+/// API does not say.
+pub fn closed(open: Option<Open>) -> Option<&'static str> {
+    match open? {
+        Open::No => Some(NOT_OPEN),
+        Open::Full => Some(FULL),
+        Open::Yes => None,
+    }
+}
+
+const NOT_OPEN: &str = "Not open now";
+const FULL: &str = "Full, new visitors are refused";
+
+pub fn audience(reach: &Reach) -> String {
+    match reach {
         Reach::Project(None) => "For this project".into(),
         Reach::Project(Some(port)) => format!("For this project, {port}"),
         Reach::Route(PermanentRouteConfigAudience::Public) => "For everyone".into(),
@@ -214,11 +237,6 @@ pub fn reach(reach: &Reach, open: Option<Open>) -> String {
             "For the cluster's own network".into()
         }
         Reach::Route(PermanentRouteConfigAudience::Unknown(other)) => format!("For {other}"),
-    };
-    match open {
-        Some(Open::No) => format!("{who}. Not open now"),
-        Some(Open::Full) => format!("{who}. Full, new visitors are refused"),
-        Some(Open::Yes) | None => who,
     }
 }
 

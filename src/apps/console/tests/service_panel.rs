@@ -255,25 +255,65 @@ async fn an_address_is_copied_with_one_click(cx: &mut TestAppContext) {
         (0_usize, "https://app.example.com"),
         (1, "example-api:8080"),
     ] {
-        let id = ElementId::named_usize("address", row);
-        cx.update_window(window, |_, window, cx| {
-            window.render_frame(cx);
-            let position = window.find(id.clone()).bounds().center();
-            window.dispatch_event(
-                gpui_kit::MouseMoveEvent {
-                    position,
-                    pressed_button: None,
-                    modifiers: gpui_kit::Modifiers::default(),
-                }
-                .to_platform_input(),
-                cx,
-            );
-            window.render_frame(cx);
-        })
-        .unwrap();
-        click_within(cx, window, id, "copy");
-        let copied = cx.read_from_clipboard().and_then(|item| item.text());
-        assert_eq!(copied.as_deref(), Some(address));
+        assert_eq!(copied(cx, window, row).as_deref(), Some(address));
+    }
+}
+
+/// What the copy button of an address copies. The button shows under the mouse.
+fn copied(cx: &mut TestAppContext, window: AnyWindowHandle, row: usize) -> Option<String> {
+    let id = ElementId::named_usize("address", row);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let position = window.find(id.clone()).bounds().center();
+        window.dispatch_event(
+            gpui_kit::MouseMoveEvent {
+                position,
+                pressed_button: None,
+                modifiers: gpui_kit::Modifiers::default(),
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.render_frame(cx);
+    })
+    .unwrap();
+    click_within(cx, window, id, "copy");
+    cx.read_from_clipboard().and_then(|item| item.text())
+}
+
+/// A port alone says too little, and an address that takes nobody in says so.
+#[gpui_kit::test]
+async fn a_published_port_says_when_it_takes_no_visitors(cx: &mut TestAppContext) {
+    for (state, reason, closed) in [
+        ("serving", "serving", None),
+        ("pending", "listener_unavailable", Some("Not open now")),
+        (
+            "serving",
+            "node_connection_limit_exhausted",
+            Some("Full, new visitors are refused"),
+        ),
+    ] {
+        let fixture = Fixture::signed_in();
+        let mut routes = common::routes();
+        let config = &mut routes["items"][1]["spec"]["workload"]["config"];
+        config["backend"] = json!({ "kind": "service", "serviceId": SERVICE, "port": "http" });
+        config["audience"] = json!("public");
+        fixture
+            .api
+            .reply("listRoutes", FakeResponse::new(200, routes));
+        let mut service = common::healthy_service();
+        let mut published = common::publication();
+        published["state"] = json!(state);
+        published["reason"] = json!(reason);
+        service["ingressRoutes"] = json!([published]);
+        let (window, _) = beside(cx, &fixture, service).await;
+        let tree = said(cx, window);
+        let count = |text: &str| tree.lines().filter(|line| line.contains(text)).count();
+        assert_eq!(count("TCP port 5432. For everyone"), 1, "{tree}");
+        for text in ["Not open now", "Full, new visitors are refused"] {
+            assert_eq!(count(text), usize::from(closed == Some(text)), "{tree}");
+        }
+        assert_eq!(copied(cx, window, 1).as_deref(), Some("5432"));
     }
 }
 

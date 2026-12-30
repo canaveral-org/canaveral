@@ -383,15 +383,34 @@ pub(crate) fn version_action(
         .on_click(on_click)
 }
 
+/// What an address row says, and what its Copy takes along.
+pub(crate) struct DetailAddress {
+    pub address: String,
+    pub copied: String,
+    pub audience: String,
+    /// Why it takes no new visitors now.
+    pub closed: Option<&'static str>,
+    pub quiet: bool,
+}
+
 /// A plain address row. Copy keeps its keyboard stop when its icon is hidden.
 pub(crate) fn detail_address(
     id: ElementId,
-    address: (String, String, String),
-    quiet: bool,
+    row: DetailAddress,
     trailing: Option<String>,
     cx: &App,
 ) -> impl IntoElement {
-    let (shown, value, reach) = address;
+    let DetailAddress {
+        address,
+        copied,
+        audience,
+        closed,
+        quiet,
+    } = row;
+    let shown = address
+        .strip_prefix("https://")
+        .unwrap_or(&address)
+        .to_owned();
     let copy_name = format!("Copy {shown}");
     let icon_color = hsla(if quiet {
         palette(cx).quiet
@@ -401,7 +420,6 @@ pub(crate) fn detail_address(
     line(id, Gap::Small)
         .test_support()
         .role(Role::ListItem)
-        .aria_label(format!("{value}. {reach}"))
         .min_h(measure::XL)
         .group("detail-address")
         .child(
@@ -422,10 +440,11 @@ pub(crate) fn detail_address(
                 }))
                 .child(super::spoken(
                     "address-value",
-                    format!("{value}. {reach}"),
+                    format!("{address}. {audience}"),
                     div().truncate().child(shown),
                 )),
         )
+        .children(closed.map(|text| super::quiet_line("address-closed", text, cx)))
         .child(
             super::button::button_kind("copy", super::ButtonKind::Quiet)
                 .xsmall()
@@ -437,7 +456,7 @@ pub(crate) fn detail_address(
                 .group_hover("detail-address", |style| style.opacity(measure::VISIBLE))
                 .focus_visible(|style| style.opacity(measure::VISIBLE))
                 .on_click(move |_, _, cx| {
-                    super::copy(&value, cx);
+                    super::copy(&copied, cx);
                     super::announce("Copied to the clipboard.", cx);
                 }),
         )

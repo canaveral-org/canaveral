@@ -474,13 +474,16 @@ impl ServicePanel {
             });
             let has_public = addresses.first().is_some_and(public);
             let rows = addresses.into_iter().enumerate().map(|(index, address)| {
-                let value = words::copied(&address.shown);
-                let shown = value.strip_prefix("https://").unwrap_or(&value).to_owned();
-                let reach = words::reach(&address.reach, address.open);
+                let closed = words::closed(address.open);
                 detail_panel::detail_address(
                     ElementId::named_usize("address", index),
-                    (shown, value, reach),
-                    !public(&address),
+                    detail_panel::DetailAddress {
+                        address: words::address(&address.shown),
+                        copied: words::copied(&address.shown),
+                        audience: words::audience(&address.reach),
+                        closed,
+                        quiet: closed.is_some() || !public(&address),
+                    },
                     (index == 0 && has_public)
                         .then(|| summary.clone())
                         .flatten(),
@@ -865,8 +868,20 @@ impl ServicePanel {
         cx: &Context<Self>,
     ) -> AnyElement {
         let compact = low;
-        let title = known
-            .map(|(service, _)| (Kind::Service, SharedString::from(service.spec.name.clone())));
+        // The last confirmed name stays while the service is read again, and
+        // the service's own screen always has a heading.
+        let name = known
+            .map(|(service, _)| service.spec.name.clone())
+            .or_else(|| {
+                self.service
+                    .read(cx)
+                    .service()
+                    .read(cx)
+                    .detail_name(cx)
+                    .map(str::to_owned)
+            })
+            .or_else(|| self.beside.is_none().then(|| list_words::PANEL.to_owned()));
+        let title = name.map(|name| (Kind::Service, SharedString::from(name)));
         let standing = known.map(|(service, copies)| {
             let (tone, state, _) = list_words::standing_with(service, copies.to_vec());
             if compact && self.tab == Tab::Logs {
