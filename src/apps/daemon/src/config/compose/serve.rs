@@ -30,6 +30,18 @@ use std::{
     time::{Duration, Instant},
 };
 
+fn renewal_mode(
+    setting: Option<bool>,
+    replicated: bool,
+    enrolment_configured: bool,
+) -> OrdinaryRenewal {
+    match setting {
+        Some(true) => OrdinaryRenewal::LeaseAware,
+        None if replicated && enrolment_configured => OrdinaryRenewal::Automatic,
+        _ => OrdinaryRenewal::Disabled,
+    }
+}
+
 /// Every serve setting after flags, file and platform defaults are merged.
 pub(super) struct ResolvedServe {
     installed_join: bool,
@@ -39,7 +51,7 @@ pub(super) struct ResolvedServe {
     acme_wrapping_key_file: PathBuf,
     service_secrets_key_file: PathBuf,
     control: bool,
-    ordinary_renewal: OrdinaryRenewal,
+    ordinary_renewal: Option<bool>,
     protected_host_failover: Option<bool>,
     renewal_freshness: Duration,
     loss_timing_profile: Option<PathBuf>,
@@ -395,6 +407,7 @@ pub(super) struct Control {
     service_secrets_key_file: PathBuf,
     control: bool,
     ordinary_renewal: OrdinaryRenewal,
+    strict_renewal: bool,
     protected_host_failover: Option<bool>,
     loss_timing_profile: Option<LossTimingProfile>,
     loss_timing_lab: bool,
@@ -454,6 +467,7 @@ pub(super) async fn compose(
         backup_dir,
         backup_minutes,
     } = resolved;
+    let strict_renewal = ordinary_renewal == Some(true);
     let state_lock = node_enrolment::lock_state(&state)?;
     let member = if installed_join {
         Some(installed_member(&state, control, replication_bind)?)
@@ -465,7 +479,7 @@ pub(super) async fn compose(
     let learner = if let Some(member) = member {
         let provisioned = node_enrolment::BootstrapReplica::has_provision(&state)?;
         if replication_bind.is_none() && !provisioned {
-            if ordinary_renewal.enabled() {
+            if strict_renewal {
                 return Err(local("ordinary_renewal_requires_replicated_store"));
             }
             let monitor = Monitor::start(&state, &runtime, false)?;
@@ -481,7 +495,7 @@ pub(super) async fn compose(
                 signals,
             })));
         }
-        if ordinary_renewal.enabled() && !provisioned {
+        if strict_renewal && !provisioned {
             return Err(local("ordinary_renewal_requires_stable_voter"));
         }
         Some(member)
@@ -527,13 +541,23 @@ pub(super) async fn compose(
     if loss_timing_lab && replica.is_none() {
         return Err(local("lab_loss_timing_requires_replicated_control"));
     }
-    if ordinary_renewal.enabled() && replica.is_none() {
+    if strict_renewal && replica.is_none() {
         return Err(local("ordinary_renewal_requires_replicated_store"));
     }
     let enrolment_bind = match &replica {
         Some(replica) => replica.enrolment_bind(enrolment_address, enrolment_advertise)?,
         None => enrolment_address,
     };
+    if ordinary_renewal == Some(false) && control {
+        tracing::warn!(
+            "ordinary_renewal is false on this control machine; running ordinary leases expire if it remains leader"
+        );
+    }
+    let ordinary_renewal = renewal_mode(
+        ordinary_renewal,
+        replica.is_some(),
+        enrolment_bind.is_some(),
+    );
     let mut enrolment = node_enrolment::Listener::new(enrolment_bind);
     enrolment.set_wrapping_key_file(Some(acme_wrapping_key_file.clone()));
     enrolment.bind().await;
@@ -543,14 +567,18 @@ pub(super) async fn compose(
     // The configured address, so a listener that has to retry its bind does
     // not keep control from starting.
     let mesh = mesh.on_control(enrolment_advertise.or(enrolment_bind))?;
-    if ordinary_renewal.enabled() && enrolment.bound_address().is_none() {
+    if strict_renewal && enrolment.bound_address().is_none() {
         return Err(local("ordinary_renewal_requires_enrolment_listener"));
     }
     let (store, replication) = match &mut replica {
         Some(replica) => {
             replica.set_ordinary_renewal(ordinary_renewal, renewal_freshness);
+            // A fixed address remains the address of this listener while it retries.
+            let record_bind = enrolment
+                .bound_address()
+                .or_else(|| enrolment_bind.filter(|bind| bind.port() != 0));
             let enrolment_endpoints =
-                replica.record_enrolment(&state, enrolment.bound_address(), enrolment_advertise)?;
+                replica.record_enrolment(&state, record_bind, enrolment_advertise)?;
             let (store, transport) = replica
                 .open(
                     &state,
@@ -635,6 +663,7 @@ pub(super) async fn compose(
         service_secrets_key_file,
         control,
         ordinary_renewal,
+        strict_renewal,
         protected_host_failover,
         loss_timing_profile,
         loss_timing_lab,
@@ -734,6 +763,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
         service_secrets_key_file,
         control,
         ordinary_renewal,
+        strict_renewal,
         protected_host_failover,
         loss_timing_profile,
         loss_timing_lab,
@@ -812,7 +842,9 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                 .await?;
         }
         if ordinary_renewal.enabled() {
-            if replica.as_ref().is_some_and(|replica| !replica.is_bootstrap()) {
+            if !strict_renewal {
+                enrolment.prepare_automatic_renewal(&store).await;
+            } else if replica.as_ref().is_some_and(|replica| !replica.is_bootstrap()) {
                 enrolment.prepare_joined_renewal(&store, ordinary_renewal).await?;
             } else {
                 enrolment.enable_ordinary_renewal(&store, ordinary_renewal).await?;
@@ -1246,10 +1278,24 @@ mod tests {
             resolved.service_secrets_key_file,
             PathBuf::from("/nonexistent/state/service-secrets-wrapping-key")
         );
-        assert!(!resolved.ordinary_renewal.enabled());
+        assert_eq!(resolved.ordinary_renewal, None);
         assert_eq!(resolved.protected_host_failover, None);
         assert_eq!(resolved.renewal_freshness, Duration::from_secs(5));
         assert!(resolved.enrolment.is_ok());
+    }
+
+    #[test]
+    fn unset_renewal_follows_replication_and_configured_enrolment() {
+        for replicated in [false, true] {
+            for enrolment in [false, true] {
+                assert_eq!(
+                    renewal_mode(None, replicated, enrolment).enabled(),
+                    replicated && enrolment
+                );
+                assert!(!renewal_mode(Some(false), replicated, enrolment).enabled());
+                assert!(renewal_mode(Some(true), replicated, enrolment).enabled());
+            }
+        }
     }
 
     #[test]

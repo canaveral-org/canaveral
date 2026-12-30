@@ -4,7 +4,8 @@ use canaveral_domain::{
 };
 use canaveral_store::{
     replication::{
-        ControlSnapshot, LossPinSummary, PeerIdentity, RenewalRosterPin, LOSS_PIN_SUMMARY_LIMIT,
+        ControlSnapshot, LossPinSummary, OrdinaryRenewalStatus, PeerIdentity, RenewalRosterPin,
+        LOSS_PIN_SUMMARY_LIMIT,
     },
     SqliteStore,
 };
@@ -21,6 +22,32 @@ use uuid::Uuid;
 
 const STORE_FILE: &str = "state.sqlite3";
 const REPORT_FILE: &str = "status.json";
+#[cfg(any(target_os = "linux", test))]
+const EXECUTOR_RENEWAL_REFUSAL: &str = "renewal-disabled";
+
+#[cfg(target_os = "linux")]
+pub(crate) fn report_executor_renewal_refusal(directory: &Path) {
+    let path = directory.join(EXECUTOR_RENEWAL_REFUSAL);
+    let _ = private_file::write(&path, now().to_string().as_bytes(), true);
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn executor_renewal_refused(directory: &Path, now: u64) -> bool {
+    private_file::read_owned_credential(&directory.join(EXECUTOR_RENEWAL_REFUSAL))
+        .ok()
+        .and_then(|seen| seen.parse::<u64>().ok())
+        .and_then(|seen| now.checked_sub(seen))
+        .is_some_and(|age| age < 15)
+}
+
+#[cfg(target_os = "linux")]
+fn container_renewal_disabled_status() -> serde_json::Value {
+    json!({
+        "reason": "ordinary_renewal_disabled",
+        "message": canaverald::CONTAINER_RENEWAL_DISABLED,
+    })
+}
+
 const LOCK_FILE: &str = "status.lock";
 const LEARNER_CONTACT_LIMIT: Duration = Duration::from_secs(5);
 
@@ -38,6 +65,10 @@ struct Report {
     raft_leader: Option<RaftLeader>,
     #[serde(skip_serializing_if = "Option::is_none")]
     renewal_roster_pin: Option<RenewalRosterPin>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    leader_renewal: Option<OrdinaryRenewalStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    renewal_leader: Option<Uuid>,
     #[serde(skip_serializing_if = "Option::is_none")]
     bootstrap_options: Option<BootstrapOptions>,
     #[serde(default)]
@@ -335,7 +366,14 @@ impl Monitor {
                 tracing::error!("local Raft has stopped");
                 stopped_logged = true;
             }
-            let (installation_name, control_join_role, raft_leader, renewal_roster_pin, loss_pins) = tokio::join!(
+            let (
+                installation_name,
+                control_join_role,
+                raft_leader,
+                renewal_roster_pin,
+                loss_pins,
+                leader_renewal,
+            ) = tokio::join!(
                 async {
                     if running == Some(true) {
                         installation_status(store, setup_file).await
@@ -376,6 +414,20 @@ impl Monitor {
                         None
                     }
                 },
+                async {
+                    if !replicated || running == Some(true) {
+                        tokio::time::timeout(
+                            Duration::from_secs(3),
+                            store.leader_ordinary_renewal_report(),
+                        )
+                        .await
+                        .ok()
+                        .and_then(Result::ok)
+                        .flatten()
+                    } else {
+                        None
+                    }
+                },
             );
             let loss_timing = if replicated {
                 loss_timing_sampler
@@ -412,6 +464,8 @@ impl Monitor {
                 raft_running: running,
                 raft_leader: Some(raft_leader),
                 renewal_roster_pin,
+                leader_renewal: leader_renewal.map(|report| report.status),
+                renewal_leader: leader_renewal.and_then(|report| report.leader),
                 bootstrap_options,
                 member: false,
                 control_join_role,
@@ -442,6 +496,8 @@ impl Monitor {
                 reason: LeaderUnknown::NotReplicated,
             }),
             renewal_roster_pin: None,
+            leader_renewal: None,
+            renewal_leader: None,
             bootstrap_options: None,
             member: true,
             control_join_role: None,
@@ -594,6 +650,18 @@ pub(crate) fn inspect(state: &Path, runtime: &Path) -> Result<Value, Failure> {
     {
         status["bootstrapOptions"] = json!(options);
     }
+    if let Some((reason, message)) = report
+        .as_ref()
+        .filter(|_| live)
+        .and_then(|report| report.leader_renewal)
+        .and_then(canaverald::container_renewal_problem)
+    {
+        let leader = report.as_ref().and_then(|report| report.renewal_leader);
+        status["containerPlacement"] = json!({
+            "reason": reason,
+            "message": canaverald::renewal_problem_message(reason, message, leader),
+        });
+    }
     if let Some(loss_timing) = report
         .as_ref()
         .filter(|_| live)
@@ -610,6 +678,12 @@ pub(crate) fn inspect(state: &Path, runtime: &Path) -> Result<Value, Failure> {
     }
     if live && report.as_ref().is_some_and(|report| report.member) {
         status["memberRunning"] = json!(true);
+        #[cfg(target_os = "linux")]
+        if runtime == Path::new("/run/canaveral-core")
+            && executor_renewal_refused(Path::new("/run/canaveral-executor"), now())
+        {
+            status["containerPlacement"] = container_renewal_disabled_status();
+        }
     }
     if let Some(role) = report
         .as_ref()
@@ -674,6 +748,17 @@ fn now() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn container_renewal_refusal_on_a_host_expires() {
+        let directory = tempfile::tempdir().unwrap();
+        let marker = directory.path().join(EXECUTOR_RENEWAL_REFUSAL);
+        assert!(!executor_renewal_refused(directory.path(), 100));
+        private_file::write(&marker, b"100", true).unwrap();
+        assert!(executor_renewal_refused(directory.path(), 114));
+        assert!(!executor_renewal_refused(directory.path(), 115));
+        assert!(!executor_renewal_refused(directory.path(), 99));
+    }
     use canaveral_domain::{Cursor, ExecutionLossBounds, MeshDrainBounds};
     use canaveral_store::replication::{Peer, Revision};
 
@@ -791,7 +876,13 @@ mod tests {
                 raft_running: Some(true),
                 raft_leader: None,
                 renewal_roster_pin: None,
-                bootstrap_options: None,
+                leader_renewal: Some(OrdinaryRenewalStatus::Disabled),
+                renewal_leader: Some(Uuid::from_u128(42)),
+                bootstrap_options: Some(BootstrapOptions {
+                    ordinary_renewal: true,
+                    protected_host_failover: false,
+                    lab_loss_timing: true,
+                }),
                 member: false,
                 control_join_role: None,
                 installation_name: None,
@@ -816,6 +907,15 @@ mod tests {
 
         write(Some(applied.clone()), 0);
         assert_eq!(loss_timing(), Some(json!(applied)));
+        assert_eq!(
+            inspect(&state, &runtime).unwrap()["containerPlacement"]["reason"],
+            "ordinary_renewal_disabled"
+        );
+        let placement = &inspect(&state, &runtime).unwrap()["containerPlacement"];
+        assert!(placement["message"]
+            .as_str()
+            .unwrap()
+            .contains(&Uuid::from_u128(42).to_string()));
         write(Some(LossTiming::Absent), 0);
         assert_eq!(loss_timing(), Some(json!({"status": "absent"})));
         // A failed read and a stale report both leave the field out.
@@ -823,6 +923,10 @@ mod tests {
         assert_eq!(loss_timing(), None);
         write(Some(applied.clone()), 60);
         assert_eq!(loss_timing(), None);
+        assert!(inspect(&state, &runtime)
+            .unwrap()
+            .get("containerPlacement")
+            .is_none());
         write(Some(applied), 0);
         drop(lock);
         assert_eq!(loss_timing(), None);
@@ -967,6 +1071,8 @@ mod tests {
                 raft_running: Some(true),
                 raft_leader: Some(leader),
                 renewal_roster_pin: None,
+                leader_renewal: None,
+                renewal_leader: None,
                 bootstrap_options: None,
                 member: false,
                 control_join_role: None,
