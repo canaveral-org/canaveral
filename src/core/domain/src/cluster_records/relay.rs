@@ -248,6 +248,7 @@ fn credential_authorized(mutation: &Mutation) -> bool {
         | Mutation::CheckHostnameWrappingKey { .. }
         | Mutation::SetCertificateClock { .. }
         | Mutation::RegisterSecretsKey { .. }
+        | Mutation::ChangeSecretsKey { .. }
         | Mutation::UpdateHostnameAcmeAccount { .. }
         | Mutation::BeginHostnameOrder { .. }
         | Mutation::UpdateHostnameOrder { .. }
@@ -318,6 +319,7 @@ fn credential_authorized(mutation: &Mutation) -> bool {
         | Mutation::SetWorkPriority { .. }
         | Mutation::ChangeSetting { .. }
         | Mutation::ChangeJoinDefaults { .. }
+        | Mutation::ReplaceSecretsKey
         | Mutation::AddModel { .. }
         | Mutation::SetModelNodes { .. }
         | Mutation::RemoveModel { .. }

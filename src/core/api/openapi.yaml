@@ -253,6 +253,7 @@ components:
                   - secret_unresolved
                   - secrets_single_control
                   - secrets_key_unavailable
+                  - secrets_key_changing
                   - permanent_quota
                   - permanent_busy
                   - permanent_management_conflict
@@ -3180,6 +3181,7 @@ components:
       - secret_unresolved
       - secrets_single_control
       - secrets_key_unavailable
+      - secrets_key_changing
       - lease_key_already_issued
       - lease_key_claim_raced
       - capability_not_found
@@ -7905,6 +7907,32 @@ components:
       - name
       - valueBase64
       type: object
+    SecretReentry:
+      additionalProperties: false
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        name:
+          type: string
+        project:
+          additionalProperties: false
+          properties:
+            organisationId:
+              $ref: '#/components/schemas/Id'
+            projectId:
+              $ref: '#/components/schemas/Id'
+          required:
+          - organisationId
+          - projectId
+          type: object
+        projectName:
+          type: string
+      required:
+      - project
+      - projectName
+      - id
+      - name
+      type: object
     SecretRef:
       description: A secret by ID. The container reads its value from `/run/secrets/<name>`.
       properties:
@@ -7945,6 +7973,86 @@ components:
       minLength: 4
       type: string
       writeOnly: true
+    SecretsRotationNode:
+      additionalProperties: false
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        name:
+          type: string
+      required:
+      - id
+      - name
+      type: object
+    SecretsRotationStatus:
+      additionalProperties: false
+      properties:
+        oldKeyRetired:
+          description: Every voter confirmed retirement of its copy. Other control nodes clean up after applying the completion.
+          type: boolean
+        readyNodes:
+          items:
+            $ref: '#/components/schemas/SecretsRotationNode'
+          type: array
+        reason:
+          enum:
+          - key_file_unwritable
+          - key_unavailable_on_leader
+          - previous_key_lost
+          - unreadable_values
+          - waiting_for_voters
+          - null
+          type:
+          - string
+          - 'null'
+        reasonNode:
+          anyOf:
+          - $ref: '#/components/schemas/SecretsRotationNode'
+          - type: 'null'
+        reentry:
+          description: The project secrets that need re-entry because the earlier key was lost or the saved value could not be opened.
+          items:
+            $ref: '#/components/schemas/SecretReentry'
+          type: array
+        remaining:
+          minimum: 0
+          type:
+          - integer
+          - 'null'
+        request:
+          format: uuid
+          type:
+          - string
+          - 'null'
+        retirementScope:
+          enum:
+          - every_voter
+          type: string
+        state:
+          enum:
+          - idle
+          - requested
+          - distributing
+          - sealing
+          - retiring
+          - complete
+          type: string
+        waitingNodes:
+          items:
+            $ref: '#/components/schemas/SecretsRotationNode'
+          type: array
+      required:
+      - state
+      - remaining
+      - request
+      - readyNodes
+      - waitingNodes
+      - reentry
+      - oldKeyRetired
+      - retirementScope
+      - reason
+      - reasonNode
+      type: object
     ServiceChangeActor:
       oneOf:
       - properties:
@@ -11274,6 +11382,77 @@ paths:
         - operator
         scope: visible
       x-domain-binding: Mutation::RegisterRecoveryKey
+  /installation/secrets-key:
+    get:
+      operationId: getSecretsKey
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SecretsRotationStatus'
+          description: Progress
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Read the progress of a secrets key replacement
+      x-authorization:
+      - action: read_installation
+        actors:
+        - operator
+        scope: installation
+      x-domain-binding: QueryKind::SecretsKeyStatus
+    post:
+      operationId: replaceSecretsKey
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      responses:
+        '204':
+          description: Replacement requested
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Begin replacing the key that seals project secrets
+      x-authorization:
+      - action: edit_installation
+        actors:
+        - operator
+        scope: installation
+      x-domain-binding: Mutation::ReplaceSecretsKey
   /installation/setting-changes:
     get:
       description: There is no retention limit.

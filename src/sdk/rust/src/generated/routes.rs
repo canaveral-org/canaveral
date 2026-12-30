@@ -198,6 +198,26 @@ pub(crate) const ROTATE_RECOVERY_KEY: Route = Route {
     body: true,
 };
 
+/// `getSecretsKey`: `GET /installation/secrets-key`
+pub(crate) const GET_SECRETS_KEY: Route = Route {
+    operation_id: "getSecretsKey",
+    method: "GET",
+    path: "/installation/secrets-key",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
+/// `replaceSecretsKey`: `POST /installation/secrets-key`
+pub(crate) const REPLACE_SECRETS_KEY: Route = Route {
+    operation_id: "replaceSecretsKey",
+    method: "POST",
+    path: "/installation/secrets-key",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
 /// `listSettingChanges`: `GET /installation/setting-changes`
 pub(crate) const LIST_SETTING_CHANGES: Route = Route {
     operation_id: "listSettingChanges",
@@ -2119,6 +2139,8 @@ pub(crate) const ROUTES: &[Route] = &[
     GET_RECOVERY_KEY,
     REGISTER_RECOVERY_KEY,
     ROTATE_RECOVERY_KEY,
+    GET_SECRETS_KEY,
+    REPLACE_SECRETS_KEY,
     LIST_SETTING_CHANGES,
     LIST_SETTINGS,
     CHANGE_SETTING,

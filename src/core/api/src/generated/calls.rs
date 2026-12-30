@@ -2188,6 +2188,17 @@ impl Validate for GetSecretParams {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GetSecretsKeyParams {
+}
+
+impl Validate for GetSecretsKeyParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct GetServiceLogsParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cursor: Option<String>,
@@ -3760,6 +3771,17 @@ pub type ReplaceSecretRequest = SecretPatch;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReplaceSecretsKeyParams {
+}
+
+impl Validate for ReplaceSecretsKeyParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReportAppParams {
     pub organisation_id: Id,
     pub project_id: Id,
@@ -4983,6 +5005,52 @@ pub enum RegisterRecoveryKeyResponse {
 }
 
 impl RegisterRecoveryKeyResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::NoContent => 204,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::NoContent => Ok(None),
+        }
+    }
+}
+
+/// The successes of `getSecretsKey`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum GetSecretsKeyResponse {
+    /// 200
+    Ok(SecretsRotationStatus),
+}
+
+impl GetSecretsKeyResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
+/// The successes of `replaceSecretsKey`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ReplaceSecretsKeyResponse {
+    /// 204
+    NoContent,
+}
+
+impl ReplaceSecretsKeyResponse {
     /// The HTTP status.
     pub fn status(&self) -> u16 {
         match self {
