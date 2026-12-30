@@ -34,27 +34,33 @@ running_tasks() {
     printf "%d\n" "$count"
   ' </dev/null
 }
-# How many containers each container host runs, for a failure report.
+# How many containers each container host runs, such as "n4:0,n5:3,n6:3".
 task_counts() {
-  local address slot=0 counts=''
+  local address slot=0 counts='' count
   while read -r address _; do
     slot=$((slot + 1))
-    if ((slot > 3)); then counts+="${counts:+,}n$slot:$(running_tasks "$address" 2>/dev/null || printf '?')"; fi
+    if ((slot <= 3)); then continue; fi
+    count=$(running_tasks "$address") && [[ $count =~ ^[0-9]+$ ]] || return
+    counts+="${counts:+,}n$slot:$count"
   done <"$CVL_TEST_TMP/nodes.tsv"
   printf '%s' "$counts"
 }
-tasks_match_placement() {
-  local placements address node expected slot=0 total=0
-  placements=$({ cli service show "$high_app" && cli service show "$low_app"; } | jq -sce '
-    [.[].replicaSteps[] | select(.remotePlacement.state == "placed") | .remotePlacement.nodeId]') || return
-  while read -r address node; do
+# How many copies control placed on each of them, in the same form.
+placed_counts() {
+  local documents node slot=0 counts='' count
+  documents=$(cli service show "$high_app" && cli service show "$low_app") || return
+  while read -r _ node; do
     slot=$((slot + 1))
     if ((slot <= 3)); then continue; fi
-    expected=$(jq -er --arg node "$node" '[.[] | select(. == $node)] | length' <<<"$placements") || return
-    [[ $(running_tasks "$address") == "$expected" ]] || return 1
-    total=$((total + expected))
+    count=$(jq -sr --arg node "$node" '[.[].replicaSteps[].remotePlacement |
+      select(.state == "placed" and .nodeId == $node)] | length' <<<"$documents") || return
+    counts+="${counts:+,}n$slot:$count"
   done <"$CVL_TEST_TMP/nodes.tsv"
-  [[ $total == 6 ]]
+  printf '%s' "$counts"
+}
+# True for six containers in total and none on the machine that was removed.
+six_elsewhere() {
+  [[ ,$1, == *",n$lost_slot:0,"* ]] && awk -F'[:,]' '{for (i=2; i<=NF; i+=2) sum+=$i} END {exit sum != 6}' <<<"$1"
 }
 scenario() {
   : "${CVL_POWER:?}"
@@ -156,28 +162,41 @@ scenario() {
   }
   no_duplicates() {
     # Longer than the lease of a start, which is 90 seconds.
-    local samples=0 until=$((SECONDS + 100)) pid
+    local samples=0 unanswered=0 until=$((SECONDS + 100)) pid seen placed
     if ! pid=$(executor_pid) || ((pid == 0)); then
       printf 'executor=not_running samples=0'
       return 1
     fi
     while ((SECONDS < until)); do
-      if ! recovered; then
-        printf 'copies=not_on_other_nodes samples=%d' "$samples"
+      # The hosts say what runs, also while control cannot answer.
+      if ! seen=$(task_counts); then
+        printf 'containers=unreadable samples=%d' "$samples"
         return 1
       fi
-      if ! tasks_match_placement; then
-        printf 'tasks=%s samples=%d' "$(task_counts)" "$samples"
+      if ! six_elsewhere "$seen"; then
+        printf 'running=%s samples=%d' "$seen" "$samples"
         return 1
       fi
-      samples=$((samples + 1))
+      if placed=$(placed_counts); then
+        if [[ $seen != "$placed" ]]; then
+          printf 'running=%s placed=%s samples=%d' "$seen" "$placed" "$samples"
+          return 1
+        fi
+        samples=$((samples + 1))
+      else
+        unanswered=$((unanswered + 1))
+      fi
       sleep 2
     done
-    if ((samples < 10)) || [[ $(executor_pid) != "$pid" ]]; then
+    if [[ $(executor_pid) != "$pid" ]]; then
       printf 'executor=restarted samples=%d' "$samples"
       return 1
     fi
-    printf 'executor_running=1 watched_seconds=100 samples=%d tasks_before_loss=%d copies_on_removed_node=0 ready_replicas=6' "$samples" "$initial_tasks"
+    if ((samples < 10 || unanswered > samples)) || ! wait_for 15 recovered; then
+      printf 'samples=%d control_unanswered=%d' "$samples" "$unanswered"
+      return 1
+    fi
+    printf 'executor_running=1 watched_seconds=100 samples=%d control_unanswered=%d tasks_before_loss=%d copies_on_removed_node=0 ready_replicas=6' "$samples" "$unanswered" "$initial_tasks"
   }
   check 'abrupt loss with continuous requests' continuous_requests "$scratch/requests" "$power_at" "$end_at" || true
   if ((restored > 0)); then
