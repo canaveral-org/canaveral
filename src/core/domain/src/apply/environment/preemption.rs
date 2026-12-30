@@ -253,9 +253,12 @@ pub(super) fn withdraw_request_hold(
     let Some(reference) = records::get(reader, &key)? else {
         return Ok(());
     };
-    match resolve_hold(reader, reference, at)? {
+    match resolve_stored_hold(reader, reference)? {
         // Clearing the hold also removes this index entry.
-        Some(hold) if triggered_by(&hold.trigger, value) => {
+        Some(hold)
+            if triggered_by(&hold.trigger, value)
+                && (hold.priority_node.is_some() || at < hold.expires_at) =>
+        {
             withdraw_hold(plan, reader, reference.node, hold)
         }
         // The entry names a hold that has gone, one past its expiry that the

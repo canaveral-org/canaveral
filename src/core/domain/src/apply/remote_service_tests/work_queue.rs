@@ -274,6 +274,15 @@ fn waiting_service_can_make_room_again_after_its_held_machine_is_lost() {
     let replacement = schedule_permanent(&mut before_expiry, service, 121).unwrap();
     assert_eq!(replacement.node_id, SECOND.node_id);
     assert_eq!(replacement.notices[0].request_id, other.id);
+    assert!(before_expiry
+        .get(&RecordKey::EphemeralHold(HOST.node_id))
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        sandbox_row(&before_expiry, &victim).state,
+        EphemeralState::Pausing
+    );
+    environment::check_invariants(&before_expiry).unwrap();
 
     maintenance::advance(&mut tx, hold.expires_at).unwrap();
     environment::maintain(&mut tx, hold.expires_at).unwrap();

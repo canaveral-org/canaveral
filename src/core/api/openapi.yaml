@@ -3569,7 +3569,7 @@ components:
       - token
       type: object
     GivesWay:
-      description: The most that work on this level gives up for work on a higher level that has no room. Each includes the ones before it. Models can be unloaded, sandboxes, desktops and browsers can be paused, and everything else has to be stopped.
+      description: The most that work on this level gives up for work on a higher level that has no room. Each includes the ones before it. Unload unloads models and pauses sandboxes with their files kept. Pause also allows desktops and browsers to be paused. Everything else has to be stopped.
       enum:
       - nothing
       - unload

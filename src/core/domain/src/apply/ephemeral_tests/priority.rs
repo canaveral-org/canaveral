@@ -278,6 +278,157 @@ fn a_machine_kept_for_older_work_does_not_avert_a_priority_pause() {
 }
 
 #[test]
+fn a_machine_kept_for_older_work_is_excluded_from_pause_selection() {
+    let (mut tx, owner) = sandbox_world(2);
+    let mut host = fixture_node(&tx, HOST);
+    host.cluster.budgets.ephemeral.disk_bytes = 3 * SANDBOX[2];
+    put_node(&mut tx, host);
+    let mut host = offer(HOST, &[IMAGE]);
+    let small_offer = host.clone();
+    host.largest = amounts(SANDBOX.map(|part| 2 * part));
+    submit_spec(
+        &mut tx,
+        owner,
+        1,
+        EphemeralSpec {
+            queue_deadline: 1_000,
+            ..priority_spec(LevelKind::App, host.largest)
+        },
+    );
+    tick_until(&mut tx, 10 + KEEP_ROOM_AFTER_SECONDS - 5);
+    for (request, level) in [(2, LevelKind::App), (3, LevelKind::Sandbox)] {
+        submit_spec(
+            &mut tx,
+            owner,
+            request,
+            EphemeralSpec {
+                queue_deadline: 1_000,
+                ..priority_spec(level, amounts(SANDBOX))
+            },
+        );
+        ready(&mut tx, request, small_offer.clone());
+    }
+    submit_spec(
+        &mut tx,
+        owner,
+        4,
+        EphemeralSpec {
+            queue_deadline: 1_000,
+            ..priority_spec(LevelKind::App, amounts(SANDBOX))
+        },
+    );
+    // The older waiter cannot interrupt the running High sandbox.
+    // Without a reservation for it, the newer waiter can use the Normal one.
+    let hold = schedule(&mut tx.clone(), 20, vec![host.clone()]).unwrap();
+    assert_eq!(hold.notices[0].request_id, id(3));
+    tick_until(&mut tx, 10 + KEEP_ROOM_AFTER_SECONDS + 10);
+    assert_eq!(
+        environment::queue(&tx).unwrap().kept_for(),
+        &[request_state(&tx, PROJECT, id(1)).sequence]
+    );
+    assert!(schedule(&mut tx, 20, vec![host]).is_none());
+    assert_eq!(
+        request_state(&tx, PROJECT, id(3)).state,
+        EphemeralState::Ready
+    );
+}
+
+#[test]
+fn a_waiting_sandbox_replaces_its_fenced_hold_and_cancellation_withdraws_it() {
+    let mut random = [0; 8];
+    getrandom::fill(&mut random).unwrap();
+    let mut rng = Rng(u64::from_le_bytes(random));
+    for cancel in [None, Some(false), Some(true)] {
+        let (mut tx, owner) = sandbox_world(1);
+        let mut host = fixture_node(&tx, HOST);
+        host.cluster.budgets.ephemeral.disk_bytes = 2 * SANDBOX[2];
+        put_node(&mut tx, host);
+        second_host(&mut tx);
+        let mut other = fixture_node(&tx, SECOND);
+        other.inventory = fixture_node(&tx, HOST).inventory;
+        put_node(&mut tx, other);
+        let hosts = if rng.next(2) == 0 {
+            [HOST, SECOND]
+        } else {
+            [SECOND, HOST]
+        };
+        let [first, second] = hosts.map(|node| offer(node, &[IMAGE]));
+        for (request, offer) in [(1, &first), (2, &second)] {
+            submit_priority(
+                &mut tx,
+                owner,
+                request,
+                LevelKind::Sandbox,
+                amounts(SANDBOX),
+            );
+            ready(&mut tx, request, offer.clone());
+        }
+        submit_priority(&mut tx, owner, 3, LevelKind::App, amounts(SANDBOX));
+        let original = schedule(&mut tx, 20, vec![first.clone()]).unwrap();
+        assert_eq!(original.notices[0].request_id, id(1));
+        let mut fenced = fixture_node(&tx, hosts[0]);
+        fenced.cluster.placement.fenced = true;
+        put_node(&mut tx, fenced.clone());
+        let at = now(&tx);
+        let cancel_waiter = |tx: &mut MemoryTransaction| {
+            state(
+                send(
+                    tx,
+                    owner,
+                    22,
+                    at,
+                    Mutation::CancelEphemeral {
+                        project: PROJECT,
+                        request_id: id(3),
+                        generation: LIVE,
+                    },
+                ),
+                EphemeralState::Cancelled,
+            );
+        };
+        let deadline = if cancel == Some(false) {
+            cancel_waiter(&mut tx);
+            original.notices[0].deadline
+        } else {
+            let mut offers = vec![first, second];
+            if rng.next(2) == 0 {
+                offers.reverse();
+            }
+            let replacement = schedule(&mut tx, 21, offers).unwrap();
+            assert_ne!(replacement.hold_id, original.hold_id);
+            assert_eq!(replacement.node_id, hosts[1].node_id);
+            assert_eq!(replacement.notices[0].request_id, id(2));
+            environment::check_invariants(&tx).unwrap();
+            if cancel == Some(true) {
+                cancel_waiter(&mut tx);
+            }
+            replacement.notices[0].deadline
+        };
+        assert_eq!(recorded_hold_id(&tx, hosts[0].node_id), None);
+        assert_eq!(
+            request_state(&tx, PROJECT, id(1)).state,
+            EphemeralState::Ready
+        );
+        fenced.cluster.placement.fenced = false;
+        put_node(&mut tx, fenced);
+        tick_until(&mut tx, deadline);
+        environment::check_invariants(&tx).unwrap();
+        assert_eq!(
+            request_state(&tx, PROJECT, id(1)).state,
+            EphemeralState::Ready
+        );
+        assert_eq!(
+            request_state(&tx, PROJECT, id(2)).state,
+            if cancel.is_some() {
+                EphemeralState::Ready
+            } else {
+                EphemeralState::Pausing
+            }
+        );
+    }
+}
+
+#[test]
 fn automatic_resume_yields_to_higher_sandboxes_that_can_make_room() {
     for possible in [true, false] {
         let (mut tx, owner) = sandbox_world(2);
@@ -356,6 +507,136 @@ fn automatic_resume_yields_to_higher_sandboxes_that_can_make_room() {
             assert!(schedule(&mut tx, 24, vec![offer]).is_none());
         }
     }
+}
+
+fn varied_sandboxes(
+    count: u64,
+    level: crate::LevelId,
+) -> (MemoryTransaction, Actor, EphemeralOffer) {
+    let (mut tx, owner) = sandbox_world(count);
+    let mut host = fixture_node(&tx, HOST);
+    host.inventory = inventory([32, 1 << 30, 1 << 30, 0], AT);
+    host.cluster.budgets.ephemeral = amounts([count * 1_000, 180 << 20, 32 * 512, 0]);
+    put_node(&mut tx, host);
+    let mut offer = offer(HOST, &[IMAGE]);
+    offer.largest = amounts([8_000, 20 << 20, 8 * 512, 0]);
+    let mut random = [0; 8];
+    getrandom::fill(&mut random).unwrap();
+    let seed = u64::from_le_bytes(random);
+    eprintln!("priority victim order seed {seed}");
+    let offset = Rng(seed).next(count);
+    for request in 1..=count {
+        let memory = (request + offset) % count + 1;
+        submit_spec(
+            &mut tx,
+            owner,
+            request,
+            EphemeralSpec {
+                level: Some(level),
+                ..priority_spec(LevelKind::Sandbox, amounts([1_000, memory << 20, 512, 0]))
+            },
+        );
+        ready(&mut tx, request, offer.clone());
+    }
+    (tx, owner, offer)
+}
+
+#[test]
+fn exhausting_a_high_search_leaves_trials_for_normal_work() {
+    let (mut tx, owner, offer) = varied_sandboxes(16, LOW);
+    submit_priority(
+        &mut tx,
+        owner,
+        17,
+        LevelKind::App,
+        amounts([8_000, 8 << 20, 8 * 512, 0]),
+    );
+    submit_priority(&mut tx, owner, 18, LevelKind::Sandbox, amounts(SANDBOX));
+    let hold = schedule(&mut tx, 20, vec![offer]).unwrap();
+    assert_eq!(hold.notices.len(), 1);
+    assert_eq!(
+        request_state(&tx, PROJECT, id(18)).state,
+        EphemeralState::Waiting
+    );
+    let View::WorkQueue(queue) =
+        read_at_ten(&tx, owner, QueryKind::ProjectWorkQueue(PROJECT)).unwrap()
+    else {
+        panic!("missing work queue");
+    };
+    assert!(queue.waiting.iter().any(|entry| {
+        entry.work.id == Some(id(17)) && entry.reason == WaitReason::InterruptionSearchLimit
+    }));
+    environment::check_invariants(&tx).unwrap();
+}
+
+#[test]
+fn an_exhausted_search_does_not_block_automatic_resume() {
+    let (mut tx, owner, offer) = varied_sandboxes(17, NORMAL);
+    submit_priority(&mut tx, owner, 18, LevelKind::App, amounts(SANDBOX));
+    let hold = schedule(&mut tx, 30, vec![offer.clone()]).unwrap();
+    let notice = &hold.notices[0];
+    tick_until(&mut tx, notice.deadline);
+    paused(&mut tx, 31, notice);
+    let high = ready(&mut tx, 18, offer.clone());
+    let at = now(&tx);
+    send(
+        &mut tx,
+        HOST_ACTOR,
+        32,
+        at,
+        Mutation::FailEphemeral {
+            project: PROJECT,
+            request_id: id(18),
+            generation: LIVE,
+            lease_id: high,
+        },
+    );
+
+    // There is room for the paused sandbox. Each High request would need
+    // seven more pauses, after trying every set of six or fewer victims.
+    for request in 19..=21 {
+        submit_priority(
+            &mut tx,
+            owner,
+            request,
+            LevelKind::App,
+            amounts([8_000, 8 << 20, 8 * 512, 0]),
+        );
+    }
+    assert!(schedule(&mut tx, 33, vec![offer.clone()]).is_none());
+    let View::WorkQueue(queue) = read_as(&tx, owner, QueryKind::ProjectWorkQueue(PROJECT)).unwrap()
+    else {
+        panic!("missing work queue");
+    };
+    for request in 19..=21 {
+        assert!(queue.waiting.iter().any(|entry| {
+            entry.work.id == Some(id(request))
+                && entry.reason == WaitReason::InterruptionSearchLimit
+        }));
+    }
+    state(
+        send(
+            &mut tx,
+            CONTROL_ACTOR,
+            34,
+            at,
+            Mutation::AdmitResumedEphemeral {
+                project: PROJECT,
+                request_id: notice.request_id,
+                generation: notice.generation,
+                offers: vec![offer],
+            },
+        ),
+        EphemeralState::Admitted,
+    );
+    assert_eq!(
+        request_state(&tx, PROJECT, notice.request_id)
+            .lease
+            .unwrap()
+            .id,
+        notice.lease_id
+    );
+    environment::check_invariants(&tx).unwrap();
 }
 
 #[test]

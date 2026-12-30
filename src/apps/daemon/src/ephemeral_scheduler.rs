@@ -23,6 +23,11 @@ const SILENCE: Duration = Duration::from_secs(15);
 /// longer gap it was itself stopped and could not hear them.
 const STALLED: Duration = Duration::from_secs(10);
 
+// A resume can still lose room after the expiry read or yield to higher
+// work at apply time. Retry after a short delay, keeping other hosts eligible.
+const RESUME_BACKOFF: Duration = Duration::from_secs(5);
+const MAX_RESUME_BACKOFFS: usize = 64;
+
 /// What nodes last said and when they polled. Nothing here is committed.
 #[derive(Default)]
 pub struct Offers(Mutex<Observations>);
@@ -117,6 +122,7 @@ impl Observations {
 #[derive(Default)]
 pub struct Scheduler {
     expiry: EphemeralExpiryCursor,
+    resume_backoffs: BTreeMap<NodeActor, (EphemeralExpiryTarget, tokio::time::Instant)>,
 }
 
 pub trait Control: Sync {
@@ -195,7 +201,8 @@ impl Scheduler {
         };
         let (expired, retention_extended) = expire(control, actor, &page.due).await?;
         self.expiry = page.next;
-        let admission = if resume(control, actor, &page.resuming).await? {
+        let admission = if resume(control, actor, &page.resuming, &mut self.resume_backoffs).await?
+        {
             Admission::Resumed
         } else {
             admit(control, actor).await?
@@ -256,15 +263,24 @@ async fn resume(
     control: &impl Control,
     actor: Actor,
     targets: &[(EphemeralExpiryTarget, NodeActor)],
+    backoffs: &mut BTreeMap<NodeActor, (EphemeralExpiryTarget, tokio::time::Instant)>,
 ) -> Result<bool, Failure> {
+    let now = tokio::time::Instant::now();
+    backoffs.retain(|_, (_, retry_at)| now < *retry_at);
     if targets.is_empty() {
         return Ok(false);
     }
     let offers = control.offers();
-    for (target, _) in targets
+    for (target, node) in targets
         .iter()
         .filter(|(_, node)| offers.iter().any(|offer| offer.node == *node))
     {
+        if backoffs
+            .get(node)
+            .is_some_and(|(previous, _)| target == previous)
+        {
+            continue;
+        }
         let resumed = Mutation::AdmitResumedEphemeral {
             project: target.project,
             request_id: target.request_id,
@@ -277,11 +293,15 @@ async fn resume(
             {
                 return Ok(true);
             }
-            Applied::Rejected(
-                ErrorCode::EphemeralAdmissionChanged
-                | ErrorCode::EphemeralTransition
-                | ErrorCode::NotFound,
-            ) => {}
+            Applied::Rejected(ErrorCode::EphemeralAdmissionChanged) => {
+                if backoffs.len() < MAX_RESUME_BACKOFFS || backoffs.contains_key(node) {
+                    backoffs.insert(
+                        *node,
+                        (*target, tokio::time::Instant::now() + RESUME_BACKOFF),
+                    );
+                }
+            }
+            Applied::Rejected(ErrorCode::EphemeralTransition | ErrorCode::NotFound) => {}
             Applied::Rejected(code) => return Err(Failure::Rejected(code)),
             _ => return Err(StoreError::Corrupt.into()),
         }

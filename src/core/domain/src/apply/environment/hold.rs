@@ -53,9 +53,8 @@ pub struct Victim {
 }
 
 /// Every index that points at a hold (the deadline index and the trigger
-/// index) stores this pair. [`resolve_hold`] is the only way a command follows
-/// one (the sweep and the invariant check use [`resolve_stored_hold`]), so an
-/// entry left over from an earlier hold never reaches a later one.
+/// index) stores this pair, so an entry left over from an earlier hold never
+/// reaches a later one.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct HoldRef {
     pub(super) node: Uuid,
@@ -72,16 +71,13 @@ impl HoldRef {
 }
 
 /// The hold row stored for a node, whether or not its expiry has passed.
-/// Only the expiry sweep, victim selection (which must not overwrite a row
-/// the sweep has yet to clear) and the invariant check read holds this way.
-/// Every command that acts through a hold uses [`active_hold`] or
-/// [`resolve_hold`].
+/// A command that uses a reservation for placement reads [`active_hold`] or
+/// [`resolve_hold`], since a stored hold may already be out of force.
 pub(super) fn stored_hold(reader: &impl Reader, node: Uuid) -> StorageResult<Option<Hold>> {
     records::get(reader, &HoldKey::new(node))
 }
 
-/// The stored hold a reference names, expired or not. For the sweep and the
-/// invariant check only.
+/// The stored hold a reference names, expired or not.
 pub(super) fn resolve_stored_hold(
     reader: &impl Reader,
     reference: HoldRef,
@@ -251,6 +247,22 @@ pub(super) fn withdraw_hold(
         put_request(plan, value)?;
     }
     clear_hold(plan, reader, node, &hold)?;
+    Ok(())
+}
+
+/// Remove the old reservation and its notices before the same trigger takes
+/// another host. A fenced host may still have the row even though its hold
+/// is no longer in force.
+pub(super) fn withdraw_replaced_hold(
+    plan: &mut Plan,
+    reader: &impl Reader,
+    reference: Option<HoldRef>,
+) -> Decision<()> {
+    if let Some(reference) = reference {
+        if let Some(hold) = resolve_stored_hold(reader, reference)? {
+            withdraw_hold(plan, reader, reference.node, hold)?;
+        }
+    }
     Ok(())
 }
 

@@ -987,30 +987,25 @@ pub(in crate::apply) fn prepare(
                         .collect::<StorageResult<_>>()?,
                 };
                 let reference = HoldRef::of(node, &hold);
-                // An expired hold for the same trigger can still be recorded
-                // on another node, awaiting the sweep. The trigger index now
-                // names this hold, and clearing the old one leaves it alone.
                 if let EphemeralPreemption::HigherPriority {
                     project,
                     request_id,
                     ..
                 } = trigger
                 {
-                    records::stage(
-                        &mut plan,
-                        TriggerKey::new(request_object(*project, *request_id)),
-                        reference,
-                    );
+                    let key = TriggerKey::new(request_object(*project, *request_id));
+                    if priority {
+                        withdraw_replaced_hold(&mut plan, reader, records::get(reader, &key)?)?;
+                    }
+                    records::stage(&mut plan, key, reference);
                 }
                 if let EphemeralPreemption::PermanentPriority {
                     object, replica, ..
                 } = trigger
                 {
-                    records::stage(
-                        &mut plan,
-                        PlacementKey::new(permanent_assignment(*object, *replica)),
-                        reference,
-                    );
+                    let key = PlacementKey::new(permanent_assignment(*object, *replica));
+                    withdraw_replaced_hold(&mut plan, reader, records::get(reader, &key)?)?;
+                    records::stage(&mut plan, key, reference);
                 }
                 plan.put(
                     RecordKey::Subject(Subject::Object(hold.expiry_key())),

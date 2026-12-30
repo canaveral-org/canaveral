@@ -990,6 +990,87 @@ async fn a_resumed_environment_that_never_starts_is_paused_again_at_its_deadline
     assert_eq!(kept.unwrap().resumed_until, lease.resumed_until);
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_refused_resume_waits_before_proposing_the_same_request_again() {
+    let mut scheduler = Scheduler::default();
+    let mut fixture = Fixture::new(2).await;
+    let project = fixture.project(100).await;
+    let target = fixture.enqueue(project, 50).await;
+    fixture.offer_for(target).await;
+    assert_eq!(
+        scheduler.step(&fixture).await.unwrap().admission,
+        Admission::Admitted
+    );
+    let lease_id = fixture.request(target).await.1.unwrap().id;
+    fixture.pause_and_resume(target, lease_id).await;
+
+    // Let another request take both CPUs after the expiry read, while there
+    // is still disk for the paused environment.
+    fixture.slot.cpu_millicores *= 2;
+    let other = fixture.enqueue(project, 51).await;
+    fixture.offer_for(other).await;
+    let actor = Actor::Node(NODE);
+    let View::EphemeralAdmission(Some(expected)) = read(
+        &fixture,
+        actor,
+        QueryKind::PlanOfferedEphemeral(fixture.offers()),
+    )
+    .await
+    .unwrap() else {
+        panic!("no competing admission");
+    };
+    assert_eq!(expected.request_id, other.request_id);
+    let competing_lease = Uuid::new_v4();
+    *fixture.before_commit.get_mut().unwrap() = Some(command(
+        actor,
+        None,
+        Mutation::AdmitOfferedEphemeral {
+            expected,
+            lease_id: competing_lease,
+        },
+    ));
+    assert_eq!(
+        scheduler.step(&fixture).await.unwrap().admission,
+        Admission::NoCandidate
+    );
+    assert!(matches!(
+        fixture.proposals.get_mut().unwrap().pop(),
+        Some(Mutation::AdmitResumedEphemeral { request_id, .. }) if request_id == target.request_id
+    ));
+    let failed = fixture
+        .store
+        .propose(command(
+            actor,
+            None,
+            Mutation::FailEphemeral {
+                project,
+                request_id: other.request_id,
+                generation: other.generation,
+                lease_id: competing_lease,
+            },
+        ))
+        .await
+        .unwrap();
+    assert!(matches!(
+        failed,
+        Outcome::V1(Applied::Resource(_) | Applied::Recorded { .. })
+    ));
+
+    tokio::time::advance(Duration::from_secs(1)).await;
+    let proposals = fixture.proposals.get_mut().unwrap().len();
+    assert_eq!(
+        scheduler.step(&fixture).await.unwrap().admission,
+        Admission::NoCandidate
+    );
+    assert_eq!(fixture.proposals.get_mut().unwrap().len(), proposals);
+    tokio::time::advance(RESUME_BACKOFF).await;
+    assert_eq!(
+        scheduler.step(&fixture).await.unwrap().admission,
+        Admission::Resumed
+    );
+    assert_eq!(fixture.request(target).await.1.unwrap().id, lease_id);
+}
+
 /// A node that has no place for a new microVM still offers to start its paused
 /// ones: they already have a place.
 #[tokio::test]

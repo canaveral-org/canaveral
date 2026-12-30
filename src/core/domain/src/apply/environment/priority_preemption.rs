@@ -30,15 +30,16 @@ pub(super) fn schedule(
         });
     }
     let direct = choose_offered(reader, at, offers)?;
-    let levels = mutation::levels::levels(reader)?;
     let nodes = queue::nodes(reader)?;
-    let offers = queue::Offers(Some(offers));
-    let kept = queue::offered_kept(reader, at, &nodes, offers)?;
-    let (line, _) = line(reader, None, at, MAX_REQUESTS)?;
-    let notice_by = notice_deadline(at)?;
+    let work = OfferedSearch::new(
+        reader,
+        at,
+        offers,
+        &nodes,
+        mutation::levels::levels(reader)?,
+    )?;
     let mut notes = Vec::new();
-    let mut remaining = MAX_TRIALS;
-    for (index, entry) in line.iter().enumerate() {
+    for (entry, allowance) in work.requests() {
         let value = &entry.request;
         if direct.is_some_and(|direct| {
             (direct.project, direct.request_id, direct.generation)
@@ -46,69 +47,16 @@ pub(super) fn schedule(
         }) {
             break;
         }
-        let trigger = EphemeralPreemption::HigherPriority {
-            project: value.project,
-            request_id: value.id,
-            generation: value.generation,
+        let Some(result) = work.search(reader, entry, allowance, None)? else {
+            continue;
         };
-        if entry.limited || value.spec.queue_deadline <= notice_by {
-            continue;
-        }
-        if let Some(reference) = records::get(
-            reader,
-            &TriggerKey::new(request_object(value.project, value.id)),
-        )? {
-            if resolve_hold(reader, reference, at)?.is_some() {
-                continue;
-            }
-        }
-        let placement = value.spec.placement(value.project);
-        let peers = line[index..].partition_point(|peer| peer.rank == entry.rank);
-        let mut search = Search::new(remaining / peers);
-        let mut best: Option<Scheduled> = None;
-        for (node, ledger) in &nodes {
-            if search.exhausted {
-                break;
-            }
-            if stored_hold(reader, node.id)?.is_some()
-                || !offers.include(node, value)
-                || kept
-                    .as_ref()
-                    .is_some_and(|kept| kept.excludes(node.id, value, entry.rank))
-            {
-                continue;
-            }
-            let host = PlacementNode { node, ledger };
-            let Room::AfterInterruption(victims) = on_host(
-                reader,
-                at,
-                &levels,
-                entry.rank,
-                host,
-                &placement,
-                &mut search,
-            )?
-            else {
-                continue;
-            };
-            if best
-                .as_ref()
-                .is_none_or(|best| (victims.len(), node.id) < (best.count(), best.node))
-            {
-                best = Some(Scheduled::new(trigger.clone(), node.id, victims));
-            }
-        }
-        remaining -= search.trials;
         let object = request_object(value.project, value.id);
-        if search_limited(reader, object)? != search.exhausted {
-            notes.push((object, search.exhausted));
+        if search_limited(reader, object)? != result.search.exhausted {
+            notes.push((object, result.search.exhausted));
         }
-        if search.exhausted {
-            continue;
-        }
-        if best.is_some() {
+        if result.selected.is_some() {
             return Ok(Schedule {
-                selected: best,
+                selected: result.selected,
                 search_limits: notes,
             });
         }
@@ -117,6 +65,128 @@ pub(super) fn schedule(
         selected: None,
         search_limits: notes,
     })
+}
+
+struct OfferedSearch<'a> {
+    at: Timestamp,
+    notice_by: Timestamp,
+    offers: queue::Offers<'a>,
+    nodes: &'a queue::Nodes,
+    levels: PriorityLevels,
+    kept: Option<queue::Kept>,
+    line: Vec<queue::InLine>,
+}
+
+struct Searched {
+    selected: Option<Scheduled>,
+    search: Search,
+    resume_yields: bool,
+}
+
+impl<'a> OfferedSearch<'a> {
+    fn new(
+        reader: &impl Reader,
+        at: Timestamp,
+        offers: &'a [EphemeralOffer],
+        nodes: &'a queue::Nodes,
+        levels: PriorityLevels,
+    ) -> Decision<Self> {
+        let offers = queue::Offers(Some(offers));
+        let kept = queue::offered_kept(reader, at, nodes, offers)?;
+        let (line, _) = line(reader, None, at, MAX_REQUESTS)?;
+        Ok(Self {
+            at,
+            notice_by: notice_deadline(at)?,
+            offers,
+            nodes,
+            levels,
+            kept,
+            line,
+        })
+    }
+
+    /// Divide the total among represented levels, then among requests on
+    /// each level. A request can neither spend another's trials nor borrow
+    /// trials from work outside the part of the queue a caller needs to see.
+    fn requests(&self) -> impl Iterator<Item = (&queue::InLine, usize)> {
+        let levels = self.line.chunk_by(|a, b| a.rank == b.rank);
+        let per_level = MAX_TRIALS / levels.clone().count().max(1);
+        levels.flat_map(move |level| {
+            let allowance = per_level / level.len();
+            level.iter().map(move |entry| (entry, allowance))
+        })
+    }
+
+    fn search(
+        &self,
+        reader: &impl Reader,
+        entry: &queue::InLine,
+        allowance: usize,
+        resuming_on: Option<Uuid>,
+    ) -> Decision<Option<Searched>> {
+        let value = &entry.request;
+        if entry.limited || value.spec.queue_deadline <= self.notice_by {
+            return Ok(None);
+        }
+        let object = request_object(value.project, value.id);
+        if let Some(reference) = records::get(reader, &TriggerKey::new(object))? {
+            if resolve_hold(reader, reference, self.at)?.is_some() {
+                return Ok(None);
+            }
+        }
+        let trigger = EphemeralPreemption::HigherPriority {
+            project: value.project,
+            request_id: value.id,
+            generation: value.generation,
+        };
+        let placement = value.spec.placement(value.project);
+        let mut search = Search::new(allowance);
+        let mut selected: Option<Scheduled> = None;
+        let mut fits_on_resume_host = false;
+        let mut returning_on_resume_host = false;
+        for (node, ledger) in self.nodes {
+            if search.exhausted {
+                break;
+            }
+            if stored_hold(reader, node.id)?.is_some()
+                || !self.offers.include(node, value)
+                || self
+                    .kept
+                    .as_ref()
+                    .is_some_and(|kept| kept.excludes(node.id, value, entry.rank))
+            {
+                continue;
+            }
+            let resuming_here = resuming_on == Some(node.id);
+            let host = PlacementNode { node, ledger };
+            match on_host(
+                reader,
+                self.at,
+                &self.levels,
+                entry.rank,
+                host,
+                &placement,
+                &mut search,
+            )? {
+                Room::AfterInterruption(victims) => {
+                    fits_on_resume_host |= resuming_here;
+                    if selected
+                        .as_ref()
+                        .is_none_or(|best| (victims.len(), node.id) < (best.count(), best.node))
+                    {
+                        selected = Some(Scheduled::new(trigger.clone(), node.id, victims));
+                    }
+                }
+                Room::Now | Room::Returning => returning_on_resume_host |= resuming_here,
+                Room::Blocked => {}
+            }
+        }
+        Ok(Some(Searched {
+            selected: selected.filter(|_| !search.exhausted),
+            resume_yields: returning_on_resume_host || (fits_on_resume_host && !search.exhausted),
+            search,
+        }))
+    }
 }
 
 pub(in crate::apply) fn offered(
@@ -172,8 +242,7 @@ pub(super) fn offered_before_resume(
     if rank == 0 {
         return Ok(false);
     }
-    let host = PlacementNode { node, ledger };
-    let mut search = Search::new(MAX_TRIALS);
+    let mut remaining = MAX_TRIALS;
     if waiting(reader)? != 0 {
         if let Some(next) = queue::choose_offered_on(reader, at, offers, node.id)? {
             let next = lifecycle::live(reader, next.project, next.request_id, next.generation)?;
@@ -182,46 +251,18 @@ pub(super) fn offered_before_resume(
                 return Ok(true);
             }
         }
-        let offers = queue::Offers(Some(offers));
-        let kept = queue::offered_kept(reader, at, &nodes, offers)?;
-        let (line, _) = line(reader, None, at, MAX_REQUESTS)?;
-        let notice_by = notice_deadline(at)?;
-        for entry in line.into_iter().take_while(|entry| entry.rank < rank) {
-            let value = entry.request;
-            if entry.limited
-                || value.spec.queue_deadline <= notice_by
-                || !offers.include(node, &value)
-                || kept
-                    .as_ref()
-                    .is_some_and(|kept| kept.excludes(node.id, &value, entry.rank))
-            {
-                continue;
-            }
-            if let Some(reference) = records::get(
-                reader,
-                &TriggerKey::new(request_object(value.project, value.id)),
-            )? {
-                if resolve_hold(reader, reference, at)?.is_some() {
-                    continue;
+        let work = OfferedSearch::new(reader, at, offers, &nodes, levels)?;
+        for (entry, allowance) in work.requests().take_while(|(entry, _)| entry.rank < rank) {
+            if let Some(result) = work.search(reader, entry, allowance, Some(node.id))? {
+                if result.resume_yields {
+                    return Ok(true);
                 }
-            }
-            let placement = value.spec.placement(value.project);
-            if on_host(
-                reader,
-                at,
-                &levels,
-                entry.rank,
-                host,
-                &placement,
-                &mut search,
-            )?
-            .can_start()
-            {
-                return Ok(true);
+                remaining -= result.search.trials;
             }
         }
     }
-    compose::permanent_before_resume(reader, host, at, rank, &mut search)
+    let host = PlacementNode { node, ledger };
+    compose::permanent_before_resume(reader, host, at, rank, &mut Search::new(remaining))
 }
 
 fn notice_deadline(at: Timestamp) -> Decision<Timestamp> {
