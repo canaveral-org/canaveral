@@ -2,6 +2,8 @@
 //! who is only a member it is the one screen about them. An admin also gets
 //! what an app needs from them, and can look at it as a member does.
 
+use std::collections::HashMap;
+
 use canaveral_sdk::types::{AppState, Id};
 use gpui_kit::{
     div, AnyElement, App, AppContext as _, ClickEvent, Context, ElementId, Entity,
@@ -11,7 +13,7 @@ use gpui_kit::{
 
 use super::{change_dialog::ChangeDialog, sending::Sending, show_app::TileEditor};
 use crate::{
-    api::{self, Live, MutationId, Mutations, Session},
+    api::{self, Live, LocalPortState, LocalPorts, MutationId, Mutations, Session},
     kit::{self, AppTile},
     model::{
         apps::{self, Opening, ProjectApps, Tile},
@@ -36,7 +38,7 @@ pub struct DashboardScreen {
     sent: Option<(ElementId, Id)>,
     /// The app whose tile an admin changes, from when they choose to.
     changing: Option<(Id, Entity<TileEditor>, Subscription)>,
-    _observing: [Subscription; 3],
+    _observing: [Subscription; 4],
 }
 
 impl DashboardScreen {
@@ -49,6 +51,7 @@ impl DashboardScreen {
             _observing: [
                 cx.observe(&session, |this, _, cx| this.follow(cx)),
                 cx.observe(&projects, |this, _, cx| this.read(cx)),
+                cx.observe(&LocalPorts::global(cx), |_, _, cx| cx.notify()),
                 cx.observe(&mutations, |this, _, cx| {
                     if this.sending.settled(cx) {
                         cx.notify();
@@ -99,11 +102,45 @@ impl DashboardScreen {
     /// Someone who no longer chooses what members see has no other view to come
     /// back from.
     fn read(&mut self, cx: &mut Context<Self>) {
-        let projects = self.projects.read(cx).state();
+        let live = self.projects.read(cx);
+        let projects = live.state();
         let answered = projects.has_answered();
-        let mut projects = projects.loaded().into_iter().flatten();
-        if answered && !projects.any(|project| project.apps.manages) {
+        let loaded = projects.items();
+        if answered
+            && !loaded
+                .into_iter()
+                .flatten()
+                .any(|project| project.apps.manages)
+        {
             self.as_member = false;
+        }
+        if loaded.is_some() || live.refused() {
+            let shown: HashMap<_, _> = loaded
+                .into_iter()
+                .flatten()
+                .flat_map(|project| {
+                    project.apps.items.iter().filter_map(|app| {
+                        let port = app.port.clone()?;
+                        let works = matches!(apps::opening(app), Opening::Private(_));
+                        Some((place(Tile { project, app }), (port, works)))
+                    })
+                })
+                .collect();
+            let closed = LocalPorts::global(cx).update(cx, |ports, cx| {
+                ports.keep_apps(
+                    |place, port| {
+                        let (shown, works) = shown.get(&place)?;
+                        (shown == port).then_some(*works)
+                    },
+                    cx,
+                )
+            });
+            if !closed.is_empty() {
+                kit::announce(
+                    &format!("{}. {}", closed.join(", "), words::DISCONNECTED),
+                    cx,
+                );
+            }
         }
         cx.notify();
     }
@@ -159,6 +196,90 @@ impl DashboardScreen {
         }
     }
 
+    fn private_actions(
+        &self,
+        tile: Tile,
+        port: &str,
+        works: bool,
+        notes: &mut Vec<String>,
+        actions: &mut Vec<AnyElement>,
+        cx: &Context<Self>,
+    ) -> Option<Wording> {
+        let service = place(tile);
+        let ports = LocalPorts::global(cx);
+        let state = ports.read(cx).state(service, port);
+        let (label, status, problem) = match state {
+            Some(LocalPortState::Opening) => (Some(words::OPEN), Some(words::CONNECTING), None),
+            Some(LocalPortState::Open { waiting, .. }) => (
+                Some(words::OPEN),
+                Some(
+                    waiting
+                        .as_ref()
+                        .map_or(words::CONNECTED, |why| why.what.as_ref()),
+                ),
+                None,
+            ),
+            Some(LocalPortState::Closed(why)) if works => {
+                (Some(crate::model::text::TRY_AGAIN), None, Some(why))
+            }
+            // Trying again has no use until the app works.
+            Some(LocalPortState::Closed(_)) => (None, Some(words::DISCONNECTED), None),
+            None => (Some(words::OPEN), None, None),
+        };
+        let may_open = works
+            || matches!(
+                state,
+                Some(LocalPortState::Open {
+                    waiting: Some(_),
+                    ..
+                })
+            );
+        if let Some(label) = label.filter(|_| may_open) {
+            let port = port.to_owned();
+            let app = tile.app.name.clone();
+            actions.push(
+                kit::open_button(
+                    control("open", tile),
+                    label,
+                    words::on(label, &app),
+                    move |_, _, cx| api::open_app_port(service, &port, app.clone(), cx),
+                )
+                .into_any_element(),
+            );
+        }
+        if matches!(
+            state,
+            Some(LocalPortState::Opening | LocalPortState::Open { .. })
+        ) {
+            let port = port.to_owned();
+            let app = tile.app.name.clone();
+            actions.push(
+                kit::action(
+                    control("close-connection", tile),
+                    words::DISCONNECT,
+                    Some(words::on(words::DISCONNECT, &app)),
+                    true,
+                    move |_, _, cx| {
+                        api::close_local_port(service, &port, cx);
+                        kit::announce(&format!("{app}. {}", words::DISCONNECTED), cx);
+                    },
+                )
+                .into_any_element(),
+            );
+        }
+        if let Some(status) = status {
+            notes.push(status.into());
+        }
+        actions.push(
+            kit::announcement(
+                control("connection-status", tile),
+                status.map_or_else(String::new, |status| format!("{}. {status}", tile.app.name)),
+            )
+            .into_any_element(),
+        );
+        problem.cloned()
+    }
+
     fn tile(&self, tile: Tile, favourite: bool, manages: bool, cx: &Context<Self>) -> AnyElement {
         let Tile { project, app } = tile;
         let now = project.apps.clock;
@@ -178,8 +299,15 @@ impl DashboardScreen {
                     .into_any_element(),
                 );
             }
+            Opening::Private(port) => {
+                problem = self.private_actions(tile, port, true, &mut notes, &mut actions, cx);
+            }
             Opening::NoAddress => notes.push(words::NO_ADDRESS.into()),
-            Opening::Unavailable => {}
+            Opening::Unavailable => {
+                if let Some(port) = app.port.as_deref() {
+                    problem = self.private_actions(tile, port, false, &mut notes, &mut actions, cx);
+                }
+            }
         }
         if manages {
             if let Some(report) = words::reported(app, now) {
@@ -194,7 +322,7 @@ impl DashboardScreen {
             if reading {
                 notes.push(words::READING_TARGETS.into());
             }
-            problem = editor.and_then(TileEditor::problem);
+            problem = editor.and_then(TileEditor::problem).cloned().or(problem);
             actions.push(
                 kit::action(
                     control("change", tile),
@@ -221,7 +349,7 @@ impl DashboardScreen {
             actions.push(self.sends("report", report, tile, api::report_app, cx));
         }
         if self.sent.as_ref().is_some_and(|(_, sent)| *sent == app.id) {
-            problem = self.sending.problem().or(problem);
+            problem = self.sending.problem().cloned().or(problem);
         }
         let (star, change): (_, Send) = if app.favourite {
             (words::NOT_FAVOURITE, |place, cx| {
@@ -248,7 +376,7 @@ impl DashboardScreen {
             state: words::state(app, now),
             project: favourite.then(|| project.name.clone()),
             notes,
-            problem: problem.cloned(),
+            problem,
         };
         let star = Some(star.into_any_element());
         shown

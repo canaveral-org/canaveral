@@ -15411,6 +15411,8 @@ pub struct ShownApp {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opens: Option<AppTarget>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<String>,
     #[serde(deserialize_with = "validate::present")]
     pub reported_at: Option<Timestamp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -15430,6 +15432,8 @@ impl Validate for ShownApp {
         self.id.validate().map_err(|e| e.within("id"))?;
         self.name.validate().map_err(|e| e.within("name"))?;
         self.opens.validate().map_err(|e| e.within("opens"))?;
+        validate::field(&self.port, "port", &[Check::MinLength(1), Check::MaxLength(63), Check::Pattern("^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$")])?;
+        self.port.validate().map_err(|e| e.within("port"))?;
         self.reported_at.validate().map_err(|e| e.within("reportedAt"))?;
         self.reported_by.validate().map_err(|e| e.within("reportedBy"))?;
         self.since.validate().map_err(|e| e.within("since"))?;

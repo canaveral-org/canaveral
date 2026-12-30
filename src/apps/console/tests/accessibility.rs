@@ -20,11 +20,11 @@ use canaveral_console::{
 };
 use canaveral_sdk::testing::FakeResponse;
 use common::{
-    nginx, open, press, settle,
+    click, nginx, open, press, settle,
     shop::Shop,
     visit,
     walk::{self, Node, Tree},
-    Fixture, BUILDER, LAB, NODE_ONE, PROJECT, SERVICE, WAITING, WEB,
+    Fixture, BOARD, BUILDER, LAB, NODE_ONE, PROJECT, SERVICE, WAITING, WEB,
 };
 use gpui_kit::{
     px,
@@ -1001,4 +1001,27 @@ async fn a_screen_reader_can_start_with_a_block_selected(cx: &mut TestAppContext
     let tree = Tree::read(cx, window);
     let marked = tree.marked.as_deref().and_then(|id| tree.node(id));
     assert_eq!(marked.map(|node| &*node.name), Some("Lamp 3"));
+}
+
+/// A change of an app reads them again for the dashboard and for the canvas
+/// that stays behind it, at the same time. The walks above need the tiles to
+/// be there after that.
+#[gpui_kit::test]
+async fn the_apps_stay_while_two_screens_read_them(cx: &mut TestAppContext) {
+    let (_fixture, window, shell) = signed_in(cx).await;
+    let (lab, project) = (LAB.parse().unwrap(), PROJECT.parse().unwrap());
+    visit(cx, window, &shell, Route::ProjectCanvas(lab, project));
+    visit(cx, window, &shell, Route::Dashboard);
+    let star = format!("favourite-{BOARD}");
+    let stars = |cx: &mut TestAppContext| -> Vec<String> {
+        let buttons = walk::buttons(&Tree::read(cx, window)).into_iter();
+        let stars = buttons.filter(|it| it.element.contains("favourite-"));
+        stars.map(|it| it.name).collect()
+    };
+    let at_first = stars(cx);
+    assert!(!at_first.is_empty());
+    for turn in 0..20 {
+        click(cx, window, star.clone());
+        assert_eq!(stars(cx), at_first, "after {turn}");
+    }
 }

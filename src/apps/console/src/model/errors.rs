@@ -136,6 +136,35 @@ pub const NO_LOCAL_PORT: Wording = w(
     "Close a program that you do not need, then try again.",
 );
 
+pub const NO_LOCAL_APP_CONNECTION: Wording =
+    w("This computer could not open the connection.", TRY_AGAIN);
+
+/// What a dashboard app says when it cannot connect.
+pub fn describe_app_connection(error: &Error) -> Wording {
+    match error.code() {
+        Some(ErrorCode::Unauthenticated) => NOT_SIGNED_IN,
+        Some(ErrorCode::Forbidden | ErrorCode::NotFound) => w(
+            "You can no longer open this app.",
+            "Ask a project admin if you still need it.",
+        ),
+        Some(ErrorCode::ClientPortClosed) => w(
+            "This app is closed to connections from your computer.",
+            "Ask a project admin to make it available.",
+        ),
+        Some(ErrorCode::ClientNoHealthyCopy) => {
+            w("The Console could not connect just now.", TRY_AGAIN)
+        }
+        Some(ErrorCode::ClientConnectionLimit) => {
+            w("This app has too many connections right now.", TRY_AGAIN)
+        }
+        Some(ErrorCode::ClientConnectionRefused) => {
+            w("This app did not accept the connection.", TRY_AGAIN)
+        }
+        Some(ErrorCode::ClientCopyLost) => w("The connection to this app was lost.", TRY_AGAIN),
+        _ => w("The Console could not reach this app.", TRY_AGAIN),
+    }
+}
+
 /// An edit was started before the thing it changes was read.
 pub const NOT_LOADED: Wording = w(
     "The Console has not read this yet.",

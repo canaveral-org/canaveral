@@ -1,10 +1,22 @@
 use super::{Api, Failure};
+use crate::cli::render::{Cell, Listing};
 use canaveral_sdk::types::{
     AppFavourite, AppIcon, AppTarget, AppTargetAddress, AppTargetPort, AppTile,
 };
 use clap::{builder::PossibleValuesParser, Args, Subcommand};
 use serde_json::Value;
 use uuid::Uuid;
+
+static APPS: Listing = Listing {
+    columns: &[
+        ("NAME", |app| Cell::of(&app["name"])),
+        ("STATE", |app| Cell::of(&app["state"])),
+        ("PORT", |app| Cell::of(&app["port"])),
+        ("ADDRESS", |app| Cell::of(&app["url"])),
+        ("ID", |app| Cell::of(&app["id"])),
+    ],
+    empty: "No apps are shown in this project.",
+};
 
 /// The icons that a tile can have.
 const ICONS: [&str; 16] = [
@@ -68,6 +80,10 @@ pub(super) enum Command {
 }
 
 impl Command {
+    pub(super) fn listing(&self) -> Option<&'static Listing> {
+        matches!(self, Self::List).then_some(&APPS)
+    }
+
     pub(super) async fn run(self, api: &Api, org: Uuid, project: Uuid) -> Result<Value, Failure> {
         let client = &api.client;
         let call = match self {

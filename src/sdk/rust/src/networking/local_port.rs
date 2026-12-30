@@ -168,6 +168,12 @@ impl LocalPort {
     pub async fn event(&mut self) -> Option<LocalPortEvent> {
         self.events.recv().await
     }
+
+    /// Takes an event that has already arrived, such as a failed initial
+    /// probe that was reported before the listener started serving.
+    pub fn try_event(&mut self) -> Option<LocalPortEvent> {
+        self.events.try_recv().ok()
+    }
 }
 
 impl Drop for LocalPort {

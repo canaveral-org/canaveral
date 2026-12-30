@@ -5579,6 +5579,7 @@ coverage:
       - job: core/foundation
         tests:
           - durable::enrolment_bind_failure_keeps_control_plane_ready
+          - canaverald-bin::node_enrolment::control::tests::repeated_refreshes_wait_after_a_control_ca_failure
           - canaverald-bin::node_enrolment::control::tests::tls_enrolment_recovers_lost_reply_and_rejects_other_claims
   - capabilities:
       - feature:enrolment-join-admission
@@ -8268,6 +8269,7 @@ coverage:
           - client::a_display_refuses_an_image_that_its_manifest_does_not_describe
           - client::a_display_yields_complete_images_and_grants_credit_for_each
           - client::a_response_keeps_unknown_fields_and_reports_its_headers
+          - client::the_fake_api_answers_by_what_is_asked_after_its_queued_replies
           - client::a_terminal_is_followed_to_its_end
           - client::a_watch_ends_without_access_and_on_a_message_it_cannot_read
           - client::a_watch_relists_resumes_and_reports_its_state
@@ -8804,6 +8806,7 @@ coverage:
           - accessibility::every_screen_works_with_only_a_keyboard
           - accessibility::every_signed_out_screen_works_with_only_a_keyboard
           - accessibility::every_dialog_and_menu_works_and_closes_with_only_a_keyboard
+          - accessibility::the_apps_stay_while_two_screens_read_them
           - accessibility::every_screen_works_with_the_largest_text
           - accessibility::every_signed_out_screen_works_with_the_largest_text
           - accessibility::every_dialog_and_menu_works_with_the_largest_text
@@ -9591,6 +9594,14 @@ coverage:
         tests:
           - dashboard::a_member_lands_on_the_dashboard_and_gets_no_technical_screen
           - dashboard::an_app_opens_at_its_address_and_becomes_a_favourite
+          - dashboard::a_private_app_connects_retries_reuses_and_closes_by_keyboard
+          - dashboard::a_private_app_keeps_live_connections_when_a_new_one_waits
+          - dashboard::a_private_app_that_is_updating_says_when_its_connection_ends
+          - dashboard::closing_or_hiding_a_private_app_cancels_the_connection_in_progress
+          - dashboard::signing_out_cancels_a_private_app_connection_in_progress
+          - dashboard::private_app_listeners_close_when_the_tile_or_project_goes
+          - dashboard::a_private_app_connection_ends_when_the_console_quits
+          - dashboard::a_private_app_connection_ends_at_sign_out_and_account_switch
           - dashboard::a_member_tells_the_admins_that_an_app_does_not_work
           - dashboard::someone_in_no_project_is_told_what_to_do
           - dashboard::an_admin_of_one_project_gets_the_canvas_and_the_tiles_of_the_other
@@ -20312,6 +20323,7 @@ coverage:
       - job: core/foundation-store
         tests:
           - canaveral_domain::apply::cluster_tests::permanent_tests::apps_tests::an_app_works_until_its_service_stops_and_says_since_when
+          - canaveral_domain::apply::cluster_tests::permanent_tests::apps_tests::a_shown_app_lists_its_port_only_while_it_accepts_clients
           - canaveral_domain::apply::cluster_tests::permanent_tests::apps_tests::an_app_on_a_silent_host_stopped_when_the_host_was_last_heard
           - canaveral_domain::apply::cluster_tests::permanent_tests::apps_tests::a_new_version_is_an_update_for_a_while_and_then_broken
           - canaveral_domain::apply::cluster_tests::permanent_tests::apps_tests::a_new_version_that_does_not_help_keeps_saying_since_when
@@ -20333,6 +20345,7 @@ coverage:
           - http::tenant_matrix
           - http::apps::members_use_shown_apps_and_only_admins_choose_them
           - http::apps::an_app_opens_a_port_or_public_address_of_its_own_service
+          - http::apps::hiding_an_app_or_removing_a_member_closes_a_live_connection
           - http::apps::a_member_tells_the_admins_that_an_app_does_not_work
           - http::apps::tiles_follow_a_persons_role_in_each_project
           - http::apps::a_member_cannot_tell_a_hidden_resource_from_a_missing_one

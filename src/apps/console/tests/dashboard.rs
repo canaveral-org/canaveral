@@ -3,10 +3,14 @@
 
 mod common;
 
-use std::time::Duration;
+use std::{
+    io::{ErrorKind, Read as _, Write as _},
+    net::{SocketAddr, TcpStream},
+    time::Duration,
+};
 
 use canaveral_console::{
-    api::{self, Session},
+    api::{self, LocalPortState, LocalPorts, Session},
     bridge,
     model::{errors, route::Route, session::Session as State, text, text::apps as words},
     screens::change_dialog::{ChangeDialog, Stage},
@@ -17,9 +21,9 @@ use canaveral_sdk::{
     types::Id,
 };
 use common::{
-    api_service, app, click, dialog_open, member, member_organisations, no_apps, operations,
-    other_apps, press, routes, settle, shown_apps, spoken, type_into, visit, Fixture, BOARD, LAB,
-    PROJECT, SERVICE, STOCK,
+    api_service, app, click, contract, dialog_open, known, member, member_organisations, no_apps,
+    operations, other_apps, press, private_apps, routes, said_aloud, settle, shown_apps, spoken,
+    type_into, visit, walk::Tree, Fixture, BOARD, LAB, PROJECT, SERVICE, STOCK,
 };
 use gpui_kit::{
     test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Context, Entity, TestAppContext,
@@ -110,6 +114,7 @@ async fn a_member_lands_on_the_dashboard_and_gets_no_technical_screen(cx: &mut T
             words::CHANGE,
             words::HIDE,
             words::AS_MEMBER,
+            "Open: Board games",
         ],
     );
 
@@ -163,6 +168,403 @@ async fn an_app_opens_at_its_address_and_becomes_a_favourite(cx: &mut TestAppCon
     let reads = operations(&fixture);
     let reads = reads.iter().filter(|sent| *sent == "listShownApps");
     assert_eq!(reads.count(), 4);
+}
+
+fn private_connection(cx: &mut TestAppContext) -> Option<LocalPortState> {
+    cx.update(|cx| {
+        LocalPorts::global(cx)
+            .read(cx)
+            .state((id(LAB), id(PROJECT), id(BOARD)), "web")
+            .cloned()
+    })
+}
+
+fn opened_address(cx: &mut TestAppContext) -> SocketAddr {
+    let Some(LocalPortState::Open {
+        address,
+        waiting: None,
+    }) = private_connection(cx)
+    else {
+        panic!("no connection for the app");
+    };
+    assert!(address.ip().is_loopback());
+    assert_eq!(cx.opened_url(), Some(format!("http://{address}")));
+    address
+}
+
+fn wait_for_private_connection(
+    cx: &mut TestAppContext,
+    changed: impl Fn(&LocalPortState) -> bool,
+) -> LocalPortState {
+    for _ in 0..5_000 {
+        cx.run_until_parked();
+        if let Some(state) = private_connection(cx).filter(&changed) {
+            return state;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    panic!("still {:?}", private_connection(cx));
+}
+
+fn assert_listener_closed(cx: &mut TestAppContext, address: SocketAddr) {
+    for _ in 0..5_000 {
+        cx.run_until_parked();
+        if TcpStream::connect(address)
+            .is_err_and(|error| error.kind() == ErrorKind::ConnectionRefused)
+        {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    panic!("{address} is still listening");
+}
+
+fn tab_to(cx: &mut TestAppContext, window: AnyWindowHandle, name: &str) {
+    for _ in 0..30 {
+        press(cx, window, &["tab"]);
+        if let Some(node) = Tree::read(cx, window)
+            .focused()
+            .filter(|node| node.name == name)
+        {
+            assert!(matches!(node.role.as_str(), "Button" | "DefaultButton"));
+            return;
+        }
+    }
+    panic!("Tab did not reach {name}");
+}
+
+#[gpui_kit::test]
+async fn a_private_app_connects_retries_reuses_and_closes_by_keyboard(cx: &mut TestAppContext) {
+    let (fixture, window, _) = as_member(cx, [private_apps(), no_apps(&[])]).await;
+    let failed = fixture.api.reply_later("connectService");
+    tab_to(cx, window, "Open: Board games");
+    hold(cx, &fixture, "connectService", |cx| {
+        cx.update_window(window, |_, window, cx| window.press("enter", cx))
+            .unwrap();
+    });
+    press_button(cx, window, format!("open-{BOARD}"));
+    cx.run_until_parked();
+    assert_eq!(
+        operations(&fixture)
+            .iter()
+            .filter(|operation| *operation == "connectService")
+            .count(),
+        1,
+    );
+    expect(&spoken(cx, window), &[words::CONNECTING]);
+    assert!(said_aloud(cx, window)
+        .iter()
+        .any(|said| said.contains(words::CONNECTING)));
+    assert!(cx.opened_url().is_none());
+    failed.send(FakeResponse::problem(503, "client_no_healthy_copy"));
+    settle(cx);
+    let failed = spoken(cx, window);
+    expect(
+        &failed,
+        &[
+            "The Console could not connect just now.",
+            "Try again: Board games",
+        ],
+    );
+    lacks(&failed, &["client_no_healthy_copy", "tunnel"]);
+    assert!(cx.opened_url().is_none());
+    assert!(said_aloud(cx, window)
+        .iter()
+        .any(|said| said.contains("could not connect")));
+
+    let mut updating = private_apps();
+    updating["items"][0]["state"] = json!("updating");
+    fixture.answer_apps([updating, no_apps(&[])]);
+    read_again(cx);
+    let said = spoken(cx, window);
+    expect(&said, &["Being updated."]);
+    lacks(&said, &["Try again", "could not connect"]);
+    fixture.answer_apps([private_apps(), no_apps(&[])]);
+    read_again(cx);
+    let said = spoken(cx, window);
+    expect(&said, &["Open: Board games"]);
+    lacks(&said, &["Try again", "could not connect"]);
+    assert!(!said_aloud(cx, window)
+        .iter()
+        .any(|said| said.contains("could not connect")));
+
+    let accepted = fixture.api.accept_service_connection();
+    accepted.open();
+    tab_to(cx, window, "Open: Board games");
+    press(cx, window, &["enter"]);
+    let address = opened_address(cx);
+    assert!(said_aloud(cx, window)
+        .iter()
+        .any(|said| said.contains(words::CONNECTED)));
+    let requests = fixture.api.requests();
+    let connections: Vec<_> = requests
+        .iter()
+        .filter(|request| request.operation == "connectService")
+        .collect();
+    assert_eq!(connections.len(), 2);
+    assert!(connections.iter().all(|request| request
+        .path
+        .contains(&format!("/{BOARD}/ports/web/connect"))));
+
+    click(cx, window, format!("open-{BOARD}"));
+    assert_eq!(opened_address(cx), address);
+    assert_eq!(fixture.api.requests().len(), requests.len());
+    tab_to(cx, window, "Close connection: Board games");
+    press(cx, window, &["enter"]);
+    assert!(private_connection(cx).is_none());
+    assert_listener_closed(cx, address);
+    assert!(said_aloud(cx, window)
+        .iter()
+        .any(|said| said.contains(words::DISCONNECTED)));
+}
+
+#[gpui_kit::test]
+async fn closing_or_hiding_a_private_app_cancels_the_connection_in_progress(
+    cx: &mut TestAppContext,
+) {
+    let (fixture, window, _) = as_member(cx, [private_apps(), no_apps(&[])]).await;
+    for hide in [false, true] {
+        let probe = fixture.api.accept_service_connection();
+        hold(cx, &fixture, "connectService", |cx| {
+            press_button(cx, window, format!("open-{BOARD}"));
+        });
+        assert_eq!(private_connection(cx), Some(LocalPortState::Opening));
+        if hide {
+            fixture.answer_apps([no_apps(&[]), no_apps(&[])]);
+            read_again(cx);
+            let said = spoken(cx, window);
+            lacks(
+                &said,
+                &["Open: Board games", "Close connection: Board games"],
+            );
+            expect(&said, &["Board games. Connection closed."]);
+        } else {
+            click(cx, window, format!("close-connection-{BOARD}"));
+            expect(&spoken(cx, window), &["Open: Board games"]);
+        }
+        assert!(private_connection(cx).is_none());
+        probe.open();
+        settle(cx);
+        assert!(cx.opened_url().is_none());
+    }
+}
+
+#[gpui_kit::test]
+async fn signing_out_cancels_a_private_app_connection_in_progress(cx: &mut TestAppContext) {
+    let (fixture, window, _) = as_member(cx, [private_apps(), no_apps(&[])]).await;
+    let probe = fixture.api.accept_service_connection();
+    hold(cx, &fixture, "connectService", |cx| {
+        press_button(cx, window, format!("open-{BOARD}"));
+    });
+    assert_eq!(private_connection(cx), Some(LocalPortState::Opening));
+    let sign_out = fixture.api.reply_later("signOut");
+    hold(cx, &fixture, "signOut", |cx| {
+        cx.update(|cx| Session::global(cx).update(cx, Session::sign_out));
+    });
+    assert!(private_connection(cx).is_none());
+    probe.open();
+    sign_out.send(FakeResponse::new(204, Value::Null));
+    settle(cx);
+    assert!(cx.opened_url().is_none());
+}
+
+#[gpui_kit::test]
+async fn a_private_app_keeps_live_connections_when_a_new_one_waits(cx: &mut TestAppContext) {
+    let (fixture, window, _) = as_member(cx, [private_apps(), no_apps(&[])]).await;
+    let probe = fixture.api.accept_service_connection();
+    probe.open();
+    click(cx, window, format!("open-{BOARD}"));
+    let address = opened_address(cx);
+    let mut existing = fixture.api.accept_service_connection();
+    existing.open();
+    existing.credit(1_000);
+    let mut live = TcpStream::connect(address).unwrap();
+    live.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    live.write_all(b"question").unwrap();
+    assert_eq!(existing.receive_binary().await.unwrap(), b"question");
+
+    for (status, code) in [
+        (429, "client_connection_limit"),
+        (503, "client_no_healthy_copy"),
+    ] {
+        let why = errors::describe_app_connection(&canaveral_sdk::Error::Api(Box::new(problem(
+            status, code,
+        ))))
+        .what;
+        fixture
+            .api
+            .reply("connectService", FakeResponse::problem(status, code));
+        let retry = fixture.api.accept_service_connection();
+        let _waiting = TcpStream::connect(address).unwrap();
+        let state = wait_for_private_connection(cx, |state| {
+            !matches!(state, LocalPortState::Open { waiting: None, .. })
+        });
+        existing.send_binary(b"answer".to_vec());
+        let mut answer = [0; 6];
+        live.read_exact(&mut answer)
+            .expect("the existing connection still carries data");
+        assert_eq!(&answer, b"answer");
+        assert!(
+            matches!(state, LocalPortState::Open { address: same, waiting: Some(_) } if same == address)
+        );
+        let said = spoken(cx, window);
+        expect(
+            &said,
+            &[&why, "Open: Board games", "Close connection: Board games"],
+        );
+        assert_eq!(
+            said_aloud(cx, window)
+                .iter()
+                .filter(|said| said.contains(why.as_ref()))
+                .count(),
+            1
+        );
+
+        cx.update(|cx| cx.open_url("https://example.test/"));
+        click(cx, window, format!("open-{BOARD}"));
+        assert_eq!(cx.opened_url(), Some(format!("http://{address}")));
+        assert!(
+            matches!(private_connection(cx), Some(LocalPortState::Open { address: same, waiting: Some(_) }) if same == address)
+        );
+        retry.open();
+        wait_for_private_connection(cx, |state| {
+            matches!(state, LocalPortState::Open { waiting: None, .. })
+        });
+    }
+    click(cx, window, format!("close-connection-{BOARD}"));
+    assert_listener_closed(cx, address);
+}
+
+#[gpui_kit::test]
+async fn a_private_app_that_is_updating_says_when_its_connection_ends(cx: &mut TestAppContext) {
+    let (fixture, window, _) = as_member(cx, [private_apps(), no_apps(&[])]).await;
+    let probe = fixture.api.accept_service_connection();
+    probe.open();
+    click(cx, window, format!("open-{BOARD}"));
+    let address = opened_address(cx);
+    let mut updating = private_apps();
+    updating["items"][0]["state"] = json!("updating");
+    fixture.answer_apps([updating.clone(), no_apps(&[])]);
+    read_again(cx);
+    expect(
+        &spoken(cx, window),
+        &[words::CONNECTED, "Close connection: Board games"],
+    );
+
+    fixture
+        .api
+        .reply("connectService", FakeResponse::problem(404, "not_found"));
+    // The listener may reset the connection before this returns.
+    let _refused = TcpStream::connect(address);
+    wait_for_private_connection(cx, |state| matches!(state, LocalPortState::Closed(_)));
+    let said = spoken(cx, window);
+    expect(&said, &["Board games. Connection closed."]);
+    lacks(
+        &said,
+        &[
+            words::CONNECTED,
+            "Open: Board games",
+            "Try again: Board games",
+            "Close connection: Board games",
+        ],
+    );
+    let aloud = said_aloud(cx, window);
+    let about = aloud.iter().filter(|said| said.contains("Board games"));
+    assert_eq!(
+        about.collect::<Vec<_>>(),
+        ["Board games. Connection closed."]
+    );
+    assert_listener_closed(cx, address);
+
+    fixture.answer_apps([updating, no_apps(&[])]);
+    read_again(cx);
+    assert!(private_connection(cx).is_none());
+    lacks(&spoken(cx, window), &[words::DISCONNECTED]);
+}
+
+#[gpui_kit::test]
+async fn private_app_listeners_close_when_the_tile_or_project_goes(cx: &mut TestAppContext) {
+    let (fixture, window, _) = as_member(cx, [private_apps(), no_apps(&[])]).await;
+    for hidden in [true, false] {
+        let accepted = fixture.api.accept_service_connection();
+        accepted.open();
+        click(cx, window, format!("open-{BOARD}"));
+        let address = opened_address(cx);
+
+        if hidden {
+            fixture.answer_apps([no_apps(&[]), no_apps(&[])]);
+        } else {
+            fixture
+                .api
+                .reply("listOrganisations", ok(member_organisations()));
+            fixture.answer_projects();
+            fixture
+                .api
+                .reply("listShownApps", FakeResponse::problem(403, "forbidden"));
+            fixture.api.reply("listShownApps", ok(no_apps(&[])));
+        }
+        read_again(cx);
+        assert!(private_connection(cx).is_none());
+        assert_listener_closed(cx, address);
+        lacks(
+            &spoken(cx, window),
+            &["Open: Board games", "Close connection: Board games"],
+        );
+        if hidden {
+            fixture.answer_apps([private_apps(), no_apps(&[])]);
+            read_again(cx);
+        }
+    }
+}
+
+#[gpui_kit::test]
+async fn a_private_app_connection_ends_when_the_console_quits(cx: &mut TestAppContext) {
+    let (fixture, window, _) = as_member(cx, [private_apps(), no_apps(&[])]).await;
+    let accepted = fixture.api.accept_service_connection();
+    accepted.open();
+    click(cx, window, format!("open-{BOARD}"));
+    let address = opened_address(cx);
+    cx.quit();
+    assert!(private_connection(cx).is_none());
+    assert_listener_closed(cx, address);
+}
+
+#[gpui_kit::test]
+async fn a_private_app_connection_ends_at_sign_out_and_account_switch(cx: &mut TestAppContext) {
+    let (fixture, window, _) = as_member(cx, [private_apps(), no_apps(&[])]).await;
+    let accepted = fixture.api.accept_service_connection();
+    accepted.open();
+    click(cx, window, format!("open-{BOARD}"));
+    let address = opened_address(cx);
+
+    let sign_out = fixture.api.reply_later("signOut");
+    hold(cx, &fixture, "signOut", |cx| {
+        cx.update(|cx| Session::global(cx).update(cx, Session::sign_out));
+    });
+    assert!(private_connection(cx).is_none());
+    assert_listener_closed(cx, address);
+    sign_out.send(FakeResponse::new(204, Value::Null));
+    settle(cx);
+
+    fixture.save_session_for(fixture.api.client().origin());
+    fixture.answer_member([private_apps(), no_apps(&[])]);
+    session(cx, Session::connect);
+    let accepted = fixture.api.accept_service_connection();
+    accepted.open();
+    click(cx, window, format!("open-{BOARD}"));
+    let address = opened_address(cx);
+
+    fixture.save_session_for(fixture.api.client().origin());
+    let who = fixture.api.reply_later("getMe");
+    fixture.answer_apps([private_apps(), no_apps(&[])]);
+    hold(cx, &fixture, "getMe", |cx| {
+        cx.update(|cx| Session::global(cx).update(cx, Session::connect));
+    });
+    assert!(private_connection(cx).is_none());
+    assert_listener_closed(cx, address);
+    who.send(ok(someone_else()));
+    settle(cx);
+    assert!(private_connection(cx).is_none());
 }
 
 #[gpui_kit::test]
@@ -446,6 +848,7 @@ async fn a_member_whose_only_project_goes_stays_a_member(cx: &mut TestAppContext
         let gone = FakeResponse::problem(404, "not_found");
         fixture.api.reply("listShownApps", gone);
     }
+    fixture.api.reply("getOpenApi", ok(contract(known(""))));
     read_again(cx);
     lacks(&spoken(cx, window), &["\"Projects\"", "\"Storage\""]);
     assert_eq!(route(cx, &shell), Route::Dashboard);
@@ -492,10 +895,29 @@ async fn a_cluster_from_before_the_dashboard_keeps_every_screen(cx: &mut TestApp
         let unknown = FakeResponse::problem(404, "not_found");
         fixture.api.reply("listShownApps", unknown);
     }
+    fixture
+        .api
+        .reply("getOpenApi", ok(contract(known("listShownApps"))));
     answer_home(&fixture);
     let (window, shell) = launch(cx, &fixture).await;
     assert_eq!(route(cx, &shell), Route::Home);
     expect(&spoken(cx, window), &["\"Projects\"", "\"Storage\""]);
+    assert!(cx.update(|cx| Session::global(cx)
+        .read(cx)
+        .compatibility()
+        .unwrap()
+        .older()));
+
+    for _ in 0..5 {
+        fixture.answer_member([private_apps(), no_apps(&[])]);
+        answer_home(&fixture);
+    }
+    fixture.api.reply("getOpenApi", ok(contract(known(""))));
+    cx.executor().advance_clock(Duration::from_secs(60));
+    settle(cx);
+    assert!(cx.update(|cx| Session::global(cx).read(cx).compatibility().is_none()));
+    assert_eq!(route(cx, &shell), Route::Dashboard);
+    expect(&spoken(cx, window), &["Open: Board games"]);
 }
 
 /// Answers what the dialog of a tile reads, after the service.

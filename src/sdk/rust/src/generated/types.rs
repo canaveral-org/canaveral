@@ -10357,6 +10357,8 @@ pub struct ShownApp {
     pub name: String,
     #[serde(rename = "opens", default, skip_serializing_if = "Option::is_none")]
     pub opens: Option<AppTarget>,
+    #[serde(rename = "port", default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<String>,
     #[serde(rename = "reportedAt")]
     pub reported_at: Option<Timestamp>,
     #[serde(rename = "reportedBy", default, skip_serializing_if = "Option::is_none")]
@@ -10378,6 +10380,7 @@ impl Fits for ShownApp {
             && self.id.fits()
             && self.name.fits()
             && self.opens.fits()
+            && self.port.fits()
             && self.reported_at.fits()
             && self.reported_by.fits()
             && self.since.fits()
