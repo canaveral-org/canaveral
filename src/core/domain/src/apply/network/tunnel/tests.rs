@@ -428,6 +428,58 @@ fn failed_dns_cleanup_does_not_delay_another_publication() {
 }
 
 #[test]
+fn abandoning_a_provider_releases_the_hostname_and_discloses_possible_records() {
+    let mut tx = stored(41);
+    let mut row = state(&tx).unwrap();
+    row.tunnel.as_mut().unwrap().id = Some(TUNNEL.into());
+    row.publications[0].dns_target = Some(TUNNEL.into());
+    row.effect = Some(TunnelEffect::EnsureDns {
+        publication: INTENT,
+    });
+    tx.put(RecordKey::TunnelState, Record::TunnelState(Box::new(row)))
+        .unwrap();
+    assert!(matches!(
+        step(&mut tx, 100, TunnelMutation::RemoveProvider, None),
+        Err(Failure::Rejected(ErrorCode::TunnelProviderInUse))
+    ));
+
+    let command = TunnelMutation::AbandonProvider;
+    let body = CommandV2 {
+        actor: Actor::Internal,
+        at: 100,
+        if_match: None,
+        operation: None,
+        mutation: Mutation::Tunnel {
+            command: command.clone(),
+        },
+    };
+    let plan = prepare(&tx, &body, &command, &ports::FakeEndpoints::default())
+        .ok()
+        .unwrap();
+    let Applied::AbandonedTunnel(receipt) = &plan.outcome else {
+        panic!("missing cleanup receipt");
+    };
+    assert_eq!(receipt.tunnel_id.as_deref(), Some(TUNNEL));
+    assert_eq!(
+        receipt.records,
+        [AbandonedTunnelRecord {
+            hostname: NAME.into(),
+            id: None,
+            intent: INTENT,
+        }]
+    );
+    write(&mut tx, plan);
+    let row = state(&tx).unwrap();
+    assert!(row.provider.is_none());
+    assert!(row.publications.is_empty());
+    assert!(row.next_effect(100).is_none());
+    assert_eq!(
+        tx.get(&RecordKey::HostnameOwner(NAME.into())).unwrap(),
+        None
+    );
+}
+
+#[test]
 fn a_missing_tunnel_is_recreated_and_its_dns_target_is_retained_for_cleanup() {
     let tx = stored(41);
     let mut row = state(&tx).unwrap();
@@ -534,6 +586,14 @@ fn one_listening_node_cannot_cover_for_a_second_connector() {
         route_status(&row, &row.publications[0], 102).reason,
         TunnelWait::Active
     );
+    row.rotate_token = true;
+    row.token_holders = vec![row.connectors[0].node];
+    assert!(!row.can_deliver_token(row.connectors[1].node));
+    assert_eq!(
+        route_status(&row, &row.publications[0], 102).reason,
+        TunnelWait::OnlyOneConnector
+    );
+    row.rotate_token = false;
     assert_eq!(
         route_status(&row, &row.publications[0], 120).reason,
         TunnelWait::OriginPending
@@ -556,6 +616,95 @@ fn a_removed_token_holder_schedules_rotation() {
     let row = state(&tx).unwrap();
     assert!(row.rotate_token);
     assert_eq!(row.next_effect(100), Some(TunnelEffect::RotateToken));
+}
+
+#[test]
+fn a_fenced_connector_leaves_the_survivor_serving_until_its_lease_ends() {
+    let mut tx = stored(41);
+    tx.put(RecordKey::IngressSequence, Record::ExecutionRevision(41))
+        .unwrap();
+    let nodes = [FIRST, SECOND].map(|node_id| NodeActor {
+        node_id,
+        incarnation: 1,
+    });
+    for actor in nodes {
+        let mut node = crate::apply::cluster_tests::node(actor, false);
+        node.inventory.platform = HostPlatform::Linux;
+        node.cluster.state = NodeState::Active;
+        node.cluster.roles.host.insert(HostRole::Ingress);
+        node.cluster.tenancy = NodeTenancy::Dedicated {
+            organisation_id: PROJECT.organisation_id,
+        };
+        tx.put(
+            RecordKey::Subject(Subject::Object(obj(Collection::Nodes, actor.node_id))),
+            Record::Resource(Resource::Node(node)),
+        )
+        .unwrap();
+        tx.put(
+            RecordKey::TunnelPlatform(actor),
+            Record::ExecutionRevision(130),
+        )
+        .unwrap();
+    }
+    let mut row = state(&tx).unwrap();
+    row.tunnel.as_mut().unwrap().id = Some(TUNNEL.into());
+    row.tunnel.as_mut().unwrap().token = Some(key());
+    row.token_holders = nodes.to_vec();
+    let revision = row.revision;
+    tx.put(RecordKey::TunnelState, Record::TunnelState(Box::new(row)))
+        .unwrap();
+    step(
+        &mut tx,
+        100,
+        TunnelMutation::Assign {
+            expected_revision: revision,
+            nodes: nodes.to_vec(),
+        },
+        None,
+    )
+    .ok()
+    .unwrap();
+    let [failed, survivor] = nodes;
+    let mut serving = Plan::new(Applied::Empty);
+    hostname::https::authorize(&tx, &mut serving, ROUTE, failed, 100, 125)
+        .ok()
+        .unwrap();
+    write(&mut tx, serving);
+    let mut fence = Plan::new(Applied::Empty);
+    crate::apply::network::fence_node(&mut fence, &tx, failed).unwrap();
+    write(&mut tx, fence);
+    assert!(matches!(
+        tx.get(&RecordKey::TunnelPlatform(failed)).unwrap(),
+        None | Some(Record::Pruned)
+    ));
+    assert!(tx.get(&RecordKey::IngressFence(failed)).unwrap().is_some());
+
+    let host = ports::find_ingress_host(&tx, failed.node_id)
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        project(
+            &tx,
+            &mut Plan::new(Applied::Empty),
+            &host,
+            101,
+            125,
+            Some(true),
+            &Default::default(),
+            &ports::FakeEndpoints::default(),
+        ),
+        Ok(None)
+    ));
+    maintain(&mut tx, 101).unwrap();
+    let mut row = state(&tx).unwrap();
+    assert!(row.rotate_token);
+    assert!(assign(&tx, &mut row, 101, &nodes).is_err());
+    assign(&tx, &mut row, 101, &[survivor]).ok().unwrap();
+    assert!(row.can_deliver_token(survivor));
+    assert!(!serves(&row, ROUTE, failed, 101));
+    let until = 101 + TUNNEL_CONNECTOR_LEASE_SECONDS;
+    assert!(serves(&row, ROUTE, survivor, until - 1));
+    assert!(!serves(&row, ROUTE, survivor, until));
 }
 
 #[test]

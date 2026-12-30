@@ -1011,7 +1011,7 @@ pub(super) fn project(
         });
     }
     let all_origins_ready = expected_origins > 0 && observed_origins.len() == expected_origins;
-    let connect = all_origins_ready && !row.rotate_token;
+    let connect = all_origins_ready && row.can_deliver_token(host.actor);
     if connect {
         if let Err(index) = row.token_holders.binary_search(&host.actor) {
             row.token_holders.insert(index, host.actor);

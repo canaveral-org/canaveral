@@ -280,8 +280,15 @@ impl TunnelState {
         })
     }
 
+    /// An eligible node already authorized for the token can renew while the
+    /// provider processes rotation. Do not copy the old token to new holders.
+    pub fn can_deliver_token(&self, node: NodeActor) -> bool {
+        !self.rotate_token || self.token_holders.binary_search(&node).is_ok()
+    }
+
     pub fn connector_serves(&self, connector: &TunnelConnector, now: Timestamp) -> bool {
-        connector.ready
+        self.can_deliver_token(connector.node)
+            && connector.ready
             && !connector.stopping
             && now < connector.until
             && self.origins_ready(connector.node, now)

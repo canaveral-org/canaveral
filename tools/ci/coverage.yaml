@@ -19838,10 +19838,12 @@ coverage:
         tests:
           - canaveral_domain::apply::network::tunnel::tests::tunnel_replays_every_effect_after_a_lost_reply_and_rechecks_before_forgetting
           - canaveral_domain::apply::network::tunnel::tests::failed_dns_cleanup_does_not_delay_another_publication
+          - canaveral_domain::apply::network::tunnel::tests::abandoning_a_provider_releases_the_hostname_and_discloses_possible_records
           - canaveral_domain::apply::network::tunnel::tests::a_missing_tunnel_is_recreated_and_its_dns_target_is_retained_for_cleanup
           - canaveral_domain::apply::network::tunnel::tests::an_incompatible_organisation_cannot_displace_live_connectors
           - canaveral_domain::apply::network::tunnel::tests::one_listening_node_cannot_cover_for_a_second_connector
           - canaveral_domain::apply::network::tunnel::tests::a_removed_token_holder_schedules_rotation
+          - canaveral_domain::apply::network::tunnel::tests::a_fenced_connector_leaves_the_survivor_serving_until_its_lease_ends
           - canaveral_domain::apply::network::tunnel::tests::an_inactive_organisation_releases_the_connector_from_serving_its_names
           - canaveral_domain::apply::network::tunnel::tests::a_dns_conflict_drops_only_that_origin_and_retries_slowly
           - canaveral_domain::apply::network::tunnel::tests::tunnel_delegation_has_a_label_boundary_and_provider_scope_cannot_change

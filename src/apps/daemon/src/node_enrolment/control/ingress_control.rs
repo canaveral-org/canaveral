@@ -265,7 +265,7 @@ async fn deliver_token(
     else {
         return None;
     };
-    if row.rotate_token
+    if !row.can_deliver_token(recipient)
         || !candidates.contains(&recipient)
         || !row.origins_ready(recipient, clock)
         || clock >= grant.until
