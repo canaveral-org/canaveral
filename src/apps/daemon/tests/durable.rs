@@ -3145,22 +3145,38 @@ async fn grow_three_daemons(mixed: bool) {
                         finalize(live.clone(), op, expected, false).await;
                         settled.set(true);
                     };
-                    let ((), (unavailable, refusals)) =
-                        tokio::join!(transition, write(live[0], settled.clone()));
+                    let leader = voters
+                        .iter()
+                        .position(|voter| voter == &before["nodeId"])
+                        .unwrap();
+                    // A second probe on the leader distinguishes a follower's
+                    // forwarding delay from a cluster-wide refusal.
+                    let leader_write = async {
+                        if leader == 0 {
+                            None
+                        } else {
+                            Some(write(live[leader], settled.clone()).await.0)
+                        }
+                    };
+                    let ((), (unavailable, refusals), direct) =
+                        tokio::join!(transition, write(live[0], settled.clone()), leader_write);
                     let after = control_set(live[0]).await;
                     assert!(after["pending"].is_null(), "{after}");
                     eprintln!(
                         "seed {seed} {phase} {action}: longest write refusal {unavailable:?}, \
-                         Raft leader {} term {} before, final entry leader {} term {}, \
+                         direct leader refusal {:?}, Raft leader {} term {} before, \
+                         final entry leader {} term {}, \
                          refusals (after finalization, leader hint, problem): {refusals:?}",
+                        direct.unwrap_or(unavailable),
                         before["nodeId"],
                         before["term"],
                         after["current"]["leader"],
                         after["current"]["term"]
                     );
                     assert!(
-                        unavailable <= MAX_WRITE_REFUSAL,
-                        "{phase} {action} refused writes for {unavailable:?}"
+                        unavailable.max(direct.unwrap_or(unavailable)) <= MAX_WRITE_REFUSAL,
+                        "{phase} {action} refused writes for {unavailable:?} on the entry node \
+                         and {direct:?} on the leader"
                     );
                     *longest = unavailable;
                 }
