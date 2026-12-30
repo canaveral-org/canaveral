@@ -2616,14 +2616,30 @@ pub(super) fn poll_clients<'a>(
 ) -> impl futures_util::Stream<
     Item = Result<Option<(canaverald::client_stream::Offer, Connection)>, Failure>,
 > + 'a {
+    poll_each_voter(
+        state.for_each_voter(),
+        async move |voter: &MemberState| poll_client(voter, subject, key).await,
+        tokio::time::sleep,
+    )
+}
+
+#[cfg(any(test, target_os = "linux"))]
+fn poll_each_voter<'a, V: 'a, T: 'a, Wait>(
+    voters: Vec<V>,
+    poll: impl AsyncFn(&V) -> Result<Option<T>, Failure> + Copy + 'a,
+    wait: impl Fn(Duration) -> Wait + Copy + 'a,
+) -> impl futures_util::Stream<Item = Result<Option<T>, Failure>> + 'a
+where
+    Wait: std::future::Future<Output = ()> + 'a,
+{
     use futures_util::stream::{select_all, unfold};
     let retry = Duration::from_secs(1);
-    select_all(state.for_each_voter().into_iter().map(move |voter| {
+    select_all(voters.into_iter().map(move |voter| {
         Box::pin(unfold(
             (voter, Duration::ZERO, retry),
             move |(voter, delay, backoff)| async move {
-                tokio::time::sleep(delay).await;
-                let response = tokio::time::timeout(DEADLINE, poll_client(&voter, subject, key))
+                wait(delay).await;
+                let response = tokio::time::timeout(DEADLINE, poll(&voter))
                     .await
                     .unwrap_or(Err(Failure::Network));
                 let (delay, backoff) = match &response {
@@ -3457,6 +3473,93 @@ mod renewal_schedule_tests;
 mod tests {
     use super::*;
     use canaverald::control_renewal::SupervisorHeartbeat;
+
+    #[tokio::test(start_paused = true)]
+    async fn relay_poll_drains_offers_before_empty_delay_and_isolates_failed_voters() {
+        use futures_util::StreamExt;
+        use std::{cell::Cell, future::pending};
+        use tokio::time::Instant;
+
+        enum Voter {
+            Busy,
+            Failed,
+            Quiet,
+        }
+
+        let attempts = Cell::new(0);
+        let poll = async |voter: &Voter| match voter {
+            Voter::Busy => {
+                let attempt = attempts.get();
+                attempts.set(attempt + 1);
+                if attempt >= 65 {
+                    pending().await
+                } else {
+                    Ok((attempt < 64).then_some(attempt))
+                }
+            }
+            Voter::Failed => Err(Failure::Network),
+            Voter::Quiet => pending().await,
+        };
+        // A zero requested delay needs no virtual timer tick.
+        let wait = |delay: Duration| async move {
+            if !delay.is_zero() {
+                tokio::time::sleep(delay).await;
+            }
+        };
+        let started = Instant::now();
+        let mut polls = std::pin::pin!(poll_each_voter(
+            vec![Voter::Busy, Voter::Failed, Voter::Quiet],
+            poll,
+            wait,
+        ));
+        let mut failed = Vec::new();
+        for expected in 0..64 {
+            loop {
+                match polls.next().await.unwrap() {
+                    Ok(Some(offer)) => {
+                        assert_eq!(offer, expected);
+                        assert_eq!(started.elapsed(), Duration::ZERO);
+                        break;
+                    }
+                    Err(Failure::Network) => failed.push(started.elapsed()),
+                    _ => panic!("unexpected response in the offer burst"),
+                }
+            }
+        }
+
+        loop {
+            match polls.next().await.unwrap() {
+                Ok(None) => {
+                    assert_eq!(started.elapsed(), Duration::ZERO);
+                    break;
+                }
+                Err(Failure::Network) => failed.push(started.elapsed()),
+                _ => panic!("expected the busy voter to run out of offers"),
+            }
+        }
+        // Confirm the same voter remains idle until the empty response delay.
+        assert!(futures_util::poll!(polls.next()).is_pending());
+        assert_eq!(attempts.get(), 65);
+        tokio::time::advance(Duration::from_millis(49)).await;
+        assert!(futures_util::poll!(polls.next()).is_pending());
+        assert_eq!(attempts.get(), 65);
+        tokio::time::advance(Duration::from_millis(1)).await;
+        assert!(futures_util::poll!(polls.next()).is_pending());
+        assert_eq!(attempts.get(), 66);
+
+        while failed.len() < 3 {
+            assert!(matches!(polls.next().await, Some(Err(Failure::Network))));
+            failed.push(started.elapsed());
+        }
+        assert_eq!(
+            failed,
+            [
+                Duration::ZERO,
+                Duration::from_secs(1),
+                Duration::from_secs(3)
+            ]
+        );
+    }
 
     /// Release builds have no fixture arm. Protected running and stop
     /// reports must still reach a voter of a multi-voter roster, where the
