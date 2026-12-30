@@ -9,8 +9,9 @@ use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use canaveral_console::{
     api::Session,
     canvas::{
-        Action, BlockColor, BlockId, BlockKind, BlockPosition, BlockVisual, Canvas, CanvasView,
-        Direction, Endpoint, GroupId, Port, PortType, Provider, Refusal, Registry, Rgb, Side, Zoom,
+        Action, BlockColor, BlockId, BlockKind, BlockPosition, BlockVisual, Canvas, CanvasEvent,
+        CanvasView, Direction, Endpoint, GroupId, Port, PortType, Provider, Refusal, Registry, Rgb,
+        Side, Zoom,
     },
     kit,
     model::{route::Route, text},
@@ -1081,6 +1082,150 @@ async fn a_waiting_change_keeps_the_narrow_service_panel_usable(cx: &mut TestApp
     assert!(find(cx, "Review changes").is_some());
 }
 
+fn stage_volume_removal(cx: &mut TestAppContext, shell: &Entity<Shell>) {
+    let view = cx.update(|cx| {
+        shell
+            .read(cx)
+            .screens()
+            .project_canvas(LAB.parse().unwrap(), PROJECT.parse().unwrap())
+            .unwrap()
+            .read(cx)
+            .view()
+            .unwrap()
+            .clone()
+    });
+    view.update(cx, |view, cx| {
+        let line = view
+            .canvas()
+            .visible_connections()
+            .find(|(_, line)| line.start.port == "keeps data in")
+            .expect("the service is connected to its volume")
+            .0;
+        let draft = view
+            .update(cx, |canvas| canvas.draft_removal(line))
+            .unwrap();
+        cx.emit(CanvasEvent::Removing(draft));
+    });
+    settle(cx);
+}
+
+fn open_selected_service(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    let canvas = Tree::read(cx, window)
+        .nodes
+        .into_iter()
+        .find(|node| node.name == "Canvas")
+        .unwrap();
+    assert!(walk::go_to(cx, window, &canvas));
+    select_web(cx, window);
+    press(cx, window, &["enter"]);
+}
+
+#[gpui_kit::test]
+async fn the_first_focus_names_the_service_and_any_waiting_change(cx: &mut TestAppContext) {
+    for (waiting, role, name) in [
+        (true, "Group", "web, 1 change is not applied yet."),
+        (false, "Complementary", "web"),
+    ] {
+        let (_fixture, window, shell) = canvas_of_shop(200, cx).await;
+        if waiting {
+            stage_volume_removal(cx, &shell);
+        }
+        open_selected_service(cx, window);
+        let tree = Tree::read(cx, window);
+        let focus = tree
+            .focused()
+            .expect("the opening focus has a screen-reader node");
+        assert_eq!((focus.role.as_str(), focus.name.as_str()), (role, name));
+        cx.update_window(window, |_, window, _| window.remove_window())
+            .unwrap();
+    }
+}
+
+#[gpui_kit::test]
+async fn the_service_panel_keeps_keyboard_focus_when_waiting_changes_come_and_go(
+    cx: &mut TestAppContext,
+) {
+    for (width, height) in [(720., 480.), (1058., 690.)] {
+        for (settings, name) in [
+            (false, "View logs"),
+            (true, "Change ports and health check"),
+        ] {
+            let (_fixture, window, shell) = canvas_of_shop(200, cx).await;
+            VisualTestContext::from_window(window, cx).simulate_resize(size(px(width), px(height)));
+            settle(cx);
+            open_selected_service(cx, window);
+            if settings {
+                let tree = Tree::read(cx, window);
+                let deployments = tree
+                    .nodes
+                    .iter()
+                    .find(|node| node.role == "Tab" && node.name == "Deployments")
+                    .unwrap();
+                assert!(walk::go_to(cx, window, deployments));
+                press(cx, window, &["end", "enter"]);
+            }
+            let button = walk::buttons(&Tree::read(cx, window))
+                .into_iter()
+                .find(|node| node.name == name)
+                .unwrap_or_else(|| panic!("missing {name}"));
+            assert!(walk::go_to(cx, window, &button));
+            let handle = cx
+                .update_window(window, |_, window, cx| window.focused(cx).unwrap())
+                .unwrap();
+            let case = format!("{width}x{height} at 200%, {name}");
+            let check_focus = |cx: &mut TestAppContext, change: &str| {
+                let tree = Tree::read(cx, window);
+                assert_eq!(
+                    tree.focused().map(|it| &it.id),
+                    Some(&button.id),
+                    "{case}: focus changed when the bar {change}",
+                );
+                assert_eq!(walk::hidden_focus(cx, window), None, "{case}, bar {change}");
+            };
+            press(cx, window, &["tab"]);
+            let next = Tree::read(cx, window).focus.unwrap();
+            assert_ne!(next, button.id);
+            press(cx, window, &["shift-tab"]);
+
+            stage_volume_removal(cx, &shell);
+            assert!(Tree::read(cx, window)
+                .nodes
+                .iter()
+                .any(|node| node.name == "Review changes"));
+            check_focus(cx, "appeared");
+            press(cx, window, &["tab"]);
+            assert_eq!(Tree::read(cx, window).focus, Some(next.clone()), "{case}");
+            press(cx, window, &["shift-tab"]);
+
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                let tabs = window.find("service-views").bounds();
+                let event = ScrollEvent {
+                    position: tabs.center(),
+                    delta: ScrollDelta::Lines(point(0., 1000.)),
+                    ..Default::default()
+                };
+                window.dispatch_event(event.to_platform_input(), cx);
+                window.render_frame(cx);
+                window.click("take-back", cx);
+                window.focus(&handle, cx);
+            })
+            .unwrap();
+            settle(cx);
+            assert!(!Tree::read(cx, window)
+                .nodes
+                .iter()
+                .any(|node| node.name == "Review changes"));
+            check_focus(cx, "disappeared");
+            press(cx, window, &["tab"]);
+            assert_eq!(Tree::read(cx, window).focus, Some(next), "{case}");
+            assert_eq!(walk::hidden_focus(cx, window), None, "{case}");
+            cx.update_window(window, |_, window, _| window.remove_window())
+                .unwrap();
+        }
+    }
+}
+
 #[gpui_kit::test]
 async fn every_service_tab_remains_visible_to_the_keyboard_when_text_grows(
     cx: &mut TestAppContext,
@@ -1375,6 +1520,49 @@ async fn the_side_index_of_service_settings_scrolls_inside_the_panel(cx: &mut Te
                 .unwrap();
         }
     }
+}
+
+#[gpui_kit::test]
+async fn the_settings_index_keeps_its_marked_entry_visible_when_resized(cx: &mut TestAppContext) {
+    use canaveral_console::service_panel::model::text::SETTING_NAMES;
+
+    let (_fixture, window) = service_panel_on_canvas(cx, false).await;
+    let resize = |cx: &mut TestAppContext, height| {
+        VisualTestContext::from_window(window, cx).simulate_resize(size(px(1440.), px(height)));
+        settle(cx);
+    };
+    resize(cx, 900.);
+    click(cx, window, "Settings");
+    let last = SETTING_NAMES.len() - 1;
+    let remove = Tree::read(cx, window)
+        .nodes
+        .into_iter()
+        .find(|node| node.name == SETTING_NAMES[last] && node.element.contains("setting-link"))
+        .unwrap();
+    assert!(walk::go_to(cx, window, &remove));
+    press(cx, window, &["enter"]);
+
+    let check = |cx: &mut TestAppContext, change| {
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let area = window.find("settings-index").bounds();
+            let entry = window.find(ElementId::named_usize("setting-link", last));
+            assert_eq!(entry.checked(), Some(true), "{change}");
+            assert!(
+                entry.visible() && within(entry.bounds(), area),
+                "{change}: the marked entry at {:?} is outside {area:?}",
+                entry.bounds(),
+            );
+        })
+        .unwrap();
+    };
+    check(cx, "before resizing");
+    largest_text(cx);
+    check(cx, "after enlarging the text");
+    cx.update(|cx| kit::text_size::set(100, cx));
+    settle(cx);
+    resize(cx, 480.);
+    check(cx, "after shortening the window");
 }
 
 #[gpui_kit::test]

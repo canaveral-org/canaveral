@@ -179,21 +179,28 @@ pub fn scrolling(id: impl Into<ElementId>, area: Div) -> impl IntoElement {
     Scrolling {
         id: id.into(),
         children: vec![area.flex_none().min_h_full().into_any_element()],
+        header: None,
     }
 }
 
 /// A bar that scrolls away to make room for a full page.
 pub fn scrolling_page(
     id: impl Into<ElementId>,
-    bar: AnyElement,
+    bar: Option<AnyElement>,
     page: impl IntoElement,
+    page_has_focus: bool,
 ) -> impl IntoElement {
+    let header = PageHeader {
+        present: bar.is_some(),
+        page_has_focus,
+    };
     Scrolling {
         id: id.into(),
         children: vec![
-            bar,
+            div().flex_none().children(bar).into_any_element(),
             div().flex_none().h_full().child(page).into_any_element(),
         ],
+        header: Some(header),
     }
 }
 
@@ -205,6 +212,12 @@ pub(crate) struct RevealBounds(pub(crate) Bounds<Pixels>);
 struct Scrolling {
     id: ElementId,
     children: Vec<AnyElement>,
+    header: Option<PageHeader>,
+}
+
+struct PageHeader {
+    present: bool,
+    page_has_focus: bool,
 }
 
 impl RenderOnce for Scrolling {
@@ -214,6 +227,16 @@ impl RenderOnce for Scrolling {
             .read(cx)
             .clone();
         let scroll = handle.clone();
+        if let Some(header) = self.header {
+            let previous = window.use_keyed_state("page-has-header", cx, |_, _| header.present);
+            if *previous.read(cx) != header.present {
+                previous.update(cx, |present, _| *present = header.present);
+                if header.present && header.page_has_focus {
+                    // A new bar leaves room for the control the keyboard is on.
+                    handle.scroll_to_top_of_item(1);
+                }
+            }
+        }
         let area = div()
             .id(self.id.clone())
             .flex()

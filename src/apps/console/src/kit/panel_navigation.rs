@@ -160,9 +160,14 @@ impl RenderOnce for SideIndex {
         let state = window.use_keyed_state("side-index", cx, |_, _| (ScrollHandle::new(), None));
         let (scroll, previous) = state.read(cx);
         let scroll = scroll.clone();
-        if *previous != Some(self.selected) {
+        let layout = (
+            self.selected,
+            window.viewport_size(),
+            super::text_size::percent(cx),
+        );
+        if *previous != Some(layout) {
             scroll.scroll_to_item(self.selected);
-            state.update(cx, |(_, previous), _| *previous = Some(self.selected));
+            state.update(cx, |(_, previous), _| *previous = Some(layout));
         }
         let area = div()
             .id("settings-index")

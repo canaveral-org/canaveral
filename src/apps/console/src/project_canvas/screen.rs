@@ -2025,7 +2025,7 @@ impl Render for ProjectCanvas {
             let form = div().size_full().flex().justify_center().children(form);
             return frame
                 .child(kit::beside(form, None, cx))
-                .children(self.changes_bar(low, cx));
+                .children(self.changes_bar(low, cx).map(|(bar, _)| bar));
         }
         let view = self.canvas(window, cx);
         let focus = view.focus_handle(cx);
@@ -2044,33 +2044,42 @@ impl Render for ProjectCanvas {
             .flatten();
         let first = (low && waiting.is_some()).then(|| self.narrow_details.clone());
         let details = self.details(low, first, window, cx);
-        if panel_replaces_canvas {
+        if panel_replaces_canvas && low {
             let canvas = cx.weak_entity();
-            return match (low, waiting) {
-                (true, Some(bar)) => frame.child(kit::scrolling_page(
-                    "narrow-service-details",
-                    div()
-                        .id("waiting-changes")
-                        .test_support()
-                        .track_focus(&self.narrow_details)
-                        .on_key_down(move |event: &KeyDownEvent, window, cx| {
-                            if event.keystroke.key == "escape" {
-                                Self::close(&canvas, window, cx);
-                                cx.stop_propagation();
-                            }
-                        })
-                        .flex_none()
-                        .child(bar)
-                        .into_any_element(),
-                    div().size_full().children(details),
-                )),
-                (_, waiting) => frame
-                    .child(div().flex_1().min_h_0().flex().children(details))
-                    .children(waiting),
-            };
+            let bar = waiting.map(|(bar, summary)| {
+                let name = self.service_name(self.narrow_service.expect("service in the panel"));
+                div()
+                    .id("waiting-changes")
+                    .test_support()
+                    .role(Role::Group)
+                    .aria_label(words::service_with_changes(&name, &summary))
+                    .track_focus(&self.narrow_details)
+                    .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                        if event.keystroke.key == "escape" {
+                            Self::close(&canvas, window, cx);
+                            cx.stop_propagation();
+                        }
+                    })
+                    .child(bar)
+                    .into_any_element()
+            });
+            let panel_has_focus = self.panel.as_ref().is_some_and(|(_, panel)| {
+                panel.read(cx).focus_handle(cx).contains_focused(window, cx)
+            });
+            return frame.child(kit::scrolling_page(
+                "narrow-service-details",
+                bar,
+                div().size_full().children(details),
+                panel_has_focus,
+            ));
+        }
+        if panel_replaces_canvas {
+            return frame
+                .child(div().flex_1().min_h_0().flex().children(details))
+                .children(waiting.map(|(bar, _)| bar));
         }
         frame
             .child(kit::beside(view, details, cx))
-            .children(self.changes_bar(false, cx))
+            .children(self.changes_bar(false, cx).map(|(bar, _)| bar))
     }
 }

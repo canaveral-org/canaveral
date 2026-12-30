@@ -176,6 +176,10 @@ pub fn waiting(changes: usize) -> String {
     }
 }
 
+pub fn service_with_changes(service: &str, changes: &str) -> String {
+    format!("{service}, {changes}")
+}
+
 /// What a service gets, such as "Gets Volume 3c00 in /data".
 pub fn attaches(volume: &str, folder: &str, container: Option<&str>) -> String {
     let of = container.map(|container| format!(" of its container {container}"));
