@@ -70,14 +70,16 @@ serial() {
     -verify_return_error </dev/null 2>/dev/null | openssl x509 -noout -serial
 }
 renewal() {
-  local first current attempt
+  local first current attempt after=0
   wait_for 150 replicas_ready web 2 || return
   wait_for 150 page_secure || return
   first=$(serial) || return
   for ((attempt=1; attempt<=330; attempt++)); do
     [[ $(https_answer) == acceptance ]] || { printf 'requests=%d failures=1' "$attempt"; return 1; }
     current=$(serial) || return
-    if [[ $current != "$first" ]]; then printf 'requests=%d failures=0 certificates=2' "$attempt"; return; fi
+    # Go on with the new certificate for a while, it could be the broken one.
+    if [[ $current != "$first" ]]; then after=$((after + 1)); fi
+    if ((after == 20)); then printf 'requests=%d failures=0 certificates=2 after_renewal=20' "$attempt"; return; fi
     sleep .5
   done
   return 1

@@ -1,4 +1,12 @@
 name: Installed Linux acceptance
+# Sets up six virtual machines with the real installer, three control and three
+# container machines, and tries what people do with them. Push a commit to an
+# `acceptance/**` branch. A name that ends in `-a` to `-h` runs one group:
+# A stack file, B volumes, C secrets, D internet access, E connect, F public
+# address, G lost machine, H update. This is no required check.
+#
+# It must never cost money. Every job runs only while the repository is public,
+# names its runner literally and has a time limit. Caches are only restored.
 on:
   push:
     branches: ['acceptance/**']
@@ -12,7 +20,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: acceptance-${{ github.ref }}
+  group: acceptance-${{ github.ref }}-${{ inputs.group }}
   cancel-in-progress: true
 jobs:
   build:
@@ -119,7 +127,7 @@ jobs:
           if-no-files-found: ignore
   summary:
     needs: [build, installed-linux]
-    if: always()
+    if: always() && github.event.repository.visibility == 'public'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

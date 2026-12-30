@@ -18,7 +18,7 @@ const checks = {
   F: ['forced renewal without interruption', 'hostname claim by another project refused',
     'withdrawal closes address'],
   G: ['abrupt loss with continuous requests', 'force removal and replacement elsewhere',
-    'no duplicate execution', 'highest priority starts first', 'lost node returns'],
+    'no duplicate execution', 'highest priority starts first', 'removed node boots again'],
   H: ['one node at a time with continuous requests', 'missing node pause and resume',
     'majority at risk pause and resume', 'insufficient capacity pause and resume',
     'first installation fails and rolls back', 'stop and resume',

@@ -54,6 +54,15 @@ wait_for_control() {
   done
   return 1
 }
+# Reads lines of "TIME ANSWERED" in milliseconds, and fails when the visitor was
+# without an answer for ten seconds or one in five requests failed. The time
+# before the first answer and after the last one counts too.
+continuous_requests() { # FILE START END
+  awk -v start="$2" -v up="$3" 'BEGIN {last=start} $1 >= start && $1 <= up {
+    samples++; if ($2 == 1) {if ($1-last > max) max=$1-last; last=$1} else failed++
+  } END {if (up-last > max) max=up-last; printf "requests=%d failed=%d longest_gap_ms=%d",samples,failed,max
+    exit !(samples && max < 10000 && failed*5 < samples)}' "$1"
+}
 # Retry management reads while the API catches up after a control change.
 retry_read() {
   local attempt result=1 error output

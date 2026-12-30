@@ -203,3 +203,53 @@ test('management reads retry temporary errors and leave permanent errors visible
   assert.match(result.stderr, /"code":"forbidden"/);
   assert.equal(readFileSync(join(tmp, 'fatal-attempts'), 'utf8'), 'attempt\n');
 });
+
+test('continuous requests fail on a long gap, many failures or no answer at the end', t => {
+  const tmp = mkdtempSync(join(tmpdir(), 'cvl-requests-'));
+  t.after(() => rmSync(tmp, {recursive: true, force: true}));
+  const file = join(tmp, 'requests');
+  const control = fileURLToPath(new URL('./control.sh', import.meta.url));
+  // Four requests in a second, from 0 to 60 seconds.
+  const judge = answered => {
+    const lines = Array.from({length: 240}, (_, index) => `${index * 250} ${answered(index * 250) ? 1 : 0}`);
+    writeFileSync(file, lines.join('\n') + '\n');
+    return spawnSync('bash', ['-euc', 'source "$1"; continuous_requests "$2" 0 60000', 'bash', control, file], {encoding: 'utf8'});
+  };
+  const short = judge(at => at < 20_000 || at >= 23_000);
+  assert.equal(short.status, 0, short.stderr);
+  assert.equal(short.stdout, 'requests=240 failed=12 longest_gap_ms=3250');
+  for (const answered of [() => false, at => at < 45_000, at => at >= 11_000, at => at < 20_000 || at >= 31_000, at => at % 1000 !== 0]) {
+    const result = judge(answered);
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stdout, /^requests=240 failed=\d+ longest_gap_ms=\d+$/);
+  }
+  writeFileSync(file, '');
+  assert.equal(spawnSync('bash', ['-euc', 'source "$1"; continuous_requests "$2" 0 60000', 'bash', control, file]).status, 1);
+});
+
+test('a renewal passes only after the new certificate has answered for a while', t => {
+  const tmp = mkdtempSync(join(tmpdir(), 'cvl-renewal-'));
+  t.after(() => rmSync(tmp, {recursive: true, force: true}));
+  const group = fileURLToPath(new URL('./group-F.sh', import.meta.url));
+  const renew = broken => spawnSync('bash', ['-uc', `
+    source "$1"
+    scratch=$2 broken=$3
+    wait_for() { :; }
+    sleep() { :; }
+    asked() { cat "$scratch/asked"; }
+    echo 0 >"$scratch/asked"
+    https_answer() { echo $(($(asked) + 1)) >"$scratch/asked"; if (($(asked) >= broken)); then return 1; fi; echo acceptance; }
+    serial() { if (($(asked) >= 5)); then echo serial=2; else echo serial=1; fi; }
+    renewal
+  `, 'bash', group, tmp, String(broken)], {encoding: 'utf8'});
+  const good = renew(1000);
+  assert.equal(good.status, 0, good.stderr);
+  assert.equal(good.stdout, 'requests=24 failures=0 certificates=2 after_renewal=20');
+  assert.equal(renew(6).status, 1);
+});
+
+test('the summary names the groups that were not selected', async () => {
+  const { summarize } = await import('./summary.mjs');
+  assert.match(summarize([], ['B']), /nothing is known of: A, C, D, E, F, G, H\./);
+  assert.doesNotMatch(summarize([], ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H']), /nothing is known/);
+});

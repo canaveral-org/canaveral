@@ -20,9 +20,11 @@ export function summarize(records, groups) {
   const complete = completeResults(records, groups);
   const preflight = complete.filter(record => !record.group);
   const checks = complete.filter(record => record.group);
+  const left = groups ? allGroups.filter(group => !groups.includes(group)) : [];
   const safe = (value) => String(value ?? '').replaceAll(/[|\r\n]/g, ' ');
   return [
     '## Installed Linux acceptance', '',
+    ...(left.length ? [`Not selected, so nothing is known of: ${left.join(', ')}.`, ''] : []),
     '| Preflight | Status | Exit |', '| --- | --- | --- |',
     ...preflight.map(record => `| ${safe(record.lane ? `${record.lane} · ` : '')}${safe(record.preflight ?? record.milestone ?? record.step ?? `group ${record.groupError}`)} | ${safe(record.status ?? 'fail')} | ${safe(record.exit ?? (record.line ? `line ${record.line}` : ''))} |`), '',
     '| Group | Check | Status | Observation |', '| --- | --- | --- | --- |',

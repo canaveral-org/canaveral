@@ -28,8 +28,9 @@ paused_then_back() {
   fi
   # Without its leader the cluster answers nothing for a moment, and the command
   # then ends at once with that error. Start it when there is an answer.
-  local outcome=0
+  local outcome=0 silent=$SECONDS
   wait_for 30 cluster_answers || outcome=1
+  silent=$((SECONDS - silent))
   start_upgrade
   wait_for 80 upgrade_line "$reason" || outcome=1
   "$CVL_SSH" "${addresses[slot]}" sudo -n systemctl start canaveral-core.service >/dev/null || outcome=1
@@ -38,10 +39,15 @@ paused_then_back() {
   fi
   wait_for_control 60 || outcome=1
   wait_for 90 install_ready 0 || outcome=1
-  kill -0 "$updater" 2>/dev/null || printf 'the update command had already ended\n' >&2
+  local ended=0
+  kill -0 "$updater" 2>/dev/null || ended=1
   upgrade_stop
-  ((outcome == 0)) || cat "$scratch/upgrade.log" >&2
-  ((outcome == 0)) && printf 'pause_observed=1 resumed=1'
+  if ((outcome != 0 || ended != 0)); then
+    cat "$scratch/upgrade.log" >&2
+    printf 'the update command had ended by itself: %d\n' "$ended" >&2
+    return 1
+  fi
+  printf 'pause_observed=1 resumed=1 seconds_without_answer=%d' "$silent"
 }
 installer() { "$CVL_SSH" "${addresses[$1]}" sudo -n /opt/cvl-acceptance/canaverald-next install; }
 rollback() {
@@ -115,10 +121,12 @@ setting_is() {
   retry_read api --output json settings show "$key" "$@" |
     jq -e --argjson value "$value" --arg source "$source" '.value == $value and .source == $source' >/dev/null
 }
-# Before the update nothing but the two choices is stored. The second project
-# and machine chose nothing.
+# Before the update nothing but three choices is stored, one of them the same as
+# the old default. The second project and machine chose nothing.
 choose_settings() {
   other_project=$(api --output json project --organisation "$org" create upgrade-defaults | jq -er .id) &&
+    same_project=$(api --output json project --organisation "$org" create upgrade-chosen | jq -er .id) &&
+    api --output json settings set paused_microvm.retention 14 --organisation "$org" --project "$same_project" >/dev/null &&
     api --output json settings set paused_microvm.retention 9 --organisation "$org" --project "$project" >/dev/null &&
     api --output json settings set paused_microvm.disk_budget 30 --node "${nodes[4]}" >/dev/null &&
     settings_are 14 20
@@ -128,16 +136,19 @@ settings_are() {
     setting_is "$1" default paused_microvm.retention --organisation "$org" --project "$other_project" &&
     setting_is "$2" default paused_microvm.disk_budget --node "${nodes[5]}" &&
     setting_is 9 project paused_microvm.retention --organisation "$org" --project "$project" &&
+    setting_is 14 project paused_microvm.retention --organisation "$org" --project "$same_project" &&
     setting_is 30 machine paused_microvm.disk_budget --node "${nodes[4]}"
 }
 registry_defaults() {
   settings_are 21 25 || return 1
-  printf 'new_defaults=3 chosen_values_kept=2'
+  printf 'new_defaults=3 chosen_values_kept=3'
 }
 record_rollout() {
-  local count
+  local count start
   count=$(nodes_on_new) || return
-  awk -v count="$count" '{requests++;if(!$2)failed++;else{if(last&&$1-last>gap)gap=$1-last;last=$1}} END {printf "updated_nodes=%d requests=%d failed=%d longest_gap_ms=%d\n",count,requests,failed,gap; exit !(count==6&&requests>failed)}' "$scratch/requests"
+  start=$(awk 'NR == 1 {print $1; exit}' "$scratch/requests")
+  printf 'updated_nodes=%d ' "$count"
+  continuous_requests "$scratch/requests" "${start:-0}" "$(date +%s%3N)" && ((count == 6))
 }
 resume_upgrade() {
   kill -0 "$updater" 2>/dev/null && upgrade_stop || return 1
