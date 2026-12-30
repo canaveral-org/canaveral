@@ -2695,6 +2695,11 @@ pub(super) async fn poll_client(
         &state.authorities,
         state.checkpoint.as_ref(),
     )?;
+    stream
+        .get_ref()
+        .0
+        .set_nodelay(true)
+        .map_err(|_| Failure::Network)?;
     write_frame(&mut stream, &Request::ClientPollV1, REQUEST_LIMIT).await?;
     let Reply::ClientOfferV1 { offer } = read_frame(&mut stream, REPLY_LIMIT).await? else {
         return Err(crypto_error());

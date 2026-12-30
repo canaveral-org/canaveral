@@ -1891,6 +1891,12 @@ async fn connection(
         };
         let (subject, organisation_id) = dedicated_host(services, leaf, intermediates).await?;
         let node = subject.actor();
+        // A relay sends small TLS frames before carrying interactive traffic.
+        stream
+            .get_ref()
+            .0
+            .set_nodelay(true)
+            .map_err(|_| Failure::Network)?;
         return super::client_stream::serve(stream, services.clients, node, organisation_id).await;
     }
     if let Request::IngressV1 { request } = request {

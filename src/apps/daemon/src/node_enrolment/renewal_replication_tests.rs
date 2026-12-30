@@ -2048,6 +2048,7 @@ async fn client_offer_on_a_nonfirst_voter_survives_loss_of_the_first_listener() 
     };
     use canaverald::client_stream::{Answer, Offer, Relay};
     use futures_util::StreamExt;
+    use std::cell::Cell;
 
     let _cluster = CLUSTER.lock().await;
     tokio::time::timeout(Duration::from_secs(60), async {
@@ -2201,17 +2202,27 @@ async fn client_offer_on_a_nonfirst_voter_survives_loss_of_the_first_listener() 
         // Overlap all offers in the burst, including a full queue on one voter.
         const COUNTS: [u16; 3] = [64, 6, 6];
         let count = COUNTS.iter().sum::<u16>();
+        let first_voter_replies = Cell::new(0);
+        let first_voter_done = Cell::new(None);
         let seen = async {
             let mut seen = BTreeSet::new();
             let mut polls = std::pin::pin!(poll_clients(&state, subject, &key));
             while seen.len() < usize::from(count + 2) {
                 if let Some(Ok(Some((received, mut stream)))) = polls.next().await {
+                    assert!(stream.get_ref().0.nodelay().unwrap());
                     let replica = received.work.replica;
                     assert!(replica <= count + 1);
                     assert!(seen.insert(replica), "duplicate offer {replica}");
                     write_frame(&mut stream, &Answer::Ready, REPLY_LIMIT)
                         .await
                         .unwrap();
+                    if (1..=COUNTS[0]).contains(&replica) {
+                        let replies = first_voter_replies.get() + 1;
+                        first_voter_replies.set(replies);
+                        if replies == COUNTS[0] {
+                            first_voter_done.set(Some(Instant::now()));
+                        }
+                    }
                 }
             }
             seen
@@ -2233,14 +2244,26 @@ async fn client_offer_on_a_nonfirst_voter_survives_loss_of_the_first_listener() 
                     relay.open(Offer { work, ..offer })
                 }));
             }
+            let started = Instant::now();
             let opened = tokio::time::timeout(
                 // 63 waits of 50 ms each would already exceed this.
                 Duration::from_secs(3),
                 futures_util::future::try_join_all(opened),
             )
-            .await
-            .expect("draining the full client queue took too long")
-            .expect("every concurrent offer was answered");
+            .await;
+            eprintln!(
+                "relay burst answered {}/{} on the first voter in {} ms",
+                first_voter_replies.get(),
+                COUNTS[0],
+                first_voter_done
+                    .get()
+                    .unwrap_or_else(Instant::now)
+                    .duration_since(started)
+                    .as_millis(),
+            );
+            let opened = opened
+                .expect("draining the full client queue took too long")
+                .expect("every concurrent offer was answered");
             assert_eq!(opened.len(), usize::from(count));
             drop(opened);
 
