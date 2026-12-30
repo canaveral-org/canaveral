@@ -592,7 +592,8 @@ async fn tunnel_endpoints_enforce_installation_and_project_permissions() {
         )
         .await;
     abandoned.assert_status(200);
-    assert_eq!(abandoned.json()["records"][0]["hostname"], name);
+    // The withdrawn name never reached the provider, so its receipt is empty.
+    assert_eq!(abandoned.json(), json!({"records": [], "tunnelId": null}));
     server
         .send(Method::GET, &route, owner, None, None)
         .await

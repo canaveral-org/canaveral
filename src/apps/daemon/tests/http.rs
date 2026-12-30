@@ -2706,7 +2706,7 @@ async fn tenant_operations(included: impl Fn(&str) -> bool) {
         } else if let Some(kind) = kind {
             seed_permanent_matrix(&mut f, kind).await;
         }
-        if matches!(name, "setTunnelDelegation" | "removeTunnelProvider") {
+        if name == "setTunnelDelegation" {
             ingress_cases::seed_tunnel_provider(&f).await;
         }
         if name == "rollBackService" {
@@ -3057,6 +3057,10 @@ async fn tenant_operations(included: impl Fn(&str) -> bool) {
                     ));
                 }
                 if name == "removeTunnelProvider" {
+                    if is_allowed(actor) {
+                        // Each authorized session removes its own fresh setup.
+                        ingress_cases::seed_tunnel_provider(&f).await;
+                    }
                     case.version = Some(1);
                 }
                 if name == "verifyHostname" {
