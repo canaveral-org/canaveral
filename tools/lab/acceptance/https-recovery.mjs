@@ -10,13 +10,14 @@ function page(host, hostname, ca) {
   return new Promise(resolve => {
     const request = get({
       host, servername: hostname, headers: {host: hostname}, path: '/cgi-bin/page',
-      ca, agent: false, signal: AbortSignal.timeout(2000),
+      ca, agent: false, // Longer than the page waits for the API, so its own answer arrives.
+      signal: AbortSignal.timeout(4000),
     }, response => {
       let body = '';
       response.setEncoding('utf8');
       response.on('data', chunk => {
         body += chunk;
-        if (body.length > 128) response.destroy();
+        if (body.length > 512) response.destroy();
       });
       response.on('error', () => resolve('the answer broke off'));
       response.on('close', () => resolve('the answer broke off'));

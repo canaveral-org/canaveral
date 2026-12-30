@@ -14,11 +14,14 @@ hosts_serving() {
   for address in "${addresses[@]}"; do recovery_page "$address" || return; done
 }
 show_pages() {
-  local address
+  local address path
+  # The first page needs no other service.
   for address in "${addresses[@]}"; do
-    printf '%s answers ' "$address" >&2
-    curl --silent --show-error --max-time 4 --write-out ' (HTTP %{http_code})\n' --cacert "$CVL_REGISTRY/ca.pem" \
-      --resolve "recovery.example.com:443:$address" https://recovery.example.com/cgi-bin/page 2>&1 | tail -n 3 >&2 || true
+    for path in index.html cgi-bin/page; do
+      printf '%s answers %s: ' "$address" "$path" >&2
+      curl --silent --show-error --max-time 4 --write-out ' (HTTP %{http_code})\n' --cacert "$CVL_REGISTRY/ca.pem" \
+        --resolve "recovery.example.com:443:$address" "https://recovery.example.com/$path" 2>&1 | tail -n 3 >&2 || true
+    done
   done
 }
 same_task_counts() {

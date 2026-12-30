@@ -73,7 +73,8 @@ cleanup() {
       guest=$scratch/n$slot
       [[ -d $guest ]] || continue
       alive=false
-      if [[ -n ${vms[slot]:-} ]] && kill -0 "${vms[slot]}" 2>/dev/null; then alive=true; fi
+      # A guest that lost its power runs in another process since.
+      if [[ -s $guest/qemu.pid ]] && kill -0 "$(cat "$guest/qemu.pid")" 2>/dev/null; then alive=true; fi
       step=not-started
       if [[ -s $guest/step ]]; then step=$(cat "$guest/step"); fi
       printf 'guest=%s.%d step=%s qemu_alive=%s\n' "$subnet" "$((slot+10))" "$step" "$alive" >&2
