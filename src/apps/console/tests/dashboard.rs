@@ -1048,6 +1048,32 @@ async fn a_dialog_that_still_waits_does_not_open_on_another_screen(cx: &mut Test
 }
 
 #[gpui_kit::test]
+async fn an_admin_can_expand_the_projects_that_have_no_apps(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut empty = no_apps(&[]);
+    empty["manages"] = json!(true);
+    fixture.answer_member([shown_apps(true), empty]);
+    answer_home(&fixture);
+    let (window, _) = launch(cx, &fixture).await;
+    click(cx, window, "Apps");
+    let group = "1 project shows no app to its members yet";
+    let explains = "Members of this project see no app yet.";
+    let tree = spoken(cx, window);
+    expect(&tree, &[group, "Stock"]);
+    lacks(&tree, &[explains]);
+
+    let tree = common::walk::Tree::read(cx, window);
+    let disclosure = tree.nodes.iter().find(|node| node.name == group).unwrap();
+    assert_eq!(disclosure.expanded, Some(false));
+    assert!(common::walk::go_to(cx, window, disclosure));
+    common::press(cx, window, &["enter"]);
+    expect(&spoken(cx, window), &[explains, "Example Docs"]);
+
+    click(cx, window, "view-as-member");
+    lacks(&spoken(cx, window), &[group]);
+}
+
+#[gpui_kit::test]
 async fn an_admin_of_one_project_gets_the_canvas_and_the_tiles_of_the_other(
     cx: &mut TestAppContext,
 ) {

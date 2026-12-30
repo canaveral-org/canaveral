@@ -252,7 +252,7 @@ async fn a_project_without_keys_says_so(cx: &mut TestAppContext) {
     let (window, _) = on_website(cx, &fixture).await;
     let tree = spoken(cx, window);
     assert!(tree.contains(words::KEYS_EMPTY), "{tree}");
-    assert!(tree.contains("Keys: 0"), "{tree}");
+    assert!(tree.contains("Keys, 0"), "{tree}");
     assert!(tree.contains(words::NEW_KEY), "{tree}");
 }
 

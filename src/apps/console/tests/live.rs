@@ -379,7 +379,7 @@ async fn detail_titles_keep_their_name_only_for_the_same_read_scope(cx: &mut Tes
         (
             Route::RouteDetail(lab, project, web),
             "getRoute",
-            "example-web",
+            "app.example.com",
             common::web(),
         ),
     ] {

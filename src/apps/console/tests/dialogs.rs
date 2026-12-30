@@ -467,7 +467,7 @@ async fn a_long_one_time_credential_keeps_the_saved_button_in_view(cx: &mut Test
         let credential = Secret::new("one-time demo credential ".repeat(120));
         secret_dialog::open("Join string", credential, window, cx);
         window.render_frame(cx);
-        let value = window.find("once-secret");
+        let value = window.find("secret-box");
         let body = window
             .find_all("scroll-area")
             .into_iter()

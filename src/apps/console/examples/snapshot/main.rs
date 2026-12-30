@@ -9,7 +9,8 @@ use canaveral_console::model::{
     route::Route,
 };
 use render::{
-    render, render_parts, render_pieces, FakeApp, FakeService, FakeSession, Snapshot, Step,
+    render, render_parts, render_pieces, DetailRead, FakeApp, FakeService, FakeSession, Snapshot,
+    Step,
 };
 
 const USAGE: &str = "\
@@ -28,7 +29,7 @@ Usage: cargo run --example snapshot -- <file.png> [options]
   --theme <name>         neutral-light, neutral-dark, clay, harbour or moss
   --private-app <state>  Show one dashboard app, closed, connecting, open or failed
   --contrast <name>      usual or more [usual]
-  --session <name>       signed-out, signed-in, member, project-admin,
+  --session <name>       first-use, signed-out, signed-in, member, project-admin,
                          connecting, expired or unreachable, from a fake API, or saved for the
                          sign-in that the application would use [signed-out]
   --service <name>       How the service does: mixed, healthy, single (one
@@ -39,6 +40,8 @@ Usage: cargo run --example snapshot -- <file.png> [options]
   --panel <service>      Draw only the panel of the service, in that state
   --view <name>          logs or logs-offline on the service screen or panel
   --text-size <percent>  Text size from 100 to 200 [100]
+  --detail-read <case>  loading, missing, refused, failed, ready, trouble, long or many on
+                         a supported screen with a fake signed-in session
   --size <w>x<h>         The size of the content, in points [1280x800]
   --scale <number>       Pixels for each point [1]
   --blocks <number>      The blocks on the canvas of a project, besides
@@ -58,6 +61,7 @@ Usage: cargo run --example snapshot -- <file.png> [options]
 
 Before the screen is drawn, in the order given:
   --keys <key,key>       Press keys, such as tab,down
+  --focus <name>        Tab until the named control has focus
   --click <name>         Click the control with this name
   --right-click <x>,<y>  Open the menu of what is there, in points
   --create               Apply the changes in the review, which make one service
@@ -173,8 +177,20 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
                     _ => return Err(unknown().into()),
                 }
             }
+            "--detail-read" => snapshot.steps.push(Step::DetailRead(match value.as_str() {
+                "loading" => DetailRead::Loading,
+                "missing" => DetailRead::Missing,
+                "refused" => DetailRead::Refused,
+                "failed" => DetailRead::Failed,
+                "ready" => DetailRead::Ready,
+                "trouble" => DetailRead::Trouble,
+                "long" => DetailRead::Long,
+                "many" => DetailRead::Many,
+                _ => return Err(unknown().into()),
+            })),
             "--session" => {
                 snapshot.session = match value.as_str() {
+                    "first-use" => FakeSession::FirstUse,
                     "signed-out" => FakeSession::SignedOut,
                     "signed-in" => FakeSession::SignedIn,
                     "member" => FakeSession::Member,
@@ -241,6 +257,7 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
             "--keys" => snapshot
                 .steps
                 .extend(value.split(',').map(|key| Step::Press(key.into()))),
+            "--focus" => snapshot.steps.push(Step::Focus(value)),
             "--right-click" => {
                 let (x, y) = value.split_once(',').ok_or_else(unknown)?;
                 snapshot.steps.push(Step::RightClick(

@@ -109,6 +109,16 @@ async fn a_real_project_opens_and_follows_changes_until_it_is_deleted(cx: &mut T
     visit(cx, window, &shell, Route::Project(organisation, id));
     click(cx, window, "settings-section-4");
     click(cx, window, "delete-project");
+    let field = cx.update(|cx| {
+        let detail = shell
+            .read(cx)
+            .screens()
+            .project(organisation, id)
+            .unwrap()
+            .read(cx);
+        detail.dialog().unwrap().read(cx).fields()[0].clone()
+    });
+    common::type_into(cx, window, &field, "Live project name");
     click(cx, window, "submit");
     assert_eq!(route(cx, &shell), Route::Projects);
     assert!(!spoken(cx, window).contains("Live project name"));

@@ -135,6 +135,25 @@ fn count(fixture: &Fixture, operation: &str) -> usize {
 }
 
 #[gpui_kit::test]
+async fn a_refused_request_shows_the_refusal_before_any_placement(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let (window, _) = on_queue(cx, &fixture, false).await;
+    fixture
+        .api
+        .reply("getEphemeral", FakeResponse::problem(403, "forbidden"));
+    fixture.api.reply(
+        "explainEphemeral",
+        FakeResponse::new(200, json!({ "fits": false, "reason": "ephemeral_quota" })),
+    );
+    click(cx, window, format!("open-{WAITING}"));
+    settle(cx);
+    let tree = spoken(cx, window);
+    assert!(tree.contains("Your account may not do this."), "{tree}");
+    assert!(!tree.contains("using all the capacity it may"), "{tree}");
+    assert!(!tree.contains(words::CANCEL), "{tree}");
+}
+
+#[gpui_kit::test]
 async fn an_operator_sees_the_installation_queue_and_the_ceiling(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, shell) = on_queue(cx, &fixture, true).await;
@@ -283,11 +302,12 @@ async fn a_request_shows_its_lease_and_what_holds_it_back(cx: &mut TestAppContex
     assert!(request(&fixture, "explainEphemeral").path.contains(LEASED));
     let tree = spoken(cx, window);
     for expected in [
-        r#""label": "Ephemeral request""#,
-        "It fits: nothing holds this request back.",
-        words::LEASE_SECTION,
-        "15 December 2025, 01:03 UTC",
-        "example/db, from the installation",
+        r#""label": "Borrowed environment""#,
+        "Linux sandbox · Ready",
+        "Yours until 01:03 UTC on 15 December 2025.",
+        "example/db",
+        "Borrowed for",
+        "The internet",
         words::RENEW,
         words::RELEASE,
     ] {
@@ -296,6 +316,31 @@ async fn a_request_shows_its_lease_and_what_holds_it_back(cx: &mut TestAppContex
     // A request that holds a lease no longer waits, so it cannot be
     // cancelled.
     assert!(!tree.contains(words::CANCEL), "{tree}");
+    let tree = common::walk::Tree::read(cx, window);
+    let technical = tree
+        .nodes
+        .iter()
+        .find(|node| node.name == "Technical details")
+        .expect("the borrowed environment has a technical details control");
+    assert_eq!(technical.expanded, Some(false));
+
+    // The name stays while the request is read again. Then its machine is silent.
+    let later = fixture.api.reply_later("getEphemeral");
+    cx.update(|cx| {
+        let screens = shell.read(cx).screens();
+        let screen = screens.ephemeral(id(LAB), id(PROJECT), id(LEASED));
+        let request = screen.unwrap().read(cx).request().clone();
+        request.update(cx, |live, cx| live.reload(cx));
+    });
+    assert_eq!(common::screen_title(cx, window), "example/db");
+    let mut silent = common::leased_request();
+    silent["lease"]["silentSince"] = json!(1_765_757_060);
+    later.send(FakeResponse::new(200, silent));
+    settle(cx);
+    let tree = spoken(cx, window);
+    let expected = "Linux sandbox · Control last heard from its machine";
+    assert!(tree.contains(expected), "lacks {expected}: {tree}");
+    assert!(tree.contains("the environment may be gone."), "{tree}");
 }
 
 #[gpui_kit::test]
@@ -303,7 +348,7 @@ async fn a_cancel_dialog_names_the_waiting_request(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, shell) = on_request(cx, &fixture, WAITING, common::waiting_request(), false).await;
     let tree = spoken(cx, window);
-    for expected in [words::NO_LEASE, "quota is used up", words::CANCEL] {
+    for expected in ["using all the capacity it may", words::CANCEL] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
     assert!(!tree.contains(words::RENEW), "{tree}");

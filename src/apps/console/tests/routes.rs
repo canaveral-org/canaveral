@@ -361,7 +361,7 @@ async fn a_route_with_all_its_connections_is_full(cx: &mut TestAppContext) {
     let tree = spoken(cx, window);
     for expected in [
         "Full, new visitors are refused",
-        "the machine's connections are used up",
+        "The machine's connections are used up.",
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
@@ -375,7 +375,7 @@ async fn an_https_route_shows_its_claim_and_the_proof_it_needs(cx: &mut TestAppC
         cx.update(|cx| shell.read(cx).route()),
         Route::RouteDetail(id(LAB), id(PROJECT), id(WEB))
     );
-    assert_eq!(common::screen_title(cx, window), "example-web");
+    assert_eq!(common::screen_title(cx, window), "app.example.com");
     // An HTTPS route has no TCP publication to read.
     // The cards of the list asked for the one of the other route.
     assert_eq!(count(&fixture, "getIngressPublication"), 1);
@@ -384,15 +384,31 @@ async fn an_https_route_shows_its_claim_and_the_proof_it_needs(cx: &mut TestAppC
     for expected in [
         r#""label": "Route""#,
         "Anyone",
-        "Publish a TXT record named _canaveral.app.example.com with the value proof-example-1, then choose Verify.",
-        "Pending: waiting for its proof",
-        "Not requested",
+        "Add this record where you manage DNS for app.example.com",
+        "Waiting for the DNS record",
+        "Copy record type",
+        "Copy record name",
+        "Copy record value",
         words::VERIFY,
-        words::WITHDRAW_HOSTNAME,
+        "More for app.example.com",
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
     assert!(!tree.contains(words::CLAIM), "{tree}");
+    assert!(!tree.contains(words::CLAIM_GENERATION), "{tree}");
+    assert!(!tree.contains(words::SERVING_NODES), "{tree}");
+    let tree = common::walk::Tree::read(cx, window);
+    let technical = tree
+        .nodes
+        .iter()
+        .find(|node| node.name == "Technical details")
+        .expect("the address has a technical details control");
+    assert_eq!(technical.expanded, Some(false));
+    assert!(common::walk::go_to(cx, window, technical));
+    common::press(cx, window, &["enter"]);
+    let tree = spoken(cx, window);
+    assert!(tree.contains(words::CLAIM_GENERATION), "{tree}");
+    assert!(tree.contains(words::SERVING_NODES), "{tree}");
 }
 
 #[gpui_kit::test]
@@ -490,7 +506,7 @@ async fn a_hostname_is_claimed_verified_and_withdrawn(cx: &mut TestAppContext) {
     assert!(!dialog_open(cx, window));
     assert!(spoken(cx, window).contains("the record matched"));
 
-    click(cx, window, "withdraw-hostname");
+    common::choose(cx, window, "address-more", words::WITHDRAW);
     fixture
         .api
         .reply("withdrawHostname", FakeResponse::new(204, Value::Null));
@@ -515,12 +531,12 @@ async fn a_tcp_publication_is_withdrawn_and_published(cx: &mut TestAppContext) {
     // The cards of the list asked for the one of the other route.
     assert_eq!(count(&fixture, "getHostname"), 1);
     let tree = spoken(cx, window);
-    for expected in ["Serving", "it serves", words::WITHDRAW_PUBLICATION] {
+    for expected in ["Serving", "It serves", "More for TCP port 5432"] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
 
     // Withdrawal is on the claim's generation, not the route's.
-    click(cx, window, "withdraw-publication");
+    common::choose(cx, window, "address-more", words::WITHDRAW);
     let inert = json!({ "routeId": DATABASE, "state": "inert", "reason": "publication_required",
                         "port": null, "claimGeneration": null });
     fixture
@@ -697,7 +713,12 @@ async fn a_route_edited_meanwhile_is_read_again(cx: &mut TestAppContext) {
 async fn a_route_is_managed_and_its_deletion_refused_while_published(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, shell) = on_database(cx, &fixture, common::publication()).await;
-    click(cx, window, "manage");
+    common::choose(
+        cx,
+        window,
+        "address-more",
+        canaveral_console::model::text::permanent::WHO_MANAGES,
+    );
     let manage = dialog(cx, &shell, DATABASE);
     cx.update(|cx| {
         assert!(!manage.read(cx).is_destructive());
@@ -727,11 +748,24 @@ async fn a_route_is_managed_and_its_deletion_refused_while_published(cx: &mut Te
     assert_eq!(manage.body, json!({ "manager": { "kind": "direct" } }));
     assert!(!dialog_open(cx, window));
 
-    click(cx, window, "delete");
+    common::choose(
+        cx,
+        window,
+        "address-more",
+        canaveral_console::model::text::permanent::REMOVE,
+    );
     let delete = dialog(cx, &shell, DATABASE);
     cx.update(|cx| {
         assert!(delete.read(cx).is_destructive());
-        assert_eq!(delete.read(cx).note(), ["Example Database"]);
+        assert_eq!(
+            delete.read(cx).note(),
+            [
+                "Example Database".to_owned(),
+                format!("Lost. {}", words::DELETE_LOST),
+                format!("Kept. {}", words::DELETE_KEPT)
+            ]
+        );
+        assert!(delete.read(cx).fields().is_empty());
     });
     fixture.api.reply(
         "deleteRoute",

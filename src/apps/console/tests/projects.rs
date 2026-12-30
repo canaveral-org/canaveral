@@ -484,6 +484,27 @@ async fn only_the_first_projects_are_looked_into(cx: &mut TestAppContext) {
         panic!("the blocked previous-page button must keep its place in the Tab order");
     })
     .unwrap();
+    common::scroll_to_end(cx, window);
+    cx.update_window(window, |_, window, cx| {
+        window.press("tab", cx);
+        window.render_frame(cx);
+        let previous = window.find("previous-projects");
+        assert_ne!(previous.focused(), Some(true));
+        assert!(previous.visible());
+        assert!(previous.bounds().bottom() <= window.viewport_size().height);
+        window.simulate_mouse_move(previous.bounds().center(), cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.executor().advance_clock(Duration::from_secs(2));
+    settle(cx);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let reason = window.find("blocked-hover-reason");
+        assert!(reason.visible());
+        assert_eq!(reason.label(), Some("This is the first page."));
+    })
+    .unwrap();
     assert_eq!(count(&fixture, "listVolumes"), 12);
     fixture.answer_empty_projects();
     common::click_far(cx, window, "next-projects");
@@ -563,8 +584,8 @@ async fn a_project_opens_and_back_and_forward_work(cx: &mut TestAppContext) {
     let tree = spoken(cx, window);
     for expected in [
         r#""label": "Project settings""#,
-        "People: 2",
-        "Keys: 1",
+        "People, 2",
+        "Keys, 1",
         "Example Website",
         PROJECT,
         "Ada Example, Admin",
@@ -641,14 +662,23 @@ async fn enter_twice_on_delete_deletes_nothing(cx: &mut TestAppContext) {
     assert!(!dialog_open(cx, window));
     assert_eq!(count(&fixture, "deleteProject"), 0);
 
-    // With the keyboard it is one step from Cancel to the deletion.
+    // The dangerous button also refuses deletion until the name is typed.
     click(cx, window, "settings-section-4");
     click(cx, window, "delete-project");
+    press(cx, window, &["shift-tab", "enter"]);
+    assert_eq!(count(&fixture, "deleteProject"), 0);
+    assert_eq!(
+        stage(cx, &shell),
+        Stage::Editing(Some(errors::REMOVAL_NAME_DIFFERS))
+    );
+    let screen = project_screen(cx, &shell);
+    let name = cx.update(|cx| screen.read(cx).dialog().unwrap().read(cx).fields()[0].clone());
+    common::type_into(cx, window, &name, "Example Website");
     fixture.api.reply(
         "deleteProject",
         FakeResponse::problem(409, "parent_not_empty"),
     );
-    press(cx, window, &["shift-tab", "enter"]);
+    press(cx, window, &["enter"]);
     assert_eq!(count(&fixture, "deleteProject"), 1);
     assert_eq!(
         stage(cx, &shell),
@@ -670,7 +700,11 @@ async fn a_project_that_is_not_empty_is_not_deleted(cx: &mut TestAppContext) {
     click(cx, window, "delete-project");
     let tree = spoken(cx, window);
     assert!(tree.contains(words::DELETE_INTRO));
+    assert!(tree.contains(words::DELETE_LOST));
     assert_eq!(named(&tree), before + 1, "{tree}");
+    let screen = project_screen(cx, &shell);
+    let name = cx.update(|cx| screen.read(cx).dialog().unwrap().read(cx).fields()[0].clone());
+    common::type_into(cx, window, &name, "Example Website");
     fixture.api.reply(
         "deleteProject",
         FakeResponse::problem(409, "parent_not_empty"),
@@ -1150,6 +1184,8 @@ async fn someone_with_access_is_not_offered_it_again(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 async fn with_access_for_everyone_nobody_is_offered(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestWindowExt as _;
+
     let fixture = Fixture::signed_in();
     fixture.answer_quiet_health();
     fixture.answer_me();
@@ -1164,6 +1200,14 @@ async fn with_access_for_everyone_nobody_is_offered(cx: &mut TestAppContext) {
     let tree = spoken(cx, window);
     assert!(tree.contains(words::CANDIDATES_EMPTY), "{tree}");
     assert!(!tree.contains(words::GRANT), "{tree}");
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let access = window.find("access").bounds();
+        let note = window.find("grant-candidates-notice").bounds();
+        assert_eq!(note.left(), access.left());
+        assert!(note.top() > access.top());
+    })
+    .unwrap();
 }
 
 #[cfg(feature = "daemon-integration")]

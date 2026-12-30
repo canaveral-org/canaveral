@@ -48,6 +48,8 @@ use image::RgbaImage;
 /// The session to show.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FakeSession {
+    /// There is no profile and no account on this computer yet.
+    FirstUse,
     /// Nobody has signed in to the profile in use. Two profiles are saved.
     SignedOut,
     /// Ada Example, a member of two organisations.
@@ -89,7 +91,6 @@ pub enum Step {
     Press(String),
     /// Clicks the last control with this name.
     Click(String),
-    #[cfg(test)]
     Focus(String),
     #[cfg(test)]
     DamagedAppearance,
@@ -98,6 +99,7 @@ pub enum Step {
     LongPanelWords,
     CanvasDrafts(usize),
     CanvasSavedPlaces,
+    DetailRead(DetailRead),
     /// Opens the menu of what is at this point.
     RightClick(f32, f32),
     /// Applies the changes in the review, which make one service.
@@ -117,6 +119,235 @@ pub enum Step {
     /// Types into what has the focus. `@file` types what the file holds, so
     /// that a password is on no command line.
     Type(String),
+}
+
+/// A read or a larger fixture for one of the resource detail pages.
+#[cfg_attr(
+    test,
+    allow(dead_code, reason = "The renderer CLI supplies these states.")
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DetailRead {
+    Loading,
+    Missing,
+    Refused,
+    Failed,
+    Ready,
+    Trouble,
+    Long,
+    Many,
+}
+
+fn detail_read(snapshot: &Snapshot) -> Option<DetailRead> {
+    snapshot.steps.iter().rev().find_map(|step| match step {
+        Step::DetailRead(read) => Some(*read),
+        _ => None,
+    })
+}
+
+const LONG_HOST: &str =
+    "api.for-verifying-workshop-projects-and-all-their-releases.apps.example.com";
+
+fn answer_detail(
+    fixture: &Fixture,
+    operation: &'static str,
+    mut data: serde_json::Value,
+    read: Option<DetailRead>,
+) {
+    let response = match read {
+        Some(DetailRead::Loading) => {
+            fixture.api.hang(operation);
+            return;
+        }
+        Some(DetailRead::Missing) => FakeResponse::problem(404, "not_found"),
+        Some(DetailRead::Refused) => FakeResponse::problem(403, "forbidden"),
+        Some(DetailRead::Failed) => FakeResponse::problem(500, "internal"),
+        Some(DetailRead::Long) => {
+            match operation {
+                "getRoute" => {
+                    data["spec"]["workload"]["config"]["listener"]["hostname"] = LONG_HOST.into();
+                }
+                "getVm" => {
+                    data["spec"]["name"] = "Example service testing and delivery for the workshop and all its projects".into();
+                }
+                _ => {
+                    data["spec"]["image"] = "images.example.com/team/software/long-lived-environment-for-tests-and-releases:2026-12-30".into();
+                }
+            }
+            FakeResponse::new(200, data)
+        }
+        Some(DetailRead::Trouble) if operation == "getVm" => {
+            data["conditions"] = serde_json::json!([{
+                "type": "placement_blocked",
+                "reason": "insufficient_budget",
+            }]);
+            data["observed"] = serde_json::json!([]);
+            FakeResponse::new(200, data)
+        }
+        Some(DetailRead::Ready) if operation == "getVm" => {
+            data["replicaSteps"] = serde_json::json!([{
+                "replica": 0,
+                "remotePlacement": { "state": "placed", "nodeId": fixture::NODE_ONE },
+            }]);
+            fixture
+                .api
+                .reply("listNodes", FakeResponse::new(200, fixture::nodes()));
+            FakeResponse::new(200, data)
+        }
+        Some(DetailRead::Many) => {
+            if let Some(first) = data["observed"]
+                .as_array()
+                .and_then(|reports| reports.first())
+            {
+                let reports: Vec<_> = (0..12)
+                    .map(|replica| {
+                        let mut report = first.clone();
+                        report["replica"] = replica.into();
+                        report
+                    })
+                    .collect();
+                data["observed"] = reports.into();
+            }
+            FakeResponse::new(200, data)
+        }
+        None | Some(DetailRead::Ready | DetailRead::Trouble) => FakeResponse::new(200, data),
+    };
+    fixture.api.reply(operation, response);
+}
+
+fn answer_settings_view(fixture: &Fixture, route: Route, read: Option<DetailRead>) {
+    use serde_json::json;
+
+    let (operation, mut body) = match route {
+        Route::Settings => {
+            let mut settings = fixture::settings();
+            let mut budget = fixture::budget_setting();
+            budget["value"]["permanent"]["diskBytes"] = 9_007_199_254_740_991_u64.into();
+            settings["items"].as_array_mut().unwrap().push(budget);
+            ("listSettings", settings)
+        }
+        Route::Database(..) | Route::Databases => {
+            let mut databases = fixture::databases();
+            if read == Some(DetailRead::Ready) {
+                databases["items"][0] =
+                    fixture::served_orders("running", "running", Some(fixture::SERVICE));
+            }
+            ("listDatabases", databases)
+        }
+        Route::Projects if read.is_some() => ("listProjects", fixture::projects()),
+        Route::Project(..) => ("getProject", fixture::project()),
+        Route::Organisation(..) if read.is_some() => ("getOrganisation", fixture::organisation()),
+        Route::Dashboard => ("listOrganisations", fixture::organisations()),
+        _ => return,
+    };
+    if route == Route::Dashboard && read.is_none() {
+        return;
+    }
+    if matches!(route, Route::Project(..)) && read.is_none() {
+        fixture.api.reply(
+            "listGrantCandidates",
+            FakeResponse::new(200, json!({ "items": [], "nextCursor": null })),
+        );
+        return;
+    }
+
+    let response = match read {
+        Some(DetailRead::Loading) => {
+            fixture.api.hang(operation);
+            return;
+        }
+        Some(DetailRead::Refused) => FakeResponse::problem(403, "forbidden"),
+        Some(DetailRead::Failed | DetailRead::Trouble) => FakeResponse::problem(500, "internal"),
+        Some(DetailRead::Missing) if body["items"].is_null() => {
+            FakeResponse::problem(404, "not_found")
+        }
+        Some(DetailRead::Missing) => {
+            body["items"] = json!([]);
+            FakeResponse::new(200, body)
+        }
+        Some(DetailRead::Long) => {
+            let long = "Example settings for the workshop and all its delivery projects";
+            if let Some(first) = body["items"]
+                .as_array_mut()
+                .and_then(|items| items.first_mut())
+            {
+                if operation == "listDatabases" {
+                    first["spec"]["name"] = long.into();
+                } else {
+                    first["name"] = long.into();
+                }
+            } else {
+                body["name"] = long.into();
+            }
+            FakeResponse::new(200, body)
+        }
+        Some(DetailRead::Many) => {
+            match route {
+                Route::Settings => {
+                    let settings = body["items"].as_array_mut().unwrap();
+                    let first = settings[0].clone();
+                    settings.extend((1..=16).map(|index| {
+                        let mut setting = first.clone();
+                        setting["name"] = format!("Example setting {index}").into();
+                        setting["key"] = format!("example.setting{index}").into();
+                        setting
+                    }));
+                }
+                Route::Project(..) => {
+                    let mut page = fixture::project_members();
+                    let members = page["items"].as_array_mut().unwrap();
+                    let first = members[1].clone();
+                    members.extend((3..=18).map(|index| {
+                        let mut member = first.clone();
+                        member["id"] = format!("8c000000-0000-4000-8000-{index:012}").into();
+                        member["displayName"] = format!("Workshop Member {index}").into();
+                        member
+                    }));
+                    fixture
+                        .api
+                        .reply("listProjectMembers", FakeResponse::new(200, page));
+                }
+                Route::Database(..) | Route::Databases => {
+                    let records = body["items"].as_array_mut().unwrap();
+                    let first = records[0].clone();
+                    records.extend((3..=18).map(|index| {
+                        let mut record = first.clone();
+                        record["id"] = format!("12000000-0000-4000-8000-{index:012}").into();
+                        record["spec"]["name"] = format!("database-{index}").into();
+                        record
+                    }));
+                }
+                _ => {}
+            }
+            FakeResponse::new(200, body)
+        }
+        None | Some(DetailRead::Ready) => FakeResponse::new(200, body),
+    };
+    fixture.api.reply(operation, response);
+}
+
+fn long_project_log() -> serde_json::Value {
+    let at = 1_798_500_000_000;
+    let lines = (0..32)
+        .map(|index| {
+            fixture::log_line(
+                at + index,
+                "web",
+                "stdout",
+                "A request finished successfully",
+            )
+        })
+        .collect();
+    let mut copies = vec![fixture::log_copy(
+        0,
+        fixture::NODE_ONE,
+        "available",
+        vec![fixture::log_run(1, lines)],
+    )];
+    copies.extend(
+        (1..=5).map(|copy| fixture::log_copy(copy, fixture::NODE_TWO, "host_unreachable", vec![])),
+    );
+    fixture::log_page("long-log", false, copies)
 }
 
 /// How the service of the fake API does.
@@ -242,6 +473,9 @@ pub fn detail(name: &str) -> Option<Route> {
                 Some(Route::Service(organisation, project, id))
             }
             ("vm", &[organisation, project, id]) => Some(Route::Vm(organisation, project, id)),
+            ("database", &[organisation, project, id]) => {
+                Some(Route::Database(organisation, project, id))
+            }
             ("request", &[organisation, project, id]) => {
                 Some(Route::Ephemeral(organisation, project, id))
             }
@@ -264,6 +498,7 @@ pub fn detail(name: &str) -> Option<Route> {
         "service" => Some(Route::Service(lab, project, fixture::SERVICE.parse().ok()?)),
         "new-service" => Some(Route::NewService(lab, project)),
         "vm" => Some(Route::Vm(lab, project, fixture::BUILDER.parse().ok()?)),
+        "database" => Some(Route::Database(lab, project, fixture::ORDERS.parse().ok()?)),
         "request" => Some(Route::Ephemeral(
             lab,
             project,
@@ -290,6 +525,9 @@ pub fn render_parts(snapshot: &Snapshot) -> Result<RgbaImage> {
     for action in &snapshot.steps {
         step(&mut cx, window, action)?;
     }
+    cx.advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| window.render_frame(cx))?;
     cx.capture_screenshot(window)
 }
 
@@ -337,6 +575,32 @@ fn reference_logs() -> serde_json::Value {
 }
 
 pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
+    let read = detail_read(snapshot);
+    if read.is_some()
+        && (!matches!(snapshot.session, FakeSession::SignedIn)
+            || snapshot.machines.is_some()
+            || snapshot.projects.is_some()
+            || !matches!(
+                snapshot.route,
+                Route::Vm(..)
+                    | Route::RouteDetail(..)
+                    | Route::Ephemeral(..)
+                    | Route::Database(..)
+                    | Route::Databases
+                    | Route::Project(..)
+                    | Route::ProjectLogs(..)
+                    | Route::Projects
+                    | Route::Organisation(..)
+                    | Route::Dashboard
+                    | Route::Settings
+            ))
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "Read cases need a supported screen and a fake signed-in session.",
+        )
+        .into());
+    }
     let reference = snapshot
         .steps
         .iter()
@@ -493,7 +757,7 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
         .any(|step| matches!(step, Step::Create));
     let mut screen = None;
     let fixture = match snapshot.session {
-        FakeSession::SignedOut => Fixture::signed_out(),
+        FakeSession::FirstUse | FakeSession::SignedOut => Fixture::signed_out(),
         _ => Fixture::signed_in(),
     };
     if snapshot.refuse_edit {
@@ -631,11 +895,51 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
                     .reply_by("getVm", |_| FakeResponse::new(200, fixture::builder()));
             }
         }
+        FakeSession::SignedIn
+            if read == Some(DetailRead::Many)
+                && matches!(snapshot.route, Route::Dashboard | Route::Projects) =>
+        {
+            answer_projects(&fixture, 19);
+        }
         FakeSession::SignedIn if snapshot.projects.is_some() => {
             answer_projects(&fixture, snapshot.projects.unwrap_or(1));
         }
         FakeSession::SignedIn => {
+            answer_settings_view(&fixture, snapshot.route, read);
             fixture.answer_operator();
+            if matches!(snapshot.route, Route::RouteDetail(..)) {
+                let mut claim = fixture::hostname();
+                match read {
+                    Some(DetailRead::Long) => {
+                        claim["hostname"] = LONG_HOST.into();
+                        claim["txtName"] = format!("_canaveral.{LONG_HOST}").into();
+                    }
+                    Some(DetailRead::Ready | DetailRead::Many) => {
+                        claim["state"] = "active".into();
+                        claim["certificate"]["state"] = "ready".into();
+                        claim["readyNodes"] =
+                            serde_json::json!([fixture::NODE_ONE, fixture::NODE_TWO]);
+                        if read == Some(DetailRead::Many) {
+                            claim["nodes"] = (1..=12)
+                                .map(|index| format!("4d000000-0000-4000-8000-{index:012}"))
+                                .collect::<Vec<_>>()
+                                .into();
+                            claim["readyNodes"] = claim["nodes"].clone();
+                        }
+                        fixture
+                            .api
+                            .reply("listNodes", FakeResponse::new(200, fixture::nodes()));
+                    }
+                    Some(DetailRead::Trouble) => {
+                        claim["state"] = "verified".into();
+                        claim["certificate"]["state"] = "failed".into();
+                    }
+                    _ => {}
+                }
+                fixture
+                    .api
+                    .reply("getHostname", FakeResponse::new(200, claim));
+            }
             if matches!(snapshot.route, Route::ProjectCanvas(..)) {
                 shop.answer_resources(&fixture, !reference);
                 // Only the shop answers for a service that is made, first
@@ -696,13 +1000,18 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
                 fixture.api.reply_by("getServiceMetrics", |_| {
                     FakeResponse::new(200, fixture::healthy_use())
                 });
-                fixture.api.reply_by("getServiceLogs", |_| {
-                    FakeResponse::new(200, fixture::sample_logs())
+                let logs = if read == Some(DetailRead::Many) {
+                    long_project_log()
+                } else {
+                    fixture::sample_logs()
+                };
+                fixture.api.reply_by("getServiceLogs", move |_| {
+                    FakeResponse::new(200, logs.clone())
                 });
             }
             // The workloads of Example Website, for whichever screen is drawn. Two
             // screens read the services, each with other made-up ones.
-            if snapshot.route == Route::Databases {
+            if matches!(snapshot.route, Route::Databases | Route::Database(..)) {
                 fixture.answer_databases();
             }
             if !creates && !reference {
@@ -769,10 +1078,14 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             if !creates && !reference {
                 fixture.answer_databases();
             }
-            fixture.api.reply(
-                "listShownApps",
-                FakeResponse::new(200, fixture::shown_apps(true)),
-            );
+            fixture.api.reply_by("listShownApps", |request| {
+                let apps = if request.path.contains(fixture::PROJECT) {
+                    fixture::shown_apps(true)
+                } else {
+                    fixture::no_apps(&["Ada Example"])
+                };
+                FakeResponse::new(200, apps)
+            });
             // The dialog that changes the tile of the service.
             fixture
                 .api
@@ -783,22 +1096,48 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             fixture
                 .api
                 .reply("getOpenApi", FakeResponse::problem(503, "unavailable"));
-            fixture
-                .api
-                .reply("getVm", FakeResponse::new(200, fixture::builder()));
-            fixture
-                .api
-                .reply("getRoute", FakeResponse::new(200, fixture::web()));
+            answer_detail(
+                &fixture,
+                "getVm",
+                fixture::builder(),
+                read.filter(|_| matches!(snapshot.route, Route::Vm(..))),
+            );
+            answer_detail(
+                &fixture,
+                "getRoute",
+                fixture::web(),
+                read.filter(|_| matches!(snapshot.route, Route::RouteDetail(..))),
+            );
             let mut request = fixture::waiting_request();
+            if matches!(snapshot.route, Route::Ephemeral(..)) {
+                match read {
+                    Some(DetailRead::Ready | DetailRead::Many) => {
+                        request = fixture::leased_request();
+                        request["id"] = fixture::WAITING.into();
+                        if read == Some(DetailRead::Many) {
+                            request["lease"]["startupMillis"] = 1_234.into();
+                            request["lease"]["noticeDeadline"] = 1_765_760_550.into();
+                        }
+                    }
+                    Some(DetailRead::Trouble) => {
+                        request["state"] = "refused".into();
+                        request["refusal"] = "ephemeral_unsatisfiable".into();
+                    }
+                    _ => {}
+                }
+            }
             if matches!(snapshot.route, Route::Ephemeral(_, _, id) if id == borrowed()) {
                 request = fixture::borrowed_simulator();
                 fixture.answer_lease_key();
                 fixture.answer_screen(fixture::PROJECT, false, snapshot.steps.len());
                 screen = Some(answer_picture(&fixture));
             }
-            fixture
-                .api
-                .reply("getEphemeral", FakeResponse::new(200, request));
+            answer_detail(
+                &fixture,
+                "getEphemeral",
+                request,
+                read.filter(|_| matches!(snapshot.route, Route::Ephemeral(..))),
+            );
             fixture.api.reply(
                 "explainEphemeral",
                 FakeResponse::new(
@@ -857,7 +1196,7 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             .api
             .reply("getMe", FakeResponse::problem(401, "unauthenticated")),
         FakeSession::Unreachable => fixture.api.disconnect("getMe"),
-        FakeSession::Saved => {}
+        FakeSession::FirstUse | FakeSession::Saved => {}
     }
     if !snapshot.panel && matches!(snapshot.route, Route::Service(..)) {
         fixture.api.reply(
@@ -866,6 +1205,14 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
         );
     }
     let connection = match snapshot.session {
+        FakeSession::FirstUse => {
+            let api = fixture.api.clone();
+            Connection::from_settings(canaveral_console::api::Settings {
+                profiles_root: Some(fixture.folder().join("profiles")),
+                ..Default::default()
+            })
+            .with_clients(move |options| Ok(api.client_with(options)))
+        }
         FakeSession::Saved => Connection::from_environment(),
         _ => fixture.connection(),
     };
@@ -1218,6 +1565,16 @@ fn answer_projects(fixture: &Fixture, count: usize) {
             &[]
         })
     });
+    fixture.api.reply_by("listShownApps", |request| {
+        let shown = if request.path.contains(fixture::PROJECT) {
+            fixture::shown_apps(true)
+        } else {
+            let mut empty = fixture::no_apps(&["Ada Example"]);
+            empty["manages"] = true.into();
+            empty
+        };
+        FakeResponse::new(200, shown)
+    });
     let shops = Arc::new(shops);
     type Resources = fn(&shop::Shop) -> &[Value];
     let lists: [(_, Resources); 4] = [
@@ -1352,6 +1709,7 @@ fn open<V: Render>(
 
 fn take(step: &Step, window: &mut Window, cx: &mut App) {
     match step {
+        Step::DetailRead(_) => {}
         #[cfg(test)]
         #[cfg(test)]
         Step::DamagedAppearance => {}
@@ -1410,7 +1768,6 @@ fn take(step: &Step, window: &mut Window, cx: &mut App) {
         Step::Create => take(&Step::Click("Deploy".into()), window, cx),
         Step::CanvasReference => unreachable!("the reference uses the project canvas"),
         Step::CanvasDrafts(_) | Step::CanvasSavedPlaces | Step::LongPanelWords => {}
-        #[cfg(test)]
         Step::Focus(name) => {
             for _ in 0..100 {
                 window.render_frame(cx);

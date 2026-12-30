@@ -55,10 +55,9 @@ async fn cluster_settings_reject_a_value_then_follow_changes_from_both_clients(
     let in_use_is = |cx: &mut TestAppContext, expected: &str| {
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
-            let value = format!(", {expected}, ");
             window
-                .try_find(format!("setting-{KEY}"))
-                .is_some_and(|row| row.label().is_some_and(|label| label.contains(&value)))
+                .try_find(format!("details-{KEY}"))
+                .is_some_and(|value| value.label() == Some(expected))
         })
         .unwrap()
     };

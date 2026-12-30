@@ -931,24 +931,31 @@ async fn a_database_is_deleted_only_after_its_name_is_typed(cx: &mut TestAppCont
     let delete = dialog(cx, &shell);
     cx.update(|cx| {
         assert!(delete.read(cx).is_destructive());
-        assert_eq!(delete.read(cx).note(), ["orders"]);
+        assert_eq!(
+            delete.read(cx).note(),
+            [
+                "orders".to_owned(),
+                format!("Lost. {}", words::DELETE_INTRO),
+                format!("Kept. {}", words::DELETE_KEPT)
+            ]
+        );
     });
     assert!(spoken(cx, window).contains(words::DELETE_INTRO));
     // Nothing is sent without the name, or with another one.
     let name = cx.update(|cx| delete.read(cx).fields()[0].clone());
-    for typed in ["", "order"] {
+    for typed in ["", "order", "Orders", "orders-2"] {
         retype(cx, window, &name, typed);
         click(cx, window, "submit");
         assert_eq!(
             stage(cx, &delete),
-            Stage::Editing(Some(errors::DATABASE_NAME_DIFFERS)),
+            Stage::Editing(Some(errors::REMOVAL_NAME_DIFFERS)),
             "{typed}"
         );
     }
     assert_eq!(count(&fixture, "deleteDatabase"), 0);
 
     // While a service uses it, the refusal says what to do first.
-    retype(cx, window, &name, "orders");
+    retype(cx, window, &name, " orders ");
     fixture.api.reply(
         "deleteDatabase",
         FakeResponse::problem(409, "parent_not_empty"),
@@ -1005,6 +1012,8 @@ async fn a_database_warns_that_its_disk_is_nearly_full(cx: &mut TestAppContext) 
     assert_eq!(cx.update(|cx| shell.read(cx).route()), expected);
     let details = spoken(cx, window);
     assert!(details.contains(words::NEARLY_FULL), "{details}");
+    assert_eq!(common::screen_title(cx, window), "orders");
+    assert!(!details.contains(r#""label": "Databases""#), "{details}");
 }
 
 #[gpui_kit::test]

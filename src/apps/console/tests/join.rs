@@ -13,7 +13,8 @@ use common::{
     RACK_TOKEN,
 };
 use gpui_kit::{
-    test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, TestAppContext,
+    point, px, size, test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity,
+    InputEvent, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext,
 };
 use serde_json::json;
 
@@ -43,13 +44,13 @@ async fn the_tokens_are_listed_with_what_the_schema_has(cx: &mut TestAppContext)
         "A join string sends a machine to 192.0.2.10:7443.",
         "Rack two, Available · vm · expires 16 December 2025",
         &format!("{}, the default roles · used by Node Two", cluster::UNNAMED),
-        "Actions for Rack two",
+        "More for Rack two",
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
     // A used token has no actions. The available token offers Revoke in its menu.
     assert!(
-        !tree.contains(&format!("Actions for {}", cluster::UNNAMED)),
+        !tree.contains(&format!("More for {}", cluster::UNNAMED)),
         "{tree}"
     );
     click_far(cx, window, format!("actions-token-{RACK_TOKEN}"));
@@ -117,6 +118,28 @@ async fn a_new_token_shows_its_join_string_once(cx: &mut TestAppContext) {
     let tree = spoken(cx, window);
     assert!(tree.contains(expected.expose()), "{tree}");
     assert!(tree.contains(cluster::JOIN_STRING_TITLE), "{tree}");
+
+    cx.update(|cx| canaveral_console::kit::text_size::set(200, cx));
+    VisualTestContext::from_window(window, cx).simulate_resize(size(px(720.), px(480.)));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let box_bounds = window.find("secret-box").bounds();
+        let text_bounds = window.find("secret").bounds();
+        let saved = window.find("saved");
+        let saved_bounds = saved.bounds();
+        assert!(saved.visible() && saved_bounds.bottom() <= px(480.));
+        assert!(text_bounds.size.height > box_bounds.size.height);
+        let event = ScrollEvent {
+            position: point(box_bounds.center().x, box_bounds.top() + px(12.)),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-240.))),
+            ..Default::default()
+        };
+        window.dispatch_event(event.to_platform_input(), cx);
+        window.render_frame(cx);
+        assert!(window.find("secret").bounds().top() < text_bounds.top());
+        assert_eq!(window.find("saved").bounds(), saved_bounds);
+    })
+    .unwrap();
 
     click(cx, window, "saved");
     assert!(!dialog_open(cx, window));
