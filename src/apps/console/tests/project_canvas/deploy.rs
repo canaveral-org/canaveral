@@ -559,6 +559,30 @@ async fn a_disappeared_service_keeps_its_name_in_the_waiting_reason(cx: &mut Tes
 }
 
 #[gpui_kit::test]
+async fn two_things_with_one_reason_share_a_line(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(3);
+    let volumes = ["first-data", "second-data"].map(|name| {
+        let id = shop.free_volume();
+        shop.volumes.last_mut().unwrap()["spec"]["name"] = json!(name);
+        (Thing::Volume(parsed(&id)), name)
+    });
+    let world = serve(&fixture, &shop);
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    for (volume, name) in volumes {
+        remove(cx, &fixture, window, &screen, volume, name);
+    }
+    world.lock().unwrap().fail = vec![("deleteVolume", 409, "permanent_busy"); 2];
+    deploy_bar(cx, window);
+    settle(cx);
+    assert_eq!(operations(&fixture), ["deleteVolume", "deleteVolume"]);
+    let text = spoken(cx, window);
+    assert!(text.contains("first-data, second-data: "), "{text}");
+    assert!(!text.contains("first-data: "), "{text}");
+    assert!(!text.contains("finished. second-data: "), "{text}");
+}
+
+#[gpui_kit::test]
 async fn lost_removal_and_binding_answers_read_the_project_before_any_retry(
     cx: &mut TestAppContext,
 ) {

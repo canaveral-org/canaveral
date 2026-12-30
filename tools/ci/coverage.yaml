@@ -21088,6 +21088,7 @@ coverage:
           - canaveral_console::project_canvas::service_edits::tests::resolving_a_named_conflict_keeps_disjoint_edits_and_redacts_values_that_look_secret
           - project_canvas::deploy::after_a_partial_failure_only_the_named_failed_change_is_left_to_deploy
           - project_canvas::deploy::a_disappeared_service_keeps_its_name_in_the_waiting_reason
+          - project_canvas::deploy::two_things_with_one_reason_share_a_line
           - project_canvas::deploy::a_secret_waits_for_every_reader_even_if_another_is_removed
           - canaveral_console::project_canvas::progress::tests::a_deploy_permit_is_consumed_or_withdrawn_once
           - canaveral_console::project_canvas::progress::tests::a_receipt_waits_for_the_written_version_then_compares_state
