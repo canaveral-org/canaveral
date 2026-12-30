@@ -43,6 +43,14 @@ pub(crate) fn new_lines_face(title: String) -> Div {
     div().px(measure::SM).py(measure::XS).child(title)
 }
 
+/// Starts a log at its newest line and keeps nearby rows ready to display.
+pub(crate) fn list_state() -> ListState {
+    let list = ListState::new(0, ListAlignment::Top, measure::LOG_OVERSCAN);
+    list.set_follow_mode(FollowMode::Tail);
+    list
+}
+
+/// A log with what stands above and below it.
 pub fn frame(compact: bool) -> Div {
     div()
         .flex()
@@ -57,6 +65,14 @@ pub fn frame(compact: bool) -> Div {
         } else {
             measure::LOG_LINE
         })
+}
+
+/// The same on the page of a project, which has a heading and more filters
+/// above it. A short window leaves that room to the lines.
+pub fn page_frame(compact: bool) -> Div {
+    frame(compact)
+        .gap(measure::SM)
+        .when(compact, |frame| frame.gap(measure::LOG_FRAME_COMPACT_GAP))
 }
 
 pub fn toolbar(
@@ -295,11 +311,7 @@ impl Line {
                         .id("log-service")
                         .test_support()
                         .min_w_0()
-                        .w(if compact {
-                            measure::LOG_SERVICE
-                        } else {
-                            measure::FIELD_NAME
-                        })
+                        .w(measure::FIELD_NAME)
                         .truncate()
                         .font_semibold()
                         .child(service),
@@ -471,6 +483,7 @@ pub fn notice(
 pub(crate) struct Notices {
     words: Vec<String>,
     inline: usize,
+    latest: Option<String>,
 }
 
 impl Notices {
@@ -482,7 +495,22 @@ impl Notices {
         &self.words
     }
 
+    pub(crate) fn latest_while_following(&self, list: &ListState) -> Option<&str> {
+        (self.inline > 3 && list.is_following_tail())
+            .then_some(self.latest.as_deref())
+            .flatten()
+    }
+
     pub(crate) fn update(&mut self, words: Vec<String>, little_room: bool, list: &ListState) {
+        if self.words != words {
+            self.latest = words
+                .iter()
+                .rev()
+                .find(|word| !self.words.contains(word))
+                .cloned()
+                .or_else(|| self.latest.take().filter(|note| words.contains(note)))
+                .or_else(|| words.last().cloned());
+        }
         let inline = if little_room || words.len() > 3 {
             words.len()
         } else {

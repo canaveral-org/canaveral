@@ -2,10 +2,12 @@
 
 use super::measure;
 use gpui_kit::{
-    base::A11yDisabledExt as _, canvas, div, prelude::FluentBuilder as _, AnyElement, App,
-    FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, Orientation,
-    ParentElement as _, RenderOnce, Role, ScrollHandle, StatefulInteractiveElement as _,
-    Styled as _, TestSupportExt as _, Window,
+    base::{A11yDisabledExt as _, ObservedElement, StyledExt as _},
+    canvas, div,
+    prelude::FluentBuilder as _,
+    AnyElement, App, Div, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
+    KeyDownEvent, Orientation, ParentElement as _, RenderOnce, Role, ScrollHandle, Stateful,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
 };
 use std::rc::Rc;
 
@@ -212,6 +214,42 @@ impl RenderOnce for SideIndex {
             .child(viewport)
             .child(super::indexed_scroll(area, &scroll))
     }
+}
+
+pub(super) fn index_links(name: &'static str) -> ObservedElement<Stateful<Div>> {
+    div()
+        .id("settings-index")
+        .test_support()
+        .role(Role::Navigation)
+        .aria_label(name)
+        .flex()
+}
+
+pub(super) fn index_link(
+    id: impl Into<ElementId>,
+    name: &'static str,
+    current: bool,
+    on_select: impl Fn(&mut Window, &mut App) + 'static,
+    cx: &App,
+) -> super::Pressable {
+    let palette = palette(cx);
+    let hover = hsla(palette.hover);
+    let surface = div()
+        .rounded(measure::CONTROL_CORNER)
+        .border_1()
+        .border_color(gpui_kit::transparent_black())
+        .ml(-measure::EDGE)
+        .px(measure::SM)
+        .py(measure::INDEX_INSET)
+        .when(current, |item| {
+            item.bg(hover).text_color(hsla(palette.ink)).font_semibold()
+        })
+        .hover(move |item| item.bg(hover))
+        .child(div().id("settings-index-label").test_support().child(name));
+    super::pressable(id, name, surface, move |_, window, cx| {
+        on_select(window, cx)
+    })
+    .chosen(current)
 }
 
 pub fn symbol(symbol: super::Symbol, cx: &App) -> impl IntoElement {

@@ -6,7 +6,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
 };
 
-use crate::model::{look::Tone, text};
+use crate::model::{format, look::Tone, text};
 
 use super::{
     look::hsla, measure, menu::RowAction, palette, Description, Identity, OnSelect, Symbol,
@@ -15,12 +15,13 @@ use super::{
 pub struct Item {
     id: ElementId,
     description: Description,
-    wrap_detail: bool,
     name: String,
     value: Option<(String, String)>,
+    time: Option<u64>,
     badge: Option<&'static str>,
     open: Option<(OnSelect, Option<String>)>,
     actions: Vec<RowAction>,
+    action_subject: Option<String>,
     below: Vec<AnyElement>,
 }
 
@@ -42,12 +43,13 @@ impl Item {
         Self {
             id: id.into(),
             description,
-            wrap_detail: false,
             name,
             value: None,
+            time: None,
             badge: None,
             open: None,
             actions: Vec::new(),
+            action_subject: None,
             below: Vec::new(),
         }
     }
@@ -62,13 +64,13 @@ impl Item {
         self
     }
 
-    pub(crate) fn wraps_detail(mut self) -> Self {
-        self.wrap_detail = true;
-        self
-    }
-
     pub fn value(mut self, value: String, source: String) -> Self {
-        self.name = format!("{}, {value}, {source}", self.name);
+        self.name.push_str(", ");
+        self.name.push_str(&value);
+        if !source.is_empty() {
+            self.name.push_str(", ");
+            self.name.push_str(&source);
+        }
         self.value = Some((value, source));
         self
     }
@@ -76,6 +78,13 @@ impl Item {
     pub fn badge(mut self, label: &'static str) -> Self {
         self.name = format!("{}, {label}", self.name);
         self.badge = Some(label);
+        self
+    }
+
+    pub(crate) fn at(mut self, time: u64) -> Self {
+        self.time = Some(time);
+        self.description.detail = format::moment(time);
+        self.name = self.description.spoken();
         self
     }
 
@@ -94,6 +103,11 @@ impl Item {
         self
     }
 
+    pub(crate) fn action_subject(mut self, subject: String) -> Self {
+        self.action_subject = Some(subject);
+        self
+    }
+
     pub fn below(mut self, below: Vec<AnyElement>) -> Self {
         self.below = below;
         self
@@ -102,6 +116,25 @@ impl Item {
     fn render(self, index: usize, has_states: bool, has_actions: bool, cx: &App) -> AnyElement {
         let edge = hsla(palette(cx).edge);
         let picture = self.description.picture(cx);
+        let menu_name = (!self.actions.is_empty()).then(|| {
+            text::row_actions(
+                self.action_subject
+                    .as_deref()
+                    .unwrap_or(&self.description.name),
+            )
+        });
+        let detail = match self.time {
+            Some(time) => super::time_label("row-time", time, format::now(), cx).into_any_element(),
+            None => div()
+                .id("row-detail")
+                .test_support()
+                .min_w_0()
+                .truncate()
+                .text_size(measure::DETAIL)
+                .text_color(hsla(palette(cx).quiet))
+                .child(self.description.detail)
+                .into_any_element(),
+        };
         let name = div()
             .id("row-name-column")
             .test_support()
@@ -119,19 +152,20 @@ impl Item {
                     .flex()
                     .flex_col()
                     .gap(measure::XS)
-                    .child(super::card_title(self.description.name))
                     .child(
                         div()
-                            .id("row-detail")
-                            .test_support()
+                            .flex()
+                            .items_center()
                             .min_w_0()
-                            .when(self.wrap_detail, |detail| detail.whitespace_normal())
-                            .when(!self.wrap_detail, |detail| detail.truncate())
-                            .text_size(measure::DETAIL)
-                            .text_color(hsla(palette(cx).quiet))
-                            .child(self.description.detail),
+                            .gap(measure::SM)
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .child(super::card_title(self.description.name)),
+                            )
+                            .children(self.badge.map(|label| super::badge("row-badge", label, cx))),
                     )
-                    .children(self.badge.map(|label| super::badge("row-badge", label, cx))),
+                    .child(detail),
             );
         let body = div()
             .flex()
@@ -163,7 +197,7 @@ impl Item {
                             .text_size(measure::BODY)
                             .items_end()
                             .child(div().child(value))
-                            .child(super::quiet(source, cx))
+                            .children((!source.is_empty()).then(|| super::quiet(source, cx)))
                     })),
             );
         let content = match self.open {
@@ -178,8 +212,7 @@ impl Item {
             .into_any_element(),
             None => body.id(self.id.clone()).test_support().into_any_element(),
         };
-        let menu = (!self.actions.is_empty()).then(|| {
-            let label = text::row_actions(&self.name);
+        let menu = menu_name.map(|label| {
             super::menu::row_actions(
                 ElementId::Name(format!("actions-{}", self.id).into()),
                 label,

@@ -76,7 +76,7 @@ pub(crate) fn result(
 /// The search field, its current status and the list below it.
 pub(crate) fn panel(
     field: impl IntoElement,
-    notices: impl IntoIterator<Item = (&'static str, &'static str)>,
+    notices: impl IntoIterator<Item = AnyElement>,
     (name, rows, scroll): (&'static str, Vec<AnyElement>, &ScrollHandle),
     announcements: impl IntoIterator<Item = (&'static str, String)>,
     window: &Window,
@@ -89,11 +89,7 @@ pub(crate) fn panel(
         .flex_col()
         .gap(measure::SM)
         .child(field)
-        .children(
-            notices
-                .into_iter()
-                .map(|(id, text)| super::note(id, vec![text.into()], cx)),
-        )
+        .children(notices)
         .child(results(name, rows, scroll, height))
         .children(
             announcements

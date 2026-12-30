@@ -63,10 +63,14 @@ fn draw(map: &Miniature, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut A
         .iter()
         .map(|block| down * block.height)
         .fold(bounds.size.height, Pixels::min);
-    let tile = measure::PREVIEW_TILE.to_pixels(rem).min(shortest);
+    let tile = shortest.clamp(
+        measure::PREVIEW_TILE_MIN.to_pixels(rem),
+        measure::PREVIEW_TILE.to_pixels(rem),
+    );
     let icon = measure::ICON
         .to_pixels(rem)
-        .min(tile - measure::PREVIEW_GAP.to_pixels(rem));
+        .min(tile - measure::PREVIEW_GAP.to_pixels(rem))
+        .max(measure::PREVIEW_ICON_MIN.to_pixels(rem));
     let origin = bounds.origin + point(inset, inset);
     let places: Vec<_> = map
         .blocks
@@ -83,7 +87,12 @@ fn draw(map: &Miniature, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut A
     let edge = hsla(palette(cx).edge);
     let mut lines = PathBuilder::stroke(measure::EDGE);
     for &(from, to) in &map.lines {
-        let (from, to) = (places[from].right_center(), places[to].left_center());
+        let (from, to) = (places[from], places[to]);
+        let overlap = from.intersect(&to).size;
+        if overlap.width > measure::ORIGIN && overlap.height > measure::ORIGIN {
+            continue;
+        }
+        let (from, to) = (from.right_center(), to.left_center());
         let half = (from.x + to.x) / 2.;
         lines.move_to(from);
         lines.cubic_bezier_to(to, point(half, from.y), point(half, to.y));
@@ -98,17 +107,15 @@ fn draw(map: &Miniature, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut A
         window.paint_quad(
             fill(inside, hsla(palette(cx).raised)).corner_radii(measure::CONTROL_CORNER),
         );
-        if icon > measure::EDGE {
-            let at = Bounds::centered_at(place.center(), size(icon, icon));
-            let _ = window.paint_svg(
-                at,
-                Symbol::Kind(block.kind).picture().path(),
-                None,
-                TransformationMatrix::unit(),
-                kind_color(block.kind, cx),
-                cx,
-            );
-        }
+        let at = Bounds::centered_at(place.center(), size(icon, icon));
+        let _ = window.paint_svg(
+            at,
+            Symbol::Kind(block.kind).picture().path(),
+            None,
+            TransformationMatrix::unit(),
+            kind_color(block.kind, cx),
+            cx,
+        );
         if matches!(block.tone, Tone::Warning | Tone::Danger) {
             let at = point(place.right(), place.top());
             paint::circle(

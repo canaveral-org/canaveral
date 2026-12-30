@@ -2,10 +2,15 @@
 
 use super::{indexed_scroll, measure};
 use gpui_kit::{
-    component::WindowExt as _, div, prelude::FluentBuilder as _, AnyElement, App,
+    component::WindowExt as _, div, prelude::FluentBuilder as _, AnyElement, App, Div,
     InteractiveElement as _, ParentElement as _, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
 };
+
+/// The change buttons and any error about the form as a whole.
+pub(crate) fn change_footer() -> Div {
+    div().flex().flex_col().gap(measure::SM)
+}
 
 /// Opens a dialog over the window, named by `title`, with `content` inside.
 /// Focus stays inside it, and returns to where it was when the dialog closes.

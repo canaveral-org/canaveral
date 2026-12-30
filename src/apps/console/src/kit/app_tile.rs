@@ -20,6 +20,10 @@ use super::{
 };
 use crate::model::{errors::Wording, look::Tone};
 
+pub(crate) fn app_preview(tile: impl IntoElement) -> impl IntoElement {
+    div().max_w(measure::APP_PREVIEW).child(tile)
+}
+
 // Only these are put in the application, of the more than a thousand there are.
 icon_assets!(
     Pictures,

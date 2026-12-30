@@ -2,6 +2,7 @@
 
 use super::{measure, theme};
 use gpui_kit::{
+    component::ActiveTheme as _,
     component::{
         clipboard::Clipboard,
         input::{IndentInline, OutdentInline, Textarea, TextareaState},
@@ -24,20 +25,40 @@ pub fn copy_button(
     Clipboard::new(id).value(value).accessibility_label(name)
 }
 
-/// A bounded viewport for a credential that is shown once.
-pub(crate) fn once_secret(text: String, cx: &App) -> impl IntoElement {
+/// Keeps the copy button beside the text, even when the text wraps.
+pub fn copy_line(text: impl IntoElement, copy: impl IntoElement) -> impl IntoElement {
     div()
-        .id("once-secret")
-        .test_support()
         .flex()
-        .flex_none()
-        .h(measure::SECRET_HEIGHT)
+        .items_start()
+        .gap(measure::SM)
+        .min_w_0()
+        .child(div().min_w_0().flex_1().child(text))
+        .child(div().flex_none().child(copy))
+}
+
+/// A credential shown once, with a viewport that can scroll inside its dialog.
+pub fn secret_box(text: String, cx: &App) -> impl IntoElement {
+    let text = SharedString::from(text);
+    let code = div()
+        .min_w_0()
+        .whitespace_normal()
+        .font_family(theme::mono(cx))
+        .text_size(measure::MONO)
+        .child(text.clone());
+    div()
+        .id("secret-box")
+        .test_support()
+        .h(measure::SECRET_BOX)
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .rounded(measure::CONTROL_CORNER)
+        .bg(cx.theme().muted)
         .child(super::scrolling(
             "secret-viewport",
             div()
-                .font_family(theme::mono(cx))
-                .min_w_0()
-                .child(super::paragraphs("secret", vec![text], cx)),
+                .p(measure::SM)
+                .child(super::spoken("secret", text, code)),
         ))
 }
 

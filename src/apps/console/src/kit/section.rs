@@ -90,13 +90,8 @@ fn heading(title: impl Into<SharedString>, cx: &App) -> impl IntoElement {
         .text_color(cx.theme().muted_foreground)
 }
 
-/// The work, with its details at the right of it when there are any.
+/// Names and their values, one pair to a row with an aligned value column.
 pub fn fields(id: &'static str, pairs: Vec<(&'static str, String)>, cx: &App) -> impl IntoElement {
-    table(id, pairs, cx)
-}
-
-/// Details with the same value column on each line.
-pub fn table(id: &'static str, pairs: Vec<(&'static str, String)>, cx: &App) -> impl IntoElement {
     let quiet = cx.theme().muted_foreground;
     let rows = pairs
         .into_iter()
@@ -105,6 +100,7 @@ pub fn table(id: &'static str, pairs: Vec<(&'static str, String)>, cx: &App) -> 
             div()
                 .id(index)
                 .role(Role::Row)
+                .aria_label(format!("{name}: {value}"))
                 .flex()
                 .items_start()
                 .gap(measure::LG)

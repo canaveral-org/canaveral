@@ -24,62 +24,51 @@ use super::{
 };
 use crate::model::text;
 
-/// Cards beside each other, as many as fit, read out as one list.
-pub fn cards(id: &'static str, name: &'static str, cards: Vec<AnyElement>) -> impl IntoElement {
-    grid(id, name, cards, measure::GRID_MIN, measure::GRID_MAX)
+/// The room that a card needs in a grid.
+#[derive(Clone, Copy)]
+pub enum GridSize {
+    Standard,
+    Previews,
+    Wide,
+    Machines,
+    Forms,
 }
 
-/// Cards with room for compound widgets as well as text.
-pub fn wide_cards(
+/// Cards beside each other, as many as fit, read out as one list.
+pub fn grid(
     id: &'static str,
     name: &'static str,
     cards: Vec<AnyElement>,
-) -> impl IntoElement {
-    grid(
-        id,
-        name,
-        cards,
-        measure::SAMPLE_CARD_MIN,
-        measure::SAMPLE_CARD_MAX,
-    )
+    size: GridSize,
+) -> Stateful<Div> {
+    let (least, most) = match size {
+        GridSize::Standard | GridSize::Forms => (measure::GRID_MIN, measure::GRID_MAX),
+        GridSize::Previews => (measure::PREVIEW_CARD_MIN, measure::GRID_MAX),
+        GridSize::Wide => (measure::SAMPLE_CARD_MIN, measure::SAMPLE_CARD_MAX),
+        GridSize::Machines => (measure::MACHINE_MIN, measure::MACHINE_MAX),
+    };
+    measured_grid(id, name, cards, least, most)
+        .when(matches!(size, GridSize::Forms), |grid| grid.items_start())
 }
 
-/// The same in a narrow place, for cards that need no more than `narrowest`.
 pub(crate) fn small_cards(
     id: &'static str,
     name: &'static str,
     narrowest: f32,
     cards: Vec<AnyElement>,
 ) -> impl IntoElement {
-    grid(id, name, cards, super::points(narrowest), measure::GRID_MAX)
+    measured_grid(id, name, cards, super::points(narrowest), measure::GRID_MAX)
 }
 
-/// The same for cards with a picture, which gets the room that there is.
-pub(crate) fn large_cards(
-    id: &'static str,
-    name: &'static str,
-    cards: Vec<AnyElement>,
-) -> impl IntoElement {
-    grid(
-        id,
-        name,
-        cards,
-        measure::PREVIEW_CARD_MIN,
-        measure::GRID_MAX,
-    )
-}
-
-/// The same for cards of very different heights, such as one with a form: each
-/// is as tall as what it holds.
 pub(crate) fn uneven_cards(
     id: &'static str,
     name: &'static str,
     cards: Vec<AnyElement>,
 ) -> impl IntoElement {
-    grid(id, name, cards, measure::GRID_MIN, measure::GRID_MAX).items_start()
+    grid(id, name, cards, GridSize::Forms)
 }
 
-fn grid(
+fn measured_grid(
     id: &'static str,
     name: &'static str,
     cards: Vec<AnyElement>,
@@ -94,18 +83,6 @@ fn grid(
         .id(id)
         .role(Role::List)
         .aria_label(name)
-}
-
-/// Things in columns of the same width, as many as fit, for inside a card. A
-/// column is between `least` and `most` wide.
-pub(crate) fn columns(things: Vec<AnyElement>, least: f32, most: f32) -> impl IntoElement {
-    let (least, most) = (super::points(least), super::points(most));
-    let things = things.into_iter();
-    let things = things.map(|thing| {
-        let place = place(least, most).mb(measure::LG);
-        place.child(thing).into_any_element()
-    });
-    rows(things.collect(), least, most)
 }
 
 fn place(least: Rems, most: Rems) -> Div {
@@ -146,6 +123,18 @@ pub fn card(
         ground: None,
         preview: false,
     }
+}
+
+/// A card holding a small group of settings.
+pub fn setting_card(
+    id: &'static str,
+    name: impl Into<SharedString>,
+    children: Vec<AnyElement>,
+) -> impl IntoElement {
+    div()
+        .w_full()
+        .max_w(measure::SETTING_CARD)
+        .child(card(id, name, None, children))
 }
 
 pub fn project_picture(
@@ -259,7 +248,7 @@ pub fn person_head(
 ) -> impl IntoElement {
     let picture = person(name.unwrap_or_default(), cx);
     let title = div().child(title.into());
-    head(picture, title, detail, cx)
+    head(picture, title, div().child(detail.into()), cx)
 }
 
 /// The top of a card: what it is, by its symbol, its name and a quiet line.
@@ -270,15 +259,11 @@ pub fn card_head(
     cx: &App,
 ) -> impl IntoElement {
     let title = div().truncate().child(title.into());
+    let detail = div().truncate().child(detail.into());
     head(symbol_tile(symbol, cx), title, detail, cx)
 }
 
-fn head(
-    picture: impl IntoElement,
-    title: Div,
-    detail: impl Into<SharedString>,
-    cx: &App,
-) -> impl IntoElement {
+fn head(picture: impl IntoElement, title: Div, detail: Div, cx: &App) -> impl IntoElement {
     div()
         .flex()
         .items_center()
@@ -292,11 +277,9 @@ fn head(
                 .min_w_0()
                 .child(title.text_size(measure::BODY).font_semibold())
                 .child(
-                    div()
-                        .truncate()
+                    detail
                         .text_size(measure::DETAIL)
-                        .text_color(cx.theme().muted_foreground)
-                        .child(detail.into()),
+                        .text_color(cx.theme().muted_foreground),
                 ),
         )
 }
@@ -364,26 +347,6 @@ fn fact(name: &'static str, value: String, cx: &App) -> Div {
         .child(div().text_size(measure::BODY).child(value))
 }
 
-/// The same below each other, for the details of one card. A screen reader
-/// reads each on its own.
-pub(crate) fn details(
-    id: &'static str,
-    details: Vec<(&'static str, String)>,
-    cx: &App,
-) -> impl IntoElement {
-    let details = details.into_iter().enumerate();
-    let details = details.map(|(index, (name, value))| {
-        let words = format!("{name}: {value}");
-        spoken(index, words, fact(name, value, cx))
-    });
-    div()
-        .id(id)
-        .flex()
-        .flex_col()
-        .gap(measure::SM)
-        .children(details)
-}
-
 /// A card as wide as the screen that says what the whole screen is about: its
 /// symbol, its name with `about` below it, and what can be done with it.
 pub(crate) fn overview(
@@ -395,11 +358,11 @@ pub(crate) fn overview(
     actions: Vec<AnyElement>,
     cx: &App,
 ) -> impl IntoElement {
-    let title = spoken("name", name.clone(), card_title(name.clone()));
-    let facts = facts.into_iter().map(|(name, value)| {
-        let words = format!("{name}: {value}");
-        spoken(name, words, fact(name, value, cx))
-    });
+    let title = spoken("name", name.clone(), card_name(name.clone()));
+    let facts: Vec<_> = facts
+        .into_iter()
+        .map(|(name, value)| super::SettingRow::new(name, name, value))
+        .collect();
     let content = div()
         .flex()
         .flex_wrap()
@@ -416,11 +379,16 @@ pub(crate) fn overview(
                 .child(symbol_tile(symbol, cx))
                 .child(div().min_w_0().child(title).children(about)),
         )
-        .children(facts)
         .when(!actions.is_empty(), |content| {
             content.child(super::row("actions", actions))
         });
-    card(id, name, None, vec![content.into_any_element()])
+    let mut contents = vec![content.into_any_element()];
+    if !facts.is_empty() {
+        contents.push(
+            super::setting_rows("overview-settings", "Details", facts, cx).into_any_element(),
+        );
+    }
+    card(id, name, None, contents)
 }
 
 /// Words that a screen reader reads on their own. Inside a card that opens as a
@@ -441,9 +409,12 @@ pub(crate) fn spoken(
 
 /// The name of a card that starts with a picture instead of a symbol.
 pub fn card_title(title: impl Into<SharedString>) -> impl IntoElement {
+    card_name(title).truncate()
+}
+
+fn card_name(title: impl Into<SharedString>) -> Div {
     div()
         .min_w_0()
-        .truncate()
         .text_size(measure::BODY)
         .font_semibold()
         .child(title.into())
@@ -609,19 +580,20 @@ pub(crate) fn technical_in(
 
 pub(crate) fn disclosure(
     id: &'static str,
-    label: &'static str,
+    label: impl Into<SharedString>,
     content: impl IntoElement,
     window: &mut Window,
     cx: &mut App,
 ) -> impl IntoElement {
     let open = window.use_keyed_state(id, cx, |_, _| false);
-    disclosure_in(id, label.to_owned(), label, open, content, cx)
+    let label = label.into();
+    disclosure_in(id, label.to_string(), label, open, content, cx)
 }
 
-fn disclosure_in(
+pub(crate) fn disclosure_in(
     id: &'static str,
     name: String,
-    label: &'static str,
+    label: impl Into<SharedString>,
     open: Entity<bool>,
     content: impl IntoElement,
     cx: &App,
@@ -639,7 +611,8 @@ fn disclosure_in(
         .items_center()
         .gap(measure::XS)
         .min_w_0()
-        .px(measure::SM)
+        .ml(-measure::EDGE)
+        .pr(measure::SM)
         .py(measure::XS)
         .border_1()
         .border_color(gpui_kit::transparent_black())
@@ -647,8 +620,8 @@ fn disclosure_in(
         .text_size(measure::BODY)
         .text_color(cx.theme().muted_foreground)
         .hover(move |this| this.text_color(hovered))
-        .child(Icon::new(chevron).size(measure::LG).flex_none())
-        .child(div().min_w_0().child(label));
+        .child(div().min_w_0().child(label.into()))
+        .child(Icon::new(chevron).size(measure::LG).flex_none());
     let toggle = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
         open.update(cx, |open, cx| {
             *open = !*open;

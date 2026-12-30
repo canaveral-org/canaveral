@@ -51,10 +51,11 @@ pub fn rollup(rings: impl IntoElement, machines: Vec<gpui_kit::AnyElement>) -> i
                 .flex_grow(1.)
                 .flex_basis(measure::MACHINE_GRID)
                 .min_w_0()
-                .child(super::columns(
+                .child(super::grid(
+                    "machine-cards",
+                    "Machines",
                     machines,
-                    measure::MACHINE_MIN,
-                    measure::MACHINE_MAX,
+                    super::GridSize::Machines,
                 )),
         )
 }
