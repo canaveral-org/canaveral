@@ -80,6 +80,7 @@ pub(super) async fn run(
             update = updates.recv() => {
                 let Some(update) = update else { break };
                 match update {
+                    Update::EnableTunnel { directory } => current.tunnel.enable(directory),
                     Update::HttpsStatus { result } => {
                         let _ = result.send(current.https.status());
                     }

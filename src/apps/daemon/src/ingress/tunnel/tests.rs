@@ -107,7 +107,8 @@ async fn unix_origin_checks_host_streams_and_closes_upgrades_before_withdrawal_a
             }],
         });
         let grants = TunnelGrant::from_projection(&projection);
-        let engine = Engine::spawn_with_tunnel(node, clock, Arc::new(TestConnector), Box::new(HttpWorker::new(Arc::new(Certificates::default()))), directory).unwrap();
+        let engine = Engine::spawn_with_https(node, clock, Arc::new(TestConnector), Box::new(HttpWorker::new(Arc::new(Certificates::default())))).unwrap();
+        engine.enable_tunnel(directory).await.unwrap();
         let activated = engine.reconcile_with_tunnels(horizon, projection.clone(), PreparedPorts {
             ports: Vec::new(), address_in_use: BTreeSet::new(),
             gates: [((route, 1), GateWindow { accept_until: horizon.lease_deadline_nanos, flow_until: horizon.lease_deadline_nanos })].into(),

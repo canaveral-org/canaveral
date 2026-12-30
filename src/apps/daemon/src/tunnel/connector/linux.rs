@@ -15,6 +15,7 @@ use std::{
 const ROOT: &str = "/run/canaveral-tunnel";
 const PROGRAMS: &str = "/var/lib/canaveral-tunnel";
 const ACCOUNT: &str = "canaveral-tunnel";
+const TMPFILES: &str = "/etc/tmpfiles.d/canaveral-tunnel.conf";
 const UNIT: &str = "canaveral-tunnel.service";
 const PARENT: &str = "canaveral-executor.service";
 const VERSION: &str = "2026.12.2";
@@ -97,6 +98,15 @@ pub fn install(ingress_uid: u32) -> io::Result<()> {
         }
     }
     layout(ingress_uid)?;
+    let path = Path::new(TMPFILES);
+    let mut setup = tempfile::NamedTempFile::new_in(path.parent().expect("tmpfiles parent"))?;
+    setup.write_all(origin_tmpfiles(ingress_uid).as_bytes())?;
+    setup
+        .as_file()
+        .set_permissions(fs::Permissions::from_mode(0o644))?;
+    setup.as_file().sync_all()?;
+    setup.persist(path)?;
+    File::open(path.parent().expect("tmpfiles parent"))?.sync_all()?;
     let (arch, bytes, sha) = pin()?;
     let program = program();
     if verified(&program, bytes, sha).is_ok() {
@@ -112,6 +122,10 @@ pub fn install(ingress_uid: u32) -> io::Result<()> {
     staging.as_file().sync_all()?;
     staging.persist(&program)?;
     verified(&program, bytes, sha)
+}
+
+fn origin_tmpfiles(ingress_uid: u32) -> String {
+    format!("d {ROOT} 0755 root root -\nd {ROOT}/origin 2710 {ingress_uid} {ACCOUNT} -\n")
 }
 
 fn layout(ingress_uid: u32) -> io::Result<()> {
@@ -271,5 +285,18 @@ impl Service {
         Err(io::Error::other(
             "Could not stop the Canaveral tunnel system service.",
         ))
+    }
+}
+
+#[cfg(test)]
+mod tmpfiles_tests {
+    use super::*;
+
+    #[test]
+    fn boot_creates_the_private_origin_directory_with_its_connector_group() {
+        assert_eq!(
+            origin_tmpfiles(1234),
+            "d /run/canaveral-tunnel 0755 root root -\nd /run/canaveral-tunnel/origin 2710 1234 canaveral-tunnel -\n",
+        );
     }
 }

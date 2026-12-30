@@ -269,6 +269,10 @@ pub(super) struct Front {
 }
 
 impl Front {
+    pub(super) fn enable(&mut self, directory: TunnelDirectory) {
+        self.directory.get_or_insert(directory);
+    }
+
     pub(super) fn new(directory: Option<TunnelDirectory>) -> Self {
         let (sender, receiver) = mpsc::channel(QUEUE);
         Self {

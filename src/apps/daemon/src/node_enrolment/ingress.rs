@@ -410,7 +410,7 @@ where
     // Certificates stay in memory. A restart fetches them again.
     let certificates = Arc::new(Certificates::default());
     let tunnel_directory = tunnel_node::directory();
-    let tunnels_enabled = tunnel_directory.is_some();
+    let mut tunnels_enabled = tunnel_directory.is_some();
     let worker = Box::new(HttpWorker::new(certificates.clone()));
     let engine = match tunnel_directory {
         Some(directory) => Engine::spawn_with_tunnel(
@@ -443,6 +443,15 @@ where
         let next = (answered + cadence).max(tokio::time::Instant::now() + SHORTEST_PAUSE);
         fetcher.run(next, contact).await;
         flush_withdrawal_acks(&file, &mut journal, contact).await?;
+        if !tunnels_enabled {
+            if let Some(directory) = tunnel_node::directory() {
+                engine
+                    .enable_tunnel(directory)
+                    .await
+                    .map_err(|_| local("ingress forwarding reactor stopped"))?;
+                tunnels_enabled = true;
+            }
+        }
         let Some((boot, sent)) = clock.sample() else {
             continue;
         };

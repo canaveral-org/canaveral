@@ -331,8 +331,13 @@ impl Layout {
                 } else {
                     String::new()
                 };
+                let tmpfiles = if deployment.runtime == Some(Runtime::Containers) {
+                    "After=systemd-tmpfiles-setup.service\n"
+                } else {
+                    ""
+                };
                 format!(
-                "[Unit]\nDescription=Canaveral Core\n{network}\n\n\
+                "[Unit]\nDescription=Canaveral Core\n{network}\n{tmpfiles}\n\
                  [Service]\nType=exec\nUser={}\n{environment}ExecStart={}\nRestart=on-failure\nRestartSec=2s\n\
                  UMask=0077\nStateDirectory=canaveral-core\nStateDirectoryMode=0700\n\
                  RuntimeDirectory=canaveral-core\nRuntimeDirectoryMode=0700\nReadWritePaths=-/run/canaveral-tunnel/origin\n\
@@ -373,5 +378,21 @@ impl Layout {
                 )
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn container_core_starts_after_volatile_tunnel_directories_are_created() {
+        let deployment = Deployment {
+            runtime: Some(Runtime::Containers),
+            ..Deployment::default()
+        };
+        let unit = Platform::Linux.layout().definition_with(false, &deployment);
+        assert!(unit.contains("After=systemd-tmpfiles-setup.service\n"));
+        assert!(unit.contains("ReadWritePaths=-/run/canaveral-tunnel/origin\n"));
     }
 }

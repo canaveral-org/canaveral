@@ -307,6 +307,17 @@ impl Engine {
         })
     }
 
+    /// Open the connector origin front if its volatile directory was created
+    /// after startup.
+    pub async fn enable_tunnel(&self, directory: TunnelDirectory) -> io::Result<()> {
+        self.commands
+            .as_ref()
+            .ok_or_else(closed)?
+            .send(Update::EnableTunnel { directory })
+            .await
+            .map_err(|_| closed())
+    }
+
     /// The reactor owns accepted streams and sockets from this point. A
     /// failed or stalled caller cannot extend the current forwarding horizon.
     pub async fn reconcile(
@@ -456,6 +467,9 @@ impl Drop for Engine {
 }
 
 enum Update {
+    EnableTunnel {
+        directory: TunnelDirectory,
+    },
     HttpsStatus {
         result: oneshot::Sender<HttpsStatus>,
     },
