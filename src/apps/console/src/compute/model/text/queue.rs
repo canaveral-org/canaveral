@@ -487,7 +487,7 @@ pub fn wipe(state: &EphemeralState, lease: &EphemeralLease) -> Option<String> {
     }
     let until = format::moment(lease.kept_until?);
     Some(format!(
-        "Its programs are stopped. Its files are wiped on {until}, unless it is resumed before."
+        "Its programs stopped when it paused. Start them again after it resumes. Its files are wiped on {until} if it stays paused."
     ))
 }
 
@@ -827,6 +827,7 @@ mod tests {
         .unwrap();
         let text = wipe(&EphemeralState::Paused, &lease).unwrap();
         assert!(text.contains(&format::moment(900)), "{text}");
+        assert!(text.contains("Start them again after it resumes"), "{text}");
         assert!(wipe(&EphemeralState::Resuming, &lease).is_some());
         assert_eq!(wipe(&EphemeralState::Released, &lease), None);
     }

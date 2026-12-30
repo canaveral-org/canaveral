@@ -1123,6 +1123,8 @@ impl Host {
             self.report_foreign_namespace(previous);
         }
         let mut ingress = ingress::Supervisor::default();
+        // The internet worker installs the saved list before DNS takes queries.
+        let mut internet = internet::keep(self)?;
         // Stopped when the loop returns, on every path.
         let mut dns = start_dns(
             self.dns.clone(),
@@ -1132,7 +1134,6 @@ impl Host {
             self.queue.subject.actor(),
         )?;
         let mut prefixes = routed::prefix_refresh(self)?;
-        let mut internet = internet::keep(self)?;
         let polled = Arc::default();
         // Stopped when the loop returns, on every path.
         let mut polls = tokio::task::JoinSet::new();

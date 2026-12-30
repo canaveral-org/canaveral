@@ -2964,6 +2964,9 @@ components:
         until:
           description: When a borrowed environment ends at the latest, unless it is renewed.
           allOf: [{$ref: '#/components/schemas/Timestamp'}]
+        priorityInterruption: &priority_interruption
+          description: What happened to make room for a higher priority request.
+          enum: [notice, pausing, paused, stopping, stopped]
     PriorityLevelId:
       description: Stays the same when a level is renamed or moved.
       type: integer
@@ -2971,7 +2974,7 @@ components:
       maximum: 10000
     PriorityLevelName: {type: string, minLength: 1, maxLength: 64}
     GivesWay:
-      description: The most that work on this level gives up for work on a higher level that has no room. Each includes the ones before it. Models can be unloaded, sandboxes, desktops and browsers can be paused, and everything else has to be stopped.
+      description: The most that work on this level gives up for work on a higher level that has no room. Each includes the ones before it. Unload unloads models and pauses sandboxes with their files kept. Pause also allows desktops and browsers to be paused. Everything else has to be stopped.
       enum: [nothing, unload, pause, stop]
     PriorityLevel:
       type: object
@@ -3105,13 +3108,17 @@ components:
       required: [work, reason]
       properties:
         work: {$ref: '#/components/schemas/WorkRef'}
-        position: {type: integer, minimum: 1, maximum: 4294967295, description: 'The place in line, among the borrowed environments in this list. Absent for apps and virtual machines.'}
+        position: {type: integer, minimum: 1, maximum: 4294967295, description: The place in line among borrowed environments that can start again or are waiting to start.}
         since:
           description: When it was requested. For an app or virtual machine, since when it has no room, once that was noticed.
           allOf: [{$ref: '#/components/schemas/Timestamp'}]
         reason:
-          description: 'turn: it fits and starts when its turn comes. not_ready: an image, a volume or another need is not ready. limit: the project or organisation uses all it may. room: the machines that could run it are full. too_large: no suitable machine could hold it, even when empty. machine: no machine is available that can run it. A virtual machine that needs a volume, a secret, a GPU, macOS or Windows keeps this reason, because a cluster cannot run it yet.'
-          enum: [turn, not_ready, limit, room, too_large, machine]
+          description: 'turn: it fits and starts when its turn comes. not_ready: an image, a volume or another need is not ready. limit: the project or organisation uses all it may. room: the machines that could run it are full. interruption_search_limit: the scheduler could not prove the smallest safe interruption set within its search limit. too_large: no suitable machine could hold it, even when empty. machine: no machine is available that can run it. A virtual machine that needs a volume, a secret, a GPU, macOS or Windows keeps this reason, because a cluster cannot run it yet.'
+          enum: [turn, not_ready, limit, room, interruption_search_limit, too_large, machine]
+        keptState:
+          description: The state of an environment that still holds a reservation but does not run.
+          enum: [paused, resuming, stopped]
+        priorityInterruption: *priority_interruption
         room:
           description: 'Present with reason room. Absent for a project whose own work could not make enough room.'
           allOf: [{$ref: '#/components/schemas/MissingRoom'}]
@@ -3138,7 +3145,7 @@ components:
           maxItems: 1000
           items: {$ref: '#/components/schemas/RunningWork'}
         waiting:
-          description: Apps and virtual machines, then borrowed environments. Both lists start with the highest level. Apps and virtual machines on one level are listed from the longest waiting, and borrowed environments in the order their turn comes.
+          description: Apps and virtual machines in their placement order, followed by borrowed environments in their turn order. Parked environments without a turn appear last.
           type: array
           maxItems: 400
           items: {$ref: '#/components/schemas/WaitingWork'}

@@ -3710,6 +3710,7 @@ pub(in crate::apply) fn raise_generation(
     for replica in 0..value.spec.replica_count() {
         permanent::carry_restart(&mut plan, reader, object, replica, value.generation, raised)?;
     }
+    permanent::withdraw_placement_holds(&mut plan, reader, object, value.spec.replica_count())?;
     // Nobody has told the restored node how its replicas are.
     for report in &mut value.observed {
         if report.state == ReplicaState::Ready {

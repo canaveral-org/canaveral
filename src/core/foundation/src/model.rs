@@ -99,6 +99,7 @@ pub enum Collection {
     EphemeralWaiting,
     EphemeralTerminal,
     EphemeralHoldDeadline,
+    EphemeralNoticeDeadline,
     EphemeralRank {
         organisation_id: Option<Uuid>,
     },
@@ -167,6 +168,7 @@ impl Collection {
             | Self::Models
             | Self::EphemeralWaiting
             | Self::EphemeralHoldDeadline
+            | Self::EphemeralNoticeDeadline
             | Self::EphemeralTerminal
             | Self::EphemeralRank { .. }
             | Self::EphemeralShapes { .. }

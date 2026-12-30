@@ -534,7 +534,11 @@ pub(super) fn keep(host: &Host) -> Result<Option<threads::Polling>, Failure> {
     if host.settings.routed_network.is_none() {
         return Ok(None);
     }
-    let refresh = Mutex::new(ResolverRefresh::open(host));
+    let refresh = ResolverRefresh::open(host);
+    host.dns
+        .use_public_resolvers(refresh.settings.resolvers())
+        .map_err(engine_unavailable)?;
+    let refresh = Mutex::new(refresh);
     let (host, held) = (host.clone(), Mutex::new(None));
     let failed = std::sync::atomic::AtomicBool::new(false);
     let announcer = {

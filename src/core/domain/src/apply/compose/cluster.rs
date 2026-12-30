@@ -104,7 +104,7 @@ pub(in crate::apply) fn prepare(
                 &request,
                 Some(&slot),
             )?;
-            record_permanent_assignment(&mut plan, workload_id, slot, *node);
+            record_permanent_assignment(&mut plan, reader, workload_id, slot, *node)?;
             Ok(plan)
         }
         Mutation::Assign {
@@ -193,10 +193,11 @@ pub(in crate::apply) fn prepare(
 
 pub(super) fn record_permanent_assignment(
     plan: &mut Plan,
+    reader: &impl Reader,
     workload: Uuid,
     slot: PermanentSlot,
     node: NodeActor,
-) {
+) -> StorageResult<()> {
     plan.put(
         RecordKey::PermanentReservation(workload),
         Record::PermanentReservation(PermanentReservation {
@@ -206,6 +207,7 @@ pub(super) fn record_permanent_assignment(
             node,
         }),
     );
+    environment::priority_preemption::clear_stop(plan, reader, slot.object, slot.replica)
 }
 
 /// A refusal kept as data, so Cluster applies it in its own order. Store
