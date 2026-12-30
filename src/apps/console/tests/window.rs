@@ -259,7 +259,7 @@ async fn tab_follows_the_reading_order(cx: &mut TestAppContext) {
         ];
         let cluster = window.find("cluster-menu").label().unwrap().to_owned();
         for expected in screen.iter().chain(MENUS).chain(&[
-            "Projects",
+            text::frame::ALL_PROJECTS,
             text::frame::FIND,
             &cluster,
             "Settings",
@@ -277,7 +277,7 @@ async fn tab_follows_the_reading_order(cx: &mut TestAppContext) {
         press(window, cx, &["secondary-4", "secondary-3", "secondary-["]);
         let bar = [text::GO_TO_SIGN_IN];
         for expected in bar.iter().chain(MENUS).chain(&[
-            "Projects",
+            text::frame::ALL_PROJECTS,
             text::BACK,
             text::FORWARD,
             text::frame::FIND,
@@ -294,7 +294,7 @@ async fn tab_follows_the_reading_order(cx: &mut TestAppContext) {
             text::frame::FIND,
             text::FORWARD,
             text::BACK,
-            "Projects",
+            text::frame::ALL_PROJECTS,
         ]
         .into_iter()
         .chain(MENUS.iter().rev().copied())
@@ -471,7 +471,7 @@ async fn the_profile_and_setup_forms_work_from_the_keyboard(cx: &mut TestAppCont
             text::SAVE_PROFILE,
             text::CANCEL,
         ];
-        for expected in form.iter().chain(MENUS).chain(&["Projects"]) {
+        for expected in form.iter().chain(MENUS).chain(&[text::frame::ALL_PROJECTS]) {
             press(window, cx, &["tab"]);
             assert_eq!(focus(window), *expected);
         }

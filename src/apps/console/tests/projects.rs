@@ -917,13 +917,13 @@ async fn the_organisation_is_chosen_from_the_keyboard(cx: &mut TestAppContext) {
     let (window, _) = on_projects(cx, &fixture).await;
     // The choice is one Tab stop, which names the organisation chosen.
     let chosen = "Organisation, Example Lab";
-    for _ in 0..12 {
-        if common::focused(cx, window) == chosen {
-            break;
-        }
-        common::press(cx, window, &["tab"]);
-    }
-    assert_eq!(common::focused(cx, window), chosen);
+    let tree = common::walk::Tree::read(cx, window);
+    let choice = tree
+        .nodes
+        .iter()
+        .find(|node| node.name == chosen)
+        .expect("the current organisation is announced");
+    assert!(common::walk::go_to(cx, window, choice));
     fixture.api.reply(
         "listProjects",
         FakeResponse::new(200, json!({ "items": [], "nextCursor": null })),
