@@ -22,6 +22,7 @@ cat >"$world/root/www/cgi-bin/reach" <<'CGI'
 printf 'Content-Type: text/plain\r\n\r\n'
 case "$QUERY_STRING" in
   internet) address=1.1.1.1; port=443 ;;
+  fixture) address=192.31.196.1; port=5000 ;;
   node1|node2|node3|node4|node5|node6) address="172.30.57.1${QUERY_STRING#node}"; port=22 ;;
   *) exit 1 ;;
 esac

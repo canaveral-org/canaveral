@@ -15,16 +15,60 @@ isolate() {
   for slot in 1 2 3 4 5 6; do reach "node$slot" closed || return 1; done
   printf 'nodes=6 connections=0'
 }
+guest_tcp() {
+  if "$CVL_SSH" "$1" timeout 4 bash -c 'exec 9<>"/dev/tcp/$1/$2"' bash "$2" "$3" </dev/null >/dev/null 2>&1; then
+    printf reachable
+  else
+    printf closed
+  fi
+}
+internet_diagnostics() {
+  local address=$1 service=$2
+  "$CVL_SSH" "$address" sudo -n bash -uc '
+    service=$1
+    logs=$2
+    routes=$3
+    counters=$4
+    journalctl -u canaveral-executor.service -n 1500 --no-pager -o cat 2>/dev/null |
+      jq -Rrc "$logs" | tail -6
+    for intent in /var/lib/canaveral-containers/queue/*-intent.json; do
+      generation=$(jq -er --arg service "$service" +        ". | select(.dispatch.work.object.id == \$service) | .generation | select(test(\"^[a-f0-9-]{36}\$\"))" +        "$intent" 2>/dev/null) || continue
+      namespace="/var/lib/canaveral-containers/queue/$generation/netns"
+      nsenter --net="$namespace" ip -j route show table all 2>/dev/null | jq -c "$routes"
+    done
+    for family in inet netdev; do
+      nft -j list table "$family" cvl_internet 2>/dev/null | jq -c "$counters"
+      nsenter --net=/run/netns/canaveral nft -j list table "$family" cvl_internet 2>/dev/null |
+        jq -c "$counters"
+    done
+  ' bash "$service" +    'fromjson? | .fields | select(.condition | strings | startswith("host_executor_internet_link_")) |
+      {condition, cause: (.cause | strings | select(test("^[a-zA-Z0-9_]+$")) // "unreported")}' +    '[.[] | {dst, gateway, dev, scope}] | {workload_routes: .}' +    '[.nftables[].rule? | select(. != null) | {family, chain, counters: [.expr[].counter? | select(. != null) | {packets,bytes}]}] |
+      {internet_counters: .}' </dev/null
+}
 internet() {
-  reach internet "$1" || return 1
-  if [[ $1 == closed ]]; then printf 'connections=0'; else printf 'connections=1'; fi
+  local name=$1 expected=$2 shown node service address public fixture
+  shown=$(cli service show "$name") || return
+  node=$(jq -er '.replicaSteps[] | select(.remotePlacement.state == "placed") | .remotePlacement.nodeId' <<<"$shown") || return
+  service=$(jq -er '.id' <<<"$shown") || return
+  address=$(awk -v node="$node" '$2 == node {print $1; exit}' "$CVL_TEST_TMP/nodes.tsv") || return
+  [[ -n $address ]] || return 1
+  public=$(visit /cgi-bin/reach?internet) || public=unavailable
+  fixture=$(visit /cgi-bin/reach?fixture) || fixture=unavailable
+  case "$public" in reachable|closed) ;; *) public=unavailable ;; esac
+  case "$fixture" in reachable|closed) ;; *) fixture=unavailable ;; esac
+  printf 'guest_public=%s workload_public=%s guest_fixture=%s workload_fixture=%s' \
+    "$(guest_tcp "$address" 1.1.1.1 443)" "$public" \
+    "$(guest_tcp "$address" 192.31.196.1 5000)" "$fixture"
+  if [[ $public == "$expected" && $fixture == "$expected" ]]; then return; fi
+  internet_diagnostics "$address" "$service" >&2 || true
+  return 1
 }
 control_service() {
   wait_for 150 replicas_ready "$1" 1 && connect "$1" && wait_for 15 probe_reachable
 }
 probe_reachable() { [[ $(visit /) == acceptance ]]; }
 after_restart() {
-  local name node address seen=' ' count=0 before after
+  local name node address seen=' ' count=0 before after expected outcome
   for name in opted default; do
     node=$(cli service show "$name" | jq -er '.replicaSteps[] | select(.remotePlacement.state == "placed") | .remotePlacement.nodeId') || return
     address=$(awk -v node="$node" '$2 == node {print $1; exit}' "$CVL_TEST_TMP/nodes.tsv") || return
@@ -39,8 +83,13 @@ after_restart() {
   done
   for name in opted default; do
     if ! control_service "$name"; then return 75; fi
-    if [[ $name == opted ]]; then wait_for 30 reach internet reachable || return 1
-    else wait_for 30 reach internet closed || return 1; fi
+    expected=closed
+    [[ $name != opted ]] || expected=reachable
+    outcome=0
+    wait_for 30 reach internet "$expected" || outcome=1
+    internet "$name" "$expected" || return 1
+    ((outcome == 0)) || return 1
+    printf '\n'
     isolate >/dev/null || return 1
   done
   printf 'executor_restarts=%d policies_rechecked=4' "$count"
@@ -56,7 +105,7 @@ scenario() {
   apply "$app" >/dev/null
   if control_service opted; then
     opted_reached=1
-    check 'opted-in internet access' internet reachable || true
+    check 'opted-in internet access' internet opted reachable || true
     check 'opted-in node isolation' isolate || true
   else
     skip_check 'opted-in internet access' 'could not reach the opted-in probe service'
@@ -64,7 +113,7 @@ scenario() {
   fi
   if control_service default; then
     default_reached=1
-    check 'default internet denial' internet closed || true
+    check 'default internet denial' internet default closed || true
     check 'default node isolation' isolate || true
   else
     skip_check 'default internet denial' 'could not reach the default probe service'

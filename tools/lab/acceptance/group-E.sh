@@ -58,7 +58,12 @@ postgres_connections() {
   printf 'concurrent_connections=4 backend_processes=4'
 }
 scenario() {
-  local postgres='PATH=/bin:/usr/lib/postgresql/16/bin; export PATH; mkdir -p /tmp/db /tmp/socket; initdb --no-locale -E UTF8 --auth=trust -D /tmp/db >/dev/null; exec postgres -D /tmp/db -h 0.0.0.0 -k /tmp/socket -p 5432'
+  # This is the first project in the disposable cluster's routed pool.
+  local postgres='PATH=/bin:/usr/lib/postgresql/16/bin; export PATH
+    mkdir -p /tmp/db /tmp/socket
+    initdb --no-locale -E UTF8 --auth=trust -D /tmp/db >/dev/null
+    printf "%s\n" "host postgres nobody 10.128.0.0/20 trust" >/tmp/db/pg_hba.conf
+    exec postgres -D /tmp/db -h 0.0.0.0 -k /tmp/socket -p 5432'
   step='apply the web and PostgreSQL services'
   jq -cn --arg image "$CVL_IMAGE" --arg web "httpd -p 8081 -h /www; $app_start" --arg sql "$postgres" '
     {stack:"connect",services:{
