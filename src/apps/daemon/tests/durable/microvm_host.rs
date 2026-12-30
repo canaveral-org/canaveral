@@ -434,6 +434,16 @@ async fn a_worker_reports_the_time_of_each_microvm_start() {
 #[ignore = "requires root, KVM and tools/ci/microvm-fixture.sh"]
 async fn a_person_runs_one_command_in_a_microvm() {
     let cluster = Cluster::new().await;
+    // The first endpoint accepts TCP but never answers TLS. The live
+    // control still supplies leases and connects to the running guest.
+    let [slow] = voter_ports::reserve();
+    let enrolled = cluster.member.path().join("state/node-enrolment.json");
+    let mut state: Value = serde_json::from_slice(&std::fs::read(&enrolled).unwrap()).unwrap();
+    state["endpoints"]
+        .as_array_mut()
+        .unwrap()
+        .insert(0, json!(slow.local_addr().unwrap()));
+    private_file(&enrolled, &serde_json::to_vec(&state).unwrap());
     let _host = cluster.host();
     let ran = cluster
         .run(
