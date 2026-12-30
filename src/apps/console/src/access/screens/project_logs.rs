@@ -49,6 +49,7 @@ pub struct ProjectLogs {
     list: ListState,
     focus: FocusHandle,
     index: Index,
+    notes: Vec<String>,
     zone: jiff::tz::TimeZone,
     readers: BTreeMap<Id, Reader>,
     _observing: [Subscription; 2],
@@ -94,9 +95,9 @@ impl ProjectLogs {
         let list = ListState::new(0, ListAlignment::Top, px(280.));
         list.set_follow_mode(FollowMode::Tail);
         let owner = cx.weak_entity();
-        list.set_scroll_handler(move |_, _, cx| {
+        list.set_scroll_handler(move |event, _, cx| {
             let _ = owner.update(cx, |this, cx| {
-                if this.list.is_following_tail() {
+                if event.is_following_tail {
                     this.index.mark_seen();
                 }
                 cx.notify();
@@ -136,6 +137,7 @@ impl ProjectLogs {
             list,
             focus: cx.focus_handle().tab_stop(true),
             index: Index::default(),
+            notes: Vec::new(),
             zone: jiff::tz::TimeZone::system(),
             readers: BTreeMap::new(),
         }
@@ -151,6 +153,9 @@ impl ProjectLogs {
 
     fn follow(&mut self, services: &[ServiceResource], cx: &mut Context<Self>) {
         let ids: BTreeSet<_> = services.iter().map(|service| service.id).collect();
+        if self.chosen.is_none() && services.len() > MAX_READERS && !self.readers.is_empty() {
+            self.chosen = Some(self.readers.keys().copied().collect());
+        }
         if let Some(chosen) = &mut self.chosen {
             chosen.retain(|id| ids.contains(id));
         }
@@ -350,7 +355,7 @@ impl ProjectLogs {
         if self.readers.is_empty() {
             return Some(words::NO_SERVICES_CHOSEN.into());
         }
-        if !self.index.keys.is_empty() || !self.index.notices.is_empty() {
+        if !self.index.keys.is_empty() {
             return None;
         }
         if self
@@ -359,10 +364,10 @@ impl ProjectLogs {
             .any(|read| read.reader.read(cx).state == ReadState::Loading)
         {
             Some(words::LOGS_LOADING.into())
-        } else if self.query.is_empty() {
-            Some(words::LOGS_EMPTY.into())
-        } else {
+        } else if !self.query.is_empty() {
             Some(words::no_logs_match(self.search.value(cx).trim()))
+        } else {
+            self.notes.is_empty().then(|| words::LOGS_EMPTY.into())
         }
     }
 
@@ -377,7 +382,7 @@ impl ProjectLogs {
         if self.list.is_following_tail() {
             self.index.mark_seen();
         }
-        self.index.notices(self.notices(cx), &self.list);
+        self.notes = self.notices(cx);
         let compact = kit::is_low(window, cx);
         self.search.set_compact(compact);
         let search = self.search.render(
@@ -408,8 +413,7 @@ impl ProjectLogs {
                     .filter_map(|&key| this.entry(key, cx))
                     .map(|(name, key, row)| words::log_line(name, &this.entry_text(key, row)));
                 let text = this
-                    .index
-                    .notices
+                    .notes
                     .iter()
                     .cloned()
                     .chain(entries)
@@ -439,6 +443,16 @@ impl ProjectLogs {
                     self.choices(services, compact, cx),
                 ],
                 [],
+            ))
+            .children((!self.notes.is_empty()).then(|| log_view::notices(&self.notes, cx)))
+            .child(kit::announcement(
+                "project-log-notices",
+                self.notes
+                    .iter()
+                    .take(3)
+                    .map(String::as_str)
+                    .collect::<Vec<_>>()
+                    .join(" "),
             ))
             .children(paused)
             .children(empty.map(|text| kit::quiet_line("project-log-empty", text, cx)))
@@ -489,13 +503,10 @@ impl ProjectLogs {
     }
 
     fn row(&self, index: usize, compact: bool, cx: &App) -> AnyElement {
-        if let Some(note) = self.index.notices.get(index) {
-            return log_view::notice(("log-note", index), note.clone(), None, false, cx);
-        }
         let Some((name, key, row)) = self
             .index
             .keys
-            .get(index - self.index.notices.len())
+            .get(index)
             .and_then(|&key| self.entry(key, cx))
         else {
             return div().into_any_element();
@@ -544,7 +555,7 @@ fn readable(reader: &LogReader, cx: &App) -> bool {
 fn shows(row: &Row, name_matches: bool, query: &str) -> bool {
     match &row.entry {
         Entry::Line(line) => name_matches || line.text.to_lowercase().contains(query),
-        Entry::Gap(_) | Entry::Restart => true,
+        Entry::Gap(_) | Entry::Restart => query.is_empty(),
     }
 }
 
@@ -552,6 +563,7 @@ impl Render for ProjectLogs {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.session.read(cx).state().me().is_none() {
             self.readers.clear();
+            self.notes.clear();
             self.rebuild(cx);
             return super::signed_out(&self.session, cx);
         }
@@ -580,6 +592,7 @@ impl Render for ProjectLogs {
                 .into_any_element();
         }
         self.readers.clear();
+        self.notes.clear();
         if !self.index.keys.is_empty() {
             self.rebuild(cx);
         }

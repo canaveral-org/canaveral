@@ -83,6 +83,26 @@ fn choose(cx: &mut TestAppContext, window: AnyWindowHandle, name: &str) {
 }
 
 #[gpui_kit::test]
+async fn service_log_gap_notices_wrap_in_the_smallest_window(cx: &mut TestAppContext) {
+    use gpui_kit::{px, size, VisualTestContext};
+
+    let fixture = Fixture::signed_in();
+    let (window, _) = beside(cx, &fixture, common::healthy_service()).await;
+    cx.update(|cx| canaveral_console::kit::text_size::set(200, cx));
+    VisualTestContext::from_window(window, cx).simulate_resize(size(px(720.), px(480.)));
+    let mut copy = copy_with(vec![output(0, "First")]);
+    copy["dropped"] = json!(true);
+    reply(&fixture, log_page("next", false, vec![copy]));
+    open_logs(cx, window);
+    common::assert_log_notice_fits(
+        cx,
+        window,
+        "log-lines",
+        "Copy 1: The machine keeps only the latest lines",
+    );
+}
+
+#[gpui_kit::test]
 async fn logs_drain_pages_and_read_only_in_the_logs_view(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, _) = beside(cx, &fixture, common::healthy_service()).await;

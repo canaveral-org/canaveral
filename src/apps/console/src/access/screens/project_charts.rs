@@ -1,12 +1,12 @@
 //! The same hour of use for each service in one project.
 
-use std::collections::BTreeMap;
+use std::{cmp::Reverse, collections::BTreeMap};
 
 use canaveral_sdk::types::{Id, ServiceResource};
 use gpui_kit::{
-    base::ElementExt as _, div, AnyElement, App, Context, ElementId, Entity,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
-    Window,
+    base::ElementExt as _, div, prelude::FluentBuilder as _, AnyElement, App, Context, ElementId,
+    Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _,
+    Subscription, Window,
 };
 
 use crate::{
@@ -121,14 +121,13 @@ impl ProjectCharts {
                     copies
                         .iter()
                         .map(|copy| service_words::copy_tone(&copy.state))
-                        .min_by_key(|tone| severity(*tone))
+                        .max()
                         .unwrap_or(Tone::Idle)
                 };
                 (service, tone, service_words::status_of(service, &copies))
             })
             .collect();
-        services
-            .sort_by_key(|(service, tone, _)| (severity(*tone), &service.spec.name, service.id));
+        services.sort_by_key(|(service, tone, _)| (Reverse(*tone), &service.spec.name, service.id));
         let owner = cx.weak_entity();
         let rows = services.into_iter().map(|(service, tone, state)| {
             let id = service.id;
@@ -175,27 +174,22 @@ impl ProjectCharts {
                 .flatten()
         });
         let content = |usage: &Usage| {
-            if !usage.is_known() {
-                return kit::quiet_line("empty-metrics", words::NO_MEASUREMENTS, cx)
-                    .into_any_element();
-            }
             let needs = services::needs(&service.spec);
             let measures = [
                 (Measure::Processor, needs.cpu_millicores),
                 (Measure::Memory, needs.memory_bytes),
-            ]
-            .into_iter()
-            .chain(
-                [Measure::Received, Measure::Sent]
-                    .into_iter()
-                    .filter(|&measure| usage.peak(measure).is_some())
-                    .map(|measure| (measure, 0)),
-            );
+                (Measure::Received, 0),
+                (Measure::Sent, 0),
+            ];
             div()
                 .flex()
                 .flex_wrap()
                 .gap_4()
-                .children(measures.map(|(measure, limit)| chart(usage, measure, limit, end, cx)))
+                .children(
+                    measures
+                        .into_iter()
+                        .map(|(measure, limit)| chart(usage, measure, limit, end, cx)),
+                )
                 .into_any_element()
         };
         let details = read.map_or_else(
@@ -210,12 +204,45 @@ impl ProjectCharts {
                         empty: vec![words::NO_MEASUREMENTS.into()],
                     },
                     move |_, _, cx| reload.update(cx, |usage, cx| usage.reload(cx)),
-                    content,
+                    |usage| {
+                        if usage.is_known() {
+                            div().into_any_element()
+                        } else {
+                            kit::quiet_line("empty-metrics", words::NO_MEASUREMENTS, cx)
+                                .into_any_element()
+                        }
+                    },
                     cx,
                 )
                 .into_any_element()
             },
         );
+        let data = read
+            .and_then(|read| read.usage.read(cx).state().loaded())
+            .or(old)
+            .filter(|usage| usage.is_known());
+        let blank = Usage::default();
+        // The layout of every measure is present before any data is read.
+        let plots = div().relative().child(
+            div()
+                .when(data.is_none(), |grid| grid.invisible())
+                .child(content(data.unwrap_or(&blank))),
+        );
+        let details = if let Some(old) = old.filter(|usage| usage.is_known()) {
+            let last = crate::model::format::moment(old.as_of());
+            plots
+                .child(kit::quiet_line(
+                    "last-measurements",
+                    chart_words::no_newer(&last),
+                    cx,
+                ))
+                .child(details)
+        } else {
+            plots.children(
+                data.is_none()
+                    .then(|| div().absolute().top_0().left_0().right_0().child(details)),
+            )
+        };
         let name = &service.spec.name;
         kit::card(
             ElementId::Name(format!("charts-{}", service.id).into()),
@@ -229,33 +256,10 @@ impl ProjectCharts {
                     cx,
                 )
                 .into_any_element(),
-                details,
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .children(old.map(|usage| {
-                        div()
-                            .child(kit::quiet(
-                                chart_words::no_newer(&crate::model::format::moment(usage.as_of())),
-                                cx,
-                            ))
-                            .child(content(usage))
-                    }))
-                    .into_any_element(),
+                details.into_any_element(),
             ],
         )
         .into_any_element()
-    }
-}
-
-fn severity(tone: Tone) -> u8 {
-    match tone {
-        Tone::Danger => 0,
-        Tone::Warning => 1,
-        Tone::Busy => 2,
-        Tone::Idle => 3,
-        Tone::Active => 4,
     }
 }
 
@@ -305,15 +309,8 @@ fn chart(usage: &Usage, measure: Measure, limit: u64, end: u64, cx: &App) -> Any
         .flex()
         .flex_col()
         .gap_2()
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .justify_between()
-                .gap_2()
-                .child(kit::quiet(title, cx))
-                .child(value),
-        )
+        .child(kit::quiet(title, cx))
+        .child(div().min_w_0().truncate().child(value))
         .child(kit::timeline::timeline(
             "chart",
             name,

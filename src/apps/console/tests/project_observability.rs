@@ -9,8 +9,9 @@ use common::{
     PROJECT,
 };
 use gpui_kit::{
-    px, size, test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, TestAppContext,
-    VisualTestContext,
+    px, size,
+    test::{TestQueryExt as _, TestWindowExt as _},
+    AnyWindowHandle, AppContext as _, Entity, TestAppContext, VisualTestContext,
 };
 use serde_json::{json, Value};
 
@@ -77,6 +78,110 @@ fn answer_logs(fixture: &Fixture) {
         );
         FakeResponse::new(200, common::log_page("next", false, vec![copy]))
     });
+}
+
+fn many_lines(fixture: &Fixture, lines: usize, unreachable: bool) {
+    fixture.api.reply_by("getServiceLogs", move |_| {
+        let output = (0..lines)
+            .map(|index| {
+                common::log_line(
+                    1_798_500_000_000 + index as u64,
+                    "web",
+                    "stdout",
+                    &format!("Entry {index:03}"),
+                )
+            })
+            .collect();
+        let mut copies = vec![common::log_copy(
+            0,
+            NODE_ONE,
+            "available",
+            vec![common::log_run(1, output)],
+        )];
+        if unreachable {
+            copies.push(common::log_copy(1, NODE_TWO, "host_unreachable", vec![]));
+        }
+        FakeResponse::new(200, common::log_page("next", false, copies))
+    });
+}
+
+#[gpui_kit::test]
+async fn a_short_project_log_can_receive_wheel_and_trackpad_input(cx: &mut TestAppContext) {
+    use gpui_kit::{point, InputEvent as _, ScrollDelta, ScrollEvent};
+
+    let fixture = Fixture::signed_in();
+    listed(&fixture, 1);
+    many_lines(&fixture, 5, false);
+    let (window, shell) = sign_in(cx, &fixture).await;
+    VisualTestContext::from_window(window, cx).simulate_resize(size(px(1058.), px(690.)));
+    visit(cx, window, &shell, logs());
+    for delta in [1., -1.] {
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let event = ScrollEvent {
+                position: window.find("project-log-lines").bounds().center(),
+                delta: ScrollDelta::Lines(point(0., delta)),
+                ..ScrollEvent::default()
+            };
+            window.dispatch_event(event.to_platform_input(), cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+    }
+    common::swipe_back_in_logs(cx, window, "project-log-lines");
+    assert!(spoken(cx, window).contains("Entry 004"));
+}
+
+#[gpui_kit::test]
+async fn an_unreachable_machine_is_visible_above_a_long_project_log(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    listed(&fixture, 2);
+    many_lines(&fixture, 100, true);
+    let (window, shell) = sign_in(cx, &fixture).await;
+    VisualTestContext::from_window(window, cx).simulate_resize(size(px(1058.), px(690.)));
+    visit(cx, window, &shell, logs());
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let list = window.find("project-log-lines").bounds();
+        for service in ["worker-0", "worker-1"] {
+            let note = format!("{service}  Copy 2: Its machine does not answer");
+            let shown = window.elements().into_iter().any(|item| {
+                item.label().is_some_and(|label| label.starts_with(&note))
+                    && item.visible()
+                    && item.bounds().bottom() <= list.top()
+            });
+            assert!(shown, "the failure above the log is missing: {note}");
+        }
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn the_project_log_chooser_button_toggles_the_same_popup(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    listed(&fixture, 2);
+    answer_logs(&fixture);
+    let (window, shell) = sign_in(cx, &fixture).await;
+    visit(cx, window, &shell, logs());
+    for open in [true, false, true] {
+        click(cx, window, "log-service-choices");
+        let tree = common::walk::Tree::read(cx, window);
+        assert_eq!(tree.dialog().is_some(), open);
+    }
+    press(cx, window, &["escape"]);
+    let tree = common::walk::Tree::read(cx, window);
+    let trigger = common::walk::buttons(&tree)
+        .into_iter()
+        .find(|button| button.element.contains("log-service-choices"))
+        .unwrap();
+    assert!(common::walk::go_to(cx, window, &trigger));
+    press(cx, window, &["enter"]);
+    assert!(common::walk::Tree::read(cx, window).dialog().is_some());
+    // The trigger is outside the tab loop. Escape restores its focus.
+    press(cx, window, &["escape"]);
+    let tree = common::walk::Tree::read(cx, window);
+    assert!(tree.dialog().is_none());
+    assert_eq!(tree.focused().map(|node| &node.name), Some(&trigger.name));
 }
 
 #[gpui_kit::test]
@@ -216,6 +321,33 @@ async fn more_than_eight_services_requires_a_choice_before_reading(cx: &mut Test
 }
 
 #[gpui_kit::test]
+async fn a_ninth_service_keeps_the_eight_logs_already_open(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    listed(&fixture, 8);
+    answer_logs(&fixture);
+    let (window, shell) = sign_in(cx, &fixture).await;
+    visit(cx, window, &shell, logs());
+    assert_eq!(count(&fixture, "getServiceLogs"), 8);
+    let all = listed(&fixture, 9);
+    cx.update(|cx| {
+        live::service_resources(LAB.parse().unwrap(), PROJECT.parse().unwrap(), cx)
+            .update(cx, |services, cx| services.reload(cx));
+    });
+    settle(cx);
+    assert_eq!(count(&fixture, "getServiceLogs"), 8);
+    assert!(spoken(cx, window).contains("worker-0  Message from the first service"));
+    click(cx, window, "log-service-choices");
+    find_service(cx, window, "worker-8");
+    let offered = common::walk::Tree::read(cx, window);
+    let ninth = offered
+        .nodes
+        .iter()
+        .find(|node| node.element.contains(&all[8]))
+        .unwrap();
+    assert!(ninth.name.contains("worker-8"), "{ninth:?}");
+}
+
+#[gpui_kit::test]
 async fn refused_project_logs_say_who_can_read_them(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     listed(&fixture, 2);
@@ -328,6 +460,52 @@ async fn incomplete_project_logs_explain_the_gap_restart_and_unreachable_machine
         tree.contains("worker-0  Copy 2: Its machine does not answer"),
         "{tree}"
     );
+    click(cx, window, "search");
+    cx.update_window(window, |_, window, cx| window.input("not printed", cx))
+        .unwrap();
+    settle(cx);
+    let filtered = spoken(cx, window);
+    assert!(!filtered.contains("started again"), "{filtered}");
+    assert!(
+        !filtered.contains("keeps only the latest lines"),
+        "{filtered}"
+    );
+    assert!(filtered.contains("not printed"), "{filtered}");
+}
+
+#[gpui_kit::test]
+async fn project_log_gap_notices_wrap_in_the_smallest_window(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    listed(&fixture, 1);
+    let mut copy = common::log_copy(
+        0,
+        NODE_ONE,
+        "available",
+        vec![common::log_run(
+            1,
+            vec![common::log_line(
+                1_798_500_000_000,
+                "web",
+                "stdout",
+                "First",
+            )],
+        )],
+    );
+    copy["dropped"] = json!(true);
+    fixture.api.reply(
+        "getServiceLogs",
+        FakeResponse::new(200, common::log_page("next", false, vec![copy])),
+    );
+    let (window, shell) = sign_in(cx, &fixture).await;
+    cx.update(|cx| canaveral_console::kit::text_size::set(200, cx));
+    VisualTestContext::from_window(window, cx).simulate_resize(size(px(720.), px(480.)));
+    visit(cx, window, &shell, logs());
+    common::assert_log_notice_fits(
+        cx,
+        window,
+        "project-log-lines",
+        "worker-0  Copy 1: The machine keeps only the latest lines",
+    );
 }
 
 fn charts() -> Route {
@@ -382,9 +560,14 @@ async fn the_worst_project_chart_is_first_and_only_visible_rows_are_read(cx: &mu
             })
             .collect();
         let mut worst = common::api_service();
+        worst["observed"][1]["exits"] = json!(1);
         worst["id"] = items[23]["id"].clone();
         worst["spec"]["name"] = json!("worker-23");
         items[23] = worst;
+        let mut warning = common::api_service();
+        warning["id"] = items[0]["id"].clone();
+        warning["spec"]["name"] = json!("worker-00");
+        items[0] = warning;
         FakeResponse::new(
             200,
             json!({ "items": items, "nextCursor": null, "watchCursor": null }),
@@ -401,17 +584,44 @@ async fn the_worst_project_chart_is_first_and_only_visible_rows_are_read(cx: &mu
         tree.find("worker-23").unwrap() < tree.find("worker-00").unwrap(),
         "{tree}"
     );
+    assert!(tree.contains("1 broken"), "{tree}");
     let reads = count(&fixture, "getServiceMetrics");
     assert!(
         (1..24).contains(&reads),
         "{reads} metric reads for a short window"
     );
+    let last_rows = [22, 23].map(|index| format!("charts-5c000000-0000-4000-8000-{index:012}"));
+    let heights = cx
+        .update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            last_rows.each_ref().map(|id| {
+                window
+                    .find(gpui_kit::ElementId::Name(id.clone().into()))
+                    .bounds()
+                    .size
+                    .height
+            })
+        })
+        .unwrap();
     common::scroll_to_end(cx, window);
     settle(cx);
     assert!(
         count(&fixture, "getServiceMetrics") > reads,
         "scrolling brings more charts into view"
     );
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        for (id, before) in last_rows.iter().zip(heights) {
+            let row = window.find(gpui_kit::ElementId::Name(id.clone().into()));
+            assert!(row.visible(), "{id} stays visible after it is read");
+            assert_eq!(row.bounds().size.height, before, "{id} keeps its height");
+            assert!(
+                row.bounds().bottom() <= window.viewport_size().height,
+                "{id} stays in the viewport"
+            );
+        }
+    })
+    .unwrap();
 }
 
 #[gpui_kit::test]

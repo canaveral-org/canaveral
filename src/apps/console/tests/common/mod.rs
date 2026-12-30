@@ -390,6 +390,50 @@ pub fn first_visible_log_line(
     .unwrap()
 }
 
+/// A wrapped notice stays inside the same column as the output.
+pub fn assert_log_notice_fits(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    list: &'static str,
+    prefix: &str,
+) {
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let viewport = window.find(list).bounds();
+        let notice = window
+            .elements()
+            .into_iter()
+            .find(|item| {
+                item.role() == Some(Role::ListItem)
+                    && item.label().is_some_and(|label| label.starts_with(prefix))
+            })
+            .expect("the test notice was drawn");
+        let bounds = notice.bounds();
+        assert!(
+            bounds.left() >= viewport.left() && bounds.right() <= viewport.right(),
+            "{bounds:?} inside {viewport:?}"
+        );
+        assert!(
+            bounds.size.height >= gpui_kit::px(58.),
+            "the notice wraps onto a second line: {bounds:?}"
+        );
+        let rule_id = gpui_kit::ElementId::from("log-notice-rule");
+        let rule = window
+            .elements()
+            .into_iter()
+            .find(|item| {
+                item.path().starts_with(notice.path()) && item.path().last() == Some(&rule_id)
+            })
+            .expect("the divider ends the same notice");
+        assert!(
+            (viewport.right() - rule.bounds().right()) <= gpui_kit::px(36.),
+            "the rule reaches the far edge of the log: {:?} inside {viewport:?}",
+            rule.bounds()
+        );
+    })
+    .unwrap();
+}
+
 /// Reads earlier lines with phased trackpad gestures that begin over the log list.
 pub fn swipe_back_in_logs(cx: &mut TestAppContext, window: AnyWindowHandle, list: &'static str) {
     use gpui_kit::{point, px, Bounds, InputEvent as _, ScrollDelta, ScrollEvent, TouchPhase};

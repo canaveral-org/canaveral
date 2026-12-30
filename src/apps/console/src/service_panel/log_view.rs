@@ -718,14 +718,7 @@ impl Render for LogView {
             }));
         frame
             .child(tools)
-            .children((!notice.is_empty()).then(|| {
-                div().text_color(kit::colors(cx).quiet).children(
-                    notice
-                        .into_iter()
-                        .enumerate()
-                        .map(|(i, note)| said(("log-note", i), note)),
-                )
-            }))
+            .children((!notice.is_empty()).then(|| log_view::notices(&notice, cx)))
             .children((self.filter.searching() || newer > 0).then_some(bar))
             .children(empty.map(|text| said("empty-logs", text).text_color(kit::colors(cx).quiet)))
             .child(body)

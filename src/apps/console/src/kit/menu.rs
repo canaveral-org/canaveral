@@ -1,7 +1,7 @@
 //! Menus: one at a place of its own, such as beside the pointer, and one that
 //! shows what is chosen in a bar.
 
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 use gpui_kit::{
     anchored,
@@ -743,7 +743,11 @@ impl gpui_kit::RenderOnce for Checklist {
         } else {
             trigger
         };
-        let popup = Popup::new("checklist", trigger).offset(px(4.));
+        let trigger_bounds = Rc::new(Cell::new(gpui_kit::Bounds::default()));
+        let measure = trigger_bounds.clone();
+        let popup = Popup::new("checklist", trigger)
+            .offset(px(4.))
+            .on_position(move |_, bounds| measure.set(bounds));
         if !open {
             return popup;
         }
@@ -806,9 +810,13 @@ impl gpui_kit::RenderOnce for Checklist {
                         window.refresh();
                     }
                 })
-                .on_mouse_down_out(move |_, window, cx| {
-                    state.update(cx, |state, cx| state.dismiss(window, cx));
-                    window.refresh();
+                .on_mouse_down_out(move |event, window, cx| {
+                    // The button handles its own click. Closing on its mouse-down
+                    // would leave its mouse-up to open the chooser again.
+                    if !trigger_bounds.get().contains(&event.position) {
+                        state.update(cx, |state, cx| state.dismiss(window, cx));
+                        window.refresh();
+                    }
                 })
                 .w(width)
                 .flex()

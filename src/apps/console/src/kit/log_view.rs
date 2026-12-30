@@ -265,13 +265,36 @@ pub fn notice(
         .aria_label(label.unwrap_or_else(|| text.clone()))
         .flex()
         .items_center()
+        .w_full()
         .min_w_0()
         .gap(points(8.))
         .py(px(4.))
         .pr(px(14.))
         .text_color(colors(cx).quiet)
         .children(divider.then(|| line().w(px(10.)).flex_none()))
-        .child(div().min_w_0().child(text))
-        .children(divider.then(|| line().flex_1().min_w(px(12.))))
+        .child(div().min_w_0().whitespace_normal().child(text))
+        .children(divider.then(|| {
+            line()
+                .id("log-notice-rule")
+                .test_support()
+                .flex_1()
+                .min_w(px(12.))
+        }))
         .into_any_element()
+}
+
+/// A few notices above the log, where they stay in sight while it follows output.
+pub(crate) fn notices(notes: &[String], cx: &App) -> impl IntoElement {
+    div()
+        .w_full()
+        .min_w_0()
+        .flex_none()
+        .text_color(colors(cx).quiet)
+        .children(notes.iter().take(3).enumerate().map(|(index, note)| {
+            super::spoken(
+                ("log-note", index),
+                note.clone(),
+                div().whitespace_normal().child(note.clone()),
+            )
+        }))
 }
