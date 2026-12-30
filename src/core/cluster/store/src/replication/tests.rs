@@ -339,14 +339,18 @@ struct TestGate {
 
 impl ConsensusGate for TestGate {
     fn ordinary_renewal_enabled(&self) -> bool {
-        self.automatic_ordinary_renewal() && !self.renewal_off.load(Ordering::Acquire)
+        self.automatic_ordinary_renewal()
     }
 
     fn automatic_ordinary_renewal(&self) -> bool {
-        self.automatic_renewal.load(Ordering::Acquire)
+        self.automatic_renewal.load(Ordering::Acquire) && !self.renewal_off.load(Ordering::Acquire)
     }
 
     fn lease_aware_membership(&self) -> bool {
+        self.automatic_ordinary_renewal() || self.requires_membership_seal()
+    }
+
+    fn requires_membership_seal(&self) -> bool {
         !self.renewal_off.load(Ordering::Acquire) && self.seal_key.lock().unwrap().is_some()
     }
 
