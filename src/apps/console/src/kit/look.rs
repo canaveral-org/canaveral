@@ -183,11 +183,21 @@ pub fn status(
         id: id.into(),
         tone,
         word: word.into(),
-        detail: None,
         color: hsla(tone.text(palette(cx))),
         size: measure::DETAIL,
         wraps: false,
     }
+}
+
+/// A mark as high as a line of the text around it, so that it stays beside the
+/// first of several.
+pub(super) fn mark_beside_line(tone: Tone) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .child(mark(tone, measure::STATUS_MARK))
+        .child(div().w(measure::ORIGIN).overflow_hidden().child(" "))
 }
 
 #[derive(IntoElement)]
@@ -195,21 +205,12 @@ pub struct Status {
     id: ElementId,
     tone: Tone,
     word: SharedString,
-    detail: Option<SharedString>,
     color: Hsla,
     size: Rems,
     wraps: bool,
 }
 
 impl Status {
-    /// Keep a short detail such as a count visible beside long status words.
-    pub fn with_detail(self, detail: Option<String>) -> Self {
-        Self {
-            detail: detail.map(Into::into),
-            ..self
-        }
-    }
-
     /// The words go on below each other, with the mark beside the first line.
     pub fn wraps(self) -> Self {
         Self {
@@ -225,44 +226,22 @@ impl Status {
 
 impl RenderOnce for Status {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        // As high as a line, so that the mark stays beside the first of several.
-        let line = div().w(measure::ORIGIN).overflow_hidden().child(" ");
-        let mark = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .child(mark(self.tone, 8.))
-            .child(line);
-        let name = self.detail.as_ref().map_or_else(
-            || self.word.clone(),
-            |detail| format!("{}, {detail}", self.word).into(),
-        );
         let words = div()
             .min_w_0()
             .when(!self.wraps, |words| words.truncate())
-            .child(self.word);
-        let words = if let Some(detail) = self.detail {
-            div()
-                .flex()
-                .min_w_0()
-                .gap(measure::XS)
-                .child(words)
-                .child(div().max_w_full().flex_none().truncate().child(detail))
-        } else {
-            words
-        };
+            .child(self.word.clone());
         div()
             .id(self.id)
             .test_support()
             .role(Role::Label)
-            .aria_label(name)
+            .aria_label(self.word)
             .flex()
             .items_start()
             .gap(measure::SM)
             .min_w_0()
             .text_size(self.size)
             .text_color(self.color)
-            .child(mark)
+            .child(mark_beside_line(self.tone))
             .child(words)
     }
 }

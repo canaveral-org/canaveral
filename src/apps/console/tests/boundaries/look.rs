@@ -278,6 +278,36 @@ fn screens_use_the_same_stateful_button_as_the_catalogue() {
     }
 }
 
+fn constructs_toolkit_button(source: &str) -> bool {
+    let tokens = tokens(visible_source(source));
+    let buttons = names(&tokens, &["Button"]);
+    tokens.windows(4).any(|window| {
+        matches!(window, [Word(button), Mark(b':'), Mark(b':'), Word("new")] if buttons.contains(button))
+    })
+}
+
+#[test]
+fn screens_leave_button_construction_to_the_kit() {
+    assert!(constructs_toolkit_button("let control = Button::new(id);"));
+    assert!(constructs_toolkit_button(
+        "use gpui_kit::component::button::Button as Control; Control::new(id);"
+    ));
+    assert!(!constructs_toolkit_button(
+        "kit::button_of(id, text, kind, state, on_press);"
+    ));
+    let offenders: Vec<_> = files(|path| production(path) && !path.starts_with("kit"))
+        .into_iter()
+        .filter_map(|(path, source)| {
+            constructs_toolkit_button(&source).then(|| relative_name(&path))
+        })
+        .collect();
+    assert!(
+        offenders.is_empty(),
+        "Use the shared button in {}",
+        offenders.join(", ")
+    );
+}
+
 fn look_count(source: &str) -> usize {
     let tokens = tokens(visible_source(source));
     let paint = names(
@@ -530,7 +560,19 @@ fn the_kit_takes_its_sizes_from_measure() {
     );
 }
 
-fn public_parts(source: &str) -> Vec<&str> {
+fn part_types(source: &str) -> BTreeSet<&str> {
+    tokens(visible_source(source))
+        .windows(3)
+        .filter_map(|words| match words {
+            [Word("RenderOnce" | "IntoElement" | "Element"), Word("for"), Word(name)] => {
+                Some(*name)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn public_parts<'a>(source: &'a str, part_types: &BTreeSet<&str>) -> Vec<&'a str> {
     let source = tokens(visible_source(source));
     let mut parts = Vec::new();
     for (at, token) in source.iter().enumerate() {
@@ -564,17 +606,8 @@ fn public_parts(source: &str) -> Vec<&str> {
             .any(|token| {
                 matches!(
                     token,
-                    Word(
-                        "IntoElement"
-                            | "AnyElement"
-                            | "Div"
-                            | "Status"
-                            | "Card"
-                            | "Pressable"
-                            | "LabeledButton"
-                            | "FrameControl"
-                    )
-                )
+                    Word("IntoElement" | "AnyElement" | "Div" | "Button" | "FrameControl")
+                ) || matches!(token, Word(name) if part_types.contains(name))
             });
         if returns_a_part || matches!(*name, "open_dialog" | "open_dialog_with_footer") {
             parts.push(*name);
@@ -596,15 +629,25 @@ fn missing_samples<'a>(
 
 #[test]
 fn a_new_crate_visible_part_must_appear_in_the_catalogue() {
-    let layer = "pub(crate) fn new_control() -> impl IntoElement { div() }\n\
-                 pub(super) fn internal() -> impl IntoElement { div() }";
-    let parts = public_parts(layer)
+    let layer = "
+        struct Selector;
+        impl RenderOnce for Selector {}
+        pub(crate) fn new_control() -> impl IntoElement { div() }
+        pub fn selector() -> Selector { Selector }
+        pub fn button() -> Button { Button::new(\"choose\") }
+        pub(super) fn internal() -> impl IntoElement { div() }
+    ";
+    let parts = public_parts(layer, &part_types(layer))
         .into_iter()
         .map(|name| format!("kit/example.rs::{name}"))
         .collect();
     assert_eq!(
         missing_samples(&parts, &BTreeMap::new()),
-        ["kit/example.rs::new_control"]
+        [
+            "kit/example.rs::button",
+            "kit/example.rs::new_control",
+            "kit/example.rs::selector",
+        ]
     );
 }
 
@@ -637,17 +680,18 @@ fn a_catalogue_label_alone_does_not_cover_a_part() {
 
 #[test]
 fn the_catalogue_covers_the_public_parts() {
-    let parts: std::collections::BTreeSet<_> =
-        files(|path| production(path) && path.starts_with("kit"))
-            .into_iter()
-            .flat_map(|(path, source)| {
-                let path = relative_name(&path);
-                public_parts(&source)
-                    .into_iter()
-                    .map(|name| format!("{path}::{name}"))
-                    .collect::<Vec<_>>()
-            })
-            .collect();
+    let kit = files(|path| production(path) && path.starts_with("kit"));
+    let kinds = kit.iter().flat_map(|(_, text)| part_types(text)).collect();
+    let parts: BTreeSet<_> = kit
+        .iter()
+        .flat_map(|(path, source)| {
+            let path = relative_name(path);
+            public_parts(source, &kinds)
+                .into_iter()
+                .map(|name| format!("{path}::{name}"))
+                .collect::<Vec<_>>()
+        })
+        .collect();
 
     let catalogue = include_str!("../../examples/snapshot/parts.rs");
     let labels: Vec<_> = catalogue

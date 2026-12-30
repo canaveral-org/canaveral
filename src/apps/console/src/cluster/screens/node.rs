@@ -10,19 +10,14 @@ use canaveral_sdk::{
     Error, ErrorCode,
 };
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, px, AnyElement, App, AppContext as _, Context, ElementId,
-    Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window,
+    div, prelude::FluentBuilder as _, AnyElement, App, AppContext as _, Context, ElementId, Entity,
+    IntoElement, ParentElement as _, Render, SharedString, Subscription, WeakEntity, Window,
 };
 
 use crate::{
     api::{self, live, Live, Session},
     kit::{
-        self,
-        gauge::gauge,
-        hue,
-        mark::mark,
-        meter::{gauge_bar, meter},
+        self, hue, machine_map, machine_panel,
         timeline::{timeline, Line},
     },
     model::{
@@ -30,8 +25,8 @@ use crate::{
         fills::{self, Fills, Takes, Uses},
         forms::{self, BudgetForm},
         live::LiveState,
-        look::{Tone, ALMOST_FULL},
-        map::{Condition, Gauge, Kind, Leaving, Machine, Share, Tile},
+        look::ALMOST_FULL,
+        map::{Condition, Kind, Leaving, Machine, Tile},
         route::Route,
         settings::SettingsPlace,
         text::{map, nodes as words},
@@ -66,9 +61,6 @@ struct Apps {
 
 /// Says that an app is pointed at, or no longer.
 pub(super) type Point = Rc<dyn Fn(Id, bool, &mut App)>;
-
-/// How wide a bar beside an app is, with its number.
-const BAR: f32 = 92.;
 
 pub struct NodeScreen {
     session: Entity<Session>,
@@ -370,14 +362,22 @@ impl NodeScreen {
             return;
         };
         let (id, version, about) = (node.id, node.version, words::about(node));
-        let (title, intro, submit) = if force {
+        let (title, intro, submit, lost, kept) = if force {
             (
                 words::FORCE_REMOVE_TITLE,
                 words::FORCE_REMOVE_INTRO,
                 words::FORCE_REMOVE,
+                words::FORCE_REMOVE_LOST,
+                words::FORCE_REMOVE_KEPT,
             )
         } else {
-            (words::REMOVE_TITLE, words::REMOVE_INTRO, words::REMOVE)
+            (
+                words::REMOVE_TITLE,
+                words::REMOVE_INTRO,
+                words::REMOVE,
+                words::REMOVE_LOST,
+                words::REMOVE_KEPT,
+            )
         };
         let change = Change {
             title,
@@ -389,7 +389,12 @@ impl NodeScreen {
             clear_on_refusal: false,
             outcome: None,
         };
-        self.open(change, about, window, cx);
+        let form = Form {
+            note: vec![about],
+            ..Form::default()
+        }
+        .with_consequences(lost, kept);
+        self.dialog = Some(change_dialog::open_versioned(change, form, window, cx).downgrade());
         change_dialog::destructive(&self.dialog, cx);
     }
 }
@@ -424,35 +429,14 @@ fn leaving(machine: &Machine, cx: &App) -> AnyElement {
         let items = super::map::placed(id, tiles)
             .into_iter()
             .map(|(place, tile)| {
-                div()
-                    .id(ElementId::Name(place))
-                    .role(Role::ListItem)
-                    .aria_label(SharedString::from(map::tile_name(tile)))
-                    .max_w_full()
+                machine_panel::work_item(ElementId::Name(place), map::tile_name(tile))
                     .child(super::map::tile_of(tile, cx))
-            });
-        let items: Vec<_> = items.collect();
-        (!items.is_empty()).then(|| {
-            let list = div()
-                .id(id)
-                .role(Role::List)
-                .aria_label(name)
-                .flex()
-                .flex_wrap()
-                .gap(px(4.))
-                .children(items);
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(div().text_size(px(12.)).child(name))
-                .child(list)
-        })
+                    .into_any_element()
+            })
+            .collect();
+        machine_panel::work_group(id, name, items)
     };
-    div()
-        .flex()
-        .flex_col()
-        .gap_4()
+    kit::column("changes-to-running-work", kit::Gap::Group)
         .children(group("moves", words::MOVES, moves))
         .children(group("moves-unwell", words::MOVES_UNWELL, unwell))
         .children(group("stops", words::STOPS, stops))
@@ -476,13 +460,7 @@ fn leaving(machine: &Machine, cx: &App) -> AnyElement {
 /// A line that supports what is near it.
 fn quiet(text: impl Into<SharedString>, cx: &App) -> impl IntoElement {
     let text = text.into();
-    div()
-        .id(ElementId::Name(text.clone()))
-        .role(Role::Status)
-        .aria_label(text.clone())
-        .text_size(kit::points(12.))
-        .text_color(kit::colors(cx).quiet)
-        .child(text)
+    machine_map::note(ElementId::Name(text.clone()), text.to_string(), cx)
 }
 
 impl NodeScreen {
@@ -494,127 +472,9 @@ impl NodeScreen {
 
     /// How the machine is and how full, and what runs there, as the map has it.
     fn overview(&self, machine: &Machine, cx: &Context<Self>) -> AnyElement {
-        let colors = kit::colors(cx);
-        let tone = machine.condition.tone();
         let gone = machine.condition.is_gone();
-        let lamp = match tone {
-            Tone::Idle => colors.strong,
-            tone => kit::mark::color(tone, cx),
-        };
-        let condition = map::condition(machine.condition).unwrap_or_else(|| map::HEALTHY.into());
-        let about = map::about_below(machine);
-        let head = div()
-            .id("machine-state")
-            .role(Role::Group)
-            .aria_label(SharedString::from(format!("{condition}. {about}")))
-            .flex()
-            .items_center()
-            .gap_3()
-            .child(
-                div()
-                    .flex_none()
-                    .when(gone, |this| this.opacity(kit::system::faded(0.5, cx)))
-                    .child(kit::machine::machine(machine.shape, 64., lamp)),
-            )
-            .child(
-                div()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .text_sm()
-                            .when(matches!(tone, Tone::Warning | Tone::Danger), |this| {
-                                this.text_color(kit::mark::color(tone, cx))
-                            })
-                            .child(mark(tone, 9.))
-                            .child(condition),
-                    )
-                    .child(
-                        div()
-                            .text_size(kit::points(12.))
-                            .text_color(colors.quiet)
-                            .child(map::unbroken(&about)),
-                    ),
-            );
-        let gauge = |id, name: &'static str, of: Gauge, amounts: map::Amounts, color| {
-            let whole = format!("{name}: {}", amounts.spoken);
-            let part = |share: Option<Share>| share.map(Share::fraction);
-            // Another machine has a ring of its own.
-            let ring = SharedString::from(format!("{}-{name}", machine.id));
-            div()
-                .id(id)
-                .role(Role::Group)
-                .aria_label(SharedString::from(whole))
-                .flex()
-                .items_center()
-                .gap_2()
-                .flex_1()
-                .min_w_0()
-                .child(gauge(ring, part(of.used), part(of.reserved), 56., color))
-                .child(
-                    div()
-                        .min_w_0()
-                        .text_size(kit::points(12.))
-                        .child(name)
-                        .child(
-                            div()
-                                .text_color(colors.quiet)
-                                .children(amounts.drawn.iter().map(|line| map::unbroken(line))),
-                        ),
-                )
-        };
-        // Nothing is ever reserved on a machine that only runs the cluster.
-        let of = |gauge: Gauge| Gauge {
-            reserved: gauge.reserved.filter(|_| !machine.only_control),
-            ..gauge
-        };
-        let (processor, memory) = (of(machine.processor), of(machine.memory));
-        let gauges = div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .when(gone, |this| this.opacity(kit::system::faded(0.65, cx)))
-            .child(
-                div()
-                    .flex()
-                    .gap_3()
-                    .child(gauge(
-                        "machine-processor",
-                        map::PROCESSOR,
-                        processor,
-                        map::processor(processor),
-                        hue::processor(cx),
-                    ))
-                    .child(gauge(
-                        "machine-memory",
-                        map::MEMORY,
-                        memory,
-                        map::memory_part(memory),
-                        hue::memory(cx),
-                    )),
-            )
-            .children(self.hour(machine, cx))
-            .children(machine.disk.map(|share| {
-                let text = map::disk(share);
-                div()
-                    .id("machine-disk")
-                    .role(Role::Group)
-                    .aria_label(SharedString::from(format!("{}: {text}", map::DISK)))
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .text_size(kit::points(12.))
-                    .child(
-                        div()
-                            .flex()
-                            .justify_between()
-                            .child(map::DISK)
-                            .child(div().text_color(colors.quiet).child(text)),
-                    )
-                    .child(meter(Some(share.fraction()), colors.strong, cx))
-            }));
+        let head = machine_panel::condition(machine, cx);
+        let gauges = machine_panel::gauges(machine, self.hour(machine, cx), cx);
         // One that is away says so already.
         let why = machine.unmeasured.as_ref().filter(|_| !gone).map(|why| {
             let message = why.message.clone();
@@ -626,10 +486,7 @@ impl NodeScreen {
             (true, true) => quiet(map::NOTHING_HERE, cx).into_any_element(),
             (true, false) => quiet(map::NOT_KNOWN_HERE, cx).into_any_element(),
         };
-        div()
-            .flex()
-            .flex_col()
-            .gap_6()
+        kit::column("machine-overview", kit::Gap::Sections)
             .child(head)
             .map(|this| {
                 if machine.only_control {
@@ -667,10 +524,9 @@ impl NodeScreen {
         // The top of a chart is all that the machine has.
         let limit = Some(1.);
         let chart = |id: &'static str, name, measure, color| {
-            let place = div().flex_1().min_w_0();
             // Half of the machine can be measured without the other half.
             if !hour.is_empty() && hour.peak(measure).is_none() {
-                return place;
+                return None;
             }
             let parts = hour.lines(measure);
             let last = parts.last().and_then(|part| part.last());
@@ -679,133 +535,54 @@ impl NodeScreen {
             let color = if full { hue::full(cx) } else { color };
             let line = Line { parts, first: true };
             let name = map::hour(name, hour, measure);
-            place.child(timeline(id, name, vec![line], limit, color, cx))
+            Some(timeline(id, name, vec![line], limit, color, cx).into_any_element())
         };
-        let charts = div()
-            .flex()
-            .gap_3()
-            .child(chart(
-                "hour-processor",
-                map::PROCESSOR,
-                Measure::Processor,
-                hue::processor(cx),
-            ))
-            .child(chart(
-                "hour-memory",
-                map::MEMORY,
-                Measure::Memory,
-                hue::memory(cx),
-            ));
-        let below = div()
-            .text_size(px(11.))
-            .text_color(kit::colors(cx).quiet)
-            .child(map::HOUR);
-        Some(
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(charts)
-                .child(below)
-                .into_any_element(),
-        )
+        let processor = chart(
+            "hour-processor",
+            map::PROCESSOR,
+            Measure::Processor,
+            hue::processor(cx),
+        );
+        let memory = chart("hour-memory", map::MEMORY, Measure::Memory, hue::memory(cx));
+        Some(machine_panel::chart_pair(processor, memory, cx).into_any_element())
     }
 
     /// What runs here: how much of the machine each app takes, and the rest.
     fn runs(&self, machine: &Machine, cx: &Context<Self>) -> AnyElement {
-        let quiet = kit::colors(cx).quiet;
         let Fills { apps, rest } = fills::fills(machine, &self.uses);
-        let column = || div().flex_none().w(kit::points(BAR));
-        let line = || div().flex().items_center().gap(kit::points(12.));
-        let bars = |takes: &Takes| {
-            let bar = |of: Gauge, color| {
-                let part = |share: Option<Share>| share.map(Share::fraction);
-                let bar = gauge_bar(part(of.used), part(of.reserved), color, cx);
-                // Not known is not the same as nothing.
-                let number = of
-                    .used
-                    .map_or("–".into(), |share| format!("{}%", share.percent()));
-                let number = div()
-                    .flex_none()
-                    .w(kit::points(32.))
-                    .text_right()
-                    .text_size(kit::points(11.))
-                    .text_color(quiet)
-                    .child(number);
-                column()
-                    .flex()
-                    .items_center()
-                    .child(div().flex_1().child(bar))
-                    .child(number)
-            };
-            [
-                bar(takes.processor, hue::processor(cx)),
-                bar(takes.memory, hue::memory(cx)),
-            ]
-        };
-        let heads = (!apps.is_empty()).then(|| {
-            let head = |text: &'static str| column().child(text);
-            line()
-                .text_size(kit::points(11.))
-                .text_color(quiet)
-                .child(div().flex_1())
-                .child(head(map::PROCESSOR))
-                .child(head(map::MEMORY))
-        });
-        let item = |place: SharedString, name: String| {
-            div()
-                .id(ElementId::Name(place))
-                .role(Role::ListItem)
-                .aria_label(SharedString::from(name))
-        };
         let takes: HashMap<Id, Takes> = apps
             .iter()
             .map(|(tile, takes)| (tile.app, *takes))
             .collect();
         let tiles = apps.iter().map(|(tile, _)| *tile).collect();
-        let rows = super::map::placed("panel", tiles);
-        let rows: Vec<_> = rows
+        let rows: Vec<_> = super::map::placed("panel", tiles)
             .into_iter()
             .map(|(place, tile)| {
                 let takes = &takes[&tile.app];
-                let shown = div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .child(self.tile(&place, tile, cx));
-                item(place, map::takes(map::tile_name(tile), takes))
-                    .child(line().child(shown).children(bars(takes)))
+                let name = map::takes(map::tile_name(tile), takes);
+                let shown = self.tile(&place, tile, cx);
+                machine_panel::running_app(ElementId::Name(place), name, shown, takes, cx)
             })
             .collect();
-        // Without apps it is all there is, and the rings say that.
-        let known = !rows.is_empty() && rest != Takes::default();
-        let rest = known.then(|| {
-            let name = div()
-                .flex_1()
-                .min_w_0()
-                .pl(kit::points(10.))
-                .text_color(quiet);
-            item("runs-rest".into(), map::takes(map::REST.into(), &rest)).child(
-                line()
-                    .h(kit::points(26.))
-                    .text_size(kit::points(12.))
-                    .child(name.truncate().child(map::REST))
-                    .children(bars(&rest)),
+        let rest = (!rows.is_empty() && rest != Takes::default()).then(|| {
+            machine_panel::running_app(
+                "runs-rest",
+                map::takes(map::REST.into(), &rest),
+                kit::quiet(map::REST, cx).into_any_element(),
+                &rest,
+                cx,
             )
         });
         let others = machine.tiles.iter().filter(|tile| tile.kind != Kind::App);
-        let others = super::map::placed("panel", others.collect());
-        let others = (!others.is_empty()).then(|| {
-            div()
-                .flex()
-                .flex_wrap()
-                .gap(kit::points(4.))
-                .children(others.into_iter().map(|(place, tile)| {
-                    item(place.clone(), map::tile_name(tile))
-                        .max_w_full()
-                        .child(self.tile(&place, tile, cx))
-                }))
-        });
+        let others = super::map::placed("panel", others.collect())
+            .into_iter()
+            .map(|(place, tile)| {
+                let shown = self.tile(&place, tile, cx);
+                machine_panel::work_item(ElementId::Name(place), map::tile_name(tile))
+                    .child(shown)
+                    .into_any_element()
+            })
+            .collect();
         let failed = self.apps.as_ref().and_then(|apps| {
             let LiveState::Failed(why) = apps.live.read(cx).state() else {
                 return None;
@@ -819,29 +596,14 @@ impl NodeScreen {
                 cx,
             ))
         });
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(
-                div()
-                    .id("runs-here")
-                    .role(Role::List)
-                    .aria_label(map::RUNS_HERE)
-                    .flex()
-                    .flex_col()
-                    // The edge of each tile, so that the first is where the
-                    // heading is.
-                    .ml(px(-1.))
-                    .gap(kit::points(4.))
-                    .when(machine.condition.is_gone(), |this| {
-                        this.opacity(kit::system::faded(0.75, cx))
-                    })
-                    .children(heads)
-                    .children(rows)
-                    .children(rest)
-                    .children(others),
-            )
+        kit::column("machine-work", kit::Gap::Small)
+            .child(machine_panel::running_apps(
+                machine.condition.is_gone(),
+                rows,
+                rest,
+                others,
+                cx,
+            ))
             .children(failed)
             .into_any_element()
     }
@@ -849,21 +611,13 @@ impl NodeScreen {
     /// One thing that runs here, which opens its own screen if it has one.
     fn tile(&self, place: &str, item: &Tile, cx: &Context<Self>) -> AnyElement {
         let tile = super::map::tile_of(item, cx);
-        // The same edge on each, so that they line up.
-        let surface = div()
-            .max_w_full()
-            .rounded(px(6.))
-            .border_1()
-            .border_color(gpui_kit::transparent_black())
-            .child(tile);
+        let surface = machine_panel::tile_surface(tile, item.opens.is_some(), cx);
         let Some(route) = item.opens else {
             return surface.into_any_element();
         };
         let navigate = self.navigate.clone();
         let (point, app) = (self.point.clone(), item.app);
-        let strong = kit::colors(cx).strong;
         let id = ElementId::Name(format!("open-{place}").into());
-        let surface = surface.hover(move |style| style.border_color(strong));
         kit::pressable(id, map::open_tile(item), surface, move |_, window, cx| {
             navigate(route, window, cx);
         })
@@ -935,19 +689,13 @@ impl NodeScreen {
             |usage| kit::fields("usage-fields", words::usage(usage), cx).into_any_element(),
             cx,
         );
-        div()
-            .flex()
-            .flex_col()
-            .gap_6()
+        kit::page("technical-machine")
             .child(actions)
             .children(fields)
             .child(kit::section(
                 "capacity",
                 words::CAPACITY_SECTION,
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_4()
+                kit::column("machine-capacity", kit::Gap::Group)
                     .child(kit::paragraphs(
                         "capacity-intro",
                         vec![words::CAPACITY_INTRO.into()],
@@ -981,11 +729,16 @@ impl Render for NodeScreen {
             },
             move |_, _, cx| node.update(cx, |live, cx| live.reload(cx)),
             |node| {
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_6()
-                    .child(kit::fields("node-facts", words::facts(node), cx))
+                kit::column("machine-facts", kit::Gap::Sections)
+                    .child(kit::setting_rows(
+                        "node-facts",
+                        "Machine settings",
+                        words::facts(node)
+                            .into_iter()
+                            .map(|(name, value)| kit::SettingRow::new(name, name, value))
+                            .collect(),
+                        cx,
+                    ))
                     .child(kit::row("node-actions", self.actions(node, cx)))
                     .into_any_element()
             },
@@ -997,10 +750,7 @@ impl Render for NodeScreen {
         let away = self.machine.as_ref().is_some_and(|machine| {
             matches!(machine.condition, Condition::Away(_)) && !machine.empty
         });
-        let remove = div()
-            .flex()
-            .flex_col()
-            .gap_2()
+        let remove = kit::column("remove-machine", kit::Gap::Small)
             .when(away, |this| this.child(quiet(map::REMOVE_AWAY, cx)))
             .child(kit::button_of(
                 "remove",
@@ -1012,11 +762,7 @@ impl Render for NodeScreen {
                 ),
                 cx.listener(|this, _, window, cx| this.remove(false, window, cx)),
             ));
-        div()
-            .flex()
-            .flex_col()
-            .gap_6()
-            .text_sm()
+        kit::page("machine")
             // Without the map nothing else says that its state is missing.
             .when(overview.is_none(), |this| {
                 this.child(quiet(map::STATE_UNKNOWN, cx))

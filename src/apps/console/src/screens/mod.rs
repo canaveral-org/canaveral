@@ -524,6 +524,25 @@ impl Screens {
             .map(|(_, screen)| screen)
     }
 
+    pub(crate) fn detail_heading(&self, route: Route, cx: &mut App) -> Option<AnyElement> {
+        Session::global(cx).read(cx).state().me()?;
+        match route {
+            Route::Vm(organisation, project, id) => self
+                .vm(organisation, project, id)?
+                .update(cx, |screen, cx| screen.heading(cx)),
+            Route::Ephemeral(organisation, project, id) => self
+                .ephemeral(organisation, project, id)?
+                .update(cx, |screen, cx| screen.heading(cx)),
+            Route::RouteDetail(organisation, project, id) => self
+                .route(organisation, project, id)?
+                .update(cx, |screen, cx| screen.heading(cx)),
+            Route::Database(..) => self
+                .databases()?
+                .update(cx, |screen, cx| screen.heading(cx)),
+            _ => None,
+        }
+    }
+
     /// The name of the thing that `route` shows, once it has been read. A
     /// screen that shows a list has none.
     pub fn name(&self, route: Route, cx: &App) -> Option<String> {
@@ -554,6 +573,11 @@ impl Screens {
             Route::RouteDetail(organisation, project, id) => {
                 let screen = self.route(organisation, project, id)?.read(cx);
                 let read = screen.route().read(cx);
+                read.detail_name(cx).map(str::to_owned)
+            }
+            Route::Ephemeral(organisation, project, id) => {
+                let screen = self.ephemeral(organisation, project, id)?.read(cx);
+                let read = screen.request().read(cx);
                 read.detail_name(cx).map(str::to_owned)
             }
             Route::ProjectCanvas(organisation, project) => {
@@ -755,6 +779,10 @@ impl Screens {
     /// person may not do it.
     pub fn main_action(&self, route: Route, cx: &App) -> Option<MainAction> {
         match route {
+            Route::Appearance => self
+                .appearance
+                .as_ref()
+                .map(appearance::AppearanceScreen::main_action),
             Route::Projects => ProjectsScreen::main_action(self.projects()?, cx),
             Route::Services => ServicesScreen::main_action(self.services()?, cx),
             Route::VirtualMachines => VmsScreen::main_action(self.vms()?, cx),

@@ -8475,6 +8475,7 @@ coverage:
           - links::the_cluster_on_this_computer_stays_one_step_away
           - links::an_address_with_a_public_certificate_needs_no_file
           - links::a_saved_cluster_comes_before_the_ways_to_another
+          - links::a_way_to_another_cluster_opens_over_the_form_by_hand
           - links::the_last_used_cluster_opens_at_the_next_start
           - links::a_damaged_last_used_cluster_does_not_open_another
           - links::a_set_profile_is_not_remembered
@@ -8874,6 +8875,7 @@ coverage:
           - window::opens_one_named_window
           - window::opens_signed_out
           - window::draws_a_title_bar_only_where_the_desktop_draws_none
+          - window::page_titles_and_primary_actions_fit_at_the_largest_text
           - canaveral_console::model::text::tests::a_missing_graphics_driver_is_named
           - canaveral_console::desktop::tests::the_window_fits_the_smallest_screen
   - capabilities:
@@ -8905,11 +8907,14 @@ coverage:
           - window::a_late_project_list_cannot_reopen_a_closed_menu
           - window::the_rail_tooltip_starts_clear_of_the_icon_and_focus_ring
           - window::the_fifth_shortcut_opens_apps
+          - window::the_settings_use_and_people_shortcuts_follow_the_sidebar
           - window::the_cluster_menu_shows_the_current_state_once_and_marks_lost_projects
           - window::the_cluster_menu_keeps_each_clusters_place
           - window::a_cluster_cannot_be_chosen_while_an_attempt_is_sending
           - window::a_late_find_answer_from_an_old_profile_is_ignored
           - window::find_uses_the_best_result_and_keeps_an_arrow_choice_when_more_arrives
+          - window::find_opens_storage_by_its_side_bar_name_or_its_contents
+          - canaveral_console::shell::find::tests::find_matches_each_side_bar_place_and_the_words_on_its_screens
           - window::find_reads_once_for_a_minute_and_reopens_with_cached_results
           - window::find_reads_again_before_it_says_that_nothing_is_there
           - window::find_looks_again_after_a_late_answer_and_asks_for_nothing_twice
@@ -8971,6 +8976,8 @@ coverage:
           - window::the_side_bar_works_from_the_keyboard
           - window::find_works_from_the_keyboard_and_restores_focus
           - window::the_tabs_work_from_the_keyboard
+          - window::the_settings_tabs_turn_into_one_menu_in_a_short_narrow_window
+          - window::connecting_to_another_cluster_shows_the_focused_field_at_large_text
           - canaveral_console::kit::bars::tests::the_keys_walk_along_a_bar_and_stop_at_its_ends
           - canaveral_console::kit::arrows::tests::the_keys_go_to_the_card_that_is_next_to_it
           - window::tab_follows_the_reading_order
@@ -9034,11 +9041,16 @@ coverage:
           - boundaries::only_the_kit_module_makes_something_clickable
           - boundaries::look::screens_leave_their_appearance_to_the_kit
           - boundaries::look::screens_use_the_same_stateful_button_as_the_catalogue
+          - boundaries::look::screens_leave_button_construction_to_the_kit
           - boundaries::look::the_appearance_guard_recognises_shorthand_and_renamed_imports
           - boundaries::look::the_measure_guard_checks_named_shorthand_and_local_numeric_bindings
           - boundaries::look::the_kit_takes_its_sizes_from_measure
           - boundaries::look::the_catalogue_covers_the_public_parts
+          - boundaries::look::a_new_crate_visible_part_must_appear_in_the_catalogue
+          - canaveral_console::kit::setting_row::tests::a_setting_in_a_panel_shares_a_baseline_and_wraps_under_its_name
+          - canaveral_console::kit::setting_row::tests::a_setting_on_a_page_shares_a_baseline_and_wraps_under_its_name
           - boundaries::look::a_catalogue_label_alone_does_not_cover_a_part
+          - canaveral_console::kit::message::tests::a_retained_read_announces_a_failure_once_across_retries
   - capabilities:
       - feature:console-theme
     checks:
@@ -9128,6 +9140,7 @@ coverage:
           - canaveral_console::model::account::tests::memberships_are_named_and_sorted
           - canaveral_console::model::account::tests::reads_the_account_and_keeps_unknown_roles
           - canaveral_console::model::format::tests::dates_are_written_out_in_utc
+          - canaveral_console::model::format::tests::recent_times_change_from_minutes_to_dates
   - capabilities:
       - feature:console-changes-and-requests
     checks:
@@ -9284,6 +9297,7 @@ coverage:
         tests:
           - settings::installed::cluster_settings_reject_a_value_then_follow_changes_from_both_clients
           - settings::a_setting_shows_up_with_only_what_the_api_says_of_it
+          - settings::settings_say_when_they_are_loading_failed_or_empty
           - settings::a_change_sends_only_what_changed_and_reads_again
           - settings::setting_a_budget_keeps_exact_amounts_and_names_bad_fields
           - settings::one_action_goes_back_to_our_default
@@ -9491,6 +9505,9 @@ coverage:
           - project_observability::project_log_gap_notices_wrap_in_the_smallest_window
           - project_observability::the_project_log_chooser_button_toggles_the_same_popup
           - canaveral_console::screens::project_logs::index::tests::a_page_can_evict_interleaved_rows_and_move_a_gap_without_losing_other_rows
+          - project_observability::project_log_time_and_service_wrap_above_the_output
+          - project_observability::a_short_project_log_keeps_one_notice_and_a_whole_line_reachable
+          - project_observability::a_short_project_log_keeps_five_notices_and_a_whole_line_reachable
           - project_observability::a_trackpad_scrolls_the_project_log_at_a_large_text_size
           - project_observability::more_than_eight_services_requires_a_choice_before_reading
           - project_observability::a_ninth_service_keeps_the_eight_logs_already_open
@@ -9500,6 +9517,8 @@ coverage:
           - project_observability::incomplete_project_logs_explain_the_gap_restart_and_unreachable_machine
           - project_observability::paused_project_logs_count_new_lines_until_following_resumes
           - project_observability::a_failed_services_refresh_keeps_project_logs_and_charts
+          - project_observability::the_retry_and_age_of_retained_metrics_are_above_the_charts
+          - project_observability::unread_failed_and_refused_charts_do_not_describe_measurements
           - project_observability::the_worst_project_chart_is_first_and_only_visible_rows_are_read
           - canaveral_console::model::usage::tests::project_charts_use_one_end_even_when_services_answer_at_different_times
           - window::resource_lists_share_their_columns_and_the_title_at_both_text_sizes
@@ -9592,7 +9611,7 @@ coverage:
         tests:
           - vms::installed::vm_specs_can_be_created_edited_and_deleted_without_booting
           - vms::the_virtual_machines_of_a_project_are_listed
-          - vms::a_virtual_machine_shows_its_spec_in_plain_labels
+          - vms::a_virtual_machine_shows_its_state_and_settings_before_technical_details
           - vms::a_virtual_machine_is_created_from_the_form
           - vms::a_form_that_does_not_check_out_sends_nothing
           - vms::a_virtual_machine_is_created_from_json
@@ -9768,6 +9787,8 @@ coverage:
           - queue::a_queue_opened_without_a_connection_is_complete_once_it_is_back
           - queue::a_request_shows_its_lease_and_what_holds_it_back
           - queue::a_cancel_dialog_names_the_waiting_request
+          - queue::a_refused_request_shows_the_refusal_before_any_placement
+          - queue::a_paused_environment_says_first_why_it_does_not_come_back
           - queue::a_lease_is_renewed_and_released
           - canaveral_console::model::text::queue::tests::the_queue_and_its_states_read_well
           - canaveral_console::model::text::queue::tests::a_paused_request_says_when_its_files_are_wiped
@@ -9782,6 +9803,11 @@ coverage:
           - routes::installed::a_route_record_can_be_changed_without_publishing_it
           - routes::the_routes_of_a_project_are_listed
           - routes::a_route_whose_service_is_gone_says_so_and_one_unread_too
+          - routes::an_address_without_a_ready_machine_is_not_said_to_work
+          - routes::an_address_of_a_stopped_service_is_not_said_to_work
+          - routes::an_address_whose_claim_cannot_be_read_says_so
+          - routes::a_route_does_the_same_on_its_card_and_on_its_page
+          - canaveral_console::screens::routes::tests::a_port_with_trouble_does_not_look_like_one_in_order
           - routes::a_route_to_a_port_that_its_service_lacks_says_so
           - routes::an_answer_that_cannot_be_read_leaves_the_other_routes_alone
           - routes::an_overloaded_server_is_asked_for_routes_less_often
@@ -9836,7 +9862,6 @@ coverage:
           - canaveral_console::model::volumes::tests::a_volume_that_something_else_holds_is_not_called_unused
           - canaveral_console::model::volumes::tests::a_volume_does_not_claim_to_be_unused_before_the_services_are_read
           - canaveral_console::model::databases::tests::a_database_name_is_a_dns_label
-          - canaveral_console::model::databases::tests::a_deletion_needs_the_name_typed_out
           - canaveral_console::model::databases::tests::a_connection_names_one_of_the_services_offered
           - canaveral_console::model::databases::tests::a_service_that_is_being_removed_is_not_offered
           - canaveral_console::model::text::databases::tests::a_database_reads_its_engine_and_its_service_by_name
@@ -9862,6 +9887,7 @@ coverage:
           - dashboard::a_member_tells_the_admins_that_an_app_does_not_work
           - dashboard::someone_in_no_project_is_told_what_to_do
           - dashboard::an_admin_of_one_project_gets_the_canvas_and_the_tiles_of_the_other
+          - dashboard::an_admin_can_expand_the_projects_that_have_no_apps
           - dashboard::an_admin_shows_a_service_with_a_preview
           - dashboard::a_lost_connection_moves_nobody
           - dashboard::a_role_that_ends_leaves_nothing_behind_back

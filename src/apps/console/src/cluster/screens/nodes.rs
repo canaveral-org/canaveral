@@ -9,14 +9,15 @@ use canaveral_sdk::{
     ErrorCode, Secret,
 };
 use gpui_kit::{
-    canvas, div, prelude::FluentBuilder as _, AnyElement, App, AppContext as _, Context, ElementId,
-    Entity, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Render, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window,
+    base::ElementExt as _, prelude::FluentBuilder as _, AnyElement, App, AppContext as _, Context,
+    ElementId, Entity, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
+    WeakEntity, Window,
 };
 
 use crate::{
     api::{self, live, Live, Membership, Session},
-    kit::{self, ButtonKind, ButtonState, Symbol},
+    kit::{self, ButtonKind, ButtonState, Gap, Symbol},
     model::{
         errors,
         forms::{self, BudgetForm},
@@ -29,7 +30,7 @@ use crate::{
 };
 
 use super::{
-    change_dialog::{self, Change, ChangeDialog, FieldSpec},
+    change_dialog::{self, Change, ChangeDialog, FieldSpec, Form},
     map::{self, At, MapView},
     node::NodeScreen,
     secret_dialog::{self, SecretDialog},
@@ -168,28 +169,6 @@ impl NodesScreen {
         }
     }
 
-    /// Draws nothing. Back, Forward and a link leave the focus with all of the
-    /// content, where Escape does not reach the panel. So the panel takes it.
-    fn take_focus(&self) -> impl IntoElement {
-        let panel = self.panel.clone();
-        canvas(
-            move |_, window, cx| {
-                // After this frame, which then has the panel in it.
-                window.defer(cx, move |window, cx| {
-                    let around = window
-                        .focused(cx)
-                        .is_some_and(|at| at != panel && at.contains(&panel, window));
-                    if around {
-                        window.focus(&panel, cx);
-                    }
-                });
-            },
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .size_0()
-    }
-
     /// The panel beside the map, while a node is open.
     fn panel(&self, reads: &Reads, narrow: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (id, node) = self.open.clone()?;
@@ -218,10 +197,10 @@ impl NodesScreen {
             }
         });
         let escape = close.clone();
+        let panel = self.panel.clone();
         Some(
             // The keyboard starts here, and a screen reader says which machine.
-            div()
-                .id("open-machine")
+            kit::panel_slot("open-machine", narrow)
                 .role(Role::Group)
                 .aria_label(name.clone())
                 .track_focus(&self.panel)
@@ -231,18 +210,18 @@ impl NodesScreen {
                         escape(window, cx);
                     }
                 })
-                .relative()
-                .flex()
-                .flex_none()
-                .map(|this| {
-                    if narrow {
-                        this.w_full()
-                    } else {
-                        this.max_w(kit::most_beside())
-                    }
+                .on_prepaint(move |_, window, cx| {
+                    // Back, Forward and links can leave focus on all the content.
+                    let panel = panel.clone();
+                    window.defer(cx, move |window, cx| {
+                        if window
+                            .focused(cx)
+                            .is_some_and(|at| at != panel && at.contains(&panel, window))
+                        {
+                            window.focus(&panel, cx);
+                        }
+                    });
                 })
-                .h_full()
-                .child(self.take_focus())
                 .child(kit::side_panel(
                     "machine",
                     name,
@@ -367,7 +346,7 @@ impl NodesScreen {
         };
         let change = Change {
             title: cluster::REVOKE_TITLE,
-            intro: cluster::REVOKE_INTRO,
+            intro: "",
             fields: Vec::new(),
             submit: cluster::REVOKE,
             send: Box::new(move |_, cx| api::revoke_join_token(&tokens, id, version, cx)),
@@ -375,7 +354,8 @@ impl NodesScreen {
             clear_on_refusal: false,
             outcome: None,
         };
-        self.open(change, window, cx);
+        let form = Form::default().with_consequences(cluster::REVOKE_INTRO, cluster::REVOKE_KEPT);
+        self.dialog = Some(change_dialog::open_versioned(change, form, window, cx).downgrade());
         change_dialog::takes_away(&self.dialog, cluster::token_name(token), cx);
     }
 
@@ -453,20 +433,26 @@ impl NodesScreen {
             },
             move |_, _, cx| defaults.update(cx, |live, cx| live.reload(cx)),
             |defaults| {
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_4()
+                let rows = |values: Vec<(&'static str, String)>| {
+                    values
+                        .into_iter()
+                        .map(|(name, value)| kit::SettingRow::new(name, name, value))
+                        .collect()
+                };
+                let budgets = super::settings::budget_sections(&defaults.budgets, cx);
+                kit::column("machine-defaults", Gap::Group)
                     .child(kit::paragraphs(
                         "defaults-intro",
                         vec![words::DEFAULTS_INTRO.into()],
                         cx,
                     ))
-                    .child(kit::fields(
+                    .child(kit::setting_rows(
                         "defaults-fields",
-                        words::defaults(defaults),
+                        "Default settings",
+                        rows(words::defaults(defaults)),
                         cx,
                     ))
+                    .children(budgets)
                     .child(kit::button_of(
                         "change-defaults",
                         words::CHANGE_DEFAULTS,
@@ -542,10 +528,7 @@ impl NodesScreen {
             },
             cx,
         );
-        div()
-            .flex()
-            .flex_col()
-            .gap_4()
+        kit::column("machine-join-tokens", kit::Gap::Group)
             .child(addresses)
             .child(kit::button_of(
                 "new-token",
@@ -583,10 +566,7 @@ impl NodesScreen {
                     .into_any_element()
                 };
                 let pending = match cluster::pending(report, &names) {
-                    None => div()
-                        .flex()
-                        .flex_col()
-                        .gap_4()
+                    None => kit::column("no-change-waiting", Gap::Group)
                         .child(kit::paragraphs(
                             "no-pending",
                             vec![cluster::NO_PENDING.into()],
@@ -606,10 +586,7 @@ impl NodesScreen {
                         if waiting.joint_revision.is_none() {
                             actions.push(step("withdraw", cluster::WITHDRAW, Membership::Withdraw));
                         }
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_4()
+                        kit::column("waiting-membership-change", Gap::Group)
                             .child(kit::fields("pending-fields", fields, cx))
                             .child(kit::row("membership-actions", actions))
                     }
@@ -632,10 +609,7 @@ impl NodesScreen {
                         kit::Item::new(index, Symbol::Cluster, node, detail)
                     })
                     .collect();
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_6()
+                kit::page("cluster-control")
                     .child(kit::paragraphs(
                         "control-intro",
                         vec![cluster::CONTROL_INTRO.into()],
@@ -676,10 +650,7 @@ impl NodesScreen {
         let defaults = self.defaults_part(reads, cx);
         let tokens = self.tokens_part(reads, cx);
         let control = self.control_part(reads, cx);
-        div()
-            .flex()
-            .flex_col()
-            .gap_8()
+        kit::page("cluster-settings")
             .child(kit::button_of(
                 "explain-placement",
                 cluster::EXPLAIN_PLACEMENT,
@@ -713,12 +684,12 @@ impl Render for NodesScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(me) = self.session.read(cx).state().me() else {
             let text = super::signed_out(&self.session, cx);
-            return kit::scrolling("signed-out", div().p_6().child(text)).into_any_element();
+            return kit::scrolling("signed-out", kit::inset(text)).into_any_element();
         };
         let operator = me.account.operator;
         let Some(reads) = self.reads.as_ref().filter(|_| operator) else {
             let text = kit::paragraphs("operator-only", words::operator_only(), cx);
-            return div().p_6().child(text).into_any_element();
+            return kit::inset(text).into_any_element();
         };
         let selected = self.open.as_ref().map(|(id, _)| *id);
         reads.map.update(cx, |map, _| map.selected = selected);
@@ -730,11 +701,7 @@ impl Render for NodesScreen {
         } else {
             cluster::SETTINGS
         };
-        let map = div()
-            .p(kit::points(if panel.is_some() { 16. } else { 24. }))
-            .flex()
-            .flex_col()
-            .gap_8()
+        let map = kit::page("machine-list")
             .child(reads.map.clone())
             .child(kit::button_of(
                 "cluster-settings",
@@ -747,19 +714,11 @@ impl Render for NodesScreen {
                 }),
             ))
             .children(settings);
-        div()
-            .size_full()
-            .flex()
-            .children((!narrow || panel.is_none()).then(|| {
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .child(kit::scrolling("map-scroll", map))
-            }))
-            .children(panel)
-            .into_any_element()
+        let overview = kit::column("cluster-overview", Gap::None)
+            .h_full()
+            .children(
+                (!narrow || panel.is_none()).then(|| kit::scrolling("map-scroll", kit::inset(map))),
+            );
+        kit::split(overview, panel).into_any_element()
     }
 }

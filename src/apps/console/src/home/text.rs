@@ -4,7 +4,6 @@ use super::model::Fullness;
 use crate::model::{look::Tone, text::map};
 
 pub const LOADING: &str = "Looking at everything that runs…";
-pub const OVERVIEW: &str = "Health summary";
 /// Nothing runs that this person can see.
 pub const NOTHING: &str = "Nothing runs yet";
 pub const CONCERNS: &str = "Needs a look";

@@ -5,13 +5,13 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, AnyElement, App, AppContext as _, Context, Entity,
-    IntoElement, ParentElement as _, Render, Styled as _, Subscription, Window,
+    prelude::FluentBuilder as _, AnyElement, App, AppContext as _, Context, Entity, IntoElement,
+    ParentElement as _, Render, Styled as _, Subscription, Window,
 };
 
 use crate::{
     api::Session,
-    kit::{self, ButtonKind, ButtonState, Field, Symbol},
+    kit::{self, ButtonKind, ButtonState, Field, Gap, Symbol},
     model::{
         errors::Wording,
         forms,
@@ -106,6 +106,9 @@ impl ConnectionScreen {
                 if page != now {
                     // What a form refused says nothing about the next page.
                     this.refused = None;
+                    // The form for an address by hand is done. What was typed there
+                    // stays for when it opens again.
+                    this.adding &= !matches!(now, Page::Create | Page::Link);
                     this.to_sign_in |= now == Page::ThisComputer;
                     page = now;
                 }
@@ -268,10 +271,7 @@ impl ConnectionScreen {
     }
 
     fn sign_in_form(&self, sending: bool, cx: &mut Context<Self>) -> AnyElement {
-        let form = div()
-            .flex()
-            .flex_col()
-            .gap_3()
+        let form = kit::column("sign-in-fields", Gap::Related)
             .child(self.account_id.render(cx))
             .child(self.password.render(cx))
             .child(kit::button_of(
@@ -313,9 +313,21 @@ impl ConnectionScreen {
         }
         // A form makes its card much taller than the others.
         if open || self.removing.is_some() {
-            kit::uneven_cards("clusters", text::PROFILES_SECTION, cards).into_any_element()
+            kit::grid(
+                "clusters",
+                text::PROFILES_SECTION,
+                cards,
+                kit::GridSize::Forms,
+            )
+            .into_any_element()
         } else {
-            kit::cards("clusters", text::PROFILES_SECTION, cards).into_any_element()
+            kit::grid(
+                "clusters",
+                text::PROFILES_SECTION,
+                cards,
+                kit::GridSize::Standard,
+            )
+            .into_any_element()
         }
     }
 
@@ -323,10 +335,22 @@ impl ConnectionScreen {
         if self.session.read(cx).attempt().is_sending() {
             return;
         }
+        self.adding = false;
+        self.setting_up = false;
+        self.removing = None;
+        self.start
+            .update(cx, |start, cx| start.go(Page::Link, window, cx));
+        cx.notify();
+    }
+
+    fn add_by_hand(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.session.read(cx).attempt().is_sending() {
+            return;
+        }
         self.adding = true;
         self.setting_up = false;
         self.removing = None;
-        self.profile_name.focus(window, cx);
+        self.profile_name.focus_and_reveal(window, cx);
         cx.notify();
     }
 
@@ -338,14 +362,11 @@ impl ConnectionScreen {
                 text::ADD_PROFILE,
                 ButtonKind::Usual,
                 ButtonState::Ready,
-                cx.listener(|this, _, window, cx| this.connect_another(window, cx)),
+                cx.listener(|this, _, window, cx| this.add_by_hand(window, cx)),
             )
             .into_any_element();
         }
-        let form = div()
-            .flex()
-            .flex_col()
-            .gap_3()
+        let form = kit::column("add-connection", Gap::Related)
             .children(self.profile_fields().map(|field| field.render(cx)))
             .child(kit::row(
                 "add-actions",
@@ -499,11 +520,9 @@ impl ConnectionScreen {
                 cx.notify();
             });
         });
-        let head = div()
-            .flex()
+        let head = kit::line("profile-heading", Gap::Small)
             .items_start()
             .justify_between()
-            .gap_2()
             .child(kit::card_head(
                 Symbol::Cluster,
                 row.title().to_owned(),
@@ -554,10 +573,7 @@ impl ConnectionScreen {
     /// The question before a cluster is removed, on its card.
     fn confirm(&self, row: &ProfileRow, sending: bool, cx: &mut Context<Self>) -> AnyElement {
         let name = row.name.clone();
-        div()
-            .flex()
-            .flex_col()
-            .gap_3()
+        kit::column("remove-connection", Gap::Related)
             .child(kit::paragraphs("confirm", text::confirm_removal(row), cx))
             .child(kit::announcement(
                 "confirm-said",
@@ -602,10 +618,7 @@ impl ConnectionScreen {
     /// Making a link to the cluster in use.
     fn invite(&self, sending: bool, cx: &mut Context<Self>) -> AnyElement {
         let content = match self.session.read(cx).made_link() {
-            None => div()
-                .flex()
-                .flex_col()
-                .gap_3()
+            None => kit::column("create-connection-link", Gap::Related)
                 .child(kit::paragraphs(
                     "invite-intro",
                     text::start::invite_intro(),
@@ -631,10 +644,7 @@ impl ConnectionScreen {
             Some(link) => {
                 let said = text::start::made_link(&link.name);
                 let link = link.link.clone();
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
+                kit::column("connection-link-result", Gap::Related)
                     .child(kit::paragraphs("made-link", said.clone(), cx))
                     .child(kit::announcement("made-link-said", said.join(" ")))
                     .child(kit::button_of(
@@ -653,22 +663,17 @@ impl ConnectionScreen {
             cx,
         );
         let content = vec![head.into_any_element(), content.into_any_element()];
-        div()
-            .max_w_128()
-            .child(kit::card(
-                "invite",
-                text::start::INVITE_SECTION,
-                None,
-                content,
-            ))
-            .into_any_element()
+        kit::form_width(kit::card(
+            "invite",
+            text::start::INVITE_SECTION,
+            None,
+            content,
+        ))
+        .into_any_element()
     }
 
     fn setup_form(&self, sending: bool, cx: &mut Context<Self>) -> AnyElement {
-        let form = div()
-            .flex()
-            .flex_col()
-            .gap_3()
+        let form = kit::column("setup-fields", Gap::Related)
             .child(kit::paragraphs(
                 "setup-intro",
                 vec![text::SETUP_INTRO.into()],
@@ -715,10 +720,7 @@ impl ConnectionScreen {
             .compatibility()
             .map(text::compatibility::difference)
             .unwrap_or_default();
-        div()
-            .flex()
-            .flex_col()
-            .gap_6()
+        kit::page("signed-in-connection")
             .child(kit::paragraphs("connection", said, cx))
             .when(!difference.is_empty(), |this| {
                 this.child(kit::paragraphs("other-version", difference, cx))
@@ -755,13 +757,14 @@ impl Render for ConnectionScreen {
         let page = self.start.read(cx).page();
         let problem = self.problem(cx);
         let problem = problem.map(|wording| kit::problem("problem", &wording, cx));
-        let screen = div().flex().flex_col().gap_6().children(problem);
+        let screen = kit::page("connection-settings").children(problem);
         if starting {
             let connecting = vec![text::CONNECTING.into()];
             return screen.child(kit::paragraphs("connection", connecting, cx));
         }
         let step = matches!(page, Page::Create | Page::Link);
-        if first || step {
+        let adding = uses_profiles && self.adding;
+        if step || (first && !adding) {
             return screen
                 .child(self.start.clone())
                 .when(!step, |this| this.child(self.this_app.clone()));

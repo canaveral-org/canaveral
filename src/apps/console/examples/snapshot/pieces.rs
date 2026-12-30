@@ -225,7 +225,7 @@ impl Render for Pieces {
                     .min_w_0()
                     .gap_8()
                     .p_6()
-                    .child(kit::cards("cards", "Pieces", cards))
+                    .child(kit::grid("cards", "Pieces", cards, kit::GridSize::Standard))
                     .child(nothing(cx)),
             )
             .child(panel)

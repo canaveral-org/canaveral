@@ -1,6 +1,7 @@
 //! Text and the live states of content.
 
 use super::{button, measure, problem};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// A state that sums up a group, and the known counts beneath it.
 pub fn health_heading(
@@ -50,12 +51,17 @@ pub fn badge(id: &'static str, text: &'static str, cx: &App) -> impl IntoElement
             .child(text),
     )
 }
-use crate::model::{errors, live::LiveState, text::TRY_AGAIN};
+use crate::model::{
+    errors, format,
+    live::LiveState,
+    text::{frame, TRY_AGAIN},
+};
 use gpui_kit::{
     component::{label::Label, ActiveTheme as _},
     div,
     prelude::FluentBuilder as _,
-    App, ClickEvent, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _,
+    App, ClickEvent, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
+    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
     TestSupportExt as _, Window,
 };
 
@@ -137,14 +143,37 @@ pub fn signed_out(
         })
 }
 
-/// Paragraphs of text set apart, such as a warning in a dialog.
+/// A compact note inside the canvas change bar.
 pub fn note(id: &'static str, texts: Vec<String>, cx: &App) -> impl IntoElement {
     div()
         .id(id)
         .p(measure::MD)
         .rounded(measure::CARD_CORNER)
         .bg(cx.theme().muted)
-        .child(paragraphs("text", texts, cx))
+        .child(note_in_card("text", texts, cx))
+}
+
+/// A note on a page, with its own edge and a mark to the left of the text.
+pub fn page_note(id: &'static str, texts: Vec<String>, cx: &App) -> impl IntoElement {
+    super::card(
+        id,
+        texts.join(" "),
+        None,
+        vec![super::line("page-note", super::Gap::Small)
+            .flex_nowrap()
+            .items_start()
+            .child(super::mark::mark(
+                crate::model::look::Tone::Idle,
+                measure::STATUS_MARK,
+            ))
+            .child(div().min_w_0().child(note_in_card("text", texts, cx)))
+            .into_any_element()],
+    )
+}
+
+/// A note within an existing card shares the left line of its contents.
+pub fn note_in_card(id: &'static str, texts: Vec<String>, cx: &App) -> impl IntoElement {
+    paragraphs(id, texts, cx)
 }
 
 /// What a destructive confirmation names, and the consequences of agreeing.
@@ -164,9 +193,134 @@ impl Removal {
     }
 
     pub(crate) fn words(self) -> Vec<String> {
-        [Some(self.name), Some(self.lost), self.kept.map(Into::into)]
-            .into_iter()
-            .flatten()
+        std::iter::once(self.name)
+            .chain(Self::consequences(&self.lost, self.kept))
             .collect()
+    }
+
+    pub(crate) fn consequences(lost: &str, kept: Option<&str>) -> impl Iterator<Item = String> {
+        std::iter::once(format!("Lost. {lost}")).chain(kept.map(|kept| format!("Kept. {kept}")))
+    }
+}
+
+/// A brief time with its exact date on hover and for a screen reader.
+pub fn time_label(id: impl Into<ElementId>, when: u64, now: u64, cx: &App) -> impl IntoElement {
+    time_words(id, format::recent(when, now), format::moment(when), cx)
+}
+
+fn time_words(id: impl Into<ElementId>, text: String, exact: String, cx: &App) -> impl IntoElement {
+    div()
+        .id(id)
+        .test_support()
+        .role(Role::Label)
+        .aria_label(exact.clone())
+        .tooltip(move |window, cx| {
+            gpui_kit::component::tooltip::Tooltip::new(exact.clone()).build(window, cx)
+        })
+        .child(super::quiet(text, cx))
+}
+
+/// Last successful read, during a new read or after a temporary failure.
+pub fn retained_read(
+    id: &'static str,
+    at: SystemTime,
+    failed: Option<&errors::Wording>,
+    retry: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    RetainedRead {
+        id,
+        at,
+        failed: failed.cloned(),
+        retry,
+    }
+}
+
+#[derive(IntoElement)]
+struct RetainedRead<F: Fn(&ClickEvent, &mut Window, &mut App) + 'static> {
+    id: &'static str,
+    at: SystemTime,
+    failed: Option<errors::Wording>,
+    retry: F,
+}
+
+#[derive(Default)]
+struct RetainedAnnouncement {
+    at: Option<SystemTime>,
+    words: SharedString,
+}
+
+impl RetainedAnnouncement {
+    fn update(&mut self, at: SystemTime, exact: &str, failed: Option<&errors::Wording>) {
+        if self.at != Some(at) {
+            self.at = Some(at);
+            self.words = exact.to_owned().into();
+        }
+        // A retry has no failure text. Keep the last announcement across it.
+        if let Some(failed) = failed {
+            let words = format!("{exact} {} {}", failed.what, failed.then);
+            if self.words.as_ref() != words {
+                self.words = words.into();
+            }
+        }
+    }
+}
+
+impl<F: Fn(&ClickEvent, &mut Window, &mut App) + 'static> RenderOnce for RetainedRead<F> {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let seconds = self
+            .at
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        let text = frame::read_at(&format::clock(seconds));
+        let exact = frame::last_read(&format::moment(seconds));
+        let announcement =
+            window.use_keyed_state(self.id, cx, |_, _| RetainedAnnouncement::default());
+        let said = announcement.update(cx, |announcement, _| {
+            announcement.update(self.at, &exact, self.failed.as_ref());
+            announcement.words.clone()
+        });
+        super::line(self.id, super::Gap::Related)
+            .child(time_words("retained-time", text, exact, cx))
+            .when_some(self.failed, |line, failed| {
+                line.child(super::quiet_line(
+                    "retained-failure",
+                    failed.what.into_owned(),
+                    cx,
+                ))
+                .child(super::button_of(
+                    "retained-retry",
+                    TRY_AGAIN,
+                    super::ButtonKind::Quiet,
+                    super::ButtonState::Ready,
+                    self.retry,
+                ))
+            })
+            .child(super::announcement("retained-announcement", said))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_retained_read_announces_a_failure_once_across_retries() {
+        let mut announcement = RetainedAnnouncement::default();
+        let error = errors::NOT_LOADED;
+        let at = UNIX_EPOCH;
+        announcement.update(at, "Last read earlier.", Some(&error));
+        let first = announcement.words.clone();
+        assert!(first.contains(error.what.as_ref()));
+        announcement.update(at, "Last read earlier.", None);
+        assert_eq!(announcement.words, first);
+        announcement.update(at, "Last read earlier.", Some(&error));
+        assert_eq!(announcement.words, first);
+        announcement.update(
+            at + std::time::Duration::from_secs(60),
+            "Last read later.",
+            None,
+        );
+        assert_eq!(announcement.words.as_ref(), "Last read later.");
     }
 }

@@ -638,6 +638,19 @@ pub fn pick(
     )
 }
 
+/// A [`pick`] on a line of its own, with its words on the left edge of the page.
+pub(super) fn pick_on_edge(
+    id: &'static str,
+    name: &'static str,
+    options: Vec<Pick>,
+    selected: Option<usize>,
+    on_change: impl Fn(usize, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    div()
+        .ml(-measure::PICK_INSET)
+        .child(pick(id, name, options, selected, on_change))
+}
+
 pub(crate) fn pick_compact(
     id: &'static str,
     name: &'static str,

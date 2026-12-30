@@ -1,3 +1,4 @@
+kit/app_tile.rs::app_preview	- The Apps scene shows this preview with the app it opens.
 kit/app_tile.rs::open_button	App
 kit/app_tile.rs::star	App
 kit/app_tile.rs::with	App
@@ -5,10 +6,11 @@ kit/bars.rs::account_button	- The Console window shows the account control and i
 kit/bars.rs::bar_edge	- The seam of the Console frame has no independent content.
 kit/bars.rs::chart_inset	- The Project Charts window exercises this frame inset.
 kit/bars.rs::cluster_button	- The Console window shows the current cluster and its connection state.
+kit/bars.rs::detail_heading	Detail heading
 kit/bars.rs::find_button	- The Console frame shows the Find launcher in both widths.
 kit/bars.rs::frame	- The Console window itself is the sample for the application frame.
 kit/bars.rs::frame_icon	- Decorative glyph used by frame buttons.
-kit/bars.rs::heading	- The Console window shows the actual heading with its main action and route tools.
+kit/bars.rs::heading	Page	kit::page_heading
 kit/bars.rs::history_button	- Back and forward depend on the Console route history.
 kit/bars.rs::initials	- The same initials are drawn by the person sample.
 kit/bars.rs::log_inset	- The project log shows this inset around its independently scrolling output.
@@ -24,10 +26,13 @@ kit/bars.rs::tabs	Tabs	kit::tabs
 kit/bars.rs::top_bar	- The Console frame draws the real session controls and navigation.
 kit/button.rs::action	- Legacy action goes when the screen moves to Button.
 kit/button.rs::action_sized	- Legacy action goes when the service panel moves to Button.
+kit/button.rs::add_button	Button
 kit/button.rs::button	- Legacy action goes when the screen moves to Button.
 kit/button.rs::button_of	Button
+kit/button.rs::detail_link	Setting rows
 kit/button.rs::icon_button	Icon
 kit/button.rs::icon_button_sized	- Legacy sizing adapter goes when the remaining callers move to Icon.
+kit/button.rs::inline_button	Button
 kit/button.rs::main_action	- Legacy form action goes when the forms move to Button.
 kit/button.rs::pagination	- The last page of Projects shows this control with disabled reasons.
 kit/button.rs::pressable	- The Card and Rows samples use this interaction surface with their content.
@@ -44,13 +49,11 @@ kit/cards.rs::card	Card
 kit/cards.rs::card_head	Name and detail
 kit/cards.rs::card_text	- Legacy card description goes when remaining callers use Name and detail.
 kit/cards.rs::card_title	Name and detail
-kit/cards.rs::cards	Grid
-kit/cards.rs::columns	- Legacy grid goes when headings and forms move to Grid.
-kit/cards.rs::details	- Legacy description list goes when the settings screens move to Details table.
 kit/cards.rs::disclosure	- The Technical details sample uses this disclosure.
 kit/cards.rs::empty	Empty, loading, nothing found and failed
+kit/cards.rs::disclosure_in	- The Technical details sample uses the same disclosure with its open state.
 kit/cards.rs::facts	- Legacy fact list goes when Compute moves to Details table.
-kit/cards.rs::large_cards	- The Projects scene draws the project previews with this Grid variant.
+kit/cards.rs::grid	Grid
 kit/cards.rs::named_technical	- Technical details shows the same disclosure with its usual name.
 kit/cards.rs::overview	- Node and organisation show this legacy card heading before moving to shared details.
 kit/cards.rs::panel_width	Side panel
@@ -60,6 +63,7 @@ kit/cards.rs::project_picture	Card
 kit/cards.rs::quiet	Note
 kit/cards.rs::quiet_line	Note
 kit/cards.rs::quiet_name	- Legacy truncated label goes when the remaining callers move to Name and detail.
+kit/cards.rs::setting_card	Setting rows
 kit/cards.rs::side_panel	Side panel
 kit/cards.rs::side_panel_of	- Legacy side panel goes when the service and canvas panels move to Side panel.
 kit/cards.rs::small_cards	- Legacy grid adapter goes when Compute moves to Grid.
@@ -67,7 +71,6 @@ kit/cards.rs::spoken	- Adds a screen-reader label around visual content already 
 kit/cards.rs::technical	Section
 kit/cards.rs::technical_in	- The Technical details sample draws this disclosure and keeps its open state.
 kit/cards.rs::uneven_cards	- Legacy grid adapter goes when the panel moves to Grid.
-kit/cards.rs::wide_cards	Grid
 kit/charts.rs::chart	Chart
 kit/charts.rs::copies	Chart
 kit/charts.rs::counted	- Projects and Cluster show this icon with the live count it describes.
@@ -79,8 +82,9 @@ kit/charts.rs::waiting_for_chart	- The unread Project Charts row reserves space 
 kit/choice.rs::check	- The Choice sample uses this square for an independent choice.
 kit/choice.rs::choice	Choice
 kit/choice.rs::choice_check	Choice
-kit/clipboard.rs::once_secret	- Every reveal-once credential dialog contains this scrollable value.
 kit/clipboard.rs::copy_button	Text to copy
+kit/clipboard.rs::copy_line	Text to copy
+kit/clipboard.rs::secret_box	Text to copy
 kit/description.rs::head	Find
 kit/detail_panel.rs::detail_address	- The Deployments tab draws this shared panel part in the panel reference snapshots.
 kit/detail_panel.rs::detail_content	- The Deployments tab draws this shared panel part in the panel reference snapshots.
@@ -97,6 +101,7 @@ kit/detail_panel.rs::detail_section	- The Variables tab draws these sections in 
 kit/detail_panel.rs::detail_card_list	- The Settings tab draws this boxed list in the panel snapshots.
 kit/detail_panel.rs::version_action	- The Deployments tab draws this action in the panel snapshots.
 kit/detail_panel.rs::version_card	- The Deployments tab draws this shared panel part in the panel reference snapshots.
+kit/dialog.rs::change_footer	- The operator Settings scenes show these change buttons and any form-wide error.
 kit/dialog.rs::open_dialog	Dialog
 kit/dialog.rs::open_dialog_with_footer	- The same dialog surface is drawn by Dialog and its sticky footer by the join dialog.
 kit/field.rs::render	Field	self.field.render
@@ -108,8 +113,13 @@ kit/find.rs::result	- Search results in the live Find panel exercise its selecta
 kit/gauge.rs::gauge	Ring
 kit/layout.rs::bar	Bar
 kit/layout.rs::column	Column
+kit/layout.rs::column_body	- The Column sample uses this body. Change forms also use it to reveal a field and its error together.
+kit/layout.rs::field_columns	- Limits in the setting form use these columns for the minimum and maximum inputs.
+kit/layout.rs::form_width	- Connection and Setup show this width with the fields it holds.
+kit/layout.rs::inset	- The Console window shows the inset around its independently scrolling work.
 kit/layout.rs::line	Line
 kit/layout.rs::page	Page
+kit/layout.rs::panel_slot	- The Machine scene places its panel next to the map or across the narrow screen.
 kit/layout.rs::split	Split
 kit/list_row.rs::items	Rows
 kit/list_row.rs::leading_items	- The Rows sample covers these columns and Projects shows them when something needs attention.
@@ -124,6 +134,7 @@ kit/log_view.rs::frame	Log
 kit/log_view.rs::lines	Log
 kit/log_view.rs::notice	Log
 kit/log_view.rs::notices	- The Service Logs scene uses this stack when its notices can stay above the output.
+kit/log_view.rs::page_frame	- The Project Logs scene shows it.
 kit/log_view.rs::render	Log	output().render
 kit/log_view.rs::row	- The Project Logs scene shows scrollable notices with the output in a short window.
 kit/log_view.rs::toolbar	Log
@@ -132,6 +143,26 @@ kit/look.rs::symbol_tile	Icon
 kit/machine.rs::machine	Machine
 kit/machine.rs::rollup	Machine
 kit/machine.rs::summary	Machine
+kit/machine_map.rs::add_machine	- Cluster shows this button in a vacant place on the map.
+kit/machine_map.rs::aside	- Cluster shows the panel for work without a machine.
+kit/machine_map.rs::compact_tile	- Cluster shows the compact tile on a machine when many machines fit.
+kit/machine_map.rs::fade_tile	- The map demonstrates the tile's transition when the pointer leaves it.
+kit/machine_map.rs::grid	- The Cluster scene uses positions calculated from its measured width and machines.
+kit/machine_map.rs::legend	- The Cluster scene shows its live machine and load summary.
+kit/machine_map.rs::legend_button_surface	- The Cluster scene uses this surface for the selection that lights up matching work.
+kit/machine_map.rs::machine_card_surface	- The Cluster scene shows this surface with actual machine readings.
+kit/machine_map.rs::note	- Cluster shows this notice when some work cannot be read.
+kit/machine_map.rs::summary	- Cluster shows the count and attention summary above the machines.
+kit/machine_map.rs::waiting_row	- Cluster shows this row for work the API reports as waiting.
+kit/machine_map.rs::width_probe	- Layout probe reports available map width without drawing content.
+kit/machine_panel.rs::chart_pair	- Machine details show the readings as a paired chart.
+kit/machine_panel.rs::condition	- Machine details show the machine and its condition above those readings.
+kit/machine_panel.rs::gauges	- Machine details show the rings around its available and reserved capacity.
+kit/machine_panel.rs::running_app	- Machine details show these individual app rows with their processor and memory readings.
+kit/machine_panel.rs::running_apps	- Machine details show the list of apps and its reading columns.
+kit/machine_panel.rs::tile_surface	- Machine details show this tile with the symbol and name of the app.
+kit/machine_panel.rs::work_group	- Machine details use this group to show other work on the machine.
+kit/machine_panel.rs::work_item	- Machine details use this labelled item for app and non-app work.
 kit/mark.rs::mark	State
 kit/mark.rs::mark_in	- The State sample draws this mark inside a labelled state.
 kit/menu.rs::checklist	Menu
@@ -144,10 +175,14 @@ kit/menu.rs::render	- The Console's open menus exercise the positioned and scrol
 kit/message.rs::badge	Badge
 kit/message.rs::health_heading	State
 kit/message.rs::live	Empty, loading, nothing found and failed
-kit/message.rs::note	Note
+kit/message.rs::note	- The canvas still uses this smaller note in the change bar until it moves to the shared page and card variants.
+kit/message.rs::note_in_card	Note
 kit/message.rs::nothing_found	Empty, loading, nothing found and failed
+kit/message.rs::page_note	Note
 kit/message.rs::paragraphs	Note
+kit/message.rs::retained_read	Last read
 kit/message.rs::signed_out	Empty, loading, nothing found and failed
+kit/message.rs::time_label	Time
 kit/meter.rs::gauge_bar	Meter
 kit/meter.rs::meter	Meter	kit::meter::meter
 kit/panel_navigation.rs::index	Split
@@ -175,9 +210,10 @@ kit/section.rs::group	Section
 kit/section.rs::row	- Legacy form actions go when the remaining dialogs move to the shared footer.
 kit/section.rs::section	Section
 kit/section.rs::section_with	- Legacy card section goes when the panel moves to Card.
-kit/section.rs::table	Details table
 kit/section.rs::title	Heading
 kit/section.rs::wide_section	Section
+kit/theme_preview.rs::preview	- Appearance shows this preview in each available theme.
+kit/theme_preview.rs::tile	- Appearance shows these selectable theme tiles with their previews.
 kit/tile.rs::square	- The Icon sample uses this square inside an app tile.
 kit/tile.rs::tile	Icon
 kit/timeline.rs::timeline	Chart

@@ -302,7 +302,7 @@ impl ProjectsScreen {
             )
             .into_any_element()
         } else {
-            kit::large_cards("projects", words::LIST, tiles).into_any_element()
+            kit::grid("projects", words::LIST, tiles, kit::GridSize::Previews).into_any_element()
         };
         kit::column("project-list", Gap::Group)
             .child(

@@ -139,6 +139,11 @@ impl Area {
         self.routes[0]
     }
 
+    /// Members have a bar for their apps. Their account is in the person menu.
+    pub(crate) fn in_side_bar(self, audience: Audience) -> bool {
+        audience != Audience::Members || self.main() == Route::Dashboard
+    }
+
     /// Where the place opens for these people: at the first screen that they
     /// are offered. A place with none is not offered either.
     pub fn entrance(&self, audience: Audience) -> Option<Route> {
@@ -308,12 +313,37 @@ impl Route {
             Route::VirtualMachines => "Virtual machines",
             Route::Vm(..) => "Virtual machine",
             Route::Queue => "Queue",
-            Route::Ephemeral(..) => "Ephemeral request",
+            Route::Ephemeral(..) => "Borrowed environment",
             Route::Routes => "Routes",
             Route::RouteDetail(..) => "Route",
             Route::Databases => "Databases",
             Route::Database(..) => "Database",
             Route::Dashboard => "Apps",
+        }
+    }
+
+    /// What someone can find inside this screen, beyond its title.
+    pub(crate) fn find_words(self) -> &'static str {
+        match self {
+            Self::Projects => "all projects",
+            Self::Services => "containers",
+            Self::VirtualMachines => "vm vms",
+            Self::Routes => "addresses domains",
+            Self::Dashboard => "shown apps",
+            Self::Nodes => "machines hosts",
+            Self::ClusterSummary => "trouble problems",
+            Self::Installation => "version",
+            Self::Databases => "volumes database",
+            Self::Placement => "where workloads run",
+            Self::Limits => "usage allowances",
+            Self::Queue => "waiting requests simulators",
+            Self::Organisations => "members owners",
+            Self::Invitations => "invite",
+            Self::Settings => "cluster controls",
+            Self::Account => "profile",
+            Self::Connection => "connections clusters",
+            Self::Appearance => "themes contrast text size",
+            _ => "",
         }
     }
 

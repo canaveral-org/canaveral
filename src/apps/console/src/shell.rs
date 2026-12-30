@@ -94,7 +94,9 @@ pub(crate) fn init(cx: &mut App) {
         Route::Nodes,
         Route::Databases,
         Route::Dashboard,
-        Route::Account,
+        Route::Settings,
+        Route::Placement,
+        Route::Organisations,
     ];
     for (digit, route) in (1..).zip(shortcuts) {
         let key = format!("secondary-{digit}");
@@ -615,16 +617,14 @@ impl Shell {
             AREAS
                 .iter()
                 .zip(&self.places)
-                .filter(|(area, _)| {
-                    self.audience != Audience::Members || area.main() == Route::Dashboard
-                })
+                .filter(|(area, _)| area.in_side_bar(self.audience))
                 .filter_map(|(area, focus)| {
                     let entrance = self.place_route(area)?;
                     Some(self.place(
                         area.title,
                         Some(symbol(area)),
                         entrance,
-                        area == route.area() && !route.is_personal(),
+                        area == route.area() && (!route.is_personal() || entrance == route),
                         focus,
                         cx,
                     ))
@@ -805,6 +805,7 @@ impl Shell {
         let is_canvas = matches!(route, Route::ProjectCanvas(..));
         let compact_heading = matches!(route, Route::ProjectLogs(..)) && small_height;
         let heading = (!is_canvas && !service_page).then(|| {
+            let detail = self.screens.detail_heading(route, cx);
             bars::screen_heading(
                 route
                     .project_view_title()
@@ -820,7 +821,14 @@ impl Shell {
                 },
                 (!compact_heading).then(|| self.tabs(window, cx)).flatten(),
                 in_project,
-                compact_heading,
+                if compact_heading {
+                    bars::HeadingSpace::Line
+                } else if small_height {
+                    bars::HeadingSpace::Low
+                } else {
+                    bars::HeadingSpace::Usual
+                },
+                detail,
             )
         });
         let around = div()

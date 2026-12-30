@@ -36,19 +36,24 @@ impl Query {
     }
 
     pub fn rank(&self, name: &str, detail: &str) -> Option<u8> {
-        let name = fold(name);
-        let detail = fold(detail);
+        self.rank_with_words([name, ""], [detail, ""])
+    }
+
+    pub fn rank_with_words(&self, names: [&str; 2], details: [&str; 2]) -> Option<u8> {
+        let names = names.map(fold);
+        let details = details.map(fold);
         self.0.split_whitespace().try_fold(0, |worst, word| {
-            let rank = if name.starts_with(word) {
+            let rank = if names.iter().any(|name| name.starts_with(word)) {
                 0
-            } else if name
-                .split(|letter: char| !letter.is_alphanumeric())
+            } else if names
+                .iter()
+                .flat_map(|name| name.split(|letter: char| !letter.is_alphanumeric()))
                 .any(|part| part.starts_with(word))
             {
                 1
-            } else if name.contains(word) {
+            } else if names.iter().any(|name| name.contains(word)) {
                 2
-            } else if detail.contains(word) {
+            } else if details.iter().any(|detail| detail.contains(word)) {
                 3
             } else {
                 return None;

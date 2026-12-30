@@ -7,8 +7,8 @@ use std::collections::HashMap;
 use canaveral_sdk::types::{AppState, Id};
 use gpui_kit::{
     div, AnyElement, App, AppContext as _, ClickEvent, Context, ElementId, Entity,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
-    Subscription, Window,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Subscription,
+    Window,
 };
 
 use super::{change_dialog::ChangeDialog, sending::Sending, show_app::TileEditor};
@@ -403,7 +403,13 @@ impl DashboardScreen {
         } else {
             let tiles = tiles.into_iter();
             let tiles = tiles.map(|tile| self.tile(tile, false, manages, cx));
-            kit::cards("apps", words::APPS, tiles.collect()).into_any_element()
+            kit::grid(
+                "apps",
+                words::APPS,
+                tiles.collect(),
+                kit::GridSize::Standard,
+            )
+            .into_any_element()
         };
         Some(
             kit::wide_section(
@@ -445,7 +451,12 @@ impl DashboardScreen {
         )
     }
 
-    fn content(&self, projects: &[ProjectApps], cx: &Context<Self>) -> AnyElement {
+    fn content(
+        &self,
+        projects: &[ProjectApps],
+        open: Entity<bool>,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let favourites = apps::favourites(projects);
         let favourites = (!favourites.is_empty()).then(|| {
             let tiles = favourites.into_iter().map(|tile| {
@@ -455,25 +466,47 @@ impl DashboardScreen {
             kit::wide_section(
                 "favourites",
                 words::FAVOURITES,
-                kit::cards("apps", words::APPS, tiles.collect()),
+                kit::grid(
+                    "apps",
+                    words::APPS,
+                    tiles.collect(),
+                    kit::GridSize::Standard,
+                ),
                 cx,
             )
         });
         let note = [words::AS_MEMBER_NOTE, words::AS_MEMBER_NOTE_THEN];
         let note = self
             .as_member
-            .then(|| kit::note("as-member", note.map(Into::into).into(), cx));
-        div()
-            .flex()
-            .flex_col()
-            .gap_8()
+            .then(|| kit::page_note("as-member", note.map(Into::into).into(), cx));
+        let admin = !self.as_member && projects.iter().any(|project| project.apps.manages);
+        let (empty, shown): (Vec<_>, Vec<_>) = projects
+            .iter()
+            .partition(|project| admin && project.apps.items.is_empty());
+        let empty = (!empty.is_empty()).then(|| {
+            let label = words::empty_projects(empty.len());
+            let groups = empty
+                .into_iter()
+                .filter_map(|project| self.group(project, cx))
+                .collect::<Vec<_>>();
+            kit::disclosure_in(
+                "empty-app-projects",
+                label.clone(),
+                label,
+                open,
+                kit::column("empty-projects", kit::Gap::Sections).children(groups),
+                cx,
+            )
+        });
+        kit::page("apps")
             .children(note)
             .children(favourites)
             .children(
-                projects
-                    .iter()
+                shown
+                    .into_iter()
                     .filter_map(|project| self.group(project, cx)),
             )
+            .children(empty)
             .into_any_element()
     }
 }
@@ -493,10 +526,11 @@ fn control(id: &str, tile: Tile) -> ElementId {
 }
 
 impl Render for DashboardScreen {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.session.read(cx).state().me().is_none() {
             return super::signed_out(&self.session, cx);
         }
+        let open = window.use_keyed_state("apps-empty-projects", cx, |_, _| false);
         let reload = self.projects.clone();
         div()
             .id("dashboard")
@@ -508,7 +542,7 @@ impl Render for DashboardScreen {
                     empty: vec![words::NO_PROJECT.into(), words::NO_PROJECT_THEN.into()],
                 },
                 move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
-                |projects| self.content(projects, cx),
+                |projects| self.content(projects, open, cx),
                 cx,
             ))
             .into_any_element()

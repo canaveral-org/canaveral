@@ -843,8 +843,10 @@ async fn a_volume_is_removed_only_while_nothing_uses_it(cx: &mut TestAppContext)
     click(cx, window, "remove");
     let tree = spoken(cx, window);
     for text in [
-        "search-data, 40 GB.",
+        "search-data",
+        "40 GB",
         "It had 38 GB in it when it was last used.",
+        volume_words::SNAPSHOTS_STAY,
         volume_words::REMOVE_INTRO,
     ] {
         assert!(tree.contains(text), "lacks {text}: {tree}");

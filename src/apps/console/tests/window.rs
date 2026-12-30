@@ -16,6 +16,7 @@ use canaveral_console::{
 };
 use common::{settle, Fixture};
 use gpui_kit::{
+    px,
     test::{ElementSnapshot, TestQueryExt as _, TestWindowExt as _},
     AnyWindowHandle, App, AppContext as _, Decorations, Entity, Modifiers, Role, TestAppContext,
     Tiling, VisualTestContext, Window,
@@ -358,7 +359,7 @@ async fn keys_still_work_when_what_had_the_focus_is_gone(cx: &mut TestAppContext
         assert_eq!(shell.read(cx).route(), Route::Nodes);
         assert_eq!(focus(window), "content");
         press(window, cx, &["secondary-6"]);
-        assert_eq!(shell.read(cx).route(), Route::Account);
+        assert_eq!(shell.read(cx).route(), Route::Settings);
     })
     .await;
 }
@@ -750,6 +751,77 @@ async fn find_works_from_the_keyboard_and_restores_focus(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
+async fn find_opens_storage_by_its_side_bar_name_or_its_contents(cx: &mut TestAppContext) {
+    use canaveral_sdk::testing::FakeResponse;
+    let fixture = Fixture::signed_in();
+    fixture.answer_every_read(12);
+    fixture
+        .api
+        .reply_by("listVolumes", |_| FakeResponse::new(200, common::volumes()));
+    let (window, shell) = common::open(cx, fixture.connection()).await;
+    settle(cx);
+
+    for query in ["Storage", "volumes", "storage volumes"] {
+        common::press(cx, window, &["secondary-k"]);
+        settle(cx);
+        type_find(cx, window, query);
+        let results = labels(cx, window, Role::ListBoxOption);
+        assert!(
+            results.iter().any(|label| label.starts_with("Databases, ")),
+            "{query}: {results:?}"
+        );
+        common::press(cx, window, &["enter"]);
+        assert_eq!(cx.update(|cx| shell.read(cx).route()), Route::Databases);
+        common::visit(cx, window, &shell, Route::Projects);
+    }
+}
+
+#[gpui_kit::test]
+async fn the_settings_tabs_turn_into_one_menu_in_a_short_narrow_window(cx: &mut TestAppContext) {
+    use gpui_kit::{px, size};
+
+    let fixture = Fixture::signed_in();
+    fixture.answer_operator();
+    fixture.answer_every_read(12);
+    let (window, shell) = common::open(cx, fixture.connection()).await;
+    cx.update(|cx| kit::text_size::set(200, cx));
+    VisualTestContext::from_window(window, cx).simulate_resize(size(px(720.), px(480.)));
+    common::visit(cx, window, &shell, Route::Settings);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("screen-views").is_some());
+    })
+    .unwrap();
+    assert!(!labels(cx, window, Role::Tab).contains(&Route::Appearance.tab().to_owned()));
+    assert!(common::spoken(cx, window).contains(&format!("Settings, {}", Route::Settings.tab())));
+    common::choose(cx, window, "screen-views", Route::Appearance.tab());
+    assert_eq!(cx.update(|cx| shell.read(cx).route()), Route::Appearance);
+
+    cx.update(|cx| kit::text_size::set(100, cx));
+    VisualTestContext::from_window(window, cx).simulate_resize(size(px(1280.), px(800.)));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("screen-views").is_none());
+    })
+    .unwrap();
+    assert!(labels(cx, window, Role::Tab).contains(&Route::Appearance.tab().to_owned()));
+
+    let lab = common::LAB.parse().unwrap();
+    let project = common::PROJECT.parse().unwrap();
+    common::visit(cx, window, &shell, Route::Project(lab, project));
+    cx.update(|cx| kit::text_size::set(200, cx));
+    VisualTestContext::from_window(window, cx).simulate_resize(size(px(720.), px(480.)));
+    common::choose(cx, window, "settings-index", "People");
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let access = window.find("grant-access");
+        assert!(access.visible());
+        assert!(access.bounds().top() <= window.viewport_size().height);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 async fn the_cluster_menu_switches_and_opens_the_existing_connection_form(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_out();
     fixture.save_profile("workshop", "https://workshop.example");
@@ -767,7 +839,32 @@ async fn the_cluster_menu_switches_and_opens_the_existing_connection_form(cx: &m
     );
     common::choose(cx, window, "cluster-menu", text::frame::CONNECT_ANOTHER);
     assert_eq!(cx.update(|cx| shell.read(cx).route()), Route::Connection);
-    assert_eq!(common::focused(cx, window), text::PROFILE_NAME);
+    assert_eq!(common::focused(cx, window), text::start::LINK);
+}
+
+#[gpui_kit::test]
+async fn connecting_to_another_cluster_shows_the_focused_field_at_large_text(
+    cx: &mut TestAppContext,
+) {
+    use gpui_kit::{px, size};
+
+    let fixture = Fixture::signed_in();
+    fixture.answer_every_read(12);
+    let (window, shell) = common::open(cx, fixture.connection()).await;
+    cx.update(|cx| kit::text_size::set(200, cx));
+    VisualTestContext::from_window(window, cx).simulate_resize(size(px(720.), px(480.)));
+    common::visit(cx, window, &shell, Route::Projects);
+    common::choose(cx, window, "cluster-menu", text::frame::CONNECT_ANOTHER);
+    assert_eq!(cx.update(|cx| shell.read(cx).route()), Route::Connection);
+    assert_eq!(common::focused(cx, window), text::start::LINK);
+    settle(cx);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let field = window.find_by_label(text::start::LINK);
+        assert!(field.visible());
+        assert!(field.bounds().bottom() <= window.viewport_size().height);
+    })
+    .unwrap();
 }
 
 #[gpui_kit::test]
@@ -813,6 +910,7 @@ async fn find_uses_the_signed_in_projects_and_takes_a_refusal_as_an_answer(
     assert!(!common::spoken(cx, window).contains(text::frame::INCOMPLETE));
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
+        assert!(window.try_find("retry-find").is_none());
         window.input("éxample do", cx);
     })
     .unwrap();
@@ -1231,6 +1329,42 @@ async fn the_fifth_shortcut_opens_apps(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+async fn the_settings_use_and_people_shortcuts_follow_the_sidebar(cx: &mut TestAppContext) {
+    for operator in [true, false] {
+        let fixture = Fixture::signed_in();
+        if !operator {
+            fixture.answer_me();
+        }
+        fixture.answer_every_read(12);
+        let (window, shell) = common::open(cx, fixture.connection()).await;
+        settle(cx);
+        let settings = if operator {
+            Route::Settings
+        } else {
+            Route::Account
+        };
+        let usage = if operator {
+            Route::Placement
+        } else {
+            Route::Limits
+        };
+        for (key, route) in [
+            ("secondary-6", settings),
+            ("secondary-7", usage),
+            ("secondary-8", Route::Organisations),
+        ] {
+            common::press(cx, window, &[key]);
+            assert_eq!(cx.update(|cx| shell.read(cx).route()), route);
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                assert_eq!(place(window, route.area()).selected(), Some(true));
+            })
+            .unwrap();
+        }
+    }
+}
+
+#[gpui_kit::test]
 async fn the_cluster_menu_shows_the_current_state_once_and_marks_lost_projects(
     cx: &mut TestAppContext,
 ) {
@@ -1443,9 +1577,12 @@ async fn a_late_find_answer_from_an_old_profile_is_ignored(cx: &mut TestAppConte
     type_find(cx, window, "example website");
     pause(cx, 300);
     assert!(labels(cx, window, Role::ListBoxOption).is_empty());
-    assert!(common::spoken(cx, window).contains(text::frame::NO_RESULTS));
+    assert!(common::spoken(cx, window).contains(&text::frame::no_results("example website")));
     let now = times(&fixture, "listProjects");
     assert_eq!(now, read, "the lists of this profile are new");
+    common::click(cx, window, "clear-find");
+    assert_eq!(common::focused(cx, window), text::frame::FIND);
+    assert!(!labels(cx, window, Role::ListBoxOption).is_empty());
 }
 
 #[gpui_kit::test]
@@ -1605,7 +1742,10 @@ async fn find_reads_again_before_it_says_that_nothing_is_there(cx: &mut TestAppC
     type_find(cx, window, "just-made");
     let tree = common::spoken(cx, window);
     assert!(tree.contains(text::frame::READING), "{tree}");
-    assert!(!tree.contains(text::frame::NO_RESULTS), "{tree}");
+    assert!(
+        !tree.contains(&text::frame::no_results("just-made")),
+        "{tree}"
+    );
     pause(cx, 300);
     let again = count();
     assert!(again > first, "it looks again");
@@ -1615,12 +1755,15 @@ async fn find_reads_again_before_it_says_that_nothing_is_there(cx: &mut TestAppC
     common::press(cx, window, &["secondary-a"]);
     type_find(cx, window, "no-such-thing");
     pause(cx, 300);
-    assert!(common::spoken(cx, window).contains(text::frame::NO_RESULTS));
+    assert!(common::spoken(cx, window).contains(&text::frame::no_results("no-such-thing")));
     assert_eq!(count(), again);
     // What was said stays said, also when the lists grow old.
     pause(cx, 6_000);
     let tree = common::spoken(cx, window);
-    assert!(tree.contains(text::frame::NO_RESULTS), "{tree}");
+    assert!(
+        tree.contains(&text::frame::no_results("no-such-thing")),
+        "{tree}"
+    );
     assert!(!tree.contains(text::frame::READING), "{tree}");
 }
 
@@ -1656,7 +1799,10 @@ async fn find_looks_again_after_a_late_answer_and_asks_for_nothing_twice(cx: &mu
     wait(cx, 6_000);
     let tree = common::spoken(cx, window);
     assert!(tree.contains(text::frame::READING), "{tree}");
-    assert!(!tree.contains(text::frame::NO_RESULTS), "{tree}");
+    assert!(
+        !tree.contains(&text::frame::no_results("just-made")),
+        "{tree}"
+    );
     let asked = times(&fixture, "listNodes");
     assert_eq!(asked, nodes + 1, "its answer is on its way");
     assert_eq!(times(&fixture, "listServices"), first);
@@ -2479,5 +2625,45 @@ async fn resource_lists_share_their_columns_and_the_title_at_both_text_sizes(
             })
             .unwrap();
         }
+    }
+}
+
+#[gpui_kit::test]
+async fn page_titles_and_primary_actions_fit_at_the_largest_text(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_every_read(12);
+    let (window, shell) = common::open(cx, fixture.connection()).await;
+    cx.update(|cx| kit::text_size::set(200, cx));
+    let smallest = window_options().window_min_size.unwrap();
+    VisualTestContext::from_window(window, cx).simulate_resize(smallest);
+    for (route, action) in [
+        (Route::Projects, "new-project"),
+        (Route::VirtualMachines, "new-vm"),
+        (Route::Routes, "new-route"),
+        (Route::Databases, "new-database"),
+        (Route::Organisations, "new-organisation"),
+    ] {
+        common::visit(cx, window, &shell, route);
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let heading = window.find("screen-title");
+            let title = heading.bounds();
+            let row = window.find("page-heading").bounds();
+            let control = window.find(action).bounds();
+            assert!(heading.label().is_some_and(|label| !label.is_empty()));
+            assert!(title.size.width > title.size.height, "{route:?}: {title:?}");
+            assert!(control.right() <= smallest.width, "{route:?}: {control:?}");
+            assert!(
+                control.bottom() <= smallest.height,
+                "{route:?}: {control:?}"
+            );
+            assert!((control.right() - row.right()).abs() <= px(1.), "{route:?}");
+            if control.top() >= title.bottom() {
+                assert!((control.left() - row.left()).abs() <= px(1.), "{route:?}");
+            } else {
+                assert!(control.left() > title.left(), "{route:?}");
+            }
+        })
+        .unwrap();
     }
 }

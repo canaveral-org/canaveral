@@ -288,7 +288,9 @@ impl ServicePanel {
                 format::exact_bytes(needs.memory_bytes),
             ),
         ];
-        kit::setting_rows("limits", words::LIMITS, rows, cx).into_any_element()
+        kit::setting_rows("limits", words::LIMITS, rows, cx)
+            .in_panel()
+            .into_any_element()
     }
 
     pub(super) fn copy_rows(
@@ -1150,7 +1152,7 @@ impl ServicePanel {
         );
         let sections: [AnyElement; super::SETTINGS] = [
             kit::column("image-settings", kit::Gap::Small)
-                .child(kit::setting_rows("images", "Container images", images, cx))
+                .child(kit::setting_rows("images", "Container images", images, cx).in_panel())
                 .into_any_element(),
             self.address_rows(service, None, cx),
             kit::column("size-settings", kit::Gap::Small)

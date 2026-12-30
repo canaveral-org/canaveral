@@ -24,8 +24,9 @@ pub const CHANGE_ROLE_INTRO: &str =
 pub const SAVE: &str = "Save";
 pub const REMOVE: &str = "Remove";
 pub const REMOVE_TITLE: &str = "Remove member";
-pub const REMOVE_INTRO: &str =
-    "The member loses access to this organisation and its projects. Their account stays on the installation. An owner cannot be removed while they are the last one.";
+pub const REMOVE_INTRO: &str = "The member loses access to this organisation and its projects.";
+pub const REMOVE_KEPT: &str = "Their account stays on the installation.";
+pub const REMOVE_LAST_OWNER: &str = "An owner cannot be removed while they are the last one.";
 pub const REMOVE_SUBMIT: &str = "Remove member";
 
 pub const NEW_SETUP: &str = "New setup credential";
@@ -155,6 +156,12 @@ pub fn issued(record: &SetupAudit) -> String {
 pub fn audit_row(record: &SetupAudit, members: Option<&[OrganisationMember]>) -> String {
     let member = audit_for(record, members);
     format!("Setup credential for {member}, {}", issued(record))
+}
+
+/// Distinguishes the credential's menu from the person's menu.
+pub fn audit_action_subject(record: &SetupAudit, members: Option<&[OrganisationMember]>) -> String {
+    let member = audit_for(record, members);
+    format!("the setup credential for {member}")
 }
 
 /// The name of the button that shows its details, or hides them again.

@@ -29,7 +29,12 @@ pub struct Field {
     label: &'static str,
     state: FieldState,
     /// The area to scroll the field into view in, the next time it is drawn.
-    reveal: Rc<RefCell<Option<ScrollHandle>>>,
+    reveal: Rc<RefCell<Option<Reveal>>>,
+}
+
+enum Reveal {
+    In(ScrollHandle),
+    Nearest,
 }
 
 #[derive(Clone)]
@@ -232,7 +237,13 @@ impl Field {
 
     /// Scrolls `area` to the field when it is drawn again.
     pub fn reveal_in(&self, area: &ScrollHandle) {
-        *self.reveal.borrow_mut() = Some(area.clone());
+        *self.reveal.borrow_mut() = Some(Reveal::In(area.clone()));
+    }
+
+    /// Gives a newly opened field focus and asks its scrolling ancestor to show it.
+    pub(crate) fn focus_and_reveal(&self, window: &mut Window, cx: &mut App) {
+        *self.reveal.borrow_mut() = Some(Reveal::Nearest);
+        self.focus(window, cx);
     }
 
     /// Calls `submit` on Enter, or on Command/Ctrl+Enter in a multiline field.
@@ -326,10 +337,19 @@ impl Field {
         };
         let reveal = self.reveal.clone();
         div()
-            .on_children_prepainted(move |children, window, cx| {
-                if let Some(area) = reveal.take() {
-                    scroll_to(&area, children, false, window, cx);
+            .on_children_prepainted(move |children, window, cx| match reveal.take() {
+                Some(Reveal::In(area)) => scroll_to(&area, children, false, window, cx),
+                Some(Reveal::Nearest) => {
+                    if let Some(bounds) = children
+                        .into_iter()
+                        .reduce(|first, next| first.union(&next))
+                    {
+                        window.defer(cx, move |window, cx| {
+                            window.dispatch_action(Box::new(super::RevealBounds(bounds)), cx);
+                        });
+                    }
                 }
+                None => {}
             })
             .id(self.id)
             .flex()

@@ -36,12 +36,10 @@ pub const POLICY_READ_ONLY: &str = "Services and virtual machines count in what 
 /// How many requests wait, of how many that may.
 pub const WAITING_NOW: &str = "Waiting now";
 
-pub const DETAILS_SECTION: &str = "Details";
-pub const REQUEST_LOADING: &str = "Loading the request…";
-pub const PLACEMENT_SECTION: &str = "Placement";
+pub const SETTINGS_SECTION: &str = "Settings";
+pub const REQUEST_LOADING: &str = "Loading the borrowed environment…";
+pub const REQUEST_MISSING: &str = "There is no borrowed environment to show.";
 pub const PLACEMENT_LOADING: &str = "Loading what holds it back…";
-pub const LEASE_SECTION: &str = "Lease";
-pub const NO_LEASE: &str = "The request has no lease.";
 
 pub const SCREEN_SECTION: &str = "Screen";
 pub const SCREEN_INTRO: &str = "Only the person who borrowed this simulator can open its screen. An app in it can reach the files of the Mac it runs on, so use only apps that you trust.";
@@ -56,32 +54,32 @@ pub const SCREEN_KEYS: &str = if cfg!(target_os = "macos") {
     "Click to tap, and drag to swipe. After a click, what you type goes to the simulator. Ctrl, Alt and G together leave it again."
 };
 
-pub const CANCEL: &str = "Cancel request";
-pub const CANCEL_TITLE: &str = "Cancel the request";
+pub const CANCEL: &str = "Stop waiting";
+pub const CANCEL_TITLE: &str = "Stop waiting for this environment";
 pub const CANCEL_INTRO: &str =
     "The request stops waiting. It cannot be resumed; submit a new one instead.";
-pub const RENEW: &str = "Renew lease";
-pub const RENEW_TITLE: &str = "Renew the lease";
+pub const RENEW: &str = "Renew";
+pub const RENEW_TITLE: &str = "Renew this environment";
 pub const RENEW_INTRO: &str =
-    "The lease then lasts the time given from now, up to its longest deadline.";
+    "The time counts from now. It has to end later than it does now, and within its time limit.";
 pub const RENEW_SUBMIT: &str = "Renew";
 pub const LIFETIME: &str = "Lifetime from now, in seconds";
-pub const RELEASE: &str = "Release lease";
-pub const RELEASE_TITLE: &str = "Release the lease";
+pub const RELEASE: &str = "Give back";
+pub const RELEASE_TITLE: &str = "Give back this environment";
 pub const RELEASE_INTRO: &str =
     "The machine is stopped and its resources go back to the installation.";
-pub const RELEASE_SUBMIT: &str = "Release";
+pub const RELEASE_SUBMIT: &str = "Give back";
 pub const BACK: &str = "Keep it";
 
 pub const KIND: &str = "Kind";
 pub const WORKLOAD: &str = "Workload";
 pub const IMAGE: &str = "Image";
 pub const ARCHITECTURE: &str = "Architecture";
-pub const RESOURCES: &str = "Resources";
-pub const DURATION: &str = "Duration";
+pub const RESOURCES: &str = "Size";
+pub const DURATION: &str = "Borrowed for";
 pub const PRIORITY: &str = "Priority";
-pub const PREEMPTIBLE: &str = "Preemptible";
-pub const NETWORK: &str = "Network access";
+pub const PREEMPTIBLE: &str = "Can be interrupted";
+pub const NETWORK: &str = "Network";
 pub const QUEUE_DEADLINE: &str = "Waits until";
 pub const REFUSAL: &str = "Refused because";
 pub const GENERATION: &str = "Generation";
@@ -89,7 +87,7 @@ pub const ID: &str = "ID";
 pub const ADMITTED: &str = "Admitted";
 pub const DEADLINE: &str = "Deadline";
 pub const MAX_DEADLINE: &str = "Longest deadline";
-pub const NOTICE: &str = "Preemption notice until";
+pub const NOTICE: &str = "May be taken back from";
 pub const KEPT: &str = "Files kept until";
 pub const PAUSE_PROBLEM: &str = "Problem";
 pub const FENCED: &str = "Fenced";
@@ -341,35 +339,105 @@ pub fn card_name(request: &EphemeralRequest) -> String {
     parts.join(", ")
 }
 
-/// Every part of a request, under a plain label.
+/// The settings of a borrowed environment.
 pub fn details(request: &EphemeralRequest) -> Vec<(&'static str, String)> {
     let spec = &request.spec;
-    let mut standing = state(&request.state);
-    if let Some(since) = request.lease.as_ref().and_then(|it| it.silent_since) {
-        standing = format!("{standing}. {}", silent(since));
+    let size = permanent::size_summary(&spec.resources);
+    let mut rows = Vec::new();
+    rows.extend((!size.is_empty()).then_some((RESOURCES, size)));
+    rows.push((DURATION, format::duration(spec.duration_seconds)));
+    let mut network = access(&spec.access);
+    if let Some(first) = network.get_mut(..1) {
+        first.make_ascii_uppercase();
     }
+    rows.push((NETWORK, network));
+    rows
+}
+
+/// Why it can't come back from its pause.
+fn pause_problem(problem: &EphemeralLeasePauseProblem) -> String {
+    match problem {
+        EphemeralLeasePauseProblem::FilesMissing => {
+            "Its machine does not find its files now. Check the disks of that machine.".into()
+        }
+        EphemeralLeasePauseProblem::StartFailed => {
+            "It did not start in time, and is paused again. Its files are kept.".into()
+        }
+        EphemeralLeasePauseProblem::Unknown(other) => {
+            format!("It has a problem that this Console does not know ({other}).")
+        }
+    }
+}
+
+/// What someone needs to know about the time left, after what keeps it from
+/// coming back.
+pub fn borrowed_time(request: &EphemeralRequest) -> Vec<String> {
+    if let Some(reason) = &request.refusal {
+        return vec![format!(
+            "It could not start because {}.",
+            request_refusal(reason)
+        )];
+    }
+    let Some(lease) = request
+        .lease
+        .as_ref()
+        .filter(|lease| lease.ended_as.is_none())
+    else {
+        return Vec::new();
+    };
+    let mut notes: Vec<_> = lease.pause_problem.iter().map(pause_problem).collect();
+    if let Some(wipe) = wipe(&request.state, lease) {
+        notes.push(wipe);
+        return notes;
+    }
+    let deadline = lease.deadline;
+    notes.push(format!(
+        "Yours until {} UTC on {}.",
+        format::clock(deadline),
+        format::date(deadline)
+    ));
+    if let Some(notice) = lease.notice_deadline {
+        notes.push(format!(
+            "It may be taken back from {}.",
+            format::moment(notice)
+        ));
+    }
+    notes
+}
+
+fn request_refusal(reason: &EphemeralRequestRefusal) -> String {
+    if *reason == EphemeralRequestRefusal::EphemeralQuota {
+        "the project or its organisation is using all the capacity it may".into()
+    } else {
+        refusal(reason)
+    }
+}
+
+pub fn request_technical(request: &EphemeralRequest) -> Vec<(&'static str, String)> {
+    let spec = &request.spec;
     let mut details = vec![
-        (permanent::STATE, standing),
-        (KIND, kind(&spec.kind)),
+        (permanent::STATE, state(&request.state)),
         (WORKLOAD, workload(&spec.workload_kind)),
+        (ARCHITECTURE, spec.architecture.clone()),
         (
             IMAGE,
             format!("{}, from {}", spec.image, source(&spec.image_source)),
         ),
-        (ARCHITECTURE, spec.architecture.clone()),
-        (RESOURCES, nodes::amounts(&spec.resources)),
-        (DURATION, format::duration(spec.duration_seconds)),
         (PRIORITY, spec.priority.to_string()),
         (PREEMPTIBLE, yes_no(spec.preemptible)),
-        (NETWORK, access(&spec.access)),
         (QUEUE_DEADLINE, format::moment(spec.queue_deadline)),
         (super::CREATED, format::moment(request.created_at)),
     ];
     if let Some(reason) = &request.refusal {
-        details.push((REFUSAL, refusal(reason)));
+        details.push((REFUSAL, request_refusal(reason)));
     }
     details.push((GENERATION, request.generation.to_string()));
     details.push((ID, request.id.to_string()));
+    if let Some(lease) = &request.lease {
+        details.push((FENCED, yes_no(lease.fenced)));
+        details.push(("Borrowing ID", lease.id.to_string()));
+        details.extend(self::lease(lease));
+    }
     details
 }
 
@@ -384,7 +452,7 @@ fn ended(ended: &EphemeralLeaseEndedAs) -> String {
 }
 
 /// A lease, under plain labels.
-pub fn lease(lease: &EphemeralLease) -> Vec<(&'static str, String)> {
+fn lease(lease: &EphemeralLease) -> Vec<(&'static str, String)> {
     let mut details = vec![
         (ADMITTED, format::moment(lease.admitted_at)),
         (DEADLINE, format::moment(lease.deadline)),
@@ -400,22 +468,11 @@ pub fn lease(lease: &EphemeralLease) -> Vec<(&'static str, String)> {
         details.push((KEPT, format::moment(until)));
     }
     if let Some(problem) = &lease.pause_problem {
-        let text = match problem {
-            EphemeralLeasePauseProblem::FilesMissing => {
-                "Its machine does not find its files now. Check the disks of that machine.".into()
-            }
-            EphemeralLeasePauseProblem::StartFailed => {
-                "It did not start in time, and is paused again. Its files are kept.".into()
-            }
-            EphemeralLeasePauseProblem::Unknown(other) => format!("Other ({other})"),
-        };
-        details.push((PAUSE_PROBLEM, text));
+        details.push((PAUSE_PROBLEM, pause_problem(problem)));
     }
-    details.push((FENCED, yes_no(lease.fenced)));
     if let Some(how) = &lease.ended_as {
         details.push((ENDED, ended(how)));
     }
-    details.push((ID, lease.id.to_string()));
     details
 }
 
@@ -434,13 +491,13 @@ pub fn wipe(state: &EphemeralState, lease: &EphemeralLease) -> Option<String> {
 /// What holds a request back, as `explainEphemeral` says.
 pub fn placement(placement: &EphemeralPlacement) -> Vec<String> {
     let text = match &placement.reason {
-        None if placement.fits => "It fits: nothing holds this request back.".into(),
+        None if placement.fits => "It can run when a machine is ready.".into(),
         None => "It does not fit now, and the installation gives no reason.".into(),
         Some(EphemeralPlacementReason::EphemeralTransition) => {
             "It is between two states; read it again in a moment.".into()
         }
         Some(EphemeralPlacementReason::EphemeralQuota) => {
-            "It waits because the project's or the organisation's quota is used up.".into()
+            "Waiting. The project or its organisation is using all the capacity it may.".into()
         }
         Some(EphemeralPlacementReason::Unavailable) => {
             "It waits because no machine can take it now.".into()
@@ -696,7 +753,8 @@ mod tests {
         let (tone, text) = standing(&ready);
         assert!(matches!(tone, Tone::Warning));
         assert_eq!(text, "Control last heard from its machine 1 January 1970, 00:01 UTC and the environment may be gone.");
-        assert_eq!(details(&ready)[0].1, format!("Ready. {text}"));
+        // The heading says it, so the settings do not say it again.
+        assert!(details(&ready).iter().all(|(_, value)| *value != text));
         let mut destroyed = request("destroyed");
         destroyed.lease.as_mut().unwrap().fenced = true;
         assert!(standing(&destroyed).1.contains("environment and its files"));
@@ -725,13 +783,13 @@ mod tests {
                 fits: true,
                 reason: None
             }),
-            ["It fits: nothing holds this request back."]
+            ["It can run when a machine is ready."]
         );
         let held = EphemeralPlacement {
             fits: false,
             reason: Some(EphemeralPlacementReason::EphemeralQuota),
         };
-        assert!(placement(&held)[0].contains("quota"));
+        assert!(placement(&held)[0].contains("using all the capacity it may"));
     }
 
     #[test]

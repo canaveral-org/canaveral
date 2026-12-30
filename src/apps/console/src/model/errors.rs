@@ -761,12 +761,6 @@ pub const DATABASE_NAME_LONG: Wording = w(
     "Enter a shorter name.",
 );
 
-/// A deletion of a database without its name typed out.
-pub const DATABASE_NAME_DIFFERS: Wording = w(
-    "That is not the name of this database.",
-    "Type its name exactly as it is shown, or close the dialog to keep it.",
-);
-
 /// An irreversible deletion without the name of the thing being deleted.
 pub const REMOVAL_NAME_DIFFERS: Wording = w(
     "That name does not match.",

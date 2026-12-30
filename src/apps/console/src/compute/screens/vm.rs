@@ -4,16 +4,17 @@
 
 use std::rc::Rc;
 
-use canaveral_sdk::types::{Id, VmResource};
+use canaveral_sdk::types::{Id, Node, VmResource};
 use gpui_kit::{
-    div, AnyElement, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
-    Subscription, WeakEntity, Window,
+    AnyElement, Context, Entity, IntoElement, ParentElement as _, Render, Subscription, WeakEntity,
+    Window,
 };
 
 use crate::{
     api::{self, live, Kind, Live, Session, WithSpec},
-    kit,
+    kit::{self, ButtonKind, ButtonState, Gap, OnSelect},
     model::{
+        look::Kind as LookKind,
         route::Route,
         specs,
         text::{permanent as shared, vms as words},
@@ -33,6 +34,7 @@ pub struct VmScreen {
     id: Id,
     session: Entity<Session>,
     vm: Entity<Live<WithSpec<VmResource>>>,
+    machines: Option<(Entity<Live<Vec<Node>>>, Subscription)>,
     navigate: Navigate,
     dialog: Option<WeakEntity<ChangeDialog>>,
     _observing: [Subscription; 2],
@@ -48,19 +50,59 @@ impl VmScreen {
     ) -> Self {
         let session = Session::global(cx);
         let vm = live::vm(organisation, project, id, cx);
-        Self {
+        let mut screen = Self {
             _observing: [
-                cx.observe(&session, |_, _, cx| cx.notify()),
-                cx.observe(&vm, |_, _, cx| cx.notify()),
+                cx.observe(&session, |this, _, cx| this.follow(cx)),
+                cx.observe(&vm, |this, _, cx| this.follow(cx)),
             ],
             organisation,
             project,
             id,
             session,
             vm,
+            machines: None,
             navigate,
             dialog: None,
+        };
+        screen.follow(cx);
+        screen
+    }
+
+    fn follow(&mut self, cx: &mut Context<Self>) {
+        let knows_machine = self
+            .vm
+            .read(cx)
+            .state()
+            .loaded()
+            .and_then(|read| words::machine(&read.resource))
+            .is_some();
+        let operator = self
+            .session
+            .read(cx)
+            .state()
+            .me()
+            .is_some_and(|me| me.account.operator);
+        if !knows_machine || !operator {
+            self.machines = None;
+        } else if self.machines.is_none() {
+            let machines = live::nodes(cx);
+            let observing = cx.observe(&machines, |_, _, cx| cx.notify());
+            self.machines = Some((machines, observing));
         }
+        cx.notify();
+    }
+
+    fn running_on<'a>(&self, vm: &VmResource, cx: &'a gpui_kit::App) -> Option<&'a str> {
+        let id = words::machine(vm)?;
+        self.machines
+            .as_ref()?
+            .0
+            .read(cx)
+            .state()
+            .loaded()?
+            .iter()
+            .find(|machine| machine.id == id)
+            .map(|machine| machine.name.as_str())
     }
 
     pub fn vm(&self) -> &Entity<Live<WithSpec<VmResource>>> {
@@ -187,95 +229,113 @@ impl VmScreen {
         change_dialog::destructive(&self.dialog, cx);
     }
 
-    fn actions(&self, cx: &mut Context<Self>) -> AnyElement {
-        let name = self
-            .loaded(cx)
-            .map(|read| read.resource.spec.name)
-            .unwrap_or_default();
-        kit::row(
-            "vm-changes",
-            vec![
-                kit::action(
-                    "edit",
-                    shared::EDIT,
-                    Some(shared::edit_name(&name)),
-                    true,
-                    cx.listener(|this, _, window, cx| this.edit(window, cx)),
-                )
-                .into_any_element(),
-                kit::action(
-                    "edit-json",
-                    shared::EDIT_JSON,
-                    None,
-                    true,
-                    cx.listener(|this, _, window, cx| this.edit_as_json(window, cx)),
-                )
-                .into_any_element(),
-                kit::action(
-                    "manage",
-                    shared::MANAGE,
-                    None,
-                    true,
-                    cx.listener(|this, _, window, cx| this.manage(window, cx)),
-                )
-                .into_any_element(),
-                kit::action(
-                    "delete",
-                    shared::DELETE,
-                    None,
-                    true,
-                    cx.listener(|this, _, window, cx| this.delete(window, cx)),
-                )
-                .into_any_element(),
-            ],
+    pub(crate) fn heading(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let read = self.vm.read(cx).state().loaded()?;
+        let name = &read.resource.spec.name;
+        let edit = kit::button_of(
+            "edit",
+            shared::EDIT,
+            ButtonKind::Usual,
+            ButtonState::Ready,
+            cx.listener(|this, _, window, cx| this.edit(window, cx)),
         )
-        .into_any_element()
+        .named(shared::edit_name(name));
+        let commands = [
+            (
+                shared::EDIT_TEXT,
+                Self::edit_as_json as fn(&mut Self, &mut Window, &mut Context<Self>),
+            ),
+            (shared::WHO_MANAGES, Self::manage),
+            (shared::REMOVE, Self::delete),
+        ];
+        let entries = commands.into_iter().map(|(label, command)| {
+            let screen = cx.weak_entity();
+            let select: OnSelect = Rc::new(move |window, cx| {
+                let _ = screen.update(cx, |this, cx| command(this, window, cx));
+            });
+            (label.into(), select)
+        });
+        let more = kit::more(
+            "vm-more",
+            crate::model::text::row_actions(name),
+            true,
+            entries.collect(),
+        );
+        Some(
+            kit::detail_heading(
+                LookKind::Vm,
+                name.clone(),
+                Some(words::standing(&read.resource)),
+                vec![edit.into_any_element(), more.into_any_element()],
+                cx,
+            )
+            .into_any_element(),
+        )
     }
 }
 
 impl Render for VmScreen {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.session.read(cx).state().me().is_none() {
             return super::signed_out(&self.session, cx);
         }
         let vm = self.vm.clone();
-        let loaded = self.vm.read(cx).state().loaded().is_some();
-        let actions = loaded.then(|| self.actions(cx));
-        let gaps = self.loaded(cx).map(|read| words::gaps(&read.resource));
+        let loaded = self.loaded(cx);
+        let overview = loaded.as_ref().and_then(|read| {
+            let vm = &read.resource;
+            let notes = words::summary(vm, self.running_on(vm, cx));
+            (!notes.is_empty()).then(|| kit::paragraphs("vm-overview", notes, cx))
+        });
+        let add_volume = loaded
+            .as_ref()
+            .filter(|read| read.resource.spec.workload.config.volumes.is_empty())
+            .map(|_| {
+                kit::add_button(
+                    "add-volume",
+                    words::ADD_VOLUME,
+                    ButtonState::Ready,
+                    cx.listener(|this, _, window, cx| this.edit(window, cx)),
+                )
+            });
+        let technical = loaded.as_ref().map(|read| {
+            let fields = kit::fields("vm-technical-fields", words::technical(&read.resource), cx);
+            kit::technical("vm-technical", fields, window, cx).into_any_element()
+        });
         let details = kit::live(
             "vm-data",
             self.vm.read(cx).state(),
             kit::LiveText {
                 loading: words::VM_LOADING,
-                empty: Vec::new(),
+                empty: vec![words::VM_EMPTY.into()],
             },
             move |_, _, cx| vm.update(cx, |live, cx| live.reload(cx)),
-            |read| kit::fields("vm-fields", words::details(&read.resource), cx).into_any_element(),
-            cx,
-        );
-        div()
-            .flex()
-            .flex_col()
-            .gap_6()
-            .child(kit::section(
-                "details",
-                words::DETAILS_SECTION,
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .children(actions)
-                    .child(details),
-                cx,
-            ))
-            .children(gaps.map(|gaps| {
-                kit::section(
-                    "vm-gaps",
-                    words::GAPS_SECTION,
-                    kit::paragraphs("gaps", gaps, cx),
+            |read| {
+                let rows = words::details(&read.resource)
+                    .into_iter()
+                    .map(|(name, value)| kit::SettingRow::new(name, name, value))
+                    .collect();
+                kit::wide_section(
+                    "vm-settings",
+                    words::SETTINGS_SECTION,
+                    kit::column("settings", Gap::Small)
+                        .child(kit::setting_rows(
+                            "vm-fields",
+                            words::SETTINGS_SECTION,
+                            rows,
+                            cx,
+                        ))
+                        .children(add_volume)
+                        .child(kit::quiet_line("vm-capabilities", words::CAPABILITIES, cx)),
                     cx,
                 )
-            }))
+                .into_any_element()
+            },
+            cx,
+        );
+        kit::page("vm-page")
+            .children(overview)
+            .child(details)
+            .children(technical)
             .into_any_element()
     }
 }

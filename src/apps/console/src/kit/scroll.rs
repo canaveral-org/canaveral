@@ -5,14 +5,13 @@ use gpui_kit::{
     base::{InteractiveElementExt as _, ScrollBounce},
     canvas,
     component::{
-        button::{Button, ButtonVariants as _},
         scroll::{ScrollableElement, Scrollbar, ScrollbarHandle, ScrollbarMode},
         ActiveTheme as _,
     },
     div,
     prelude::FluentBuilder as _,
     AnyElement, App, Bounds, Div, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, RenderOnce, Role, ScrollHandle, StatefulInteractiveElement as _,
+    ParentElement as _, Pixels, RenderOnce, ScrollHandle, StatefulInteractiveElement as _,
     Styled as _, TestSupportExt as _, Window,
 };
 
@@ -48,6 +47,10 @@ pub fn scrolling_page(
     }
 }
 
+#[derive(Clone, Debug, PartialEq, gpui_kit::Action)]
+#[action(namespace = console, no_json)]
+pub(crate) struct RevealBounds(pub(crate) Bounds<Pixels>);
+
 #[derive(IntoElement)]
 struct Scrolling {
     id: ElementId,
@@ -66,6 +69,7 @@ impl RenderOnce for Scrolling {
             .use_keyed_state(self.id.clone(), cx, |_, _| ScrollHandle::new())
             .read(cx)
             .clone();
+        let scroll = handle.clone();
         let measure_header = self.header.map(|header| {
             let previous = window.use_keyed_state("page-header-height", cx, |_, _| None);
             let scroll = handle.clone();
@@ -115,6 +119,19 @@ impl RenderOnce for Scrolling {
             .flex_1()
             .min_h_0()
             .relative()
+            .on_action(move |reveal: &RevealBounds, window, cx| {
+                let viewport = scroll.bounds();
+                let mut offset = scroll.offset();
+                let shift = if reveal.0.top() < viewport.top() {
+                    viewport.top() - reveal.0.top()
+                } else {
+                    (viewport.bottom() - reveal.0.bottom()).min(measure::ORIGIN)
+                };
+                offset.y = (offset.y + shift).clamp(-scroll.max_offset().y, measure::ORIGIN);
+                scroll.set_offset(offset);
+                window.refresh();
+                cx.stop_propagation();
+            })
             .child(gpui_kit::base::ScrollBounce::new(
                 (self.id, "bounce"),
                 &handle,
@@ -126,7 +143,7 @@ impl RenderOnce for Scrolling {
 }
 
 /// An index beside a scrollable settings page. In a narrow window the same
-/// controls wrap above the sections, in the same keyboard order.
+/// controls sit above the sections, in one menu when the window is also short.
 pub(crate) fn indexed_sections(
     name: &'static str,
     sections: Vec<(&'static str, AnyElement)>,
@@ -135,33 +152,67 @@ pub(crate) fn indexed_sections(
     cx: &App,
 ) -> impl IntoElement {
     let narrow = in_points(window.viewport_size().width, cx) < measure::INDEX_WINDOW;
-    let buttons = sections
-        .iter()
-        .enumerate()
-        .map(|(index, (label, _))| {
-            let scroll = scroll.clone();
-            let id = ElementId::Name(format!("settings-section-{index}").into());
-            let scroll_index = index + usize::from(narrow);
-            Button::new(id)
-                .ghost()
-                .label(*label)
-                .on_click(move |_, window, _| {
-                    scroll.scroll_to_top_of_item(scroll_index);
-                    window.refresh();
-                })
-        })
-        .collect::<Vec<_>>();
-    let index = div()
-        .id("settings-index")
-        .role(Role::Navigation)
-        .aria_label(name)
-        .flex()
-        .flex_none()
-        .items_start()
-        .gap(measure::XS)
-        .when(narrow, |index| index.flex_wrap())
-        .when(!narrow, |index| index.flex_col().w(measure::INDEX_WIDTH))
-        .children(buttons);
+    let last = sections.len().saturating_sub(1);
+    let adjusted = usize::from(narrow);
+    let extent = scroll.max_offset().y;
+    let current = if extent > measure::ORIGIN && -scroll.offset().y + measure::EDGE >= extent {
+        last
+    } else {
+        scroll.top_item().saturating_sub(adjusted).min(last)
+    };
+    let index = if narrow && super::is_low(window, cx) {
+        let scroll = scroll.clone();
+        let options = sections
+            .iter()
+            .map(|(label, _)| super::Pick {
+                label: (*label).into(),
+                refused: None,
+            })
+            .collect();
+        super::menu::pick_on_edge(
+            "settings-index",
+            name,
+            options,
+            Some(current),
+            move |index, window, _| {
+                scroll.scroll_to_top_of_item(index + adjusted);
+                window.refresh();
+            },
+        )
+        .into_any_element()
+    } else {
+        let buttons = sections
+            .iter()
+            .enumerate()
+            .map(|(index, (label, _))| {
+                let scroll = scroll.clone();
+                let id = ElementId::Name(format!("settings-section-{index}").into());
+                let scroll_index = index + adjusted;
+                super::panel_navigation::index_link(
+                    id,
+                    label,
+                    index == current,
+                    move |window, _| {
+                        scroll.scroll_to_top_of_item(scroll_index);
+                        window.refresh();
+                    },
+                    cx,
+                )
+            })
+            .collect::<Vec<_>>();
+        super::panel_navigation::index_links(name)
+            .flex_none()
+            .items_start()
+            .gap(measure::XS)
+            // The words of a link stand on the edge, its ground around them.
+            .ml(-measure::SM)
+            .when(narrow, |index| index.flex_wrap())
+            .when(!narrow, |index| {
+                index.flex_col().w(measure::INDEX_WIDTH).mr(measure::SM)
+            })
+            .children(buttons)
+            .into_any_element()
+    };
     let (above, beside) = if narrow {
         (Some(index), None)
     } else {
@@ -188,6 +239,10 @@ pub(crate) fn indexed_sections(
                 .gap(measure::XL)
                 .pr(measure::LG)
                 .pb(measure::LG)
+                // Room for the ground of the index, which this area would cut.
+                .when(narrow, |area| {
+                    area.ml(-measure::PICK_INSET).pl(measure::PICK_INSET)
+                })
                 .overflow_y_scroll()
                 .children(above)
                 .children(sections.into_iter().map(|(_, section)| section))

@@ -176,7 +176,7 @@ impl ProjectCards {
         }
         let visible = standing.map(|(tone, standing)| {
             let (line, count) = match seen {
-                _ if empty => (words::EMPTY_CANVAS.into(), None),
+                _ if empty => (standing, None),
                 Some(Seen::Of(outline)) => {
                     let count = outline.healthy_count();
                     match outline.attention.first() {

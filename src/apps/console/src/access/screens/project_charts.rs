@@ -211,13 +211,13 @@ impl ProjectCharts {
             (Some(usage), Some(old)) => {
                 let last = crate::model::format::moment(old.as_of());
                 kit::column("last-charts", Gap::Small)
-                    .child(content(usage))
                     .child(kit::quiet_line(
                         "last-measurements",
                         chart_words::no_newer(&last),
                         cx,
                     ))
                     .child(details)
+                    .child(content(usage))
                     .into_any_element()
             }
             (Some(usage), None) => content(usage),

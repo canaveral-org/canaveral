@@ -2,12 +2,12 @@
 
 use std::{rc::Rc, sync::Arc};
 
-use super::{in_points, measure, Icon, OnSelect, Symbol};
+use super::{in_points, look, measure, palette, Icon, OnSelect, Symbol};
 use gpui_kit::{
     anchored,
     base::A11yDisabledExt as _,
     component::{
-        button::{Button, ButtonVariants as _},
+        button::{Button, ButtonCustomVariant, ButtonVariants as _},
         ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _,
     },
     deferred, div,
@@ -83,12 +83,36 @@ pub fn button_of(
         id,
         button,
         kind,
+        chosen: matches!(state, ButtonState::Chosen),
         label,
         name: None,
         reason,
         explanation: None,
         focus: None,
+        stretch: false,
     }
+}
+
+/// A bordered action that sits next to a sentence.
+pub fn inline_button(
+    id: impl Into<ElementId>,
+    label: &'static str,
+    state: ButtonState<'_>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> LabeledButton {
+    button_of(id, label, ButtonKind::Usual, state, on_click).small()
+}
+
+/// Adds something in place, with the same plus and spacing everywhere.
+pub fn add_button(
+    id: impl Into<ElementId>,
+    label: &'static str,
+    state: ButtonState<'_>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> LabeledButton {
+    let mut button = button_of(id, label, ButtonKind::Usual, state, on_click);
+    button.button = button.button.icon(Icon::Plus);
+    button
 }
 
 /// A pair of paging controls that stay on one line, with the range between them.
@@ -112,11 +136,13 @@ pub struct LabeledButton {
     id: ElementId,
     button: Button,
     kind: ButtonKind,
+    chosen: bool,
     label: &'static str,
     name: Option<String>,
     reason: Option<String>,
     explanation: Option<SharedString>,
     focus: Option<FocusHandle>,
+    stretch: bool,
 }
 
 impl LabeledButton {
@@ -145,6 +171,11 @@ impl LabeledButton {
         self.button = self.button.small();
         self
     }
+
+    pub(super) fn stretch(mut self) -> Self {
+        self.stretch = true;
+        self
+    }
 }
 
 impl RenderOnce for LabeledButton {
@@ -153,17 +184,28 @@ impl RenderOnce for LabeledButton {
             id,
             button,
             kind,
+            chosen,
             label,
             name,
             reason,
             explanation,
             focus,
+            stretch,
         } = self;
         let focus = focus.unwrap_or_else(|| {
             window
                 .use_keyed_state(id.clone(), cx, |_, cx| cx.focus_handle())
                 .read(cx)
                 .clone()
+        });
+        let button = button.when(chosen, |button| {
+            let palette = palette(cx);
+            let background = look::hsla(palette.hover);
+            let style = ButtonCustomVariant::new(cx)
+                .foreground(look::hsla(palette.ink))
+                .hover(background)
+                .active(background);
+            button.custom(style)
         });
         let quiet = matches!(kind, ButtonKind::Quiet);
         let button = button.when(quiet, |button| button.small());
@@ -198,6 +240,7 @@ impl RenderOnce for LabeledButton {
             .flex()
             .flex_col()
             .items_start()
+            .when(stretch, |wrapper| wrapper.items_stretch())
             .min_w_0()
             .when(quiet, |wrapper| wrapper.ml(-measure::SM))
             .gap(measure::XS)
@@ -259,7 +302,16 @@ fn blocked_button(
         })
         .when(!focused, |control| {
             control.tooltip(move |window, cx| {
-                gpui_kit::component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+                let reason = tooltip.clone();
+                gpui_kit::component::tooltip::Tooltip::element(move |_, _| {
+                    div()
+                        .id("blocked-hover-reason")
+                        .test_support()
+                        .role(Role::Label)
+                        .aria_label(reason.clone())
+                        .child(reason.clone())
+                })
+                .build(window, cx)
             })
         })
         .on_mouse_down(gpui_kit::MouseButton::Left, |_, window, cx| {
@@ -323,6 +375,24 @@ impl RenderOnce for Tool {
         };
         div().flex().flex_none().child(button)
     }
+}
+
+/// Opens another screen from the value of a setting.
+pub fn detail_link(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    open: OnSelect,
+) -> impl IntoElement {
+    div().flex().min_w_0().child(
+        button_kind(id, ButtonKind::Quiet)
+            .link()
+            .small()
+            .label(name)
+            .role(Role::Link)
+            .h(measure::SETTING_LINE)
+            .line_height(measure::SETTING_LINE)
+            .on_click(move |_, window, cx| open(window, cx)),
+    )
 }
 
 /// A button with words on it.

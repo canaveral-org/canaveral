@@ -12,7 +12,7 @@ use std::rc::Rc;
 use canaveral_sdk::types::{DatabaseResource, Id, Node, VolumeResource};
 use gpui_kit::{
     div, AnyElement, App, AppContext as _, Context, ElementId, Entity, FocusHandle, IntoElement,
-    ParentElement as _, Render, Styled as _, Subscription, WeakEntity, Window,
+    ParentElement as _, Render, Subscription, WeakEntity, Window,
 };
 
 use crate::{
@@ -213,17 +213,20 @@ impl DatabasesScreen {
     pub fn tools(this: &Entity<Self>, cx: &App) -> Option<AnyElement> {
         let screen = this.read(cx);
         screen.chosen.as_ref()?;
-        let focus = screen.refresh_focus.clone().tab_stop(true);
-        let this = this.clone();
-        let refresh = kit::icon_button(
+        Some(screen.refresh_control(this.clone()))
+    }
+
+    fn refresh_control(&self, this: Entity<Self>) -> AnyElement {
+        let focus = self.refresh_focus.clone().tab_stop(true);
+        kit::icon_button(
             "refresh-databases",
             kit::Icon::RefreshCw,
             words::REFRESH_NAME,
             true,
             &focus,
             move |_, _, cx| this.update(cx, |this, cx| this.refresh(cx)),
-        );
-        Some(refresh.into_any_element())
+        )
+        .into_any_element()
     }
 
     /// The database `id` as it was read, and the services as they were read,
@@ -283,10 +286,7 @@ impl DatabasesScreen {
             &this.downgrade(),
             cx,
         );
-        div()
-            .flex()
-            .flex_col()
-            .gap_3()
+        kit::column("database-details", kit::Gap::Related)
             .child(card)
             .children((!can_connect).then(|| self.services_state(chosen, cx)))
             .into_any_element()
@@ -466,13 +466,13 @@ impl DatabasesScreen {
         let reload = reload_databases(organisation, project);
         let version = database.version;
         let name = database.spec.name.clone();
+        let mut form = Form::default();
         let mut change = Change::new(
             words::DELETE_TITLE,
-            words::DELETE_INTRO,
-            vec![field("database-name", words::DELETE_NAME, String::new())],
+            "",
+            Vec::new(),
             words::DELETE_SUBMIT,
-            Box::new(move |values, cx| {
-                databases::confirmed(&values.text[0], &name)?;
+            Box::new(move |_, cx| {
                 let reload = reload.clone();
                 api::delete_database(
                     (organisation, project, id),
@@ -481,10 +481,18 @@ impl DatabasesScreen {
                     cx,
                 )
             }),
+        )
+        .losing_data(
+            kit::Removal {
+                name,
+                lost: words::DELETE_INTRO.into(),
+                kept: Some(words::DELETE_KEPT),
+            },
+            &mut form,
         );
         change.describe = errors::describe_database_deletion;
-        self.open(&database, change, window, cx);
-        change_dialog::destructive(&self.dialog, cx);
+        let dialog = change_dialog::open_versioned(self.guarded(change), form, window, cx);
+        self.dialog = Some(dialog.downgrade());
     }
 
     /// Opens the dialog of a change to `database`, which it names.
@@ -503,8 +511,8 @@ impl DatabasesScreen {
 
     fn list(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let chosen = self.chosen.as_ref()?;
-        if self.target.is_some() {
-            return Some(self.databases_section(chosen, cx));
+        if let Some((_, _, id)) = self.target {
+            return Some(self.database_detail(chosen, id, cx));
         }
         let databases = chosen.databases.read(cx).state();
         let volumes = chosen.volumes.as_ref()?;
@@ -528,10 +536,7 @@ impl DatabasesScreen {
         let databases = has_databases.then(|| self.databases_section(chosen, cx));
         let volumes = has_volumes.then(|| self.volumes_section(chosen, !has_databases, cx));
         Some(
-            div()
-                .flex()
-                .flex_col()
-                .gap_8()
+            kit::page("storage-resources")
                 .children(databases)
                 .children(volumes)
                 .into_any_element(),
@@ -562,6 +567,115 @@ impl DatabasesScreen {
         .into_any_element()
     }
 
+    pub(crate) fn heading(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let (_, _, id) = self.target?;
+        let chosen = self.chosen.as_ref()?;
+        let database = chosen
+            .databases
+            .read(cx)
+            .state()
+            .loaded()?
+            .iter()
+            .find(|database| database.id == id)?;
+        let names = loaded_services(chosen.services.read(cx).state());
+        let can_connect = names
+            .as_ref()
+            .is_some_and(|names| !ServiceName::offered(names).is_empty());
+        let mut commands =
+            database_actions(database, true, can_connect, &cx.weak_entity()).into_iter();
+        let mut actions = Vec::new();
+        if let Some(connect) = commands.next() {
+            let button = kit::button_of(
+                connect.id,
+                connect.label,
+                ButtonKind::Usual,
+                connect
+                    .unavailable
+                    .map_or(ButtonState::Ready, ButtonState::Off),
+                move |_, window, cx| (connect.invoke)(window, cx),
+            )
+            .named(connect.name);
+            actions.push(button.into_any_element());
+        }
+        let entries: Vec<_> = commands
+            .map(|action| (action.label.to_owned(), action.invoke))
+            .collect();
+        if !entries.is_empty() {
+            actions.push(
+                kit::more(
+                    "database-more",
+                    crate::model::text::row_actions(&database.spec.name),
+                    true,
+                    entries,
+                )
+                .into_any_element(),
+            );
+        }
+        actions.push(self.refresh_control(cx.entity()));
+        Some(
+            kit::detail_heading(
+                Kind::Database,
+                database.spec.name.clone(),
+                words::server(database),
+                actions,
+                cx,
+            )
+            .into_any_element(),
+        )
+    }
+
+    fn database_detail(&self, chosen: &Chosen, id: Id, cx: &Context<Self>) -> AnyElement {
+        let reload = chosen.databases.clone();
+        let names = loaded_services(chosen.services.read(cx).state());
+        kit::live(
+            "database-data",
+            chosen.databases.read(cx).state(),
+            kit::LiveText {
+                loading: words::LOADING,
+                empty: vec![words::DATABASE_GONE.into()],
+            },
+            move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
+            |databases| {
+                let Some(database) = databases.iter().find(|database| database.id == id) else {
+                    return kit::paragraphs("database-gone", vec![words::DATABASE_GONE.into()], cx)
+                        .into_any_element();
+                };
+                let mut rows = vec![
+                    kit::SettingRow::new("engine", "Engine", words::version(database)),
+                    kit::SettingRow::new(
+                        "connection",
+                        "Connection",
+                        words::connection(database, names.as_deref()),
+                    ),
+                ];
+                let problem = match words::disk(database) {
+                    Some(words::Disk::NearlyFull(used)) => Some(kit::page_note(
+                        "disk-almost-full",
+                        vec![used, words::NEARLY_FULL.into()],
+                        cx,
+                    )),
+                    Some(words::Disk::Roomy(used)) => {
+                        rows.push(kit::SettingRow::new("disk", "Disk space", used));
+                        None
+                    }
+                    None => None,
+                };
+                let services = names
+                    .as_ref()
+                    .filter(|names| !ServiceName::offered(names).is_empty())
+                    .is_none()
+                    .then(|| self.services_state(chosen, cx));
+                kit::page("database-page")
+                    .children(problem)
+                    .child(kit::setting_rows("database-settings", "Settings", rows, cx))
+                    .children(services)
+                    .into_any_element()
+            },
+            cx,
+        )
+        .into_any_element()
+    }
+
     fn databases_section(&self, chosen: &Chosen, cx: &Context<Self>) -> AnyElement {
         let names = loaded_services(chosen.services.read(cx).state());
         // Connecting needs a service to choose.
@@ -569,27 +683,16 @@ impl DatabasesScreen {
             .as_ref()
             .is_some_and(|names| !ServiceName::offered(names).is_empty());
         let this = cx.weak_entity();
-        let target = self.target.map(|(_, _, id)| id);
         let reload = chosen.databases.clone();
         let list = kit::live(
             "databases-data",
             chosen.databases.read(cx).state(),
             kit::LiveText {
                 loading: words::LOADING,
-                empty: target
-                    .map(|_| vec![words::DATABASE_GONE.into()])
-                    .unwrap_or_default(),
+                empty: Vec::new(),
             },
             move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
             |databases| {
-                if let Some(target) = target {
-                    if let Some(database) = databases.iter().find(|database| database.id == target)
-                    {
-                        return card(database, names.as_deref(), true, can_connect, &this, cx);
-                    }
-                    return kit::paragraphs("database-gone", vec![words::DATABASE_GONE.into()], cx)
-                        .into_any_element();
-                }
                 let cards: Vec<_> = databases
                     .iter()
                     .map(|database| {
@@ -608,10 +711,7 @@ impl DatabasesScreen {
             cx,
         );
         let services_state = (!can_connect).then(|| self.services_state(chosen, cx));
-        let content = div()
-            .flex()
-            .flex_col()
-            .gap_4()
+        let content = kit::column("storage-section-content", kit::Gap::Group)
             .child(list)
             .children(services_state);
         kit::wide_section("databases-section", words::LIST, content, cx).into_any_element()
@@ -644,10 +744,7 @@ impl DatabasesScreen {
             cx,
         );
         let services_state = (alone && services.is_none()).then(|| self.services_state(chosen, cx));
-        let content = div()
-            .flex()
-            .flex_col()
-            .gap_4()
+        let content = kit::column("storage-section-content", kit::Gap::Group)
             .child(list)
             .children(services_state);
         kit::wide_section("volumes-section", volume_words::LIST, content, cx).into_any_element()
@@ -792,10 +889,7 @@ fn card(
     }
     parts.extend([
         kit::joined(Kind::Service, service.ok(), nothing, cx).into_any_element(),
-        div()
-            .flex()
-            .flex_wrap()
-            .gap_2()
+        kit::line("database-actions", kit::Gap::Small)
             .children(actions)
             .into_any_element(),
     ]);
@@ -814,10 +908,7 @@ impl Render for DatabasesScreen {
             return super::signed_out(&self.session, cx);
         }
         let list = self.list(cx);
-        div()
-            .flex()
-            .flex_col()
-            .gap_6()
+        kit::page("storage")
             .children(
                 self.target
                     .is_none()

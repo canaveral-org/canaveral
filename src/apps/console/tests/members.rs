@@ -105,6 +105,8 @@ async fn an_owner_sees_the_members_and_the_audit(cx: &mut TestAppContext) {
         "Member not set up yet, Member",
         "Invited 15 December 2025",
         "Setup credential for Grace Example, Issued 15 December 2025",
+        "More for Grace Example",
+        "More for the setup credential for Grace Example",
         "Used 15 December 2025",
         "Setup credential for Member not set up yet, Issued 15 December 2025",
         words::EXPIRED,

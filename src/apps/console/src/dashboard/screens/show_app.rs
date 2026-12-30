@@ -6,8 +6,8 @@ use canaveral_sdk::types::{
     AppIcon, AppTile as Tile, Id, RouteResource, ServiceResource, ShownApp, ShownApps,
 };
 use gpui_kit::{
-    div, px, AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _,
-    Render, Styled as _, Subscription, WeakEntity, Window,
+    AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
+    Subscription, WeakEntity, Window,
 };
 
 use super::{
@@ -273,21 +273,17 @@ fn preview(values: &Values, targets: &[Target], cx: &App) -> AnyElement {
         notes: Vec::new(),
         problem: None,
     };
-    let said = |text: &str| kit::note("opens-note", vec![text.into()], cx).into_any_element();
+    let said =
+        |text: &str| kit::note_in_card("opens-note", vec![text.into()], cx).into_any_element();
     let note = match chosen(values, targets) {
         Some(Target::Address { .. }) => said(words::PUBLIC_WARNING),
         Some(Target::Port(_)) => said(words::PORT_NOTE),
         None => kit::problem("opens-note", &nothing_chosen(targets), cx).into_any_element(),
     };
     // As wide as a tile on the dashboard.
-    let tile = div()
-        .max_w(px(320.))
-        .child(preview.with("preview-tile", Vec::new(), None, cx))
-        .into_any_element();
-    div()
-        .flex()
-        .flex_col()
-        .gap_4()
+    let tile =
+        kit::app_preview(preview.with("preview-tile", Vec::new(), None, cx)).into_any_element();
+    kit::column("app-preview", kit::Gap::Group)
         .child(note)
         .child(kit::group("preview", words::PREVIEW, vec![tile], cx))
         .into_any_element()
@@ -456,19 +452,13 @@ impl Render for ServiceTile {
                 }),
             )
             .named(name(words::CLEAR, Some(app)));
-            div()
-                .flex()
-                .flex_col()
-                .gap_3()
+            kit::column("reported-app", kit::Gap::Related)
                 .child(kit::paragraphs("app-report", vec![report], cx))
                 .child(clear)
         });
         let waiting = reading
             .then(|| kit::paragraphs("app-reading", vec![words::READING_TARGETS.into()], cx));
-        div()
-            .flex()
-            .flex_col()
-            .gap_3()
+        kit::column("service-app", kit::Gap::Related)
             .children(report)
             .child(kit::paragraphs("app-tile", vec![text], cx))
             .child(kit::row("app-actions", buttons))

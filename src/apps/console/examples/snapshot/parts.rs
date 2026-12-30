@@ -54,8 +54,10 @@ enum Part {
     Address,
     Time,
     Heading,
+    DetailHeading,
     Note,
     Reads,
+    RetainedRead,
 }
 
 const PARTS: &[(Part, &str)] = &[
@@ -96,8 +98,10 @@ const PARTS: &[(Part, &str)] = &[
     (Part::Address, "Address"),
     (Part::Time, "Time"),
     (Part::Heading, "Heading"),
+    (Part::DetailHeading, "Detail heading"),
     (Part::Note, "Note"),
     (Part::Reads, "Empty, loading, nothing found and failed"),
+    (Part::RetainedRead, "Last read"),
 ];
 
 pub struct Parts {
@@ -231,17 +235,19 @@ impl Parts {
             }
             Part::Page => {
                 let body = kit::page("page")
-                    .child(
-                        kit::line("heading", Gap::Related)
-                            .child(kit::title("Projects"))
-                            .child(kit::button_of(
-                                "create",
-                                "New project",
-                                ButtonKind::Main,
-                                ButtonState::Ready,
-                                |_, _, _| {},
-                            )),
-                    )
+                    .child(kit::page_heading(
+                        "Projects",
+                        Vec::new(),
+                        (
+                            None,
+                            Some(kit::MainAction {
+                                id: "create",
+                                label: "New project",
+                                enabled: true,
+                                on_click: std::rc::Rc::new(|_, _| {}),
+                            }),
+                        ),
+                    ))
                     .child(detail("project-count", "4 projects"));
                 group = group.child(body);
             }
@@ -295,15 +301,17 @@ impl Parts {
             }
             Part::Grid => {
                 group = group
-                    .child(kit::wide_cards(
+                    .child(kit::grid(
                         "wide-card-example",
                         "Project cards",
                         vec![card("wide-example", "Example store")],
+                        kit::GridSize::Wide,
                     ))
-                    .child(kit::cards(
+                    .child(kit::grid(
                         "grid",
                         "Projects",
                         vec![card("one", "Website"), card("two", "Shop")],
+                        kit::GridSize::Standard,
                     ))
             }
             Part::Rows => {
@@ -346,7 +354,7 @@ impl Parts {
                 ))
             }
             Part::Details => {
-                group = group.child(kit::table(
+                group = group.child(kit::fields(
                     "details",
                     vec![
                         ("Name", "web".into()),
@@ -355,16 +363,18 @@ impl Parts {
                     ],
                     cx,
                 ));
-                group = group.child(kit::fields(
-                    "field-example",
-                    vec![("Type", "HTTPS".into())],
-                    cx,
-                ));
             }
             Part::Split => {
                 group = group.child(kit::split(
-                    detail("work", "Work"),
-                    Some(card("details", "Details")),
+                    card("work", "Project settings"),
+                    Some(kit::panel_navigation::index(
+                        "Settings sections",
+                        ["Name", "People"],
+                        0,
+                        false,
+                        |_, _, _| {},
+                        cx,
+                    )),
                 ));
                 group = group.child(kit::panel_navigation::index(
                     "Settings sections",
@@ -556,6 +566,19 @@ impl Parts {
                 ] {
                     group = group.child(kit::button_of(id, label, kind, state, |_, _, _| {}));
                 }
+                group = group
+                    .child(kit::inline_button(
+                        "renew",
+                        "Renew",
+                        ButtonState::Ready,
+                        |_, _, _| {},
+                    ))
+                    .child(kit::add_button(
+                        "add-volume",
+                        "Add a volume",
+                        ButtonState::Ready,
+                        |_, _, _| {},
+                    ));
                 let reason = "Only a project admin can edit.";
                 group = group.child(
                     kit::button_of(
@@ -597,16 +620,25 @@ impl Parts {
             }
             Part::Badge => group = group.child(kit::badge("badge", "Does not work yet", cx)),
             Part::SettingRows => {
-                group = group.child(kit::setting_rows(
+                let rows = kit::setting_rows(
                     "settings",
                     "Storage settings",
                     vec![
                         kit::SettingRow::new("disk", "Disk space", "40 GB")
                             .note("Available to every copy.")
                             .action("change-disk", "Change", Rc::new(|_, _| {})),
-                        kit::SettingRow::new("engine", "Engine", "PostgreSQL 18"),
+                        kit::SettingRow::with_value(
+                            "backend",
+                            "Sends to",
+                            kit::detail_link("open-backend", "Example API", Rc::new(|_, _| {})),
+                        ),
                     ],
                     cx,
+                );
+                group = group.child(kit::setting_card(
+                    "setting-card",
+                    "Storage settings",
+                    vec![rows.into_any_element()],
                 ));
             }
             Part::State => {
@@ -836,16 +868,15 @@ impl Parts {
             }
             Part::Copy => {
                 group = group
-                    .child(kit::SelectableCode {
-                        id: "output",
-                        name: "Last error",
-                        text: "Connection released".into(),
-                    })
-                    .child(kit::copy_button(
-                        "copy",
-                        "Connection released",
-                        "Copy the last error",
+                    .child(kit::copy_line(
+                        kit::SelectableCode {
+                            id: "output",
+                            name: "Last error",
+                            text: "Connection released".into(),
+                        },
+                        kit::copy_button("copy", "Connection released", "Copy the last error"),
                     ))
+                    .child(kit::secret_box("example-join-string-".repeat(16), cx));
             }
             Part::Person => {
                 group = group
@@ -899,7 +930,29 @@ impl Parts {
                         .head("address", cx),
                 )
             }
-            Part::Time => group = group.child(detail("time", "15 December 2025, 09:00 UTC")),
+            Part::Time => {
+                let now = 1_798_761_600;
+                group = group
+                    .child(kit::time_label("minutes", now - 12 * 60, now, cx))
+                    .child(kit::time_label("yesterday", now - 86_400, now, cx))
+                    .child(kit::time_label("date", now - 17 * 86_400, now, cx));
+            }
+            Part::DetailHeading => {
+                group = group.child(kit::detail_heading(
+                    Kind::Vm,
+                    "Builder",
+                    Some((Tone::Active, "Running".into())),
+                    vec![kit::button_of(
+                        "edit-builder",
+                        "Edit",
+                        ButtonKind::Usual,
+                        ButtonState::Ready,
+                        |_, _, _| {},
+                    )
+                    .into_any_element()],
+                    cx,
+                ));
+            }
             Part::Heading => {
                 group = group.child(kit::title("Projects")).child(kit::wide_section(
                     "section",
@@ -909,11 +962,23 @@ impl Parts {
                 ))
             }
             Part::Note => {
-                group = group.child(kit::note(
-                    "note",
-                    vec!["The files stay in the volume.".into()],
-                    cx,
-                ));
+                group = group
+                    .child(kit::page_note(
+                        "note",
+                        vec!["Volumes stay on their machine.".into()],
+                        cx,
+                    ))
+                    .child(kit::card(
+                        "note-card",
+                        "Volume details",
+                        None,
+                        vec![kit::note_in_card(
+                            "note",
+                            vec!["The files stay in the volume.".into()],
+                            cx,
+                        )
+                        .into_any_element()],
+                    ));
                 group = group
                     .child(kit::quiet_line(
                         "include",
@@ -981,6 +1046,31 @@ impl Parts {
                     cx,
                 ));
             }
+            Part::RetainedRead => {
+                let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_799_073_120);
+                let failed = canaveral_console::model::errors::Wording {
+                    field: None,
+                    what: "The cluster did not answer.".into(),
+                    then: "Try again in a moment.".into(),
+                };
+                group = group
+                    .child(kit::retained_read("reading", at, None, |_, _, _| {}))
+                    .child(kit::retained_read(
+                        "failed",
+                        at,
+                        Some(&failed),
+                        |_, _, _| {},
+                    ))
+                    .child(kit::button_of(
+                        "edit",
+                        "Change limits",
+                        ButtonKind::Main,
+                        ButtonState::Off(
+                            canaveral_console::model::text::frame::READ_BEFORE_CHANGES,
+                        ),
+                        |_, _, _| {},
+                    ));
+            }
         }
         group.into_any_element()
     }
@@ -1008,10 +1098,11 @@ impl Render for Parts {
             gpui_kit::div().child(
                 kit::page("catalogue-page")
                     .child(kit::title("Console parts"))
-                    .child(kit::wide_cards(
+                    .child(kit::grid(
                         "examples",
                         "Examples of the shared parts",
                         examples,
+                        kit::GridSize::Wide,
                     )),
             ),
         )

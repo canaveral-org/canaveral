@@ -1,20 +1,14 @@
-use canaveral_console::canvas::{ConnectionState, DisplayNode, Endpoint};
+use canaveral_console::{
+    canvas::{ConnectionState, DisplayNode, Endpoint},
+    model::text::databases as database_words,
+};
 
 use super::*;
 
 fn confirm_delete(cx: &mut TestAppContext, window: AnyWindowHandle, database: Id, name: &str) {
     click(cx, window, format!("delete-{database}"));
-    let label = "Type the name of the database to delete it";
-    for _ in 0..4 {
-        if common::focused(cx, window) == label {
-            cx.update_window(window, |_, window, cx| window.input(name, cx))
-                .unwrap();
-            click(cx, window, "submit");
-            return;
-        }
-        press(cx, window, &["tab"]);
-    }
-    panic!("the database name field is not reachable");
+    type_name_to_remove(cx, window, name);
+    click(cx, window, "submit");
 }
 
 fn block(cx: &mut TestAppContext, screen: &Entity<ProjectCanvas>, name: &str) -> BlockId {
@@ -146,6 +140,7 @@ async fn database_blocks_show_only_saved_connections_and_reuse_storage(cx: &mut 
     click(cx, window, format!("open-{orders_id}"));
     let route = Route::Database(parsed(LAB), parsed(PROJECT), orders_id);
     cx.update(|cx| assert_eq!(shell.read(cx).route(), route));
+    click(cx, window, "database-more");
     assert!(spoken(cx, window).contains("Disconnect"));
     let reads = volume_changes(&fixture, "listDatabases");
     assert_eq!(
@@ -201,7 +196,9 @@ async fn deleting_from_database_details_stages_only_on_the_canvas(cx: &mut TestA
         .api
         .reply("deleteDatabase", FakeResponse::new(200, deleting));
     shop.answer_lists(&fixture);
-    confirm_delete(cx, window, cache, "cache");
+    common::choose(cx, window, "database-more", database_words::DELETE);
+    type_name_to_remove(cx, window, "cache");
+    click(cx, window, "submit");
     let requests = volume_changes(&fixture, "deleteDatabase");
     assert_eq!(requests.len(), 1);
     assert!(requests[0].path.ends_with(common::CACHE));
@@ -497,7 +494,7 @@ async fn disconnecting_in_storage_applies_at_once_and_keeps_its_details_open(
         )
     });
     let before = volume_changes(&fixture, "listDatabases").len();
-    click(cx, window, format!("disconnect-{orders}"));
+    common::choose(cx, window, "database-more", database_words::DISCONNECT);
     fixture.api.reply(
         "bindDatabase",
         FakeResponse::new(200, json!({ "version": 5 })),
@@ -530,8 +527,9 @@ async fn disconnecting_in_storage_applies_at_once_and_keeps_its_details_open(
     let finished = spoken(cx, window);
     assert!(finished.contains("orders"), "{finished}");
     assert!(finished.contains("Not connected"), "{finished}");
-    cx.update_window(window, |_, window, _| {
-        assert!(window.try_find(format!("disconnect-{orders}")).is_none());
-    })
-    .unwrap();
+    click(cx, window, "database-more");
+    let menu = spoken(cx, window);
+    assert!(menu.contains(database_words::DELETE), "{menu}");
+    let disconnect = format!(r#""label": "{}""#, database_words::DISCONNECT);
+    assert!(!menu.contains(&disconnect), "{menu}");
 }

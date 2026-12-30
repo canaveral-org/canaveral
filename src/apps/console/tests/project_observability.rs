@@ -258,6 +258,35 @@ async fn project_logs_put_the_service_first_and_merge_by_time(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
+async fn project_log_time_and_service_wrap_above_the_output(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    listed(&fixture, 1);
+    answer_logs(&fixture);
+    let (window, shell) = sign_in(cx, &fixture).await;
+    visit(cx, window, &shell, logs());
+
+    for (width, height, text_size) in [(1058., 690., 100), (720., 480., 200)] {
+        cx.update(|cx| canaveral_console::kit::text_size::set(text_size, cx));
+        VisualTestContext::from_window(window, cx).simulate_resize(size(px(width), px(height)));
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let time = window.find("log-time").bounds();
+            let service = window.find("log-service").bounds();
+            let output = window.find("log-text").bounds();
+            assert_eq!(time.top(), service.top());
+            if text_size == 200 {
+                assert!(output.top() >= service.bottom());
+                assert_eq!(time.left(), output.left());
+            } else {
+                assert_eq!(time.top(), output.top());
+                assert!(output.left() >= service.right());
+            }
+        })
+        .unwrap();
+    }
+}
+
+#[gpui_kit::test]
 async fn more_than_eight_services_requires_a_choice_before_reading(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let ids = listed(&fixture, 24);
@@ -424,6 +453,24 @@ async fn searching_the_project_log_hides_nonmatches_and_keeps_trailing_space_out
     let tree = spoken(cx, window);
     assert!(tree.contains("worker-1  Earlier message"), "{tree}");
     assert!(!tree.contains("Message from the first service"), "{tree}");
+    press(cx, window, &["secondary-a"]);
+    cx.update_window(window, |_, window, cx| window.input("No such line", cx))
+        .unwrap();
+    settle(cx);
+    let tree = spoken(cx, window);
+    assert!(
+        tree.contains("No log lines match “No such line”."),
+        "{tree}"
+    );
+    press(cx, window, &["tab"]);
+    assert!(cx
+        .update_window(window, |_, window, _| {
+            window.find("clear-log-search").focused() == Some(true)
+        })
+        .unwrap());
+    press(cx, window, &["enter"]);
+    let tree = spoken(cx, window);
+    assert!(tree.contains("Message from the first service"), "{tree}");
 }
 
 #[gpui_kit::test]
@@ -515,12 +562,21 @@ async fn project_log_keeps_room_for_output(cx: &mut TestAppContext, silent: u64)
     let fixture = Fixture::signed_in();
     listed(&fixture, 1);
     let at = 1_798_500_000_000;
-    let line = common::log_line(at, "web", "stdout", "A whole line in the project log");
+    let earlier = if silent > 3 { 30 } else { 0 };
+    let mut lines = (0..earlier)
+        .map(|index| common::log_line(at + index, "web", "stdout", "Earlier output"))
+        .collect::<Vec<_>>();
+    lines.push(common::log_line(
+        at + earlier,
+        "web",
+        "stdout",
+        "A whole line in the project log",
+    ));
     let mut copies = vec![common::log_copy(
         0,
         NODE_ONE,
         "available",
-        vec![common::log_run(1, vec![line])],
+        vec![common::log_run(1, lines)],
     )];
     for copy in 1..=silent {
         let id = format!("cc000000-0000-4000-8000-{copy:012}");
@@ -557,9 +613,17 @@ async fn project_log_keeps_room_for_output(cx: &mut TestAppContext, silent: u64)
             })
             .expect("a log row is visible at the end");
         assert!(line.visible());
+        if silent > 3 {
+            let latest = window.find("latest-project-log-notice");
+            assert!(latest.visible());
+            assert!(latest.bounds().top() >= viewport.bottom());
+            assert!(latest.label().is_some_and(|note| note.contains("Copy 6")));
+        }
         assert!(viewport.size.height > px(0.));
+        let id = line.path().last().expect("a log row has an id").clone();
+        let row = window.within(id);
         assert!(
-            window.find("log-service").bounds().bottom() <= window.find("log-text").bounds().top(),
+            row.find("log-service").bounds().bottom() <= row.find("log-text").bounds().top(),
             "the message uses the full width in a short log"
         );
         assert!(
@@ -624,9 +688,11 @@ async fn unread_failed_and_refused_charts_do_not_describe_measurements(cx: &mut 
     use canaveral_sdk::ErrorCode;
 
     let fixture = Fixture::signed_in();
-    listed(&fixture, 1);
+    let ids = listed(&fixture, 1);
     let reading = fixture.api.reply_later("getServiceMetrics");
     let (window, shell) = sign_in(cx, &fixture).await;
+    cx.update(|cx| canaveral_console::kit::text_size::set(200, cx));
+    VisualTestContext::from_window(window, cx).simulate_resize(size(px(1000.), px(720.)));
     cx.update_window(window, |_, window, cx| {
         shell.update(cx, |shell, cx| shell.go_to(charts(), window, cx));
         window.render_frame(cx);
@@ -656,17 +722,33 @@ async fn unread_failed_and_refused_charts_do_not_describe_measurements(cx: &mut 
             assert!(!tree.contains(fake), "{fake}: {tree}");
         }
     };
+    let id = format!("charts-{}", ids[0]);
+    let height = |cx: &mut TestAppContext| {
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window
+                .find(gpui_kit::ElementId::Name(id.clone().into()))
+                .bounds()
+                .size
+                .height
+        })
+        .unwrap()
+    };
     check(cx, words::USE_LOADING);
+    let reserved = height(cx);
+    assert!(reserved > px(150.));
     reading.send(FakeResponse::problem(503, "unavailable"));
     settle(cx);
     check(cx, "Try again");
+    assert_eq!(height(cx), reserved);
     fixture.api.reply(
         "getServiceMetrics",
         FakeResponse::problem(403, "permission_denied"),
     );
-    click(cx, window, "reload");
+    common::click_far(cx, window, "reload");
     settle(cx);
     check(cx, errors::code(&ErrorCode::PermissionDenied).what.as_ref());
+    assert_eq!(height(cx), reserved);
 }
 
 fn fail_services(fixture: &Fixture, cx: &mut TestAppContext) {
@@ -701,6 +783,42 @@ async fn a_failed_services_refresh_keeps_project_logs_and_charts(cx: &mut TestAp
     let chart = spoken(cx, window);
     assert!(chart.contains("Try again"), "{chart}");
     assert!(chart.contains("Processor"), "{chart}");
+}
+
+#[gpui_kit::test]
+async fn the_retry_and_age_of_retained_metrics_are_above_the_charts(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    listed(&fixture, 1);
+    fixture.api.reply(
+        "getServiceMetrics",
+        FakeResponse::new(200, common::healthy_use()),
+    );
+    let (window, shell) = sign_in(cx, &fixture).await;
+    visit(cx, window, &shell, charts());
+
+    fixture.api.reply(
+        "getServiceMetrics",
+        FakeResponse::problem(503, "unavailable"),
+    );
+    cx.executor().advance_clock(std::time::Duration::from_secs(
+        canaveral_console::model::usage::STEP.into(),
+    ));
+    settle(cx);
+
+    assert_eq!(count(&fixture, "getServiceMetrics"), 2);
+
+    let tree = spoken(cx, window);
+    assert!(tree.contains("These numbers are not of now."), "{tree}");
+    assert!(tree.contains("Processor"), "{tree}");
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let age = window.find("last-measurements").bounds();
+        let retry = window.find("reload").bounds();
+        let chart = window.within("processor").find("axis-now").bounds();
+        assert!(age.bottom() < chart.top(), "{age:?}, {chart:?}");
+        assert!(retry.bottom() < chart.top(), "{retry:?}, {chart:?}");
+    })
+    .unwrap();
 }
 
 #[gpui_kit::test]

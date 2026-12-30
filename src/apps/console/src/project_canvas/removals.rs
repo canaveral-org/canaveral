@@ -231,6 +231,12 @@ impl ProjectCanvas {
         };
         let mut note = self.removal_requirements(thing, cx);
         let mut intro = text::REMOVAL_WAITS;
+        let mut lost = match thing {
+            Thing::Secret(_) => secret_words::DELETE_INTRO,
+            _ => text::removal_effect(thing),
+        }
+        .to_owned();
+        let mut kept = None;
         if let Thing::Volume(id) = thing {
             intro = volume_words::REMOVE_INTRO;
             let Some(volume) = self
@@ -241,12 +247,10 @@ impl ProjectCanvas {
             else {
                 return;
             };
-            note.extend(volume_words::removing(&block.label, volume));
+            note.push(volume_words::size(volume));
+            lost = volume_words::removing(volume);
+            kept = Some(volume_words::SNAPSHOTS_STAY);
         }
-        let lost = match thing {
-            Thing::Secret(_) => secret_words::DELETE_INTRO,
-            _ => text::removal_effect(thing),
-        };
         let mut form = Form {
             note,
             ..Form::default()
@@ -266,8 +270,8 @@ impl ProjectCanvas {
         .losing_data(
             kit::Removal {
                 name: block.label.clone(),
-                lost: lost.into(),
-                kept: None,
+                lost,
+                kept,
             },
             &mut form,
         );

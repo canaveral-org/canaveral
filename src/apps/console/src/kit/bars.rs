@@ -8,10 +8,7 @@ use gpui_kit::{
     anchored,
     base::{A11yDisabledExt as _, ObservedElement},
     canvas,
-    component::{
-        button::{Button, ButtonVariants as _},
-        ActiveTheme as _, Disableable as _, StyledExt as _,
-    },
+    component::{ActiveTheme as _, StyledExt as _},
     deferred, div, point,
     prelude::FluentBuilder as _,
     px, AnyElement, App, AppContext as _, Bounds, ClickEvent, Div, FocusHandle, Hsla,
@@ -20,7 +17,10 @@ use gpui_kit::{
     Styled as _, TestSupportExt as _, Window,
 };
 
-use crate::model::{look::Tone, text::frame};
+use crate::model::{
+    look::{Kind, Tone},
+    text::frame,
+};
 
 use super::{
     arrows,
@@ -575,15 +575,58 @@ pub(crate) fn log_inset(content: impl IntoElement) -> Div {
         .min_h_0()
 }
 
+/// The head of one resource: its kind, name and current state, then its actions.
+pub fn detail_heading(
+    kind: Kind,
+    name: impl Into<SharedString>,
+    standing: Option<(Tone, String)>,
+    actions: Vec<AnyElement>,
+    cx: &App,
+) -> impl IntoElement {
+    let identity = super::line("detail-identity", super::Gap::Related)
+        .flex_grow(1.)
+        .child(
+            Symbol::Kind(kind)
+                .icon()
+                .size(measure::ICON_LARGE)
+                .flex_none()
+                .text_color(super::kind_color(kind, cx)),
+        )
+        .child(div().min_w_0().child(super::title(name)))
+        .children(
+            standing.map(|(tone, words)| super::status("detail-state", tone, words, cx).wraps()),
+        );
+    super::line("detail-heading", super::Gap::Related)
+        .justify_between()
+        .child(identity)
+        .children(
+            (!actions.is_empty())
+                .then(|| super::line("detail-actions", super::Gap::Small).children(actions)),
+        )
+}
+
+/// How much height a page's heading takes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HeadingSpace {
+    Usual,
+    /// A low window, where the space above the name goes to what is below it.
+    Low,
+    /// One small line, for a page that needs every other line of a low window.
+    Line,
+}
+
 pub(crate) fn screen_heading(
     name: String,
     place: Vec<AnyElement>,
     actions: (Option<AnyElement>, Option<MainAction>),
     tabs: Option<AnyElement>,
     in_project: bool,
-    compact: bool,
+    space: HeadingSpace,
+    detail: Option<AnyElement>,
 ) -> impl IntoElement {
-    let title = if compact {
+    let title = if let Some(detail) = detail {
+        detail
+    } else if space == HeadingSpace::Line {
         div()
             .id("screen-title")
             .test_support()
@@ -604,7 +647,11 @@ pub(crate) fn screen_heading(
         .flex_col()
         .gap(measure::SM)
         .px(screen_gutter(in_project))
-        .pt(if compact { measure::XS } else { measure::LG })
+        .pt(match space {
+            HeadingSpace::Usual => measure::LG,
+            HeadingSpace::Low => measure::SM,
+            HeadingSpace::Line => measure::XS,
+        })
         .child(title)
         .children(tabs)
 }
@@ -832,32 +879,40 @@ pub(crate) fn side_bar(
         .w(width)
         .min_h_0()
         .children(cluster)
-        .child(super::scrolling(
-            "places-area",
-            div().flex().flex_col().items_center().child(
-                div()
-                    .id("places")
-                    .role(Role::TabList)
-                    .aria_label(name)
-                    .aria_orientation(Orientation::Vertical)
-                    .on_key_down(walk)
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(if short_project_rail {
-                        measure::XS
-                    } else {
-                        INSET
-                    })
-                    .pt(if narrow && !short_project_rail {
-                        measure::LG
-                    } else {
-                        measure::SM
-                    })
-                    .pb(INSET)
-                    .children(places),
-            ),
-        ))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .overflow_hidden()
+                .child(super::scrolling(
+                    "places-area",
+                    div().flex().flex_col().items_center().child(
+                        div()
+                            .id("places")
+                            .role(Role::TabList)
+                            .aria_label(name)
+                            .aria_orientation(Orientation::Vertical)
+                            .on_key_down(walk)
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .gap(if short_project_rail {
+                                measure::XS
+                            } else {
+                                INSET
+                            })
+                            .pt(if narrow && !short_project_rail {
+                                measure::LG
+                            } else {
+                                measure::SM
+                            })
+                            .pb(INSET)
+                            .children(places),
+                    ),
+                )),
+        )
         .child(
             div()
                 .relative()
@@ -1017,6 +1072,28 @@ pub(crate) fn top_bar(
 
 /// The screens inside one place, as words. The current one has a surface.
 pub fn tabs(name: &'static str, places: Vec<Place>, window: &Window, cx: &App) -> impl IntoElement {
+    if places.len() > 1 && super::is_low(window, cx) && super::is_narrow(window, cx) {
+        let current = places.iter().position(|place| place.current);
+        let options = places
+            .iter()
+            .map(|place| super::Pick {
+                label: place.title.into(),
+                refused: None,
+            })
+            .collect();
+        return super::menu::pick_on_edge(
+            "screen-views",
+            name,
+            options,
+            current,
+            move |index, window, cx| {
+                if let Some(place) = places.get(index) {
+                    (place.on_select)(window, cx);
+                }
+            },
+        )
+        .into_any_element();
+    }
     let stop = stop(&places, window);
     let walk = walk(&places, Orientation::Horizontal);
     let places = places.into_iter().enumerate().map(move |(index, place)| {
@@ -1042,6 +1119,7 @@ pub fn tabs(name: &'static str, places: Vec<Place>, window: &Window, cx: &App) -
         .gap_x(super::measure::XL)
         .gap_y(super::measure::XS)
         .children(places)
+        .into_any_element()
 }
 
 /// The one thing that a screen is most often opened to do.
@@ -1055,21 +1133,26 @@ pub struct MainAction {
 impl MainAction {
     fn render(self) -> impl IntoElement {
         let on_click = self.on_click;
-        Button::new(self.id)
-            .primary()
-            .label(self.label)
-            .disabled(!self.enabled)
-            .on_click(move |_, window, cx| on_click(window, cx))
+        super::button_of(
+            self.id,
+            self.label,
+            super::ButtonKind::Main,
+            super::ButtonState::available(self.enabled, frame::ACTION_UNAVAILABLE),
+            move |_, window, cx| on_click(window, cx),
+        )
+        .stretch()
     }
 }
 
 /// A screen's heading, filters and main action, inside the work surface.
-pub(crate) fn heading(
+pub fn heading(
     title: impl Into<SharedString>,
     place: Vec<AnyElement>,
     (tools, action): (Option<AnyElement>, Option<MainAction>),
 ) -> impl IntoElement {
     div()
+        .id("page-heading")
+        .test_support()
         .flex()
         .flex_none()
         .flex_wrap()
@@ -1078,22 +1161,22 @@ pub(crate) fn heading(
         .min_h(measure::BAR_BUTTON)
         .child(
             div()
-                .flex_auto()
-                .flex_shrink(0.)
+                .flex_none()
+                // Give spare width to the title when the action shares its line.
+                // An action on a line of its own can then fill that line.
+                .flex_grow(measure::HEADING_GROW)
+                .min_w_0()
                 .max_w_full()
-                .truncate()
                 .child(super::title(title)),
         )
         .children(place)
-        .children((tools.is_some() || action.is_some()).then(|| {
+        .children(tools)
+        .children(action.map(|action| {
             div()
-                .ml_auto()
                 .flex_none()
-                .flex()
-                .items_center()
-                .gap(measure::SM)
-                .children(tools)
-                .children(action.map(MainAction::render))
+                .flex_grow_1()
+                .min_w_0()
+                .child(action.render())
         }))
 }
 

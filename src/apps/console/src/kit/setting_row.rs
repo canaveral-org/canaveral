@@ -2,8 +2,8 @@
 
 use gpui_kit::{
     base::ElementExt as _, div, AnyElement, App, ElementId, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, TestSupportExt as _, Window,
+    Length, ParentElement as _, Pixels, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
 };
 
 use super::{look::hsla, measure, palette, OnSelect};
@@ -16,6 +16,24 @@ pub struct SettingRow {
     plain_text: Option<SharedString>,
     note: Option<SharedString>,
     action: Option<(ElementId, &'static str, OnSelect)>,
+    other_actions: Vec<super::RowAction>,
+    below: Option<AnyElement>,
+}
+
+/// The least width of a name and of what stands beside it. What does not fit in
+/// the row together goes below its name.
+struct Columns {
+    name: Length,
+    value: Length,
+}
+
+impl Columns {
+    fn on_page() -> Self {
+        Self {
+            name: measure::SETTING_NAME_WIDE.into(),
+            value: measure::SETTING_CONTENT.into(),
+        }
+    }
 }
 
 impl SettingRow {
@@ -52,6 +70,8 @@ impl SettingRow {
             plain_text: None,
             note: None,
             action: None,
+            other_actions: Vec::new(),
+            below: None,
         }
     }
 
@@ -75,11 +95,20 @@ impl SettingRow {
         self
     }
 
-    fn render(self, ruled: bool, width: Pixels, window: &Window, cx: &App) -> impl IntoElement {
-        let palette = palette(cx);
-        let edge = hsla(palette.edge);
-        let ink = hsla(palette.ink);
-        let hover = hsla(palette.hover);
+    /// The less frequent actions for this setting, in one menu.
+    pub fn other_actions(mut self, actions: Vec<super::RowAction>) -> Self {
+        self.other_actions = actions;
+        self
+    }
+
+    /// More about this setting below its value and any controls.
+    pub fn below(mut self, content: impl IntoElement) -> Self {
+        self.below = Some(content.into_any_element());
+        self
+    }
+
+    /// The columns in a panel as wide as this, which has less room for names.
+    fn columns_in_panel(&self, width: Pixels, window: &Window, cx: &App) -> Columns {
         let rem = measure::rem_size(cx);
         let at = |size: gpui_kit::Rems| size.to_pixels(rem);
         let name_width = if width > at(measure::SETTING_WRAP) {
@@ -113,6 +142,22 @@ impl SettingRow {
                     .plain_text
                     .as_ref()
                     .is_some_and(|text| measure_text(text) > width - name_width - action_width));
+        Columns {
+            name: if stacked { width } else { name_width }.into(),
+            value: if stacked || !named {
+                width
+            } else {
+                width - name_width
+            }
+            .into(),
+        }
+    }
+
+    fn render(self, ruled: bool, columns: Columns, cx: &App) -> impl IntoElement {
+        let palette = palette(cx);
+        let edge = hsla(palette.edge);
+        let ink = hsla(palette.ink);
+        let hover = hsla(palette.hover);
         let action = self.action.map(|(id, label, invoke)| {
             let surface = div()
                 .text_size(measure::BODY)
@@ -133,6 +178,17 @@ impl SettingRow {
                 surface,
                 move |_, window, cx| invoke(window, cx),
             ))
+        });
+        let menu = (!self.other_actions.is_empty()).then(|| {
+            let id = ElementId::Name(format!("actions-{}", self.id).into());
+            let label = crate::model::text::row_actions(&self.name);
+            // Beside the first line, although the button is higher than it.
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .h(measure::SETTING_LINE)
+                .child(super::menu::row_actions(id, label, self.other_actions))
         });
 
         div()
@@ -159,13 +215,13 @@ impl SettingRow {
                     .h(measure::EDGE)
                     .bg(edge)
             }))
-            .children(named.then(|| {
+            .children((!self.name.is_empty()).then(|| {
                 div()
                     .id("setting-name")
                     .test_support()
                     .flex_none()
                     .min_w_0()
-                    .w(if stacked { width } else { name_width })
+                    .w(columns.name)
                     .max_w_full()
                     .pr(measure::LG)
                     .child(self.name)
@@ -174,11 +230,7 @@ impl SettingRow {
                 div()
                     .flex()
                     .flex_grow(1.)
-                    .flex_basis(if stacked || !named {
-                        width
-                    } else {
-                        width - name_width
-                    })
+                    .flex_basis(columns.value)
                     .max_w_full()
                     .min_w_0()
                     .items_start()
@@ -192,13 +244,22 @@ impl SettingRow {
                             .child(div().id("setting-value").test_support().child(self.value))
                             .children(self.note.map(|note| {
                                 div()
+                                    .id("setting-note")
+                                    .test_support()
+                                    .role(Role::Label)
+                                    .aria_label(note.clone())
                                     .text_size(measure::DETAIL)
                                     .line_height(measure::SETTING_NOTE_LINE)
                                     .text_color(hsla(palette.quiet))
                                     .child(note)
                             })),
                     )
-                    .children(action),
+                    .children(action)
+                    .children(menu),
+            )
+            .children(
+                self.below
+                    .map(|below| div().flex_none().w_full().pt(measure::LG).child(below)),
             )
     }
 }
@@ -209,30 +270,50 @@ pub fn setting_rows(
     name: impl Into<SharedString>,
     rows: Vec<SettingRow>,
     _: &App,
-) -> impl IntoElement {
+) -> SettingRows {
     SettingRows {
         id: id.into(),
         name: name.into(),
         rows,
+        in_panel: false,
     }
 }
 
 #[derive(IntoElement)]
-struct SettingRows {
+pub struct SettingRows {
     id: ElementId,
     name: SharedString,
     rows: Vec<SettingRow>,
+    in_panel: bool,
+}
+
+impl SettingRows {
+    /// Keeps a name and its value on one line in the narrow width of a panel.
+    pub fn in_panel(self) -> Self {
+        Self {
+            in_panel: true,
+            ..self
+        }
+    }
 }
 
 impl RenderOnce for SettingRows {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let initial = window
-            .viewport_size()
-            .width
-            .min(measure::SETTING_ROWS.to_pixels(window.rem_size()));
-        let measured = window.use_keyed_state(self.id.clone(), cx, move |_, _| initial);
-        let width = *measured.read(cx);
-        div()
+        let measured = self.in_panel.then(|| {
+            let initial = window
+                .viewport_size()
+                .width
+                .min(measure::SETTING_ROWS.to_pixels(window.rem_size()));
+            window.use_keyed_state(self.id.clone(), cx, move |_, _| initial)
+        });
+        let width = measured.as_ref().map(|measured| *measured.read(cx));
+        let rows = self.rows.into_iter().enumerate().map(|(index, row)| {
+            let columns = width.map_or_else(Columns::on_page, |width| {
+                row.columns_in_panel(width, window, cx)
+            });
+            row.render(index > 0, columns, cx)
+        });
+        let list = div()
             .id(self.id)
             .test_support()
             .role(Role::Table)
@@ -241,20 +322,20 @@ impl RenderOnce for SettingRows {
             .flex_col()
             .w_full()
             .max_w(measure::SETTING_ROWS)
-            .children(
-                self.rows
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, row)| row.render(index > 0, width, window, cx)),
-            )
-            .on_prepaint(move |bounds, window, cx| {
-                if bounds.size.width != *measured.read(cx) {
-                    window.defer(cx, move |window, cx| {
-                        measured.update(cx, |width, _| *width = bounds.size.width);
-                        window.refresh();
-                    });
-                }
-            })
+            .children(rows);
+        match measured {
+            None => list.into_any_element(),
+            Some(measured) => list
+                .on_prepaint(move |bounds, window, cx| {
+                    if bounds.size.width != *measured.read(cx) {
+                        window.defer(cx, move |window, cx| {
+                            measured.update(cx, |width, _| *width = bounds.size.width);
+                            window.refresh();
+                        });
+                    }
+                })
+                .into_any_element(),
+        }
     }
 }
 
@@ -269,30 +350,60 @@ mod tests {
 
     use super::*;
 
-    struct Example;
+    struct Example {
+        in_panel: bool,
+    }
 
     impl Render for Example {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            crate::kit::detail_panel::detail_content(
-                setting_rows(
-                    "example",
-                    "Settings",
-                    vec![SettingRow::new("disk", "Disk space", "40 GB")
-                        .note("Available to every copy.")
-                        .action("change-disk", "Change", Rc::new(|_, _| {}))],
-                    cx,
-                )
-                .into_any_element(),
-            )
+            let rows = setting_rows(
+                "example",
+                "Settings",
+                vec![SettingRow::new("disk", "Disk space", "40 GB")
+                    .note("Available to every copy.")
+                    .action("change-disk", "Change", Rc::new(|_, _| {}))],
+                cx,
+            );
+            if self.in_panel {
+                crate::kit::detail_panel::detail_content(rows.in_panel().into_any_element())
+                    .into_any_element()
+            } else {
+                crate::kit::inset(rows).into_any_element()
+            }
         }
     }
 
     #[gpui_kit::test]
-    async fn a_setting_shares_a_baseline_and_wraps_under_its_name(cx: &mut TestAppContext) {
+    async fn a_setting_on_a_page_shares_a_baseline_and_wraps_under_its_name(
+        cx: &mut TestAppContext,
+    ) {
+        let widths = [(1000., 200.), (528., 200.), (527., 0.)];
+        a_setting_fits(false, &widths, cx).await;
+    }
+
+    #[gpui_kit::test]
+    async fn a_setting_in_a_panel_shares_a_baseline_and_wraps_under_its_name(
+        cx: &mut TestAppContext,
+    ) {
+        let widths = [
+            (1000., 200.),
+            (529., 200.),
+            (528., 120.),
+            (328., 120.),
+            (327., 0.),
+        ];
+        a_setting_fits(true, &widths, cx).await;
+    }
+
+    /// Draws the row at each width, where the value stands this far from the
+    /// name, or below it at none.
+    async fn a_setting_fits(in_panel: bool, widths: &[(f32, f32)], cx: &mut TestAppContext) {
         let (window, _) = cx
             .update(|cx| {
                 crate::kit::init(cx);
-                gpui_kit::open_window(crate::window_options(), cx, |_, cx| cx.new(|_| Example))
+                gpui_kit::open_window(crate::window_options(), cx, move |_, cx| {
+                    cx.new(move |_| Example { in_panel })
+                })
             })
             .await
             .unwrap();
@@ -300,13 +411,7 @@ mod tests {
         for percent in [100, 200] {
             cx.update(|cx| crate::kit::text_size::set(percent, cx));
             let scale = f32::from(percent) / 100.;
-            for (width, offset) in [
-                (1000., 200.),
-                (529., 200.),
-                (528., 120.),
-                (328., 120.),
-                (327., 0.),
-            ] {
+            for &(width, offset) in widths {
                 visual.simulate_resize(size(px(width * scale), px(480. * scale)));
                 cx.update_window(window, |_, window, cx| window.render_frame(cx))
                     .unwrap();
