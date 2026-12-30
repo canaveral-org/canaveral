@@ -12,6 +12,7 @@ use super::{
 };
 use crate::{
     api::{self, live},
+    kit,
     model::{errors, secrets, text::secrets as words},
 };
 
@@ -104,22 +105,25 @@ pub fn delete(
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<ChangeDialog> {
+    let mut form = Form::default();
     let mut change = Change::new(
         words::DELETE_TITLE,
-        words::DELETE_INTRO,
+        "",
         Vec::new(),
         words::DELETE,
         Box::new(move |_, cx| {
             let reload = reload.clone();
             api::delete_secret(place, version, move |cx| reload(cx), cx)
         }),
+    )
+    .losing_data(
+        kit::Removal {
+            name,
+            lost: words::DELETE_INTRO.into(),
+            kept: Some(words::DELETE_KEPT),
+        },
+        &mut form,
     );
     change.describe = errors::describe_secret_change;
-    let form = Form {
-        note: vec![name],
-        ..Form::default()
-    };
-    let dialog = change_dialog::open_versioned(change, form, window, cx);
-    change_dialog::destructive(&Some(dialog.downgrade()), cx);
-    dialog
+    change_dialog::open_versioned(change, form, window, cx)
 }

@@ -15,8 +15,11 @@ pub const DATABASE_GONE: &str = "This database is no longer listed in the projec
 pub const EMPTY: &str = "Nothing is stored here yet";
 pub const EMPTY_THEN: &str = "New database makes a PostgreSQL or SQLite database. Volumes, where services keep their files, show here too.";
 pub const REFRESH_NAME: &str = "Read the databases, volumes and services again";
+pub const WRITE_REFUSED: &str = "Only project admins can change this database.";
+pub const SERVICE_REQUIRED: &str = "A service must be available before you can connect it.";
 
 /// What to do about a disk that is nearly full.
+pub const DISK_NEARLY_FULL: &str = "Nearly full";
 pub const NEARLY_FULL: &str = "The disk is nearly full. Remove data you do not need: a database with a full disk stops accepting changes.";
 
 pub const SERVICES_LOADING: &str = "Loading the project's services…";
@@ -52,9 +55,8 @@ pub const STOP_INTRO: &str = "Services cannot use the database until it is start
 
 pub const DELETE: &str = "Delete";
 pub const DELETE_TITLE: &str = "Delete the database";
-pub const DELETE_INTRO: &str =
-    "This deletes the database and all its data. It cannot be undone. Snapshots made of it stay.";
-pub const DELETE_NAME: &str = "Type the name of the database to delete it";
+pub const DELETE_INTRO: &str = "This deletes the database and all its data. It cannot be undone.";
+pub const DELETE_KEPT: &str = "Snapshots made of it stay.";
 pub const DELETE_SUBMIT: &str = "Delete database and data";
 
 /// What starting this database does.
@@ -140,6 +142,27 @@ pub fn server(database: &DatabaseResource) -> Option<(Tone, String)> {
         None => phase,
     };
     Some((tone, words))
+}
+
+pub(crate) fn row_state(database: &DatabaseResource, nearly_full: bool) -> Option<(Tone, String)> {
+    use crate::model::storage_state::{worst, Severity};
+
+    let server = server(database).map(|(tone, words)| {
+        let severity = match database.status.as_ref().map(|status| &status.phase) {
+            Some(DatabaseStatusPhase::NotReady) => Severity::Unavailable,
+            Some(
+                DatabaseStatusPhase::Stopping
+                | DatabaseStatusPhase::Stopped
+                | DatabaseStatusPhase::Deleting,
+            ) => Severity::GoingAway,
+            Some(DatabaseStatusPhase::Starting) => Severity::Changing,
+            _ => Severity::Other,
+        };
+        (severity, tone, words)
+    });
+    let capacity =
+        nearly_full.then(|| (Severity::NearlyFull, Tone::Warning, DISK_NEARLY_FULL.into()));
+    worst(server.into_iter().chain(capacity))
 }
 
 pub const NOT_CONNECTED: &str = "Not connected";

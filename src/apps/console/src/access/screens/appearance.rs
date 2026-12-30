@@ -1,20 +1,19 @@
 //! The appearance of this Console, with a place to try colours before keeping them.
 
+use crate::kit::{ButtonKind, ButtonState};
 use gpui_kit::{
-    div, rgb, App, AppContext as _, Context, Div, ElementId, Entity, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, ScrollHandle,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
+    div, App, AppContext as _, Context, ElementId, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, ScrollHandle, StatefulInteractiveElement as _, Window,
 };
 
 use crate::{
     kit::{
-        self, points,
+        self,
         theme::{self, Said},
-        Field,
+        Field, Gap, MainAction,
     },
     model::{
-        look::Tone,
-        palette::{Appearance, Palette},
+        palette::Appearance,
         text::{appearance as words, CANCEL, TRY_AGAIN},
         themes::{BuiltIn, Choice, Mode, Theme, ThemeError},
     },
@@ -24,6 +23,17 @@ use crate::{
 pub struct AppearanceScreen;
 
 impl AppearanceScreen {
+    pub fn main_action(this: &Entity<Self>) -> MainAction {
+        let this = this.clone();
+        MainAction {
+            id: "make-theme",
+            label: words::ADD,
+            enabled: true,
+            on_click: std::rc::Rc::new(move |window, cx| {
+                this.update(cx, |this, cx| this.open(Edit::New, window, cx));
+            }),
+        }
+    }
     fn open(&mut self, edit: Edit, window: &mut Window, cx: &mut Context<Self>) {
         let title = match edit {
             Edit::New => words::ADD,
@@ -47,12 +57,22 @@ impl AppearanceScreen {
                     kit::row(
                         "theme-form-actions",
                         vec![
-                            kit::button("cancel-theme", CANCEL, |_, window, cx| {
-                                kit::close_dialog(window, cx)
-                            })
+                            kit::button_of(
+                                "cancel-theme",
+                                CANCEL,
+                                ButtonKind::Usual,
+                                ButtonState::Ready,
+                                |_, window, cx| kit::close_dialog(window, cx),
+                            )
                             .into_any_element(),
-                            kit::main_action("save-theme", words::SAVE, true, save)
-                                .into_any_element(),
+                            kit::button_of(
+                                "save-theme",
+                                words::SAVE,
+                                ButtonKind::Main,
+                                ButtonState::Ready,
+                                save,
+                            )
+                            .into_any_element(),
                         ],
                     )
                     .into_any_element()
@@ -90,34 +110,11 @@ impl AppearanceScreen {
                 let name = item.name().to_owned();
                 let palette = theme::derive(&item, kit::system::contrast(cx)).palette;
                 let selected = choice == chosen;
-                let current = kit::palette(cx);
-                let surface = div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .w(points(150.))
-                    .max_w_full()
-                    .p_2()
-                    .rounded_lg()
-                    .border_1()
-                    .border_color(rgb(if selected {
-                        current.focus
-                    } else {
-                        current.control_edge
-                    }
-                    .0))
-                    .bg(rgb(if selected {
-                        current.selected
-                    } else {
-                        current.raised
-                    }
-                    .0))
-                    .child(swatch(&palette))
-                    .child(div().child(name.clone()));
-                kit::pressable(
+                kit::theme_preview::tile(
                     id,
                     name.clone(),
-                    surface,
+                    &palette,
+                    selected,
                     cx.listener(move |_, _, _, cx| {
                         let (item, name) = (item.clone(), name.clone());
                         theme::change(cx, move |themes| {
@@ -129,15 +126,15 @@ impl AppearanceScreen {
                         });
                         cx.notify();
                     }),
+                    cx,
                 )
-                .chosen(selected)
             })
             .collect::<Vec<_>>();
         let heading = words::theme_heading(appearance);
         kit::wide_section(
             heading,
             heading,
-            div().flex().flex_wrap().gap_3().children(cards),
+            kit::line("theme-choices", Gap::Related).children(cards),
             cx,
         )
     }
@@ -146,25 +143,25 @@ impl AppearanceScreen {
         let actions = kit::row(
             "theme-actions",
             vec![
-                kit::button(
-                    "make-theme",
-                    words::ADD,
-                    cx.listener(|this, _, window, cx| {
-                        this.open(Edit::New, window, cx);
-                    }),
-                )
-                .into_any_element(),
-                kit::button(
+                kit::button_of(
                     "import-theme",
                     words::IMPORT,
+                    ButtonKind::Usual,
+                    ButtonState::Ready,
                     cx.listener(|this, _, window, cx| {
                         this.open(Edit::Import, window, cx);
                     }),
                 )
                 .into_any_element(),
-                kit::button("copy-shown-theme", words::COPY, |_, _, cx| {
-                    copy(&theme::choices(cx).chosen(theme::shown(cx)), cx);
-                })
+                kit::button_of(
+                    "copy-shown-theme",
+                    words::COPY,
+                    ButtonKind::Usual,
+                    ButtonState::Ready,
+                    |_, _, cx| {
+                        copy(&theme::choices(cx).chosen(theme::shown(cx)), cx);
+                    },
+                )
                 .into_any_element(),
             ],
         );
@@ -178,37 +175,40 @@ impl AppearanceScreen {
                 let (edited, deleted) = (item.clone(), item.clone());
                 let mut row = vec![div().child(name.clone()).into_any_element()];
                 row.push(
-                    kit::action(
+                    kit::button_of(
                         ("edit-theme", index),
                         words::EDIT,
-                        Some(words::for_theme(words::EDIT, &name)),
-                        true,
+                        ButtonKind::Usual,
+                        ButtonState::Ready,
                         cx.listener(move |this, _, window, cx| {
                             this.open(Edit::Existing(edited.clone()), window, cx)
                         }),
                     )
+                    .named(words::for_theme(words::EDIT, &name))
                     .into_any_element(),
                 );
                 row.push(
-                    kit::action(
+                    kit::button_of(
                         ("copy-theme", index),
                         words::COPY_ONE,
-                        Some(words::for_theme(words::COPY_ONE, &name)),
-                        true,
+                        ButtonKind::Usual,
+                        ButtonState::Ready,
                         move |_, _, cx| copy(&copied, cx),
                     )
+                    .named(words::for_theme(words::COPY_ONE, &name))
                     .into_any_element(),
                 );
                 row.push(
-                    kit::action(
+                    kit::button_of(
                         ("delete-theme", index),
                         words::DELETE,
-                        Some(words::for_theme(words::DELETE, &name)),
-                        true,
+                        ButtonKind::Usual,
+                        ButtonState::Ready,
                         cx.listener(move |_, _, window, cx| {
                             open_delete(&deleted, &cx.entity(), window, cx)
                         }),
                     )
+                    .named(words::for_theme(words::DELETE, &name))
                     .into_any_element(),
                 );
                 kit::row(("own-theme", index), row)
@@ -217,10 +217,7 @@ impl AppearanceScreen {
         kit::wide_section(
             "own-themes",
             words::OWN,
-            div()
-                .flex()
-                .flex_col()
-                .gap_3()
+            kit::column("owned-theme-content", Gap::Related)
                 .child(kit::quiet(words::INTRO, cx))
                 .child(actions)
                 .children(rows),
@@ -237,29 +234,15 @@ impl Render for AppearanceScreen {
             .into_iter()
             .zip(labels)
             .map(|(mode, label)| {
-                let palette = kit::palette(cx);
-                let surface = div()
-                    .px_3()
-                    .py_2()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(rgb(if mode == chosen {
-                        palette.focus
-                    } else {
-                        palette.control_edge
-                    }
-                    .0))
-                    .bg(rgb(if mode == chosen {
-                        palette.selected
-                    } else {
-                        palette.raised
-                    }
-                    .0))
-                    .child(label);
-                kit::pressable(
+                kit::button_of(
                     mode.key(),
                     label,
-                    surface,
+                    kit::ButtonKind::Usual,
+                    if mode == chosen {
+                        kit::ButtonState::Chosen
+                    } else {
+                        kit::ButtonState::Ready
+                    },
                     cx.listener(move |_, _, _, cx| {
                         theme::change(cx, move |themes| {
                             themes.mode = mode;
@@ -268,33 +251,17 @@ impl Render for AppearanceScreen {
                         cx.notify();
                     }),
                 )
-                .chosen(mode == chosen)
             })
             .collect::<Vec<_>>();
-        div()
-            .flex()
-            .flex_col()
-            .gap_6()
-            .max_w(points(1024.))
-            .child(
-                div()
-                    .id("appearance-title")
-                    .role(gpui_kit::Role::Heading)
-                    .aria_level(2)
-                    .aria_label(words::TITLE)
-                    .text_xl()
-                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                    .child(words::TITLE),
-            )
+        kit::page("appearance-settings")
             .children(theme::unsaved(cx).then(|| {
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
+                kit::column("appearance-save-failure", Gap::Small)
                     .child(message("appearance-unsaved", words::WRITE_FAILED, cx))
-                    .child(kit::button(
+                    .child(kit::button_of(
                         "save-appearance-again",
                         TRY_AGAIN,
+                        ButtonKind::Usual,
+                        ButtonState::Ready,
                         cx.listener(|_, _, _, cx| {
                             theme::save_again(cx);
                             cx.notify();
@@ -302,14 +269,13 @@ impl Render for AppearanceScreen {
                     ))
             }))
             .children(theme::notice(cx).map(|notice| {
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
+                kit::column("appearance-notice-area", Gap::Small)
                     .child(message("appearance-notice", &notice, cx))
-                    .child(kit::button(
+                    .child(kit::button_of(
                         "dismiss-appearance-notice",
                         words::DISMISS,
+                        ButtonKind::Usual,
+                        ButtonState::Ready,
                         cx.listener(|_, _, _, cx| {
                             theme::dismiss_notice(cx);
                             cx.notify();
@@ -319,128 +285,13 @@ impl Render for AppearanceScreen {
             .child(kit::wide_section(
                 "light-dark",
                 words::LIGHT_AND_DARK,
-                div().flex().flex_wrap().gap_2().children(display),
+                kit::line("display-mode", Gap::Small).children(display),
                 cx,
             ))
             .child(self.offered(Appearance::Light, cx))
             .child(self.offered(Appearance::Dark, cx))
             .child(self.own(cx))
     }
-}
-
-fn swatch(palette: &Palette) -> Div {
-    div()
-        .flex()
-        .items_end()
-        .gap_2()
-        .h(points(49.))
-        .p_2()
-        .rounded_md()
-        .bg(rgb(palette.canvas.0))
-        .border_1()
-        .border_color(rgb(palette.edge.0))
-        .child(
-            div()
-                .flex_1()
-                .h_full()
-                .rounded_sm()
-                .bg(rgb(palette.raised.0))
-                .border_1()
-                .border_color(rgb(palette.edge.0))
-                .child(
-                    div()
-                        .m_2()
-                        .w_5()
-                        .h(gpui_kit::px(2.))
-                        .rounded_full()
-                        .bg(rgb(palette.ink.0)),
-                ),
-        )
-        .child(div().w_5().h_3().rounded_sm().bg(rgb(palette.action.0)))
-}
-
-/// A block of the preview: its name, and its state with the mark of it.
-fn block((name, state): (&'static str, &'static str), tone: Option<Tone>, p: &Palette) -> Div {
-    let ink = match tone {
-        Some(Tone::Danger) => p.danger,
-        _ => p.quiet,
-    };
-    let mark = tone.map_or(p.change, |tone| tone.mark(p));
-    let block = div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .p_3()
-        .rounded_md()
-        .bg(rgb(p.raised.0))
-        .border_1()
-        .border_color(rgb(tone.map_or(p.change, |_| p.edge).0))
-        .child(div().font_weight(FontWeight::SEMIBOLD).child(name))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .text_size(points(12.5))
-                .text_color(rgb(ink.0))
-                .child(kit::mark::mark_in(
-                    tone.unwrap_or(Tone::Active),
-                    8.,
-                    rgb(mark.0).into(),
-                ))
-                .child(state),
-        );
-    match tone {
-        Some(_) => block,
-        None => block.border_dashed(),
-    }
-}
-
-/// A piece of a project in the colours of `item`: what does well, what is in
-/// trouble, what waits, and the main button.
-fn preview(item: &Theme, cx: &App) -> impl IntoElement {
-    let derived = theme::derive(item, kit::system::contrast(cx));
-    let p = derived.palette;
-    let sample = div()
-        .id("theme-sample")
-        .test_support()
-        .role(Role::Image)
-        .aria_label(words::SAMPLE)
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap_3()
-        .p_3()
-        .rounded_md()
-        .bg(rgb(p.canvas.0))
-        .text_color(rgb(p.ink.0))
-        .child(block(words::SAMPLE_WELL, Some(Tone::Active), &p))
-        .child(block(words::SAMPLE_TROUBLE, Some(Tone::Danger), &p))
-        .child(block(words::SAMPLE_WAITING, None, &p))
-        .child(
-            div()
-                .px_3()
-                .py_2()
-                .rounded_md()
-                .bg(rgb(p.action.0))
-                .text_color(rgb(p.action_ink.0))
-                .child(words::SAMPLE_ACTION),
-        );
-    kit::wide_section(
-        "theme-preview",
-        words::PREVIEW,
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(sample)
-            .children(derived.adjusted.then(|| {
-                div()
-                    .child(kit::quiet(words::MOVED, cx))
-                    .child(kit::announcement("colours-adjusted", words::MOVED))
-            })),
-        cx,
-    )
 }
 
 #[derive(Clone)]
@@ -573,10 +424,7 @@ impl Render for Editor {
         let error = self.item(false, cx).err().filter(|error| {
             self.tried || matches!(error, ThemeError::OrangeText | ThemeError::OrangeAccent)
         });
-        div()
-            .flex()
-            .flex_col()
-            .gap_3()
+        kit::column("theme-editor", Gap::Related)
             .children(matches!(self.edit, Edit::Import).then(|| kit::quiet(words::PASTE, cx)))
             .children(self.fields.iter().enumerate().map(|(index, field)| {
                 let error = error
@@ -584,7 +432,7 @@ impl Render for Editor {
                     .map(words::error);
                 field.render_with_error(false, error, cx)
             }))
-            .children(sample.map(|item| preview(&item, cx)))
+            .children(sample.map(|item| kit::theme_preview::preview(&item, cx)))
     }
 }
 
@@ -636,14 +484,22 @@ fn open_delete(
                 kit::row(
                     "delete-theme-actions",
                     vec![
-                        kit::focus_action("keep-theme", CANCEL, true, &cancel, |_, window, cx| {
-                            kit::close_dialog(window, cx);
-                        })
+                        kit::button_of(
+                            "keep-theme",
+                            CANCEL,
+                            ButtonKind::Usual,
+                            ButtonState::Ready,
+                            |_, window, cx| {
+                                kit::close_dialog(window, cx);
+                            },
+                        )
+                        .focus(&cancel)
                         .into_any_element(),
-                        kit::danger_action(
+                        kit::button_of(
                             "confirm-delete-theme",
                             words::DELETE,
-                            true,
+                            ButtonKind::Danger,
+                            ButtonState::Ready,
                             move |_, window, cx| {
                                 let original = original.clone();
                                 theme::change(cx, move |themes| {

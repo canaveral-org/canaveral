@@ -1,5 +1,6 @@
 //! A field to look for something, for a view that lists what it finds below.
 
+use super::measure;
 use std::rc::Rc;
 
 use gpui_kit::{
@@ -9,8 +10,9 @@ use gpui_kit::{
     },
     div,
     prelude::FluentBuilder as _,
-    svg, Action, App, AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _,
-    IntoElement, ParentElement as _, Role, Styled as _, Subscription, Window,
+    svg, Action, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _,
+    InteractiveElement as _, IntoElement, ParentElement as _, Role, Styled as _, Subscription,
+    Window,
 };
 
 /// A key that is for the list and not for the text.
@@ -27,6 +29,7 @@ pub struct SearchField {
     label: &'static str,
     state: Entity<InputState>,
     compact: bool,
+    clear: Option<(&'static str, FocusHandle)>,
     _changed: Subscription,
 }
 
@@ -49,8 +52,15 @@ impl SearchField {
             label,
             state,
             compact: false,
+            clear: None,
             _changed: changed,
         }
+    }
+
+    /// Gives this search a keyboard-reachable clear button when it holds text.
+    pub(crate) fn with_clear(mut self, id: &'static str, cx: &App) -> Self {
+        self.clear = Some((id, cx.focus_handle().tab_stop(true)));
+        self
     }
 
     pub fn set_compact(&mut self, compact: bool) {
@@ -62,8 +72,7 @@ impl SearchField {
     }
 
     pub fn clear(&self, window: &mut Window, cx: &mut App) {
-        self.state
-            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.state.update(cx, |state, cx| state.clean(window, cx));
     }
 
     pub fn has_text(&self, cx: &App) -> bool {
@@ -86,7 +95,7 @@ impl SearchField {
         let on_key = Rc::new(on_key);
         let icon = svg()
             .path("icons/search.svg")
-            .size_4()
+            .size(measure::LG)
             .flex_none()
             .text_color(cx.theme().muted_foreground);
         // The field would take these keys itself, so they are caught before it.
@@ -101,7 +110,27 @@ impl SearchField {
                     .id("search")
                     .role(Role::SearchInput)
                     .aria_label(self.label)
-                    .prefix(icon),
+                    .prefix(icon)
+                    .when_some(
+                        self.clear.as_ref().filter(|_| self.has_text(cx)),
+                        |input, (id, focus)| {
+                            let state = self.state.clone();
+                            input.suffix(super::button::icon_button_sized(
+                                id,
+                                super::Icon::Close,
+                                "Clear search",
+                                true,
+                                focus,
+                                true,
+                                move |_, window, cx| {
+                                    state.update(cx, |state, cx| {
+                                        state.clean(window, cx);
+                                        state.focus(window, cx);
+                                    });
+                                },
+                            ))
+                        },
+                    ),
             )
     }
 }

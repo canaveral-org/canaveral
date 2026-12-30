@@ -41,7 +41,6 @@ use crate::{
 
 /// The width that suits the panel beside a canvas, in points.
 pub const WIDTH: f32 = 520.;
-const INSET: f32 = 24.;
 const TABS: usize = model::text::TAB_NAMES.len();
 const SETTINGS: usize = model::text::SETTING_NAMES.len();
 

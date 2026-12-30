@@ -389,6 +389,24 @@ coverage:
           - canaveral_store::database::writer_hold_tests::sqlite_writer_profiling_counts_commits_and_excludes_rollbacks
           - canaveral_store::replication::tests::loss_inventory::promises::restarted_voter_requires_a_seal_until_its_bound_hold_drains
   - capabilities:
+      - feature:concurrent-ordinary-renewal-readiness
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::control::renewal_replication_tests::load::sixty_four_concurrent_heartbeats_receive_grants_with_delayed_voters
+          - canaverald-bin::node_enrolment::control::renewal_replication_tests::load::two_hundred_running_executions_keep_their_leases_under_renewal_load
+      - job: core/foundation-store
+        tests:
+          - canaveral_store::replication::activation::tests::a_probe_only_shares_with_current_callers_until_its_first_reply
+          - canaveral_store::replication::tests::automatic_renewal::shared_readiness_is_refused_when_the_leader_changes_during_the_probe
+          - canaveral_store::replication::tests::automatic_renewal::concurrent_readiness_keeps_the_enabled_majority_with_one_voter_off
+  - capabilities:
+      - feature:renewal-repair-checks-a-contended-witness
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_store::replication::tests::automatic_renewal::a_contended_local_witness_is_checked_before_the_repair_syncs
+  - capabilities:
       - feature:ordinary-renewal-on-by-default
     checks:
       - job: core/foundation
@@ -8522,6 +8540,7 @@ coverage:
           - links::the_cluster_on_this_computer_stays_one_step_away
           - links::an_address_with_a_public_certificate_needs_no_file
           - links::a_saved_cluster_comes_before_the_ways_to_another
+          - links::a_way_to_another_cluster_opens_over_the_form_by_hand
           - links::the_last_used_cluster_opens_at_the_next_start
           - links::a_damaged_last_used_cluster_does_not_open_another
           - links::a_set_profile_is_not_remembered
@@ -8921,6 +8940,7 @@ coverage:
           - window::opens_one_named_window
           - window::opens_signed_out
           - window::draws_a_title_bar_only_where_the_desktop_draws_none
+          - window::page_titles_and_primary_actions_fit_at_the_largest_text
           - canaveral_console::model::text::tests::a_missing_graphics_driver_is_named
           - canaveral_console::desktop::tests::the_window_fits_the_smallest_screen
   - capabilities:
@@ -8952,20 +8972,23 @@ coverage:
           - window::a_late_project_list_cannot_reopen_a_closed_menu
           - window::the_rail_tooltip_starts_clear_of_the_icon_and_focus_ring
           - window::the_fifth_shortcut_opens_apps
+          - window::the_settings_use_and_people_shortcuts_follow_the_sidebar
           - window::the_cluster_menu_shows_the_current_state_once_and_marks_lost_projects
           - window::the_cluster_menu_keeps_each_clusters_place
           - window::a_cluster_cannot_be_chosen_while_an_attempt_is_sending
           - window::a_late_find_answer_from_an_old_profile_is_ignored
           - window::find_uses_the_best_result_and_keeps_an_arrow_choice_when_more_arrives
+          - window::find_opens_storage_by_its_side_bar_name_or_its_contents
+          - canaveral_console::shell::find::tests::find_matches_each_side_bar_place_and_the_words_on_its_screens
           - window::find_reads_once_for_a_minute_and_reopens_with_cached_results
           - window::find_reads_again_before_it_says_that_nothing_is_there
           - window::find_looks_again_after_a_late_answer_and_asks_for_nothing_twice
           - window::find_holds_at_most_eight_reads_in_flight
-          - window::service_logs_keep_the_service_heading_at_both_heights
+          - window::a_service_keeps_its_heading_in_place_on_every_tab_and_at_both_heights
           - window::creating_resources_refreshes_open_lists_after_using_find
           - window::the_project_name_opens_another_project_or_all_projects
           - window::the_cluster_menu_switches_and_opens_the_existing_connection_form
-          - window::find_uses_the_signed_in_projects_and_says_when_a_list_is_refused
+          - window::find_uses_the_signed_in_projects_and_takes_a_refusal_as_an_answer
           - window::find_for_a_member_offers_their_apps_without_technical_reads
           - window::find_says_when_the_connection_is_lost_and_can_still_open_appearance
           - window::the_person_menu_signs_out_through_the_existing_session
@@ -8999,7 +9022,7 @@ coverage:
           - canaveral_console::home::model::tests::an_address_counts_as_much_as_a_service
           - canaveral_console::home::model::tests::what_is_hidden_is_counted_under_the_headline
           - canaveral_console::home::model::tests::the_rings_say_of_how_many_machines_they_are
-          - canaveral_console::home::model::tests::the_last_project_comes_first
+          - canaveral_console::screens::projects::tests::projects_can_be_sorted_and_filtered_without_losing_the_selected_project
           - start::a_new_account_stays_where_its_id_is_shown
           - start::the_project_that_was_open_last_opens_again
           - start::the_screen_and_the_project_chosen_last_open_again
@@ -9007,6 +9030,7 @@ coverage:
           - start::a_remembered_project_with_lost_access_starts_at_apps
           - start::where_someone_else_was_is_no_place_to_start
           - start::a_last_place_that_is_gone_is_a_start_at_home
+          - start::a_remembered_home_opens_projects
           - start::only_the_window_of_the_application_keeps_the_place
           - start::installed::an_operator_starts_in_an_organisation_of_their_own
   - capabilities:
@@ -9017,6 +9041,8 @@ coverage:
           - window::the_side_bar_works_from_the_keyboard
           - window::find_works_from_the_keyboard_and_restores_focus
           - window::the_tabs_work_from_the_keyboard
+          - window::the_settings_tabs_turn_into_one_menu_in_a_short_narrow_window
+          - window::connecting_to_another_cluster_shows_the_focused_field_at_large_text
           - canaveral_console::kit::bars::tests::the_keys_walk_along_a_bar_and_stop_at_its_ends
           - canaveral_console::kit::arrows::tests::the_keys_go_to_the_card_that_is_next_to_it
           - window::tab_follows_the_reading_order
@@ -9036,6 +9062,7 @@ coverage:
           - accessibility::every_dialog_and_menu_works_and_closes_with_only_a_keyboard
           - accessibility::the_apps_stay_while_two_screens_read_them
           - accessibility::every_screen_works_with_the_largest_text
+          - accessibility::project_settings_and_invitation_menus_are_reachable_at_both_text_sizes
           - accessibility::every_signed_out_screen_works_with_the_largest_text
           - accessibility::every_dialog_and_menu_works_with_the_largest_text
           - accessibility::the_form_of_a_new_service_works_with_the_largest_text
@@ -9077,6 +9104,18 @@ coverage:
           - service_panel::what_could_not_be_read_is_said_and_read_again
           - boundaries::only_the_kit_module_words_a_problem_on_a_screen
           - boundaries::only_the_kit_module_makes_something_clickable
+          - boundaries::look::screens_leave_their_appearance_to_the_kit
+          - boundaries::look::screens_use_the_same_stateful_button_as_the_catalogue
+          - boundaries::look::screens_leave_button_construction_to_the_kit
+          - boundaries::look::the_appearance_guard_recognises_shorthand_and_renamed_imports
+          - boundaries::look::the_measure_guard_checks_named_shorthand_and_local_numeric_bindings
+          - boundaries::look::the_kit_takes_its_sizes_from_measure
+          - boundaries::look::the_catalogue_covers_the_public_parts
+          - boundaries::look::a_new_crate_visible_part_must_appear_in_the_catalogue
+          - canaveral_console::kit::setting_row::tests::a_setting_in_a_panel_shares_a_baseline_and_wraps_under_its_name
+          - canaveral_console::kit::setting_row::tests::a_setting_on_a_page_shares_a_baseline_and_wraps_under_its_name
+          - boundaries::look::a_catalogue_label_alone_does_not_cover_a_part
+          - canaveral_console::kit::message::tests::a_retained_read_announces_a_failure_once_across_retries
   - capabilities:
       - feature:console-theme
     checks:
@@ -9166,6 +9205,7 @@ coverage:
           - canaveral_console::model::account::tests::memberships_are_named_and_sorted
           - canaveral_console::model::account::tests::reads_the_account_and_keeps_unknown_roles
           - canaveral_console::model::format::tests::dates_are_written_out_in_utc
+          - canaveral_console::model::format::tests::recent_times_change_from_minutes_to_dates
   - capabilities:
       - feature:console-changes-and-requests
     checks:
@@ -9289,6 +9329,7 @@ coverage:
       - job: core/console
         tests:
           - dialogs::a_secret_is_shown_once_copied_and_forgotten
+          - dialogs::a_long_one_time_credential_keeps_the_saved_button_in_view
   - capabilities:
       - feature:console-invitations
     checks:
@@ -9321,6 +9362,7 @@ coverage:
         tests:
           - settings::installed::cluster_settings_reject_a_value_then_follow_changes_from_both_clients
           - settings::a_setting_shows_up_with_only_what_the_api_says_of_it
+          - settings::settings_say_when_they_are_loading_failed_or_empty
           - settings::a_change_sends_only_what_changed_and_reads_again
           - settings::setting_a_budget_keeps_exact_amounts_and_names_bad_fields
           - settings::one_action_goes_back_to_our_default
@@ -9328,6 +9370,7 @@ coverage:
           - settings::a_machine_changes_only_itself
           - settings::a_project_changes_only_itself
           - settings::who_may_only_see_a_project_gets_no_buttons_and_no_history
+          - settings::a_read_only_setting_wraps_its_explanation_and_opens_its_details
           - canaveral_console::api::live::settings::tests::a_setting_of_an_unknown_kind_does_not_hide_the_others
           - canaveral_console::model::settings::tests::every_kind_of_value_has_a_form_that_reads_back
           - canaveral_console::model::settings::tests::only_what_changed_is_sent
@@ -9416,6 +9459,7 @@ coverage:
           - canaveral_console::model::map::tests::a_ring_is_what_is_reserved_of_all_there_is
           - canaveral_console::model::map::tests::a_machine_without_a_budget_is_not_too_full
           - canaveral_console::model::map::tests::copies_are_on_their_machines_and_the_rest_waits
+          - canaveral_console::model::map::tests::the_headline_tile_and_waiting_row_use_the_same_cause
           - canaveral_console::model::map::tests::nothing_on_a_machine_that_is_away_looks_healthy
           - canaveral_console::model::map::tests::a_virtual_machine_is_healthy_only_while_every_machine_is_there
           - canaveral_console::model::map::tests::a_machine_is_empty_only_when_nothing_can_be_there_unseen
@@ -9510,6 +9554,8 @@ coverage:
           - projects::installed::a_real_project_opens_and_follows_changes_until_it_is_deleted
           - projects::an_organisation_is_chosen_and_its_projects_are_listed
           - projects::a_card_says_what_is_in_its_project
+          - projects::four_project_cards_keep_both_the_count_and_the_problem_in_view
+          - projects::databases_and_secrets_make_a_project_preview_nonempty
           - projects::a_card_says_that_its_project_could_not_be_read
           - projects::a_card_without_the_places_of_its_blocks_says_so
           - projects::a_card_says_when_what_it_shows_is_old
@@ -9518,6 +9564,29 @@ coverage:
           - canaveral_console::project_canvas::tests::a_card_counts_virtual_machines
           - canaveral_console::project_canvas::tests::a_miniature_has_the_blocks_where_people_put_them
           - canaveral_console::project_canvas::tests::a_miniature_is_the_canvas_in_small
+          - project_observability::project_logs_put_the_service_first_and_merge_by_time
+          - project_observability::a_short_project_log_can_receive_wheel_and_trackpad_input
+          - project_observability::an_unreachable_machine_is_visible_above_a_long_project_log
+          - project_observability::project_log_gap_notices_wrap_in_the_smallest_window
+          - project_observability::the_project_log_chooser_button_toggles_the_same_popup
+          - canaveral_console::screens::project_logs::index::tests::a_page_can_evict_interleaved_rows_and_move_a_gap_without_losing_other_rows
+          - project_observability::project_log_time_and_service_wrap_above_the_output
+          - project_observability::a_short_project_log_keeps_one_notice_and_a_whole_line_reachable
+          - project_observability::a_short_project_log_keeps_five_notices_and_a_whole_line_reachable
+          - project_observability::a_trackpad_scrolls_the_project_log_at_a_large_text_size
+          - project_observability::more_than_eight_services_requires_a_choice_before_reading
+          - project_observability::a_ninth_service_keeps_the_eight_logs_already_open
+          - project_observability::refused_project_logs_say_who_can_read_them
+          - project_observability::project_charts_show_a_row_for_each_service_and_keep_refusals_local
+          - project_observability::searching_the_project_log_hides_nonmatches_and_keeps_trailing_space_out_of_highlights
+          - project_observability::incomplete_project_logs_explain_the_gap_restart_and_unreachable_machine
+          - project_observability::paused_project_logs_count_new_lines_until_following_resumes
+          - project_observability::a_failed_services_refresh_keeps_project_logs_and_charts
+          - project_observability::the_retry_and_age_of_retained_metrics_are_above_the_charts
+          - project_observability::unread_failed_and_refused_charts_do_not_describe_measurements
+          - project_observability::the_worst_project_chart_is_first_and_only_visible_rows_are_read
+          - canaveral_console::model::usage::tests::project_charts_use_one_end_even_when_services_answer_at_different_times
+          - window::resource_lists_share_their_columns_and_the_title_at_both_text_sizes
           - projects::without_organisations_there_is_nothing_to_choose
           - projects::an_owner_creates_a_project
           - projects::a_project_opens_and_back_and_forward_work
@@ -9548,8 +9617,11 @@ coverage:
       - job: core/console
         tests:
           - services::standalone_logs_show_the_service_name_once
+          - services::standalone_short_logs_with_multiple_apps_show_two_full_lines
           - service_panel::logs::logs_drain_pages_and_read_only_in_the_logs_view
+          - service_panel::logs::service_log_gap_notices_wrap_in_the_smallest_window
           - service_panel::logs::logs_follow_the_bottom_and_keep_the_anchor_when_scrolled_up
+          - accessibility::a_trackpad_scrolls_service_logs_with_a_waiting_change
           - service_panel::logs::logs_filter_and_copy_the_shown_lines
           - service_panel::logs::logs_explain_each_copy_state_and_keep_lines_from_before
           - service_panel::logs::logs_resume_after_a_failed_read_with_the_same_cursor
@@ -9563,8 +9635,9 @@ coverage:
           - service_panel::logs::logs_start_again_at_once_after_a_position_was_accepted
           - service_panel::logs::logs_of_one_copy_say_nothing_about_another
           - service_panel::logs::another_service_starts_in_overview_and_cannot_show_a_late_answer
-          - canaveral_console::service_panel::log_view::tests::a_step_in_a_log_ends_where_a_line_starts
-          - canaveral_console::service_panel::log_view::tests::a_step_never_skips_a_part_of_a_long_line
+          - canaveral_console::kit::log_view::tests::a_step_in_a_log_ends_where_a_line_starts
+          - canaveral_console::kit::log_view::tests::a_wrapped_log_message_keeps_its_left_edge
+          - canaveral_console::kit::log_view::tests::a_step_never_skips_a_part_of_a_long_line
           - canaveral_console::service_panel::model::logs::tests::logs_merge_across_pages_without_reordering_a_copy
           - canaveral_console::service_panel::model::logs::tests::a_copy_that_disappears_leaves_its_lines_from_before
           - canaveral_console::service_panel::model::logs::tests::runs_and_missing_lines_survive_empty_reads
@@ -9603,7 +9676,7 @@ coverage:
         tests:
           - vms::installed::vm_specs_can_be_created_edited_and_deleted_without_booting
           - vms::the_virtual_machines_of_a_project_are_listed
-          - vms::a_virtual_machine_shows_its_spec_in_plain_labels
+          - vms::a_virtual_machine_shows_its_state_and_settings_before_technical_details
           - vms::a_virtual_machine_is_created_from_the_form
           - vms::a_form_that_does_not_check_out_sends_nothing
           - vms::a_virtual_machine_is_created_from_json
@@ -9659,6 +9732,7 @@ coverage:
           - service_panel::the_panel_shows_a_service_without_technical_words
           - service_panel::the_panel_says_of_a_service_what_its_block_says
           - service_panel::an_address_is_copied_with_one_click
+          - service_panel::a_published_port_says_when_it_takes_no_visitors
           - service_panel::the_panel_closes_and_leads_to_the_screen_of_the_service
           - service_panel::escape_closes_a_dialog_before_the_panel
           - service_panel::removing_the_service_closes_the_panel
@@ -9778,6 +9852,8 @@ coverage:
           - queue::a_queue_opened_without_a_connection_is_complete_once_it_is_back
           - queue::a_request_shows_its_lease_and_what_holds_it_back
           - queue::a_cancel_dialog_names_the_waiting_request
+          - queue::a_refused_request_shows_the_refusal_before_any_placement
+          - queue::a_paused_environment_says_first_why_it_does_not_come_back
           - queue::a_lease_is_renewed_and_released
           - canaveral_console::model::text::queue::tests::the_queue_and_its_states_read_well
           - canaveral_console::model::text::queue::tests::a_paused_request_says_when_its_files_are_wiped
@@ -9792,6 +9868,11 @@ coverage:
           - routes::installed::a_route_record_can_be_changed_without_publishing_it
           - routes::the_routes_of_a_project_are_listed
           - routes::a_route_whose_service_is_gone_says_so_and_one_unread_too
+          - routes::an_address_without_a_ready_machine_is_not_said_to_work
+          - routes::an_address_of_a_stopped_service_is_not_said_to_work
+          - routes::an_address_whose_claim_cannot_be_read_says_so
+          - routes::a_route_does_the_same_on_its_card_and_on_its_page
+          - canaveral_console::screens::routes::tests::a_port_with_trouble_does_not_look_like_one_in_order
           - routes::a_route_to_a_port_that_its_service_lacks_says_so
           - routes::an_answer_that_cannot_be_read_leaves_the_other_routes_alone
           - routes::an_overloaded_server_is_asked_for_routes_less_often
@@ -9834,6 +9915,7 @@ coverage:
           - databases::a_database_is_stopped_and_started_again
           - databases::a_database_from_before_servers_is_started_for_the_first_time
           - databases::a_database_warns_that_its_disk_is_nearly_full
+          - databases::a_full_disk_does_not_hide_why_a_database_cannot_be_used
           - databases::a_database_is_deleted_only_after_its_name_is_typed
           - canaveral_console::model::volumes::tests::a_volume_goes_by_its_name_and_says_who_uses_it
           - canaveral_console::model::volumes::tests::the_space_of_a_volume_is_what_can_still_be_used
@@ -9845,7 +9927,6 @@ coverage:
           - canaveral_console::model::volumes::tests::a_volume_that_something_else_holds_is_not_called_unused
           - canaveral_console::model::volumes::tests::a_volume_does_not_claim_to_be_unused_before_the_services_are_read
           - canaveral_console::model::databases::tests::a_database_name_is_a_dns_label
-          - canaveral_console::model::databases::tests::a_deletion_needs_the_name_typed_out
           - canaveral_console::model::databases::tests::a_connection_names_one_of_the_services_offered
           - canaveral_console::model::databases::tests::a_service_that_is_being_removed_is_not_offered
           - canaveral_console::model::text::databases::tests::a_database_reads_its_engine_and_its_service_by_name
@@ -9871,6 +9952,7 @@ coverage:
           - dashboard::a_member_tells_the_admins_that_an_app_does_not_work
           - dashboard::someone_in_no_project_is_told_what_to_do
           - dashboard::an_admin_of_one_project_gets_the_canvas_and_the_tiles_of_the_other
+          - dashboard::an_admin_can_expand_the_projects_that_have_no_apps
           - dashboard::an_admin_shows_a_service_with_a_preview
           - dashboard::a_lost_connection_moves_nobody
           - dashboard::a_role_that_ends_leaves_nothing_behind_back
@@ -9947,6 +10029,7 @@ coverage:
           - placement::an_older_installation_that_explains_no_placement_says_so
           - cluster_map::an_older_installation_without_measurements_is_noticed
           - canaveral_console::model::compatibility::tests::the_same_operations_are_no_difference
+          - canaveral_console::model::text::compatibility::tests::missing_screens_do_not_invalidate_their_whole_sidebar_place
           - canaveral_console::model::compatibility::tests::an_older_installation_lacks_the_screens_it_has_no_operation_for
           - canaveral_console::model::compatibility::tests::a_newer_installation_has_operations_of_its_own
           - canaveral_console::api::compatibility::tests::every_screen_but_the_consoles_own_names_what_it_reads
@@ -10009,6 +10092,7 @@ coverage:
       - job: validate
         tests:
           - coverage-checker::nothing that a pull request starts can reach a signing key
+          - coverage-checker::a merge can only start the OS build, once the owner has turned that on
           - coverage-checker::the console release stays off, builds without keys and publishes without them
   - capabilities:
       - feature:release-refuses-foreign-builds
@@ -14251,7 +14335,8 @@ coverage:
           - canaveral_image_cache::models::hub::tests::a_lookup_shows_the_licence_and_only_checked_gguf_files
           - canaveral_image_cache::models::hub::tests::a_redirect_is_refused_and_its_target_is_never_contacted
           - canaveral_image_cache::models::hub::tests::unknown_models_and_unusable_answers_are_told_apart
-          - canaveral_image_cache::models::hub::tests::a_listing_for_other_files_or_unsafe_names_is_refused
+          - canaveral_image_cache::models::hub::tests::a_listing_for_another_commit_or_with_unusable_files_is_refused
+          - canaveral_image_cache::models::hub::tests::files_that_cannot_be_offered_are_counted_and_hide_nothing_else
           - canaveral_image_cache::models::hub::tests::account_terms_and_the_publishers_own_licence_are_shown
   - capabilities:
       - cli:database
@@ -16646,7 +16731,9 @@ coverage:
       - api:listServiceVersions
       - api:rollBackService
       - cli:permanent versions
+      - cli:service versions
       - cli:permanent rollback
+      - cli:service rollback
       - command:RollBackService
       - query:ServiceVersions
       - error:service_version_not_kept
@@ -16667,6 +16754,7 @@ coverage:
           - service_panel::deployments::variable_text_quotes_values_and_discloses_only_secret_names
           - service_panel::deployments::losing_the_role_while_the_dialog_is_open_prevents_rollback
           - service_panel::deployments::the_panel_chrome_and_first_address_share_the_content_edges
+          - service_panel::deployments::each_service_tab_uses_the_same_content_edge_at_both_text_sizes
           - project_canvas::choosing_another_service_keeps_the_tab_and_shows_that_service
           - project_canvas::a_stack_service_cannot_roll_back_and_disabled_actions_say_why
           - services::the_trackpad_scrolls_nested_service_settings_at_both_sizes
@@ -16684,7 +16772,7 @@ coverage:
           - service_panel::deployments::the_keyboard_can_reach_all_tabs_at_twice_the_text_size
           - canaveral_console::service_panel::model::deployments::tests::a_missing_volume_excludes_an_earlier_deployment
           - service_panel::deployments::rollback_refusals_are_explained_in_the_confirmation
-          - service_panel::deployments::trouble_precedes_the_address_and_has_only_reported_steps
+          - service_panel::deployments::trouble_is_open_in_the_active_deployment_after_addresses
           - canaveral_console::service_panel::model::deployments::tests::only_observations_of_the_current_deployment_supply_steps
           - canaveral_console::service_panel::model::deployments::tests::only_older_generations_are_listed_newest_first
       - job: core/foundation
@@ -16846,6 +16934,9 @@ coverage:
       - api:bindClientDevice
       - api:removeClientDevice
       - api:removeAccountClientDevice
+      - cli:device
+      - cli:device list
+      - cli:device remove
       - error:client_device_limit
       - error:client_device_required
       - error:client_device_sign_in
@@ -16862,6 +16953,7 @@ coverage:
         tests:
           - canaverald::api::container::connect::tests::a_real_stream_refreshes_its_device_and_replicates_its_receipt
           - canaverald::api::container::connect::tests::an_old_service_client_gets_device_upgrade_and_remote_revocation_closes_a_stream
+          - canaveral-bin::cli::tests::subcommand_inventory
       - job: core/sdk
         tests:
           - transport::a_bound_device_never_falls_back_to_an_older_control_nodes_protocol
@@ -17658,7 +17750,7 @@ coverage:
           - canaveral_domain_container::visit::tests::a_withdrawn_slot_cleans_up_its_permit_then_releases
           - canaveral_domain_container::visit::tests::an_older_generation_permit_is_cleaned_up_before_a_start
           - canaveral_domain_container::visit::tests::an_unused_reservation_is_released
-          - canaveral_domain_container::visit::tests::unpinned_images_are_resolved_by_replica_zero_only
+          - canaveral_domain_container::visit::tests::unpinned_images_are_resolved_by_the_chosen_slot_only
           - canaveral_domain_container::visit::tests::pinned_images_reserve_a_host_then_offer_it
           - canaveral_domain_container::visit::tests::a_scaled_down_slot_cleans_up_its_permit_then_releases
           - canaveral_domain_container::visit::tests::a_blocked_restart_without_a_reservation_waits
@@ -21105,6 +21197,8 @@ coverage:
           - canaveral_console::canvas::tests::groups::a_line_that_fails_within_a_collapsed_group_says_why
           - canaveral_console::canvas::tests::groups::a_group_that_is_gone_leaves_its_blocks
           - canaveral_console::canvas::tests::geometry::lines_leave_both_ports_straight_and_turn_square
+          - canaveral_console::canvas::tests::geometry::a_line_bends_around_obstacles_and_follows_a_moved_end
+          - canaveral_console::canvas::tests::geometry::adjacent_blocks_share_their_wire_height_even_with_different_ports
           - canaveral_console::canvas::tests::geometry::zooming_keeps_the_place_under_the_pointer_within_the_limits
           - canaveral_console::canvas::tests::geometry::a_value_that_was_not_measured_leaves_a_gap
           - canaveral_console::canvas::tests::geometry::a_moved_block_settles_in_line_with_others_before_the_grid
@@ -21135,6 +21229,8 @@ coverage:
           - canaveral_console::canvas::tests::view::a_drag_goes_on_from_a_new_place_and_stops_when_its_block_is_gone
           - canaveral_console::canvas::tests::view::only_what_shows_is_drawn
           - canaveral_console::canvas::tests::view::the_selected_block_stays_in_sight_when_the_view_gets_smaller
+          - canaveral_console::canvas::tests::view::closing_controls_after_revealing_a_block_keeps_the_view
+          - canaveral_console::canvas::tests::view::changing_controls_keeps_an_out_of_sight_choice_offscreen
           - canaveral_console::canvas::tests::view::a_block_is_brought_into_sight_for_the_application
           - canaveral_console::canvas::tests::view::a_port_without_a_line_shows_when_its_block_is_in_use
           - canaveral_console::canvas::tests::lines_leave_a_side_in_the_order_of_their_destinations
@@ -21158,6 +21254,7 @@ coverage:
           - canaveral_console::project_canvas::tests::a_secret_has_a_line_from_every_service_that_uses_it
           - canaveral_console::project_canvas::tests::what_is_gone_is_said_and_gets_no_line
           - canaveral_console::project_canvas::tests::an_address_says_whether_it_takes_traffic
+          - canaveral_console::project_canvas::tests::the_canvas_shows_an_address_problem_on_its_service_block
           - canaveral_console::project_canvas::tests::a_hostname_does_as_its_claim_says
           - canaveral_console::project_canvas::tests::the_worst_copy_decides_how_a_service_does
           - canaveral_console::project_canvas::tests::a_service_that_someone_stopped_is_not_shown_as_broken
@@ -21175,6 +21272,8 @@ coverage:
           - canaveral_console::project_canvas::tests::a_service_that_is_not_made_yet_is_a_draft_that_counts_its_copies
           - canaveral_console::project_canvas::provider::tests::startup_refuses_duplicate_block_kinds
           - canaveral_console::project_canvas::provider::tests::every_kind_of_block_has_an_icon_that_the_application_carries
+          - canaveral_console::project_canvas::provider::tests::automatic_places_are_the_same_in_every_order_of_the_reads
+          - canaveral_console::project_canvas::presentation::tests::attached_parts_share_their_owners_block_and_report_the_worst_problem
           - canaveral_console::project_canvas::tests::a_volume_comes_only_where_the_api_takes_one
 
   - capabilities:
@@ -21183,9 +21282,55 @@ coverage:
       - job: core/console
         tests:
           - project_canvas::installed::a_secret_can_be_saved_replaced_and_deleted_from_the_canvas
+          - project_canvas::permissions::the_daemon_checks_canvas_operations_for_a_member_and_an_admin
           - project_canvas::installed::the_canvas_follows_volume_records_and_explains_the_missing_machine
           - project_canvas::changing::a_line_can_start_at_the_service_too
           - project_canvas::changing::a_drawn_line_becomes_real_once_it_is_applied
+          - project_canvas::changing::an_expired_answer_to_an_old_canvas_edit_cannot_end_a_new_session
+          - project_canvas::changing::the_changes_are_reviewed_in_the_middle_of_the_window
+          - project_canvas::databases::a_database_line_waits_for_deploy_and_can_be_taken_back
+          - project_canvas::databases::deleting_from_database_details_stages_only_on_the_canvas
+          - project_canvas::internet_settings_from_the_panel_wait_for_canvas_deploy
+          - canaveral_console::project_canvas::service_edits::tests::a_saved_panel_draft_keeps_typed_settings_and_omits_variable_values
+          - canaveral_console::project_canvas::service_edits::tests::an_old_container_ordinal_cannot_overwrite_the_wrong_container
+          - canaveral_console::project_canvas::service_edits::tests::variables_are_matched_by_name_across_reordered_containers_and_concurrent_add_or_remove
+          - canaveral_console::project_canvas::service_edits::tests::resolving_a_named_conflict_keeps_disjoint_edits_and_redacts_values_that_look_secret
+          - project_canvas::deploy::after_a_partial_failure_only_the_named_failed_change_is_left_to_deploy
+          - project_canvas::deploy::a_disappeared_service_keeps_its_name_in_the_waiting_reason
+          - project_canvas::deploy::two_things_with_one_reason_share_a_line
+          - project_canvas::deploy::a_secret_waits_for_every_reader_even_if_another_is_removed
+          - canaveral_console::project_canvas::progress::tests::a_deploy_permit_is_consumed_or_withdrawn_once
+          - canaveral_console::project_canvas::progress::tests::a_receipt_waits_for_the_written_version_then_compares_state
+          - canaveral_console::project_canvas::service_edits::tests::sensitive_words_and_suffixes_in_variable_names_are_hidden
+          - project_canvas::deploy::generated::seeded_deploys_drive_the_canvas_and_leave_a_reason
+          - project_canvas::deploy::each_removal_in_a_chain_gets_time_to_finish
+          - project_canvas::deploy::our_slow_removal_cannot_be_retried_or_taken_back
+          - project_canvas::deploy::a_volume_report_does_not_invalidate_a_confirmed_removal
+          - project_canvas::deploy::a_connection_added_during_deploy_prevents_the_removal
+          - project_canvas::deploy::a_removal_by_someone_else_during_deploy_is_not_sent_again
+          - project_canvas::deploy::a_late_undone_volume_edit_keeps_a_conflict_after_timeout_or_take_back
+          - project_canvas::deploy::a_three_service_cycle_is_removed_in_one_deploy
+          - project_canvas::deploy::a_refusal_in_a_cycle_leaves_only_the_named_refused_removal
+          - project_canvas::deploy::a_late_volume_release_uses_the_reported_version
+          - project_canvas::deploy::a_read_after_the_deadline_can_still_reveal_an_undone_binding
+          - project_canvas::deploy::a_service_and_its_volume_are_removed_in_one_deploy
+          - project_canvas::deploy::a_late_volume_with_an_unrelated_change_stays_in_conflict
+          - project_canvas::deploy::a_volume_can_be_taken_back_after_the_machine_wait_expires
+          - project_canvas::deploy::the_same_database_binding_can_be_restored_by_someone_else
+          - project_canvas::deploy::a_different_database_binding_can_arrive_before_the_read
+          - project_canvas::deploy::an_undone_variable_is_a_conflict_before_its_target_can_be_removed
+          - project_canvas::deploy::an_address_reset_before_the_read_can_be_taken_back
+          - project_canvas::deploy::our_own_removal_clears_the_drafts_of_that_service
+          - project_canvas::deploy::filling_the_missing_named_variable_replaces_the_incomplete_draft
+          - project_canvas::deploy::an_edit_already_on_its_way_rebases_our_own_removal_even_after_a_new_canvas
+          - project_canvas::deploy::a_volume_waits_for_its_mount_to_be_confirmed_gone
+          - project_canvas::deploy::all_canvas_details_share_the_same_width_at_the_normal_window_size
+          - project_canvas::deploy::disconnect_releases_the_database_and_carries_its_version
+          - project_canvas::deploy::disconnect_releases_the_service
+          - project_canvas::deploy::lost_removal_and_binding_answers_read_the_project_before_any_retry
+          - project_canvas::deploy::removals_wait_until_every_service_has_let_go
+          - project_canvas::deploy::taking_back_a_failed_deploy_cannot_dispatch_any_kind_of_removal
+          - project_canvas::deploy::taking_back_a_removal_restores_its_paused_settings
           - project_canvas::changing::an_applied_edit_does_not_touch_the_next_draft
           - project_canvas::changing::a_line_without_a_folder_goes_away
           - project_canvas::changing::a_refused_edit_leaves_the_line_as_a_draft
@@ -21193,6 +21338,7 @@ coverage:
           - project_canvas::changing::a_draft_taken_back_without_a_connection_does_not_come_back
           - project_canvas::changing::what_someone_else_drew_waits_for_them_alone
           - project_canvas::changing::a_refused_service_leaves_the_others_applied
+          - project_canvas::changing::review_groups_align_each_sentence_with_its_own_take_back_action
           - project_canvas::changing::a_lost_answer_is_not_called_a_refusal
           - project_canvas::changing::a_change_with_a_lost_answer_shows_when_it_was_made
           - project_canvas::changing::a_line_is_taken_away_once_that_is_applied
@@ -21202,9 +21348,9 @@ coverage:
           - project_canvas::changing::a_line_is_not_refused_for_what_is_wrong_with_another
           - project_canvas::changing::a_draft_is_not_sent_once_its_service_keeps_data_elsewhere
           - project_canvas::changing::two_drafts_do_not_put_a_service_on_two_machines
-          - project_canvas::changing::a_draft_goes_when_someone_else_takes_its_folder
+          - project_canvas::changing::a_draft_can_be_taken_back_when_someone_else_takes_its_folder
           - project_canvas::changing::a_draft_stays_with_its_container_when_others_come_before_it
-          - project_canvas::changing::a_draft_goes_when_someone_else_takes_the_volume
+          - project_canvas::changing::a_draft_waits_when_someone_else_takes_the_volume
           - canaveral_console::project_canvas::changes::tests::the_changes_of_one_service_go_and_fail_together
           - canaveral_console::project_canvas::changes::tests::a_failed_edit_leaves_what_was_drawn_since_alone
           - canaveral_console::project_canvas::changes::tests::a_change_goes_with_its_line
@@ -21223,7 +21369,7 @@ coverage:
           - project_canvas::databases::only_blocks_with_a_project_arrangement_can_be_new
           - project_canvas::databases::a_failed_database_read_keeps_the_blocks_and_protects_volumes
           - project_canvas::databases::databases_stay_on_the_canvas_when_the_connection_is_lost
-          - project_canvas::databases::disconnecting_a_database_keeps_its_details_open
+          - project_canvas::databases::disconnecting_in_storage_applies_at_once_and_keeps_its_details_open
           - project_canvas::returning_to_the_project_keeps_the_selection_while_access_is_checked
           - project_canvas::app_and_service_changes_wait_for_project_access
           - service_panel::the_head_keeps_its_buttons_in_place_and_its_words_whole_at_large_text
@@ -21235,6 +21381,11 @@ coverage:
           - project_canvas::changing::losing_access_blocks_apply_and_keeps_the_local_draft
           - project_canvas::a_selected_service_has_its_panel_beside_the_canvas
           - project_canvas::a_selected_address_is_there_to_copy_and_opens
+          - project_canvas::a_public_address_waits_for_deploy_with_its_chosen_port
+          - project_canvas::databases::deleting_a_database_waits_for_the_confirmed_disconnection
+          - project_canvas::databases::a_concurrent_database_change_needs_a_choice_before_deletion
+          - project_canvas::service_links::a_service_line_deploys_a_named_address_setting_and_keeps_other_variables
+          - canaveral_console::project_canvas::service_links::tests::only_a_named_project_address_is_kept_as_a_local_link_draft
           - project_canvas::a_selected_volume_says_how_full_it_is_and_grows
           - project_canvas::a_selected_volume_gets_another_name
           - project_canvas::a_volume_is_removed_only_while_nothing_uses_it
@@ -21248,6 +21399,10 @@ coverage:
           - project_canvas::someone_removed_from_the_project_sees_nothing_of_it
           - project_canvas::the_panel_stops_reading_when_the_list_is_shown
           - project_canvas::a_move_is_saved_and_stays_while_the_project_grows
+          - project_canvas::both_keyboard_steps_can_move_a_block_past_the_one_above_it
+          - project_canvas::movement::a_large_upward_step_announces_and_saves_the_drawn_place
+          - project_canvas::movement::a_sideways_step_announces_and_saves_the_drawn_place
+          - project_canvas::movement::dropping_a_block_on_another_announces_and_saves_the_drawn_place
           - project_canvas::moves_that_follow_each_other_are_saved_together
           - project_canvas::a_move_just_before_leaving_the_project_is_saved
           - project_canvas::a_first_move_leaves_what_someone_else_arranged_since
@@ -21260,6 +21415,7 @@ coverage:
           - project_canvas::secrets::a_new_value_from_a_service_is_known_on_the_canvas_at_once
           - project_canvas::secrets::the_canvas_works_where_secrets_are_not_shown
           - canaveral_console::project_canvas::places::tests::the_first_move_saves_every_block_and_a_later_one_only_itself
+          - canaveral_console::project_canvas::places::tests::an_acknowledged_move_stays_until_the_list_contains_its_place
           - canaveral_console::project_canvas::places::tests::nothing_is_saved_before_the_arrangement_of_others_is_known
           - canaveral_console::project_canvas::places::tests::a_first_move_gives_way_where_others_arranged_blocks_meanwhile
           - canaveral_console::project_canvas::places::tests::a_move_that_could_not_be_saved_gives_way_to_a_later_one
@@ -21272,10 +21428,28 @@ coverage:
           - canaveral_console::project_canvas::places::tests::a_local_move_draft_respects_the_latest_shared_place
           - project_canvas::an_empty_project_says_so
           - project_canvas::adding::a_new_service_goes_to_the_spot_that_was_chosen
+          - project_canvas::adding::canvas_blocks_controls_and_changes_share_the_window_grid
+          - project_canvas::adding::a_large_canvas_opens_centred_at_the_largest_text_size
+          - project_canvas::adding::the_canvas_fills_a_short_window_at_the_largest_text_size
+          - project_canvas::adding::another_service_does_not_move_a_held_block
+          - project_canvas::adding::a_growing_block_does_not_move_the_block_held_below_it
+          - project_canvas::databases::the_canvas_draws_known_blocks_while_waiting_for_databases
+          - project_canvas::overlapping_saved_places_make_room_for_growing_blocks_without_a_write
+          - project_canvas::the_keyboard_and_volume_row_choose_parts_of_a_service
+          - project_canvas::find_uses_the_project_parts_the_canvas_already_read
+          - canaveral_console::canvas::paint::tests::project_blocks_paint_text_and_marks_on_the_same_grid
+          - canaveral_console::canvas::paint::tests::a_block_crossing_the_free_area_edge_is_painted_whole
+          - canaveral_console::canvas::paint::tests::a_chosen_changed_block_has_an_ink_edge_and_can_show_keyboard_focus
+          - canaveral_console::canvas::paint::tests::the_second_line_of_a_long_block_state_ends_inside_the_card
+          - project_canvas::adding::thirty_blocks_fit_around_canvas_controls
+          - project_canvas::adding::a_hundred_blocks_fit_around_canvas_controls
+          - project_canvas::adding::sixty_blocks_fit_around_canvas_controls
           - project_canvas::adding::closing_the_form_keeps_what_was_typed_and_the_canvas
           - project_canvas::adding::the_coming_block_can_be_moved_before_its_service_is_made
           - project_canvas::adding::the_place_of_a_made_service_is_saved_with_the_others
           - project_canvas::adding::a_planned_service_waits_with_the_other_changes
+          - project_canvas::adding::deploy_waits_for_a_planned_service_before_binding_its_database
+          - project_canvas::adding::a_safe_new_service_draft_is_restored_after_leaving_the_project
           - project_canvas::adding::a_planned_service_is_changed_and_taken_back
           - project_canvas::adding::a_lost_answer_never_makes_a_planned_service_twice
           - project_canvas::adding::what_changed_after_a_lost_answer_is_not_called_made

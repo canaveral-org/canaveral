@@ -322,11 +322,10 @@ fn config(appearance: Appearance, palette: &Palette, scale: f32) -> ThemeConfig 
     // The library measures nearly everything by the text.
     config.font_size = Some(text_size::TEXT * scale);
     config.mono_font_size = Some(text_size::MONO * scale);
-    config.radius = Some(6);
+    config.radius = Some(super::measure::CONTROL_RADIUS);
     // Dialogs and sheets have soft, large corners.
-    config.radius_lg = Some(20);
-    // On a dark canvas a lighter surface carries the depth, not a shadow.
-    config.shadow = Some(appearance == Appearance::Light);
+    config.radius_lg = Some(super::measure::DIALOG_RADIUS);
+    config.shadow = Some(false);
     config.colors = colors(palette);
     config
 }
@@ -426,7 +425,7 @@ mod tests {
                 assert_eq!(super::super::palette(cx), palette);
                 let theme = cx.theme();
                 assert_eq!(theme.is_dark(), appearance == Appearance::Dark);
-                assert_eq!(theme.shadow, appearance == Appearance::Light);
+                assert!(!theme.shadow);
                 for (token, role) in [
                     (theme.background, palette.canvas),
                     (theme.foreground, palette.ink),
@@ -460,7 +459,7 @@ mod tests {
             for appearance in [Appearance::Dark, Appearance::Light] {
                 apply(appearance, cx);
                 assert_eq!(f32::from(cx.theme().font_size), 24.);
-                assert_eq!(f32::from(cx.theme().mono_font_size), 19.5);
+                assert_eq!(f32::from(cx.theme().mono_font_size), 18.75);
             }
             text_size::set(100, cx);
             assert_eq!(f32::from(cx.theme().font_size), 16.);

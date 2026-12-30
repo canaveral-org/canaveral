@@ -528,3 +528,111 @@ async fn an_active_leader_can_report_ready_while_its_own_witness_is_locked() {
     assert_eq!(result.unwrap(), Ok(true));
     group.close().await;
 }
+
+#[tokio::test(start_paused = true)]
+async fn shared_readiness_is_refused_when_the_leader_changes_during_the_probe() {
+    let group = Group::start_group(9630, 3, GateMode::Test, true).await;
+    automatic(&group);
+    let old = group.node(0);
+    let authority = old.leader_command_authority().await.unwrap();
+    assert!(old
+        .automatic_ordinary_renewal_ready(authority)
+        .await
+        .unwrap());
+
+    // Both remote mode replies need their local witness lock. Pausing them
+    // leaves time for callers to join and a different voter to win an election.
+    let second = group.node(1).database.lock_renewal_witness().await;
+    let third = group.node(2).database.lock_renewal_witness().await;
+    let mut checks = Box::pin(futures_util::future::join_all(
+        (0..4).map(|_| old.automatic_ordinary_renewal_ready(authority)),
+    ));
+    let probes = &old.replication.as_ref().unwrap().readiness_probes;
+    let move_leader = async {
+        while probes.joiners(authority) < 3 {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        cut(&group, 0, true);
+        let next = group.leader(0).await;
+        let next_authority = group.node(next).leader_command_authority().await.unwrap();
+        assert_ne!(authority, next_authority);
+        cut(&group, 0, false);
+        old.raft
+            .wait(Some(TEST_TIMEOUT))
+            .metrics(
+                |metrics| metrics.current_term >= next_authority.term,
+                "old voter follows",
+            )
+            .await
+            .unwrap();
+        next
+    };
+    let (results, next) = tokio::time::timeout(TEST_TIMEOUT, async {
+        tokio::join!(&mut checks, move_leader)
+    })
+    .await
+    .unwrap();
+    assert!(results.into_iter().all(|result| result != Ok(true)));
+    assert_eq!(probes.joiners(authority), 0);
+    drop(checks);
+    drop((second, third));
+    assert!(ready(group.node(next)).await.unwrap());
+    group.close().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn concurrent_readiness_keeps_the_enabled_majority_with_one_voter_off() {
+    let group = Group::start_group(9631, 3, GateMode::Test, true).await;
+    automatic(&group);
+    let leader = group.node(0);
+    let authority = leader.leader_command_authority().await.unwrap();
+    assert!(leader
+        .automatic_ordinary_renewal_ready(authority)
+        .await
+        .unwrap());
+    group.gates[2].renewal_off.store(true, Ordering::Release);
+    group
+        .network
+        .set_latency(group.id(1), group.id(0), Duration::from_millis(25));
+    let results = futures_util::future::join_all(
+        (0..64).map(|_| leader.automatic_ordinary_renewal_ready(authority)),
+    )
+    .await;
+    assert!(results.into_iter().all(|result| result == Ok(true)));
+    group.gates[1].renewal_off.store(true, Ordering::Release);
+    assert_eq!(
+        ready(leader).await,
+        Ok(false),
+        "the completed probe was reused"
+    );
+    group.close().await;
+}
+
+#[tokio::test]
+async fn a_contended_local_witness_is_checked_before_the_repair_syncs() {
+    let group = Group::start_group(9632, 3, GateMode::Test, true).await;
+    automatic(&group);
+    let leader = group.node(0);
+    assert!(ready(leader).await.unwrap());
+    let witnessed = (1..=2)
+        .find(|&index| {
+            super::super::activation::latest(&group.node(index).database, group.identities[index])
+                .unwrap()
+                .is_some()
+        })
+        .unwrap();
+    cut(&group, 3 - witnessed, true);
+    let pause = Pause::default();
+    let lane = leader.replication.as_ref().unwrap();
+    *lane.pause_renewal_witness.lock().unwrap() = Some(pause.clone());
+    let locked = leader.database.lock_renewal_witness().await;
+    assert!(ready(leader).await.unwrap());
+    drop(locked);
+    let entered = tokio::time::timeout(Duration::from_secs(2), pause.entered.notified()).await;
+    pause.resume.notify_one();
+    assert!(
+        entered.is_err(),
+        "background repair synced a durable local witness"
+    );
+    group.close().await;
+}

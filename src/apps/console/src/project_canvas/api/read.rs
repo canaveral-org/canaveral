@@ -26,6 +26,8 @@ pub struct ProjectThings {
     pub vms: Vec<VmResource>,
     pub volumes: Vec<VolumeResource>,
     pub routes: Vec<RouteResource>,
+    /// Raw specs so changing a destination preserves fields from newer APIs.
+    pub route_specs: BTreeMap<Id, Value>,
     /// None for someone who may not see them, or on a cluster from before
     /// there were any.
     pub secrets: Vec<SecretResource>,
@@ -55,7 +57,16 @@ pub fn project_things(organisation: Id, project: Id, cx: &mut App) -> Entity<Liv
                 client.list_routes(organisation, project, page)
             })
             .await?;
+            let route_specs = routes
+                .iter()
+                .map(|route| route["spec"].clone())
+                .collect::<Vec<_>>();
             let routes: Vec<RouteResource> = decoded(routes)?;
+            let route_specs = routes
+                .iter()
+                .map(|route| route.id)
+                .zip(route_specs)
+                .collect();
             let hostnames = hostnames(&client, organisation, project, &routes).await?;
             let (services, specs) = services(&client, organisation, project).await?;
             let vms = items(&client, move |client, page| {
@@ -73,6 +84,7 @@ pub fn project_things(organisation: Id, project: Id, cx: &mut App) -> Entity<Liv
                 vms: decoded(vms)?,
                 volumes: decoded(volumes)?,
                 routes,
+                route_specs,
                 secrets,
                 hostnames,
             })

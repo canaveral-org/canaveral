@@ -112,8 +112,28 @@ pub fn render(
                 let from = on(5, 120., 20., cx);
                 drag(from, from + point(px(43.), px(-7.)), window, cx);
             }
-            Moment::Fits => drag(on(3, 240., 28., cx), on(4, -16., 60., cx), window, cx),
-            Moment::Refused => drag(on(3, 240., 28., cx), on(4, 3., 25., cx), window, cx),
+            Moment::Fits => drag(
+                on(
+                    3,
+                    kit::measure::CANVAS_BLOCK,
+                    2. * kit::measure::CANVAS_GRID,
+                    cx,
+                ),
+                on(4, -16., 60., cx),
+                window,
+                cx,
+            ),
+            Moment::Refused => drag(
+                on(
+                    3,
+                    kit::measure::CANVAS_BLOCK,
+                    2. * kit::measure::CANVAS_GRID,
+                    cx,
+                ),
+                on(4, 3., 25., cx),
+                window,
+                cx,
+            ),
             Moment::Groups => view.update(cx, |view, cx| {
                 view.update(cx, |canvas| {
                     for (group, label, blocks) in [(1, "Meters", [1, 2]), (2, "Dials", [4, 5])] {

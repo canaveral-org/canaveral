@@ -4,7 +4,9 @@
 //! The camera turns it into viewport space, which starts at the top left of
 //! the area the canvas is drawn in.
 
-use gpui_kit::{point, Point};
+use std::rc::Rc;
+
+use gpui_kit::{point, px, size, Bounds, Pixels, Point};
 
 use super::Side;
 
@@ -12,10 +14,10 @@ pub(super) type Place = Point<f32>;
 
 /// Blocks settle on multiples of this, and the dots of the background are
 /// twice as far apart.
-pub(super) const GRID: f32 = 10.;
+pub(super) const GRID: f32 = crate::kit::measure::CANVAS_GRID;
 
 /// How far a line leaves its port before it may turn.
-const STUB: f32 = 22.;
+pub(super) const STUB: f32 = GRID;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct Rect {
@@ -26,6 +28,14 @@ pub(super) struct Rect {
 }
 
 impl Rect {
+    /// Positions a viewport rectangle inside its window.
+    pub fn in_window(self, viewport: Bounds<Pixels>) -> Bounds<Pixels> {
+        Bounds {
+            origin: viewport.origin + point(px(self.x), px(self.y)),
+            size: size(px(self.width), px(self.height)),
+        }
+    }
+
     pub fn between(a: Place, b: Place) -> Self {
         Self {
             x: a.x.min(b.x),
@@ -98,12 +108,34 @@ impl Rect {
     }
 }
 
+/// When the layout would put an upward step back where it started, find
+/// the first free grid position above what blocks the way.
+pub(super) fn step_up(from: Rect, by: f32, obstacles: impl Iterator<Item = Rect> + Clone) -> f32 {
+    let over = |area: Rect| {
+        obstacles.clone().filter(move |other| {
+            area.x < other.right()
+                && other.x < area.right()
+                && area.y < other.bottom()
+                && other.y < area.bottom()
+        })
+    };
+    let mut to = from.moved(point(0., by));
+    if !over(to).any(|other| other.y < from.y && (other.bottom() / GRID).ceil() * GRID == from.y) {
+        return by;
+    }
+    while let Some(top) = over(to).map(|other| other.y).min_by(f32::total_cmp) {
+        to.y = ((top - from.height) / GRID).floor() * GRID;
+    }
+    to.y - from.y
+}
+
 /// Which part of the canvas shows, and how large.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Camera {
     /// The place on the canvas at the top left of the viewport.
     pub origin: Place,
     pub zoom: f32,
+    pub text_scale: f32,
 }
 
 impl Default for Camera {
@@ -111,6 +143,7 @@ impl Default for Camera {
         Self {
             origin: Place::default(),
             zoom: 1.,
+            text_scale: 1.,
         }
     }
 }
@@ -119,10 +152,14 @@ impl Camera {
     pub const CLOSEST: f32 = 2.;
     pub const FURTHEST: f32 = 0.1;
 
+    pub fn magnification(self) -> f32 {
+        self.zoom * self.text_scale
+    }
+
     pub fn to_view(self, at: Place) -> Place {
         point(
-            (at.x - self.origin.x) * self.zoom,
-            (at.y - self.origin.y) * self.zoom,
+            (at.x - self.origin.x) * self.magnification(),
+            (at.y - self.origin.y) * self.magnification(),
         )
     }
 
@@ -132,15 +169,15 @@ impl Camera {
         Rect {
             x: start.x,
             y: start.y,
-            width: area.width * self.zoom,
-            height: area.height * self.zoom,
+            width: area.width * self.magnification(),
+            height: area.height * self.magnification(),
         }
     }
 
     pub fn to_canvas(self, at: Place) -> Place {
         point(
-            at.x / self.zoom + self.origin.x,
-            at.y / self.zoom + self.origin.y,
+            at.x / self.magnification() + self.origin.x,
+            at.y / self.magnification() + self.origin.y,
         )
     }
 
@@ -148,8 +185,8 @@ impl Camera {
     pub fn panned(self, by: Place) -> Self {
         Self {
             origin: point(
-                self.origin.x - by.x / self.zoom,
-                self.origin.y - by.y / self.zoom,
+                self.origin.x - by.x / self.magnification(),
+                self.origin.y - by.y / self.magnification(),
             ),
             ..self
         }
@@ -159,9 +196,14 @@ impl Camera {
     pub fn zoomed(self, zoom: f32, around: Place) -> Self {
         let zoom = zoom.clamp(Self::FURTHEST, Self::CLOSEST);
         let fixed = self.to_canvas(around);
+        let magnification = zoom * self.text_scale;
         Self {
-            origin: point(fixed.x - around.x / zoom, fixed.y - around.y / zoom),
+            origin: point(
+                fixed.x - around.x / magnification,
+                fixed.y - around.y / magnification,
+            ),
             zoom,
+            ..self
         }
     }
 
@@ -169,30 +211,35 @@ impl Camera {
         Rect {
             x: self.origin.x,
             y: self.origin.y,
-            width: viewport.x / self.zoom,
-            height: viewport.y / self.zoom,
+            width: viewport.x / self.magnification(),
+            height: viewport.y / self.magnification(),
         }
     }
 
     /// Shows all of `area`, never larger than life.
-    pub fn fitting(area: Rect, viewport: Place) -> Self {
-        let area = area.grown(48.);
-        let zoom = (viewport.x / area.width)
-            .min(viewport.y / area.height)
+    pub fn fitting(self, area: Rect, viewport: Rect) -> Self {
+        let zoom = (viewport.width / area.width / self.text_scale)
+            .min(viewport.height / area.height / self.text_scale)
             .clamp(Self::FURTHEST, 1.);
-        let center = area.center();
+        let middle = area.center();
+        let display = viewport.center();
+        let magnification = zoom * self.text_scale;
         Self {
             origin: point(
-                center.x - viewport.x / zoom / 2.,
-                center.y - viewport.y / zoom / 2.,
+                middle.x - display.x / magnification,
+                middle.y - display.y / magnification,
             ),
             zoom,
+            ..self
         }
     }
 
     /// Shows this place in the middle.
     pub fn centered(self, at: Place, viewport: Place) -> Self {
-        let (x, y) = (viewport.x / self.zoom, viewport.y / self.zoom);
+        let (x, y) = (
+            viewport.x / self.magnification(),
+            viewport.y / self.magnification(),
+        );
         Self {
             origin: point(at.x - x / 2., at.y - y / 2.),
             ..self
@@ -201,8 +248,15 @@ impl Camera {
 
     /// Moves no further than needed to show `area`.
     pub fn revealing(self, area: Rect, viewport: Place) -> Self {
-        let area = area.grown(32.);
-        let shown = self.shown(viewport);
+        self.revealing_with_margin(area, Rect::between(Place::default(), viewport), 32.)
+    }
+
+    pub fn revealing_with_margin(self, area: Rect, viewport: Rect, margin: f32) -> Self {
+        let area = area.grown(margin);
+        let shown = Rect::between(
+            self.to_canvas(point(viewport.x, viewport.y)),
+            self.to_canvas(point(viewport.right(), viewport.bottom())),
+        );
         let shift = |start: f32, end: f32, from: f32, to: f32| {
             if start < from || end - start > to - from {
                 start - from
@@ -228,12 +282,13 @@ impl Camera {
                 mix(self.origin.y, other.origin.y),
             ),
             zoom: mix(self.zoom, other.zoom),
+            text_scale: mix(self.text_scale, other.text_scale),
         }
     }
 }
 
 /// One end of a line, with the block it belongs to.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct End {
     pub at: Place,
     pub side: Side,
@@ -242,10 +297,11 @@ pub(super) struct End {
 
 /// The corners of a line, from port to port. Its parts run straight along
 /// one axis.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct Route {
     corners: [Place; 6],
     len: usize,
+    detour: Option<Rc<[Place]>>,
 }
 
 impl Route {
@@ -283,7 +339,7 @@ impl Route {
         }
         if (back - out) * from >= 0. {
             let room = (back - out).abs() / 2.;
-            let turn = (out + back) / 2. + lane.clamp(-room, room);
+            let turn = on_grid((out + back) / 2. + lane.clamp(-room, room), out, back);
             return Self::of(&[a, point(turn, a.y), point(turn, b.y), b]);
         }
         // Back between the blocks when they leave room, else below both.
@@ -293,7 +349,7 @@ impl Route {
             (end.block, start.block)
         };
         let between = if lower.y - upper.bottom() >= STUB {
-            (lower.y + upper.bottom()) / 2.
+            on_grid((lower.y + upper.bottom()) / 2., lower.y, upper.bottom())
         } else {
             upper.bottom().max(lower.bottom()) + STUB
         };
@@ -341,6 +397,7 @@ impl Route {
         let mut route = Self {
             corners: [Place::default(); 6],
             len: 0,
+            detour: None,
         };
         for (index, &place) in places.iter().enumerate() {
             if let (Some(&last), Some(&next)) = (route.places().last(), places.get(index + 1)) {
@@ -357,11 +414,36 @@ impl Route {
     }
 
     pub fn places(&self) -> &[Place] {
-        &self.corners[..self.len]
+        self.detour.as_deref().unwrap_or(&self.corners[..self.len])
+    }
+
+    /// The tip and two rear corners of the arrow at the destination.
+    pub fn arrow(&self, size: f32) -> Option<[Place; 3]> {
+        let [.., before, end] = self.places() else {
+            return None;
+        };
+        let (x, y) = (end.x - before.x, end.y - before.y);
+        let length = x.abs() + y.abs();
+        if length == 0. {
+            return None;
+        }
+        let scale = size.min(length) / length;
+        let (x, y) = (x * scale, y * scale);
+        let center = point(end.x - x, end.y - y);
+        Some([
+            *end,
+            point(center.x - y * 0.5, center.y + x * 0.5),
+            point(center.x + y * 0.5, center.y - x * 0.5),
+        ])
+    }
+
+    pub(super) fn with_detour(mut self, places: Vec<Place>) -> Self {
+        self.detour = Some(places.into());
+        self
     }
 
     pub fn bounds(&self) -> Rect {
-        let first = self.corners[0];
+        let first = self.places()[0];
         self.places()
             .iter()
             .fold(Rect::between(first, first), |area, &place| {
@@ -391,7 +473,7 @@ impl Route {
             }
             left -= long;
         }
-        self.corners[self.len - 1]
+        *self.places().last().expect("a route has both endpoints")
     }
 
     fn turned(mut self) -> Self {
@@ -404,6 +486,16 @@ impl Route {
     fn reversed(mut self) -> Self {
         self.corners[..self.len].reverse();
         self
+    }
+}
+
+fn on_grid(near: f32, one: f32, other: f32) -> f32 {
+    let left = (one.min(other) / GRID).ceil();
+    let right = (one.max(other) / GRID).floor();
+    if left <= right {
+        (near / GRID).round().clamp(left, right) * GRID
+    } else {
+        near
     }
 }
 

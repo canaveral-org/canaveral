@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use canaveral_sdk::types::{Id, ServiceResource};
 
+use super::progress::BlockProgress;
 use crate::model::volume_use::PER_CONTAINER;
 
 /// Where a service finds a volume: the container by its name, because others
@@ -29,13 +30,18 @@ pub type Ends = (Id, Id);
 enum Stage {
     Draft,
     Sending,
+    Conflict(String),
     /// It is a draft again, and this is why.
     Failed(String),
 }
 
 /// Every change that waits, by its line.
 #[derive(Default)]
-pub struct Changes(BTreeMap<Ends, (Change, Stage)>, Hidden);
+pub struct Changes(
+    BTreeMap<Ends, (Change, Stage)>,
+    Hidden,
+    BTreeMap<Ends, Folder>,
+);
 
 /// The lines that the canvas could not draw for now, such as while nothing
 /// answers.
@@ -61,7 +67,18 @@ impl Changes {
                 }
                 Change::Detach => format!("detach {service} {volume}\n"),
             });
-        (!self.0.is_empty()).then(|| lines.collect())
+        let sources = self.2.iter().map(|((service, volume), folder)| {
+            let path = if folder.path.is_empty() {
+                "-"
+            } else {
+                &folder.path
+            };
+            format!(
+                "volume-source {service} {volume} {path} {}\n",
+                folder.container
+            )
+        });
+        (!self.0.is_empty()).then(|| lines.chain(sources).collect())
     }
 
     /// Adds the changes of [`Self::written`] that are not here. What cannot be
@@ -70,6 +87,36 @@ impl Changes {
         for (line, change) in written.lines().filter_map(read_line) {
             if !self.has(line) {
                 self.add(line, change);
+            }
+        }
+        for source in written
+            .lines()
+            .filter_map(|line| line.strip_prefix("volume-source "))
+        {
+            let mut fields = source.splitn(4, ' ');
+            let received = fields
+                .next()
+                .and_then(|service| service.parse().ok())
+                .zip(fields.next().and_then(|volume| volume.parse().ok()));
+            let Some(line) = received.filter(|line| self.has(*line)) else {
+                continue;
+            };
+            match (fields.next(), fields.next()) {
+                (Some(path), Some(container)) if !container.is_empty() => {
+                    let path = if path == "-" {
+                        String::new()
+                    } else {
+                        path.to_owned()
+                    };
+                    self.2.insert(
+                        line,
+                        Folder {
+                            container: container.into(),
+                            path,
+                        },
+                    );
+                }
+                _ => {}
             }
         }
     }
@@ -84,12 +131,15 @@ impl Changes {
     /// could not be drawn was not taken back.
     pub fn keep(&mut self, drawn: &BTreeSet<Ends>) {
         let hidden = &self.1;
-        self.0
-            .retain(|line, _| drawn.contains(line) || hidden.contains(line));
+        self.0.retain(|line, (_, stage)| {
+            drawn.contains(line) || hidden.contains(line) || matches!(stage, Stage::Conflict(_))
+        });
+        self.2.retain(|line, _| self.0.contains_key(line));
     }
 
     pub fn remove(&mut self, line: Ends) {
         self.0.remove(&line);
+        self.2.remove(&line);
     }
 
     /// Every change by its line, to go through while they change.
@@ -97,6 +147,18 @@ impl Changes {
         let all = self.0.iter();
         all.map(|(line, (change, _))| (*line, change.clone()))
             .collect()
+    }
+
+    pub(super) fn block_progress(&self) -> impl Iterator<Item = (Id, BlockProgress)> + '_ {
+        self.0.iter().map(|(&(service, _), (_, stage))| {
+            let progress = match stage {
+                Stage::Draft => BlockProgress::Draft,
+                Stage::Sending => BlockProgress::Applying,
+                Stage::Failed(_) => BlockProgress::Failed,
+                Stage::Conflict(_) => BlockProgress::Choice,
+            };
+            (service, progress)
+        })
     }
 
     /// The lines of this service that change.
@@ -113,6 +175,7 @@ impl Changes {
         self.0.len()
     }
 
+    #[cfg(test)]
     pub fn is_sending(&self) -> bool {
         self.0.values().any(|(_, stage)| *stage == Stage::Sending)
     }
@@ -132,6 +195,56 @@ impl Changes {
         self.0.keys().map(|(service, _)| *service).collect()
     }
 
+    pub fn ready_services(&self) -> BTreeSet<Id> {
+        self.0
+            .keys()
+            .filter(|line| self.ready(**line))
+            .map(|(service, _)| *service)
+            .collect()
+    }
+
+    pub fn ready(&self, line: Ends) -> bool {
+        self.0
+            .get(&line)
+            .is_some_and(|(_, stage)| matches!(stage, Stage::Draft | Stage::Failed(_)))
+    }
+
+    pub fn saving(&self, line: Ends) -> bool {
+        self.0
+            .get(&line)
+            .is_some_and(|(_, stage)| *stage == Stage::Sending)
+    }
+
+    pub fn conflict(&self, line: Ends) -> Option<&str> {
+        match self.0.get(&line).map(|(_, stage)| stage) {
+            Some(Stage::Conflict(why)) => Some(why),
+            _ => None,
+        }
+    }
+
+    pub fn mark_conflict(&mut self, line: Ends, why: String) {
+        self.set(&[line], &Stage::Conflict(why));
+    }
+
+    pub fn baseline(&self, line: Ends) -> Option<&Folder> {
+        self.2.get(&line)
+    }
+
+    pub fn rebase(&mut self, line: Ends, folder: Option<Folder>) {
+        self.set(&[line], &Stage::Draft);
+        if let Some(folder) = folder {
+            self.2.insert(line, folder);
+        } else {
+            self.2.remove(&line);
+        }
+    }
+
+    pub fn sendable(&self, service: Id) -> impl Iterator<Item = (Id, &Change)> {
+        self.0.iter().filter_map(move |(&line, (change, _))| {
+            (line.0 == service && self.ready(line)).then_some((line.1, change))
+        })
+    }
+
     /// What changes for this service, by volume.
     pub fn of(&self, service: Id) -> Vec<(Id, &Change)> {
         let ours = self.0.iter().filter(|((of, _), _)| *of == service);
@@ -140,8 +253,13 @@ impl Changes {
     }
 
     /// The edit of this service is on its way.
-    pub fn send(&mut self, service: Id) {
-        self.set(&self.lines(service), &Stage::Sending);
+    pub fn send(&mut self, service: Id, include: impl Fn(Id) -> bool) {
+        let lines: Vec<_> = self
+            .sendable(service)
+            .filter(|(volume, _)| include(*volume))
+            .map(|(volume, _)| (service, volume))
+            .collect();
+        self.set(&lines, &Stage::Sending);
     }
 
     /// The edit of this service did not happen, so its changes wait again.
@@ -150,7 +268,10 @@ impl Changes {
         let mut lines = self.sent(service);
         if lines.is_empty() {
             // It was refused before it was sent.
-            lines = self.lines(service);
+            lines = self
+                .sendable(service)
+                .map(|(volume, _)| (service, volume))
+                .collect();
         }
         self.set(&lines, &Stage::Failed(why.into()));
         lines
@@ -165,10 +286,11 @@ impl Changes {
     }
 
     /// The edit of this service happened. Answers which lines changed.
+    #[cfg(test)]
     pub fn applied(&mut self, service: Id) -> Vec<Ends> {
         let done = self.sent(service);
         for line in &done {
-            self.0.remove(line);
+            self.remove(*line);
         }
         done
     }
@@ -187,6 +309,13 @@ impl Changes {
             Stage::Failed(why) if *of == service => Some(why.as_str()),
             _ => None,
         })
+    }
+
+    pub fn failure_for(&self, line: Ends) -> Option<&str> {
+        match self.0.get(&line).map(|(_, stage)| stage) {
+            Some(Stage::Failed(why)) => Some(why),
+            _ => None,
+        }
     }
 }
 
@@ -355,7 +484,7 @@ mod tests {
         let of_api = [(id(11), &at("/data")), (id(12), &Change::Detach)];
         assert_eq!(changes.of(api), of_api);
 
-        changes.send(api);
+        changes.send(api, |_| true);
         assert!(changes.is_sending());
         changes.fail(api, "Refused.");
         assert!(!changes.is_sending());
@@ -368,7 +497,7 @@ mod tests {
         changes.add((api, id(12)), Change::Detach);
         assert_eq!(changes.failure(api), None);
         assert_eq!(changes.applied(api), [], "nothing was sent");
-        changes.send(api);
+        changes.send(api, |_| true);
         // Drawn while the edit is on its way, so it is not in it.
         changes.add((api, id(14)), at("/later"));
         assert_eq!(changes.applied(api), [(api, id(11)), (api, id(12))]);
@@ -380,7 +509,7 @@ mod tests {
     fn a_failed_edit_leaves_what_was_drawn_since_alone() {
         let mut changes = Changes::default();
         changes.add((id(1), id(11)), at("/data"));
-        changes.send(id(1));
+        changes.send(id(1), |_| true);
         changes.add((id(1), id(12)), at("/files"));
         let failed = changes.fail(id(1), "Refused.");
         assert_eq!(failed, [(id(1), id(11))]);
@@ -424,7 +553,7 @@ mod tests {
         changes.add((id(1), id(12)), Change::Detach);
         changes.add((id(2), id(13)), at("/files"));
         // An edit that is on its way may still fail.
-        changes.send(id(1));
+        changes.send(id(1), |_| true);
         let written = changes.written().unwrap();
         let mut again = Changes::default();
         again.read(&written);

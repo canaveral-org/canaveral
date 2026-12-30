@@ -98,6 +98,7 @@ impl Provider for Readout {
             }),
             indicators: vec![Tone::Active; self.0.indicators.get()],
             draft: false,
+            ..Default::default()
         }
     }
 

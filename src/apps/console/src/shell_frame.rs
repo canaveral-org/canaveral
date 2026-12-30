@@ -59,15 +59,17 @@ impl Shell {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let me = self.session.read(cx).state().me().map(|me| {
-            let name = me.account.display_name.as_str();
-            (name, initials(name))
-        });
+        let me = self
+            .session
+            .read(cx)
+            .state()
+            .me()
+            .map(|me| me.account.display_name.as_str());
         bars::account_button(
             bars::AccountControl {
                 me,
                 narrow,
-                selected: self.route().area() == Route::Account.area(),
+                selected: self.route().is_personal(),
                 expanded: self.menu_from(&self.person_menu),
                 notice: self.session_status(cx),
             },
@@ -506,13 +508,4 @@ fn entry(label: impl Into<String>, unavailable: Option<&'static str>) -> FrameEn
         detail: None,
         unavailable: unavailable.is_some(),
     }
-}
-
-fn initials(name: &str) -> String {
-    name.split_whitespace()
-        .filter_map(|word| word.chars().next())
-        .take(2)
-        .flat_map(char::to_uppercase)
-        .take(2)
-        .collect()
 }

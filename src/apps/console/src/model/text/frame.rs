@@ -3,6 +3,8 @@ pub const FIND_HINT: &str = "Find by name or enter an action";
 pub const FIND_MAC: &str = "⌘K";
 pub const FIND_OTHER: &str = "Ctrl K";
 pub const CANVAS: &str = "Project canvas";
+pub const CHARTS: &str = "Project charts";
+pub const LOGS: &str = "Project logs";
 pub const CLUSTER: &str = "Cluster connection";
 pub const CONNECTED: &str = "Connected";
 pub const LOCAL: &str = "This computer";
@@ -23,7 +25,21 @@ pub const READING: &str = "Still looking for things…";
 pub const INCOMPLETE: &str = "Some things could not be read.";
 pub const THINGS: &str = "Things";
 pub const ACTIONS: &str = "Actions";
-pub const NO_RESULTS: &str = "Nothing found.";
+pub const CLEAR_SEARCH: &str = "Clear search";
+pub(crate) const ACTION_UNAVAILABLE: &str = "This action is unavailable here.";
+pub const READ_BEFORE_CHANGES: &str = "Wait for a new read before making changes.";
+
+pub(crate) fn read_at(time: &str) -> String {
+    format!("Read at {time} UTC.")
+}
+
+pub(crate) fn last_read(time: &str) -> String {
+    format!("Last read on {time}.")
+}
+
+pub fn no_results(query: &str) -> String {
+    format!("Nothing found for “{query}”.")
+}
 
 pub fn results(count: usize) -> String {
     if count == 1 {

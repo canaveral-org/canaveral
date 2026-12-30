@@ -374,6 +374,16 @@ pub(super) async fn place_host_vm(
     subject: SubjectId,
     slot: u128,
 ) -> VmExecutionFixture {
+    place_host_vm_with_tenant(store, operator, subject, slot, true).await
+}
+
+pub(super) async fn place_host_vm_with_tenant(
+    store: &SqliteStore,
+    operator: Actor,
+    subject: SubjectId,
+    slot: u128,
+    create_tenant: bool,
+) -> VmExecutionFixture {
     let host = fixture_node(store, subject.node_id).await;
     let plan = VmExecutionPlan {
         object: host_vm(subject, slot),
@@ -383,15 +393,17 @@ pub(super) async fn place_host_vm(
         architecture: host.inventory.architecture.clone(),
         at: now(),
     };
-    for command in plan.tenant() {
-        let applied = settle(store, command).await;
-        assert!(
-            matches!(
-                applied,
-                Applied::Rejected(ErrorCode::AlreadyExists) | Applied::Resource(_)
-            ),
-            "{applied:?}"
-        );
+    if create_tenant {
+        for command in plan.tenant() {
+            let applied = settle(store, command).await;
+            assert!(
+                matches!(
+                    applied,
+                    Applied::Rejected(ErrorCode::AlreadyExists) | Applied::Resource(_)
+                ),
+                "{applied:?}"
+            );
+        }
     }
     configure_vm_capacity(store, operator, subject, &host, plan.object.id).await;
     let applied = settle(store, plan.create()).await;
