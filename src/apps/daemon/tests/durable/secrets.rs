@@ -79,11 +79,11 @@ pub(super) fn assert_same_key<'a>(works: impl IntoIterator<Item = &'a WorkingDir
 
 /// Every form this codebase could write `value` in, the decimal byte list of
 /// its JSON among them.
-fn forms(value: &str) -> Vec<Vec<u8>> {
+pub(super) fn forms(value: &str) -> Vec<Vec<u8>> {
     byte_forms(value.as_bytes())
 }
 
-fn byte_forms(bytes: &[u8]) -> Vec<Vec<u8>> {
+pub(super) fn byte_forms(bytes: &[u8]) -> Vec<Vec<u8>> {
     let decimal = serde_json::to_string(bytes).unwrap();
     let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
     vec![
@@ -96,7 +96,7 @@ fn byte_forms(bytes: &[u8]) -> Vec<Vec<u8>> {
 
 /// The daemon's state and runtime directories: the database, its write-ahead
 /// log, the Raft log, snapshots and receipts are all below them.
-fn assert_disk_clean(work: &WorkingDirectory, needles: &[Vec<u8>]) {
+pub(super) fn assert_disk_clean(work: &WorkingDirectory, needles: &[Vec<u8>]) {
     let mut scanned = 0;
     let mut stack = vec![work.path().join("state"), work.path().join("run")];
     while let Some(path) = stack.pop() {
