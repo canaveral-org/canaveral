@@ -35,7 +35,7 @@ async function check(box, run) {
   }
   if (result.status === 'failed') {
     const said = await desk.said().catch(() => '');
-    if (said) result.reason += `. The window said: ${said}`;
+    if (said) result.reason += `${/[.!?]$/.test(result.reason) ? '' : '.'} The window said: ${said}`;
     result.picture ??= await desk.capture(`${group}-${box}-failed`).catch(() => null);
   }
   const row = { group, box, display, cause: 'trial', picture: null, ...result };

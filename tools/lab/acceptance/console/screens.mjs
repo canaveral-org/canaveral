@@ -94,6 +94,53 @@ async function removeDatabase(desk, project, openDatabase) {
     () => !project('database', 'list').items.some(item => item.id === data.id));
 }
 
+async function renameResource(desk, project, kind, openResource) {
+  const [before] = project(kind, 'list').items;
+  if (!before) throw new TrialError(`The ${kind} edit fixture is missing`);
+  const edit = new RegExp(`^(?:${ui.edit(before.spec.name).map(name => contains(name).source).join('|')})$`);
+  const read = () => project(kind, 'show', before.id);
+  await openResource();
+  await desk.press(edit);
+  await desk.fill(ui.name, '');
+  await desk.press(ui.save);
+  await desk.waitFor(ui.invalidName);
+  requireConsole(read().version === before.version, `An empty name changed the ${kind}`);
+  const name = `${before.spec.name}-renamed`;
+  await desk.fill(ui.name, name);
+  await desk.press(ui.save);
+  await until(`The CLI did not observe the Console ${kind} rename`, () => read().spec.name === name);
+  await desk.waitFor(contains(name));
+}
+
+async function projectLifecycle(desk, { cluster, fixtureCLI }, openProject) {
+  const name = 'Trial Empty Project';
+  const project = (...args) => fixtureCLI('project', '--organisation', cluster.read('org'), ...args);
+  const byName = value => project('list').items.find(item => item.name === value);
+  await openScreen(desk, 'Projects');
+  await desk.press(ui.newProject);
+  await desk.fill(ui.name, '');
+  await desk.press(ui.create);
+  await desk.waitFor(ui.invalidName);
+  await desk.fill(ui.name, name);
+  await desk.press(ui.create);
+  await until('The CLI did not observe the Console creating the project', () => byName(name));
+  await desk.waitFor(contains(ui.openProject(name)), /button|link/);
+
+  await openProject();
+  await desk.press(ui.deleteProject);
+  await desk.press(ui.confirmProjectDeletion);
+  await desk.waitFor(ui.projectNotEmpty);
+  requireConsole(project('show', cluster.read('project')).name === 'Trial Project',
+    'Deleting a project with workloads changed its installed record');
+  await desk.key('Escape');
+
+  await go(desk, name);
+  await desk.press(ui.projectSettings);
+  await desk.press(ui.deleteProject);
+  await desk.press(ui.confirmProjectDeletion);
+  await until('The CLI still listed the disposable empty project after deletion', () => !byName(name));
+}
+
 async function bindDatabase(desk, project, openDatabase) {
   const data = project('database', 'list').items[0];
   const service = project('service', 'list').items[0];
@@ -315,6 +362,7 @@ export async function screens(desk, check) {
     Projects: () => fixtureCLI('project', '--organisation', cluster.read('org'), 'show', cluster.read('project')).name,
   };
   const faults = [];
+  const actionFaults = [];
   const inspect = (content, route) => {
     const unexpected = unexpectedActions(flat(content), route);
     if (unexpected.length) {
@@ -322,12 +370,12 @@ export async function screens(desk, check) {
     }
   };
   // Only these say something of our own. Any other error may repeat what it read.
-  const incomplete = async (route, error) => {
+  const incomplete = async (route, error, report = faults) => {
     const said = await desk.said().catch(() => '');
     const ours = error instanceof ConsoleError || error instanceof TrialError;
     const ErrorType = error instanceof ConsoleError ? ConsoleError : TrialError;
     const image = await desk.capture(`screens-${route.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-failed`).catch(() => null);
-    faults.push(new ErrorType(`${route} was not finished${ours ? `: ${error.message}` : ''}${said ? `. The window said: ${said}` : ''}${image ? ` (${image})` : ''}`));
+    report.push(new ErrorType(`${route} was not finished${ours ? `: ${error.message}` : ''}${said ? `. The window said: ${said}` : ''}${image ? ` (${image})` : ''}`));
   };
   let picture = null;
   let visited = 0;
@@ -376,8 +424,11 @@ export async function screens(desk, check) {
 
   const actions = [
     ['installation rename', () => renameInstallation(desk, fixtureCLI)],
+    ['virtual machine rename', () => renameResource(desk, project, 'vm', details.Vm)],
+    ['route rename', () => renameResource(desk, project, 'route', details.RouteDetail)],
     ['database connection', () => bindDatabase(desk, project, details.Database)],
     ['database removal', () => removeDatabase(desk, project, details.Database)],
+    ['project creation and deletion', () => projectLifecycle(desk, installed, details.Project)],
     ['project rename', () => renameProject(desk, installed, details.Project)],
     ['cluster setting', () => changeSetting(desk, fixtureCLI)],
     ['account rename', () => renameAccount(desk, fixtureCLI)],
@@ -386,7 +437,7 @@ export async function screens(desk, check) {
   for (const [label, exercise] of actions) {
     try { await exercise(); actionPairs++; }
     catch (error) {
-      await incomplete(label, error);
+      await incomplete(label, error, actionFaults);
       await desk.key('Escape');
     }
   }
@@ -399,13 +450,13 @@ export async function screens(desk, check) {
   });
 
   await check('296-3', () => {
-    failWith(faults);
+    failWith([...faults, ...actionFaults]);
     const tabs = tabsVisited ? ' Visited the five service tabs.' : ' Five-tab service panel evidence is pending.';
-    throw new NotRun(`${actionPairs} changes were verified in the CLI and refused once in plain words.${tabs} Other actions and refusals remain.`);
+    throw new NotRun(`${actionPairs} scenarios verified a change in the CLI and a refusal in plain words.${tabs} Other actions and refusals remain.`);
   });
 
   await check('302-3', () => {
-    failWith(faults);
+    failWith([...faults, ...actionFaults]);
     return { status: 'not run', reason: `Opened ${visited} of ${Object.keys(inventory).length} inventory screens. The full action list and Mac comparison remain.`, picture };
   });
 }

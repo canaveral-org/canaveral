@@ -7,7 +7,7 @@ export const troubleControls = {
   name: 'Name',
   create: 'Create',
   unreachable: /could not reach the installation|cannot be reached|connection lost/i,
-  age: /(?:last (?:read|heard from|updated|seen)|out of date since|as of |(?:old|outdated) since)/i,
+  age: /(?:last (?:read|heard from|updated|seen)|out of date since|as of |(?:old|outdated) since|how the project was on)/i,
   // Distinct live values from the fixture, and copy or machine states that
   // should not be presented as current just because their name changed.
   live: /\b(?:Trial (?:Project|Workshop|Operator)|acceptance-11|trial-(?:web|vm|address|data))\b|trial\/sandbox|^(?:Ready|Running|Healthy|Waiting now)$|^This project has no (?:service|route|virtual machine|requests)\b/i,

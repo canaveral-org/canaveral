@@ -99,7 +99,8 @@ async function outage(desk, at) {
     // What was typed stays, and is not sent twice.
     await desk.press(ui.create);
     await desk.waitFor(ui.unreachable);
-    requireConsole(await desk.has(name) || await desk.has(ui.name), 'The form closed when the installation could not be reached');
+    const entry = await desk.waitFor(ui.name, /entry/);
+    requireConsole(await desk.readEntry(entry) === name, 'The form did not retain the typed draft during the outage');
     await connection(desk, 'Connection lost', NOTICES);
     await desk.key('Escape');
     observed = await walkOutage(desk, before);

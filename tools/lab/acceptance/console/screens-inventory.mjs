@@ -10,11 +10,18 @@ export const serviceTabs = ['Deployments', 'Variables', 'Metrics', 'Logs', 'Sett
 
 export const screenControls = {
   rename: /^Rename$/,
+  edit: name => ['Edit', `Edit ${name}`],
   installationName: /^Installation name$/,
   save: /^Save$/,
   stale: /^Someone changed this while you were editing it/,
   openOrganisation: /^Open organisation Trial Workshop\b/,
   projectSettings: /^Settings$/,
+  newProject: /^New project$/,
+  create: /^Create$/,
+  openProject: name => `Open project ${name}`,
+  deleteProject: /^Delete$/,
+  confirmProjectDeletion: /^Delete project$/,
+  projectNotEmpty: /project is not empty/i,
   newService: /^New service$/,
   vm: /^Open virtual machine trial-vm\b/,
   request: /^Open request .*trial\/sandbox\b/i,
@@ -23,10 +30,10 @@ export const screenControls = {
   name: /^Name$/,
   changeName: /^Change name$/,
   invalidName: /(?:enter|give|needs?) (?:it )?a name|a name is needed|name (?:cannot|must|is too)/i,
-  removeDatabase: /^Delete$/,
-  bindDatabase: /^Connect$/,
-  changeBinding: /^Change service$/,
-  unbindDatabase: /^Disconnect$/,
+  removeDatabase: /^Delete(?: trial-data)?$/,
+  bindDatabase: /^Connect(?: trial-data)?$/,
+  changeBinding: /^Change service(?: (?:of |for )?trial-data)?$/,
+  unbindDatabase: /^Disconnect(?: trial-data)?$/,
   sameBinding: /(?:already connected|already uses that service)/i,
   databaseName: /^Type the name of the database\b/,
   deleteData: /^Delete database and data$/,
@@ -118,7 +125,10 @@ export const screens = {
   Databases: { title: 'Databases', actions: [
     'New database', 'Read the databases, volumes and services again', 'Try again', /^Open (?:database|volume) /,
   ] },
-  Database: { title: 'Database', actions: ['Connect', 'Change service', 'Disconnect', 'Start', 'Stop', 'Delete', 'Try again'] },
+  Database: { title: 'Database', actions: [
+    'Read the databases, volumes and services again', 'Try again',
+    /^(?:Connect|Change service|Disconnect|Start|Stop|Delete)(?: .+)?$/,
+  ] },
   Dashboard: { title: 'Apps', actions: ['View as member', 'Try again', /^(?:Open|Favorite|Unfavorite|Report) /] },
 };
 

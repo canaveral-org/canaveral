@@ -253,7 +253,9 @@ export class Desktop {
     const masked = field.role === 'password entry';
     this.retyped += await typeVerified({
       name, text, masked,
-      paces: this.display === 'wayland' ? [10, 25, 45] : [1, 10, 25],
+      // Start at the original rate so readback can distinguish pacing from
+      // the keymap and focus changes, which stay fixed through every retry.
+      paces: this.display === 'wayland' ? [1, 10, 25, 45] : [1, 10, 25],
       type: async pace => {
         await this.focus(name, /entry/);
         this.xdo('key', '--clearmodifiers', '--delay', String(pace), 'ctrl+a', 'BackSpace');
@@ -265,9 +267,13 @@ export class Desktop {
       },
       // Compare only in this process. AT-SPI is read-only and the observed
       // value never enters a diagnostic. Password fields can omit Text.
-      read: () => masked ? this.length(field) : call(this.bus, ...field.address, TEXT, 'GetText', 'ii', [0, -1])
-        .catch(() => null),
+      read: () => masked ? this.length(field) : this.readEntry(field),
     });
+  }
+
+  readEntry(field) {
+    if (field.role === 'password entry') throw new TrialError('A protected field cannot be read back');
+    return call(this.bus, ...field.address, TEXT, 'GetText', 'ii', [0, -1]).catch(() => null);
   }
 
   /** How many characters a field holds, or null where it does not say. */
