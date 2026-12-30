@@ -19824,6 +19824,7 @@ coverage:
       - job: core/foundation
         tests:
           - canaverald::tunnel::connector::tests::connector_recovers_stale_files_retries_and_replaces_the_token
+          - canaverald-bin::node_enrolment::ingress::tunnel_node::tests::one_missed_executor_reply_preserves_only_a_recent_observation
           - canaverald::tunnel::connector::tests::occupied_metrics_port_is_reported_and_triggers_unit_cleanup
           - canaverald::tunnel::connector::tests::install_finishes_a_private_directory_left_by_an_interruption
   - capabilities:

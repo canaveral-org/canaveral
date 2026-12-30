@@ -433,6 +433,7 @@ where
     let file = directory.join("ingress-withdrawals.json");
     let (mut journal, mut created) = load_withdrawals(&file, recipient)?;
     let mut capacity_refused = false;
+    let mut connector_health = tunnel_node::ConnectorHealth::default();
     let mut cadence = Duration::from_millis(INGRESS_FASTEST_REFRESH_MILLIS);
     let mut answered = tokio::time::Instant::now();
     let mut observations = IngressObservations::default();
@@ -447,7 +448,8 @@ where
         };
         let serves_https = announcement.made();
         let connector_ready = if tunnels_enabled {
-            tunnel_node::ready().await
+            let answer = tunnel_node::ready().await;
+            connector_health.observe(tokio::time::Instant::now(), answer)
         } else {
             None
         };

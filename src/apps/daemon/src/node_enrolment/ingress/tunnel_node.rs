@@ -1,5 +1,6 @@
 use super::*;
 use canaverald::ingress::{TunnelDirectory, TunnelGrant};
+use tokio::time::Instant;
 
 pub(super) fn directory() -> Option<TunnelDirectory> {
     #[cfg(target_os = "linux")]
@@ -9,6 +10,22 @@ pub(super) fn directory() -> Option<TunnelDirectory> {
     }
     #[cfg(not(target_os = "linux"))]
     None
+}
+
+/// A missed executor answer keeps one recent observation. A real negative
+/// observation still takes effect immediately.
+#[derive(Default)]
+pub(super) struct ConnectorHealth(Option<(Instant, bool)>);
+
+impl ConnectorHealth {
+    pub(super) fn observe(&mut self, now: Instant, sample: Option<bool>) -> Option<bool> {
+        if let Some(ready) = sample {
+            self.0 = Some((now, ready));
+        }
+        self.0
+            .filter(|(at, _)| now.saturating_duration_since(*at) < Duration::from_secs(3))
+            .map(|(_, ready)| ready)
+    }
 }
 
 pub(super) async fn ready() -> Option<bool> {
@@ -61,4 +78,30 @@ pub(super) async fn renew(
     }
     #[cfg(not(target_os = "linux"))]
     let _ = (horizon, scope, token);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_missed_executor_reply_preserves_only_a_recent_observation() {
+        let start = Instant::now();
+        let mut health = ConnectorHealth::default();
+        assert_eq!(health.observe(start, None), None);
+        assert_eq!(health.observe(start, Some(true)), Some(true));
+        assert_eq!(
+            health.observe(start + Duration::from_millis(250), None),
+            Some(true)
+        );
+        assert_eq!(health.observe(start + Duration::from_secs(3), None), None);
+        assert_eq!(
+            health.observe(start + Duration::from_secs(4), Some(true)),
+            Some(true)
+        );
+        assert_eq!(
+            health.observe(start + Duration::from_secs(5), Some(false)),
+            Some(false)
+        );
+    }
 }
