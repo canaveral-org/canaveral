@@ -28,6 +28,8 @@ mod tests {
     fn every_plugin_keeps_its_promises() {
         for plugin in super::registry().iter() {
             canaveral_plugin::testing::check(plugin);
+            // Placement does not look at the needs of a server yet.
+            assert!(plugin.server.is_none() || plugin.needs.is_empty());
         }
     }
 }

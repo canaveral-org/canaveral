@@ -350,6 +350,17 @@ pub(super) async fn set_running<S: Store>(
     .await
 }
 
+/// The recipe to create a database of `plugin` with, or nothing for one that
+/// runs no server. A server without a recipe is refused, because the database
+/// would be saved and never run.
+fn launch(plugin: &canaveral_plugin::Plugin) -> ApiResult<Option<DatabaseLaunch>> {
+    let launch = DatabaseLaunch::of(plugin);
+    if plugin.server.is_some() && launch.is_none() {
+        return Err(ErrorCode::InvalidRequest.into());
+    }
+    Ok(launch)
+}
+
 /// The mutation that the operation carried before, or else the first one.
 /// `ask` says of one that it conflicts when the operation carried another.
 async fn the_one_sent_before<Asked: Future<Output = ApiResult<()>>>(
@@ -402,6 +413,22 @@ mod tests {
             }
         }
         assert!(compared > 0);
+    }
+
+    #[test]
+    fn a_server_whose_needs_cannot_be_placed_makes_no_database() {
+        use canaveral_plugin::{testing::QUEUE, Data, Plugin, Requirement};
+        static MET: Plugin = Plugin {
+            data: Data::OneWriter { folder: "/data" },
+            needs: &[],
+            ..QUEUE
+        };
+        static UNMET: Plugin = Plugin {
+            needs: &[Requirement::Feature("test_feature")],
+            ..MET
+        };
+        assert!(launch(&MET).unwrap().is_some());
+        assert_eq!(launch(&UNMET).unwrap_err().0, ErrorCode::InvalidRequest);
     }
 
     #[tokio::test]
@@ -516,7 +543,7 @@ async fn decode(
                 .get(spec.engine.as_str())
                 .filter(|plugin| plugin.group == DATABASE)
                 .ok_or(ErrorCode::InvalidRequest)?;
-            let launch = DatabaseLaunch::of(plugin).map(Box::new);
+            let launch = launch(plugin)?.map(Box::new);
             if launch.is_some() && spec.server.is_none() {
                 spec.server = Some(usual_server(plugin)?);
             }

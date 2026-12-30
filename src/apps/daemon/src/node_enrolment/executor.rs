@@ -1310,12 +1310,13 @@ pub(super) mod tests {
             INTERNET_READY_FEATURE,
             LINUX_VM_FEATURE,
             VOLUME_MOVE_FEATURE,
-            EXECUTOR_CONTROL_CHANGE_FEATURE,
-            EXECUTOR_VOLUMES_FEATURE,
             canaverald::CONTROL_CHANGE_FEATURE,
         ];
+        // What the programs report about themselves starts with their role.
+        let programs = [NodeSoftware::DAEMON, NodeSoftware::EXECUTOR, "installer"];
         for plugin in canaveral_plugins::registry().iter() {
             assert!(!SERVICE_FEATURES.contains(&plugin.name) && !others.contains(&plugin.name));
+            assert!(!programs.iter().any(|role| plugin.name.starts_with(role)));
         }
     }
 
