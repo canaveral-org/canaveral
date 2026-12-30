@@ -14270,7 +14270,8 @@ coverage:
           - canaveral_image_cache::models::hub::tests::a_lookup_shows_the_licence_and_only_checked_gguf_files
           - canaveral_image_cache::models::hub::tests::a_redirect_is_refused_and_its_target_is_never_contacted
           - canaveral_image_cache::models::hub::tests::unknown_models_and_unusable_answers_are_told_apart
-          - canaveral_image_cache::models::hub::tests::a_listing_for_other_files_or_unsafe_names_is_refused
+          - canaveral_image_cache::models::hub::tests::a_listing_for_another_commit_or_with_unusable_files_is_refused
+          - canaveral_image_cache::models::hub::tests::files_that_cannot_be_offered_are_counted_and_hide_nothing_else
           - canaveral_image_cache::models::hub::tests::account_terms_and_the_publishers_own_licence_are_shown
   - capabilities:
       - cli:database
@@ -16663,7 +16664,9 @@ coverage:
       - api:listServiceVersions
       - api:rollBackService
       - cli:permanent versions
+      - cli:service versions
       - cli:permanent rollback
+      - cli:service rollback
       - command:RollBackService
       - query:ServiceVersions
       - error:service_version_not_kept
@@ -16864,6 +16867,9 @@ coverage:
       - api:bindClientDevice
       - api:removeClientDevice
       - api:removeAccountClientDevice
+      - cli:device
+      - cli:device list
+      - cli:device remove
       - error:client_device_limit
       - error:client_device_required
       - error:client_device_sign_in
@@ -16880,6 +16886,7 @@ coverage:
         tests:
           - canaverald::api::container::connect::tests::a_real_stream_refreshes_its_device_and_replicates_its_receipt
           - canaverald::api::container::connect::tests::an_old_service_client_gets_device_upgrade_and_remote_revocation_closes_a_stream
+          - canaveral-bin::cli::tests::subcommand_inventory
       - job: core/sdk
         tests:
           - transport::a_bound_device_never_falls_back_to_an_older_control_nodes_protocol
@@ -17676,7 +17683,7 @@ coverage:
           - canaveral_domain_container::visit::tests::a_withdrawn_slot_cleans_up_its_permit_then_releases
           - canaveral_domain_container::visit::tests::an_older_generation_permit_is_cleaned_up_before_a_start
           - canaveral_domain_container::visit::tests::an_unused_reservation_is_released
-          - canaveral_domain_container::visit::tests::unpinned_images_are_resolved_by_replica_zero_only
+          - canaveral_domain_container::visit::tests::unpinned_images_are_resolved_by_the_chosen_slot_only
           - canaveral_domain_container::visit::tests::pinned_images_reserve_a_host_then_offer_it
           - canaveral_domain_container::visit::tests::a_scaled_down_slot_cleans_up_its_permit_then_releases
           - canaveral_domain_container::visit::tests::a_blocked_restart_without_a_reservation_waits
