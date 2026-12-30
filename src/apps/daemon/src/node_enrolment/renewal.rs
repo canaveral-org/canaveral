@@ -933,13 +933,23 @@ pub(super) async fn grant(
         );
         Refused::Unavailable
     })?;
-    if lane.feature == OrdinaryRenewal::Automatic
-        && !store
+    if lane.feature == OrdinaryRenewal::Automatic {
+        // A caller on the previous roster must fetch the new checkpoint even
+        // while the current voters are still qualifying for automatic renewal.
+        let roster = request.policy.roster;
+        if roster.index != authority.membership.index
+            || roster.term != authority.membership.term
+            || roster.leader != authority.membership.leader
+        {
+            return Err(Refused::RenewalMembershipChanged);
+        }
+        if !store
             .automatic_ordinary_renewal_ready(authority)
             .await
             .unwrap_or(false)
-    {
-        return Err(Refused::Unavailable);
+        {
+            return Err(Refused::Unavailable);
+        }
     }
     let mut pinned = Arc::clone(&lane.serial).lock_owned().await;
     let epoch = lane.check_membership(store).await?;
