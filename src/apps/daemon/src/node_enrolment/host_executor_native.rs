@@ -2216,12 +2216,9 @@ async fn run(case: Case) {
         });
         let passes = async {
             loop {
-                assert!(
-                    worker
-                        .as_ref()
-                        .is_none_or(|(worker, _)| !worker.is_finished()),
-                    "managed volume worker stopped"
-                );
+                if let Some((worker, _)) = worker.as_mut().filter(|(task, _)| task.is_finished()) {
+                    panic!("managed volume worker stopped: {:?}", worker.await);
+                }
                 // The service is not placed before the executor says that it
                 // passes variables and pulls an image named by digest.
                 let inventory = canaverald::inventory(&daemon, true).await.unwrap();

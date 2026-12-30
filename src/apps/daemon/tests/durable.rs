@@ -4135,11 +4135,21 @@ async fn joined_daemon_reports_over_mtls_and_survives_restart() {
         identity["cluster"]["identity"]["endpoints"],
         json!([endpoint])
     );
-    let usage = daemon.cli(&control, &["node", "usage", local_id]).await;
-    assert_eq!(
-        usage["ledgerRevision"],
-        identity["cluster"]["ledgerRevision"]
-    );
+    // A background inventory report can change the ledger between reads.
+    let usage = timeout(TIMEOUT, async {
+        let show = async || daemon.cli(&control, &["node", "show", local_id]).await;
+        loop {
+            let before = show().await["cluster"]["ledgerRevision"].as_u64().unwrap();
+            let usage = daemon.cli(&control, &["node", "usage", local_id]).await;
+            let after = show().await["cluster"]["ledgerRevision"].as_u64().unwrap();
+            if before == after {
+                assert_eq!(usage["ledgerRevision"], before);
+                break usage;
+            }
+        }
+    })
+    .await
+    .expect("node usage read never had a stable ledger revision");
     assert_eq!(usage["permanent"]["free"], usage["permanent"]["configured"]);
     let material = daemon.cli(&control, &["join-token", "material"]).await;
     assert_eq!(material["endpoints"], json!([endpoint]));
