@@ -575,22 +575,23 @@ async fn walk_canvas(text: u16, cx: &mut TestAppContext) {
     problems.extend(found.iter().map(|it| format!("the canvas's menu: {it}")));
 
     let (mut blocks, mut lines) = (HashSet::new(), HashSet::new());
-    for name in ["web", "shop.example.com", "web-data"] {
-        find_on_canvas(cx, window, name);
+    for wanted in ["web", "shop.example.com", "web-data"] {
+        find_on_canvas(cx, window, wanted);
         let block = said(cx, window);
         assert!(blocks.insert(block.clone()), "{block}");
-        assert!(block.starts_with(name), "{block}");
-        // Its details are open beside it, and the keys still work on the canvas.
+        assert!(block.starts_with(wanted), "{block}");
+        // Details share the window when there is room. At larger sizes,
+        // selection keeps the canvas on screen for its keyboard commands.
         let details = Tree::read(cx, window);
         let details = details
             .nodes
             .iter()
             .find(|node| node.role == "Complementary");
         let name = details.map_or("", |node| &node.name);
-        let narrow_service = text > 100 && block.starts_with("web,");
-        if narrow_service && !name.is_empty() {
+        let narrow = text > 100;
+        if narrow && !name.is_empty() {
             problems.push(format!("{block}: its panel opened on selection"));
-        } else if !narrow_service && (name.is_empty() || !block.starts_with(name)) {
+        } else if !narrow && (name.is_empty() || !block.starts_with(name)) {
             problems.push(format!("{block}: its details are called {name:?}"));
         }
         if !on_canvas(cx, window, &canvas) {
@@ -604,7 +605,7 @@ async fn walk_canvas(text: u16, cx: &mut TestAppContext) {
         let found = walk::menu_problems(cx, window, &canvas, "m");
         problems.extend(found.iter().map(|it| format!("the menu of {block}: {it}")));
 
-        if name != "web" {
+        if wanted != "web" {
             press(cx, window, &["l"]);
             let line = said(cx, window);
             if !line.starts_with("Line from ") {
@@ -614,6 +615,28 @@ async fn walk_canvas(text: u16, cx: &mut TestAppContext) {
                 let found = walk::menu_problems(cx, window, &canvas, "m");
                 problems.extend(found.iter().map(|it| format!("the menu of {line}: {it}")));
             }
+        }
+        if narrow && wanted != "web" {
+            find_on_canvas(cx, window, wanted);
+            press(cx, window, &["enter"]);
+            let tree = Tree::read(cx, window);
+            assert!(
+                tree.nodes
+                    .iter()
+                    .any(|node| { node.role == "Complementary" && node.name == wanted }),
+                "{wanted}: Enter did not open its details"
+            );
+            let buttons = walk::buttons(&tree);
+            let close = buttons.iter().find(|it| it.name == text::CLOSE).unwrap();
+            assert!(
+                walk::go_to(cx, window, close),
+                "{wanted}: Tab could not reach Close"
+            );
+            press(cx, window, &["escape"]);
+            assert!(
+                on_canvas(cx, window, &canvas),
+                "{wanted}: Escape did not return to the canvas"
+            );
         }
     }
     report(problems);
