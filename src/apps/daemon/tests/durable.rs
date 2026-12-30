@@ -2971,7 +2971,10 @@ async fn grow_three_daemons(mixed: bool) {
     if mixed {
         use std::{cell::Cell, rc::Rc};
 
-        const WRITE_INTERVAL: Duration = Duration::from_millis(100);
+        // Each successful sample consumes an operation receipt. Sample new writes
+        // more slowly than attempts on the same operation during a refusal.
+        const WRITE_INTERVAL: Duration = Duration::from_millis(300);
+        const RETRY_INTERVAL: Duration = Duration::from_millis(100);
         const MAX_WRITE_REFUSAL: Duration = Duration::from_secs(1);
         let write = |address: SocketAddr, settled: Rc<Cell<bool>>| {
             let client = &client;
@@ -3009,7 +3012,7 @@ async fn grow_three_daemons(mixed: bool) {
                             if refusals.len() < 5 {
                                 refusals.push((after_final, hint, problem));
                             }
-                            tokio::time::sleep(WRITE_INTERVAL).await;
+                            tokio::time::sleep(RETRY_INTERVAL).await;
                         }
                     })
                     .await
