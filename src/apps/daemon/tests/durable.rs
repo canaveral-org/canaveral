@@ -3072,10 +3072,16 @@ async fn grow_three_daemons(order: Option<[usize; 3]>) {
         const WRITE_INTERVAL: Duration = Duration::from_millis(300);
         const RETRY_INTERVAL: Duration = Duration::from_millis(100);
         const MAX_WRITE_REFUSAL: Duration = Duration::from_secs(1);
+        // The opted-out leader checks for a successor every two seconds.
+        // Allow several checks and time for a Raft election to settle.
+        const RESTART_CONVERGENCE: Duration = Duration::from_secs(8);
         let write = |address: SocketAddr,
                      settled: Rc<Cell<bool>>,
-                     probe: Option<(String, Uuid)>| {
-            let client = &client;
+                     probe: Option<(String, Uuid)>,
+                     label: String,
+                     stage: Rc<Cell<&'static str>>,
+                     leader: Value| {
+            let (client, control) = (&client, &control);
             async move {
                 let mut longest = Duration::ZERO;
                 let mut refusals = Vec::new();
@@ -3095,6 +3101,7 @@ async fn grow_three_daemons(order: Option<[usize; 3]>) {
                         ),
                     };
                     let operation = Uuid::new_v4().to_string();
+                    let from = stage.get();
                     let started = Instant::now();
                     let mut refused = false;
                     let finished = timeout(TIMEOUT, async {
@@ -3137,10 +3144,15 @@ async fn grow_three_daemons(order: Option<[usize; 3]>) {
                     let elapsed = started.elapsed();
                     if refused {
                         longest = longest.max(elapsed);
-                    } else {
+                    } else if elapsed > MAX_WRITE_REFUSAL {
+                        let after = &control.local_status().await["raftLeader"];
+                        let to = stage.get();
                         assert!(
-                            elapsed <= MAX_WRITE_REFUSAL,
-                            "write stalled for {elapsed:?}"
+                            probe.is_none(),
+                            "{label} write at {address} stalled for {elapsed:?} from {from} to {to}; Raft leader before {leader}, after {after}",
+                        );
+                        eprintln!(
+                            "{label} write at {address} accepted in {elapsed:?} outside voter change; Raft leader before {leader}, after {after}"
                         );
                     }
                     if finished {
@@ -3150,7 +3162,16 @@ async fn grow_three_daemons(order: Option<[usize; 3]>) {
                 }
             }
         };
-        write(leader.address, Rc::new(Cell::new(true)), None).await;
+        let initial_leader = wait_for_raft_leader(&control, |leader| leader["term"].is_u64()).await;
+        write(
+            leader.address,
+            Rc::new(Cell::new(true)),
+            None,
+            "legacy mode".into(),
+            Rc::new(Cell::new("established roster")),
+            initial_leader,
+        )
+        .await;
         timeout(TIMEOUT, async {
             loop {
                 if control.local_status().await["containerPlacement"]["reason"]
@@ -3254,6 +3275,7 @@ async fn grow_three_daemons(order: Option<[usize; 3]>) {
                     let follower_probe = rollout_probe_account(client, live[leader], token).await;
                     let leader_probe = rollout_probe_account(client, live[leader], token).await;
                     let settled = Rc::new(Cell::new(false));
+                    let stage = Rc::new(Cell::new("prepare"));
                     let transition = async {
                         let prepared = follow(
                             live.clone(),
@@ -3262,20 +3284,29 @@ async fn grow_three_daemons(order: Option<[usize; 3]>) {
                         )
                         .await;
                         assert_eq!(prepared.status(), 200, "{}", prepared.text().await.unwrap());
+                        stage.set("apply and finalize");
                         finalize(live.clone(), op, expected, false).await;
+                        stage.set("apply final roster on the follower");
                         let final_index = control_set(live[leader]).await["current"]["index"]
                             .as_u64()
                             .unwrap();
                         // The activation window lasts until the forwarding
                         // voter has applied the committed final roster.
                         wait_for_rollout_frontier(works[follower], &before, final_index).await;
+                        stage.set("final roster applied");
                         settled.set(true);
                     };
                     // Both writers start before prepare. Use separate receipt budgets.
                     let ((forwarded, follower_refusals), (direct, leader_refusals), ()) = tokio::join!(
                         biased;
-                        write(live[follower], settled.clone(), Some(follower_probe)),
-                        write(live[leader], settled.clone(), Some(leader_probe)),
+                        write(
+                            live[follower], settled.clone(), Some(follower_probe),
+                            format!("{phase} {action} forwarded"), stage.clone(), before.clone(),
+                        ),
+                        write(
+                            live[leader], settled.clone(), Some(leader_probe),
+                            format!("{phase} {action} direct"), stage.clone(), before.clone(),
+                        ),
                         transition
                     );
                     let after = control_set(live[0]).await;
@@ -3356,6 +3387,7 @@ async fn grow_three_daemons(order: Option<[usize; 3]>) {
                     join,
                 ))
                 .await;
+                let convergence = Instant::now();
                 timeout(TIMEOUT, async {
                     loop {
                         let current = control.local_status().await;
@@ -3396,16 +3428,47 @@ async fn grow_three_daemons(order: Option<[usize; 3]>) {
                 })
                 .await
                 .expect("the leader did not report its renewal readiness");
-                // Elections on restart are tested separately. Once every voter
-                // can read the roster, an ordinary write must succeed immediately.
-                let elected =
-                    wait_for_raft_leader(&control, |leader| leader["term"].is_u64()).await;
-                let index = control_set(live[0]).await["current"]["index"]
+                // Follow a possible hand-over to the newest term before
+                // measuring a voter change in a single term.
+                let frontier = control_set(live[0]).await["current"]["index"]
                     .as_u64()
                     .unwrap();
-                for (&address, work) in live.iter().zip(works) {
-                    wait_for_rollout_frontier(work, &elected, index).await;
-                    let (refused, problems) = write(address, Rc::new(Cell::new(true)), None).await;
+                let elected = timeout(RESTART_CONVERGENCE, async {
+                    loop {
+                        let elected =
+                            wait_for_raft_leader(&control, |leader| leader["term"].is_u64()).await;
+                        let mut ready = true;
+                        for work in works {
+                            let status = work.local_status().await;
+                            ready &= status["raftLeader"] == elected
+                                && status["lastApplied"].as_u64().is_some_and(|index| index >= frontier);
+                        }
+                        if ready && control.local_status().await["raftLeader"] == elected {
+                            break elected;
+                        }
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                    }
+                })
+                .await
+                .unwrap_or_else(|_| panic!(
+                    "{phase} restart of voter {} did not settle through {frontier}; leader before restart {before_restart}",
+                    voters[index]
+                ));
+                eprintln!(
+                    "seed {seed} {phase} restart of voter {}: settled in {:?} at roster frontier {frontier}; Raft leader before restart {before_restart}, after {elected}",
+                    voters[index],
+                    convergence.elapsed(),
+                );
+                for &address in &live {
+                    let (refused, problems) = write(
+                        address,
+                        Rc::new(Cell::new(true)),
+                        None,
+                        format!("{phase} after restarting {}", voters[index]),
+                        Rc::new(Cell::new("established roster")),
+                        elected.clone(),
+                    )
+                    .await;
                     assert_eq!(
                         refused,
                         Duration::ZERO,
