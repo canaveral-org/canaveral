@@ -1506,7 +1506,7 @@ pub(in crate::apply) fn enrolled_volume_candidate(
             next: None,
         });
     }
-    Ok(match storage::pinned_candidate(reader, host, cursor)? {
+    Ok(match storage::volume_candidate(reader, host, cursor)? {
         View::LocalVolumeCandidate {
             next: Some(Organisations { .. }),
             ..
