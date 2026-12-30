@@ -1215,11 +1215,28 @@ fn due_move(
     let reservation = |slot| value_reservation(reader, permanent_assignment(object, slot));
     let can_replace_unready = |slot| -> Decision<bool> {
         let generation = generation(slot);
-        let preparing =
-            super::progress(&OwnerView::reader(reader), object, slot)?.is_some_and(|entry| {
-                entry.work.generation() == generation && entry.result == RemoteResult::Accepted
-            });
-        Ok(preparing || permanent::restart_blocked(reader, object, slot, generation)?)
+        let progress = super::progress(&OwnerView::reader(reader), object, slot)?
+            .filter(|entry| entry.work.generation() == generation);
+        Ok(match progress.map(|entry| entry.result) {
+            Some(RemoteResult::Accepted) => true,
+            Some(RemoteResult::Exited { exit_status, .. }) if exit_status != 0 => {
+                permanent::restart_blocked(reader, object, slot, generation)?
+            }
+            _ => false,
+        })
+    };
+    let keeps_earlier_settings = |home| -> Decision<bool> {
+        for (&slot, copy) in &moves.standins {
+            if copy.reason == MoveReason::Drain
+                && copy.home == home
+                && copy.generation == generation(home)
+                && !moves::over(value, &rollout, copy)
+                && serving_copy(slot)?.is_some()
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     };
     let startup = |slot| {
         moves.trials.get(&slot).copied().or_else(|| {
@@ -1319,7 +1336,10 @@ fn due_move(
                 && old
                 && !healthy
                 && !rollout.in_place_failed
-                && can_replace_unready(slot)?,
+                && reservation(slot)?.is_some()
+                && !moves::slot(reader, object, value, slot)?.withdrawn
+                && can_replace_unready(slot)?
+                && !keeps_earlier_settings(slot)?,
             ended: if old { ended(slot)? } else { finished(slot)? },
         });
     }
