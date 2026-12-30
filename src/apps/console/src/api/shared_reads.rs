@@ -15,7 +15,7 @@ use std::{
 
 use canaveral_sdk::{
     collect_pages, types::Id, ApiResponse, Call, CanaveralClient, Collected, Error,
-    GetServiceMetricsOptions, ListOptions, WatchSubject,
+    GetServiceMetricsOptions, ListOptions, Route, WatchSubject,
 };
 use futures_util::{future::Shared, FutureExt as _};
 use serde_json::Value;
@@ -579,6 +579,22 @@ impl ReadClient {
         )
     }
 
+    /// The scope whose changes the cursor of this list continues, when it has one. The calls of the
+    /// SDK say which list it is, so that no operation is named by hand.
+    fn watched_by<R>(&self, list: &Call<R>) -> Option<Scope> {
+        let is = |route: &Route| route.operation_id == list.route().operation_id;
+        let page = ListOptions::default;
+        if is(self.client.list_nodes(page()).route())
+            || is(self.client.list_organisations(page()).route())
+        {
+            return Some(Scope::Installation);
+        }
+        // An organisation is named just before the last part: its projects.
+        let organisation = list.path().rsplit('/').nth(1)?.parse().ok()?;
+        is(self.client.list_projects(organisation, page()).route())
+            .then_some(Scope::Organisation(organisation))
+    }
+
     /// Shares a whole list using the SDK's default page size and cursor handling.
     pub(in crate::api) async fn list<R: 'static>(
         &self,
@@ -586,17 +602,7 @@ impl ReadClient {
     ) -> Answer<Collected> {
         let first = page(&self.client, ListOptions::default());
         assert_eq!(first.route().method, "GET");
-        let scope = match first.route().operation_id {
-            "listNodes" | "listOrganisations" => Some(Scope::Installation),
-            "listProjects" => first
-                .path()
-                .trim_end_matches("/projects")
-                .rsplit('/')
-                .next()
-                .and_then(|id| id.parse().ok())
-                .map(Scope::Organisation),
-            _ => None,
-        };
+        let scope = self.watched_by(&first);
         let key = Key::new(first.path(), AnswerKind::Resource);
         let client = self.client.clone();
         let read = collect_pages(move |cursor| {
