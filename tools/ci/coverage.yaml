@@ -16573,6 +16573,10 @@ coverage:
           - canaverald::client_stream::tests::connections_are_limited_per_caller_service_organisation_and_node
           - canaverald::client_stream::tests::one_projects_bytes_are_spread_over_time
           - canaverald-bin::node_enrolment::control::renewal_tests::client_stream_tests::a_client_connection_reaches_only_the_dedicated_host_it_is_for
+          - canaverald-bin::node_enrolment::control::renewal_replication_tests::client_offer_on_a_nonfirst_voter_survives_loss_of_the_first_listener
+          - canaverald-bin::node_enrolment::client_stream::tests::a_closed_waiting_client_poll_leaves_the_offer_for_the_next_host_poll
+          - canaverald-bin::node_enrolment::client_stream::tests::a_client_offer_with_only_a_partial_length_returns_to_the_queue
+          - canaverald-bin::node_enrolment::client_stream::tests::a_delivered_client_offer_is_never_requeued
       - job: core/sdk
         tests:
           - transport::a_service_connection_needs_no_request_and_a_refusal_is_an_api_error
@@ -18920,6 +18924,7 @@ coverage:
       - job: core/project-network
         tests:
           - canaveral_network::resolver::rotation::rotates_groups_independently_per_querier_and_name
+          - canaveral_network::resolver::tests::a_client_that_asks_for_both_address_families_reaches_every_replica
           - canaveral_network::resolver::tests::large_service_answers_use_tcp_for_all_32_addresses
   - capabilities:
       - feature:project-dns-remote-addresses-stay-in-the-routed-project
