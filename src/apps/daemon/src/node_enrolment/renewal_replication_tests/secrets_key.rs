@@ -35,6 +35,23 @@ async fn seal(custody: &Custody) -> Result<SecretsKeyId, ErrorCode> {
     Ok(sealed.key_id())
 }
 
+async fn await_sharing(custody: &Custody) {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            if custody
+                .share_once()
+                .await
+                .is_ok_and(|missing| missing.is_empty())
+            {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("all current control nodes receive the key");
+}
+
 fn same_key(left: &Path, right: &Path) -> bool {
     std::fs::read(left).unwrap() == std::fs::read(right).unwrap()
 }
@@ -139,8 +156,7 @@ async fn control_nodes_share_the_secrets_key_and_never_vote_without_it() {
     );
 
     // A node without a vote gets the key too, then the vote is allowed.
-    let missing = custodies[leader].share_once().await.unwrap();
-    assert!(missing.is_empty(), "{missing:?}");
+    await_sharing(&custodies[leader]).await;
     assert!(same_key(
         &offered(&voters[third]),
         &key_file(&voters[leader])
@@ -338,7 +354,7 @@ async fn key_replacement_checks_keys_when_voters_join_or_leave() {
         custody.allows_voters(&pair, &all).await,
         Err(ErrorCode::SecretsKeyUnavailable),
     );
-    assert!(custody.share_once().await.unwrap().is_empty());
+    await_sharing(custody).await;
     custody.allows_voters(&pair, &all).await.unwrap();
     commit_membership(
         store,

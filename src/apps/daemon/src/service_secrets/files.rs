@@ -175,9 +175,26 @@ impl KeyFiles {
                 && state.change() == Some(canaveral_domain::SecretsKeyChange::Complete)
         }) {
             let _turn = self.turn();
-            if !self.path.try_exists()? && self.version(id).is_ok() {
-                fs::hard_link(self.version_path(id), &self.path)?;
-                private_file::sync_parent(&self.path)?;
+            if let Ok(current) = self.version(id) {
+                match WrappingKey::load(&self.path) {
+                    Ok(previous) if previous.id == id => {}
+                    Ok(previous) => {
+                        private_file::write_durable(
+                            &self.path,
+                            &contents(&current.secret)[..],
+                            true,
+                        )?;
+                        let previous = self.version_path(previous.id);
+                        if previous.try_exists()? {
+                            private_file::remove_durable(&previous)?;
+                        }
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                        fs::hard_link(self.version_path(id), &self.path)?;
+                        private_file::sync_parent(&self.path)?;
+                    }
+                    Err(error) => return Err(error),
+                }
             }
         }
         Ok(())

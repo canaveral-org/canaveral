@@ -19811,7 +19811,7 @@ coverage:
       - job: core/foundation
         tests:
           - durable::state_backup::a_lost_control_node_comes_back_on_a_new_machine
-          - canaverald-bin::node_enrolment::control::project_endpoint_tests::an_accepted_start_receives_its_secrets_once_they_are_on_record
+          - canaverald-bin::node_enrolment::control::renewal_tests::project_endpoint_tests::an_accepted_start_receives_its_secrets_once_they_are_on_record
           - durable::secrets::a_secret_leaves_no_trace_of_its_value
           - canaverald-bin::node_enrolment::control::renewal_replication_tests::secrets_key::key_replacement_waits_for_an_absent_control_and_survives_election
           - canaverald-bin::node_enrolment::control::renewal_replication_tests::secrets_key::key_replacement_checks_keys_when_voters_join_or_leave

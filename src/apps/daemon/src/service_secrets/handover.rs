@@ -237,7 +237,14 @@ impl Custody {
         let Some(state) = self.key_state().await.map_err(unavailable)? else {
             return Ok(BTreeSet::new());
         };
+        self.store
+            .leader_barrier()
+            .await
+            .map_err(|_| ErrorCode::Unavailable)?;
         let configuration = self.membership().await?;
+        if !votes(&configuration, self.store.identity().node_id) {
+            return Ok(BTreeSet::new());
+        }
         let others = configuration
             .peers
             .keys()
