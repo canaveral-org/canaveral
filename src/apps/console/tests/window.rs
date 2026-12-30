@@ -1522,28 +1522,20 @@ async fn find_reads_once_for_a_minute_and_reopens_with_cached_results(cx: &mut T
     assert!(count() > first);
 }
 
-#[gpui_kit::test]
-async fn find_reads_again_before_it_says_that_nothing_is_there(cx: &mut TestAppContext) {
+/// A cluster whose second service exists from the moment that `made` says so.
+fn cluster_with_a_new_service(made: &std::sync::Arc<std::sync::atomic::AtomicBool>) -> Fixture {
     use canaveral_sdk::testing::FakeResponse;
     use serde_json::json;
-    use std::{
-        sync::{
-            atomic::{AtomicBool, Ordering},
-            Arc,
-        },
-        time::Duration,
-    };
     let fixture = Fixture::signed_in();
     fixture.answer_operator();
     fixture.answer_organisations();
     fixture.api.reply_by("listProjects", |_| {
         FakeResponse::new(200, common::projects())
     });
-    let made = Arc::new(AtomicBool::new(false));
-    let exists = made.clone();
+    let made = made.clone();
     fixture.api.reply_by("listServices", move |request| {
         let mut items = vec![common::api_service()];
-        if exists.load(Ordering::SeqCst) {
+        if made.load(std::sync::atomic::Ordering::SeqCst) {
             let mut service = common::api_service();
             service["id"] = json!("2c000000-0000-4000-8000-000000000099");
             service["spec"]["name"] = json!("just-made");
@@ -1560,23 +1552,32 @@ async fn find_reads_again_before_it_says_that_nothing_is_there(cx: &mut TestAppC
     fixture.api.reply_by("listShownApps", |_| {
         FakeResponse::new(200, common::no_apps(&[]))
     });
+    fixture
+}
+
+fn times(fixture: &Fixture, operation: &str) -> usize {
+    let operations = common::operations(fixture);
+    operations.iter().filter(|it| *it == operation).count()
+}
+
+fn pause(cx: &mut TestAppContext, milliseconds: u64) {
+    let time = std::time::Duration::from_millis(milliseconds);
+    cx.executor().advance_clock(time);
+    settle(cx);
+}
+
+#[gpui_kit::test]
+async fn find_reads_again_before_it_says_that_nothing_is_there(cx: &mut TestAppContext) {
+    let made = std::sync::Arc::default();
+    let fixture = cluster_with_a_new_service(&made);
     let (window, _) = common::open(cx, fixture.connection()).await;
     settle(cx);
-    let count = || {
-        common::operations(&fixture)
-            .iter()
-            .filter(|op| *op == "listServices")
-            .count()
-    };
-    let pause = |cx: &mut TestAppContext, time| {
-        cx.executor().advance_clock(Duration::from_millis(time));
-        settle(cx);
-    };
+    let count = || times(&fixture, "listServices");
     common::press(cx, window, &["secondary-k", "escape"]);
     let first = count();
 
     // Another person, or this one, makes a service a moment later.
-    made.store(true, Ordering::SeqCst);
+    made.store(true, std::sync::atomic::Ordering::SeqCst);
     pause(cx, 6_000);
     common::press(cx, window, &["secondary-k"]);
     pause(cx, 300);
@@ -1595,7 +1596,59 @@ async fn find_reads_again_before_it_says_that_nothing_is_there(cx: &mut TestAppC
     type_find(cx, window, "no-such-thing");
     pause(cx, 300);
     assert!(common::spoken(cx, window).contains(text::frame::NO_RESULTS));
-    assert_eq!(count(), again);
+    // What was said stays said, also when the lists grow old.
+    pause(cx, 6_000);
+    let tree = common::spoken(cx, window);
+    assert!(tree.contains(text::frame::NO_RESULTS), "{tree}");
+    assert!(!tree.contains(text::frame::READING), "{tree}");
+}
+
+/// One list answers late. By then the others can miss something, although they
+/// were new when the words were typed.
+#[gpui_kit::test]
+async fn find_looks_again_after_a_late_answer_and_asks_for_nothing_twice(cx: &mut TestAppContext) {
+    use canaveral_sdk::testing::FakeResponse;
+    let made = std::sync::Arc::default();
+    let fixture = cluster_with_a_new_service(&made);
+    let (window, _) = common::open(cx, fixture.connection()).await;
+    settle(cx);
+    let nodes = times(&fixture, "listNodes");
+    let late = fixture.api.reply_later("listNodes");
+    // The client doesn't come to rest while it waits for an answer.
+    let wait = |cx: &mut TestAppContext, milliseconds| {
+        let time = std::time::Duration::from_millis(milliseconds);
+        cx.executor().advance_clock(time);
+        for _ in 0..50 {
+            cx.run_until_parked();
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    };
+    cx.update_window(window, |_, window, cx| {
+        window.press("secondary-k", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    wait(cx, 300);
+    let first = times(&fixture, "listServices");
+    type_find(cx, window, "just-made");
+    made.store(true, std::sync::atomic::Ordering::SeqCst);
+    wait(cx, 6_000);
+    let tree = common::spoken(cx, window);
+    assert!(tree.contains(text::frame::READING), "{tree}");
+    assert!(!tree.contains(text::frame::NO_RESULTS), "{tree}");
+    let asked = times(&fixture, "listNodes");
+    assert_eq!(asked, nodes + 1, "its answer is on its way");
+    assert_eq!(times(&fixture, "listServices"), first);
+
+    late.send(FakeResponse::new(
+        200,
+        serde_json::json!({ "items": [], "nextCursor": null }),
+    ));
+    settle(cx);
+    pause(cx, 300);
+    pause(cx, 300);
+    assert!(times(&fixture, "listServices") > first, "it looks again");
+    assert!(common::spoken(cx, window).contains("just-made, Example Website, Service"));
 }
 
 #[gpui_kit::test]

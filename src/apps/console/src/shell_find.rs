@@ -553,7 +553,7 @@ struct Find {
     said: String,
     active: String,
     pause: Option<Task<()>>,
-    /// The words that were typed last meet lists that can miss something.
+    /// Nobody has looked again yet for the words that were typed last.
     doubts: bool,
     _index_changed: Subscription,
 }
@@ -613,7 +613,7 @@ impl Find {
         self.scroll.scroll_to_item(0);
         self.said.clear();
         self.active.clear();
-        self.doubts = self.index.read(cx).is_old(cx);
+        self.doubts = true;
         self.announce_soon(cx);
         cx.notify();
     }
@@ -624,13 +624,16 @@ impl Find {
             let _ = find.update(cx, |find, cx| {
                 let (groups, progress) = find.matches(cx);
                 let count = groups.iter().map(|(_, rows)| rows.len()).sum();
-                let doubts = std::mem::take(&mut find.doubts);
-                if count == 0 && (doubts || progress.reading) {
-                    if doubts {
-                        find.index.update(cx, SearchIndex::read_again);
+                if count == 0 {
+                    // Each answer comes here again. What is on its way is not
+                    // asked for twice.
+                    if progress.reading {
+                        return;
                     }
-                    // The answers come here again.
-                    return;
+                    if std::mem::take(&mut find.doubts) && find.index.read(cx).is_old(cx) {
+                        find.index.update(cx, SearchIndex::read_again);
+                        return;
+                    }
                 }
                 let said = words::results(count);
                 if said != find.said {
@@ -775,7 +778,7 @@ impl Render for Find {
         }
         let (groups, mut progress) = self.matches(cx);
         let count: usize = groups.iter().map(|(_, items)| items.len()).sum();
-        progress.reading |= self.doubts && count == 0;
+        progress.reading |= count == 0 && self.doubts && self.index.read(cx).is_old(cx);
         let mut rows: Vec<AnyElement> = Vec::new();
         let selected = groups
             .iter()

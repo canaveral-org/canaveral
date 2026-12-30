@@ -8820,6 +8820,7 @@ coverage:
           - window::find_uses_the_best_result_and_keeps_an_arrow_choice_when_more_arrives
           - window::find_reads_once_for_a_minute_and_reopens_with_cached_results
           - window::find_reads_again_before_it_says_that_nothing_is_there
+          - window::find_looks_again_after_a_late_answer_and_asks_for_nothing_twice
           - window::find_holds_at_most_eight_reads_in_flight
           - window::service_logs_keep_the_service_heading_at_both_heights
           - window::creating_resources_refreshes_open_lists_after_using_find
