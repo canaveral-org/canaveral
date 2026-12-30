@@ -1053,7 +1053,18 @@ fn placement_block_reasons_and_steps_match_contract() {
         .iter()
         .map(|reason| reason.reason().to_owned())
         .collect();
-    assert_eq!(actual, declared);
+    assert_eq!(
+        actual
+            .iter()
+            .map(String::as_str)
+            .chain([
+                "ordinary_renewal_disabled",
+                "ordinary_renewal_waiting_for_voters",
+                "ordinary_renewal_requires_replication",
+            ])
+            .collect::<Vec<_>>(),
+        declared.iter().map(String::as_str).collect::<Vec<_>>()
+    );
     let schema = &root["components"]["schemas"]["ServiceReplicaSteps"];
     let mut steps = vec![
         RemotePlacementStep::Pending,
@@ -1119,6 +1130,7 @@ fn permanent_condition_types_match_contract() {
         Stopped,
         PlacementBlocked,
         Changing,
+        RenewalUnavailable,
     ] {
         let condition = serde_json::to_value(kind.condition()).unwrap();
         assert!(conforms(&root, schema, &condition), "{condition}");

@@ -1606,10 +1606,90 @@ async fn disabled_voter_applies_renewal_and_refuses_heartbeat_authority() {
             }
         ));
     }
+    // A previous member only understands the earlier refusal on this path.
+    #[derive(Debug, Deserialize)]
+    #[serde(tag = "type", rename_all = "snake_case")]
+    enum PreviousPlacementReply {
+        Rejected { code: ErrorCode },
+    }
+    let previous = &voters[0];
+    let request = Request::PlacementV1 {
+        request: placement::Request::AuthorizeVm {
+            claim: Box::new(super::first_placement::VmClaim {
+                nonce: Uuid::nil(),
+                work: PermanentWork {
+                    object: renewal_tests::host_vm(previous.subject, 0),
+                    replica: 0,
+                    permit: canaveral_domain::ReportPermit {
+                        id: 1,
+                        reservation_revision: Some(1),
+                        node: previous.subject.actor(),
+                        generation: 1,
+                        protection: canaveral_domain::PermanentProtection::FailoverProtected,
+                    },
+                },
+                launch: None,
+                heartbeat,
+                retry: false,
+            }),
+        },
+    };
+    let mut stream = connect(
+        &[endpoints[disabled]],
+        std::slice::from_ref(&voters[disabled].ca.certificate),
+        Some((&previous.leaf_key, &previous.issued)),
+    )
+    .await
+    .unwrap();
+    write_frame(&mut stream, &request, REQUEST_LIMIT)
+        .await
+        .unwrap();
+    let reply: PreviousPlacementReply = read_frame(&mut stream, REPLY_LIMIT).await.unwrap();
+    assert!(
+        matches!(
+            reply,
+            PreviousPlacementReply::Rejected {
+                code: ErrorCode::Unavailable
+            }
+        ),
+        "{reply:?}"
+    );
+    assert_eq!(
+        stores[disabled].leader_ordinary_renewal().await.unwrap(),
+        Some(canaveral_store::replication::OrdinaryRenewalStatus::Enabled)
+    );
+
     stop_disabled.send(()).unwrap();
     stop_leader.send(()).unwrap();
     disabled_server.await.unwrap();
     leader_server.await.unwrap();
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = listener.local_addr().unwrap();
+    voters[leader].listener = Some(listener);
+    let (stop, server) =
+        voters[leader].serve_with(stores[leader].clone(), OrdinaryRenewal::Disabled);
+    let previous = &voters[0];
+    let mut stream = connect(
+        &[endpoint],
+        std::slice::from_ref(&voters[leader].ca.certificate),
+        Some((&previous.leaf_key, &previous.issued)),
+    )
+    .await
+    .unwrap();
+    write_frame(&mut stream, &request, REQUEST_LIMIT)
+        .await
+        .unwrap();
+    let reply: Reply = read_frame(&mut stream, REPLY_LIMIT).await.unwrap();
+    assert!(matches!(
+        reply,
+        Reply::RenewalRefused {
+            reason: renewal::Refused::Disabled,
+            ..
+        }
+    ));
+    stop.send(()).unwrap();
+    server.await.unwrap();
     for store in stores {
         Arc::try_unwrap(store)
             .ok()

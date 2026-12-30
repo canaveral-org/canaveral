@@ -52,6 +52,7 @@ pub struct MembershipRefusal {
     pub archive: Option<Box<ArchiveFailure>>,
     pub services: Option<ServicesAtRisk>,
     pub slow: Option<Box<SlowMachine>>,
+    pub renewal_voter: Option<Uuid>,
 }
 
 /// Why running container services hold a change of the control nodes back.
@@ -86,6 +87,7 @@ impl From<ArchiveFailure> for MembershipRefusal {
             archive: Some(Box::new(archive)),
             services: None,
             slow: None,
+            renewal_voter: None,
         }
     }
 }
@@ -98,6 +100,7 @@ impl From<ErrorCode> for MembershipRefusal {
             archive: None,
             services: None,
             slow: None,
+            renewal_voter: None,
         }
     }
 }
@@ -115,6 +118,14 @@ fn membership_error(error: MembershipError) -> MembershipRefusal {
         | MembershipError::StaleLearner => ErrorCode::OperationConflict,
         MembershipError::CheckpointRequired(_) => ErrorCode::ControlCheckpointRequired,
         MembershipError::LeafKeyInactive => ErrorCode::ControlLeafKeyInactive,
+        MembershipError::RenewalLeaderOff => ErrorCode::RenewalLeaderOff,
+        MembershipError::RenewalVoterModeUnknown(voter) => {
+            return MembershipRefusal {
+                renewal_voter: Some(voter),
+                ..ErrorCode::RenewalVoterModeUnknown.into()
+            };
+        }
+        MembershipError::RenewalPromisesDraining => ErrorCode::RenewalPromisesDraining,
         MembershipError::InvalidConfiguration => ErrorCode::InvalidRequest,
         MembershipError::PolicyRefused => ErrorCode::Forbidden,
     }

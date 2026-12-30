@@ -10,10 +10,15 @@ pub enum OrdinaryRenewal {
     #[default]
     Disabled,
     FixedEpoch,
+    Automatic,
     LeaseAware,
 }
 
 impl OrdinaryRenewal {
+    pub fn follows_roster(self) -> bool {
+        matches!(self, Self::Automatic | Self::LeaseAware)
+    }
+
     pub fn enabled(self) -> bool {
         self != Self::Disabled
     }
