@@ -5314,6 +5314,7 @@ coverage:
           - canaverald::ephemeral_scheduler::tests::priority_notice_is_withdrawn_when_an_unrelated_lease_frees_room
           - canaverald::compute::microvm::tests::priority_notice_leaves_the_microvm_and_disk_until_pause_is_committed
           - canaveral-bin::cli::work::tests::work_table_preserves_the_queue_order_and_explains_interruptions
+          - canaveral-bin::cli::run::tests::a_request_whose_answer_was_lost_is_withdrawn
       - job: core/foundation-store
         tests:
           - canaveral_store::replication::tests::kept_machine::the_replicated_scheduler_applies_priority_holds_under_the_new_rule

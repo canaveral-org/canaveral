@@ -251,7 +251,8 @@ fn crc64(bytes: &[u8]) -> u64 {
 /// then `CNVSNP76` at schema 88,
 /// then `CNVSNP77` at schema 89,
 /// then `CNVSNP78` at schema 90,
-/// then `CNVSNP79` at schema 91 and `CNVSNP80` at schema 92.
+/// then `CNVSNP79` at schema 91, `CNVSNP80` at schema 92, and
+/// `CNVSNP83` at schema 95.
 #[tokio::test]
 async fn schema_upgrade_reseals_the_first_release_snapshot() {
     let legacy = fs::read(golden("first-release.snapshot")).unwrap();
@@ -263,7 +264,7 @@ async fn schema_upgrade_reseals_the_first_release_snapshot() {
         .read_to_end(&mut sealed_before_gate)
         .unwrap();
     let prior = fs::read(golden("recovery-format.snapshot")).unwrap();
-    let [sealed_schema_55, sealed_schema_56, sealed_schema_58, sealed_schema_59, sealed_schema_60, sealed_schema_61, sealed_schema_62, sealed_schema_63, sealed_schema_64, sealed_schema_65, sealed_schema_66, sealed_schema_67, sealed_schema_68, sealed_schema_69, sealed_schema_70, sealed_schema_71, sealed_schema_72, sealed_schema_73, sealed_schema_74, sealed_schema_75, sealed_schema_76, sealed_schema_77, sealed_schema_78, sealed_schema_79, sealed_schema_80, sealed_schema_81, sealed_schema_82, sealed_schema_83, sealed_schema_84, sealed_schema_85, sealed_schema_86, sealed_schema_87, sealed_schema_88, sealed_schema_89, sealed_schema_90, sealed_schema_91, sealed_schema_92] =
+    let [sealed_schema_55, sealed_schema_56, sealed_schema_58, sealed_schema_59, sealed_schema_60, sealed_schema_61, sealed_schema_62, sealed_schema_63, sealed_schema_64, sealed_schema_65, sealed_schema_66, sealed_schema_67, sealed_schema_68, sealed_schema_69, sealed_schema_70, sealed_schema_71, sealed_schema_72, sealed_schema_73, sealed_schema_74, sealed_schema_75, sealed_schema_76, sealed_schema_77, sealed_schema_78, sealed_schema_79, sealed_schema_80, sealed_schema_81, sealed_schema_82, sealed_schema_83, sealed_schema_84, sealed_schema_85, sealed_schema_86, sealed_schema_87, sealed_schema_88, sealed_schema_89, sealed_schema_90, sealed_schema_91, sealed_schema_92, sealed_schema_95] =
         [
             "CNVSNP43",
             "CNVSNP44",
@@ -302,6 +303,7 @@ async fn schema_upgrade_reseals_the_first_release_snapshot() {
             crate::format::before_pause_at_end::SNAPSHOT_FORMAT,
             crate::format::before_startup::SNAPSHOT_FORMAT,
             crate::format::before_paused_settings::SNAPSHOT_FORMAT,
+            "CNVSNP83",
         ]
         .map(|magic| {
             let mut body = prior[..prior.len() - 16].to_vec();
@@ -368,6 +370,7 @@ async fn schema_upgrade_reseals_the_first_release_snapshot() {
             "",
             &sealed_schema_92,
         ),
+        (95, "", &sealed_schema_95),
     ] {
         let directory = tempdir().unwrap();
         let path = directory.path().join("store.db");
@@ -506,6 +509,7 @@ async fn first_release_snapshot_is_byte_stable() {
         b"CNVSNP78",
         b"CNVSNP79",
         b"CNVSNP80",
+        b"CNVSNP83",
         b"CNVSNP42",
         b"CNVSNP41",
         b"CNVSNP40",
