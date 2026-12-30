@@ -468,7 +468,7 @@ impl Args {
             Operation::Project { command, .. } => command.listing(),
             Operation::App { command, .. } => command.listing(),
             Operation::Database { command, .. } => command.listing(),
-            Operation::Volume { command, .. } => command.listing(),
+            Operation::Volume { command, .. } => return command.view(),
             Operation::Secret { command, .. } => command.listing(),
             Operation::Permanent {
                 kind,

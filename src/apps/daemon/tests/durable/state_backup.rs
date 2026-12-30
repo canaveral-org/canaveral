@@ -88,8 +88,14 @@ async fn a_lost_control_node_comes_back_on_a_new_machine() {
     std::fs::create_dir(&folder).unwrap();
     let [replication, enrolment, api] =
         voter_ports::reserve::<3>().map(|listener| listener.local_addr().unwrap());
+    // The test scans the store separately from the owner's private key file.
+    let project_key = control.path().join("project-wrapping-key");
     let start = |work: &WorkingDirectory| {
-        Daemon::command(work, api.port())
+        let mut command = Daemon::command(work, api.port());
+        if work.path() == control.path() {
+            command.arg("--service-secrets-key-file").arg(&project_key);
+        }
+        command
             .args([
                 "--replication-bind",
                 &replication.to_string(),
@@ -128,8 +134,9 @@ async fn a_lost_control_node_comes_back_on_a_new_machine() {
     let create = ["project", "--organisation", &organisation, "create", "Web"];
     let project = id(&daemon.cli(&control, &create).await);
     let scope = ["--organisation", &organisation, "--project", &project].map(str::to_owned);
+    let value = Uuid::new_v4().simple().to_string();
     let secret = id(&secrets::Cli::new(&control, &daemon, scope.clone())
-        .secret(&["create", "token"], "synthetic")
+        .secret(&["create", "token"], &value)
         .await
         .unwrap());
 
@@ -153,6 +160,30 @@ async fn a_lost_control_node_comes_back_on_a_new_machine() {
     })
     .await;
 
+    let load_key = |path: &Path| {
+        let file = std::fs::read(path).unwrap();
+        zeroize::Zeroizing::new(file[file.len() - 32..].to_vec())
+    };
+    let old_key = load_key(&project_key);
+    daemon
+        .cli(&control, &["installation", "replace-secrets-key"])
+        .await;
+    until("rotation to retire the former key", async || {
+        let status = daemon
+            .cli(
+                &control,
+                &["installation", "replace-secrets-key", "--status"],
+            )
+            .await;
+        (status["oldKeyRetired"] == true).then_some(())
+    })
+    .await;
+    let new_key = load_key(&project_key);
+    assert!(old_key != new_key);
+    let mut needles = secrets::forms(&value);
+    needles.extend(secrets::byte_forms(&old_key));
+    needles.extend(secrets::byte_forms(&new_key));
+
     // A start makes a backup at once.
     daemon.stop("-TERM").await;
     let known = backups(&folder);
@@ -171,6 +202,32 @@ async fn a_lost_control_node_comes_back_on_a_new_machine() {
         std::fs::metadata(&file).unwrap().permissions().mode() & 0o077,
         0
     );
+    let local_copy = control
+        .path()
+        .join("state/backups")
+        .join(file.file_name().unwrap());
+    for (name, path) in [
+        ("the live backup", local_copy.as_path()),
+        ("the second folder", file.as_path()),
+    ] {
+        assert_absent(name, &std::fs::read(path).unwrap(), &needles);
+    }
+    let status = control
+        .status_command()
+        .args(["--system", "--runtime-dir"])
+        .arg(control.path().join("run"))
+        .output()
+        .await
+        .unwrap();
+    assert!(status.status.success());
+    assert_absent("local status", &status.stdout, &needles);
+    assert_absent("local status errors", &status.stderr, &needles);
+    control.settled_runtime_files().await;
+    assert_absent(
+        "local status file",
+        &std::fs::read(control.path().join("run/status.json")).unwrap(),
+        &needles,
+    );
     // The worker fetches it, and the control node knows.
     let copies = member.path().join("state/backups");
     let file = until("the worker's copy", async || {
@@ -185,6 +242,7 @@ async fn a_lost_control_node_comes_back_on_a_new_machine() {
     .await;
     // It says nothing about the cluster to whoever finds it.
     let bytes = std::fs::read(&file).unwrap();
+    assert_absent("the worker backup", &bytes, &needles);
     for secret in [b"Before".as_slice(), b"SQLite format 3"] {
         assert!(!bytes.windows(secret.len()).any(|window| window == secret));
     }
@@ -194,6 +252,7 @@ async fn a_lost_control_node_comes_back_on_a_new_machine() {
 
     // The machine is lost with everything on it. The worker has the copy.
     daemon.kill().await;
+    secrets::assert_disk_clean(&control, &needles);
     let [lost, away] = ["state", "lost"].map(|name| control.path().join(name));
     std::fs::rename(&lost, &away).unwrap();
     std::fs::remove_dir_all(&folder).unwrap();
@@ -268,9 +327,22 @@ async fn a_lost_control_node_comes_back_on_a_new_machine() {
         .map(|item| item["name"].as_str().unwrap())
         .collect();
     assert_eq!(names, ["Before"]);
-    // Only with the key that sealed the first value is a second one accepted.
-    let sealed = json!([state.join("service-secrets-wrapping-key")]);
-    assert_eq!(report["wrappingKeyFiles"], sealed);
+    let restored_key = state.join("service-secrets-wrapping-key");
+    assert_eq!(report["wrappingKeyFiles"], json!([restored_key]));
+    assert!(load_key(&restored_key) == new_key);
+    // The replacement reads and authenticates the existing revision with
+    // the same custody logic used to deliver it to a starting service.
+    daemon
+        .cli(&fresh, &["installation", "replace-secrets-key"])
+        .await;
+    until("the restored value is opened and resealed", async || {
+        let status = daemon
+            .cli(&fresh, &["installation", "replace-secrets-key", "--status"])
+            .await;
+        (status["oldKeyRetired"] == true).then_some(())
+    })
+    .await;
+    assert!(load_key(&restored_key) != new_key);
     let replaced = secrets::Cli::new(&fresh, &daemon, scope)
         .secret(&["replace", &secret, "--version", "1"], "another")
         .await
@@ -282,17 +354,52 @@ async fn a_lost_control_node_comes_back_on_a_new_machine() {
     assert!(confirmed(&daemon, &fresh).await.is_none());
     daemon.stop("-TERM").await;
     std::fs::remove_file(state.join("restored.json")).unwrap();
-    // A backup without the key of the secrets, and without its second folder,
-    // says both.
-    std::fs::remove_file(state.join("service-secrets-wrapping-key")).unwrap();
+    // A backup is still worth making without the project secrets key.
+    std::fs::remove_file(&restored_key).unwrap();
+    // A completed rotation keeps a durable copy alongside the canonical key.
+    for entry in std::fs::read_dir(&state).unwrap() {
+        let entry = entry.unwrap();
+        if entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with("service-secrets-wrapping-key.key-")
+        {
+            std::fs::remove_file(entry.path()).unwrap();
+        }
+    }
     std::fs::remove_dir_all(&folder).unwrap();
     let daemon = Daemon::from_child(start(&fresh)).await;
     until("a report about the key and the folder", async || {
         let backup = fresh.local_status().await["backup"].clone();
         let problem = backup["problem"].as_str()?;
-        (problem.contains("project secrets") && problem.contains("could not copy")).then_some(())
+        (backup["lastBackupAt"].is_u64()
+            && problem.contains("project secrets key")
+            && problem.contains("1 secret value")
+            && problem.contains("could not copy"))
+        .then_some(())
     })
     .await;
+    let incomplete = backups(&state.join("backups")).pop().unwrap();
+    let incomplete_restore = WorkingDirectory::new();
+    let incomplete_state = incomplete_restore.path().join("state");
+    std::fs::create_dir(&incomplete_state).unwrap();
+    std::fs::set_permissions(&incomplete_state, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let restored_without_key = restore(&incomplete, &incomplete_state, &unlock).await;
+    assert!(
+        restored_without_key.status.success(),
+        "{}",
+        String::from_utf8_lossy(&restored_without_key.stderr)
+    );
+    let incomplete_report: Value = serde_json::from_slice(&restored_without_key.stdout).unwrap();
+    assert_eq!(
+        incomplete_report["installationId"],
+        report["installationId"]
+    );
+    let warnings = incomplete_report["warnings"].as_array().unwrap();
+    assert_eq!(warnings.len(), 1);
+    let warning = warnings[0].as_str().unwrap();
+    assert!(warning.contains("current project secrets key"));
+    assert!(warning.contains("1 secret value"));
 
     // The worker was never stopped or joined again. It follows the restored
     // node to a position the lost one never reached.

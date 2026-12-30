@@ -341,15 +341,15 @@ fn volume_plans_reserve_against_revisions_and_keep_fenced_copy_bytes() {
     let mut f = Volumes::new();
     let (volume, created) = f.create(300, MAX_VOLUME_BYTES);
     assert!(matches!(created, Applied::Resource(_)));
-    let View::VolumeAllocation(Some(plan)) = read_as(
-        &f.tx,
-        Actor::Node(CONTROL),
-        QueryKind::PlanVolume { object: volume },
-    )
-    .unwrap() else {
-        panic!("no plan")
-    };
-    assert_eq!(plan.node, HOST);
+    assert_eq!(
+        read_as(
+            &f.tx,
+            Actor::Node(CONTROL),
+            QueryKind::PlanVolume { object: volume }
+        ),
+        Ok(View::VolumeAllocation(None))
+    );
+    let version = f.volume(volume).version;
     assert!(matches!(
         f.allocate(volume, id(400), HOST),
         Applied::Resource(_)
@@ -358,7 +358,7 @@ fn volume_plans_reserve_against_revisions_and_keep_fenced_copy_bytes() {
     assert_eq!(
         f.send(
             Actor::Node(CONTROL),
-            Some(plan.volume_version),
+            Some(version),
             Mutation::AllocateVolume {
                 object: volume,
                 copy_id: id(401),

@@ -276,6 +276,7 @@ pub(crate) fn key_owner(key: &RecordKey) -> Owner {
         | K::SecretCount(_)
         | K::SecretsKey
         | K::OwnImageCount(_)
+        | K::SecretsKeyChange
         | K::PinnedServiceImages(_)
         | K::VolumeCopy(_)
         | K::VolumeCopyIdentity(_)
@@ -481,6 +482,8 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::CreateDatabase { .. }
         | M::BindDatabase { .. }
         | M::RegisterSecretsKey { .. }
+        | M::ReplaceSecretsKey
+        | M::ChangeSecretsKey { .. }
         | M::CreateSecret { .. }
         | M::ReplaceSecret { .. }
         | M::DeleteSecret { .. }

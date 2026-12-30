@@ -466,12 +466,14 @@ pub fn check_snapshot_row(
         | (_, Record::Resource(Resource::OwnImage(_)) | Record::OwnImageCount(_)) => {
             return Err("invalid system image row in snapshot");
         }
+        (RecordKey::SecretsKeyChange, Record::SecretsKeyChange(rotation)) if rotation.valid() => {}
         (
             RecordKey::SecretValue(_)
             | RecordKey::SecretName(..)
             | RecordKey::SecretDeliveries(_)
             | RecordKey::SecretCount(_)
-            | RecordKey::SecretsKey,
+            | RecordKey::SecretsKey
+            | RecordKey::SecretsKeyChange,
             _,
         )
         | (
@@ -480,7 +482,8 @@ pub fn check_snapshot_row(
             | Record::SecretName(_)
             | Record::SecretDeliveries(_)
             | Record::SecretCount(_)
-            | Record::SecretsKey(_),
+            | Record::SecretsKey(_)
+            | Record::SecretsKeyChange(_),
         ) => {
             return Err("invalid secret custody row in snapshot");
         }

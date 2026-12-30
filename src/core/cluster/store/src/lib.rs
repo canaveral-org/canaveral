@@ -640,6 +640,30 @@ impl SqliteStore {
         self.marker
     }
 
+    /// The project secrets keys named by local apply. A learner uses this
+    /// only to keep a key a voter has offered, before it can serve reads.
+    pub async fn applied_secrets_key(
+        &self,
+    ) -> StorageResult<Option<canaveral_domain::SecretsKeyState>> {
+        let reply = self
+            .database
+            .snapshot(|rows| {
+                read_view(
+                    rows,
+                    Query {
+                        actor: Actor::Internal,
+                        at: 0,
+                        kind: QueryKind::SecretsKey,
+                    },
+                )
+            })
+            .await?;
+        match reply.map(|reply| reply.value) {
+            Ok(View::SecretsKey(state)) => Ok(state),
+            _ => Err(StoreError::Corrupt),
+        }
+    }
+
     /// Local Raft metrics for diagnostics. A leader role can outlive quorum.
     pub fn local_raft_role_term(&self) -> Option<(&'static str, u64)> {
         self.replication.as_ref()?;

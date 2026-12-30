@@ -1869,6 +1869,10 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "A control node does not have the key that protects secrets.",
             ASK_OPERATOR,
         ),
+        SecretsKeyChanging => w(
+            "The installation is replacing the key that protects project secrets.",
+            "Check the replacement status and try again.",
+        ),
         SharedWebListenerRequired => w(
             "The node needs a shared web listener for this.",
             "Reserve a shared web listener on the node first.",

@@ -261,7 +261,7 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
         BindDatabase { object, .. } => {
             return database::access(object, route(OperationId::BindDatabase), false)
         }
-        RegisterSecretsKey { .. } => {
+        RegisterSecretsKey { .. } | ChangeSecretsKey { .. } => {
             return Ok(Access {
                 action: Action::Internal,
                 target: Target::Public,
@@ -501,6 +501,11 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
         ),
         SetNodeDefaults { .. } | ChangeJoinDefaults { .. } => (
             route(OperationId::SetNodeDefaults),
+            Target::Installation,
+            &[],
+        ),
+        ReplaceSecretsKey => (
+            route(OperationId::ReplaceSecretsKey),
             Target::Installation,
             &[],
         ),
@@ -925,6 +930,8 @@ pub(super) fn prepare_under(
             storage::schedule::prepare(reader, identity, command)
         }
         Mutation::RegisterSecretsKey { .. }
+        | Mutation::ReplaceSecretsKey
+        | Mutation::ChangeSecretsKey { .. }
         | Mutation::CreateSecret { .. }
         | Mutation::ReplaceSecret { .. }
         | Mutation::DeleteSecret { .. } => secrets::prepare(reader, command),

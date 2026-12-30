@@ -212,7 +212,11 @@ impl TestVoter {
         }
     }
 
-    fn address(&self) -> SocketAddr {
+    pub(super) fn fixture_directory(&self) -> &Path {
+        self.directory.path()
+    }
+
+    pub(super) fn address(&self) -> SocketAddr {
         self.listener.as_ref().unwrap().local_addr().unwrap()
     }
 
@@ -401,13 +405,20 @@ async fn commit_membership(
         let message = evidence
             .checkpoint_bytes(evidence.predecessor_digest())
             .unwrap();
-        // A joint predecessor needs signers from both of its sets.
+        // The retiring voters sign the joint entry. The final entry can only
+        // be signed by the voters it keeps.
         let previous = evidence.predecessor.as_ref().unwrap();
+        let signing_sets = match (
+            previous.voter_sets.as_slice(),
+            evidence.configuration.voter_sets.as_slice(),
+        ) {
+            ([_, target], [final_set]) if target == final_set => &evidence.configuration.voter_sets,
+            _ => &previous.voter_sets,
+        };
         voters
             .iter()
             .filter(|voter| {
-                previous
-                    .voter_sets
+                signing_sets
                     .iter()
                     .any(|set| set.contains(&voter.subject.node_id))
             })
@@ -680,6 +691,25 @@ enum VoterFixture {
     PromisePair(Arc<LossVoters>),
     /// Three voters with lease-aware ordinary renewal, as `serve` runs it.
     LeaseAware(Arc<LossVoters>),
+}
+
+/// Supplies three real Raft voters for the enrolled volume transport fixture.
+pub(super) async fn volume_voters() -> (
+    Vec<TestVoter>,
+    Vec<Arc<SqliteStore>>,
+    usize,
+    Actor,
+    control_proof::Checkpoint,
+) {
+    let (voters, stores, _network, checkpoint, operator) = fixed_voters_with_clock(
+        VoterFixture::Renewal,
+        Arc::new(TokioClock),
+        tempfile::tempdir,
+    )
+    .await;
+    assert_eq!(voters.len(), 3);
+    let leader = elected(&voters, &stores, None).await;
+    (voters, stores, leader, operator, checkpoint)
 }
 
 async fn fixed_voters_with_clock(
