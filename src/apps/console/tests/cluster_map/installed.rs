@@ -22,10 +22,19 @@ async fn the_map_keeps_the_control_node_current_while_its_panel_is_open(cx: &mut
     shows(cx, window, &node.name);
     click(cx, window, format!("open-{}", node.id));
     shows(cx, window, "Takes no apps");
+    let read = || {
+        installation
+            .read(client.get_node(node.id))
+            .unwrap()
+            .value()
+            .unwrap()
+            .value
+    };
     installation
         .read(client.edit_node(
             node.id,
-            node.version,
+            // Its reports have changed it since the list was read.
+            read().version,
             NodePatch {
                 name: Some("New name on the map".into()),
                 roles: None,
@@ -34,12 +43,7 @@ async fn the_map_keeps_the_control_node_current_while_its_panel_is_open(cx: &mut
             },
         ))
         .unwrap();
-    let changed = installation
-        .read(client.get_node(node.id))
-        .unwrap()
-        .value()
-        .unwrap()
-        .value;
+    let changed = read();
     assert_eq!(changed.name, "New name on the map");
     next_poll(cx);
     shows(cx, window, &changed.name);
