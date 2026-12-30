@@ -12,6 +12,8 @@ mod api;
 mod auth;
 mod capability_store;
 #[doc(hidden)]
+pub mod client_history;
+#[doc(hidden)]
 pub mod client_stream;
 #[cfg(any(test, feature = "testing"))]
 #[doc(hidden)]
@@ -25,6 +27,8 @@ pub mod compute;
 pub mod container_output;
 pub mod control_features;
 pub mod control_membership;
+#[doc(hidden)]
+pub mod private_file;
 pub use control_membership::{ControlDomainEffect, ControlMembershipRequest, MembershipRefusal};
 pub mod control_proof;
 pub mod control_renewal;

@@ -2550,6 +2550,8 @@ coverage:
       - job: core/foundation
         tests:
           - connect::connect_reaches_the_open_port_until_access_ends
+          - connect::connect_reenrols_once_when_a_saved_device_was_removed
+          - connect::connect_explains_the_client_device_limit
           - connect::connect_reaches_an_app_that_is_shown_to_a_member
           - connect::connect_says_which_service_or_port_it_needs
           - connect::connect_works_with_a_key_that_may_only_connect
@@ -5810,7 +5812,7 @@ coverage:
     checks:
       - job: core/foundation
         tests:
-          - canaverald-bin::private_file::tests::node_state_directory_rejects_unsafe_ancestors_and_leaf
+          - canaverald::private_file::tests::node_state_directory_rejects_unsafe_ancestors_and_leaf
 
 
   - capabilities:
@@ -16690,6 +16692,65 @@ coverage:
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::client_targets::a_stopped_service_offers_no_copy
           - canaveral_store::tests::old_readers::client_port_edits_replay_the_rule_of_the_original_entry
   - capabilities:
+      - command:BindClientDevice
+      - command:UseClientDevice
+      - command:RemoveClientDevice
+      - query:ClientDevices
+      - query:ClientDeviceTarget
+      - api:listClientDevices
+      - api:bindClientDevice
+      - api:removeClientDevice
+      - api:removeAccountClientDevice
+      - error:client_device_limit
+      - error:client_device_required
+      - error:client_device_sign_in
+      - error:client_device_revoked
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::identity::tests::a_recent_sign_in_enrols_one_device_and_removal_blocks_its_session
+          - canaveral_domain::apply::identity::tests::removing_a_device_is_exempt_from_the_accounts_receipt_budget
+          - canaveral_domain::apply::identity::tests::client_device_limit_asks_the_person_to_remove_a_device
+          - canaveral_domain::apply::identity::tests::a_device_counts_daily_use_and_needs_a_new_sign_in_after_thirty_days
+          - canaveral_store::tests::replay::schema_upgrade_reseals_the_first_release_snapshot
+      - job: core/foundation
+        tests:
+          - canaverald::api::container::connect::tests::a_real_stream_refreshes_its_device_and_replicates_its_receipt
+          - canaverald::api::container::connect::tests::an_old_service_client_gets_device_upgrade_and_remote_revocation_closes_a_stream
+      - job: core/sdk
+        tests:
+          - transport::a_bound_device_never_falls_back_to_an_older_control_nodes_protocol
+          - canaveral_sdk::error::tests::client_device_limit_explains_how_to_continue
+      - job: core/console
+        tests:
+          - dashboard::a_private_app_connects_retries_reuses_and_closes_by_keyboard
+          - canaveral_console::api::session_error_tests::only_a_session_error_ends_the_console_session
+  - capabilities:
+      - command:RecordClientHistory
+      - query:ClientHistory
+      - api:listProjectClientHistory
+      - api:listOwnClientHistory
+      - error:client_history_unavailable
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::identity::tests::connection_history_deduplicates_closes_and_hides_other_people
+          - canaveral_domain::apply::identity::tests::an_idle_projects_client_history_is_pruned_at_the_retention_limit
+          - canaveral_domain::apply::identity::tests::the_client_history_limit_discards_from_the_largest_share
+          - canaveral_domain::apply::identity::tests::a_conflicting_attempt_does_not_discard_valid_history_in_the_same_batch
+      - job: core/foundation
+        tests:
+          - canaverald::api::container::connect::tests::a_failed_history_journal_refuses_before_contacting_the_service
+          - canaverald::client_history::tests::a_durable_start_survives_a_restart_and_a_late_ack_cannot_drop_the_close
+          - canaverald::client_history::tests::an_interrupted_connection_remains_auditable_and_a_bad_disk_refuses_new_work
+          - canaverald::client_history::tests::history_admission_reserves_space_for_other_principals_and_projects
+          - canaverald::client_history::tests::refused_attempts_share_a_minute_bucket_and_a_single_history_row
+          - canaverald::client_history::tests::a_failed_close_retries_and_admission_recovers
+          - canaverald::client_history::tests::journal_proposals_wait_a_second_after_success_and_failure
+          - canaverald::client_history::tests::sent_attempts_stay_immutable_and_each_port_has_its_own_bucket
+          - canaverald::client_history::tests::a_restarted_journal_drains_an_old_conflicting_attempt_and_other_receipts
+          - canaverald::api::container::connect::tests::a_legacy_probe_header_cannot_bypass_history
+  - capabilities:
       - api:connectService
       - error:client_port_closed
       - error:client_no_healthy_copy
@@ -19950,7 +20011,7 @@ coverage:
           - canaverald::acme::worker::tests::worker_reports_wrapping_key_issues_and_refuses_mismatched_custody
           - canaverald::acme::worker::tests::worker_cannot_initialise_a_check_tag_over_an_unopenable_legacy_account
           - http::hostname_cases::hostname_claim_verifies_replays_hides_and_withdraws_via_http
-          - canaverald-bin::private_file::tests::hostname_wrapping_key_refuses_absent_truncated_and_exposed_files
+          - canaverald::private_file::tests::hostname_wrapping_key_refuses_absent_truncated_and_exposed_files
           - canaverald-bin::node_enrolment::control::renewal_tests::hostname_challenge_tests::hostname_challenge_is_acknowledged_by_both_advertised_nodes_over_mtls
       - job: core/foundation-store
         tests:

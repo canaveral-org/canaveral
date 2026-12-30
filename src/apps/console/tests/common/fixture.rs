@@ -52,8 +52,10 @@ impl Fixture {
     pub fn signed_out() -> Self {
         let folder = private_folder();
         let profiles = ProfileStore::new(folder.path().join("profiles"));
+        let api = FakeApi::new();
+        api.reply_by("bindClientDevice", |_| FakeResponse::new(204, Value::Null));
         Self {
-            api: FakeApi::new(),
+            api,
             store: profiles.session(&ProfileName::default_profile()),
             profiles,
             folder,
