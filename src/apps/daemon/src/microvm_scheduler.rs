@@ -136,8 +136,25 @@ pub(crate) async fn run(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    pub(crate) async fn check_follower(store: &SqliteStore, controller: NodeActor) {
+        let control = Local {
+            store,
+            controller,
+            replicated: true,
+            offers: &Offers::default(),
+        };
+        let result = Scheduler::default().step(&control).await;
+        assert!(
+            matches!(
+                result,
+                Err(Failure::Rejected(ErrorCode::EphemeralClockUnavailable))
+            ),
+            "follower entered the scheduler: {result:?}"
+        );
+    }
 
     #[test]
     fn only_a_sole_committed_and_effective_voter_attends() {

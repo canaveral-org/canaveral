@@ -11,7 +11,10 @@ use canaveral_domain::{
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
+    future::Future,
     path::PathBuf,
+    pin::Pin,
+    sync::Mutex,
 };
 
 /// Bounds that keep a poll within one request frame.
@@ -234,13 +237,45 @@ pub(super) async fn held(
     })
 }
 
-/// Polls already in flight, at most one per endpoint. A slow control can
-/// finish advertising in the background while the worker uses a fresh
-/// answer from another one.
+type PollWork = Pin<Box<dyn Future<Output = ()> + Send>>;
+
+/// Each endpoint runs one poll and keeps the newest turn waiting behind it.
+/// The worker keeps any unacknowledged reports in subsequent turns.
+#[derive(Default)]
+struct PollQueue {
+    pending: Mutex<Option<PollWork>>,
+    ready: tokio::sync::Notify,
+}
+
+impl PollQueue {
+    fn schedule(&self, work: PollWork) {
+        *self.pending.lock().unwrap() = Some(work);
+        self.ready.notify_one();
+    }
+
+    async fn run(&self) {
+        loop {
+            self.ready.notified().await;
+            loop {
+                let work = self.pending.lock().unwrap().take();
+                let Some(work) = work else { break };
+                work.await;
+            }
+        }
+    }
+}
+
+struct EndpointPolls {
+    queue: Arc<PollQueue>,
+    task: tokio::task::AbortHandle,
+}
+
+/// A slow control finishes its bounded polls independently. Only a reply
+/// from the current turn can direct the worker's lease engine.
 #[derive(Default)]
 pub(super) struct Polls {
     tasks: tokio::task::JoinSet<()>,
-    running: BTreeMap<SocketAddr, tokio::task::AbortHandle>,
+    endpoints: BTreeMap<SocketAddr, EndpointPolls>,
 }
 
 impl Polls {
@@ -253,15 +288,16 @@ impl Polls {
         agents: impl Fn(SocketAddr, Vec<AgentRequest>) + Clone + Send + Sync + 'static,
     ) -> Result<(Leases, T), Failure> {
         while self.tasks.try_join_next().is_some() {}
-        self.running.retain(|endpoint, task| {
+        self.endpoints.retain(|endpoint, polls| {
             if !state.endpoints().contains(endpoint) {
-                task.abort();
+                polls.task.abort();
                 return false;
             }
-            !task.is_finished()
+            !polls.task.is_finished()
         });
 
-        if let [endpoint] = state.endpoints() {
+        if self.endpoints.is_empty() && state.endpoints().len() == 1 {
+            let endpoint = &state.endpoints()[0];
             let (mut answer, sampled) =
                 exchange_at(&state, subject, *endpoint, &request, &sample).await?;
             if !answer.agents.is_empty() {
@@ -281,32 +317,36 @@ impl Polls {
         let state = Arc::new(state);
         let (send, mut replies) = tokio::sync::mpsc::unbounded_channel();
         for &endpoint in state.endpoints() {
-            self.running.entry(endpoint).or_insert_with(|| {
-                let (state, send, agents) = (state.clone(), send.clone(), agents.clone());
-                let (request, offer, sample) = (request.clone(), offer.clone(), sample.clone());
-                self.tasks.spawn(async move {
-                    let reply = exchange_at(&state, subject, endpoint, &request, &sample).await;
-                    let rejected = reply.is_err()
-                        && !matches!(reply, Err(Failure::Api(ErrorCode::RateLimited)));
-                    let deliver = |(mut answer, sampled): (Leases, T)| {
-                        if !answer.agents.is_empty() {
-                            agents(endpoint, std::mem::take(&mut answer.agents));
-                        }
-                        (answer, sampled)
-                    };
-                    let _ = send.send(reply.map(deliver));
-                    drop(send);
-                    // A follower cannot commit a worker's report. It
-                    // still needs the offer and may have agent tickets.
-                    if rejected && advertise_again {
-                        if let Ok(answer) =
-                            exchange_at(&state, subject, endpoint, &offer, &sample).await
-                        {
-                            deliver(answer);
-                        }
-                    }
-                })
+            let polls = self.endpoints.entry(endpoint).or_insert_with(|| {
+                let queue = Arc::new(PollQueue::default());
+                let running = queue.clone();
+                let task = self.tasks.spawn(async move { running.run().await });
+                EndpointPolls { queue, task }
             });
+            let (state, send, agents) = (state.clone(), send.clone(), agents.clone());
+            let (request, offer, sample) = (request.clone(), offer.clone(), sample.clone());
+            polls.queue.schedule(Box::pin(async move {
+                let reply = exchange_at(&state, subject, endpoint, &request, &sample).await;
+                let rejected =
+                    reply.is_err() && !matches!(reply, Err(Failure::Api(ErrorCode::RateLimited)));
+                let deliver = |(mut answer, sampled): (Leases, T)| {
+                    if !answer.agents.is_empty() {
+                        agents(endpoint, std::mem::take(&mut answer.agents));
+                    }
+                    (answer, sampled)
+                };
+                let _ = send.send(reply.map(deliver));
+                drop(send);
+                // A follower cannot commit a worker's report. It
+                // still needs the offer and may have agent tickets.
+                if rejected && advertise_again {
+                    if let Ok(answer) =
+                        exchange_at(&state, subject, endpoint, &offer, &sample).await
+                    {
+                        deliver(answer);
+                    }
+                }
+            }));
         }
         drop(send);
         let mut failed = Failure::Network;
@@ -459,6 +499,130 @@ impl Host {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_report_waits_for_the_leaders_previous_poll() {
+        use crate::node_enrolment::control::renewal_tests::heartbeat_tls;
+        use tokio::{net::TcpListener, sync::Notify};
+
+        let fixture = heartbeat_tls().await;
+        let follower = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let subject = fixture.issued.subject;
+        let directory = private_scratch();
+        let state = MemberState::enrolled_fixture(
+            directory.path(),
+            &fixture.key,
+            fixture.issued,
+            &fixture.checkpoint,
+            vec![
+                follower.local_addr().unwrap(),
+                fixture.listener.local_addr().unwrap(),
+            ],
+        );
+        let entered = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let acceptor = fixture.acceptor;
+        let reply = |at| Reply::MicroVmV1 {
+            leases: Leases {
+                at,
+                leases: vec![],
+                agents: vec![],
+            },
+        };
+        let read = async |listener: &TcpListener| {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut stream = acceptor.accept(stream).await.unwrap();
+            let Request::MicroVmV1 { poll } = read_frame(&mut stream, REQUEST_LIMIT).await.unwrap()
+            else {
+                panic!("expected a worker poll");
+            };
+            (stream, poll)
+        };
+        let leader = async {
+            let (mut stream, poll) = read(&fixture.listener).await;
+            assert!(poll.reports.is_empty());
+            entered.notify_one();
+            release.notified().await;
+            write_frame(&mut stream, &reply(1), REPLY_BYTES)
+                .await
+                .unwrap();
+            let (mut stream, poll) = read(&fixture.listener).await;
+            assert_eq!(poll.reports.len(), 1);
+            write_frame(&mut stream, &reply(3), REPLY_BYTES)
+                .await
+                .unwrap();
+        };
+        let follows = async {
+            let (mut stream, poll) = read(&follower).await;
+            assert!(poll.reports.is_empty());
+            entered.notified().await;
+            write_frame(&mut stream, &reply(2), REPLY_BYTES)
+                .await
+                .unwrap();
+            let (mut stream, poll) = read(&follower).await;
+            assert_eq!(poll.reports.len(), 1);
+            write_frame(
+                &mut stream,
+                &Reply::Rejected {
+                    code: ErrorCode::Unavailable,
+                },
+                REPLY_BYTES,
+            )
+            .await
+            .unwrap();
+        };
+        let worker = async {
+            let mut polls = Polls::default();
+            let request = |reports| Request::MicroVmV1 {
+                poll: Poll {
+                    capacity: None,
+                    reports,
+                },
+            };
+            let offer = polls
+                .exchange(
+                    state.clone(),
+                    subject,
+                    request(vec![]),
+                    || Ok(()),
+                    |_, _| {},
+                )
+                .await
+                .unwrap();
+            assert_eq!(offer.0.at, 2);
+            let report = Report {
+                project: ProjectScope {
+                    organisation_id: Uuid::new_v4(),
+                    project_id: Uuid::new_v4(),
+                },
+                request_id: Uuid::new_v4(),
+                generation: 1,
+                lease_id: Uuid::new_v4(),
+                outcome: LeaseOutcome::Ready,
+                report_id: Some(Uuid::new_v4()),
+                startup_millis: None,
+                admitted_at: None,
+            };
+            let reporting =
+                polls.exchange(state, subject, request(vec![report]), || Ok(()), |_, _| {});
+            tokio::pin!(reporting);
+            assert!(futures_util::poll!(&mut reporting).is_pending());
+            release.notify_one();
+            assert_eq!(
+                reporting
+                    .await
+                    .expect("the leader never received the report")
+                    .0
+                    .at,
+                3
+            );
+        };
+        tokio::time::timeout(DEADLINE, async {
+            tokio::join!(worker, leader, follows);
+        })
+        .await
+        .unwrap();
+    }
 
     #[tokio::test(start_paused = true)]
     async fn a_ready_poll_retries_without_its_measurement_then_offers_it_again() {

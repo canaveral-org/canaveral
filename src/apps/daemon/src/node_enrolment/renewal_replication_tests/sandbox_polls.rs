@@ -6,6 +6,39 @@ use crate::node_enrolment::{
 use canaverald::TargetConnector;
 
 #[tokio::test]
+async fn a_healthy_follower_cannot_schedule_sandboxes() {
+    let _cluster = CLUSTER.lock().await;
+    let (voters, stores, _network, _, _) = fixed_voters_with_clock(
+        VoterFixture::Membership,
+        Arc::new(TokioClock),
+        tempfile::tempdir,
+    )
+    .await;
+    let leader = elected(&voters, &stores, None).await;
+    let follower = (leader + 1) % voters.len();
+    // The clock is available through the follower. Only the scheduler's
+    // local leadership check should refuse this step.
+    assert!(
+        canaverald::control_features::require_ephemeral_clock(&stores[follower])
+            .await
+            .is_ok()
+    );
+    crate::microvm_scheduler::tests::check_follower(
+        &stores[follower],
+        voters[follower].subject.actor(),
+    )
+    .await;
+    for store in stores {
+        Arc::try_unwrap(store)
+            .ok()
+            .unwrap()
+            .shutdown()
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
 async fn a_sandbox_worker_with_a_follower_first_offers_to_every_control() {
     let _cluster = CLUSTER.lock().await;
     let (mut voters, stores, network, checkpoint, operator) = fixed_voters_with_clock(
@@ -150,13 +183,13 @@ async fn a_sandbox_worker_with_a_follower_first_offers_to_every_control() {
             let _ = tickets.send((endpoint, agent));
         }
     };
-    let poll = async |poller: &mut microvm::Polls, reports| {
+    let poll = async |poller: &mut microvm::Polls, reports, phase: &str| {
         let member = member.clone();
         let request = request(reports);
         poller
             .exchange(member, subject, request, || Ok(()), asked.clone())
             .await
-            .unwrap()
+            .unwrap_or_else(|error| panic!("{phase}: {error:?}"))
             .0
     };
     let spec = EphemeralSpec {
@@ -232,7 +265,7 @@ async fn a_sandbox_worker_with_a_follower_first_offers_to_every_control() {
     }
     let admitted = tokio::time::timeout(SETTLE_LIMIT, async {
         loop {
-            let reply = poll(&mut poller, vec![]).await;
+            let reply = poll(&mut poller, vec![], "waiting for admission").await;
             if let Some(lease) = reply.leases.into_iter().find(|lease| lease.id == first) {
                 break lease;
             }
@@ -253,8 +286,78 @@ async fn a_sandbox_worker_with_a_follower_first_offers_to_every_control() {
         startup_millis: Some(352),
         admitted_at: Some(lease.admitted_at),
     };
-    let ready = poll(&mut poller, vec![report]).await.leases.remove(0);
+    let ready = poll(&mut poller, vec![report], "reporting the first start")
+        .await
+        .leases
+        .remove(0);
     assert_eq!(ready.state, EphemeralState::Ready);
+    change(
+        &stores[follower],
+        operator,
+        Mutation::PauseEphemeral {
+            project,
+            request_id: first,
+            generation: ready.generation,
+        },
+        None,
+    )
+    .await;
+    let paused = microvm::Report {
+        outcome: microvm::LeaseOutcome::Paused,
+        report_id: Some(Uuid::new_v4()),
+        startup_millis: None,
+        admitted_at: None,
+        ..report
+    };
+    let lease = poll(&mut poller, vec![paused], "reporting the pause")
+        .await
+        .leases
+        .remove(0);
+    assert_eq!(lease.state, EphemeralState::Paused);
+    change(
+        &stores[follower],
+        operator,
+        Mutation::ResumeEphemeral {
+            project,
+            request_id: first,
+            generation: lease.generation,
+        },
+        None,
+    )
+    .await;
+    let resumed = tokio::time::timeout(SETTLE_LIMIT, async {
+        loop {
+            let request = poll(&mut poller, vec![], "waiting for readmission")
+                .await
+                .leases
+                .remove(0);
+            if request.state == EphemeralState::Admitted {
+                break request.lease.unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(150)).await;
+        }
+    })
+    .await
+    .expect("the leader did not readmit the paused lease");
+    let report = microvm::Report {
+        report_id: Some(Uuid::new_v4()),
+        admitted_at: Some(resumed.admitted_at),
+        ..report
+    };
+    let ready = poll(&mut poller, vec![report], "reporting the resumed start")
+        .await
+        .leases
+        .remove(0);
+    assert_eq!(ready.state, EphemeralState::Ready);
+    let retried = poll(&mut poller, vec![paused], "replaying the earlier pause")
+        .await
+        .leases
+        .remove(0);
+    assert_eq!(
+        retried, ready,
+        "retrying a pause must preserve the resumed lease"
+    );
+    let lease = ready.lease.unwrap();
     let waiting = Uuid::new_v4();
     change(
         &stores[follower],
@@ -374,10 +477,12 @@ async fn a_sandbox_worker_with_a_follower_first_offers_to_every_control() {
                 .await
         },
         async {
-            let answer =
-                tokio::time::timeout(Duration::from_secs(3), poll(&mut poller, vec![report]))
-                    .await
-                    .expect("the stale voter delayed healthy polling");
+            let answer = tokio::time::timeout(
+                Duration::from_secs(3),
+                poll(&mut poller, vec![report], "reporting through the successor"),
+            )
+            .await
+            .expect("the stale voter delayed healthy polling");
             answer
                 .leases
                 .into_iter()

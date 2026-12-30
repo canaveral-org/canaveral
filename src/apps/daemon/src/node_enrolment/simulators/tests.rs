@@ -696,6 +696,116 @@ fn one_offer_starts_one_simulator() {
 }
 
 #[tokio::test]
+async fn simulator_lines_follow_voters_across_address_failure_and_removal() {
+    use crate::node_enrolment::control::renewal_tests::{add_line_voter, heartbeat_tls};
+    use tokio::{net::TcpListener, sync::oneshot, time::timeout};
+
+    let mut tls = heartbeat_tls().await;
+    let mac = Mac::new();
+    let request = request();
+    mac.ready(&request);
+    let lease = request.lease.unwrap().id;
+    let alias = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let second = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let primary_address = tls.listener.local_addr().unwrap();
+    let alias_address = alias.local_addr().unwrap();
+    let second_address = second.local_addr().unwrap();
+    let primary_id = tls.checkpoint.position.leader;
+    tls.checkpoint
+        .endpoints
+        .insert(primary_id, vec![primary_address, alias_address]);
+    let (second_id, second_tls) = add_line_voter(&mut tls.checkpoint, second_address);
+    let subject = tls.issued.subject;
+    let enrol = |directory: &Path, checkpoint: &Checkpoint, endpoints| {
+        MemberState::enrolled_fixture(
+            directory,
+            &tls.key,
+            tls.issued.clone(),
+            checkpoint,
+            endpoints,
+        )
+    };
+    enrol(
+        mac.state.path(),
+        &tls.checkpoint,
+        vec![primary_address, alias_address, second_address],
+    );
+
+    let listen = |socket: TcpListener, acceptor: tokio_rustls::TlsAcceptor| {
+        let (opened, ready) = oneshot::channel();
+        let task = tokio::spawn(async move {
+            let (stream, _) = socket.accept().await.unwrap();
+            let mut stream = acceptor.accept(stream).await.unwrap();
+            let Request::SimulatorLineV1 { lease: asked, .. } =
+                read_frame(&mut stream, REQUEST_LIMIT).await.unwrap()
+            else {
+                panic!("expected a simulator line");
+            };
+            assert_eq!(asked, lease);
+            write_frame(&mut stream, &Reply::SimulatorLineV1, REPLY_LIMIT)
+                .await
+                .unwrap();
+            opened.send(()).unwrap();
+            // Read until the worker removes this line from its roster.
+            let mut bytes = [0; 1024];
+            while stream.read(&mut bytes).await.is_ok_and(|count| count != 0) {}
+        });
+        (ready, task)
+    };
+    let (primary_ready, primary) = listen(tls.listener, tls.acceptor.clone());
+    let (mut alias_ready, alias) = listen(alias, tls.acceptor);
+    let (second_ready, second) = listen(second, second_tls);
+    let worker = tokio::spawn(line::hold(
+        mac.state.path().to_owned(),
+        subject,
+        mac.host.clone(),
+        lease,
+    ));
+    let within = Duration::from_secs(5);
+    timeout(within, primary_ready)
+        .await
+        .expect("missing primary line")
+        .unwrap();
+    timeout(within, second_ready)
+        .await
+        .expect("missing second voter line")
+        .unwrap();
+    assert!(
+        timeout(Duration::from_millis(300), &mut alias_ready)
+            .await
+            .is_err(),
+        "one voter opened two lines"
+    );
+
+    primary.abort();
+    assert!(primary.await.unwrap_err().is_cancelled());
+    timeout(within, alias_ready)
+        .await
+        .expect("missing line on the surviving address")
+        .unwrap();
+    assert!(!second.is_finished(), "the other voter lost its line");
+
+    tls.checkpoint.voter_sets[0].remove(&second_id);
+    tls.checkpoint.authorities.remove(&second_id);
+    tls.checkpoint.endpoints.remove(&second_id);
+    let changed = private_scratch();
+    let member = enrol(
+        changed.path(),
+        &tls.checkpoint,
+        vec![primary_address, alias_address],
+    );
+    save(&mac.state.path().join(MEMBER_FILE), &member, true).unwrap();
+    timeout(within, second)
+        .await
+        .expect("removed voter kept its line")
+        .unwrap();
+    assert!(!alias.is_finished(), "the retained voter lost its line");
+    worker.abort();
+    assert!(worker.await.unwrap_err().is_cancelled());
+    timeout(within, alias).await.unwrap().unwrap();
+}
+
+#[tokio::test]
 async fn a_borrower_reaches_a_simulator_over_the_line_of_its_mac() {
     use canaveral_capability::{Bytes, Error, Manifest, Operation, Request as Call};
     use canaveral_domain::LeaseTarget;

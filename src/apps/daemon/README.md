@@ -163,6 +163,7 @@ programs as a power cut does.
 
 A node without KVM logs `microvm_host_kvm_missing` and gets no requests.
 The worker polls every control endpoint. The control leader hands out requests.
+The worker must be able to reach the current leader to start a sandbox.
 
 ## Simulators
 
