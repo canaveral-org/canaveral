@@ -1,5 +1,17 @@
 //! Coupled persistent and replication formats.
 //!
+//! Schema 99 gates provider-managed hostname state and its leader commands.
+//!
+//! Schema 98 gates replacing the copies of a service one by one. Earlier readers
+//! do not know which copies still run earlier settings and would stop them at once.
+//! A move records whether it uses rollout rules. A move without that flag keeps
+//! the earlier rules even when a new voter replays it. The move and rollout
+//! records also keep startup deadlines, confirmed failure streaks, which
+//! settings a copy proved, and homes still waiting for their first permit.
+//! Execution health keeps timed evidence of continued readiness or failure.
+//!
+//! Schema 97 gates client devices and durable connection history.
+//!
 //! Schema 96 records a secrets key replacement separately from the active
 //! key. Earlier readers would keep accepting writes under the previous key
 //! after the new key starts sealing. Existing commands do not introduce a
@@ -132,22 +144,28 @@
 //! entry alone decides, so voters that applied different prefixes before the
 //! upgrade still agree. Older entries are read as they are, so the log keeps
 //! its format number.
-// Schema 98 gates provider-managed hostname state and its leader commands.
-// Version 97 is reserved for the change this branch follows.
-pub(crate) const SCHEMA_VERSION: u32 = 98;
+pub(crate) const SCHEMA_VERSION: u32 = 99;
 pub(crate) const RAFT_FORMAT: u32 = 47;
-pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP86";
+pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP87";
 pub(crate) const FRAME_MAGIC: &[u8; 4] = b"CNVV";
-pub(crate) const ALPN: &[u8] = b"canaveral-store/74";
+pub(crate) const ALPN: &[u8] = b"canaveral-store/75";
 /// The same protocol, offered by a peer that supports protected VM dispatch.
-pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/74-vm-dispatch";
+pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/75-vm-dispatch";
 
 #[cfg(test)]
 pub(crate) mod before_tunnels {
-    pub(crate) const SCHEMA_VERSION: u32 = 96;
-    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP84";
-    pub(crate) const ALPN: &[u8] = b"canaveral-store/72";
-    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/72-vm-dispatch";
+    pub(crate) const SCHEMA_VERSION: u32 = 98;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP86";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/74";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/74-vm-dispatch";
+}
+
+#[cfg(test)]
+pub(crate) mod before_service_rollouts {
+    pub(crate) const SCHEMA_VERSION: u32 = 97;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP85";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/73";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/73-vm-dispatch";
 }
 
 #[cfg(test)]
@@ -156,6 +174,14 @@ pub(crate) mod before_secrets_rotation {
     pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP83";
     pub(crate) const ALPN: &[u8] = b"canaveral-store/71";
     pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/71-vm-dispatch";
+}
+
+#[cfg(test)]
+pub(crate) mod before_client_devices {
+    pub(crate) const SCHEMA_VERSION: u32 = 96;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP84";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/72";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/72-vm-dispatch";
 }
 
 #[cfg(test)]

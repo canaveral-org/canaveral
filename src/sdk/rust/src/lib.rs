@@ -6,6 +6,8 @@ mod backoff;
 #[path = "access/capability.rs"]
 mod capability;
 mod client;
+#[path = "access/client_device.rs"]
+mod client_device;
 #[path = "access/credentials.rs"]
 mod credentials;
 mod decode;
@@ -50,6 +52,7 @@ pub use capability::{
     DisplayFrame, TerminalOutput,
 };
 pub use client::{ApiOrigin, ApiResponse, Body, Call, CanaveralClient, ClientOptions, ConfigError};
+pub use client_device::ClientDeviceCredential;
 pub use credentials::{
     generate_credential, setup_account_id, CredentialError, CredentialKind, Credentials,
 };

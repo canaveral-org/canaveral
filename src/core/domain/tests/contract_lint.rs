@@ -377,7 +377,14 @@ fn contract_lint() {
                 params.contains(&"#/components/parameters/IfMatch"),
                 method == "patch"
                     || (method == "delete"
-                        && !matches!(id, "signOut" | "hideApp" | "clearAppReport")
+                        && !matches!(
+                            id,
+                            "signOut"
+                                | "hideApp"
+                                | "clearAppReport"
+                                | "removeClientDevice"
+                                | "removeAccountClientDevice"
+                        )
                         && !ends_a_move)
                     || matches!(
                         id,
@@ -1111,6 +1118,7 @@ fn permanent_condition_types_match_contract() {
         Stopping,
         Stopped,
         PlacementBlocked,
+        Changing,
     ] {
         let condition = serde_json::to_value(kind.condition()).unwrap();
         assert!(conforms(&root, schema, &condition), "{condition}");

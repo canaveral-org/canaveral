@@ -173,6 +173,7 @@ pub enum RecordKey {
     ServiceHealth(Version),
     ServiceRestartStreak(Object, u16),
     ServiceMoves(Object),
+    ServiceRollout(Object),
     PermanentProtection(Object),
     PermanentExecutionFence(Version),
     AssignmentRevision(Uuid),
@@ -211,6 +212,12 @@ pub enum RecordKey {
     OrganisationRevision(Uuid),
     Session(Verifier),
     SessionId(Uuid, Uuid),
+    ClientDevices(Uuid),
+    ClientDeviceBinding(Uuid, Uuid),
+    ClientHistoryIndex(ProjectScope),
+    ClientHistoryRow(ProjectScope, Uuid),
+    ClientHistoryMaintenance,
+    ClientHistoryPruneQueue(u64),
     /// The sign-ins of an account that a password change left valid.
     SessionCutoff(Uuid),
     BootstrapSetup,
@@ -475,6 +482,7 @@ pub enum Record {
         count: u32,
     },
     ServiceMoves(ServiceMoves),
+    ServiceRollout(ServiceRollout),
     PermanentWork(PermanentWork),
     PermanentCleanupRun {
         run: PermanentRun,
@@ -528,6 +536,10 @@ pub enum Record {
         generation: u64,
     },
     SessionCutoff(SessionCutoff),
+    ClientDevices(Vec<crate::ClientDeviceRecord>),
+    ClientDeviceBinding(Uuid),
+    ClientHistoryIndex(crate::ClientHistoryIndex),
+    ClientHistoryRow(crate::ClientHistoryRow),
     Setup(SetupRecord),
     PendingSetup(Verifier),
     Receipt {
@@ -890,7 +902,7 @@ fn maintain_environment(tx: &mut impl Transaction, at: Timestamp) -> StorageResu
         match event {
             LeaseGeneration::Ended { object } => lease_key::remove(&mut plan, object),
             LeaseGeneration::Started { .. } | LeaseGeneration::Suspended { .. } => {
-                return Err(StoreError::Corrupt)
+                return Err(StoreError::Corrupt);
             }
         }
     }
@@ -962,17 +974,31 @@ pub enum CommandRules {
     FenceRemovedEphemerals,
     /// Paused microVMs use their effective retention and disk budget.
     PausedSettings,
+    /// The earlier rollout envelope kept the pause rules from before schema 95.
+    ServiceSteps,
+    /// Service rollouts with the paused microVM rules from schema 95.
+    ServiceRollouts,
 }
 
 impl CommandRules {
-    pub const CURRENT: Self = Self::PausedSettings;
+    pub const CURRENT: Self = Self::ServiceRollouts;
+
+    fn service_steps(self) -> bool {
+        matches!(self, Self::ServiceSteps | Self::ServiceRollouts)
+    }
 
     fn paused_settings(self) -> bool {
-        self == Self::PausedSettings
+        matches!(self, Self::PausedSettings | Self::ServiceRollouts)
     }
 
     fn fence_removed_ephemerals(self) -> bool {
-        matches!(self, Self::FenceRemovedEphemerals | Self::PausedSettings)
+        matches!(
+            self,
+            Self::FenceRemovedEphemerals
+                | Self::PausedSettings
+                | Self::ServiceSteps
+                | Self::ServiceRollouts
+        )
     }
 
     fn service_folders(self) -> bool {
@@ -996,7 +1022,9 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => true,
+            | Self::PausedSettings
+            | Self::ServiceSteps
+            | Self::ServiceRollouts => true,
         }
     }
 
@@ -1020,7 +1048,9 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => true,
+            | Self::PausedSettings
+            | Self::ServiceSteps
+            | Self::ServiceRollouts => true,
         }
     }
 
@@ -1042,7 +1072,9 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => true,
+            | Self::PausedSettings
+            | Self::ServiceSteps
+            | Self::ServiceRollouts => true,
         }
     }
 
@@ -1067,7 +1099,9 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => true,
+            | Self::PausedSettings
+            | Self::ServiceSteps
+            | Self::ServiceRollouts => true,
         }
     }
 
@@ -1092,7 +1126,9 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => true,
+            | Self::PausedSettings
+            | Self::ServiceSteps
+            | Self::ServiceRollouts => true,
         }
     }
 
@@ -1117,7 +1153,9 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => true,
+            | Self::PausedSettings
+            | Self::ServiceSteps
+            | Self::ServiceRollouts => true,
         }
     }
 
@@ -1143,7 +1181,9 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => true,
+            | Self::PausedSettings
+            | Self::ServiceSteps
+            | Self::ServiceRollouts => true,
         }
     }
 
@@ -1168,7 +1208,9 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => true,
+            | Self::PausedSettings
+            | Self::ServiceSteps
+            | Self::ServiceRollouts => true,
         }
     }
 
@@ -1193,7 +1235,9 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => true,
+            | Self::PausedSettings
+            | Self::ServiceSteps
+            | Self::ServiceRollouts => true,
         }
     }
 
@@ -1217,7 +1261,11 @@ impl CommandRules {
             | Self::Settings
             | Self::ServiceFolders
             | Self::ServiceModels => false,
-            Self::ServiceHistory | Self::FenceRemovedEphemerals | Self::PausedSettings => true,
+            Self::ServiceHistory
+            | Self::FenceRemovedEphemerals
+            | Self::ServiceSteps
+            | Self::PausedSettings
+            | Self::ServiceRollouts => true,
         }
     }
 
@@ -1242,7 +1290,9 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => true,
+            | Self::PausedSettings
+            | Self::ServiceSteps
+            | Self::ServiceRollouts => true,
         }
     }
 
@@ -1267,7 +1317,9 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => true,
+            | Self::PausedSettings
+            | Self::ServiceSteps
+            | Self::ServiceRollouts => true,
         }
     }
 
@@ -1292,7 +1344,9 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => true,
+            | Self::PausedSettings
+            | Self::ServiceSteps
+            | Self::ServiceRollouts => true,
         }
     }
 
@@ -1317,7 +1371,9 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => true,
+            | Self::PausedSettings
+            | Self::ServiceSteps
+            | Self::ServiceRollouts => true,
         }
     }
 
@@ -1342,7 +1398,9 @@ impl CommandRules {
             Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => true,
+            | Self::PausedSettings
+            | Self::ServiceSteps
+            | Self::ServiceRollouts => true,
         }
     }
 
@@ -1366,7 +1424,9 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => ProjectRules::AdminsBuild,
+            | Self::PausedSettings
+            | Self::ServiceSteps
+            | Self::ServiceRollouts => ProjectRules::AdminsBuild,
         }
     }
 }
@@ -1499,7 +1559,10 @@ fn settle(tx: &impl Reader, command: &CommandV2, rules: ProjectRules) -> Decisio
             // What other sessions of the account did today never keeps this one
             // from ending itself or them.
             principal: if let (
-                Mutation::SignOut | Mutation::ChangePassword { .. },
+                Mutation::SignOut
+                | Mutation::ChangePassword { .. }
+                | Mutation::BindClientDevice { .. }
+                | Mutation::RemoveClientDevice { .. },
                 Actor::Session(verifier),
             ) = (&command.mutation, command.actor)
             {
@@ -1728,6 +1791,12 @@ fn apply_command(
                     generation: *generation,
                 });
             }
+            (RecordKey::ClientHistoryIndex(project), Record::ClientHistoryIndex(index))
+                if !index.positions.is_empty()
+                    && !matches!(tx.get(&key)?, Some(Record::ClientHistoryIndex(old)) if !old.positions.is_empty() || !old.omitted_people.is_empty()) =>
+            {
+                prune_targets.push(PruneTarget::ClientHistory { project: *project });
+            }
             // Identity's setup credentials and sessions expire.
             (key, row) => prune_targets.extend(identity::prune_target(key, row)),
         }
@@ -1928,6 +1997,8 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
         | QueryKind::ProjectCanvas(_)
         | QueryKind::LeaseKeyPrevious { .. }
         | QueryKind::Me
+        | QueryKind::ClientDevices
+        | QueryKind::ClientHistory { .. }
         | QueryKind::CheckSetup
         | QueryKind::Login { .. }
         | QueryKind::Session) => identity::read(reader, identity, query.actor, kind)?,
@@ -2042,9 +2113,14 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
             replica,
             time,
         )?,
-        QueryKind::ServiceMove { object, time } => {
-            container::placement::next_move(reader, &environment::Holds, identity, object, time)?
-        }
+        QueryKind::ServiceMove { object, time } => container::placement::next_move(
+            reader,
+            &environment::Quota,
+            &environment::Holds,
+            identity,
+            object,
+            time,
+        )?,
         QueryKind::RemoteDispatch {
             after,
             ref enrolment_key,
@@ -2156,6 +2232,10 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                 };
                 let value = permanent::row(reader, object)?;
                 let retiring = permanent::retiring_replica(reader, object, &value)?;
+                let mut standins = container::moves::standin_slots(reader, object)?;
+                if container::rollout::needs_lookup(reader, object, &value)? {
+                    standins.push(canaveral_domain_container::IMAGE_LOOKUP_SLOT);
+                }
                 items.push(PermanentReconcileItem {
                     object,
                     // Replicas of a stopped service retire together.
@@ -2164,7 +2244,7 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                         _ => value.visited_slots(),
                     },
                     retiring,
-                    standins: container::moves::standin_slots(reader, object)?,
+                    standins,
                     moving: container::moves::moving(reader, object, &value)?,
                 });
                 next_after = Some(index.id);
@@ -2232,6 +2312,14 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
         QueryKind::ClientTarget { object, port } => View::ClientTarget(
             endpoint_projection::client_target(reader, identity, object, &port)?,
         ),
+        QueryKind::ClientDeviceTarget {
+            object,
+            port,
+            proof,
+        } => View::ClientDeviceTarget {
+            target: endpoint_projection::client_target(reader, identity, object, &port)?,
+            use_due: identity::client_devices::check(reader, query.actor, proof)?,
+        },
         QueryKind::VmTarget { object, door } => View::ClientTarget(endpoint_projection::vm_target(
             reader, identity, object, door,
         )?),
@@ -2740,6 +2828,7 @@ fn list(
                 let object = obj(collection, permanent.id);
                 container::readiness::project_silence(reader, object, permanent)
                     .map_err(projection_failure)?;
+                container::rollout::project_kept(reader, object, permanent)?;
                 container::placement::project_expected_holds(reader, object, permanent)
                     .map_err(projection_failure)?;
             }
@@ -2805,7 +2894,7 @@ fn change_snapshot(reader: &impl Reader, scope: Scope, mut cursor: Cursor) -> De
                             records,
                             cursor,
                             more: true,
-                        })
+                        });
                     }
                     Ok(()) => {
                         if let Change::OwnerSetupCompleted { organisation } = record.change {

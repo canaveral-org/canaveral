@@ -128,7 +128,7 @@ async fn logs_drain_pages_and_read_only_in_the_logs_view(cx: &mut TestAppContext
         [None, Some("first".into()), Some("second".into())]
     );
 
-    click(cx, window, "Overview");
+    click(cx, window, "Deployments");
     advance(cx, window, 2);
     assert_eq!(requests(&fixture).len(), 3);
     assert!(!said(cx, window).contains("Third page"));
@@ -438,7 +438,7 @@ async fn logs_forget_the_lines_on_refusal_and_missing_service(cx: &mut TestAppCo
         let count = requests(&fixture).len();
         advance(cx, window, 2);
         assert_eq!(requests(&fixture).len(), count);
-        click(cx, window, "Overview");
+        click(cx, window, "Deployments");
     }
 }
 
@@ -800,7 +800,7 @@ async fn another_service_starts_in_overview_and_cannot_show_a_late_answer(cx: &m
     ));
     settle(cx);
     let overview = said(cx, window);
-    expect(&overview, &["Overview, shown now"]);
+    expect(&overview, &["Deployments"]);
     assert!(!overview.contains("Log lines"));
     open_logs(cx, window);
     assert!(!said(cx, window).contains("Late answer from another service"));

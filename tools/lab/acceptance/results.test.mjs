@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { unrun } from './results.mjs';
+import { probeDevice, projectMemberHistory, requireDeviceListenerRevocation } from './client-device.mjs';
 
 test('disk inspection separates matches, read errors and a vanished file', t => {
   const tmp = mkdtempSync(join(tmpdir(), 'cvl-disk-scan-test-'));
@@ -73,8 +76,8 @@ esac
 
 test('three-node inventory marks every check not run and supports individual groups', () => {
   const results = unrun('all', 'no guests');
-  const counts = {A: 9, B: 3, C: 7, D: 5, E: 6, F: 3, G: 5, H: 9};
-  assert.equal(results.length, 47);
+  const counts = {A: 9, B: 3, C: 7, D: 5, E: 9, F: 3, G: 5, H: 9, I: 4};
+  assert.equal(results.length, 54);
   assert.equal(new Set(results.map(({group, check}) => `${group}:${check}`)).size, results.length);
   for (const [group, count] of Object.entries(counts)) {
     const selected = unrun(group, 'no guests');
@@ -86,7 +89,7 @@ test('three-node inventory marks every check not run and supports individual gro
 
 test('three-node inventory rejects unsupported group names', () => {
   for (const invalid of ['', 'a', 'ABC', 'constructor', '../lab']) {
-    assert.throws(() => unrun(invalid, 'no guests'), /choose all or A through H/);
+    assert.throws(() => unrun(invalid, 'no guests'), /choose all or A through I/);
   }
 });
 
@@ -99,7 +102,7 @@ test('three-node summary distinguishes observed checks from checks never reached
   assert.match(summary, /\| cluster \| fail \| 1 \|/);
   assert.match(summary, /\| A \| plan before mutation \| pass \| steps=5 \|/);
   assert.match(summary, /\| H \| stop and resume \| not run \| no observation \|/);
-  assert.equal((summary.match(/\| not run \|/g) ?? []).length, 46);
+  assert.equal((summary.match(/\| not run \|/g) ?? []).length, 53);
 });
 
 test('key retirement fails if any managed key file still holds the old key', t => {
@@ -282,8 +285,8 @@ test('a renewal passes only after the new certificate has answered for a while',
 
 test('the summary names the groups that were not selected', async () => {
   const { summarize } = await import('./summary.mjs');
-  assert.match(summarize([], ['B']), /nothing is known of: A, C, D, E, F, G, H\./);
-  assert.doesNotMatch(summarize([], ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H']), /nothing is known/);
+  assert.match(summarize([], ['B']), /nothing is known of: A, C, D, E, F, G, H, I\./);
+  assert.doesNotMatch(summarize([], ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I']), /nothing is known/);
 });
 
 test('the first reservation of a service comes from any control node, after the loss', t => {
@@ -306,4 +309,134 @@ test('the first reservation of a service comes from any control node, after the 
   assert.equal(first('low').stdout, `${since + 8100}\n`);
   assert.equal(first('other').status, 1);
   assert.equal(first('high', 'one two').status, 1);
+});
+
+test('HTTPS host loss requires four visits per second to each survivor and automatic fallback', async () => {
+  const {lossEvidence, returnEvidence} = await import('./https-recovery.mjs');
+  const addresses = ['192.0.2.14', '192.0.2.15', '192.0.2.16'];
+  const [lost, first, second] = addresses;
+  const from = 1000;
+  const to = from + 130_000;
+  const response = (visitor, at, answeredBy) => ({
+    visitor, at, ms: 20, answeredBy, ok: answeredBy !== null, errors: ['no HTTPS page'],
+  });
+  const healthy = [];
+  for (let at = from; at < to; at += 250) {
+    healthy.push(response('any', at, first), response(first, at, first),
+      response(second, at, second), response(lost, at, null));
+  }
+  const result = lossEvidence(healthy, addresses, lost, from, from, to);
+  assert.equal(result.passed, true);
+  assert.equal(result.alternateMs, 20);
+  assert.equal(result.visitors[first].requests, 520);
+  assert.equal(result.visitors[second].longestGapMs, 250);
+  assert.equal(result.visitors[lost].failed, 520);
+  const sparse = healthy.filter(row => row.visitor !== second || row.at % 500 === 0);
+  assert.equal(lossEvidence(sparse, addresses, lost, from, from, to).passed, false);
+  assert.equal(lossEvidence(healthy.filter(row => row.visitor !== 'any'), addresses, lost, from, from, to).passed, false);
+  assert.equal(lossEvidence([...healthy, response(lost, from, lost)], addresses, lost, from, from, to).passed, false);
+  assert.equal(lossEvidence([...healthy, response('any', from, lost)], addresses, lost, from, from, to).passed, false);
+  assert.equal(lossEvidence(healthy, addresses, lost, from, from, to - 1).passed, false);
+  // The power cut takes time. An answer of the lost host before its end counts for nobody.
+  const cut = from + 1000;
+  const cutting = [response(lost, from + 200, lost), response('any', from + 200, lost)];
+  for (let at = from; at < to + 1000; at += 250) {
+    cutting.push(response('any', at, first), response(first, at, first), response(second, at, second));
+    if (at >= cut) cutting.push(response(lost, at, null));
+  }
+  assert.equal(lossEvidence(cutting, addresses, lost, from, cut, to + 1000).passed, true);
+  // An app that still fails now and then at the end has not settled.
+  const flaky = healthy.map(row => row.visitor === first && row.at === to - 1000 ? response(first, row.at, null) : row);
+  assert.equal(lossEvidence(flaky, addresses, lost, from, from, to).passed, false);
+  assert.equal(returnEvidence(healthy, addresses, lost, from, to).passed, true);
+  const broken = healthy.map(row => row.visitor === second && row.at % 1000 === 0 ? response(second, row.at, null) : row);
+  assert.equal(returnEvidence(broken, addresses, lost, from, to).passed, false);
+});
+
+test('device probe sends the same proof to each voter and distinguishes a refusal from an upgrade', async t => {
+  const calls = [];
+  const authority = '127.0.0.1:19440';
+  let removed = false;
+  const server = createServer();
+  server.on('upgrade', (request, socket) => {
+    calls.push({
+      path: request.url,
+      proof: request.headers['canaveral-client-device'],
+      authority: request.headers.host,
+      protocol: request.headers['sec-websocket-protocol'],
+    });
+    if (!removed) {
+      socket.end('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n');
+    } else {
+      const problem = JSON.stringify({code: 'client_device_revoked'});
+      socket.end('HTTP/1.1 401 Unauthorized\r\nContent-Length: ' + Buffer.byteLength(problem) +
+        '\r\nConnection: close\r\n\r\n' + problem);
+    }
+  });
+  server.listen(0, '127.0.0.1');
+  t.after(() => server.close());
+  await once(server, 'listening');
+  const {port} = server.address();
+  const proof = 'fixture-id fixture-proof';
+  const voters = ['/voter/1', '/voter/2', '/voter/3'];
+  const probe = path => probeDevice(port, authority, path, 'Bearer fixture-session', proof);
+  assert.deepEqual(await Promise.all(voters.map(probe)), Array(3).fill({status: 101}));
+  removed = true;
+  assert.deepEqual(await Promise.all(voters.map(probe)), Array(3).fill({status: 401, code: 'client_device_revoked'}));
+  assert.deepEqual(calls.map(call => call.path).sort(), [...voters, ...voters].sort().map(path => '/api/v1' + path));
+  assert.ok(calls.every(call => call.proof === proof && call.authority === authority &&
+    call.protocol === 'canaveral.connect.device.v1'));
+});
+
+test('ordinary project history requires a refusal and a nonempty personal page with only that account', async t => {
+  const account = '00000000-0000-0000-0000-000000000001';
+  const other = '00000000-0000-0000-0000-000000000002';
+  const row = id => ({principal: {kind: 'account', id}});
+  let projectStatus = 404;
+  let pages = [[], [row(account), row(account)]];
+  const server = createServer((request, response) => {
+    response.setHeader('content-type', 'application/json');
+    if (request.url.endsWith('/mine')) {
+      response.end(JSON.stringify({items: pages.shift()}));
+    } else {
+      response.statusCode = projectStatus;
+      response.end(JSON.stringify({code: projectStatus === 404 ? 'not_found' : null}));
+    }
+  });
+  server.listen(0, '127.0.0.1');
+  t.after(() => server.close());
+  await once(server, 'listening');
+  const {port} = server.address();
+  const check = () => projectMemberHistory(port, '/client-connections', 'Bearer fixture-session', account);
+  assert.deepEqual(await check(), {projectStatus: 404, personalRows: 2});
+
+  pages = [[row(account), row(other)]];
+  await assert.rejects(check, /only rows for the signed-in project member/);
+
+  projectStatus = 200;
+  await assert.rejects(check, /must be refused full project history/);
+});
+
+test('device listener diagnostics show the refusal with credential values removed', t => {
+  const tmp = mkdtempSync(join(tmpdir(), 'cvl-device-listener-test-'));
+  t.after(() => rmSync(tmp, {recursive: true, force: true}));
+  const log = join(tmp, 'device-listener.log');
+  writeFileSync(log, 'client_device_revoked\ncredential: fixture-value\n');
+  const tool = fileURLToPath(new URL('./diagnostics.mjs', import.meta.url));
+  const result = spawnSync(process.execPath, [tool, log], {encoding: 'utf8'});
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /[|] client_device_revoked/);
+  assert.doesNotMatch(result.stdout, /fixture-value/);
+});
+
+test('device listener evidence rejects a client that died for a different reason', async t => {
+  const tmp = mkdtempSync(join(tmpdir(), 'cvl-device-revocation-log-test-'));
+  t.after(() => rmSync(tmp, {recursive: true, force: true}));
+  const log = join(tmp, 'device-listener.log');
+  const revoked = '{"code":"client_device_revoked"}\n';
+  writeFileSync(log, revoked + '{"code":"network_error","title":"client_device_revoked"}\n');
+  await assert.rejects(requireDeviceListenerRevocation(log, 0), /did not report client_device_revoked/);
+
+  writeFileSync(log, '{"event":"waiting","problem":{"code":"unavailable"}}\n' + revoked);
+  await requireDeviceListenerRevocation(log, 0);
 });

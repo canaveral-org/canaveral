@@ -960,6 +960,9 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                         key: move || private_file::hostname_wrapping_key(&file),
                     }));
                 }
+                diagnostics.client_history = canaverald::client_history::Journal::open(state.join("client-history"))
+                    .inspect_err(|error| tracing::error!(%error, "client history journal unavailable"))
+                    .ok();
                 diagnostics.models = canaveral_image_cache::models::hub::Hub::new()
                     .inspect_err(|_| {
                         tracing::warn!("models cannot be looked up: no usable TLS client");

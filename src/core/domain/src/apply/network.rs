@@ -16,7 +16,9 @@ mod records;
 mod tunnel;
 
 pub use ingress::IngressBudget;
-pub(in crate::apply) use mesh_admission::{attest as attest_mesh, mesh_admitted, Gate};
+pub(in crate::apply) use mesh_admission::{
+    attest as attest_mesh, mesh_admitted, placement_contact_recent, Gate,
+};
 use ports::IngressHost;
 pub(in crate::apply) use ports::{member_reservation, retirement_revision, EndpointGrants};
 // Network's own files outside this module (`apply::project_network` and

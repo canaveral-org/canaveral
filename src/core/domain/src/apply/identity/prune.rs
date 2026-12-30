@@ -10,7 +10,12 @@ pub(in crate::apply) fn prune_session(
     session_id: Uuid,
 ) -> StorageResult<()> {
     records::prune_now(tx, SessionKey::new(verifier))?;
-    records::prune_now(tx, SessionIdKey::new(account_id, session_id))
+    records::prune_now(tx, SessionIdKey::new(account_id, session_id))?;
+    let binding = records::ClientDeviceBindingKey::new(account_id, session_id);
+    if records::contains(tx, binding)? {
+        records::prune_now(tx, binding)?;
+    }
+    Ok(())
 }
 
 /// Removes an expired setup credential, and its member's pending setup while

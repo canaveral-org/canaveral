@@ -3,9 +3,10 @@
 use super::epoch::set_fixture_epoch;
 use super::*;
 use crate::format::{
-    before_client_ports, before_hostname_backends, before_secrets_rotation as before_gate,
-    before_service_inputs, before_service_stop, before_tunnels, before_volume_destinations,
-    before_volume_names, ALPN, RAFT_FORMAT, SCHEMA_VERSION, SNAPSHOT_FORMAT, VM_DISPATCH_ALPN,
+    before_client_ports, before_hostname_backends, before_service_inputs,
+    before_service_rollouts as before_gate, before_service_stop, before_startup, before_tunnels,
+    before_volume_destinations, before_volume_names, ALPN, RAFT_FORMAT, SCHEMA_VERSION,
+    SNAPSHOT_FORMAT, VM_DISPATCH_ALPN,
 };
 use std::io::{Read, Seek};
 
@@ -32,7 +33,7 @@ fn earlier_binary_negotiates(offered: &[u8]) -> bool {
 
 #[test]
 fn the_formats_change_together_at_the_old_reader_gate() {
-    assert_eq!(SCHEMA_VERSION, 98);
+    assert_eq!(SCHEMA_VERSION, 99);
     const { assert!(SCHEMA_VERSION > before_tunnels::SCHEMA_VERSION) };
     assert_ne!(SNAPSHOT_FORMAT, before_tunnels::SNAPSHOT_FORMAT);
     assert_eq!(SNAPSHOT_FORMAT.len(), before_tunnels::SNAPSHOT_FORMAT.len());
@@ -152,7 +153,7 @@ async fn service_folder_and_command_edits_replay_the_rule_of_the_original_entry(
         |service| service.containers[0].command = Some(vec!["server".into()]),
     ];
     for change in changes {
-        service_edits_replay("settings", before_gate::SCHEMA_VERSION, change).await;
+        service_edits_replay("settings", before_startup::SCHEMA_VERSION, change).await;
     }
 }
 

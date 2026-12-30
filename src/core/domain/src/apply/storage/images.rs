@@ -12,7 +12,20 @@ pub(in crate::apply) fn pinned_images(
     object: Object,
     generation: Version,
 ) -> StorageResult<Option<ServiceImages>> {
-    Ok(view(reader)
+    match current_images(&view(reader), object, generation)? {
+        Some(images) => Ok(Some(images)),
+        // A copy of an earlier version keeps the images it started with.
+        None => container::rollout::images(reader, object, generation),
+    }
+}
+
+/// Read the pins of the desired settings, including an edit's staged pins.
+pub(in crate::apply) fn current_images(
+    view: &OwnerView<'_>,
+    object: Object,
+    generation: Version,
+) -> StorageResult<Option<ServiceImages>> {
+    Ok(view
         .get(&PinsKey(object))?
         .flatten()
         .filter(|pins| pins.generation == generation)

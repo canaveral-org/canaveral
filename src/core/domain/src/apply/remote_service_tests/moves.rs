@@ -6,41 +6,90 @@
 
 use super::*;
 use crate::container::{plan_visit, VisitAction, VisitPlacement, MAX_SERVICE_REPLICAS};
+use canaveral_domain_container::SETTLE_SECONDS;
 
-struct Cluster {
-    tx: MemoryTransaction,
+pub(super) struct Cluster {
+    pub(super) tx: MemoryTransaction,
     hosts: Vec<NodeActor>,
-    owner: Actor,
+    pub(super) owner: Actor,
     services: Vec<Object>,
     seq: u64,
+    /// Copies from this generation on start but never become healthy.
+    pub(super) broken_from: Version,
+    /// Nor do copies from before this one.
+    pub(super) broken_until: Version,
+    /// Delay starting a newly accepted launch by this many committed seconds.
+    pub(super) launch_delay: Option<(Version, Timestamp)>,
+    /// Copies of this generation start, then exit at the next host pass.
+    pub(super) crashing: Option<Version>,
+    pub(super) launches: BTreeMap<Version, Launch>,
+    pub(super) failing_slots: BTreeMap<u16, Version>,
+    pub(super) silent_hosts: BTreeSet<NodeActor>,
+    pub(super) pending_cleanup_hosts: BTreeSet<NodeActor>,
+    accepted_at: BTreeMap<Version, Timestamp>,
+    started_at: BTreeMap<Version, Timestamp>,
+    probed_at: BTreeMap<Version, Timestamp>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Launch {
+    Hang,
+    Crash,
+    CrashAfter {
+        download: Timestamp,
+        running: Timestamp,
+    },
+    Slow(Timestamp),
+    Unhealthy,
+    Flap,
 }
 
 impl Cluster {
-    fn new(hosts: &[NodeActor], replicas: u16) -> Self {
+    pub(super) fn new(hosts: &[NodeActor], replicas: u16) -> Self {
+        let mut cluster = Self::pending(hosts, replicas);
+        cluster.settle(0);
+        cluster
+    }
+
+    pub(super) fn pending(hosts: &[NodeActor], replicas: u16) -> Self {
         let (tx, service, owner) = status_fixture(hosts, replicas);
-        let mut cluster = Self {
+        Self {
             tx,
             hosts: hosts.to_vec(),
             owner,
             services: vec![service],
             seq: 100,
-        };
-        cluster.settle(0);
-        cluster
+            broken_from: Version::MAX,
+            broken_until: 0,
+            launch_delay: None,
+            crashing: None,
+            launches: BTreeMap::new(),
+            failing_slots: BTreeMap::new(),
+            silent_hosts: BTreeSet::new(),
+            pending_cleanup_hosts: BTreeSet::new(),
+            accepted_at: BTreeMap::new(),
+            started_at: BTreeMap::new(),
+            probed_at: BTreeMap::new(),
+        }
     }
 
-    fn service(&self) -> Object {
+    pub(super) fn service(&self) -> Object {
         self.services[0]
     }
 
-    fn command(&mut self, actor: Actor, version: Option<Version>, mutation: Mutation) -> Applied {
+    pub(super) fn command(
+        &mut self,
+        actor: Actor,
+        version: Option<Version>,
+        mutation: Mutation,
+    ) -> Applied {
         self.seq += 1;
         let mut command = command(actor, self.seq, version, mutation);
         command.at = maintenance::clock(&self.tx).unwrap().at;
         run(&mut self.tx, command)
     }
 
-    fn drain(&mut self, node: NodeActor, draining: bool) {
+    pub(super) fn drain(&mut self, node: NodeActor, draining: bool) {
         let version = fixture_node(&self.tx, node).version;
         let applied = self.command(
             Actor::Session(verifier(1)),
@@ -53,13 +102,18 @@ impl Cluster {
         );
     }
 
-    fn edit(&mut self, patch: serde_json::Value) -> Applied {
+    pub(super) fn remove(&mut self, node: NodeActor) {
+        lost_node::remove(&mut self.tx, node);
+        self.hosts.retain(|host| *host != node);
+    }
+
+    pub(super) fn edit(&mut self, patch: serde_json::Value) -> Applied {
         let object = self.service();
         let version = permanent::row(&self.tx, object).ok().unwrap().version;
         self.command(self.owner, Some(version), patch_spec(object, patch))
     }
 
-    fn view(&self, object: Object, replica: u16) -> PermanentExecution {
+    pub(super) fn view(&self, object: Object, replica: u16) -> PermanentExecution {
         let View::PermanentExecution(view) = read_as(
             &self.tx,
             Actor::Node(CONTROL),
@@ -71,7 +125,7 @@ impl Cluster {
         *view
     }
 
-    fn next_move(&self, object: Object) -> Option<ServiceMove> {
+    pub(super) fn next_move(&self, object: Object) -> Option<ServiceMove> {
         let View::ServiceMove(next) = read_as(
             &self.tx,
             Actor::Node(CONTROL),
@@ -86,20 +140,27 @@ impl Cluster {
         next
     }
 
-    fn step(&mut self, action: RemotePlacement) {
+    pub(super) fn step(&mut self, action: RemotePlacement) {
         let label = format!("{action:?}");
+        let attempted_move = match &action {
+            RemotePlacement::Move { object, next } => Some((*object, *next)),
+            _ => None,
+        };
         let applied = remote(&mut self.tx, CONTROL, action);
-        assert!(
-            !matches!(
-                applied,
-                Applied::Rejected(code) if code != ErrorCode::PermanentBusy
-            ),
-            "{label}: {applied:?}"
-        );
+        if let Applied::Rejected(code) = applied {
+            if let Some((object, next)) = attempted_move {
+                assert_ne!(
+                    self.next_move(object),
+                    Some(next),
+                    "the planner repeats a rejected move without a state change: {label}: {code:?}"
+                );
+            }
+            assert_eq!(code, ErrorCode::PermanentBusy, "{label}");
+        }
     }
 
     /// One controller pass over every service, as `PlacementReconciler`.
-    fn control(&mut self) {
+    pub(super) fn control(&mut self) {
         let View::PermanentReconcile { items, .. } = read_as(
             &self.tx,
             Actor::Node(CONTROL),
@@ -212,8 +273,11 @@ impl Cluster {
     /// reporting running work and stops work it gets no images for or that
     /// lost its lease with its service. It then confirms the addresses and
     /// networks it cleaned up.
-    fn hosts(&mut self) {
+    pub(super) fn hosts(&mut self) {
         for host in self.hosts.clone() {
+            if self.silent_hosts.contains(&host) {
+                continue;
+            }
             attest(&mut self.tx, host);
             let mut after = None;
             loop {
@@ -229,18 +293,82 @@ impl Cluster {
                         }
                         continue;
                     }
+                    let generation = work.work.generation();
+                    let launch = self.launches.get(&generation).copied();
+                    let broken = generation >= self.broken_from
+                        || generation < self.broken_until
+                        || matches!(launch, Some(Launch::Hang));
+                    let now = maintenance::clock(&self.tx).unwrap().at;
+                    let delay = match launch {
+                        Some(Launch::Slow(delay)) => Some(delay),
+                        Some(Launch::CrashAfter { download, .. }) => Some(download),
+                        _ => self
+                            .launch_delay
+                            .filter(|(first, _)| generation >= *first)
+                            .map(|(_, delay)| delay),
+                    };
+                    let waiting = delay.is_some_and(|delay| {
+                        let at = self.accepted_at.entry(work.work.permit.id).or_insert(now);
+                        now.saturating_sub(*at) < delay
+                    });
+                    let permit = work.work.permit.id;
+                    let crashed = self.crashing == Some(generation)
+                        || self.failing_slots.get(&work.work.replica) == Some(&generation)
+                        || match launch {
+                            Some(Launch::Crash) => true,
+                            Some(Launch::CrashAfter { running, .. }) => self
+                                .started_at
+                                .get(&permit)
+                                .is_some_and(|at| now.saturating_sub(*at) >= running),
+                            _ => false,
+                        };
+                    let checked = matches!(
+                        &work.spec.workload,
+                        PermanentConfig::Service(service)
+                            if service.containers[0].health_check.is_some()
+                    );
                     let result = match last {
-                        _ if work.images.is_empty() || deleting => RemoteResult::Absent,
-                        None => RemoteResult::Accepted,
+                        _ if work.images.is_empty() || deleting => Some(RemoteResult::Absent),
+                        None => Some(RemoteResult::Accepted),
+                        // It never comes up, so there is nothing to report.
+                        Some(RemoteResult::Accepted) if broken || waiting => None,
+                        Some(RemoteResult::Started | RemoteResult::Probe { .. }) if crashed => {
+                            Some(RemoteResult::Exited {
+                                container: 0,
+                                exit_status: 1,
+                            })
+                        }
+                        Some(RemoteResult::Started | RemoteResult::Probe { .. }) if checked => {
+                            (self.probed_at.insert(permit, now) != Some(now)).then(|| {
+                                RemoteResult::Probe {
+                                    sample: ServiceProbeReport {
+                                        version: 1,
+                                        container: 0,
+                                        sequence: work.progress.unwrap().sequence + 1,
+                                        passed: match launch {
+                                            Some(Launch::Unhealthy) => false,
+                                            Some(Launch::Flap) => (now / 4).is_multiple_of(2),
+                                            _ => true,
+                                        },
+                                    },
+                                }
+                            })
+                        }
                         Some(RemoteResult::Accepted | RemoteResult::Started) => {
-                            RemoteResult::Started
+                            self.started_at.entry(permit).or_insert(now);
+                            Some(RemoteResult::Started)
                         }
                         other => panic!("unexpected progress {other:?}"),
                     };
-                    self.report(work.work, result);
+                    if let Some(result) = result {
+                        self.report(work.work, result);
+                    }
                 }
                 let Some(next) = next else { break };
                 after = Some(next);
+            }
+            if self.pending_cleanup_hosts.contains(&host) {
+                continue;
             }
             for network in host_project_networks(&self.tx, host).unwrap() {
                 let (project, generation) = (network.project, network.slice.generation);
@@ -292,11 +420,16 @@ impl Cluster {
     }
 
     /// The program in this slot of the first service ends, if it runs.
-    fn end(&mut self, slot: u16, exit_status: u32) -> bool {
+    pub(super) fn end(&mut self, slot: u16, exit_status: u32) -> bool {
         let progress =
             container::progress(&OwnerView::reader(&self.tx), self.service(), slot).unwrap();
         let Some(work) = progress
-            .filter(|progress| progress.result == RemoteResult::Started)
+            .filter(|progress| {
+                matches!(
+                    progress.result,
+                    RemoteResult::Started | RemoteResult::Probe { .. }
+                )
+            })
             .map(|progress| progress.work)
         else {
             return false;
@@ -311,7 +444,7 @@ impl Cluster {
         true
     }
 
-    fn serving(&self, object: Object) -> Vec<(u16, NodeActor)> {
+    pub(super) fn serving(&self, object: Object) -> Vec<(u16, NodeActor)> {
         let clock = maintenance::clock(&self.tx).unwrap().at;
         let value = permanent::row(&self.tx, object).ok().unwrap();
         container::readiness::ready_set(&self.tx, object, &value, clock)
@@ -326,20 +459,60 @@ impl Cluster {
     /// Passes until nothing changes any more. A started copy serves one pass
     /// before control acts on it, so one quiet pass is not the end.
     /// At least `least` copies of the first service serve after every step.
-    fn settle(&mut self, least: u16) {
+    pub(super) fn settle(&mut self, least: u16) {
         let mut quiet = 0;
-        for _ in 0..160 {
+        for _ in 0..320 {
             let before = self.tx.rows().clone();
+            let settling = self.settling();
+            if settling {
+                self.tick(4);
+            }
             self.control();
             self.check(least, "after control");
             self.hosts();
             self.check(least, "after the hosts");
-            quiet = if self.quiet(&before) { quiet + 1 } else { 0 };
-            if quiet == 2 {
+            quiet = if self.quiet(&before) && !settling {
+                quiet + 1
+            } else {
+                0
+            };
+            if quiet == 3 {
                 return;
             }
         }
         panic!("the cluster does not settle: {:?}", self.moves());
+    }
+
+    /// A new copy still has to show that it keeps running.
+    fn settling(&self) -> bool {
+        let now = maintenance::clock(&self.tx).unwrap().at;
+        let moves = self.moves();
+        if moves.trials.values().any(|trial| now < trial.until) {
+            return true;
+        }
+        let rollout = container::rollout::rollout(&self.tx, self.service()).unwrap();
+        rollout.home_trial.is_some_and(|trial| {
+            trial.phase == HomeTrialPhase::Starting
+                && trial.startup.is_some_and(|startup| now < startup.until)
+        }) || rollout
+            .settling
+            .values()
+            .any(|copy| now < copy.since + SETTLE_SECONDS)
+    }
+
+    pub(super) fn tick(&mut self, elapsed_seconds: u8) {
+        let expected_at = maintenance::clock(&self.tx).unwrap().at;
+        let tick = CommandV2 {
+            actor: Actor::Internal,
+            at: 0,
+            operation: None,
+            if_match: None,
+            mutation: Mutation::AdvanceClock {
+                expected_at,
+                elapsed_seconds,
+            },
+        };
+        assert_eq!(run(&mut self.tx, tick), Applied::Empty);
     }
 
     fn check(&self, least: u16, when: &str) {
@@ -359,6 +532,7 @@ impl Cluster {
                         && matches!(
                             key,
                             RecordKey::ServiceMoves(_)
+                                | RecordKey::ServiceRollout(_)
                                 | RecordKey::PermanentPermit(..)
                                 | RecordKey::PermanentReservation(_)
                         )
@@ -369,18 +543,18 @@ impl Cluster {
         placed(before) == placed(self.tx.rows())
     }
 
-    fn moves(&self) -> ServiceMoves {
+    pub(super) fn moves(&self) -> ServiceMoves {
         container::moves::moves(&self.tx, self.service()).unwrap()
     }
 
-    fn reserved(&self, node: NodeActor) -> usize {
+    pub(super) fn reserved(&self, node: NodeActor) -> usize {
         mutation::cluster_view::ledger(&OwnerView::reader(&self.tx), node.node_id)
             .unwrap()
             .reservations
             .len()
     }
 
-    fn resize(&mut self, node: NodeActor, cpu: u64) {
+    pub(super) fn resize(&mut self, node: NodeActor, cpu: u64) {
         let mut host = fixture_node(&self.tx, node);
         host.cluster.budgets.permanent = amounts([cpu, 0, 0, 0]);
         put_node(&mut self.tx, host);
@@ -738,16 +912,19 @@ fn an_extra_copy_that_fails_for_good_does_not_stop_the_last_one() {
 #[test]
 fn a_service_with_every_slot_in_use_moves_one_copy_at_a_time() {
     for exit_status in [0, 1] {
-        let mut cluster = Cluster::new(&[HOST, SECOND, THIRD], MAX_SERVICE_REPLICAS);
+        let mut cluster = Cluster::new(&[HOST, SECOND, THIRD], MAX_SERVICE_REPLICAS - 1);
         for node in [HOST, SECOND, THIRD] {
             cluster.resize(node, 250 * u64::from(MAX_SERVICE_REPLICAS));
         }
-        cluster.settle(0);
+        cluster.run_once();
+        let applied = cluster
+            .edit(serde_json::json!({"workload": {"config": {"replicas": MAX_SERVICE_REPLICAS}}}));
+        assert!(matches!(applied, Applied::Resource(_)), "{applied:?}");
+        cluster.settle(MAX_SERVICE_REPLICAS - 1);
         assert_eq!(
             cluster.serving(cluster.service()).len(),
             usize::from(MAX_SERVICE_REPLICAS)
         );
-        cluster.run_once();
         assert!(cluster.end(5, exit_status));
         cluster.settle(MAX_SERVICE_REPLICAS - 1);
         let held = cluster.reserved(HOST);
@@ -804,7 +981,16 @@ fn changing_a_service_during_a_drain_finishes_both() {
                 "{change} after {passes}: {applied:?}"
             );
             cluster.settle(0);
-            assert_eq!(cluster.reserved(HOST), 0, "{change} after {passes}");
+            assert_eq!(
+                cluster.reserved(HOST),
+                0,
+                "{change} after {passes}: {:?}, {:?}, next {:?}",
+                cluster.moves(),
+                container::rollout::rollout(&cluster.tx, service),
+                permanent::row(&cluster.tx, service)
+                    .is_ok()
+                    .then(|| cluster.next_move(service)),
+            );
             assert_eq!(cluster.moves(), ServiceMoves::default());
             if change == "delete" {
                 assert!(permanent::row(&cluster.tx, service).is_err());
@@ -968,6 +1154,17 @@ fn a_service_with_a_volume_leaves_last_and_waits_for_its_host() {
         owner,
         services: vec![other_service, service],
         seq: 100,
+        broken_from: Version::MAX,
+        broken_until: 0,
+        launch_delay: None,
+        crashing: None,
+        launches: BTreeMap::new(),
+        failing_slots: BTreeMap::new(),
+        silent_hosts: BTreeSet::new(),
+        pending_cleanup_hosts: BTreeSet::new(),
+        accepted_at: BTreeMap::new(),
+        started_at: BTreeMap::new(),
+        probed_at: BTreeMap::new(),
     };
     cluster.settle(0);
     assert_eq!(cluster.serving(other_service), [(0, SECOND)]);

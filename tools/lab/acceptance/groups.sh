@@ -6,11 +6,12 @@ set -Eeuo pipefail
 umask 077
 : "${CVL_TEST_TMP:?}" "${CVL_RESULTS:?}" "${CVL_NODES:?}" "${CVL_IMAGE:?}" "${CVL_SSH:?}" "${CVL_SESSION:?}" "${CVL_CLI:?}" "${CVL_PORT:?}"
 group=$1
-case "$group" in [A-H]) ;; *) exit 2 ;; esac
+case "$group" in [A-I]) ;; *) exit 2 ;; esac
 scratch=$(mktemp -d "$CVL_TEST_TMP/scenario-$group.XXXXXXXX")
 org=$(cat "$CVL_TEST_TMP/org")
 status=0
 tunnel=
+operator_session=$CVL_SESSION
 record_visitor=
 record_updater=
 step='create project'
@@ -28,7 +29,7 @@ cleanup() {
   if [[ -n $record_visitor ]]; then kill "$record_visitor" 2>/dev/null || true; wait "$record_visitor" 2>/dev/null || true; fi
   if [[ -n $tunnel ]]; then kill "$tunnel" 2>/dev/null || true; wait "$tunnel" 2>/dev/null || true; fi
   if ((outcome != 0)); then
-    node "$here/diagnostics.mjs" "$scratch"/{connect,upgrade,rollback,install-?,psql-?}.log >&2 || true
+    node "$here/diagnostics.mjs" "$scratch"/{connect,device-listener,upgrade,rollback,install-?,psql-?}.log >&2 || true
   fi
   rm -rf -- "$scratch"
 }
@@ -135,11 +136,31 @@ make_stack() {
 }
 plan() { cli stack plan "${1:-$app}" "${@:2}"; }
 apply() { cli stack apply "${1:-$app}" --yes "${@:2}"; }
+operator_sign_in() {
+  local session=$1 seed account password=$scratch/operator-login-password outcome=0
+  seed=$(awk 'NR == 1 {print $1; exit}' "$CVL_TEST_TMP/nodes.tsv") || return
+  account=$(cat "$CVL_TEST_TMP/operator-account") || return
+  "$CVL_SSH" "$seed" sudo -n cat /opt/cvl-acceptance/operator/password >"$password" </dev/null || return
+  CVL_SESSION="$session" api login "$account" --password-file "$password" >/dev/null || outcome=$?
+  rm -f -- "$password"
+  ((outcome == 0)) || return "$outcome"
+  jq -er .token "$session" | bash "${CVL_MASK:?}"
+}
+connection_session() {
+  local session=$CVL_SESSION
+  if [[ $session == "$operator_session" ]]; then
+    # Enroll within the sign-in window even if this group's setup took minutes.
+    session=$scratch/operator-connect.json
+    if [[ ! -s $session ]]; then operator_sign_in "$session" || return; fi
+  fi
+  printf '%s\n' "$session"
+}
 connect() {
-  local service=$1 port=${2:-http}
+  local service=$1 port=${2:-http} session
+  session=$(connection_session) || return
   if (( $# >= 2 )); then shift 2; else shift; fi
   if [[ -n $tunnel ]]; then kill "$tunnel" 2>/dev/null || true; wait "$tunnel" 2>/dev/null || true; fi
-  "$CVL_CLI" --api "http://127.0.0.1:$CVL_PORT" --session-file "$CVL_SESSION" --output json \
+  "$CVL_CLI" --api "http://127.0.0.1:$CVL_PORT" --session-file "$session" --output json \
     connect --organisation "$org" --project "$project" "$service" "$port" --listen 19808 "$@" >"$scratch/connect.json" 2>"$scratch/connect.log" &
   tunnel=$!
   printf 'connect service=%s port=%s control=%s\n' "$service" "$port" "$(awk 'NR == 1 {print $1; exit}' "$CVL_TEST_TMP/nodes.tsv")" >&2
@@ -460,7 +481,7 @@ scan_api() {
   [[ $result == 1 ]] || return 1
   printf 'api_reads=6 positive_controls=1 secret_matches=0'
 }
-if [[ $group == [D-H] ]]; then
+if [[ $group == [D-I] ]]; then
   # shellcheck source=/dev/null
   source "$here/group-$group.sh"
   scenario

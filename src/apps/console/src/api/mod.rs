@@ -83,7 +83,7 @@ pub use outlines::{project_lists, Look, ProjectLists};
 pub use permanent::{
     change_volumes, create_from_json, create_route, create_service, create_vm, delete,
     edit_container, edit_from_json, edit_route, edit_secrets, edit_size, edit_vm, edit_volumes,
-    manage, new_id, restart, set_internet, set_stopped, spec_text, Kind, Place,
+    manage, new_id, restart, roll_back_service, set_internet, set_stopped, spec_text, Kind, Place,
 };
 pub use project_canvas::place_blocks;
 pub use secrets::{create_secret, delete_secret, replace_secret};
@@ -153,7 +153,7 @@ enum Source {
     /// Settings, resolved when the session starts.
     Settings(Settings),
     Given {
-        client: CanaveralClient,
+        client: Box<CanaveralClient>,
         store: SessionStore,
         profile: Option<(ProfileStore, ProfileName)>,
     },
@@ -202,7 +202,7 @@ impl Connection {
     /// tests. There are no profile changes to poll.
     pub fn new(client: CanaveralClient, store: SessionStore) -> Self {
         Self::with_source(Source::Given {
-            client,
+            client: Box::new(client),
             store,
             profile: None,
         })
@@ -212,7 +212,7 @@ impl Connection {
     /// Console follows.
     pub fn profile(client: CanaveralClient, profiles: ProfileStore, name: ProfileName) -> Self {
         Self::with_source(Source::Given {
-            client,
+            client: Box::new(client),
             store: profiles.session(&name),
             profile: Some((profiles, name)),
         })
@@ -332,7 +332,7 @@ impl Connection {
                     profile,
                     generation,
                     opened: Ok(Opened {
-                        client,
+                        client: *client,
                         store,
                         address,
                         ca_certificate: None,
@@ -702,7 +702,10 @@ impl Session {
                     }
                 };
                 this.address = opened.address;
-                let client = opened.client.clone();
+                let client = opened
+                    .client
+                    .clone()
+                    .with_client_device_store(opened.store.clone());
                 this.signing = Some(Signing {
                     client: opened.client,
                     store: opened.store,
@@ -895,5 +898,35 @@ fn expired(error: &Error) -> bool {
     matches!(
         error.code(),
         Some(ErrorCode::Unauthenticated | ErrorCode::InvalidCredentials)
-    ) || error.status() == Some(401)
+    )
+}
+
+#[cfg(test)]
+mod session_error_tests {
+    use super::*;
+    use canaveral_sdk::Problem;
+
+    #[test]
+    fn only_a_session_error_ends_the_console_session() {
+        for (code, ends_session) in [
+            (ErrorCode::Unauthenticated, true),
+            (ErrorCode::InvalidCredentials, true),
+            (ErrorCode::ClientDeviceSignIn, false),
+            (ErrorCode::ClientDeviceRevoked, false),
+        ] {
+            let error = Error::Api(Box::new(canaveral_sdk::ApiError {
+                status: 401,
+                problem: Problem {
+                    code,
+                    title: None,
+                    field: None,
+                    detail: None,
+                },
+                retry_after: None,
+                version: None,
+                leader: None,
+            }));
+            assert_eq!(expired(&error), ends_session);
+        }
+    }
 }

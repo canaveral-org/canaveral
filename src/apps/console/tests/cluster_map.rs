@@ -665,14 +665,14 @@ async fn an_app_does_not_stay_lit_up_without_its_button(cx: &mut TestAppContext)
     };
     // Five machines have small cards and the buttons only beside a panel that
     // leaves them little room.
-    assert!(!resize(cx, 760.).contains("Light up web"));
+    assert!(!resize(cx, 720.).contains("Light up web"));
     fixture.answer_machine(5, &machine_id(1));
     click(cx, window, format!("open-{}", machine_id(1)));
-    assert_spoken(&resize(cx, 760.), &["Light up web"]);
+    assert_spoken(&resize(cx, 720.), &["Light up web"]);
     click(cx, window, "light-2c000000-0000-4000-8000-000000000100");
     assert_spoken(&spoken(cx, window), &["Stop lighting up web"]);
     click(cx, window, "close-panel");
-    let tree = resize(cx, 760.);
+    let tree = resize(cx, 720.);
     assert!(!tree.contains("ight up web"), "{tree}");
     assert_spoken(&tree, &[words::RINGS]);
     assert!(!tree.contains("web is on"), "{tree}");

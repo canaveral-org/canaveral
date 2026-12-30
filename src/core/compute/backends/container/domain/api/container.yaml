@@ -506,7 +506,10 @@ paths:
       x-domain-binding: "QueryKind::ClientTarget"
       summary: Open one TCP connection to a service port over WebSocket
       description: |
-        Negotiate canaveral.connect.v1. Each WebSocket carries one TCP connection to one
+        For a signed-in person, negotiate canaveral.connect.device.v1 and send the bound
+        device ID and token separated by one space in Canaveral-Client-Device. A project
+        key uses canaveral.connect.v1 and does not send a device credential.
+        Each WebSocket carries one TCP connection to one
         healthy copy of exactly this service, on a port whose clients field is true. The API
         checks access, picks a copy and connects to it before it accepts the upgrade, so
         every refusal is a plain HTTP problem: client_port_closed, client_no_healthy_copy,
@@ -537,16 +540,26 @@ paths:
           in: header
           required: true
           schema: {type: string}
-          description: Must offer canaveral.connect.v1.
+          description: Offer canaveral.connect.device.v1 for a person or canaveral.connect.v1 for a project key.
+        - name: Canaveral-Client-Device
+          in: header
+          required: false
+          schema: {type: string, format: password}
+          description: The device ID and token, required with a signed-in person’s session.
       x-websocket-subprotocols:
         canaveral.connect.v1:
           control: {$ref: "#/components/schemas/NetworkControl"}
           event: {$ref: "#/components/schemas/NetworkEvent"}
           problem: {$ref: "#/components/schemas/CapabilityFrame"}
           binary: true
+        canaveral.connect.device.v1:
+          control: {$ref: "#/components/schemas/NetworkControl"}
+          event: {$ref: "#/components/schemas/NetworkEvent"}
+          problem: {$ref: "#/components/schemas/CapabilityFrame"}
+          binary: true
       x-websocket-refusals:
         "4400": [invalid_request, limit_exceeded]
-        "4401": [unauthenticated, invalid_credentials]
+        "4401": [unauthenticated, invalid_credentials, client_device_sign_in, client_device_revoked]
         "4403": [forbidden, client_port_closed]
         "4404": not_found
         "1013": [client_copy_lost, service_clock_unavailable, unavailable]

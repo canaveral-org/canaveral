@@ -507,6 +507,17 @@ pub fn describe_service_change(error: &Error) -> Wording {
     }
 }
 
+/// Refusals of a rollback, including a newer service and an expired version.
+pub fn describe_service_rollback(error: &Error) -> Wording {
+    match error.code() {
+        Some(ErrorCode::PermanentManagementConflict) => w(
+            "Who manages this service is not settled.",
+            "Settle its management before going back.",
+        ),
+        _ => describe_service_change(error),
+    }
+}
+
 /// Someone who may not change the secrets of a project.
 pub const SECRETS_FOR_ADMINS: Wording = w(
     "Only admins of this project change its secrets.",
@@ -962,6 +973,16 @@ pub fn describe_service_output(error: &Error) -> Wording {
     }
 }
 
+pub fn describe_service_history(error: &Error) -> Wording {
+    match error.code() {
+        Some(ErrorCode::Forbidden) => w(
+            "Only admins of this project can read earlier deployments.",
+            "Ask a project admin to read them.",
+        ),
+        _ => describe(error),
+    }
+}
+
 /// The text for the screen of a borrowed simulator that ended or did not open.
 pub fn describe_simulator_screen(error: &Error) -> Wording {
     match error.code() {
@@ -1058,6 +1079,9 @@ pub fn describe(error: &Error) -> Wording {
             TRY_AGAIN,
         ),
         // The SDK refused to send it, so the Console asked for something wrong.
+        Error::InvalidRequest {
+            reason: "This control node does not support devices yet. Finish updating the control nodes, then connect again.",
+        } => w("This control node does not support client devices yet.", "Finish updating the control nodes, then connect again."),
         Error::InvalidRequest { .. } => w(
             "The Console could not send this request.",
             "This is a fault in the Console. Report it with what you were doing.",
@@ -1940,6 +1964,11 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "Choose a value within the limits, or ask the operator to change them.",
         ),
         // Connecting to a service from this computer.
+        ClientDeviceRequired => w("This connection requires a client device.", "Update the Console and try again."),
+        ClientDeviceLimit => w("This account has reached its client device limit.", "Remove a device first."),
+        ClientDeviceSignIn => w("This device needs a fresh sign-in.", "Sign in again before connecting."),
+        ClientDeviceRevoked => w("This device can no longer connect.", "Sign in again to enrol this device."),
+        ClientHistoryUnavailable => w("The control node cannot record this connection.", "Try again or ask an operator to check the connection journal."),
         ClientPortClosed => w(
             "This port is not open to computers outside the cluster.",
             "Ask an admin of the project to open it in the service's ports.",
