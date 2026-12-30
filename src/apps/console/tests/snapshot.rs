@@ -606,12 +606,12 @@ fn waiting_pictures() {
     save(&queued, "waiting-neutral-dark.png");
     let matches = |x, y| queued.get_pixel(x, y).0 == change;
     assert!(
-        (834..queued.height()).any(|y| (80..150).any(|x| matches(x, y))),
+        (780..848).any(|y| (64..90).any(|x| matches(x, y))),
         "waiting bar mark lacks the change colour"
     );
     let points = queued
         .enumerate_pixels()
-        .filter(|(_, y, pixel)| *y < 822 && pixel.0 == change)
+        .filter(|(_, y, pixel)| *y < 776 && pixel.0 == change)
         .map(|(x, y, _)| (x, y))
         .collect::<Vec<_>>();
     let (left, right) = (

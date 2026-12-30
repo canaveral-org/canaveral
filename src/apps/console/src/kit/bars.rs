@@ -301,6 +301,7 @@ pub fn cluster_button(
     } else {
         button
             .w(points(192.))
+            .h(points(BAR - INSET))
             .pl(points(8.))
             .pr(points(8.))
             .gap(points(16.))
@@ -445,6 +446,7 @@ pub fn project_button(
         .aria_expanded(expanded)
         .flex_shrink(1.)
         .min_w_0()
+        .px(points(INSET))
         .gap_2()
         .text_size(points(14.))
         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
@@ -887,7 +889,7 @@ pub fn top_bar(
                         .h(points(18.))
                         .bg(hsla(palette(cx).edge)),
                 )
-                .child(div().flex().min_w_0().pl(points(16.)).child(project))
+                .child(div().flex().min_w_0().pl(points(INSET)).child(project))
         }))
         .when(!has_project, |bar| bar.child(div().flex_1().min_w_0()))
         .child(

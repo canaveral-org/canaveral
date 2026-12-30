@@ -650,6 +650,11 @@ async fn the_frame_shares_its_grid_in_a_window_at_both_text_sizes(cx: &mut TestA
                         "project name left",
                     );
                     close(
+                        bounds("project-menu").left(),
+                        bounds("project-name").left() - px(8. * scale),
+                        "surface around the project name",
+                    );
+                    close(
                         canvas_button.top(),
                         frame.top() + px(16. * scale),
                         "first rail button top",
@@ -679,6 +684,11 @@ async fn the_frame_shares_its_grid_in_a_window_at_both_text_sizes(cx: &mut TestA
                         bounds("cluster-mark").center().x,
                         centre,
                         "cluster mark centre line",
+                    );
+                    close(
+                        bounds("cluster-menu").size.height,
+                        px(40. * scale),
+                        "surface around the two lines of the cluster",
                     );
                     let arrow = window.within("cluster-menu").find("frame-icon").bounds();
                     let dots = window.within("person-menu").find("frame-icon").bounds();

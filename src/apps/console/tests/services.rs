@@ -58,6 +58,7 @@ async fn on_service(
         fixture.api.reply("getService", answer);
     }
     fixture.answer_no_choice();
+    fixture.answer_projects();
     visit(cx, window, &shell, service_route());
     (window, shell)
 }
@@ -207,6 +208,7 @@ async fn someone_who_is_not_an_admin_learns_who_sees_the_services(cx: &mut TestA
         .api
         .reply("getService", FakeResponse::problem(403, "forbidden"));
     fixture.answer_no_choice();
+    fixture.answer_projects();
     visit(cx, window, &shell, service_route());
     let service = screen(cx, &shell);
     let state = cx.update(|cx| service.read(cx).service().read(cx).state().clone());
@@ -282,6 +284,7 @@ async fn an_operator_reads_the_names_of_the_nodes(cx: &mut TestAppContext) {
         ok(running_service(SERVICE, "example-api", 1, healthy, steps)),
     );
     fixture.api.reply("listNodes", ok(common::nodes()));
+    fixture.answer_projects();
     visit(cx, window, &shell, service_route());
     let tree = spoken(cx, window);
     expect(&tree, &["Copy 1: healthy. On Node One."]);
@@ -740,6 +743,10 @@ async fn a_size_is_held_against_the_machines_only_when_it_changes(cx: &mut TestA
     machines["items"][0]["cluster"]["budgets"]["permanent"]["cpuMillicores"] = json!(400);
     fixture.api.reply("listNodes", ok(machines));
     fixture.api.reply("getService", ok(healthy()));
+    fixture
+        .api
+        .reply("listOrganisations", ok(common::organisations()));
+    fixture.answer_projects();
     visit(cx, window, &shell, service_route());
     settle(cx);
     change(cx, window, "change-size");
@@ -792,6 +799,10 @@ async fn several_containers_are_held_against_the_machines_together(cx: &mut Test
     machines["items"][0]["cluster"]["budgets"]["permanent"]["cpuMillicores"] = json!(2000);
     fixture.api.reply("listNodes", ok(machines));
     fixture.api.reply("getService", ok(service.clone()));
+    fixture
+        .api
+        .reply("listOrganisations", ok(common::organisations()));
+    fixture.answer_projects();
     visit(cx, window, &shell, service_route());
     settle(cx);
     change(cx, window, "change-size");
@@ -1373,6 +1384,7 @@ async fn a_removal_says_what_is_lost_and_goes_back_to_the_list(cx: &mut TestAppC
 
     // While it is being removed, nothing of it can be changed.
     fixture.api.reply("getService", ok(leaving));
+    fixture.answer_projects();
     visit(cx, window, &shell, service_route());
     expect(&spoken(cx, window), &["Being removed, 1 copy left"]);
     click(cx, window, "change");
@@ -1457,6 +1469,7 @@ async fn the_use_of_a_service_is_not_read_while_another_screen_is_open(cx: &mut 
     fixture.answer_every_read(12);
     let (window, shell) = open(cx, fixture.connection()).await;
     settle(cx);
+    fixture.answer_projects();
     visit(cx, window, &shell, service_route());
     let reads = || sent(&fixture, "getServiceMetrics").len();
     let wait = |cx: &mut TestAppContext| {
