@@ -10,21 +10,16 @@ use crate::{
         Origin,
     },
 };
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use canaveral_domain::{
     tunnel::{TunnelAccount, TunnelDelegation, TunnelKeyKind, TunnelMutation, TunnelProvider},
     IngressObservations, IngressRuntimeState, NodeBudgets, NodeTenancy, PermanentObservation,
     PermanentObservationState, PermanentRunUpdate, PermanentWork, PlacementTime, PublicControlCa,
-    RemotePlacement, ReplicaReport, ReplicaState, Resources, SERVICE_FEATURES,
+    RegistryBlob, RegistryImageDescriptor, RegistryPlatform, RegistryRepository, RemotePlacement,
+    ReplicaReport, ReplicaState, Resources, SERVICE_FEATURES,
 };
-use std::{
-    io,
-    net::{Ipv4Addr, SocketAddr},
-    pin::Pin,
-};
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    net::{TcpListener, TcpStream, UnixStream},
-};
+use std::{io, net::Ipv4Addr, pin::Pin};
+use tokio::net::{TcpListener, TcpStream, UnixStream};
 
 struct FixedClock(Uuid);
 
@@ -34,16 +29,17 @@ impl ingress::Clock for FixedClock {
     }
 }
 
-struct LocalReplica(SocketAddr);
+struct LocalReplica;
 
 impl ingress::Connector for LocalReplica {
     fn connect<'a>(
         &'a self,
-        _: &'a canaveral_domain::IngressPublication,
+        publication: &'a canaveral_domain::IngressPublication,
         backend: canaveral_domain::IngressBackend,
     ) -> Pin<Box<dyn Future<Output = io::Result<TcpStream>> + Send + 'a>> {
-        assert_eq!(backend.port, 8080);
-        Box::pin(TcpStream::connect(self.0))
+        assert_eq!(publication.source, Ipv4Addr::LOCALHOST);
+        assert_eq!(backend.address, Ipv4Addr::LOCALHOST);
+        Box::pin(TcpStream::connect((backend.address, backend.port)))
     }
 }
 
@@ -78,7 +74,30 @@ async fn project(
     *projection
 }
 
-async fn backend(fixture: &Fixture, project: canaveral_domain::ProjectScope) -> u64 {
+fn placement_command(
+    controller: NodeActor,
+    time: PlacementTime,
+    action: RemotePlacement,
+) -> Command {
+    Command::V2(CommandV2 {
+        actor: Actor::Internal,
+        at: 0,
+        operation: None,
+        if_match: None,
+        mutation: Mutation::RemotePlacement {
+            controller,
+            time,
+            secret_files: true,
+            action: Box::new(action),
+        },
+    })
+}
+
+async fn backend(
+    fixture: &Fixture,
+    project: canaveral_domain::ProjectScope,
+    time: PlacementTime,
+) -> u64 {
     let node = fixture.node;
     let actor = Actor::Node(node);
     let mut params = rcgen::CertificateParams::default();
@@ -153,20 +172,96 @@ async fn backend(fixture: &Fixture, project: canaveral_domain::ProjectScope) -> 
         },
         id: Uuid::from_u128(701),
     };
-    let placed = write(
+    let mut identity = host.cluster.identity.clone();
+    identity.mesh_public_key = STANDARD.encode([21_u8; 32]);
+    identity.endpoints = vec!["wg://192.0.2.21:51820".into()];
+    let Applied::Resource(Resource::Node(host)) = write(
         &fixture.store,
         actor,
-        None,
-        Mutation::AssignPermanent {
+        Some(host.version),
+        Mutation::RotateNodeIdentity { node, identity },
+    )
+    .await
+    else {
+        panic!("fixture could not publish the mesh endpoint");
+    };
+    let identity_revision = host.cluster.identity.revision;
+    let View::Clock(now) = fixture
+        .store
+        .read(Query {
+            actor: Actor::Internal,
+            at: 0,
+            kind: QueryKind::Clock,
+        })
+        .await
+        .unwrap()
+        .unwrap()
+        .value
+    else {
+        panic!("missing committed clock");
+    };
+    let submit = async |action| {
+        let result = crate::control_features::require_ephemeral_clock(&fixture.store)
+            .await
+            .unwrap()
+            .propose(&fixture.store, placement_command(node, time, action))
+            .await
+            .unwrap();
+        let Outcome::V1(applied) = result.outcome;
+        applied
+    };
+    assert_eq!(
+        submit(RemotePlacement::AttestMesh {
+            node,
+            identity_revision,
+            expires_at: now + 5,
+            observed: time,
+        })
+        .await,
+        Applied::Empty
+    );
+    let manifest = RegistryBlob {
+        digest: format!("sha256:{}", "bc".repeat(32)),
+        size: 900,
+        media_type: "application/vnd.oci.image.manifest.v1+json".into(),
+    };
+    assert!(matches!(
+        submit(RemotePlacement::ResolveImages {
+            object,
+            generation: 1,
+            failure: None,
+            images: Some(
+                [(
+                    Uuid::from_u128(1),
+                    RegistryImageDescriptor {
+                        name: RegistryRepository {
+                            registry: "registry.example.com".into(),
+                            repository: "fixture/hello".into(),
+                        },
+                        root: manifest.clone(),
+                        manifest,
+                        platform: RegistryPlatform::Arm64,
+                    },
+                )]
+                .into(),
+            ),
+        })
+        .await,
+        Applied::Resource(Resource::Permanent(_))
+    ));
+    // Reserve the service's address along with its placement. The legacy
+    // AssignPermanent command only commits the placement.
+    assert!(matches!(
+        submit(RemotePlacement::Reserve {
             object,
             replica: 0,
             generation: 1,
             node,
-            expected_revision: host.cluster.ledger_revision,
-        },
-    )
-    .await;
-    assert!(!matches!(placed, Applied::Rejected(_)), "{placed:?}");
+            ledger_revision: host.cluster.ledger_revision,
+        })
+        .await,
+        Applied::Resource(Resource::Node(_))
+    ));
     let result = write(
         &fixture.store,
         actor,
@@ -230,7 +325,7 @@ async fn backend(fixture: &Fixture, project: canaveral_domain::ProjectScope) -> 
     )
     .await;
     assert!(matches!(result, Applied::Resource(_)), "{result:?}");
-    host.cluster.identity.revision
+    identity_revision
 }
 
 #[tokio::test]
@@ -244,7 +339,11 @@ async fn leader_worker_opens_custody_and_configures_a_live_unix_origin() {
             ..fixture.route
         };
         let project_scope = route.collection.project().unwrap();
-        let identity_revision = backend(&fixture, project_scope).await;
+        let time = PlacementTime {
+            boot: Uuid::new_v4(),
+            elapsed_nanos: 1,
+        };
+        let identity_revision = backend(&fixture, project_scope, time).await;
         let credential = Uuid::new_v4();
         let origin = Uuid::new_v4();
         let account = TunnelAccount {
@@ -319,28 +418,28 @@ async fn leader_worker_opens_custody_and_configures_a_live_unix_origin() {
             .iter()
             .find(|prep| prep.listener.route == route)
             .expect("the connector host prepares a project network attachment");
-        let applied = write(
-            &fixture.store,
-            Actor::Internal,
-            None,
-            Mutation::RemotePlacement {
-                controller: fixture.node,
-                time: PlacementTime {
-                    boot: Uuid::new_v4(),
-                    elapsed_nanos: 0,
-                },
-                secret_files: false,
-                action: Box::new(RemotePlacement::ActivateNetwork {
-                    project: project_scope,
-                    node: fixture.node,
-                    generation: preparation.source_slice_generation,
-                    range_base: Ipv4Addr::new(10, 161, 0, 0),
-                    range_prefix: 24,
-                }),
+        let activate = placement_command(
+            fixture.node,
+            time,
+            RemotePlacement::ActivateNetwork {
+                project: project_scope,
+                node: fixture.node,
+                generation: preparation.source_slice_generation,
+                range_base: Ipv4Addr::new(10, 161, 0, 0),
+                range_prefix: 24,
             },
-        )
-        .await;
-        assert_eq!(applied, Applied::Empty);
+        );
+        assert_eq!(
+            fixture.store.propose(activate.clone()).await.unwrap(),
+            Outcome::V1(Applied::Rejected(ErrorCode::InvalidRequest)),
+        );
+        let activated = crate::control_features::require_ephemeral_clock(&fixture.store)
+            .await
+            .unwrap()
+            .propose(&fixture.store, activate)
+            .await
+            .unwrap();
+        assert_eq!(activated.outcome, Outcome::V1(Applied::Empty));
         let projection = project(&fixture, identity_revision, None).await;
         let grant = projection.tunnel.as_ref().unwrap();
         assert_eq!(grant.intent, origin);
@@ -350,6 +449,14 @@ async fn leader_worker_opens_custody_and_configures_a_live_unix_origin() {
         let [backend] = grant.origins[0].upstream.backends.as_slice() else {
             panic!("the projection did not include the committed ready replica");
         };
+        assert_eq!(backend.node, fixture.node);
+        assert_eq!(backend.port, 8080);
+        assert_eq!(grant.origins[0].upstream.source, preparation.source);
+        assert_eq!(
+            backend.slice_generation,
+            preparation.source_slice_generation
+        );
+        assert_ne!(backend.address, preparation.source);
         let permit = backend.permit;
         assert!(
             !grant.connect,
@@ -365,7 +472,14 @@ async fn leader_worker_opens_custody_and_configures_a_live_unix_origin() {
         assert!(dns.is_null());
 
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let backend_address = listener.local_addr().unwrap();
+        let port = listener.local_addr().unwrap().port();
+        // Emulate the project network on loopback. Keep the committed claim
+        // and permit so the ingress worker still checks the exact socket pair.
+        let mut projection = projection;
+        let upstream = &mut projection.tunnel.as_mut().unwrap().origins[0].upstream;
+        upstream.source = Ipv4Addr::LOCALHOST;
+        upstream.backends[0].address = Ipv4Addr::LOCALHOST;
+        upstream.backends[0].port = port;
         let server = tokio::spawn(async move {
             use hyper::{
                 body::{Bytes, Incoming},
@@ -392,7 +506,7 @@ async fn leader_worker_opens_custody_and_configures_a_live_unix_origin() {
         let engine = Engine::spawn_with_tunnel(
             fixture.node,
             Arc::new(FixedClock(boot)),
-            Arc::new(LocalReplica(backend_address)),
+            Arc::new(LocalReplica),
             Box::new(HttpWorker::new(Arc::new(Certificates::default()))),
             directory,
         )
@@ -442,19 +556,28 @@ async fn leader_worker_opens_custody_and_configures_a_live_unix_origin() {
         assert_eq!(dns["name"], HOST);
         assert_eq!(dns["proxied"], true);
         let path = dir.path().join(provider_origin.filename());
-        let mut connection = UnixStream::connect(&path).await.unwrap();
-        connection
-            .write_all(
-                format!("GET / HTTP/1.1\r\nHost: {HOST}\r\nConnection: close\r\n\r\n").as_bytes(),
+        let socket = UnixStream::connect(&path).await.unwrap();
+        let (mut client, connection) =
+            hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(socket))
+                .await
+                .unwrap();
+        let exchange = tokio::spawn(connection);
+        let response = client
+            .send_request(
+                hyper::Request::builder()
+                    .uri("/")
+                    .header("Host", HOST)
+                    .header("Connection", "close")
+                    .body(http_body_util::Empty::<hyper::body::Bytes>::new())
+                    .unwrap(),
             )
             .await
             .unwrap();
-        let mut answer = String::new();
-        connection.read_to_string(&mut answer).await.unwrap();
-        assert!(
-            answer.starts_with("HTTP/1.1 200 ") && answer.ends_with("ready replica"),
-            "the configured origin forwards to the committed ready replica"
-        );
+        assert_eq!(response.status(), hyper::StatusCode::OK);
+        use http_body_util::BodyExt as _;
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(body.as_ref(), b"ready replica");
+        exchange.await.unwrap().unwrap();
 
         assert_eq!(
             write(
