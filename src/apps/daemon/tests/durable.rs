@@ -3297,26 +3297,34 @@ async fn grow_three_daemons(mixed: bool) {
         assert_eq!(prepared.status(), 200, "{}", prepared.text().await.unwrap());
         finalize(survivors.to_vec(), retire, before, false).await;
         let final_config = control_set(survivors[0]).await;
+        let remaining = final_config["current"]["voterSets"][0].as_array().unwrap();
+        assert_eq!(remaining.len(), 2);
+        assert!(voters[1..].iter().all(|voter| remaining.contains(voter)));
         let final_index = final_config["current"]["index"].as_u64().unwrap();
-        timeout(TIMEOUT, async {
-            loop {
-                let status = control.local_status().await;
-                if status["controlJoinRole"] == "learner"
-                    && status["lastApplied"]
-                        .as_u64()
-                        .is_some_and(|index| index >= final_index)
-                {
-                    break;
+        let wait_for_demotion = || async {
+            timeout(TIMEOUT, async {
+                loop {
+                    let status = control.local_status().await;
+                    // The initial bootstrap node has no installed-join role report.
+                    if status["raftRunning"] == true
+                        && status["lastApplied"]
+                            .as_u64()
+                            .is_some_and(|index| index >= final_index)
+                    {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(100)).await;
                 }
-                tokio::time::sleep(Duration::from_millis(100)).await;
-            }
-        })
-        .await
-        .expect("the first voter did not apply its demotion");
+            })
+            .await
+            .expect("the retained bootstrap node did not report its applied demotion");
+        };
+        wait_for_demotion().await;
         leader.kill().await;
         let (api, raft, join) = ports[0];
         let demoted =
             Daemon::from_child(start("restart retained learner", &control, api, raft, join)).await;
+        wait_for_demotion().await;
         demoted.stop("-TERM").await;
         for (daemon, _, _) in replicas {
             daemon.stop("-TERM").await;
