@@ -5532,7 +5532,7 @@ pub(super) mod tests {
                         node_id: second.subject.node_id,
                     }
                 };
-                let (disks, pin) = volume_fixture::run(
+                let (disks, pin, report) = volume_fixture::run(
                     &store,
                     operator,
                     controller,
@@ -5560,7 +5560,7 @@ pub(super) mod tests {
                     .await;
                 }
                 if scheduled {
-                    scheduled_copy = Some((disks, pin));
+                    scheduled_copy = Some((disks, pin, report));
                 }
             }
             let closed = matches!(case, PlacementCase::ClosedVolumeWriter);
@@ -5586,7 +5586,7 @@ pub(super) mod tests {
                     &ready,
                 )
                 .await;
-                if let Some((disks, pin)) = &scheduled_copy {
+                if let Some((disks, pin, _)) = &scheduled_copy {
                     volume_fixture::release_scheduled(
                         &store,
                         controller,
@@ -5595,18 +5595,16 @@ pub(super) mod tests {
                         replicated,
                     )
                     .await;
-                    if replicated {
-                        volume_fixture::delete_scheduled(
-                            &store,
-                            operator,
-                            *pin,
-                            second.subject.actor(),
-                            disks.path(),
-                            &rpc,
-                            &ready,
-                        )
-                        .await;
-                    }
+                    volume_fixture::delete_scheduled(
+                        &store,
+                        operator,
+                        *pin,
+                        second.subject.actor(),
+                        disks.path(),
+                        &rpc,
+                        &ready,
+                    )
+                    .await;
                 }
             }
             if scheduled {
@@ -5670,28 +5668,66 @@ pub(super) mod tests {
                 ));
             }
             if matches!(case, PlacementCase::ScheduledVolume) {
-                let (_, pin) = scheduled_copy.unwrap();
+                let (_, pin, previous_report) = scheduled_copy.unwrap();
                 let previous = second.subject.actor();
-                tokio::time::sleep(MIN_HEARTBEAT).await;
-                let verify_copy = async || {
-                    let View::VolumeCopy {
-                        copy: Some(copy), ..
-                    } = store
-                        .read(Query {
-                            actor: Actor::Node(controller),
-                            at: 0,
-                            kind: QueryKind::VolumeCopy { object: pin },
-                        })
+                let (networks, _) = store.host_project_networks(previous, None).await.unwrap();
+                for network in networks {
+                    let project = network.project;
+                    let generation = network.slice.generation;
+                    assert!(network.slice.empty);
+                    for address in network.retired {
+                        submit(
+                            &store,
+                            false,
+                            controller,
+                            RemotePlacement::ReleaseNetworkAddress {
+                                project,
+                                node: previous,
+                                generation,
+                                retirement: address.retirement,
+                            },
+                            None,
+                        )
                         .await
-                        .unwrap()
-                        .unwrap()
-                        .value
-                    else {
-                        panic!("missing committed copy");
-                    };
-                    (copy.id, copy.node)
-                };
-                let original = verify_copy().await;
+                        .unwrap();
+                    }
+                    submit(
+                        &store,
+                        false,
+                        controller,
+                        RemotePlacement::ReleaseNetwork {
+                            project,
+                            node: previous,
+                            generation,
+                        },
+                        None,
+                    )
+                    .await
+                    .unwrap();
+                }
+                let current = cluster(&store).await.unwrap();
+                let version = current
+                    .nodes
+                    .iter()
+                    .find(|row| row.id == previous.node_id)
+                    .unwrap()
+                    .version;
+                assert!(matches!(
+                    store
+                        .propose(Command::V2(CommandV2 {
+                            actor: operator,
+                            at: now(),
+                            if_match: Some(version),
+                            operation: operation(b"remove the retired volume worker"),
+                            mutation: Mutation::RemoveNode {
+                                node: previous,
+                                force: false
+                            },
+                        }))
+                        .await
+                        .unwrap(),
+                    Outcome::V1(Applied::Empty)
+                ));
                 let mesh_key = [23; 32];
                 let (signing, certificate) = enrol_host(
                     &store,
@@ -5781,7 +5817,22 @@ pub(super) mod tests {
                         Ok(canaverald::member_volumes::Reply::Next { work: None, .. })
                     ));
                 }
-                assert_eq!(verify_copy().await, original);
+                assert!(
+                    member::volume_exchange(&new_peer, &signing, tenant, previous_report)
+                        .await
+                        .is_err()
+                );
+                assert!(matches!(
+                    store
+                        .read(Query {
+                            actor: Actor::Node(controller),
+                            at: 0,
+                            kind: QueryKind::VolumeCopy { object: pin }
+                        })
+                        .await
+                        .unwrap(),
+                    Err(ErrorCode::NotFound)
+                ));
             }
             probe_task.abort();
             let _ = probe_task.await;

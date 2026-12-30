@@ -22,7 +22,7 @@ pub(in crate::node_enrolment) async fn run(
     ),
     rpc: impl AsyncFn(usize, Uuid, Request) -> Result<Reply, ErrorCode>,
     renew: impl AsyncFn(),
-) -> (tempfile::TempDir, Object) {
+) -> (tempfile::TempDir, Object, Request) {
     let scheduled = placement == VolumePlacement::Scheduled;
     let project = object.collection.project().unwrap();
     let tenant = project.organisation_id;
@@ -241,7 +241,7 @@ pub(in crate::node_enrolment) async fn run(
     .await
     .unwrap();
     assert!(replayed);
-    assert!(send(lost).await.is_err()); // no longer outstanding
+    assert!(send(lost.clone()).await.is_err()); // no longer outstanding
     let View::VolumeCopy {
         copy: Some(ready), ..
     } = read(QueryKind::VolumeCopy { object: pin }).await
@@ -267,7 +267,7 @@ pub(in crate::node_enrolment) async fn run(
         replacement.step(&send).await,
         Err(ErrorCode::VolumeNotReady)
     );
-    (directory, pin)
+    (directory, pin, lost)
 }
 
 /// Take away the worker's volume budget and drain it. It gets no new volumes,
@@ -570,6 +570,7 @@ pub(in crate::node_enrolment) async fn release_scheduled(
             generation: 1,
             node: worker,
         },
+        RemotePlacement::Release { object, replica: 0 },
         RemotePlacement::Release { object, replica: 0 },
     ] {
         submit(store, replicated, controller, action, None)
