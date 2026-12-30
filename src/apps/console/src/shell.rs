@@ -815,11 +815,6 @@ impl Shell {
                 compact_heading,
             )
         });
-        let session = self.session.read(cx);
-        let keeps_canvas = session.state().me().is_some() || session.is_reconnecting();
-        let below = (is_canvas && !service_logs && keeps_canvas)
-            .then(|| self.screens.tools(route, cx))
-            .flatten();
         let around = div()
             .id("content")
             .test_support()
@@ -874,7 +869,6 @@ impl Shell {
             .flex()
             .flex_col()
             .child(screen)
-            .children(below.map(|tools| div().flex_none().px_4().pb_2().child(tools)))
             .child(kit::announcement("screen", route.title()))
             .child(kit::announcement("session-said", self.session_status(cx)))
             .child(kit::announced(cx))

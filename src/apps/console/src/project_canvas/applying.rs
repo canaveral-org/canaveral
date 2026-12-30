@@ -1,16 +1,18 @@
 //! The changes that wait on a canvas: they are drawn there, listed in words
 //! before anything happens, and sent as one edit for each service.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+};
 
 use canaveral_sdk::{
     types::{Id, ServiceResource},
     Error, ErrorCode,
 };
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, AnyElement, App, AppContext as _, Context, Entity,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
-    WeakEntity, Window,
+    div, AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, Styled as _, Subscription, WeakEntity, Window,
 };
 
 use super::{
@@ -104,8 +106,7 @@ impl ProjectCanvas {
             let _ = canvas.update(cx, |canvas, cx| match folder {
                 Some(folder) if canvas.can_change(cx) && canvas.databases_current(cx) => {
                     canvas.waiting.changes.add(ends, Change::Attach(folder));
-
-                    cx.notify();
+                    canvas.draw(cx);
                 }
                 _ => canvas.withdraw(ends, cx),
             });
@@ -128,18 +129,37 @@ impl ProjectCanvas {
                 changes.add(line, Change::Detach);
             }
         }
-        cx.notify();
+        self.draw(cx);
     }
 
     fn withdraw(&mut self, line: Ends, cx: &mut Context<Self>) {
         self.waiting.changes.remove(line);
         self.on_blocks(cx, |blocks, canvas| blocks.withdraw(line, canvas));
-        cx.notify();
+        self.draw(cx);
     }
 
     /// Whether anything is not applied yet.
     pub(super) fn has_waiting(&self) -> bool {
         !self.waiting.changes.is_empty() || self.adding.added().next().is_some()
+    }
+
+    pub(super) fn mark_waiting(&self, map: &mut Map) {
+        for id in self.waiting.changes.services() {
+            let Some(block) = map.blocks.get_mut(&Thing::Service(id)) else {
+                continue;
+            };
+            if self.waiting.sent.contains_key(&id) || self.waiting.landed.contains_key(&id) {
+                block.state = Some(crate::canvas::BlockState {
+                    tone: crate::canvas::Tone::Busy,
+                    text: words::APPLYING.into(),
+                });
+            } else {
+                block.decorate().change = Some(crate::canvas::BlockChange {
+                    label: words::draft_changes(self.waiting.changes.lines(id).len()),
+                    icon: "icons/pencil.svg",
+                });
+            }
+        }
     }
 
     /// Takes every change back that is not on its way.
@@ -401,7 +421,7 @@ impl ProjectCanvas {
                 }
             }
         }
-        cx.notify();
+        self.draw(cx);
     }
 
     fn send_service(&mut self, service: Id, cx: &mut Context<Self>) -> Result<MutationId, Wording> {
@@ -555,73 +575,61 @@ impl ProjectCanvas {
         }
     }
 
-    /// Said below the canvas while changes wait.
-    pub(super) fn changes_bar(&self, compact: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let waiting = &self.waiting;
-        let count = waiting.changes.len() + self.adding.added().count();
-        if count == 0 && waiting.dropped.is_empty() {
-            return None;
-        }
-        let sending = waiting.changes.is_sending() || self.adding.is_sending();
-        let mut texts = Vec::new();
-        if count > 0 {
-            texts.push(if sending {
-                words::APPLYING.into()
-            } else {
-                words::waiting(count)
+    pub(super) fn floating_changes(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let count = self.waiting.changes.len() + self.adding.added().count();
+        if count == 0 {
+            return (!self.waiting.dropped.is_empty()).then(|| {
+                kit::column("canvas-waiting", kit::Gap::Small)
+                    .child(kit::note("changes", self.waiting.dropped.clone(), cx))
+                    .child(kit::button(
+                        "take-back",
+                        words::OK,
+                        cx.listener(|canvas, _, _, cx| canvas.withdraw_all(cx)),
+                    ))
+                    .into_any_element()
             });
         }
-        texts.extend(self.adding.failures().map(str::to_owned));
-        for service in waiting.changes.services() {
-            if let Some(why) = waiting.changes.failure(service) {
-                texts.push(why.into());
-            }
-        }
-        texts.extend(waiting.dropped.iter().cloned());
-        let canvas = cx.entity();
-        let review = move |window: &mut Window, cx: &mut App| {
-            let review = cx.new(|cx| Review::new(&canvas, window, cx));
-            kit::open_dialog(words::REVIEW, review.into(), true, window, cx);
-        };
-        let ready = count > 0 && !sending;
-        let back = match count {
-            0 => words::OK,
-            _ => words::TAKE_BACK,
-        };
-        let note = if compact {
-            kit::paragraphs("changes", texts.clone(), cx).into_any_element()
+        let sending = self.waiting.changes.is_sending() || self.adding.is_sending();
+        let ready = !sending && self.apply_unavailable(cx).is_none();
+        let title = if sending {
+            words::APPLYING.into()
         } else {
-            kit::note("changes", texts.clone(), cx).into_any_element()
+            words::changes_to_apply(count)
         };
-        let bar = div()
-            .flex()
-            .flex_none()
-            .flex_wrap()
-            .items_center()
-            .when(compact, |bar| bar.gap_2().px_4().py_2())
-            .when(!compact, |bar| bar.gap_4().px_6().py_4())
-            // Said by itself, so it goes when it is not true any more.
-            .child(kit::announcement("changes-said", texts.join(" ")))
-            .children((count > 0 && !sending).then(|| {
-                div()
-                    .size_2()
-                    .flex_none()
-                    .rounded_full()
-                    .bg(gpui_kit::rgb(kit::palette(cx).change.0))
-            }))
-            .child(note)
-            .children((count > 0).then(|| {
-                let review = move |_: &_, window: &mut Window, cx: &mut App| review(window, cx);
-                kit::main_action("review", words::REVIEW, ready, review)
-            }))
-            .child(kit::action(
-                "take-back",
-                back,
-                None,
-                !sending,
-                cx.listener(|canvas, _, _, cx| canvas.withdraw_all(cx)),
-            ));
-        Some(bar.into_any_element())
+        let canvas = cx.entity();
+        let detail_canvas = canvas.clone();
+        let details = Rc::new(move |window: &mut Window, cx: &mut App| {
+            let review = cx.new(|cx| Review::new(&detail_canvas, window, cx));
+            kit::open_dialog(words::REVIEW, review.into(), true, window, cx);
+        });
+        let deploy = Rc::new(move |_: &mut Window, cx: &mut App| {
+            canvas.update(cx, |canvas, cx| canvas.apply(cx));
+        });
+        let mut notices: Vec<_> = self.adding.failures().map(str::to_owned).collect();
+        for service in self.waiting.changes.services() {
+            notices.extend(self.waiting.changes.failure(service).map(str::to_owned));
+        }
+        notices.extend(self.waiting.dropped.iter().cloned());
+        let announce = [title.clone(), words::waiting(count)]
+            .into_iter()
+            .chain(notices.iter().cloned())
+            .collect::<Vec<_>>()
+            .join(" ");
+        Some(
+            kit::column("canvas-waiting", kit::Gap::Small)
+                .items_center()
+                .child(kit::announcement("changes-said", announce))
+                .child(kit::canvas_controls::changes(
+                    title.into(),
+                    (words::DETAILS, words::REVIEW, words::DEPLOY),
+                    ready,
+                    details,
+                    deploy,
+                    cx,
+                ))
+                .children((!notices.is_empty()).then(|| kit::note("changes", notices, cx)))
+                .into_any_element(),
+        )
     }
 
     /// What happens to each service, in words.
@@ -715,6 +723,7 @@ impl Review {
 impl Render for Review {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let canvas = self.canvas.upgrade();
+        let take_back = self.canvas.clone();
         let (plan, unavailable) = canvas.map_or_else(Default::default, |canvas| {
             let canvas = canvas.read(cx);
             (canvas.plan(cx), canvas.apply_unavailable(cx))
@@ -742,7 +751,14 @@ impl Render for Review {
                     ))
                     .child(kit::button("not-yet", words::NOT_YET, |_, window, cx| {
                         kit::close_dialog(window, cx);
-                    })),
+                    }))
+                    .child(kit::button(
+                        "take-back",
+                        words::TAKE_BACK,
+                        move |_, _, cx| {
+                            let _ = take_back.update(cx, |canvas, cx| canvas.withdraw_all(cx));
+                        },
+                    )),
             )
     }
 }

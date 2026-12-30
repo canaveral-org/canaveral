@@ -739,11 +739,14 @@ fn shop(services: usize) -> Project {
 
 fn overlaps(map: &Map, places: &BTreeMap<Thing, BlockPosition>) -> Vec<(Thing, Thing)> {
     let places: Vec<_> = places.iter().collect();
-    let tall = |thing: &Thing| 100. + 20. * map.blocks[thing].rows.len() as f32;
+    let tall = |thing: &Thing| map.blocks[thing].canvas_height();
     let mut found = Vec::new();
     for (index, (one, a)) in places.iter().enumerate() {
         for (other, b) in &places[index + 1..] {
-            if (a.x - b.x).abs() < 240. && a.y < b.y + tall(other) && b.y < a.y + tall(one) {
+            if (a.x - b.x).abs() < crate::kit::measure::CANVAS_BLOCK
+                && a.y < b.y + tall(other)
+                && b.y < a.y + tall(one)
+            {
                 found.push((**one, **other));
             }
         }
@@ -793,7 +796,9 @@ fn saved_places_stay_and_new_blocks_find_a_free_one() {
     assert_eq!(places.len(), map.blocks.len());
     assert_eq!(overlaps(&map, &places), []);
     let route = Thing::Route(id(1, project.routes.len()));
-    assert_eq!(places[&route].x, -900. - 340.);
+    let grid = crate::kit::measure::CANVAS_GRID;
+    assert_eq!(places[&route].x % grid, 0.);
+    assert!(places[&route].x + crate::kit::measure::CANVAS_BLOCK < places[&moved].x);
 }
 
 /// The lines on the canvas, by the things at their ends.
@@ -827,10 +832,14 @@ fn the_canvas_follows_the_project() {
     let places = |blocks: &ProjectBlocks, canvas: &Canvas| -> BTreeMap<_, _> {
         blocks
             .all()
+            .filter(|(_, block)| {
+                canvas.display_nodes(crate::canvas::Zoom::Normal).any(|node| {
+                    matches!(node, crate::canvas::DisplayNode::Block { id, .. } if id == *block)
+                })
+            })
             .map(|(thing, block)| (thing, canvas.block_position(block).unwrap()))
             .collect()
     };
-    let first = places(&blocks, &canvas);
 
     // The same answer again leaves everything as it was.
     let before: Vec<_> = canvas.visible_connections().map(|(id, _)| id).collect();
@@ -849,15 +858,13 @@ fn the_canvas_follows_the_project() {
     assert_eq!(canvas.block_position(known[&volume]), None);
     assert_eq!(lines(&blocks, &canvas), map.lines.iter().copied().collect());
     assert_eq!(map.lines.len(), 1);
-    // What stayed is still the same block, in the same place.
-    let second = places(&blocks, &canvas);
+    // Existing identities survive, and automatic places follow the new graph.
+    let (drawing, _) = super::presentation::drawing(&map);
+    assert_eq!(places(&blocks, &canvas), arrange(&drawing, &unmoved));
     for (thing, block) in blocks.all() {
         assert_eq!(known[&thing], block);
-        assert_eq!(first[&thing], second[&thing]);
     }
 
-    // What comes later moves nothing, whether or not it is joined.
-    let mut before = second;
     for add in [
         |project: &mut Project| {
             project.route("new.example", 1, "http");
@@ -869,24 +876,25 @@ fn the_canvas_follows_the_project() {
             project.service("also-alone", &[]);
         },
     ] {
+        let before = blocks.all().count();
         add(&mut project);
         let map = project.map();
         blocks.show(map.clone(), &unmoved, &mut canvas).unwrap();
         let after = places(&blocks, &canvas);
-        assert_eq!(after.len(), before.len() + 1);
-        for (thing, place) in &before {
-            assert_eq!(after[thing], *place);
-        }
-        assert_eq!(overlaps(&map, &after), []);
-        before = after;
+        assert_eq!(blocks.all().count(), before + 1);
+        let (drawing, _) = super::presentation::drawing(&map);
+        assert_eq!(after, arrange(&drawing, &unmoved));
+        assert_eq!(overlaps(&drawing, &after), []);
     }
 
-    // A place that is saved later wins, for that block alone.
+    // A place that is saved later wins, and automatic places respect it.
     let web = Thing::Service(id(2, 1));
     let saved = BTreeMap::from([(web, BlockPosition { x: -2000., y: 60. })]);
-    blocks.show(project.map(), &saved, &mut canvas).unwrap();
-    before.extend(saved);
-    assert_eq!(places(&blocks, &canvas), before);
+    let map = project.map();
+    blocks.show(map.clone(), &saved, &mut canvas).unwrap();
+    let before = places(&blocks, &canvas);
+    let (drawing, _) = super::presentation::drawing(&map);
+    assert_eq!(before, arrange(&drawing, &saved));
 
     // When it lies on a block that nobody saved, that block makes room.
     let api = Thing::Service(id(2, 2));
@@ -895,12 +903,8 @@ fn the_canvas_follows_the_project() {
     blocks.show(map.clone(), &saved, &mut canvas).unwrap();
     let after = places(&blocks, &canvas);
     assert_eq!(after[&web], before[&api]);
-    assert_eq!(overlaps(&map, &after), []);
-    for (thing, place) in &before {
-        if ![web, api].contains(thing) {
-            assert_eq!(after[thing], *place);
-        }
-    }
+    assert_eq!(overlaps(&drawing, &after), []);
+    assert_eq!(after, arrange(&drawing, &saved));
 }
 
 #[test]
@@ -1184,16 +1188,19 @@ fn a_miniature_is_the_canvas_in_small() {
     assert_eq!(counts, ["1 service", "3 volumes", "1 address"]);
 
     let miniature = outline.miniature;
-    let places = arrange(&project.map(), &BTreeMap::new());
+    let (drawing, _) = super::presentation::drawing(&project.map());
+    let places = arrange(&drawing, &BTreeMap::new());
     assert_eq!(miniature.blocks.len(), places.len());
     let named = |name: &str| {
         let mut blocks = miniature.blocks.iter();
         blocks.position(|block| block.name == name).unwrap()
     };
-    let (address, web, folder) = (named("shop.example"), named("web"), named("data-1"));
-    let mut lines = miniature.lines.clone();
-    lines.sort_unstable_by_key(|(from, _)| miniature.blocks[*from].x as i32);
-    assert_eq!(lines, [(address, web), (web, folder)]);
+    let web = named("web");
+    assert!(miniature.lines.is_empty());
+    assert!(!miniature
+        .blocks
+        .iter()
+        .any(|block| matches!(block.name.as_str(), "shop.example" | "data-1")));
     let place = places[&Thing::Service(id(2, 1))];
     let block = &miniature.blocks[web];
     assert_eq!((block.x, block.y), (place.x, place.y));
@@ -1220,20 +1227,17 @@ fn a_miniature_has_the_blocks_where_people_put_them() {
         let block = blocks.find(|block| block.name == name).unwrap();
         (block.x, block.y)
     };
-    assert_eq!(outline.miniature.blocks.len(), 3);
+    assert_eq!(outline.miniature.blocks.len(), 2);
     assert_eq!(at("web"), (2_000., -40.));
     // What nobody put anywhere is where the canvas puts it then.
     let saved = [(
         Thing::Service(id(2, 1)),
         BlockPosition { x: 2_000., y: -40. },
     )];
-    let places = arrange(&project.map(), &saved.into());
-    for (name, thing) in [
-        ("api", Thing::Service(id(2, 2))),
-        ("shop.example", Thing::Route(id(1, 1))),
-    ] {
-        assert_eq!(at(name), (places[&thing].x, places[&thing].y), "{name}");
-    }
+    let (drawing, _) = super::presentation::drawing(&project.map());
+    let places = arrange(&drawing, &saved.into());
+    let api = places[&Thing::Service(id(2, 2))];
+    assert_eq!(at("api"), (api.x, api.y));
 }
 
 #[test]

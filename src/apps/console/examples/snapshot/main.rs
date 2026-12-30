@@ -48,6 +48,7 @@ Usage: cargo run --example snapshot -- <file.png> [options]
   --vms <number>         The virtual machines beside those blocks [0]
   --lone <true|false>    A service and a volume that nothing uses as well [false]
   --canvas-databases     A canvas with two databases and a managed service
+  --refuse-edit         The fake API refuses a service edit
   --machines <number>    So many made-up machines on the Cluster screen
   --projects <number>    So many made-up projects on the Projects screen
 
@@ -94,6 +95,7 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
         vms: 0,
         lone: false,
         canvas_databases: false,
+        refuse_edit: false,
     };
     while let Some(argument) = arguments.next() {
         if !argument.starts_with("--") {
@@ -110,6 +112,10 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
         }
         if argument == "--canvas-databases" {
             snapshot.canvas_databases = true;
+            continue;
+        }
+        if argument == "--refuse-edit" {
+            snapshot.refuse_edit = true;
             continue;
         }
         let value = arguments

@@ -57,6 +57,7 @@ fn main() {
             vms: 0,
             lone: false,
             canvas_databases: false,
+            refuse_edit: false,
         })
         .unwrap();
         let pixels = scale as u32;
@@ -103,6 +104,7 @@ fn main() {
             vms: 0,
             lone: false,
             canvas_databases: false,
+            refuse_edit: false,
         };
         let image = render(&snapshot).unwrap();
         let expected = Palette::derive(&choice.theme(), Contrast::Usual).palette;
@@ -134,6 +136,7 @@ fn main() {
         vms: 0,
         lone: false,
         canvas_databases: false,
+        refuse_edit: false,
     };
     for appearance in [Appearance::Light, Appearance::Dark] {
         let canvas = render::detail("canvas").unwrap();
@@ -215,6 +218,7 @@ fn main() {
             vms: 0,
             lone: false,
             canvas_databases: false,
+            refuse_edit: false,
         })
         .unwrap();
         let shown: HashSet<_> = image.pixels().map(|pixel| pixel.0).collect();
@@ -253,6 +257,7 @@ fn main() {
             vms: 0,
             lone: false,
             canvas_databases: false,
+            refuse_edit: false,
         })
         .unwrap();
         *image.get_pixel(500, 64)
@@ -271,6 +276,7 @@ fn main() {
             offline_logs: false,
             text_size: 200,
             canvas_databases: false,
+            refuse_edit: false,
             size: (720, 480),
             scale: 1.,
             machines: None,
@@ -337,6 +343,7 @@ fn parts_picture() {
         vms: 0,
         lone: false,
         canvas_databases: false,
+        refuse_edit: false,
     })
     .unwrap();
     let tones: std::collections::HashSet<_> = image.pixels().map(|pixel| pixel.0).collect();
@@ -427,6 +434,7 @@ fn service_pictures() {
             vms: 0,
             lone: false,
             canvas_databases: false,
+            refuse_edit: false,
         })
         .unwrap();
         assert_eq!(image.dimensions(), (u32::from(size.0), u32::from(size.1)));
@@ -562,6 +570,7 @@ fn reviewed_service_pictures() {
             vms: 0,
             lone: false,
             canvas_databases: managed,
+            refuse_edit: false,
         })
         .unwrap();
         if let Some(output) = &output {
@@ -610,6 +619,7 @@ fn joined_panel_pictures() {
         vms: 0,
         lone: false,
         canvas_databases: false,
+        refuse_edit: false,
     };
     for (appearance, name) in [(Appearance::Light, "light"), (Appearance::Dark, "dark")] {
         let image = render(&panel(appearance, 2.)).unwrap();
@@ -799,6 +809,7 @@ fn project_pictures() {
                 vms: 0,
                 lone: false,
                 canvas_databases: true,
+                refuse_edit: false,
                 text_size,
             })
             .unwrap();
@@ -862,10 +873,67 @@ fn canvas_pictures() {
                 assert_eq!(at(x, y) == card, !faded, "{context} at {x}, {y}");
             }
             // The meter of the first readout has the colour of its kind.
-            assert_eq!(at(700, 239), colour(readout), "{context}");
+            assert_eq!(at(700, 225), colour(readout), "{context}");
             // The line that is being drawn leaves the third counter.
-            let drawn = at(450, 490) == colour(palette.focus);
+            let drawn = at(450, 481) == colour(palette.focus);
             assert_eq!(drawn, moment == Moment::Fits, "{context}");
+
+            if moment == Moment::Rest {
+                let columns = |(x, y): (u32, u32), color: fn([u8; 4]) -> bool| {
+                    let mut found = (x * pixels..(x + 25) * pixels).filter(|&x| {
+                        (y * pixels..(y + 22) * pixels).any(|y| color(image.get_pixel(x, y).0))
+                    });
+                    let first = found.next().expect("the mark is visible");
+                    let last = found.next_back().unwrap_or(first);
+                    (first as f32 / scale, last as f32 / scale)
+                };
+                let blue =
+                    |[r, g, b, _]: [u8; 4]| b > r.saturating_add(28) && b > g.saturating_add(24);
+                let green =
+                    |[r, g, b, _]: [u8; 4]| g > r.saturating_add(28) && g > b.saturating_add(19);
+                let amber =
+                    |[r, g, b, _]: [u8; 4]| r > b.saturating_add(42) && g > b.saturating_add(32);
+                for (icon, mark, expected) in [
+                    (columns((199, 84), blue), columns((199, 198), green), 212.),
+                    (columns((619, 142), amber), columns((619, 263), amber), 632.),
+                ] {
+                    let middle = |(left, right)| (left + right) / 2.;
+                    let (icon, mark) = (middle(icon), middle(mark));
+                    assert!(
+                        (icon - expected).abs() <= 1.,
+                        "{context}: icon centre {icon}"
+                    );
+                    assert!(
+                        (mark - expected).abs() <= 1.,
+                        "{context}: state mark centre {mark}"
+                    );
+                }
+                let ink: fn([u8; 4]) -> bool = match appearance {
+                    Appearance::Light => |[r, g, b, _]| r.max(g).max(b) < 140,
+                    Appearance::Dark => |[r, g, b, _]| r.min(g).min(b) > 148,
+                };
+                for (name, state, expected) in [
+                    (
+                        columns((231, 84), ink).0,
+                        columns((231, 198), green).0,
+                        234.,
+                    ),
+                    (
+                        columns((651, 142), ink).0,
+                        columns((651, 263), amber).0,
+                        654.,
+                    ),
+                ] {
+                    assert!(
+                        (name - expected).abs() <= 1.5,
+                        "{context}: name starts at {name}"
+                    );
+                    assert!(
+                        (state - expected).abs() <= 1.5,
+                        "{context}: state starts at {state}"
+                    );
+                }
+            }
         }
     }
     println!("snapshot: drew the canvas in both appearances");
@@ -970,6 +1038,7 @@ fn waiting_pictures() {
         vms: 0,
         lone: false,
         canvas_databases: false,
+        refuse_edit: false,
     };
     let queued = render(&snapshot).unwrap();
     save(&queued, "waiting-neutral-dark.png");

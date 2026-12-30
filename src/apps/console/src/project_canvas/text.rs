@@ -322,6 +322,34 @@ pub fn volume_used(share: f32) -> String {
     format!("{} used", look::percent(share))
 }
 
+pub const SPACE_USED: &str = "Space used";
+pub const SPACE_UNKNOWN: &str = "Unknown";
+pub const DRAFT_NEW: &str = "New";
+
+pub fn draft_changes(changes: usize) -> String {
+    if changes == 1 {
+        "1 change. Restarts".into()
+    } else {
+        format!("{changes} changes. Restarts")
+    }
+}
+
+pub fn more_addresses(more: usize) -> String {
+    format!("and {more} more")
+}
+
+pub fn more_volumes(more: usize) -> String {
+    if more == 1 {
+        "1 more volume".into()
+    } else {
+        format!("{more} more volumes")
+    }
+}
+
+pub fn part_trouble(part: &str, state: &str) -> String {
+    format!("{part}: {state}")
+}
+
 fn state(tone: Tone, text: impl Into<String>) -> BlockState {
     BlockState {
         tone,
@@ -425,8 +453,21 @@ pub const SHOW_AS: &str = "Show the project as";
 pub const CANVAS: &str = "Canvas";
 pub const LIST: &str = "List";
 pub const SHOW_ALL: &str = "Show all";
+pub const ZOOM_IN: &str = "Zoom in";
+pub const ZOOM_OUT: &str = "Zoom out";
+pub const UNDO: &str = "Undo";
+pub const NEW: &str = "New";
+pub const DETAILS: &str = "Details";
+pub const DEPLOY: &str = "Deploy";
+
+pub fn changes_to_apply(changes: usize) -> String {
+    if changes == 1 {
+        "Apply 1 change".into()
+    } else {
+        format!("Apply {changes} changes")
+    }
+}
 pub const NEW_SERVICE: &str = "New service";
-pub const SETTINGS: &str = "Settings";
 pub const LOADING: &str = "Loading the project…";
 /// The start of why a move is not saved.
 pub const NOT_SAVED: &str = "Where you put the blocks is not saved yet.";

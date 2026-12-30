@@ -208,6 +208,8 @@ pub struct Snapshot {
     pub lone: bool,
     /// Two databases, one saved connection, and a service kept by a stack.
     pub canvas_databases: bool,
+    /// Show what happens when the fake API refuses a service edit.
+    pub refuse_edit: bool,
 }
 
 /// Call this on the main thread, where GPUI expects the code for macOS to run.
@@ -344,6 +346,11 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
         FakeSession::SignedOut => Fixture::signed_out(),
         _ => Fixture::signed_in(),
     };
+    if snapshot.refuse_edit {
+        fixture
+            .api
+            .reply_by("editService", |_| FakeResponse::problem(403, "forbidden"));
+    }
     if snapshot.panel
         || matches!(
             snapshot.route,

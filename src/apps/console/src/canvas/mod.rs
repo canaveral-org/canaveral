@@ -72,9 +72,9 @@ pub use graph::{
 };
 pub use picture::picture;
 pub use provider::{
-    Action, BlockChange, BlockColor, BlockFooter, BlockId, BlockKind, BlockRow, BlockState,
-    BlockVisual, Command, ConnectionRequest, Direction, Port, PortType, Provider, Refusal,
-    RegistrationError, Registry, Side, Tone, Zoom,
+    Action, BlockChange, BlockColor, BlockDecoration, BlockFooter, BlockId, BlockKind, BlockRow,
+    BlockState, BlockVisual, Command, ConnectionRequest, Direction, Port, PortType, Provider,
+    Refusal, RegistrationError, Registry, Side, Tone, Zoom,
 };
 pub use view::{CanvasEvent, CanvasView};
 

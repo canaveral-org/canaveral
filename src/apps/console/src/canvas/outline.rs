@@ -134,7 +134,17 @@ impl CanvasView {
                     .flatten()
                     .collect::<Vec<_>>()
                     .join(", ");
-                Some((part, area, words))
+                let details = visual
+                    .rows
+                    .iter()
+                    .filter_map(|row| match row {
+                        BlockRow::Text { name, value } | BlockRow::Meter { name, value, .. } => {
+                            Some(format!("{name}: {value}. "))
+                        }
+                        BlockRow::Chart(_) => None,
+                    })
+                    .collect::<String>();
+                Some((part, area, words, details))
             })
             .collect();
         let top = Level {
@@ -143,10 +153,11 @@ impl CanvasView {
         };
         let parts = (!parts.is_empty()).then(|| {
             tree("canvas-parts", "Parts").children(parts.into_iter().enumerate().map(
-                |(position, (part, area, words))| {
+                |(position, (part, area, words, details))| {
                     let marked = self.selected_part == Some(part);
                     let item = self
                         .item(("part", part.0), &words, area, &top, position + 1)
+                        .aria_description(details)
                         .aria_selected(marked);
                     let item = with_actions(item, cx.weak_entity(), move |view, cx| {
                         view.select(Some(part), cx);
@@ -181,8 +192,14 @@ impl CanvasView {
     fn glance(node: &Node, name: &str) -> String {
         let visual = &node.visual;
         let state = visual.state.as_ref().map(|state| state.text.as_str());
-        let change = visual.change.as_ref().map(|change| change.label.as_str());
-        let parts = [Some(name), visual.detail.as_deref(), change, state];
+        let change = visual.change().map(|change| change.label.as_str());
+        let parts = [
+            Some(name),
+            visual.detail.as_deref(),
+            visual.detail_tail(),
+            change,
+            state,
+        ];
         parts.into_iter().flatten().collect::<Vec<_>>().join(", ")
     }
 
@@ -196,14 +213,18 @@ impl CanvasView {
             // Its values have no unit here to say them with.
             BlockRow::Chart(_) => None,
         });
-        let footer = visual.footer.iter().map(|row| {
+        let footer = visual.footer().iter().map(|row| {
             if row.value.is_empty() {
                 format!("{}. ", row.label)
             } else {
                 format!("{}: {}. ", row.label, row.value)
             }
         });
-        let notes = visual.notes.iter().map(|note| format!("{note}. "));
+        let notes = visual
+            .decoration
+            .iter()
+            .flat_map(|part| &part.notes)
+            .map(|note| format!("{note}. "));
         rows.chain(footer)
             .chain(notes)
             .chain([self.connected_to(index, names)])

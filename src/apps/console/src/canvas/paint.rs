@@ -135,7 +135,7 @@ impl Colors {
 pub(super) struct Texts {
     label: ShapedLine,
     small: ShapedLine,
-    detail: Option<ShapedLine>,
+    detail: Option<(ShapedLine, Option<ShapedLine>)>,
     /// The name and value of each row that has them.
     rows: Vec<Option<(ShapedLine, ShapedLine)>>,
     state: Option<ShapedLine>,
@@ -167,11 +167,14 @@ impl Texts {
         Self {
             label: shape(&node.visual.label, 14., FontWeight::SEMIBOLD, beside),
             small: shape(&node.overview, 22., FontWeight::SEMIBOLD, WIDTH - 68. - 12.),
-            detail: node
-                .visual
-                .detail
-                .as_ref()
-                .map(|text| shape(text, 12., FontWeight::NORMAL, beside)),
+            detail: node.visual.detail.as_ref().map(|text| {
+                let tail = node
+                    .visual
+                    .detail_tail()
+                    .map(|tail| shape(&format!(", {tail}"), 12., FontWeight::NORMAL, beside * 0.6));
+                let room = beside - tail.as_ref().map_or(0., |text| f32::from(text.width));
+                (shape(text, 12., FontWeight::NORMAL, room), tail)
+            }),
             rows: node
                 .visual
                 .rows
@@ -183,7 +186,7 @@ impl Texts {
                     BlockRow::Chart(_) => None,
                 })
                 .collect(),
-            state: if let Some(change) = &node.visual.change {
+            state: if let Some(change) = node.visual.change() {
                 let alarm = node
                     .visual
                     .state
@@ -199,7 +202,7 @@ impl Texts {
             },
             footer: node
                 .visual
-                .footer
+                .footer()
                 .iter()
                 .map(|part| {
                     let value = shape(&part.value, 11., FontWeight::NORMAL, beside * 0.5);
@@ -526,14 +529,15 @@ impl Pen<'_> {
         let bounds = self.bounds;
         self.window.paint_quad(fill(bounds, self.colors.canvas));
         let mut gap = GRID;
-        while gap * self.camera.zoom < GRID * OVERVIEW {
+        let least = GRID * 0.75;
+        while gap * self.camera.zoom < least {
             gap *= 2.;
         }
         let apart = gap * self.camera.zoom;
         let fine = self
             .colors
             .dot
-            .opacity(((apart - GRID * OVERVIEW) / (GRID * (1. - OVERVIEW))).clamp(0., 1.));
+            .opacity(((apart - least) / (GRID - least)).clamp(0., 1.));
         let full = self.colors.dot;
         let start = self.camera.to_canvas(Place::default());
         // Between the grid lines, where blocks have their edges.
@@ -809,7 +813,8 @@ impl Pen<'_> {
         // From far away, trouble shows on the edge as well.
         let alarm =
             state.filter(|state| small && matches!(state.tone, Tone::Warning | Tone::Danger));
-        let (width, edge) = if node.visual.draft || node.visual.change.is_some() {
+        let changed = node.visual.change();
+        let (width, edge) = if node.visual.draft || changed.is_some() {
             (1.5, colors.change)
         } else if selected || current {
             (1.5, colors.focus)
@@ -849,7 +854,7 @@ impl Pen<'_> {
             px(width),
             edge,
             if node.visual.draft
-                || node.visual.change.is_some()
+                || changed.is_some()
                 || state.is_some_and(|state| state.tone == Tone::Busy)
             {
                 BorderStyle::Dashed
@@ -858,7 +863,7 @@ impl Pen<'_> {
             },
         ));
 
-        if node.visual.draft && node.visual.change.is_none() {
+        if node.visual.draft && changed.is_none() {
             let inset = 12. * zoom;
             let at = point(area.right() - inset, area.y + inset);
             let radius = (3. * zoom).max(1.5);
@@ -879,11 +884,19 @@ impl Pen<'_> {
         );
 
         match &texts.detail {
-            Some(detail) => {
+            Some((detail, tail)) => {
                 let place = at(BESIDE_ICON, ICON_CENTRE);
                 self.text(&texts.label, place.x, place.y, colors.ink);
                 let place = at(BESIDE_ICON, ICON_CENTRE + GRID);
                 self.text(detail, place.x, place.y, colors.quiet);
+                if let Some(tail) = tail {
+                    self.text(
+                        tail,
+                        place.x + f32::from(detail.width) * zoom,
+                        place.y,
+                        colors.quiet,
+                    );
+                }
             }
             None => {
                 let place = at(BESIDE_ICON, ICON_CENTRE);
@@ -925,11 +938,11 @@ impl Pen<'_> {
         }
 
         let middle = top + FOOT - GRID * 1.5;
-        if let (Some(change), Some(text)) = (&node.visual.change, &texts.state) {
+        if let (Some(change), Some(text)) = (changed, &texts.state) {
             self.icon(
                 change.icon,
                 at(ICON_CENTRE, middle),
-                ICON * zoom,
+                14. * zoom,
                 colors.change,
             );
             let place = at(BESIDE_ICON, middle);
@@ -951,7 +964,7 @@ impl Pen<'_> {
         }
 
         top += FOOT;
-        for (part, (label, value)) in node.visual.footer.iter().zip(&texts.footer) {
+        for (part, (label, value)) in node.visual.footer().iter().zip(&texts.footer) {
             let inset = (MARGIN * zoom).min(radius);
             if let Some(share) = part.fill.filter(|&share| share > 0.) {
                 let tint = part.tone.map_or(colors.quiet, |tone| colors.tone(tone));
@@ -1039,7 +1052,7 @@ impl Pen<'_> {
             let inset = 14. * zoom;
             let at = point(area.right() - inset, area.y + inset);
             self.mark(at, (6. * zoom).max(1.75), tone);
-        } else if node.visual.change.is_some() {
+        } else if node.visual.change().is_some() {
             let inset = 14. * zoom;
             let at = point(area.right() - inset, area.y + inset);
             self.circle(at, (4. * zoom).max(1.5), colors.change, 0., colors.change);

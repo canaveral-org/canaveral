@@ -180,7 +180,7 @@ async fn a_moved_secret_saves_its_place(cx: &mut TestAppContext) {
     assert_ne!(positions(cx, &screen), before);
     let saved = &saves(&fixture)[0]["places"];
     let kinds: Vec<_> = saved.as_array().unwrap().iter().collect();
-    assert_eq!(kinds.len(), 7, "{saved}");
+    assert_eq!(kinds.len(), 4, "{saved}");
     assert!(
         kinds
             .iter()
@@ -207,7 +207,7 @@ async fn a_new_service_does_not_push_a_secret_away(cx: &mut TestAppContext) {
     press(cx, window, &["down", "enter"]);
     expect(
         &spoken(cx, window),
-        &["New service, Service, Not created yet"],
+        &["New service, Service, New, Not created yet"],
     );
     let after = positions(cx, &screen);
     assert_eq!(after.len(), 8);

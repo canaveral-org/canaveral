@@ -5,17 +5,12 @@ use super::*;
 fn block(cx: &mut TestAppContext, screen: &Entity<ProjectCanvas>, name: &str) -> BlockId {
     cx.update(|cx| {
         let view = screen.read(cx).view().unwrap().read(cx);
-        view.canvas()
-            .display_nodes(Zoom::Normal)
-            .find_map(|block| match block {
-                DisplayNode::Block {
-                    id,
-                    view: BlockView::Known(visual),
-                    ..
-                } if visual.label == name => Some(id),
-                _ => None,
+        (0..100)
+            .map(BlockId)
+            .find(|&id| {
+                matches!(view.canvas().view(id, Zoom::Normal), Some(BlockView::Known(visual)) if visual.label == name)
             })
-            .expect("block is shown")
+            .expect("resource is present on the canvas")
     })
 }
 
@@ -41,6 +36,9 @@ async fn database_blocks_show_only_saved_connections_and_reuse_storage(cx: &mut 
             .collect();
         assert!(lines.contains(&(web, orders)));
         assert!(lines.contains(&(orders, storage)));
+        assert!(canvas
+            .display_nodes(Zoom::Normal)
+            .all(|node| { !matches!(node, DisplayNode::Block { id, .. } if id == storage) }));
         assert!(lines
             .iter()
             .all(|(from, to)| *from != cache && *to != cache));

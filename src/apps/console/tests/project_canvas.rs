@@ -167,6 +167,24 @@ fn positions(cx: &mut TestAppContext, screen: &Entity<ProjectCanvas>) -> Vec<Blo
     })
 }
 
+fn visible_positions(
+    cx: &mut TestAppContext,
+    screen: &Entity<ProjectCanvas>,
+) -> Vec<BlockPosition> {
+    cx.update(|cx| {
+        let canvas = screen.read(cx).view().unwrap().read(cx).canvas();
+        canvas
+            .display_nodes(Zoom::Normal)
+            .filter_map(|node| match node {
+                canaveral_console::canvas::DisplayNode::Block { id, .. } => {
+                    canvas.block_position(id)
+                }
+                _ => None,
+            })
+            .collect()
+    })
+}
+
 #[gpui_kit::test]
 async fn an_admin_sees_the_canvas_first_and_the_list_one_click_away(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
@@ -457,7 +475,15 @@ async fn the_menu_of_a_block_has_only_what_works(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 async fn a_block_chosen_without_a_click_stays_clear_of_its_details(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
-    let (window, _, screen) = on_canvas(cx, &fixture, &Shop::new(12), admin()).await;
+    let mut shop = Shop::new(12);
+    shop.places.extend([
+        json!({ "kind": "service", "id": shop.services[0]["id"], "x": 64, "y": 64 }),
+        json!({ "kind": "service", "id": shop.services[2]["id"], "x": 768, "y": 64 }),
+    ]);
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    gpui_kit::VisualTestContext::from_window(window, cx)
+        .simulate_resize(gpui_kit::size(gpui_kit::px(920.), gpui_kit::px(690.)));
+    settle(cx);
     // How far to the right the selected blocks reach, or all blocks.
     let right = |cx: &mut TestAppContext, selected: bool| {
         cx.update(|cx| {
@@ -765,7 +791,7 @@ async fn a_move_is_saved_and_stays_while_the_project_grows(cx: &mut TestAppConte
     let [first] = &saves(&fixture)[..] else {
         panic!("one move is one save");
     };
-    assert_eq!(first["places"].as_array().unwrap().len(), 12);
+    assert_eq!(first["places"].as_array().unwrap().len(), 7);
 
     let api = &fixture.api;
     api.reply("placeCanvasBlocks", FakeResponse::new(204, Value::Null));
@@ -791,7 +817,7 @@ async fn moves_that_follow_each_other_are_saved_together(cx: &mut TestAppContext
     move_web(cx, &fixture, window, &screen);
     press(cx, window, &["alt-shift-up", "alt-shift-up"]);
     assert_eq!(saves(&fixture), Vec::<Value>::new());
-    let web = positions(cx, &screen)
+    let web = visible_positions(cx, &screen)
         .into_iter()
         .map(|at| json!([at.x.round() as i64, at.y.round() as i64]));
     let mut shown: Vec<_> = web.map(|at| at.to_string()).collect();
@@ -802,7 +828,7 @@ async fn moves_that_follow_each_other_are_saved_together(cx: &mut TestAppContext
     answer_places(&fixture, &json!([]));
     answer_places(&fixture, &json!([]));
     stop_moving(cx);
-    let after = positions(cx, &screen);
+    let after = visible_positions(cx, &screen);
     let after = after
         .iter()
         .map(|at| json!([at.x.round() as i64, at.y.round() as i64]).to_string());
@@ -857,7 +883,7 @@ async fn a_first_move_leaves_what_someone_else_arranged_since(cx: &mut TestAppCo
     stop_moving(cx);
     let first = saves(&fixture)[0]["places"].clone();
     let sent = saves(&fixture).len();
-    assert_eq!(first.as_array().unwrap().len(), 12);
+    assert_eq!(first.as_array().unwrap().len(), 7);
     assert!(spoken(cx, window).contains("is not saved yet"));
 
     // The other person was not cut off, and moved everything but this service.
@@ -875,9 +901,9 @@ async fn a_first_move_leaves_what_someone_else_arranged_since(cx: &mut TestAppCo
     answer_places(&fixture, &json!(both));
     click(cx, window, "save-again");
     let saved = saves(&fixture)[sent..].to_vec();
-    assert_eq!(saved, [json!({ "places": both[11..] })]);
-    let there = positions(cx, &screen).into_iter();
-    assert_eq!(there.filter(|at| at.x > 3_000.).count(), 11);
+    assert_eq!(saved, [json!({ "places": both[theirs.len()..] })]);
+    let there = visible_positions(cx, &screen).into_iter();
+    assert_eq!(there.filter(|at| at.x > 3_000.).count(), theirs.len());
     assert!(!spoken(cx, window).contains("is not saved yet"));
 }
 

@@ -6,8 +6,8 @@ use std::thread;
 use canaveral_console::screens::new_service::NewServiceScreen;
 use canaveral_sdk::testing::FakeRequest;
 use gpui_kit::{
-    point, px, InputEvent as _, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point,
-    ScrollDelta, ScrollEvent,
+    point, px, size, InputEvent as _, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point,
+    ScrollDelta, ScrollEvent, VisualTestContext,
 };
 use serde_json::json;
 
@@ -144,6 +144,56 @@ fn apart(one: BlockPosition, other: BlockPosition) -> f32 {
     (one.x - other.x).abs().max((one.y - other.y).abs())
 }
 
+#[gpui_kit::test]
+async fn canvas_blocks_controls_and_changes_share_the_window_grid(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let shop = Shop::new(3);
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    VisualTestContext::from_window(window, cx).simulate_resize(size(px(1058.), px(690.)));
+    settle(cx);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let canvas = window.find("canvas").bounds();
+        let frame = window.find("work-frame").bounds();
+        let tools = window.find("canvas-tools").bounds();
+        let map = window.find("overview").bounds();
+        let first = screen
+            .read(cx)
+            .view()
+            .unwrap()
+            .read(cx)
+            .block_bounds(BlockId(0))
+            .unwrap();
+        assert_eq!(first.size.width, px(208.));
+        assert_eq!(first.left(), tools.left());
+        assert_eq!(first.left() - canvas.left(), px(16.));
+        assert_eq!(first.top() - canvas.top(), px(64.));
+        assert_eq!(canvas.top(), frame.top() + px(16.));
+        assert_eq!(canvas.bottom(), frame.bottom());
+        assert_eq!(map.left(), tools.left());
+        assert_eq!(map.bottom(), frame.bottom() - px(16.));
+    })
+    .unwrap();
+
+    plan(cx, &fixture, window, &screen, "grid-check");
+    add(cx, window);
+    for beside in [false, true] {
+        if beside {
+            shop.answer_panel(&fixture, 0);
+            choose(cx, window, &screen, web());
+        }
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let canvas = window.find("canvas").bounds();
+            let bar = window.find("canvas-changes").bounds();
+            assert_eq!(bar.top(), canvas.top());
+            assert_eq!(bar.top(), px(64.));
+            assert_eq!(bar.center().x, canvas.center().x);
+        })
+        .unwrap();
+    }
+}
+
 pub fn right_click(cx: &mut TestAppContext, window: AnyWindowHandle, at: Point<Pixels>) {
     cx.update_window(window, |_, window, cx| {
         let down = MouseDownEvent {
@@ -177,7 +227,7 @@ async fn a_new_service_goes_to_the_spot_that_was_chosen(cx: &mut TestAppContext)
     let (at, place) = cx.update(|cx| {
         let view = screen.read(cx).view().unwrap().read(cx);
         let bounds = view.block_bounds(BlockId(0)).unwrap();
-        let zoom = f32::from(bounds.size.width) / 240.;
+        let zoom = f32::from(bounds.size.width) / canaveral_console::kit::measure::CANVAS_BLOCK;
         let at = point(bounds.left(), bounds.bottom() + px(100.));
         let down = f32::from(at.y - bounds.top()) / zoom;
         let y = before[0].y + down;
@@ -188,7 +238,7 @@ async fn a_new_service_goes_to_the_spot_that_was_chosen(cx: &mut TestAppContext)
     assert!(tree.contains("New service"), "{tree}");
     press(cx, window, &["down", "enter"]);
     // Its block is there before anything is typed, and says what it is.
-    assert!(spoken(cx, window).contains("New service, Service, Not created yet"));
+    assert!(spoken(cx, window).contains("New service, Service, New, Not created yet"));
     let coming = positions(cx, &screen);
     assert_eq!(coming.len(), 4);
     assert!(apart(coming[3], place) < 1., "{coming:?} lacks {place:?}");
@@ -296,6 +346,7 @@ async fn a_planned_service_waits_with_the_other_changes(cx: &mut TestAppContext)
     assert!(!tree.contains("blog was not made."), "{tree}");
     assert!(tree.contains("1 change is not applied yet."), "{tree}");
     assert_eq!(positions(cx, &screen).len(), 5);
+    click(cx, window, "review");
     click(cx, window, "take-back");
     assert!(!spoken(cx, window).contains("not applied yet."));
     assert_eq!(positions(cx, &screen), shown, "only the one that is made");
@@ -645,6 +696,7 @@ async fn the_place_of_a_made_service_is_saved_with_the_others(cx: &mut TestAppCo
     stop_moving(cx);
     assert_eq!(saves(&fixture), Vec::<Value>::new(), "it is not made yet");
     let shown = positions(cx, &screen);
+    let visible = visible_positions(cx, &screen);
 
     create(cx, window, &fixture, &mut shop);
     let api = &fixture.api;
@@ -661,7 +713,7 @@ async fn the_place_of_a_made_service_is_saved_with_the_others(cx: &mut TestAppCo
     let place = |place: &Value| [place["x"].as_i64().unwrap(), place["y"].as_i64().unwrap()];
     let mut all: Vec<_> = saved.iter().map(place).collect();
     let whole = |at: &BlockPosition| [at.x.round() as i64, at.y.round() as i64];
-    let mut expected: Vec<_> = shown.iter().map(whole).collect();
+    let mut expected: Vec<_> = visible.iter().map(whole).collect();
     all.sort_unstable();
     expected.sort_unstable();
     assert_eq!(all, expected);

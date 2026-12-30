@@ -218,6 +218,7 @@ async fn a_volume_that_a_service_is_about_to_get_is_not_removed(cx: &mut TestApp
     assert!(drawing.says(cx).contains(WAITS));
     drawing.at_volume(cx);
     assert!(!removes(cx));
+    click(cx, drawing.window, "review");
     click(cx, drawing.window, "take-back");
     drawing.at_volume(cx);
     assert!(removes(cx));
@@ -255,6 +256,7 @@ async fn a_draft_waits_until_the_project_opens_again(cx: &mut TestAppContext) {
     drawing.open_again(cx);
     assert!(drawing.says(cx).contains(WAITS));
     // Taken back, it does not come back.
+    click(cx, window, "review");
     click(cx, window, "take-back");
     drawing.open_again(cx);
     assert!(!drawing.says(cx).contains(WAITS));
@@ -278,6 +280,7 @@ async fn a_draft_taken_back_without_a_connection_does_not_come_back(cx: &mut Tes
     ask_who(cx);
     assert!(drawing.says(cx).contains(WAITS), "it waits all the same");
     assert!(file.exists());
+    click(cx, drawing.window, "review");
     click(cx, drawing.window, "take-back");
     assert!(!drawing.says(cx).contains(WAITS));
     assert!(!file.exists());
@@ -301,6 +304,7 @@ async fn what_someone_else_drew_waits_for_them_alone(cx: &mut TestAppContext) {
     drawing.draw(cx);
     press(cx, drawing.window, &["enter"]);
     assert_eq!(fs::read_to_string(file(ADA)).unwrap(), draft);
+    click(cx, drawing.window, "review");
     click(cx, drawing.window, "take-back");
     assert!(!file(ADA).exists());
     assert_eq!(fs::read_to_string(file(GRACE)).unwrap(), draft);
@@ -547,6 +551,7 @@ async fn a_line_is_taken_away_once_that_is_applied(cx: &mut TestAppContext) {
     assert!(drawing.says(cx).contains(WAITS));
     assert_eq!(drawing.lines(cx), [ConnectionState::Real]);
     // Taken back, the line stays as it is.
+    click(cx, window, "review");
     click(cx, window, "take-back");
     assert!(!drawing.says(cx).contains(WAITS));
 

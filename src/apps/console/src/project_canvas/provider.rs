@@ -13,7 +13,7 @@ use canaveral_sdk::types::Id;
 
 use super::{
     changes::{Change, Ends},
-    layout::{arrange, covers},
+    layout::arrange,
     map::{Line, Map, Thing},
     text,
 };
@@ -104,7 +104,9 @@ fn kind(thing: Thing) -> &'static str {
 #[derive(Default)]
 struct Known {
     map: RefCell<Map>,
+    drawing: RefCell<BTreeMap<Thing, BlockVisual>>,
     things: RefCell<BTreeMap<BlockId, Thing>>,
+    parents: RefCell<BTreeMap<BlockId, BlockId>>,
     /// The connection to Canaveral is lost, so what shows may be old.
     stale: Cell<Option<&'static str>>,
     /// The lines that were handed over to be made or removed, until it is known
@@ -130,11 +132,16 @@ impl Provider for Things {
     fn visual(&self, block: BlockId, _: Zoom) -> BlockVisual {
         let things = self.0.things.borrow();
         let map = self.0.map.borrow();
+        let drawing = self.0.drawing.borrow();
         things
             .get(&block)
-            .and_then(|thing| map.blocks.get(thing))
+            .and_then(|thing| drawing.get(thing).or_else(|| map.blocks.get(thing)))
             .cloned()
             .unwrap_or_default()
+    }
+
+    fn parent(&self, block: BlockId) -> Option<BlockId> {
+        self.0.parents.borrow().get(&block).copied()
     }
 
     fn offers(&self, block: BlockId, action: Action) -> bool {
@@ -349,15 +356,18 @@ impl ProjectBlocks {
         self.ids.get(&thing).copied()
     }
 
+    pub(super) fn is_part(&self, block: BlockId) -> bool {
+        self.known.parents.borrow().contains_key(&block)
+    }
+
     /// Whether what shows may be old. Refresh the view after a change.
     pub fn set_stale_reason(&self, stale: Option<&'static str>) -> bool {
         self.known.stale.replace(stale) != stale
     }
 
     /// Makes the canvas show `map`: what is gone disappears with its lines,
-    /// and every block goes to its saved place. One without stays where it is
-    /// on this canvas, unless a saved place needs the spot. That one and a new
-    /// one get the place that [`arrange`] gives them.
+    /// and every block goes to its saved place. A draft stays where it is
+    /// being edited. Other places are worked out from the whole map.
     pub fn show(
         &mut self,
         map: Map,
@@ -388,20 +398,31 @@ impl ProjectBlocks {
         }
         let mut kept: BTreeMap<_, _> = self
             .all()
+            .filter(|(thing, _)| map.planned.contains(thing))
             .filter_map(|(thing, block)| Some((thing, canvas.block_position(block)?)))
             .collect();
-        // A saved place that comes in may lie under a block that has none, which
-        // then looks for a free one again. The one that is being made stays where
-        // the person who makes it sees it.
-        kept.retain(|thing, at| {
-            map.planned.contains(thing)
-                || saved.contains_key(thing)
-                || !covers(&map, saved, *thing, *at)
-        });
         kept.extend(saved);
-        let places = arrange(&map, &kept);
+        let (drawing, parents) = super::presentation::drawing(&map);
+        if !map.planned.is_empty() {
+            // An unfinished addition takes a free place among the project
+            // blocks. Its own place must not anchor their automatic layout.
+            let mut settled = drawing.clone();
+            settled
+                .blocks
+                .retain(|thing, _| !map.planned.contains(thing));
+            let settled = arrange(&settled, saved);
+            kept.extend(settled);
+        }
+        let mut places = arrange(&drawing, &kept);
+        places.extend(
+            parents
+                .iter()
+                .map(|(part, parent)| (*part, kept.get(part).copied().unwrap_or(places[parent])))
+                .collect::<Vec<_>>(),
+        );
         let lines = map.lines.clone();
         self.known.map.replace(map);
+        self.known.drawing.replace(drawing.blocks);
         for (thing, place) in places {
             if let Some(id) = self.ids.get(&thing) {
                 canvas.place_block(*id, place)?;
@@ -413,6 +434,12 @@ impl ProjectBlocks {
             self.ids.insert(thing, id);
             canvas.observe_block_at(id, kind(thing), place)?;
         }
+        self.known.parents.replace(
+            parents
+                .into_iter()
+                .map(|(part, parent)| (self.ids[&part], self.ids[&parent]))
+                .collect(),
+        );
         for line in lines {
             if self.lines.contains_key(&line) {
                 continue;
@@ -619,6 +646,116 @@ mod tests {
             error.to_string(),
             format!("The block kind {SERVICE:?} is registered twice.")
         );
+    }
+
+    #[test]
+    fn automatic_places_are_the_same_in_every_order_of_the_reads() {
+        use crate::kit::measure::{CANVAS_GRID, CANVAS_START};
+
+        fn id(last: usize) -> Id {
+            format!("00000000-0000-4000-8000-{last:012}")
+                .parse()
+                .unwrap()
+        }
+        let [address, service, database, volume, secret] = [
+            Thing::Route(id(1)),
+            Thing::Service(id(2)),
+            Thing::Database(id(3)),
+            Thing::Volume(id(4)),
+            Thing::Secret(id(5)),
+        ];
+        let things = [address, service, database, volume, secret];
+        let lines = [
+            Line {
+                from: address,
+                to: service,
+            },
+            Line {
+                from: service,
+                to: database,
+            },
+            Line {
+                from: database,
+                to: volume,
+            },
+            Line {
+                from: service,
+                to: secret,
+            },
+        ];
+        let map = |seen: &[Thing]| Map {
+            blocks: seen
+                .iter()
+                .map(|&thing| {
+                    (
+                        thing,
+                        BlockVisual {
+                            label: kind(thing).into(),
+                            ..Default::default()
+                        },
+                    )
+                })
+                .collect(),
+            lines: lines
+                .iter()
+                .copied()
+                .filter(|line| seen.contains(&line.from) && seen.contains(&line.to))
+                .collect(),
+            ..Map::default()
+        };
+        let saved = BTreeMap::from([(database, BlockPosition { x: 437., y: 137. })]);
+        let expected = |saved: &BTreeMap<_, _>| {
+            let (drawing, _) = super::super::presentation::drawing(&map(&things));
+            arrange(&drawing, saved)
+        };
+        let visit = |order: &[Thing]| {
+            for saved in [&BTreeMap::new(), &saved] {
+                let (mut blocks, mut canvas) = ProjectBlocks::canvas();
+                for count in 1..=order.len() {
+                    blocks
+                        .show(map(&order[..count]), saved, &mut canvas)
+                        .unwrap();
+                }
+                let actual: BTreeMap<_, _> = blocks
+                    .all()
+                    .map(|(thing, block)| (thing, canvas.block_position(block).unwrap()))
+                    .collect();
+                let expected = expected(saved);
+                for (thing, place) in &expected {
+                    assert_eq!(&actual[thing], place, "{order:?}");
+                    if let Some(kept) = saved.get(thing) {
+                        assert_eq!(place, kept);
+                    } else {
+                        assert_eq!((place.x % CANVAS_GRID, place.y % CANVAS_GRID), (0., 0.));
+                    }
+                }
+                assert_eq!(actual[&address], actual[&service]);
+                assert_eq!(actual[&volume], actual[&database]);
+                if saved.is_empty() {
+                    assert_eq!(
+                        actual[&address],
+                        BlockPosition {
+                            x: CANVAS_START,
+                            y: CANVAS_START
+                        }
+                    );
+                }
+            }
+        };
+        fn orders(remaining: &mut [Thing], prefix: &mut Vec<Thing>, visit: &impl Fn(&[Thing])) {
+            if remaining.is_empty() {
+                visit(prefix);
+            }
+            for index in 0..remaining.len() {
+                remaining.swap(0, index);
+                prefix.push(remaining[0]);
+                orders(&mut remaining[1..], prefix, visit);
+                prefix.pop();
+                remaining.swap(0, index);
+            }
+        }
+        let mut order = things;
+        orders(&mut order, &mut Vec::new(), &visit);
     }
 
     #[test]

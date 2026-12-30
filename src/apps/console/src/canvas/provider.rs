@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, fmt, num::NonZeroUsize};
+use std::{collections::BTreeMap, fmt, num::NonZeroUsize, rc::Rc};
 
 use super::{RemovalSubmissionId, Rgb, SubmissionId};
 use crate::model::{
@@ -112,18 +112,13 @@ pub struct BlockVisual {
     pub detail: Option<String>,
     /// Shown below the detail, in this order.
     pub rows: Vec<BlockRow>,
-    /// Compact rows presented below the state.
-    pub footer: Vec<BlockFooter>,
-    /// What the outline can describe in addition to the painted rows.
-    pub notes: Vec<String>,
     pub state: Option<BlockState>,
     /// Status indicators beside the state. Active indicators are filled.
     /// If there are more than [`Self::MOST_INDICATORS`], show the count in the state.
     pub indicators: Vec<Tone>,
     /// Not real yet: the block gets a dashed edge.
     pub draft: bool,
-    /// What will change after this draft is applied.
-    pub change: Option<BlockChange>,
+    pub decoration: Option<Rc<BlockDecoration>>,
 }
 
 impl BlockVisual {
@@ -132,6 +127,34 @@ impl BlockVisual {
     pub(crate) fn canvas_height(&self) -> f32 {
         super::scene::height(self)
     }
+
+    pub fn decorate(&mut self) -> &mut BlockDecoration {
+        Rc::make_mut(self.decoration.get_or_insert_with(Default::default))
+    }
+
+    pub fn footer(&self) -> &[BlockFooter] {
+        self.decoration.as_ref().map_or(&[], |part| &part.footer)
+    }
+
+    pub fn change(&self) -> Option<&BlockChange> {
+        self.decoration.as_ref()?.change.as_ref()
+    }
+
+    pub fn detail_tail(&self) -> Option<&str> {
+        self.decoration.as_ref()?.detail_tail.as_deref()
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BlockDecoration {
+    /// Compact rows presented below the state.
+    pub footer: Vec<BlockFooter>,
+    /// What the outline can describe in addition to the painted rows.
+    pub notes: Vec<String>,
+    /// What will change after this draft is applied.
+    pub change: Option<BlockChange>,
+    /// The end of the detail, kept visible when its beginning is long.
+    pub detail_tail: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

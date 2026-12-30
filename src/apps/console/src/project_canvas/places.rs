@@ -41,6 +41,8 @@ struct Move {
 #[derive(Debug, Default)]
 pub struct Places {
     kept: Kept,
+    /// An acknowledged write can be ahead of a list read already in flight.
+    accepted: At,
     moved: BTreeMap<Thing, Move>,
     /// Blocks without a place, which stay where they stand once another one
     /// was moved. Nobody put them there, so any place that someone gives them
@@ -156,7 +158,10 @@ impl Places {
                     });
                     Some((thing, at))
                 });
-                Kept::Here(places.collect())
+                let mut places: At = places.collect();
+                self.accepted.retain(|thing, _| !places.contains_key(thing));
+                places.extend(self.accepted.iter().map(|(thing, at)| (*thing, *at)));
+                Kept::Here(places)
             }
         };
         if let Kept::Here(kept) = &self.kept {
@@ -285,6 +290,7 @@ impl Places {
             self.held.remove(&thing);
             if let Kept::Here(kept) = &mut self.kept {
                 kept.insert(thing, at);
+                self.accepted.insert(thing, at);
             }
         }
     }
@@ -360,6 +366,24 @@ mod tests {
         shown.insert(service(2), at(400., 0.));
         places.moved([service(2)], &shown);
         assert_eq!(places.send(), Some(vec![place(service(2), at(400., 0.))]));
+    }
+
+    #[test]
+    fn an_acknowledged_move_stays_until_the_list_contains_its_place() {
+        let mut places = Places::default();
+        let mut shown = shown();
+        places.read(Some(&[]), &shown);
+        shown.insert(service(1), at(16., 32.));
+        places.moved([service(1)], &shown);
+        assert!(places.send().is_some());
+        places.sent(true);
+        places.read(Some(&[]), &shown);
+        assert_eq!(places.all(), shown);
+
+        let later = at(224., 96.);
+        places.read(Some(&[place(service(1), later)]), &shown);
+        assert_eq!(places.all()[&service(1)], later);
+        assert_eq!(places.all()[&service(2)], shown[&service(2)]);
     }
 
     #[test]

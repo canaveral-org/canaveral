@@ -124,7 +124,11 @@ impl Shop {
             }
             shop.add(index + 1, part, room);
         }
-        assert_eq!(shop.len(), blocks, "the shop has no more parts");
+        while shop.len() < blocks {
+            shop.service("worker", 1);
+            let number = shop.services.len();
+            shop.services.last_mut().unwrap()["spec"]["name"] = json!(format!("worker-{number}"));
+        }
         shop
     }
 

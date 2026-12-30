@@ -188,18 +188,16 @@ impl Connect {
         if let Some(target) = target {
             return Some(scene.route_around(self.from, target, 0., still));
         }
-        let end = match self.pointer {
-            Some(at) => End {
-                at,
-                side: match start.side {
-                    Side::Left => Side::Right,
-                    Side::Right => Side::Left,
-                    Side::Top => Side::Bottom,
-                    Side::Bottom => Side::Top,
-                },
-                block: Rect::between(at, at),
+        let at = self.pointer?;
+        let end = End {
+            at,
+            side: match start.side {
+                Side::Left => Side::Right,
+                Side::Right => Side::Left,
+                Side::Top => Side::Bottom,
+                Side::Bottom => Side::Top,
             },
-            None => return None,
+            block: Rect::between(at, at),
         };
         Some(Route::new(start, end, 0.))
     }

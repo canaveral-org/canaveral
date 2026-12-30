@@ -13,7 +13,7 @@ use canaveral_sdk::types::{
 
 use super::text;
 use crate::{
-    canvas::{BlockRow, BlockState, BlockVisual, Tone},
+    canvas::{BlockChange, BlockRow, BlockState, BlockVisual, Tone},
     model::{
         secrets,
         services::{self, Rest},
@@ -112,7 +112,7 @@ pub struct Map {
 /// The block of a service that is not made yet: what it will be called, the
 /// image once one is known, and how many copies it will have.
 pub fn service_draft(name: &str, image: Option<String>, copies: usize) -> BlockVisual {
-    BlockVisual {
+    let mut block = BlockVisual {
         label: name.into(),
         detail: Some(image.unwrap_or_else(|| text::SERVICE.into())),
         state: Some(text::not_made(copies)),
@@ -120,7 +120,12 @@ pub fn service_draft(name: &str, image: Option<String>, copies: usize) -> BlockV
         indicators: vec![Tone::Idle; copies],
         draft: true,
         ..Default::default()
-    }
+    };
+    block.decorate().change = Some(BlockChange {
+        label: text::DRAFT_NEW.into(),
+        icon: "icons/plus.svg",
+    });
+    block
 }
 
 impl Map {
@@ -129,8 +134,10 @@ impl Map {
         if !self.blocks.keys().any(|thing| saved.contains(thing)) {
             return;
         }
+        let parts = super::presentation::parents(self);
         for (thing, block) in &mut self.blocks {
-            if !saved.contains(thing) && !self.planned.contains(thing) {
+            if !saved.contains(thing) && !self.planned.contains(thing) && !parts.contains_key(thing)
+            {
                 block.rows.push(row(text::NEW_BLOCK, text::NO_PLACE.into()));
             }
         }

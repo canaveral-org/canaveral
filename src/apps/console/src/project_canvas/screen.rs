@@ -409,7 +409,8 @@ impl ProjectCanvas {
             None => self.plan_service(window, cx),
         };
         let thing = Thing::Service(id);
-        let (map, taken) = (self.map(cx), self.shown(cx));
+        let (map, _) = super::presentation::drawing(&self.map(cx));
+        let taken = self.shown(cx);
         let at = at.filter(|at| !covers(&map, &taken, thing, *at));
         self.adding.at = at.map(|at| (id, at));
         self.draw(cx);
@@ -664,7 +665,7 @@ impl ProjectCanvas {
         let canvas = drawn.view.read(cx).canvas();
         let blocks = drawn.blocks.all();
         blocks
-            .filter(|(thing, _)| !self.is_planned(*thing))
+            .filter(|(thing, block)| !self.is_planned(*thing) && !drawn.blocks.is_part(*block))
             .filter_map(|(thing, block)| Some((thing, canvas.block_position(block)?)))
             .collect()
     }
@@ -849,6 +850,7 @@ impl ProjectCanvas {
             map.planned.insert(Thing::Service(id));
         }
         map.mark_new(self.places.saved());
+        self.mark_waiting(&mut map);
         map
     }
 
@@ -923,6 +925,7 @@ impl ProjectCanvas {
             let view = cx.new(|cx| {
                 let mut view = CanvasView::new(canvas, window, cx);
                 view.report_clicks = true;
+                view.start_inset(kit::measure::CANVAS_GRID, kit::measure::CANVAS_START);
                 view
             });
             let events = cx.subscribe_in(&view, window, Self::on_canvas);
@@ -1080,53 +1083,92 @@ impl ProjectCanvas {
         Some(button.into_any_element())
     }
 
-    /// What stands beside the name of the project, at the top.
+    fn views(&self, cx: &Context<Self>) -> AnyElement {
+        kit::views(
+            "views",
+            words::SHOW_AS,
+            [words::CANVAS, words::LIST],
+            usize::from(self.list),
+            cx.listener(|this, chosen: &usize, _, cx| {
+                this.list = *chosen == 1;
+                cx.notify();
+            }),
+        )
+        .into_any_element()
+    }
+
+    /// The switch is beside the drawing, or below the list when it is open.
     pub fn tools(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let canvas = self.shows_canvas(cx);
-        let (organisation, project) = self.place;
-        let navigate = self.navigate.clone();
-        div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_2()
-            .when(self.admin == Some(true) && self.known.is_some(), |bar| {
-                bar.child(kit::views(
-                    "views",
-                    words::SHOW_AS,
-                    [words::CANVAS, words::LIST],
-                    usize::from(self.list),
-                    cx.listener(|this, chosen: &usize, _, cx| {
-                        this.list = *chosen == 1;
-                        cx.notify();
-                    }),
-                ))
-            })
-            .when(canvas, |bar| {
-                bar.child(self.add_button(cx)).child(kit::action(
-                    "show-all",
-                    words::SHOW_ALL,
-                    None,
-                    true,
-                    cx.listener(|this, _, _, cx| {
-                        if let Some(drawn) = &this.drawn {
-                            drawn.view.update(cx, |view, cx| view.fit(cx));
-                        }
-                    }),
-                ))
-            })
-            .when(self.admin == Some(true), |bar| {
-                bar.child(kit::action(
-                    "project-settings",
-                    words::SETTINGS,
-                    None,
-                    true,
-                    move |_, window, cx| {
-                        navigate(Route::Project(organisation, project), window, cx);
-                    },
-                ))
-            })
+        kit::bar("project-views")
+            .when(
+                self.list && self.admin == Some(true) && self.known.is_some(),
+                |bar| bar.child(self.views(cx)),
+            )
             .into_any_element()
+    }
+
+    fn canvas_actions(&self, cx: &Context<Self>) -> AnyElement {
+        let add = cx.listener(|this, _, window, cx| this.add(None, window, cx));
+        let button = if self.has_waiting() {
+            kit::action(
+                ADD,
+                words::NEW,
+                Some(words::NEW_SERVICE.into()),
+                self.can_change(cx),
+                add,
+            )
+            .into_any_element()
+        } else {
+            kit::named_main_action(
+                ADD,
+                words::NEW,
+                words::NEW_SERVICE.into(),
+                self.can_change(cx),
+                add,
+            )
+            .into_any_element()
+        };
+        kit::line("drawing-views", kit::Gap::Small)
+            .child(self.views(cx))
+            .child(button)
+            .into_any_element()
+    }
+
+    fn canvas_tools(view: &Entity<CanvasView>, cx: &App) -> Vec<Vec<kit::canvas_controls::Tool>> {
+        use gpui_kit::assets::IconName;
+        use kit::canvas_controls::Tool;
+        let tool = |id, name, icon, change: fn(&mut CanvasView, &mut Context<CanvasView>)| {
+            let view = view.clone();
+            Tool {
+                id,
+                name,
+                icon,
+                on_press: Rc::new(move |_, cx| view.update(cx, change)),
+            }
+        };
+        let zoom = vec![
+            tool("zoom-in", words::ZOOM_IN, IconName::Plus, |view, cx| {
+                view.zoom_by(1.25, cx)
+            }),
+            tool("zoom-out", words::ZOOM_OUT, IconName::Minus, |view, cx| {
+                view.zoom_by(0.8, cx)
+            }),
+            tool(
+                "show-all",
+                words::SHOW_ALL,
+                IconName::Maximize,
+                CanvasView::fit,
+            ),
+        ];
+        let undo = view.read(cx).canvas().can_undo().then(|| {
+            vec![tool(
+                "undo-canvas",
+                words::UNDO,
+                IconName::Undo,
+                CanvasView::undo,
+            )]
+        });
+        std::iter::once(zoom).chain(undo).collect()
     }
 
     /// Whether the canvas is on screen, and not the list or a message.
@@ -2013,7 +2055,7 @@ impl Render for ProjectCanvas {
             return frame.child(kit::beside(content, None, cx));
         }
         if !canvas {
-            return frame.child(padded(self.rows(cx)));
+            return frame.child(self.tools(cx)).child(padded(self.rows(cx)));
         }
         let frame = frame.children(self.unsaved(cx));
         let low = kit::is_low(window, cx);
@@ -2024,10 +2066,18 @@ impl Render for ProjectCanvas {
             let form = self.form_panel(low, cx);
             let form = div().size_full().flex().justify_center().children(form);
             return frame
-                .child(kit::beside(form, None, cx))
-                .children(self.changes_bar(low, cx));
+                .children(kit::canvas_controls::over_panel(self.floating_changes(cx)))
+                .child(kit::beside(form, None, cx));
         }
         let view = self.canvas(window, cx);
+        let actions = self.canvas_actions(cx);
+        let tools = Self::canvas_tools(&view, cx);
+        let map_height = kit::canvas_controls::map_height(window);
+        let changes = self.floating_changes(cx);
+        if changes.is_none() {
+            view.update(cx, |view, cx| view.set_overlay(None, cx));
+        }
+        let overlay = view.downgrade();
         let focus = view.focus_handle(cx);
         let view = kit::focus_frame(view, &focus, window, cx);
         let view = div()
@@ -2040,7 +2090,7 @@ impl Render for ProjectCanvas {
             && self.narrow_service.is_some()
             && self.selected(cx) == self.narrow_service.map(Thing::Service);
         let waiting = panel_replaces_canvas
-            .then(|| self.changes_bar(low, cx))
+            .then(|| kit::canvas_controls::over_panel(self.floating_changes(cx)))
             .flatten();
         let first = (low && waiting.is_some()).then(|| self.narrow_details.clone());
         let details = self.details(low, first, window, cx);
@@ -2076,11 +2126,21 @@ impl Render for ProjectCanvas {
         }
         if panel_replaces_canvas {
             return frame
-                .child(div().flex_1().min_h_0().flex().children(details))
-                .children(waiting);
+                .children(waiting)
+                .child(div().flex_1().min_h_0().flex().children(details));
         }
-        frame
-            .child(kit::beside(view, details, cx))
-            .children(self.changes_bar(false, cx))
+        let below = changes.is_some()
+            && kit::canvas_controls::actions_below_bar(window, details.is_some(), cx);
+        let drawing = kit::canvas_controls::viewport(
+            view,
+            (actions, below),
+            changes,
+            (tools, map_height),
+            move |bounds, cx| {
+                let _ = overlay.update(cx, |view, cx| view.set_overlay(Some(bounds), cx));
+            },
+            cx,
+        );
+        frame.child(kit::beside(drawing, details, cx))
     }
 }

@@ -353,9 +353,12 @@ impl Scene {
         lane: f32,
         moved: impl Fn(Item) -> Place,
     ) -> Route {
-        let blocks = self.nodes.iter().enumerate().filter_map(|(index, node)| {
-            (index != start.node && index != end.node).then(|| node.area.moved(moved(node.id)))
-        });
+        let blocks = self
+            .nodes
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| *index != start.node && *index != end.node)
+            .map(|(_, node)| node.area.moved(moved(node.id)));
         super::routing::route(self.end(start, &moved), self.end(end, &moved), lane, blocks)
     }
 
@@ -374,7 +377,7 @@ pub(super) fn height(visual: &BlockVisual) -> f32 {
     let rows: f32 = visual.rows.iter().map(row_height).sum();
     HEAD + FOOT
         + if rows > 0. { rows + PAD } else { 0. }
-        + measure::CANVAS_PART_ROW * visual.footer.len() as f32
+        + measure::CANVAS_PART_ROW * visual.footer().len() as f32
 }
 
 /// A block that is on no canvas, for a picture of it.

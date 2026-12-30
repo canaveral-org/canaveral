@@ -120,7 +120,7 @@ impl CanvasView {
     }
 
     fn block_entries(&self, id: BlockId) -> Vec<Vec<Entry>> {
-        let Some(node) = self.scene.node(id) else {
+        let Some(node) = self.scene.node_for(id) else {
             return Vec::new();
         };
         let offered = |action, label: &str| {
@@ -131,7 +131,7 @@ impl CanvasView {
             if entry.answer.is_err() {
                 return Some(entry);
             }
-            let starts = node.dots.iter().filter(|dot| dot.starts);
+            let starts = node.dots.iter().filter(|dot| dot.starts && dot.block == id);
             let mut answers = starts.map(|dot| self.canvas.may_start(dot.block, &dot.port));
             let answer = match answers.next() {
                 Some(Err(_)) if answers.any(|answer| answer.is_ok()) => Ok(()),
@@ -199,9 +199,12 @@ impl CanvasView {
             (Subject::Line(line.id), self.camera.to_view(along))
         } else if let Some(node) = block.and_then(|id| self.scene.node(id)) {
             let below = point(node.area.x, node.area.bottom());
-            let subject = self
-                .selected_part
-                .map_or_else(|| Subject::of(node.id), Subject::Block);
+            let subject = if let Some(line) = self.selected_line {
+                Subject::Line(line)
+            } else {
+                self.selected_part
+                    .map_or_else(|| Subject::of(node.id), Subject::Block)
+            };
             (subject, self.camera.to_view(below))
         } else {
             (Subject::Spot(self.camera.to_canvas(middle)), middle)
@@ -320,7 +323,10 @@ impl CanvasView {
         match &self.menu {
             Some((Subject::Block(id), _)) => self.scene.node_for(*id).is_some(),
             Some((Subject::Group(id), _)) => self.scene.node(Item::Group(*id)).is_some(),
-            Some((Subject::Line(id), _)) => self.scene.lines.iter().any(|line| line.id == *id),
+            Some((Subject::Line(id), _)) => {
+                self.scene.lines.iter().any(|line| line.id == *id)
+                    || self.scene.inner.iter().any(|line| line.0 == *id)
+            }
             Some((Subject::Spot(_), _)) | None => true,
         }
     }
