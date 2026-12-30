@@ -15,6 +15,7 @@ pub mod compatibility;
 #[path = "../../storage/model/text/databases.rs"]
 pub mod databases;
 pub mod dialogs;
+pub mod frame;
 #[path = "../../cluster/model/text/installation.rs"]
 pub mod installation;
 #[path = "../../cluster/model/text/map.rs"]

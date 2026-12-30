@@ -166,7 +166,9 @@ impl Client {
                         .and_then(|value| value.to_str().ok())
                         .and_then(|value| value.parse::<u64>().ok())
                         .unwrap_or(60);
-                    return Err(Error::RateLimited(Duration::from_secs(seconds.max(1))));
+                    return Err(Error::RateLimited(Duration::from_secs(
+                        seconds.clamp(1, canaveral_domain::tunnel::MAX_PROVIDER_RETRY_SECONDS),
+                    )));
                 }
                 _ if status.is_server_error() || status == StatusCode::REQUEST_TIMEOUT => {
                     return Err(Error::Unavailable)

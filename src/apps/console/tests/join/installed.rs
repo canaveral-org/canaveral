@@ -1,3 +1,4 @@
+use canaveral_console::model::text::dialogs;
 use canaveral_sdk::{
     generate_credential, types::JoinTokenState, Body, CredentialKind, ListOptions, Uuid,
 };
@@ -46,6 +47,14 @@ async fn an_operator_issues_and_withdraws_a_real_join_token(cx: &mut TestAppCont
     let token = &active[0];
     assert_eq!(token.name.as_deref(), Some("Fixture token"));
     assert_eq!(token.state, JoinTokenState::Available);
+    // A real join string is long, so the button is below the fold of the dialog.
+    for _ in 0..8 {
+        if common::focused(cx, window) == dialogs::SAVED_IT {
+            break;
+        }
+        common::press(cx, window, &["tab"]);
+    }
+    assert_eq!(common::walk::hidden_focus(cx, window), None);
     click(cx, window, "saved");
     shows(cx, window, token.name.as_deref().unwrap());
     click_far(cx, window, format!("revoke-{}", token.id));

@@ -154,6 +154,10 @@ fn answer_new_service(fixture: &Fixture) {
     fixture.api.reply("getServiceMetrics", used);
     fixture.answer_no_choice();
     fixture.answer_services();
+    fixture.api.reply(
+        "listProjectMembers",
+        FakeResponse::new(200, common::project_members()),
+    );
     let starting = running_service(SERVICE, "shop", 1, Vec::new(), Some(Vec::new()));
     let answer = FakeResponse::new(200, starting);
     fixture.api.reply("getService", answer);
@@ -255,6 +259,17 @@ async fn a_service_is_created_from_an_image_and_watched(cx: &mut TestAppContext)
     spoken(cx, window);
     settle(cx);
 
+    let operations = common::operations(&fixture);
+    let request = |name| {
+        operations
+            .iter()
+            .position(|operation| *operation == name)
+            .unwrap()
+    };
+    assert!(
+        request("createService") < request("listProjectMembers"),
+        "the panel reads members after creation"
+    );
     let created = &sent(&fixture, "createService")[0];
     let digest = found_image(json!([]))["image"]["digest"].clone();
     assert_eq!(

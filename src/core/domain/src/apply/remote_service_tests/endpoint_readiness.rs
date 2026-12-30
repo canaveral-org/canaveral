@@ -384,6 +384,7 @@ impl Published {
                     observations,
                     challenge_ack: None,
                     serves_https,
+                    connector_ready: None,
                 },
             ),
         );

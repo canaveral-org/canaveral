@@ -1589,6 +1589,14 @@ enum EncodedCommand {
     FenceRemovedIngress {
         fence_removed_ingress: RuleCommand,
     },
+    // Schema 98 combines rolling replacements and paused microVM settings.
+    ServiceRollouts {
+        service_rollouts: RuleCommand,
+    },
+    // The earlier rollout envelope keeps its original pause rules.
+    ServiceSteps {
+        service_steps: RuleCommand,
+    },
     PausedSettings {
         paused_settings: RuleCommand,
     },
@@ -1743,6 +1751,16 @@ impl From<EncodedCommand> for Prepared {
                 command: Box::new(fence_removed_ingress.command),
                 forwarded_by: fence_removed_ingress.forwarded_by,
                 rules: CommandRules::FenceRemovedIngress,
+            },
+            EncodedCommand::ServiceRollouts { service_rollouts } => Self::Command {
+                command: Box::new(service_rollouts.command),
+                forwarded_by: service_rollouts.forwarded_by,
+                rules: CommandRules::ServiceRollouts,
+            },
+            EncodedCommand::ServiceSteps { service_steps } => Self::Command {
+                command: Box::new(service_steps.command),
+                forwarded_by: service_steps.forwarded_by,
+                rules: CommandRules::ServiceSteps,
             },
             EncodedCommand::PausedSettings { paused_settings } => Self::Command {
                 command: Box::new(paused_settings.command),
@@ -1925,6 +1943,26 @@ impl From<Prepared> for EncodedCommand {
                 rules: CommandRules::FenceRemovedIngress,
             } => Self::FenceRemovedIngress {
                 fence_removed_ingress: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::ServiceRollouts,
+            } => Self::ServiceRollouts {
+                service_rollouts: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::ServiceSteps,
+            } => Self::ServiceSteps {
+                service_steps: RuleCommand {
                     forwarded_by,
                     command: *command,
                 },

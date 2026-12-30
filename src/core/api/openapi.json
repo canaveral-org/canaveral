@@ -186,7 +186,8 @@
                         "ingress_project_address",
                         "ingress_address_denied",
                         "hostname_reserved",
-                        "hostname_invalid"
+                        "hostname_invalid",
+                        "tunnel_provider_configuration_invalid"
                       ]
                     },
                     "status": {
@@ -213,7 +214,9 @@
                     "code": {
                       "enum": [
                         "unauthenticated",
-                        "invalid_credentials"
+                        "invalid_credentials",
+                        "client_device_sign_in",
+                        "client_device_revoked"
                       ]
                     },
                     "status": {
@@ -246,6 +249,8 @@
                         "recovery_key_signature_invalid",
                         "permission_denied",
                         "ingress_port_not_delegated",
+                        "tunnel_provider_key_denied",
+                        "tunnel_hostname_not_delegated",
                         "client_port_closed",
                         "priority_level_not_allowed"
                       ]
@@ -434,6 +439,13 @@
                         "ingress_claim_stale",
                         "hostname_already_claimed",
                         "hostname_unavailable",
+                        "tunnel_provider_missing",
+                        "tunnel_provider_in_use",
+                        "tunnel_scope_changed",
+                        "tunnel_delegation_conflict",
+                        "tunnel_organisation_inactive",
+                        "tunnel_no_eligible_node",
+                        "tunnel_connector_conflict",
                         "hostname_proof_stale",
                         "hostname_limit",
                         "hostname_connection_limit",
@@ -447,6 +459,7 @@
                         "hostname_address_source_unconfirmed",
                         "hostname_address_source_mismatch",
                         "hostname_address_target_unavailable",
+                        "hostname_address_tunnel",
                         "hostname_address_in_use",
                         "recovery_key_nonce_used",
                         "volume_snapshot_in_progress",
@@ -459,7 +472,8 @@
                         "volume_moving",
                         "volume_move_refused",
                         "volume_move_finished",
-                        "no_eligible_node"
+                        "no_eligible_node",
+                        "client_device_limit"
                       ]
                     },
                     "status": {
@@ -668,7 +682,8 @@
                   "properties": {
                     "code": {
                       "enum": [
-                        "upgrade_required"
+                        "upgrade_required",
+                        "client_device_required"
                       ]
                     },
                     "status": {
@@ -833,7 +848,8 @@
                         "model_publisher_unavailable",
                         "client_no_healthy_copy",
                         "client_host_unreachable",
-                        "client_copy_lost"
+                        "client_copy_lost",
+                        "client_history_unavailable"
                       ]
                     },
                     "status": {
@@ -892,6 +908,48 @@
       }
     },
     "schemas": {
+      "AbandonedTunnel": {
+        "additionalProperties": false,
+        "properties": {
+          "records": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "hostname": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "intent": {
+                  "$ref": "#/components/schemas/Id"
+                }
+              },
+              "required": [
+                "hostname",
+                "id",
+                "intent"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "tunnelId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "tunnelId",
+          "records"
+        ],
+        "type": "object"
+      },
       "AccessibilityAct": {
         "additionalProperties": false,
         "properties": {
@@ -2473,6 +2531,232 @@
         ],
         "type": "object"
       },
+      "ClientDevice": {
+        "additionalProperties": false,
+        "properties": {
+          "createdAt": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "expiresAt": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "lastUsedAt": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "platform": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "platform",
+          "createdAt",
+          "lastUsedAt",
+          "expiresAt"
+        ],
+        "type": "object"
+      },
+      "ClientDeviceList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ClientDevice"
+            },
+            "maxItems": 32,
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "ClientDeviceRegistration": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "newRegistration": {
+            "type": "boolean"
+          },
+          "platform": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "token": {
+            "format": "password",
+            "maxLength": 54,
+            "minLength": 54,
+            "pattern": "^cnv_device_[A-Za-z0-9_-]{43}$",
+            "type": "string",
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "name",
+          "platform",
+          "token",
+          "newRegistration"
+        ],
+        "type": "object"
+      },
+      "ClientHistoryPage": {
+        "additionalProperties": false,
+        "properties": {
+          "historyTruncated": {
+            "description": "The project has discarded earlier records, or this is a personal page limited to retained records.",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ClientHistoryRow"
+            },
+            "type": "array"
+          },
+          "nextBefore": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ClientHistoryPosition"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "nextBefore",
+          "historyTruncated"
+        ],
+        "type": "object"
+      },
+      "ClientHistoryPosition": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          }
+        },
+        "required": [
+          "at",
+          "id"
+        ],
+        "type": "object"
+      },
+      "ClientHistoryRow": {
+        "additionalProperties": false,
+        "properties": {
+          "attempts": {
+            "description": "Refused connection attempts combined in this minute.",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "bytesFromClient": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "bytesToClient": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "deviceId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Id"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "endReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "endedAt": {
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "port": {
+            "type": "string"
+          },
+          "principal": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/Id"
+              },
+              "kind": {
+                "enum": [
+                  "account",
+                  "project_key"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "id"
+            ],
+            "type": "object"
+          },
+          "project": {
+            "$ref": "#/components/schemas/ProjectScope"
+          },
+          "serviceId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "startedAt": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "project",
+          "principal",
+          "deviceId",
+          "serviceId",
+          "port",
+          "startedAt",
+          "endedAt",
+          "bytesFromClient",
+          "bytesToClient",
+          "endReason"
+        ],
+        "type": "object"
+      },
       "CommandId": {
         "additionalProperties": false,
         "properties": {
@@ -2605,6 +2889,30 @@
           "failure",
           "stdout",
           "stderr"
+        ],
+        "type": "object"
+      },
+      "ConfigureTunnelInput": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/TunnelAccount"
+          },
+          "expectedRevision": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "key": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "type": "string",
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "account",
+          "expectedRevision",
+          "key"
         ],
         "type": "object"
       },
@@ -4616,8 +4924,16 @@
           "hostname_reserved",
           "hostname_verification_limited",
           "hostname_invalid",
+          "tunnel_provider_configuration_invalid",
           "hostname_already_claimed",
           "hostname_unavailable",
+          "tunnel_provider_missing",
+          "tunnel_provider_in_use",
+          "tunnel_scope_changed",
+          "tunnel_delegation_conflict",
+          "tunnel_organisation_inactive",
+          "tunnel_no_eligible_node",
+          "tunnel_connector_conflict",
           "hostname_proof_stale",
           "hostname_limit",
           "hostname_connection_limit",
@@ -4631,6 +4947,7 @@
           "hostname_address_source_unconfirmed",
           "hostname_address_source_mismatch",
           "hostname_address_target_unavailable",
+          "hostname_address_tunnel",
           "hostname_address_in_use",
           "ingress_invalid",
           "ingress_already_published",
@@ -4641,6 +4958,8 @@
           "ingress_project_address",
           "ingress_address_denied",
           "ingress_port_not_delegated",
+          "tunnel_provider_key_denied",
+          "tunnel_hostname_not_delegated",
           "ingress_port_taken",
           "ingress_route_limit",
           "ingress_listener_limit",
@@ -4794,6 +5113,11 @@
           "hostname_wrapping_key_unavailable",
           "priority_level_not_allowed",
           "client_port_closed",
+          "client_history_unavailable",
+          "client_device_limit",
+          "client_device_required",
+          "client_device_sign_in",
+          "client_device_revoked",
           "client_no_healthy_copy",
           "client_host_unreachable",
           "client_copy_lost",
@@ -6398,6 +6722,141 @@
         },
         "required": [
           "reason"
+        ],
+        "type": "object"
+      },
+      "ManagedTunnelStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TunnelAccount"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "connectors": {
+            "items": {
+              "properties": {
+                "node": {
+                  "properties": {
+                    "incarnation": {
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "nodeId": {
+                      "$ref": "#/components/schemas/Id"
+                    }
+                  },
+                  "required": [
+                    "nodeId",
+                    "incarnation"
+                  ],
+                  "type": "object"
+                },
+                "ready": {
+                  "type": "boolean"
+                },
+                "stopping": {
+                  "type": "boolean"
+                },
+                "until": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "node",
+                "until",
+                "ready",
+                "stopping"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "delegations": {
+            "items": {
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "project": {
+                  "properties": {
+                    "organisationId": {
+                      "$ref": "#/components/schemas/Id"
+                    },
+                    "projectId": {
+                      "$ref": "#/components/schemas/Id"
+                    }
+                  },
+                  "required": [
+                    "organisationId",
+                    "projectId"
+                  ],
+                  "type": "object"
+                },
+                "suffix": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "project",
+                "name",
+                "suffix"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "hostnames": {
+            "items": {
+              "properties": {
+                "generation": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "hostname": {
+                  "type": "string"
+                },
+                "reason": {
+                  "$ref": "#/components/schemas/TunnelWait"
+                },
+                "routeId": {
+                  "$ref": "#/components/schemas/Id"
+                }
+              },
+              "required": [
+                "hostname",
+                "routeId",
+                "generation",
+                "reason"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "httpsEndsAtProvider": {
+            "type": "boolean"
+          },
+          "keyRevision": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "securityNotice": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "httpsEndsAtProvider",
+          "keyRevision",
+          "securityNotice",
+          "hostnames",
+          "connectors",
+          "delegations"
         ],
         "type": "object"
       },
@@ -9195,7 +9654,8 @@
           "scaling_down",
           "stopping",
           "stopped",
-          "placement_blocked"
+          "placement_blocked",
+          "changing"
         ]
       },
       "PermanentContainer": {
@@ -9457,6 +9917,7 @@
         "type": "object"
       },
       "PermanentReplicaReport": {
+        "description": "The newest report of one copy. Its generation names the settings the copy runs. A copy that a later change leaves as it is shows the current generation.",
         "properties": {
           "exits": {
             "maximum": 4294967295,
@@ -10916,6 +11377,19 @@
           "meshPublicKey",
           "endpoints",
           "revision"
+        ],
+        "type": "object"
+      },
+      "PublishTunneledHostnameInput": {
+        "additionalProperties": false,
+        "properties": {
+          "routeGeneration": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "routeGeneration"
         ],
         "type": "object"
       },
@@ -13492,6 +13966,88 @@
         ],
         "type": "object"
       },
+      "TunnelAccount": {
+        "additionalProperties": false,
+        "properties": {
+          "accountId": {
+            "pattern": "^[a-f0-9]{32}$",
+            "type": "string"
+          },
+          "keyKind": {
+            "enum": [
+              "user",
+              "account"
+            ],
+            "type": "string"
+          },
+          "zoneId": {
+            "pattern": "^[a-f0-9]{32}$",
+            "type": "string"
+          },
+          "zoneName": {
+            "maxLength": 253,
+            "type": "string"
+          }
+        },
+        "required": [
+          "accountId",
+          "zoneId",
+          "zoneName",
+          "keyKind"
+        ],
+        "type": "object"
+      },
+      "TunnelDelegationInput": {
+        "additionalProperties": false,
+        "properties": {
+          "allowed": {
+            "type": "boolean"
+          },
+          "name": {
+            "maxLength": 253,
+            "type": "string"
+          },
+          "organisationId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "projectId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "suffix": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "organisationId",
+          "projectId",
+          "name",
+          "suffix",
+          "allowed"
+        ],
+        "type": "object"
+      },
+      "TunnelWait": {
+        "description": "The hostname's publication state or the reason that publication has paused.\n\n- `tunnel_pending` means the provider tunnel is being created.\n- `token_pending` means Canaveral is waiting for the connector token.\n- `connector_pending` means no eligible connector is ready yet.\n- `only_one_connector` means one connector is serving the hostname.\n- `origin_pending` means no private ingress origin for this hostname is ready.\n- `routes_pending` means the provider has yet to confirm the hostname's route.\n- `dns_pending` means the provider has yet to confirm the DNS record.\n- `dns_occupied` means a DNS record already exists at this name. Canaveral preserves existing records. Remove or rename the record before publishing can continue.\n- `provider_unavailable` means the provider API did not answer successfully.\n- `provider_rate_limited` means the provider has asked Canaveral to wait before retrying.\n- `provider_key_denied` means the provider refused the configured key or its permissions.\n- `provider_ownership_changed` means a previously managed provider object no longer matches Canaveral's recorded ownership.\n- `provider_configuration_invalid` means the configured account or zone could not be used.\n- `secret_unavailable` means control could not open the provider key or connector token.\n- `withdrawing` means local access is closing or provider cleanup is still underway.\n- `active` means the hostname is serving through two ready connectors.\n",
+        "enum": [
+          "tunnel_pending",
+          "token_pending",
+          "connector_pending",
+          "only_one_connector",
+          "origin_pending",
+          "routes_pending",
+          "dns_pending",
+          "dns_occupied",
+          "provider_unavailable",
+          "provider_rate_limited",
+          "provider_key_denied",
+          "provider_ownership_changed",
+          "provider_configuration_invalid",
+          "secret_unavailable",
+          "withdrawing",
+          "active"
+        ],
+        "type": "string"
+      },
       "UnwritableFolder": {
         "properties": {
           "folder": {
@@ -15170,6 +15726,82 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/accounts/{accountId}/devices/{deviceId}": {
+      "delete": {
+        "operationId": "removeAccountClientDevice",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The removed device can no longer reach service ports."
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Remove another person's device as an operator",
+        "x-authorization": [
+          {
+            "action": "manage_cluster",
+            "actors": [
+              "operator"
+            ],
+            "scope": "visible"
+          }
+        ],
+        "x-domain-binding": "Mutation::RemoveClientDevice"
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "accountId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        },
+        {
+          "in": "path",
+          "name": "deviceId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        }
+      ]
+    },
     "/auth/sessions/current": {
       "delete": {
         "operationId": "signOut",
@@ -16978,6 +17610,364 @@
         "x-domain-binding": "Mutation::ChangeSetting"
       }
     },
+    "/installation/tunnel": {
+      "delete": {
+        "operationId": "removeTunnelProvider",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "description": "Stop publishing locally and give up ownership of provider resources without deleting them.",
+            "in": "query",
+            "name": "leaveProviderRecords",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AbandonedTunnel"
+                }
+              }
+            },
+            "description": "Provider resources that can remain"
+          },
+          "204": {
+            "description": "Accepted"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "410": {
+            "$ref": "#/components/responses/Problem410"
+          },
+          "412": {
+            "$ref": "#/components/responses/Problem412"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "428": {
+            "$ref": "#/components/responses/Problem428"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Remove a tunnel provider",
+        "x-authorization": [
+          {
+            "action": "configure_ingress",
+            "actors": [
+              "operator"
+            ],
+            "scope": "installation"
+          }
+        ],
+        "x-domain-binding": "Mutation::Tunnel"
+      },
+      "get": {
+        "description": "Visitor HTTPS ends at the provider, which can read the traffic.",
+        "operationId": "getTunnel",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManagedTunnelStatus"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "410": {
+            "$ref": "#/components/responses/Problem410"
+          },
+          "412": {
+            "$ref": "#/components/responses/Problem412"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "428": {
+            "$ref": "#/components/responses/Problem428"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Read the tunnel provider, delegated names and status",
+        "x-authorization": [
+          {
+            "action": "configure_ingress",
+            "actors": [
+              "operator"
+            ],
+            "scope": "installation"
+          }
+        ],
+        "x-domain-binding": "QueryKind::Tunnel(Operator)"
+      },
+      "put": {
+        "description": "Visitor HTTPS ends at the provider, which can read the traffic.",
+        "operationId": "configureTunnel",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfigureTunnelInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Accepted"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "410": {
+            "$ref": "#/components/responses/Problem410"
+          },
+          "412": {
+            "$ref": "#/components/responses/Problem412"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "428": {
+            "$ref": "#/components/responses/Problem428"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Configure the Cloudflare Tunnel provider or replace its API token",
+        "x-authorization": [
+          {
+            "action": "configure_ingress",
+            "actors": [
+              "operator"
+            ],
+            "scope": "installation"
+          }
+        ],
+        "x-domain-binding": "Mutation::Tunnel"
+      }
+    },
+    "/installation/tunnel/delegations": {
+      "put": {
+        "operationId": "setTunnelDelegation",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TunnelDelegationInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Accepted"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "410": {
+            "$ref": "#/components/responses/Problem410"
+          },
+          "412": {
+            "$ref": "#/components/responses/Problem412"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "428": {
+            "$ref": "#/components/responses/Problem428"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Grant or revoke a tunnel hostname or suffix for a project",
+        "x-authorization": [
+          {
+            "action": "configure_ingress",
+            "actors": [
+              "operator"
+            ],
+            "scope": "installation"
+          }
+        ],
+        "x-domain-binding": "Mutation::Tunnel"
+      }
+    },
     "/join-tokens": {
       "get": {
         "operationId": "listJoinTokens",
@@ -17406,6 +18396,222 @@
           }
         ],
         "x-domain-binding": "Mutation::EditMe"
+      }
+    },
+    "/me/devices": {
+      "get": {
+        "operationId": "listClientDevices",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientDeviceList"
+                }
+              }
+            },
+            "description": "The account's devices"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "List the devices of the signed-in person",
+        "x-authorization": [
+          {
+            "action": "read_me",
+            "actors": [
+              "operator",
+              "organisation_owner",
+              "project_admin",
+              "member",
+              "foreign_organisation_owner"
+            ],
+            "scope": "visible"
+          }
+        ],
+        "x-domain-binding": "QueryKind::ClientDevices"
+      }
+    },
+    "/me/devices/{deviceId}": {
+      "delete": {
+        "operationId": "removeClientDevice",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The removed device can no longer reach service ports."
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Remove one of the signed-in person's devices",
+        "x-authorization": [
+          {
+            "action": "edit_me",
+            "actors": [
+              "operator",
+              "organisation_owner",
+              "project_admin",
+              "member",
+              "foreign_organisation_owner"
+            ],
+            "scope": "visible"
+          }
+        ],
+        "x-domain-binding": "Mutation::RemoveClientDevice"
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "deviceId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        }
+      ],
+      "put": {
+        "description": "Register a new device only after a recent sign-in, or prove possession of a device's existing credential. A sign-in binds to one device.",
+        "operationId": "bindClientDevice",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClientDeviceRegistration"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "This sign-in is bound to the device."
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Bind this sign-in to a device",
+        "x-authorization": [
+          {
+            "action": "edit_me",
+            "actors": [
+              "operator",
+              "organisation_owner",
+              "project_admin",
+              "member",
+              "foreign_organisation_owner"
+            ],
+            "scope": "visible"
+          }
+        ],
+        "x-domain-binding": "Mutation::BindClientDevice"
       }
     },
     "/me/password": {
@@ -23045,6 +24251,198 @@
         ],
         "x-domain-binding": "Mutation::PlaceCanvasBlocks"
       }
+    },
+    "/organisations/{organisationId}/projects/{projectId}/client-connections": {
+      "get": {
+        "description": "Older rows are discarded after 90 days or when the project exceeds 10,000 rows. Use both fields of nextBefore for the next page. A personal page reports the retention limit without disclosing any other person's traffic.",
+        "operationId": "listProjectClientHistory",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "beforeTime",
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "beforeId",
+            "schema": {
+              "$ref": "#/components/schemas/Id"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientHistoryPage"
+                }
+              }
+            },
+            "description": "The requested page of connections"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "List private service connections in the project as an admin",
+        "x-authorization": [
+          {
+            "action": "read_client_history",
+            "actors": [
+              "project_admin"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "QueryKind::ClientHistory"
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/organisationId"
+        },
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        }
+      ]
+    },
+    "/organisations/{organisationId}/projects/{projectId}/client-connections/mine": {
+      "get": {
+        "description": "Older rows are discarded after 90 days or when the project exceeds 10,000 rows. Use both fields of nextBefore for the next page. A personal page reports the retention limit without disclosing any other person's traffic.",
+        "operationId": "listOwnClientHistory",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "beforeTime",
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "beforeId",
+            "schema": {
+              "$ref": "#/components/schemas/Id"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientHistoryPage"
+                }
+              }
+            },
+            "description": "The requested page of connections"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "List your private service connections in this project",
+        "x-authorization": [
+          {
+            "action": "read_me",
+            "actors": [
+              "operator",
+              "organisation_owner",
+              "project_admin",
+              "member",
+              "foreign_organisation_owner"
+            ],
+            "scope": "visible"
+          }
+        ],
+        "x-domain-binding": "QueryKind::ClientHistory"
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/organisationId"
+        },
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        }
+      ]
     },
     "/organisations/{organisationId}/projects/{projectId}/databases": {
       "get": {
@@ -28913,6 +30311,291 @@
         "x-domain-binding": "Mutation::PublishIngress"
       }
     },
+    "/organisations/{organisationId}/projects/{projectId}/routes/{resourceId}/tunnel": {
+      "delete": {
+        "operationId": "withdrawTunneledHostname",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Accepted"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "410": {
+            "$ref": "#/components/responses/Problem410"
+          },
+          "412": {
+            "$ref": "#/components/responses/Problem412"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "428": {
+            "$ref": "#/components/responses/Problem428"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Withdraw the tunnel publication of a route",
+        "x-authorization": [
+          {
+            "action": "publish_ingress",
+            "actors": [
+              "project_admin"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "Mutation::Tunnel"
+      },
+      "get": {
+        "description": "Visitor HTTPS ends at the provider, which can read the traffic.",
+        "operationId": "getTunneledHostname",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManagedTunnelStatus"
+                }
+              }
+            },
+            "description": "Success",
+            "headers": {
+              "ETag": {
+                "description": "Publication claim generation.",
+                "required": true,
+                "schema": {
+                  "pattern": "^\"[1-9][0-9]*\"$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "410": {
+            "$ref": "#/components/responses/Problem410"
+          },
+          "412": {
+            "$ref": "#/components/responses/Problem412"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "428": {
+            "$ref": "#/components/responses/Problem428"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          },
+          {
+            "projectKey": []
+          }
+        ],
+        "summary": "Read the tunnel publication status of a route",
+        "x-authorization": [
+          {
+            "action": "read_permanent",
+            "actors": [
+              "project_admin",
+              "project_key"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "QueryKind::Tunnel(Publication)"
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/organisationId"
+        },
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        },
+        {
+          "in": "path",
+          "name": "resourceId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        }
+      ],
+      "put": {
+        "description": "Visitor HTTPS ends at the provider, which can read the traffic.",
+        "operationId": "publishTunneledHostname",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishTunneledHostnameInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Accepted"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "410": {
+            "$ref": "#/components/responses/Problem410"
+          },
+          "412": {
+            "$ref": "#/components/responses/Problem412"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "428": {
+            "$ref": "#/components/responses/Problem428"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Publish a public HTTPS route through the tunnel",
+        "x-authorization": [
+          {
+            "action": "publish_ingress",
+            "actors": [
+              "project_admin"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "Mutation::Tunnel"
+      }
+    },
     "/organisations/{organisationId}/projects/{projectId}/secrets": {
       "get": {
         "description": "Returns names and versions, and which removed machines received the current value. A stolen or lost machine counts only once an operator has removed it. No request returns a value. Only a project admin and a key with the secret:write action see that a secret exists.",
@@ -30342,15 +32025,25 @@
     },
     "/organisations/{organisationId}/projects/{projectId}/services/{resourceId}/ports/{portName}/connect": {
       "get": {
-        "description": "Negotiate canaveral.connect.v1. Each WebSocket carries one TCP connection to one\nhealthy copy of exactly this service, on a port whose clients field is true. The API\nchecks access, picks a copy and connects to it before it accepts the upgrade, so\nevery refusal is a plain HTTP problem: client_port_closed, client_no_healthy_copy,\nclient_host_unreachable, client_connection_refused or client_connection_limit.\nA project member reaches only a service that the project shows to its members. Any\nother service is not_found to them.\n\nThere is no first request. An open event confirms readiness. Binary frames contain\nbetween 1 and 32768 bytes and must fit within available send credit. A half_close\nevent ends only its sender's direction. A close control cancels the connection, and a\nclose event reports that both directions ended.\n\nThe connection ends as soon as the caller may no longer use the port, the port or the\nservice goes, or the copy is no longer healthy. A problem frame then precedes Close.\nCode 4400 means correct the framing. Codes 4401, 4403 and 4404 mean stop. Code 1013\nmeans open a new connection, which can reach another copy. A connection cannot be\nresumed. The server sends pings and closes a connection that stops answering them.\n",
+        "description": "For a signed-in person, negotiate canaveral.connect.device.v1 and send the bound\ndevice ID and token separated by one space in Canaveral-Client-Device. A project\nkey uses canaveral.connect.v1 and does not send a device credential.\nEach WebSocket carries one TCP connection to one\nhealthy copy of exactly this service, on a port whose clients field is true. The API\nchecks access, picks a copy and connects to it before it accepts the upgrade, so\nevery refusal is a plain HTTP problem: client_port_closed, client_no_healthy_copy,\nclient_host_unreachable, client_connection_refused or client_connection_limit.\nA project member reaches only a service that the project shows to its members. Any\nother service is not_found to them.\n\nThere is no first request. An open event confirms readiness. Binary frames contain\nbetween 1 and 32768 bytes and must fit within available send credit. A half_close\nevent ends only its sender's direction. A close control cancels the connection, and a\nclose event reports that both directions ended.\n\nThe connection ends as soon as the caller may no longer use the port, the port or the\nservice goes, or the copy is no longer healthy. A problem frame then precedes Close.\nCode 4400 means correct the framing. Codes 4401, 4403 and 4404 mean stop. Code 1013\nmeans open a new connection, which can reach another copy. A connection cannot be\nresumed. The server sends pings and closes a connection that stops answering them.\n",
         "operationId": "connectService",
         "parameters": [
           {
-            "description": "Must offer canaveral.connect.v1.",
+            "description": "Offer canaveral.connect.device.v1 for a person or canaveral.connect.v1 for a project key.",
             "in": "header",
             "name": "Sec-WebSocket-Protocol",
             "required": true,
             "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The device ID and token, required with a signed-in person’s session.",
+            "in": "header",
+            "name": "Canaveral-Client-Device",
+            "required": false,
+            "schema": {
+              "format": "password",
               "type": "string"
             }
           }
@@ -30429,7 +32122,9 @@
           ],
           "4401": [
             "unauthenticated",
-            "invalid_credentials"
+            "invalid_credentials",
+            "client_device_sign_in",
+            "client_device_revoked"
           ],
           "4403": [
             "forbidden",
@@ -30438,6 +32133,18 @@
           "4404": "not_found"
         },
         "x-websocket-subprotocols": {
+          "canaveral.connect.device.v1": {
+            "binary": true,
+            "control": {
+              "$ref": "#/components/schemas/NetworkControl"
+            },
+            "event": {
+              "$ref": "#/components/schemas/NetworkEvent"
+            },
+            "problem": {
+              "$ref": "#/components/schemas/CapabilityFrame"
+            }
+          },
           "canaveral.connect.v1": {
             "binary": true,
             "control": {

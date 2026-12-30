@@ -910,14 +910,14 @@ where
 
 /// How long a voter may take to answer a read before the next one is asked as
 /// well. A name in a container waits for that read.
-const NEXT_VOTER: Duration = Duration::from_millis(300);
+pub(super) const NEXT_VOTER: Duration = Duration::from_millis(300);
 /// An early report waits this long after the last one. Control refuses two
 /// within five seconds, by the clock of whichever voter receives them.
 const REPORT_SPACING: Duration = Duration::from_secs(6);
 
 /// Like [`any_voter`], but also asks the next voter once one takes longer than
 /// `patience`, and takes the first answer.
-async fn first_voter<'a, V, T, F>(
+pub(super) async fn first_voter<'a, V, T, F>(
     voters: &'a [V],
     patience: Duration,
     mut ask: impl FnMut(&'a V) -> F,
@@ -2191,6 +2191,10 @@ pub(super) async fn contact_ingress(
         ingress::Request::Certificate { listener, .. } => Some(listener),
         _ => None,
     };
+    let capability_controller = match request {
+        ingress::Request::TunnelCapability { controller, .. } => Some(controller),
+        _ => None,
+    };
 
     let anchor = state.checkpoint.as_ref().ok_or_else(crypto_error)?;
     let voters = state.for_each_voter();
@@ -2209,6 +2213,9 @@ pub(super) async fn contact_ingress(
                 &voter.authorities,
                 Some(anchor),
             )?;
+            if capability_controller.is_some_and(|controller| controller != serving) {
+                return Err(Failure::Api(ErrorCode::Unavailable));
+            }
             match ingress::exchange(&mut stream, request).await? {
                 Reply::Rejected { code } => Err(Failure::Api(code)),
                 Reply::IngressV1 { reply }

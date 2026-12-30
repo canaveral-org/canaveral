@@ -378,11 +378,21 @@ impl Store for AppHost {
     }
 
     async fn read(&self, query: Query) -> ReadResult<Versioned<View>> {
-        let for_app = matches!(&query.kind, QueryKind::ClientTarget { object, .. } if *object == self.copy.object);
+        let for_app = matches!(&query.kind,
+            QueryKind::ClientTarget { object, .. } | QueryKind::ClientDeviceTarget { object, .. }
+                if *object == self.copy.object);
         let mut answer = self.store.read(query).await?;
         if for_app {
             if let Ok(Versioned {
                 value: View::ClientTarget(target),
+                ..
+            }) = &mut answer
+            {
+                assert!(target.copies.is_empty());
+                target.copies.push(self.copy);
+            }
+            if let Ok(Versioned {
+                value: View::ClientDeviceTarget { target, .. },
                 ..
             }) = &mut answer
             {
@@ -451,6 +461,7 @@ async fn hiding_an_app_or_removing_a_member_closes_a_live_connection() {
     let server = Server::launch(listener, store, Some(diagnostics));
     let base = seed(&f, &server).await;
     let (admin, member) = (f.auth("project_admin"), f.auth("member"));
+    let device = server.enrol_device(member, Uuid::new_v4()).await;
 
     let service = format!("{base}/services/{}/ports/http/connect", id(SHOWN));
     let app = format!("{base}/apps/{}", id(SHOWN));
@@ -463,11 +474,14 @@ async fn hiding_an_app_or_removing_a_member_closes_a_live_connection() {
             .unwrap();
         request.headers_mut().insert(
             "sec-websocket-protocol",
-            "canaveral.connect.v1".parse().unwrap(),
+            "canaveral.connect.device.v1".parse().unwrap(),
         );
         request
             .headers_mut()
             .insert("authorization", member.0.as_ref().unwrap().parse().unwrap());
+        request
+            .headers_mut()
+            .insert("canaveral-client-device", device.parse().unwrap());
         let (client, mut host) = tokio::join!(connect_async(request), async {
             let job = timeout(Duration::from_secs(3), relay.take(node))
                 .await
@@ -720,6 +734,29 @@ async fn a_member_cannot_tell_a_hidden_resource_from_a_missing_one() {
         checked += 1;
     }
     assert!(checked >= 25, "only {checked} operations name a resource");
+    let project = f.project.project_id;
+    let history = format!("{}/client-connections", f.project_path());
+    let missing = history.replace(&project.to_string(), &id(4242).to_string());
+    let denied = server.send(Method::GET, &history, member, None, None).await;
+    denied.assert_status(404);
+    denied.identical_problem(&server.send(Method::GET, &missing, member, None, None).await);
+
+    let operator = f.auth("operator");
+    let device = Uuid::new_v4();
+    server.enrol_device(operator, device).await;
+    let account = f.operator_account;
+    let remove = format!("/accounts/{account}/devices/{device}");
+    let missing = format!("/accounts/{account}/devices/{}", id(4242));
+    let denied = server
+        .send(Method::DELETE, &remove, member, None, None)
+        .await;
+    denied.assert_status(404);
+    denied.identical_problem(
+        &server
+            .send(Method::DELETE, &missing, member, None, None)
+            .await,
+    );
+
     server.stop().await;
 }
 

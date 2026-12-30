@@ -17,7 +17,7 @@ use std::{
 };
 use uuid::Uuid;
 
-mod hostname;
+mod tunnel;
 
 #[derive(Subcommand)]
 pub(super) enum Command {
@@ -35,6 +35,8 @@ pub(super) enum Command {
 
 #[derive(Subcommand)]
 pub(super) enum Operator {
+    #[command(subcommand)]
+    Tunnel(tunnel::Operator),
     HostnameLimits,
     SetHostnameLimits {
         settings: PathBuf,
@@ -98,6 +100,8 @@ pub(super) enum Operator {
 pub(super) enum Project {
     #[command(subcommand)]
     Hostname(Hostname),
+    #[command(subcommand)]
+    Tunnel(tunnel::Project),
     Permission {
         member: Uuid,
     },
@@ -208,6 +212,13 @@ impl Command {
                 ..
             }
         );
+        let tunnel_status = matches!(
+            &self,
+            Self::Project {
+                command: Project::Tunnel(tunnel::Project::Status { .. }),
+                ..
+            }
+        );
         // A command without a place does not read the scope.
         let scope = match self.place() {
             Some(place) => place.resolve(api).await?,
@@ -224,8 +235,11 @@ impl Command {
                 let now = SystemTime::now()
                     .duration_since(UNIX_EPOCH)
                     .map_or(0, |now| now.as_secs());
-                value["summary"] = json!(hostname::explain(&seen, now));
+                value["summary"] = json!(canaveral_sdk::explain_hostname(&seen, now));
             }
+        }
+        if tunnel_status {
+            tunnel::summarize(&mut value);
         }
         Ok(value)
     }
@@ -237,7 +251,8 @@ impl Command {
                 command:
                     Operator::Delegation { scope }
                     | Operator::SetDelegation { scope, .. }
-                    | Operator::MoveHostnameAddress { scope, .. },
+                    | Operator::MoveHostnameAddress { scope, .. }
+                    | Operator::Tunnel(tunnel::Operator::Delegate { scope, .. }),
             } => Some(scope),
             Self::Operator { .. } => None,
         }
@@ -254,6 +269,7 @@ impl Command {
 impl Operator {
     fn call(self, client: &CanaveralClient, scope: Scope) -> Result<Call, Failure> {
         Ok(match self {
+            Self::Tunnel(command) => command.call(client, scope)?,
             Self::HostnameLimits => client.get_hostname_limits().untyped(),
             Self::SetHostnameLimits { settings } => {
                 let body = permanent::read_spec(&settings)?;
@@ -361,6 +377,7 @@ impl Project {
             )
         };
         match self {
+            Self::Tunnel(command) => command.call(client, org, project),
             Self::Hostname(command) => command
                 .call(client, scope)
                 .untyped()

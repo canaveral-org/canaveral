@@ -401,6 +401,7 @@ fn hostname_address_moves_only_after_confirmation_and_the_last_grant() {
                 observations: IngressObservations::default(),
                 challenge_ack: None,
                 serves_https: true,
+                connector_ready: None,
             },
         );
         let Applied::IngressProjection(projection) = applied else {
@@ -511,7 +512,7 @@ fn hostname_address_moves_two_projects_and_retires_the_removed_sources_tcp_route
         apply_under(
             &mut previous.tx,
             Command::V2(removal),
-            CommandRules::PausedSettings
+            CommandRules::ServiceRollouts
         )
         .unwrap(),
         Outcome::V1(Applied::Empty)
@@ -786,6 +787,7 @@ fn refresh_ingress(
             observations: IngressObservations::default(),
             challenge_ack: None,
             serves_https,
+            connector_ready: None,
         },
     );
     let Applied::IngressProjection(projection) = applied else {
@@ -995,7 +997,7 @@ fn hostname_address_loss_retires_an_http_grant_without_an_attachment() {
         apply_under(
             &mut previous_fence.tx,
             Command::V2(fence),
-            CommandRules::PausedSettings
+            CommandRules::ServiceRollouts
         )
         .unwrap(),
         Outcome::V1(Applied::Recorded { .. })
@@ -1017,7 +1019,7 @@ fn hostname_address_loss_retires_an_http_grant_without_an_attachment() {
         apply_under(
             &mut previous_fence.tx,
             Command::V2(previous_withdrawal),
-            CommandRules::PausedSettings
+            CommandRules::ServiceRollouts
         )
         .unwrap(),
         Outcome::V1(Applied::Empty)
@@ -1042,7 +1044,24 @@ fn hostname_address_loss_retires_an_http_grant_without_an_attachment() {
 
     let mut still_claimed = named.published.fork();
     remove_ingress_node(&mut still_claimed, operator, HOST);
-    still_claimed.tick(deadline - still_claimed.now());
+    // The replicated leader clock uses the original leader command rules.
+    while still_claimed.now() < deadline {
+        let expected_at = still_claimed.now();
+        let tick = Command::V2(CommandV2 {
+            actor: Actor::Internal,
+            at: 0,
+            operation: None,
+            if_match: None,
+            mutation: Mutation::AdvanceClock {
+                expected_at,
+                elapsed_seconds: 1,
+            },
+        });
+        assert_eq!(
+            apply_under(&mut still_claimed.tx, tick, CommandRules::OwnersBuild).unwrap(),
+            Outcome::V1(Applied::Empty)
+        );
+    }
     let expired = hostname_claim(&still_claimed, other_route);
     assert_eq!(expired.state, HostnameState::Verified);
     assert!(!expired.nodes[0].withdrawn);
@@ -1068,7 +1087,7 @@ fn hostname_address_loss_retires_an_http_grant_without_an_attachment() {
                 apply_under(
                     &mut lost.tx,
                     Command::V2(removal),
-                    CommandRules::PausedSettings
+                    CommandRules::ServiceRollouts
                 )
                 .unwrap(),
                 Outcome::V1(Applied::Empty)
@@ -1147,7 +1166,7 @@ fn hostname_address_withdrawal_queues_an_attachment_after_an_old_removal() {
             apply_under(
                 &mut lost.tx,
                 Command::V2(removal),
-                CommandRules::PausedSettings
+                CommandRules::ServiceRollouts
             )
             .unwrap(),
             Outcome::V1(Applied::Empty)
@@ -1167,7 +1186,7 @@ fn hostname_address_withdrawal_queues_an_attachment_after_an_old_removal() {
                 apply_under(
                     &mut lost.tx,
                     Command::V2(withdrawal),
-                    CommandRules::PausedSettings
+                    CommandRules::ServiceRollouts
                 )
                 .unwrap(),
                 Outcome::V1(Applied::Empty)
@@ -1970,4 +1989,259 @@ fn a_name_without_its_dns_record_has_no_failed_certificate() {
         HostnameCertificateState::NotRequested
     );
     assert_eq!(status.certificate.failure_reason, None);
+}
+
+fn named_tunnel() -> (Named, Uuid) {
+    use crate::tunnel::*;
+
+    let mut name = named(None);
+    let intent = Uuid::from_u128(10_820);
+    let route = name.route;
+    let generation = name.generation;
+    let now = name.published.now();
+    name.published
+        .tx
+        .put(
+            RecordKey::TunnelState,
+            Record::TunnelState(Box::new(TunnelState {
+                tunnel: Some(TunnelHandle {
+                    token_revision: 1,
+                    intent,
+                    id: Some("ee74bb5d-d5a8-4573-b9a0-81d819709132".into()),
+                    token: Some(WrappedHostnameKey {
+                        version: 1,
+                        nonce: [1; 12],
+                        ciphertext: vec![2; 20],
+                    }),
+                    empty_since: None,
+                    checked_absent: false,
+                }),
+                publications: vec![TunnelPublication {
+                    route,
+                    hostname: "app.example.com".into(),
+                    generation,
+                    intent,
+                    dns_id: None,
+                    dns_target: None,
+                    issue: None,
+                    retry_at: 0,
+                    withdrawing_since: None,
+                    checked_absent: false,
+                    dns_conflict: false,
+                }],
+                connectors: vec![TunnelConnector {
+                    node: HOST,
+                    until: now + 20,
+                    ready: true,
+                    stopping: false,
+                }],
+                ..TunnelState::default()
+            })),
+        )
+        .unwrap();
+
+    (name, intent)
+}
+
+fn refresh_tunnel(
+    published: &mut Published,
+    generation: Version,
+    state: Option<IngressRuntimeState>,
+) -> Box<IngressProjection> {
+    let identity_revision = fixture_node(&published.tx, HOST).cluster.identity.revision;
+    let Applied::IngressProjection(projection) = propose(
+        published,
+        Actor::Node(HOST),
+        None,
+        Mutation::IssueIngressProjection {
+            node: HOST,
+            identity_revision,
+            observations: IngressObservations(
+                state
+                    .into_iter()
+                    .map(|state| (state, vec![generation]))
+                    .collect(),
+            ),
+            challenge_ack: None,
+            serves_https: true,
+            connector_ready: Some(true),
+        },
+    ) else {
+        panic!("no projection for the assigned connector")
+    };
+    projection
+}
+
+#[test]
+fn tunnel_origin_uses_the_same_healthy_replica_grants_and_withdrawal() {
+    use crate::tunnel::*;
+
+    let (mut name, intent) = named_tunnel();
+    let route = name.route;
+    let generation = name.generation;
+    let now = name.published.now();
+    let host = name.published.owner;
+    let refresh = |published: &mut Published, state| refresh_tunnel(published, generation, state);
+    refresh(&mut name.published, None);
+    let projection = refresh(&mut name.published, None);
+    assert!(projection.hostname_http.is_empty());
+    assert!(projection.hostname_https.is_empty());
+    let tunnel = projection.tunnel.as_ref().unwrap();
+    let [origin] = tunnel.origins.as_slice() else {
+        panic!("one private origin")
+    };
+    assert_eq!(origin.origin, intent);
+    assert_eq!(origin.upstream.route, route);
+    assert!(origin.upstream.addresses.is_empty());
+    assert_eq!(
+        origin
+            .upstream
+            .backends
+            .iter()
+            .map(|backend| (backend.permit, backend.port))
+            .collect::<Vec<_>>(),
+        name.published
+            .permits()
+            .map(|permit| (permit, SERVICE_PORT))
+    );
+    assert!(projection
+        .backend_routes()
+        .any(|grant| grant.route == route));
+    let no_replica = refresh(&mut name.published, Some(NoReadyReplica));
+    assert!(no_replica.tunnel.unwrap().connect);
+    let Some(Record::TunnelState(row)) = name.published.tx.get(&RecordKey::TunnelState).unwrap()
+    else {
+        panic!("no tunnel state");
+    };
+    assert!(row.origins_listening(HOST, now));
+    assert!(!row.origin_ready(HOST, intent, now));
+
+    let listening = refresh(&mut name.published, Some(Listening));
+    assert!(listening.tunnel.unwrap().connect);
+    let Some(Record::TunnelState(row)) = name.published.tx.get(&RecordKey::TunnelState).unwrap()
+    else {
+        panic!("no tunnel state");
+    };
+    assert!(row.origin_ready(HOST, intent, now));
+
+    assert_eq!(
+        propose(
+            &mut name.published,
+            host,
+            Some(generation),
+            Mutation::Tunnel {
+                command: TunnelMutation::Withdraw { route }
+            }
+        ),
+        Applied::Empty
+    );
+    let projection = refresh(&mut name.published, Some(NoReadyReplica));
+    assert!(projection
+        .tunnel
+        .as_ref()
+        .is_none_or(|tunnel| tunnel.origins.is_empty()));
+    assert!(projection
+        .withdrawals
+        .contains(&IngressRetirement { route, generation }));
+}
+
+#[test]
+fn the_previous_command_rules_do_not_admit_address_moves() {
+    let mut name = named(None);
+    let (_, operator) = fixture();
+    let mut moving = command(
+        operator,
+        name.published.next(),
+        Some(name.generation),
+        move_address(name.route, HOST, SECOND, ADDRESS.parse().unwrap()),
+    );
+    moving.at = name.published.now();
+    assert_eq!(
+        apply_under(
+            &mut name.published.tx,
+            Command::V2(moving),
+            CommandRules::ServiceRollouts,
+        )
+        .unwrap(),
+        Outcome::V1(Applied::Rejected(ErrorCode::InvalidRequest))
+    );
+}
+
+#[test]
+fn tunnel_hostname_has_no_address_to_move() {
+    let (mut name, _) = named_tunnel();
+    let (_, operator) = fixture();
+    let moving = move_address(name.route, HOST, SECOND, ADDRESS.parse().unwrap());
+    assert_eq!(
+        propose(&mut name.published, operator, Some(name.generation), moving),
+        Applied::Rejected(ErrorCode::HostnameAddressTunnel)
+    );
+}
+
+#[test]
+fn removed_tunnel_connector_retires_its_hostname_binding() {
+    use crate::tunnel::TunnelMutation;
+
+    let (mut name, _) = named_tunnel();
+    let generation = name.generation;
+    refresh_tunnel(&mut name.published, generation, None);
+    refresh_tunnel(&mut name.published, generation, Some(Listening));
+    let claim = hostname_claim(&name.published, name.route);
+    let deadline = claim.nodes[0].grant_deadline.expect("tunnel serving grant");
+
+    let (_, operator) = fixture();
+    remove_ingress_node(&mut name.published, operator, HOST);
+    assert!(!hostname_claim(&name.published, name.route).nodes[0].withdrawn);
+
+    let owner = name.published.owner;
+    assert_eq!(
+        propose(
+            &mut name.published,
+            owner,
+            Some(generation),
+            Mutation::Tunnel {
+                command: TunnelMutation::Withdraw { route: name.route }
+            }
+        ),
+        Applied::Empty
+    );
+    assert_eq!(
+        hostname_claim(&name.published, name.route).state,
+        HostnameState::Withdrawing
+    );
+    let elapsed = deadline - name.published.now();
+    name.published.tick(elapsed);
+    let claim = hostname_claim(&name.published, name.route);
+    assert!(claim.nodes.iter().all(|node| node.withdrawn));
+    assert_eq!(claim.state, HostnameState::Released);
+}
+
+#[test]
+fn tunnel_observations_cannot_report_replicas_missing_for_direct_ingress() {
+    let mut published = published();
+    let generation = published.generation;
+    let projection = published.projection();
+    assert!(projection
+        .publications
+        .iter()
+        .any(|route| { route.generation == generation && !route.backends.is_empty() }));
+    let identity_revision = fixture_node(&published.tx, HOST).cluster.identity.revision;
+    let outcome = propose(
+        &mut published,
+        Actor::Node(HOST),
+        None,
+        Mutation::IssueIngressProjection {
+            node: HOST,
+            identity_revision,
+            observations: IngressObservations([(NoReadyReplica, vec![generation])].into()),
+            challenge_ack: None,
+            serves_https: true,
+            connector_ready: Some(false),
+        },
+    );
+    assert!(matches!(outcome, Applied::IngressProjection(_)));
+    assert!(matches!(
+        published.tx.get(&RecordKey::IngressReportedStates(HOST)).unwrap(),
+        Some(Record::IngressReportedStates(states)) if states.is_empty()
+    ));
 }

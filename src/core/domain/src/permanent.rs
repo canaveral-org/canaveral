@@ -56,6 +56,8 @@ pub enum PermanentConditionType {
     Stopped,
     /// Derived when a service is read; never stored.
     PlacementBlocked,
+    /// A change replaces the copies one by one. Derived like the one above.
+    Changing,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -89,6 +91,7 @@ impl PermanentConditionType {
             Self::Stopping => "replicas_stopping",
             Self::Stopped => "stopped_on_request",
             Self::PlacementBlocked => PlacementBlockReason::NoEligibleHost.reason(),
+            Self::Changing => "replacing_copies",
         };
         PermanentCondition {
             kind: self,
@@ -291,7 +294,8 @@ pub struct PermanentReconcileItem {
     pub object: Object,
     pub replicas: u16,
     pub retiring: Option<u16>,
-    /// The slots of a service's extra copies.
+    /// The slots of a service's extra copies, and the lookup visit when the
+    /// images of new settings are not known yet.
     pub standins: Vec<u16>,
     /// A copy may have to move: the service has extra copies, or one of its
     /// copies is on a draining host.
@@ -333,6 +337,8 @@ pub struct PermanentExecution {
     pub runs: Vec<PermanentRun>,
     pub restart_blocked: bool,
     pub restart_reserved: bool,
+    /// This slot looks up the images of its generation for all others.
+    pub resolves_images: bool,
     pub refresh_service_readiness: bool,
     pub retiring_replica: Option<u16>,
     /// This slot is an extra copy, outside the desired slots.

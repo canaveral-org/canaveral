@@ -22,7 +22,9 @@ mod microvm_scheduler;
 #[cfg(unix)]
 mod node_enrolment;
 #[cfg(unix)]
-mod private_file;
+mod private_file {
+    pub use canaverald::private_file::*;
+}
 #[cfg(all(test, target_os = "linux", feature = "native-host-fixture"))]
 #[path = "../../../core/compute/backends/container/tests/support/registry.rs"]
 mod registry_fixture;

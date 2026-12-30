@@ -94,7 +94,10 @@ pub(in crate::apply::network) fn require_unclaimed(
     reader: &impl Reader,
     route: Object,
 ) -> Decision<()> {
-    if claim(reader, route)?.is_some() || hostname::holds_route(reader, route)? {
+    if claim(reader, route)?.is_some()
+        || hostname::holds_route(reader, route)?
+        || super::tunnel::exists_for_route(reader, route)?
+    {
         return Err(ErrorCode::IngressWithdrawalPending.into());
     }
     Ok(())
@@ -708,10 +711,19 @@ fn confirm(
     node: NodeActor,
     generation: Version,
     at: Timestamp,
+    retire_unattached: bool,
 ) -> Decision<Plan> {
     let project = route_project(route)?;
     let Some(mut claim) = claim(reader, route)? else {
-        return hostname::confirm(reader, identity, route, node, generation, at);
+        return hostname::confirm(
+            reader,
+            identity,
+            route,
+            node,
+            generation,
+            at,
+            retire_unattached,
+        );
     };
     if claim.generation != generation {
         return Err(ErrorCode::IngressClaimStale.into());
@@ -951,6 +963,9 @@ pub(in crate::apply::network) fn maintain(
         if deadline > at {
             break;
         }
+        // The fence queue records the decision to retire the grant. Earlier
+        // rules queued only attached listeners. A hostname losing such an
+        // attachment also loses its grant or becomes withdrawn.
         match confirm(
             tx,
             Identity::Internal,
@@ -958,6 +973,7 @@ pub(in crate::apply::network) fn maintain(
             node,
             listener.generation,
             at,
+            true,
         ) {
             Ok(plan) => {
                 for (key, value) in plan.writes {
@@ -989,6 +1005,7 @@ pub(in crate::apply::network) fn prepare(
     identity: Identity,
     command: &CommandV2,
     grants: &impl EndpointGrants,
+    rules: CommandRules,
 ) -> Decision<Plan> {
     let mut plan = Plan::new(Applied::Empty);
     match &command.mutation {
@@ -998,6 +1015,7 @@ pub(in crate::apply::network) fn prepare(
             observations,
             challenge_ack,
             serves_https,
+            connector_ready,
         } => {
             return projection::issue(
                 reader,
@@ -1008,6 +1026,7 @@ pub(in crate::apply::network) fn prepare(
                     observations,
                     challenge_ack: *challenge_ack,
                     serves_https: *serves_https,
+                    connector_ready: *connector_ready,
                 },
                 grants,
             );
@@ -1128,7 +1147,15 @@ pub(in crate::apply::network) fn prepare(
             generation,
             ..
         } => {
-            return confirm(reader, identity, *route, *node, *generation, command.at);
+            return confirm(
+                reader,
+                identity,
+                *route,
+                *node,
+                *generation,
+                command.at,
+                rules.fence_removed_ingress(),
+            );
         }
         _ => return Err(StoreError::Corrupt.into()),
     }
@@ -1253,7 +1280,8 @@ mod tests {
             route,
             node,
             7,
-            clock + 10
+            clock + 10,
+            true,
         )));
         let listener = IngressRetirement {
             route,
@@ -1297,7 +1325,8 @@ mod tests {
             route,
             node,
             7,
-            clock + 10
+            clock + 10,
+            true,
         )));
         let mut at = maintenance::clock(&tx).unwrap();
         at.at = clock + 10;
@@ -1313,11 +1342,12 @@ mod tests {
                     ..node
                 },
                 7,
-                clock + 10
+                clock + 10,
+                true,
             ),
             Err(Failure::Rejected(ErrorCode::IngressClaimStale))
         ));
-        let plan = confirm(&tx, Identity::Internal, route, node, 7, clock + 10)
+        let plan = confirm(&tx, Identity::Internal, route, node, 7, clock + 10, true)
             .unwrap_or_else(|_| panic!("fenced claim should now be releasable"));
         assert!(plan
             .writes

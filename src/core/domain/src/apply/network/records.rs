@@ -148,6 +148,11 @@ network_record!(
     IngressClaimKey(route: Object) => IngressClaim, Box<IngressClaim>, IngressClaim;
     read ingress_claim; stage stage_ingress_claim
 );
+network_record!(
+    /// The deadline until which a node says it can host a tunnel connector.
+    TunnelPlatformKey(node: NodeActor) => TunnelPlatform, Timestamp, ExecutionRevision;
+    read tunnel_platform; stage stage_tunnel_platform
+);
 
 /// A node's mesh placement admission. A row of another kind under the key
 /// reads as no admission, as the placement gate always read it.

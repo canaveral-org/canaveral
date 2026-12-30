@@ -2477,12 +2477,18 @@ async fn obsolete_alpn_is_refused_as_a_version_mismatch() {
         crate::format::before_service_inputs::VM_DISPATCH_ALPN,
         crate::format::before_paused_settings::ALPN,
         crate::format::before_paused_settings::VM_DISPATCH_ALPN,
+        crate::format::before_tunnels::ALPN,
+        crate::format::before_tunnels::VM_DISPATCH_ALPN,
+        crate::format::before_service_rollouts::ALPN,
+        crate::format::before_service_rollouts::VM_DISPATCH_ALPN,
         crate::format::before_startup::ALPN,
         crate::format::before_startup::VM_DISPATCH_ALPN,
         crate::format::before_hostname_address_move::ALPN,
         crate::format::before_hostname_address_move::VM_DISPATCH_ALPN,
         crate::format::before_secrets_rotation::ALPN,
         crate::format::before_secrets_rotation::VM_DISPATCH_ALPN,
+        crate::format::before_client_devices::ALPN,
+        crate::format::before_client_devices::VM_DISPATCH_ALPN,
         crate::format::before_pause_at_end::ALPN,
         crate::format::before_pause_at_end::VM_DISPATCH_ALPN,
         crate::format::before_service_history::ALPN,
@@ -2556,45 +2562,58 @@ async fn obsolete_alpn_is_refused_as_a_version_mismatch() {
         ));
     }
 
-    // Both predecessor layouts advertised /13 on their listening sockets.
-    let (leaf, key) = certificate(&fixture.issuer, own);
-    let mut old =
-        ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .with_protocol_versions(&[&rustls::version::TLS13])
-            .unwrap()
-            .with_client_cert_verifier(
-                WebPkiClientVerifier::builder(Arc::new(ca.clone()))
-                    .build()
-                    .unwrap(),
-            )
-            .with_single_cert(vec![leaf], key)
-            .unwrap();
-    old.alpn_protocols = vec![b"canaveral-store/13".to_vec()];
-    let old = tokio_rustls::TlsAcceptor::from(Arc::new(old));
-    let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let peer = Peer {
-        identity: own,
-        addresses: vec![socket.local_addr().unwrap()],
-    };
+    // A current voter must also refuse outbound channels before sending any
+    // commands to a peer that has yet to upgrade.
     let (leaf, key) = certificate(&fixture.issuer, fixture.identities[1]);
-    let connector = TlsTransport::bind("127.0.0.1:0".parse().unwrap(), ca, vec![leaf], key)
+    let connector = TlsTransport::bind("127.0.0.1:0".parse().unwrap(), ca.clone(), vec![leaf], key)
         .await
         .unwrap();
-    let (inbound, outbound) = tokio::time::timeout(TEST_TIMEOUT, async {
-        tokio::join!(
-            async { old.accept(socket.accept().await.unwrap().0).await },
-            connector.open(&peer)
-        )
-    })
-    .await
-    .unwrap();
-    assert!(inbound.is_err());
-    let refusal = outbound.err().unwrap();
-    assert_eq!(refusal.kind(), io::ErrorKind::Unsupported);
-    assert_eq!(
-        refusal.to_string(),
-        "incompatible replication protocol version"
-    );
+    for offered in [
+        vec![b"canaveral-store/13".to_vec()],
+        vec![
+            crate::format::before_service_rollouts::VM_DISPATCH_ALPN.to_vec(),
+            crate::format::before_service_rollouts::ALPN.to_vec(),
+        ],
+        vec![
+            crate::format::before_tunnels::VM_DISPATCH_ALPN.to_vec(),
+            crate::format::before_tunnels::ALPN.to_vec(),
+        ],
+    ] {
+        let (leaf, key) = certificate(&fixture.issuer, own);
+        let mut old =
+            ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+                .with_protocol_versions(&[&rustls::version::TLS13])
+                .unwrap()
+                .with_client_cert_verifier(
+                    WebPkiClientVerifier::builder(Arc::new(ca.clone()))
+                        .build()
+                        .unwrap(),
+                )
+                .with_single_cert(vec![leaf], key)
+                .unwrap();
+        old.alpn_protocols = offered;
+        let old = tokio_rustls::TlsAcceptor::from(Arc::new(old));
+        let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let peer = Peer {
+            identity: own,
+            addresses: vec![socket.local_addr().unwrap()],
+        };
+        let (inbound, outbound) = tokio::time::timeout(TEST_TIMEOUT, async {
+            tokio::join!(
+                async { old.accept(socket.accept().await.unwrap().0).await },
+                connector.open(&peer)
+            )
+        })
+        .await
+        .unwrap();
+        assert!(inbound.is_err());
+        let refusal = outbound.err().unwrap();
+        assert_eq!(refusal.kind(), io::ErrorKind::Unsupported);
+        assert_eq!(
+            refusal.to_string(),
+            "incompatible replication protocol version"
+        );
+    }
 }
 
 #[tokio::test]

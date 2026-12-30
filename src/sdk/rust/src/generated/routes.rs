@@ -8,6 +8,16 @@
 
 use crate::operations::Route;
 
+/// `removeAccountClientDevice`: `DELETE /accounts/{accountId}/devices/{deviceId}`
+pub(crate) const REMOVE_ACCOUNT_CLIENT_DEVICE: Route = Route {
+    operation_id: "removeAccountClientDevice",
+    method: "DELETE",
+    path: "/accounts/{accountId}/devices/{deviceId}",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
 /// `signOut`: `DELETE /auth/sessions/current`
 pub(crate) const SIGN_OUT: Route = Route {
     operation_id: "signOut",
@@ -248,6 +258,46 @@ pub(crate) const CHANGE_SETTING: Route = Route {
     body: true,
 };
 
+/// `getTunnel`: `GET /installation/tunnel`
+pub(crate) const GET_TUNNEL: Route = Route {
+    operation_id: "getTunnel",
+    method: "GET",
+    path: "/installation/tunnel",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
+/// `configureTunnel`: `PUT /installation/tunnel`
+pub(crate) const CONFIGURE_TUNNEL: Route = Route {
+    operation_id: "configureTunnel",
+    method: "PUT",
+    path: "/installation/tunnel",
+    query: &[],
+    versioned: false,
+    body: true,
+};
+
+/// `removeTunnelProvider`: `DELETE /installation/tunnel`
+pub(crate) const REMOVE_TUNNEL_PROVIDER: Route = Route {
+    operation_id: "removeTunnelProvider",
+    method: "DELETE",
+    path: "/installation/tunnel",
+    query: &["leaveProviderRecords"],
+    versioned: true,
+    body: false,
+};
+
+/// `setTunnelDelegation`: `PUT /installation/tunnel/delegations`
+pub(crate) const SET_TUNNEL_DELEGATION: Route = Route {
+    operation_id: "setTunnelDelegation",
+    method: "PUT",
+    path: "/installation/tunnel/delegations",
+    query: &[],
+    versioned: false,
+    body: true,
+};
+
 /// `listJoinTokens`: `GET /join-tokens`
 pub(crate) const LIST_JOIN_TOKENS: Route = Route {
     operation_id: "listJoinTokens",
@@ -296,6 +346,36 @@ pub(crate) const EDIT_ME: Route = Route {
     query: &[],
     versioned: true,
     body: true,
+};
+
+/// `listClientDevices`: `GET /me/devices`
+pub(crate) const LIST_CLIENT_DEVICES: Route = Route {
+    operation_id: "listClientDevices",
+    method: "GET",
+    path: "/me/devices",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
+/// `bindClientDevice`: `PUT /me/devices/{deviceId}`
+pub(crate) const BIND_CLIENT_DEVICE: Route = Route {
+    operation_id: "bindClientDevice",
+    method: "PUT",
+    path: "/me/devices/{deviceId}",
+    query: &[],
+    versioned: false,
+    body: true,
+};
+
+/// `removeClientDevice`: `DELETE /me/devices/{deviceId}`
+pub(crate) const REMOVE_CLIENT_DEVICE: Route = Route {
+    operation_id: "removeClientDevice",
+    method: "DELETE",
+    path: "/me/devices/{deviceId}",
+    query: &[],
+    versioned: false,
+    body: false,
 };
 
 /// `changePassword`: `PUT /me/password`
@@ -978,6 +1058,26 @@ pub(crate) const PLACE_CANVAS_BLOCKS: Route = Route {
     body: true,
 };
 
+/// `listProjectClientHistory`: `GET /organisations/{organisationId}/projects/{projectId}/client-connections`
+pub(crate) const LIST_PROJECT_CLIENT_HISTORY: Route = Route {
+    operation_id: "listProjectClientHistory",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/client-connections",
+    query: &["beforeTime", "beforeId", "limit"],
+    versioned: false,
+    body: false,
+};
+
+/// `listOwnClientHistory`: `GET /organisations/{organisationId}/projects/{projectId}/client-connections/mine`
+pub(crate) const LIST_OWN_CLIENT_HISTORY: Route = Route {
+    operation_id: "listOwnClientHistory",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/client-connections/mine",
+    query: &["beforeTime", "beforeId", "limit"],
+    versioned: false,
+    body: false,
+};
+
 /// `listDatabases`: `GET /organisations/{organisationId}/projects/{projectId}/databases`
 pub(crate) const LIST_DATABASES: Route = Route {
     operation_id: "listDatabases",
@@ -1513,6 +1613,36 @@ pub(crate) const WITHDRAW_INGRESS: Route = Route {
     operation_id: "withdrawIngress",
     method: "DELETE",
     path: "/organisations/{organisationId}/projects/{projectId}/routes/{resourceId}/publication",
+    query: &[],
+    versioned: true,
+    body: false,
+};
+
+/// `getTunneledHostname`: `GET /organisations/{organisationId}/projects/{projectId}/routes/{resourceId}/tunnel`
+pub(crate) const GET_TUNNELED_HOSTNAME: Route = Route {
+    operation_id: "getTunneledHostname",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/routes/{resourceId}/tunnel",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
+/// `publishTunneledHostname`: `PUT /organisations/{organisationId}/projects/{projectId}/routes/{resourceId}/tunnel`
+pub(crate) const PUBLISH_TUNNELED_HOSTNAME: Route = Route {
+    operation_id: "publishTunneledHostname",
+    method: "PUT",
+    path: "/organisations/{organisationId}/projects/{projectId}/routes/{resourceId}/tunnel",
+    query: &[],
+    versioned: false,
+    body: true,
+};
+
+/// `withdrawTunneledHostname`: `DELETE /organisations/{organisationId}/projects/{projectId}/routes/{resourceId}/tunnel`
+pub(crate) const WITHDRAW_TUNNELED_HOSTNAME: Route = Route {
+    operation_id: "withdrawTunneledHostname",
+    method: "DELETE",
+    path: "/organisations/{organisationId}/projects/{projectId}/routes/{resourceId}/tunnel",
     query: &[],
     versioned: true,
     body: false,
@@ -2130,6 +2260,7 @@ pub(crate) const GET_WORK_QUEUE: Route = Route {
 
 /// Every operation of the contract.
 pub(crate) const ROUTES: &[Route] = &[
+    REMOVE_ACCOUNT_CLIENT_DEVICE,
     SIGN_OUT,
     SIGN_IN,
     REDEEM_SETUP,
@@ -2154,11 +2285,18 @@ pub(crate) const ROUTES: &[Route] = &[
     LIST_SETTING_CHANGES,
     LIST_SETTINGS,
     CHANGE_SETTING,
+    GET_TUNNEL,
+    CONFIGURE_TUNNEL,
+    REMOVE_TUNNEL_PROVIDER,
+    SET_TUNNEL_DELEGATION,
     LIST_JOIN_TOKENS,
     CREATE_JOIN_TOKEN,
     REVOKE_JOIN_TOKEN,
     GET_ME,
     EDIT_ME,
+    LIST_CLIENT_DEVICES,
+    BIND_CLIENT_DEVICE,
+    REMOVE_CLIENT_DEVICE,
     CHANGE_PASSWORD,
     LOOK_UP_MODEL,
     LIST_MODELS,
@@ -2227,6 +2365,8 @@ pub(crate) const ROUTES: &[Route] = &[
     CLEAR_APP_REPORT,
     GET_PROJECT_CANVAS,
     PLACE_CANVAS_BLOCKS,
+    LIST_PROJECT_CLIENT_HISTORY,
+    LIST_OWN_CLIENT_HISTORY,
     LIST_DATABASES,
     GET_DATABASE,
     CREATE_DATABASE,
@@ -2281,6 +2421,9 @@ pub(crate) const ROUTES: &[Route] = &[
     GET_INGRESS_PUBLICATION,
     PUBLISH_INGRESS,
     WITHDRAW_INGRESS,
+    GET_TUNNELED_HOSTNAME,
+    PUBLISH_TUNNELED_HOSTNAME,
+    WITHDRAW_TUNNELED_HOSTNAME,
     LIST_SECRETS,
     GET_SECRET,
     CREATE_SECRET,

@@ -164,6 +164,14 @@ pub(in crate::apply::network) fn ingress_host(
     Ok(IngressHost::from_node(&node))
 }
 
+pub(super) fn tunnel_hosts(reader: &impl Reader) -> Decision<Vec<IngressHost>> {
+    Ok(mutation::placement_nodes(reader)?
+        .iter()
+        .map(|(node, _)| IngressHost::from_node(node))
+        .filter(|host| host.live)
+        .collect())
+}
+
 /// The ingress facts of the node incarnation `node`: `StaleIncarnation` when
 /// the node has moved on.
 pub(in crate::apply::network) fn ingress_host_at(

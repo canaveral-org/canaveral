@@ -137,6 +137,7 @@ pub struct EphemeralExpiryPage {
 pub enum QueryKind {
     Ingress(crate::IngressQuery),
     Hostname(crate::HostnameQuery),
+    Tunnel(crate::tunnel::TunnelQuery),
     ServicePlacement {
         object: Object,
         replica: u16,
@@ -249,6 +250,18 @@ pub enum QueryKind {
         limit: u16,
     },
     Me,
+    ClientDevices,
+    ClientHistory {
+        project: ProjectScope,
+        mine: bool,
+        before: Option<crate::ClientHistoryPosition>,
+        limit: u16,
+    },
+    ClientDeviceTarget {
+        object: Object,
+        port: String,
+        proof: crate::ClientDeviceProof,
+    },
     /// Validate an Actor::Setup credential before preparing a redemption.
     CheckSetup,
     /// Phase 0 has exactly one local node. Only internal actors may query it.
@@ -474,6 +487,9 @@ pub struct GrantCandidatePage {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum View {
+    TunnelState(Box<crate::tunnel::TunnelState>),
+    TunnelCandidates(Vec<crate::NodeActor>),
+    TunnelStatus(Box<crate::tunnel::TunnelStatus>),
     IngressLimits(crate::IngressLimits),
     IngressAddresses(Vec<std::net::IpAddr>),
     IngressDelegation(Vec<crate::IngressPortRange>),
@@ -571,6 +587,12 @@ pub enum View {
     Resource(Resource),
     ShownApps(crate::ShownApps),
     Me(Me),
+    ClientDevices(Vec<crate::ClientDevice>),
+    ClientHistory(crate::ClientHistoryPage),
+    ClientDeviceTarget {
+        target: crate::ClientTarget,
+        use_due: bool,
+    },
     SetupUsable,
     PermanentReconcile {
         items: Vec<crate::PermanentReconcileItem>,

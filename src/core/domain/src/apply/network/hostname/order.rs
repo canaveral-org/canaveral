@@ -1010,9 +1010,11 @@ mod tests {
                         observations: IngressObservations::default(),
                         challenge_ack: None,
                         serves_https: false,
+                        connector_ready: None,
                     },
                 },
                 &crate::apply::endpoint_projection::ComposedEndpoints { reader: &*tx },
+                CommandRules::CURRENT,
             ) else {
                 panic!("could not issue HTTPS projection");
             };

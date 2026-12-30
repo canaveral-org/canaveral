@@ -20,6 +20,8 @@ use serde_json::json;
 use uuid::Uuid;
 
 pub(crate) mod hostname;
+mod tunnel;
+pub(super) use tunnel::{bind_tunnel_intent, configure_tunnel, tunnel_removal_detail};
 
 pub(super) const BINDINGS: &[Binding] = &[
     (
@@ -45,6 +47,25 @@ pub(super) const BINDINGS: &[Binding] = &[
     (
         OperationId::ManageRoute,
         Endpoint::PermanentManagement(PermanentKind::Route),
+    ),
+    (OperationId::GetTunnel, Endpoint::TunnelProvider),
+    (OperationId::ConfigureTunnel, Endpoint::ConfigureTunnel),
+    (OperationId::RemoveTunnelProvider, Endpoint::TunnelProvider),
+    (
+        OperationId::SetTunnelDelegation,
+        Endpoint::TunnelDelegations,
+    ),
+    (
+        OperationId::GetTunneledHostname,
+        Endpoint::TunnelPublication,
+    ),
+    (
+        OperationId::PublishTunneledHostname,
+        Endpoint::TunnelPublication,
+    ),
+    (
+        OperationId::WithdrawTunneledHostname,
+        Endpoint::TunnelPublication,
     ),
     (OperationId::GetHostnameLimits, Endpoint::HostnameLimits),
     (OperationId::SetHostnameLimits, Endpoint::HostnameLimits),
@@ -98,6 +119,7 @@ pub(super) const BINDINGS: &[Binding] = &[
 #[cfg(test)]
 pub(super) const SPECIAL: &[Endpoint] = &[
     Endpoint::HostnameVerification,
+    Endpoint::ConfigureTunnel,
     Endpoint::PermanentList(PermanentKind::Route),
     Endpoint::PermanentItem(PermanentKind::Route),
     Endpoint::PermanentManagement(PermanentKind::Route),
@@ -110,6 +132,12 @@ fn route(ids: &Ids) -> ApiResult<Object> {
 /// Network's reads. `None` for an endpoint Network does not read.
 pub(super) fn query(endpoint: Endpoint, ids: &Ids) -> ApiResult<Option<QueryKind>> {
     Ok(Some(match endpoint {
+        Endpoint::TunnelProvider => {
+            QueryKind::Tunnel(canaveral_domain::tunnel::TunnelQuery::Operator)
+        }
+        Endpoint::TunnelPublication => QueryKind::Tunnel(
+            canaveral_domain::tunnel::TunnelQuery::Publication(route(ids)?),
+        ),
         Endpoint::HostnameLimits => QueryKind::Hostname(HostnameQuery::Limits),
         Endpoint::SharedWebListeners => QueryKind::Hostname(HostnameQuery::SharedListeners {
             node_id: required(ids.node_id)?,
@@ -136,6 +164,18 @@ pub(super) fn query(endpoint: Endpoint, ids: &Ids) -> ApiResult<Option<QueryKind
 /// Network's.
 pub(super) fn response(view: View) -> Result<Response, Box<View>> {
     Ok(match view {
+        View::TunnelStatus(status) => {
+            let generation = status
+                .hostnames
+                .first()
+                .filter(|_| status.account.is_none())
+                .map(|name| name.generation);
+            let mut response = Json(status).into_response();
+            if let Some(generation) = generation {
+                set_etag(&mut response, generation);
+            }
+            response
+        }
         View::HostnameLimits(limits) => Json(limits).into_response(),
         View::SharedWebListeners(listeners) => Json(listeners).into_response(),
         View::HostnameStatus(status) => hostname_status(*status),
@@ -155,6 +195,7 @@ pub(super) fn response(view: View) -> Result<Response, Box<View>> {
 pub(super) fn applied(outcome: Applied) -> Result<Response, Box<Applied>> {
     match outcome {
         Applied::HostnameStatus(status) => Ok(hostname_status(*status)),
+        Applied::AbandonedTunnel(report) => Ok(Json(report).into_response()),
         Applied::IngressStatus(status) => Ok(ingress_status(&status)),
         outcome => Err(Box::new(outcome)),
     }
@@ -206,14 +247,17 @@ pub(super) async fn admit<S: Store>(
     command: &CommandV2,
 ) -> Result<(), ErrorCode> {
     let target = match &command.mutation {
-        Mutation::EditPermanent { object, .. } | Mutation::ClaimHostname { route: object, .. }
-            if matches!(
-                object.collection,
-                Collection::Permanent {
-                    resource_kind: PermanentKind::Route,
-                    ..
-                }
-            ) =>
+        Mutation::EditPermanent { object, .. }
+        | Mutation::ClaimHostname { route: object, .. }
+        | Mutation::Tunnel {
+            command: canaveral_domain::tunnel::TunnelMutation::Claim { route: object, .. },
+        } if matches!(
+            object.collection,
+            Collection::Permanent {
+                resource_kind: PermanentKind::Route,
+                ..
+            }
+        ) =>
         {
             Some(*object)
         }
@@ -283,6 +327,11 @@ pub(super) async fn mutation(
 ) -> super::input::Decoded {
     use Endpoint::*;
     match (endpoint, method) {
+        (TunnelProvider, &Method::DELETE)
+        | (TunnelDelegations, &Method::PUT)
+        | (TunnelPublication, &Method::PUT | &Method::DELETE) => {
+            Ok(tunnel::mutation(endpoint, method, ids, request).await)
+        }
         (
             HostnameLimits | SharedWebListeners | HostnameAddressMove | Hostname | IngressLimits
             | IngressAddresses | IngressDelegation | IngressPermission | IngressPublication,
@@ -404,6 +453,13 @@ mod tests {
             "editRoute",
             "deleteRoute",
             "manageRoute",
+            "getTunnel",
+            "configureTunnel",
+            "removeTunnelProvider",
+            "setTunnelDelegation",
+            "getTunneledHostname",
+            "publishTunneledHostname",
+            "withdrawTunneledHostname",
             "getHostnameLimits",
             "setHostnameLimits",
             "getSharedWebListeners",

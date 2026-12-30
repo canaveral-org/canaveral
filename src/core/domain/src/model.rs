@@ -142,6 +142,9 @@ impl Resource {
     rename_all_fields = "camelCase"
 )]
 pub enum Mutation {
+    Tunnel {
+        command: crate::tunnel::TunnelMutation,
+    },
     AddModel {
         id: Uuid,
         spec: Box<crate::ModelSpec>,
@@ -245,6 +248,8 @@ pub enum Mutation {
         /// schema 66.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         serves_https: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        connector_ready: Option<bool>,
     },
     SetIngressLimits {
         limits: crate::IngressLimits,
@@ -285,6 +290,9 @@ pub enum Mutation {
         /// delivers it. A command from before hosts did leaves this out.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         secret_files: bool,
+        /// Revalidate the move with the one-at-a-time rollout rules.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        service_steps: bool,
     },
     /// Create or replace the tile of a service on the members' dashboard.
     ShowApp {
@@ -835,6 +843,22 @@ pub enum Mutation {
         expires_at: Timestamp,
     },
     SignOut,
+    BindClientDevice {
+        proof: crate::ClientDeviceProof,
+        name: String,
+        platform: String,
+        new_registration: bool,
+    },
+    UseClientDevice {
+        proof: crate::ClientDeviceProof,
+    },
+    RemoveClientDevice {
+        account_id: Option<Uuid>,
+        device_id: Uuid,
+    },
+    RecordClientHistory {
+        rows: Vec<crate::ClientHistoryRow>,
+    },
     SetEphemeralCeiling {
         organisation_id: Uuid,
         policy: EphemeralPolicy,
@@ -1021,6 +1045,7 @@ pub enum Applied {
     IngressProjection(Box<crate::IngressProjection>),
     IngressStatus(crate::IngressStatus),
     HostnameStatus(Box<crate::HostnameStatus>),
+    AbandonedTunnel(Box<crate::tunnel::AbandonedTunnel>),
     Resource(Resource),
     Session(Session),
     /// The hold a preemption command took or found for its trigger, or none

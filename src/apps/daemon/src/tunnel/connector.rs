@@ -22,7 +22,7 @@ use tokio::{
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
-pub use linux::install;
+pub use linux::{install, prepare_local};
 #[cfg(test)]
 mod tests;
 

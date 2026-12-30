@@ -54,6 +54,16 @@ pub enum ErrorCode {
     ClientConnectionRefused,
     /// `client_copy_lost`
     ClientCopyLost,
+    /// `client_device_limit`
+    ClientDeviceLimit,
+    /// `client_device_required`
+    ClientDeviceRequired,
+    /// `client_device_revoked`
+    ClientDeviceRevoked,
+    /// `client_device_sign_in`
+    ClientDeviceSignIn,
+    /// `client_history_unavailable`
+    ClientHistoryUnavailable,
     /// `client_host_unreachable`
     ClientHostUnreachable,
     /// `client_no_healthy_copy`
@@ -116,6 +126,8 @@ pub enum ErrorCode {
     HostnameAddressSourceUnconfirmed,
     /// `hostname_address_target_unavailable`
     HostnameAddressTargetUnavailable,
+    /// `hostname_address_tunnel`
+    HostnameAddressTunnel,
     /// `hostname_already_claimed`
     HostnameAlreadyClaimed,
     /// `hostname_connection_limit`
@@ -364,6 +376,26 @@ pub enum ErrorCode {
     SystemImageInUse,
     /// `system_image_quota`
     SystemImageQuota,
+    /// `tunnel_connector_conflict`
+    TunnelConnectorConflict,
+    /// `tunnel_delegation_conflict`
+    TunnelDelegationConflict,
+    /// `tunnel_hostname_not_delegated`
+    TunnelHostnameNotDelegated,
+    /// `tunnel_no_eligible_node`
+    TunnelNoEligibleNode,
+    /// `tunnel_organisation_inactive`
+    TunnelOrganisationInactive,
+    /// `tunnel_provider_configuration_invalid`
+    TunnelProviderConfigurationInvalid,
+    /// `tunnel_provider_in_use`
+    TunnelProviderInUse,
+    /// `tunnel_provider_key_denied`
+    TunnelProviderKeyDenied,
+    /// `tunnel_provider_missing`
+    TunnelProviderMissing,
+    /// `tunnel_scope_changed`
+    TunnelScopeChanged,
     /// `unauthenticated`
     Unauthenticated,
     /// `unavailable`
@@ -445,6 +477,11 @@ impl ErrorCode {
         Self::ClientConnectionLimit,
         Self::ClientConnectionRefused,
         Self::ClientCopyLost,
+        Self::ClientDeviceLimit,
+        Self::ClientDeviceRequired,
+        Self::ClientDeviceRevoked,
+        Self::ClientDeviceSignIn,
+        Self::ClientHistoryUnavailable,
         Self::ClientHostUnreachable,
         Self::ClientNoHealthyCopy,
         Self::ClientPortClosed,
@@ -476,6 +513,7 @@ impl ErrorCode {
         Self::HostnameAddressSourceMismatch,
         Self::HostnameAddressSourceUnconfirmed,
         Self::HostnameAddressTargetUnavailable,
+        Self::HostnameAddressTunnel,
         Self::HostnameAlreadyClaimed,
         Self::HostnameConnectionLimit,
         Self::HostnameInstallationOrderLimit,
@@ -600,6 +638,16 @@ impl ErrorCode {
         Self::StaleIncarnation,
         Self::SystemImageInUse,
         Self::SystemImageQuota,
+        Self::TunnelConnectorConflict,
+        Self::TunnelDelegationConflict,
+        Self::TunnelHostnameNotDelegated,
+        Self::TunnelNoEligibleNode,
+        Self::TunnelOrganisationInactive,
+        Self::TunnelProviderConfigurationInvalid,
+        Self::TunnelProviderInUse,
+        Self::TunnelProviderKeyDenied,
+        Self::TunnelProviderMissing,
+        Self::TunnelScopeChanged,
         Self::Unauthenticated,
         Self::Unavailable,
         Self::UnsupportedMediaType,
@@ -653,6 +701,11 @@ impl ErrorCode {
             Self::ClientConnectionLimit => "client_connection_limit",
             Self::ClientConnectionRefused => "client_connection_refused",
             Self::ClientCopyLost => "client_copy_lost",
+            Self::ClientDeviceLimit => "client_device_limit",
+            Self::ClientDeviceRequired => "client_device_required",
+            Self::ClientDeviceRevoked => "client_device_revoked",
+            Self::ClientDeviceSignIn => "client_device_sign_in",
+            Self::ClientHistoryUnavailable => "client_history_unavailable",
             Self::ClientHostUnreachable => "client_host_unreachable",
             Self::ClientNoHealthyCopy => "client_no_healthy_copy",
             Self::ClientPortClosed => "client_port_closed",
@@ -684,6 +737,7 @@ impl ErrorCode {
             Self::HostnameAddressSourceMismatch => "hostname_address_source_mismatch",
             Self::HostnameAddressSourceUnconfirmed => "hostname_address_source_unconfirmed",
             Self::HostnameAddressTargetUnavailable => "hostname_address_target_unavailable",
+            Self::HostnameAddressTunnel => "hostname_address_tunnel",
             Self::HostnameAlreadyClaimed => "hostname_already_claimed",
             Self::HostnameConnectionLimit => "hostname_connection_limit",
             Self::HostnameInstallationOrderLimit => "hostname_installation_order_limit",
@@ -808,6 +862,16 @@ impl ErrorCode {
             Self::StaleIncarnation => "stale_incarnation",
             Self::SystemImageInUse => "system_image_in_use",
             Self::SystemImageQuota => "system_image_quota",
+            Self::TunnelConnectorConflict => "tunnel_connector_conflict",
+            Self::TunnelDelegationConflict => "tunnel_delegation_conflict",
+            Self::TunnelHostnameNotDelegated => "tunnel_hostname_not_delegated",
+            Self::TunnelNoEligibleNode => "tunnel_no_eligible_node",
+            Self::TunnelOrganisationInactive => "tunnel_organisation_inactive",
+            Self::TunnelProviderConfigurationInvalid => "tunnel_provider_configuration_invalid",
+            Self::TunnelProviderInUse => "tunnel_provider_in_use",
+            Self::TunnelProviderKeyDenied => "tunnel_provider_key_denied",
+            Self::TunnelProviderMissing => "tunnel_provider_missing",
+            Self::TunnelScopeChanged => "tunnel_scope_changed",
             Self::Unauthenticated => "unauthenticated",
             Self::Unavailable => "unavailable",
             Self::UnsupportedMediaType => "unsupported_media_type",
@@ -864,6 +928,11 @@ impl From<&str> for ErrorCode {
             "client_connection_limit" => Self::ClientConnectionLimit,
             "client_connection_refused" => Self::ClientConnectionRefused,
             "client_copy_lost" => Self::ClientCopyLost,
+            "client_device_limit" => Self::ClientDeviceLimit,
+            "client_device_required" => Self::ClientDeviceRequired,
+            "client_device_revoked" => Self::ClientDeviceRevoked,
+            "client_device_sign_in" => Self::ClientDeviceSignIn,
+            "client_history_unavailable" => Self::ClientHistoryUnavailable,
             "client_host_unreachable" => Self::ClientHostUnreachable,
             "client_no_healthy_copy" => Self::ClientNoHealthyCopy,
             "client_port_closed" => Self::ClientPortClosed,
@@ -895,6 +964,7 @@ impl From<&str> for ErrorCode {
             "hostname_address_source_mismatch" => Self::HostnameAddressSourceMismatch,
             "hostname_address_source_unconfirmed" => Self::HostnameAddressSourceUnconfirmed,
             "hostname_address_target_unavailable" => Self::HostnameAddressTargetUnavailable,
+            "hostname_address_tunnel" => Self::HostnameAddressTunnel,
             "hostname_already_claimed" => Self::HostnameAlreadyClaimed,
             "hostname_connection_limit" => Self::HostnameConnectionLimit,
             "hostname_installation_order_limit" => Self::HostnameInstallationOrderLimit,
@@ -1019,6 +1089,16 @@ impl From<&str> for ErrorCode {
             "stale_incarnation" => Self::StaleIncarnation,
             "system_image_in_use" => Self::SystemImageInUse,
             "system_image_quota" => Self::SystemImageQuota,
+            "tunnel_connector_conflict" => Self::TunnelConnectorConflict,
+            "tunnel_delegation_conflict" => Self::TunnelDelegationConflict,
+            "tunnel_hostname_not_delegated" => Self::TunnelHostnameNotDelegated,
+            "tunnel_no_eligible_node" => Self::TunnelNoEligibleNode,
+            "tunnel_organisation_inactive" => Self::TunnelOrganisationInactive,
+            "tunnel_provider_configuration_invalid" => Self::TunnelProviderConfigurationInvalid,
+            "tunnel_provider_in_use" => Self::TunnelProviderInUse,
+            "tunnel_provider_key_denied" => Self::TunnelProviderKeyDenied,
+            "tunnel_provider_missing" => Self::TunnelProviderMissing,
+            "tunnel_scope_changed" => Self::TunnelScopeChanged,
             "unauthenticated" => Self::Unauthenticated,
             "unavailable" => Self::Unavailable,
             "unsupported_media_type" => Self::UnsupportedMediaType,

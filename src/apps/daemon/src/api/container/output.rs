@@ -386,6 +386,7 @@ mod tests {
                         restart_blocked: true,
                         stranded: false,
                         restart_reserved: true,
+                        resolves_images: true,
                         refresh_service_readiness: false,
                         retiring_replica: None,
                         standin: false,
@@ -496,6 +497,7 @@ mod tests {
             Some(Diagnostics {
                 incarnation: controller.incarnation,
                 hostname_resolver: Arc::new(crate::api::hostname::SystemResolver),
+                tunnel_credentials: None,
                 acme_directory: crate::acme::Directory::default(),
                 enrolment_address: None,
                 node_id: controller.node_id,
@@ -507,6 +509,7 @@ mod tests {
                 membership: None,
                 output: Some(relay.clone()),
                 clients: None,
+                client_history: None,
                 secrets: None,
                 metrics: Arc::default(),
                 systems: Arc::default(),

@@ -307,6 +307,17 @@ impl Engine {
         })
     }
 
+    /// Open the connector origin front if its volatile directory was created
+    /// after startup.
+    pub async fn enable_tunnel(&self, directory: TunnelDirectory) -> io::Result<()> {
+        self.commands
+            .as_ref()
+            .ok_or_else(closed)?
+            .send(Update::EnableTunnel { directory })
+            .await
+            .map_err(|_| closed())
+    }
+
     /// The reactor owns accepted streams and sockets from this point. A
     /// failed or stalled caller cannot extend the current forwarding horizon.
     pub async fn reconcile(
@@ -456,6 +467,9 @@ impl Drop for Engine {
 }
 
 enum Update {
+    EnableTunnel {
+        directory: TunnelDirectory,
+    },
     HttpsStatus {
         result: oneshot::Sender<HttpsStatus>,
     },
@@ -543,7 +557,8 @@ impl Policy {
             || headroom > INGRESS_GRANT_SECONDS + 10
             || projection.withdrawals.len() > usize::from(MAX_INGRESS_LISTENERS_PER_NODE)
             || projection.preparations.len() > usize::from(MAX_INGRESS_LISTENERS_PER_NODE)
-            || projection.backend_routes().count() > usize::from(MAX_INGRESS_LISTENERS_PER_NODE)
+            || projection.direct_backend_routes().count()
+                > usize::from(MAX_INGRESS_LISTENERS_PER_NODE)
             || projection
                 .hostname_upstreams
                 .iter()
@@ -554,7 +569,7 @@ impl Policy {
         let mut publications = BTreeMap::new();
         let mut scopes = BTreeMap::new();
         let mut binds = BTreeSet::new();
-        for publication in projection.backend_routes() {
+        for publication in projection.direct_backend_routes() {
             let project = project(publication.route).ok_or_else(invalid)?;
             if !valid_publication(projection, publication)
                 || scopes
@@ -644,6 +659,10 @@ impl Policy {
                     .is_some_and(|(boot, now)| boot == self.boot && now < until)
             })
         })
+    }
+
+    fn accepts(&self, clock: &dyn Clock, key: StreamKey) -> bool {
+        self.permits(clock, key) && self.gate_live(clock, key.route, key.backend.permit, true)
     }
 
     fn listener(&self, clock: &dyn Clock, key: ListenerKey) -> bool {

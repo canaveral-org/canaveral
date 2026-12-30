@@ -43,6 +43,7 @@ const ANSWERS: &str = "
 operation                         none  out   xkey  fown  fkey  gone  left  memb  admin owner oper  k0    kread kuse  kbld  kref  ksec  kcon
 addSystemImage                    401   401   401   404   404   404   404   403   ok    403   404   404   403   404   ok    404   404   404
 addModel                          401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
+bindClientDevice                  401   401   401   ok    403   ok    ok    ok    ok    ok    ok    403   403   403   403   403   403   403
 bindDatabase                      401   401   401   404   404   404   404   404   ok    404   404   404   404   404   404   404   404   404
 cancelEphemeral                   401   401   401   404   404   404   404   ok    ok    403   404   404   403   ok    404   404   404   404
 cancelVolumeMove                  401   401   401   404   404   404   404   404   ok    404   404   404   404   404   ok    404   404   404
@@ -51,6 +52,7 @@ changePassword                    401   401   401   ok    403   ok    ok    ok  
 changeProjectSetting              401   401   401   404   404   404   404   403   ok    403   404   404   403   404   404   404   404   404
 changeSetting                     404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 claimHostname                     401   401   401   404   404   404   404   403   ok    403   404   404   403   404   404   404   404   404
+publishTunneledHostname           401   401   401   404   404   404   404   403   ok    403   404   404   403   404   404   404   404   404
 clearAppReport                    401   401   401   404   404   404   404   403   ok    403   404   404   403   404   404   404   404   404
 clearVolumeHold                   401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 connectService                    401   401   401   404   404   404   404   ok    ok    404   404   404   404   404   404   404   404   ok
@@ -94,14 +96,19 @@ explainEphemeral                  401   401   401   404   404   404   404   ok  
 explainPlacement                  401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 getCapabilities                   404   404   404   404   404   404   404   404   404   404   404   404   404   404   404   404   404   404
 getControlSet                     404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
+listClientDevices                 401   401   401   ok    403   ok    ok    ok    ok    ok    ok    403   403   403   403   403   403   403
+listOwnClientHistory              401   401   401   ok    403   ok    ok    ok    ok    ok    ok    403   403   403   403   403   403   403
+listProjectClientHistory          401   401   401   404   404   404   404   404   ok    404   404   404   404   404   404   404   404   404
 getDatabase                       401   401   401   404   404   404   404   404   ok    404   404   404   404   404   404   404   404   404
 getEphemeral                      401   401   401   404   404   404   404   ok    ok    404   404   404   404   ok    404   404   404   404
 getEphemeralQueue                 401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 getHostname                       401   401   401   404   404   404   404   404   ok    404   404   404   ok    404   404   404   404   404
+getTunneledHostname               401   401   401   404   404   404   404   404   ok    404   404   404   ok    404   404   404   404   404
 getHostnameLimits                 401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 getIngressAddresses               401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 getIngressDelegation              401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 getIngressLimits                  401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
+getTunnel                         401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 getIngressPermission              401   401   401   404   404   404   404   404   ok    404   404   404   404   404   404   404   404   404
 getIngressPublication             401   401   401   404   404   404   404   404   ok    404   404   404   ok    404   404   404   404   404
 getInstallation                   401   401   401   403   403   403   403   403   403   403   ok    403   403   403   403   403   403   403
@@ -229,6 +236,9 @@ setHostnameLimits                 401   401   401   404   404   404   404   404 
 setIngressAddresses               401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 setIngressDelegation              401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 setIngressLimits                  401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
+setTunnelDelegation               401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
+removeTunnelProvider              401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
+configureTunnel                   401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 setIngressPermission              401   401   401   404   404   404   404   404   ok    404   404   404   404   404   404   404   404   404
 setModelNodes                     401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 setNodeDefaults                   404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
@@ -245,6 +255,8 @@ setWorkPriority                   401   401   401   404   404   404   404   403 
 showApp                           401   401   401   404   404   404   404   403   ok    403   404   404   403   404   404   404   404   404
 signIn                            ok    401   401   401   401   401   401   401   401   401   401   401   401   401   401   401   401   401
 setVolumeSnapshotSchedule         401   401   401   404   404   404   404   404   ok    404   404   404   404   404   404   404   404   404
+removeClientDevice                401   401   401   ok    403   ok    ok    ok    ok    ok    ok    403   403   403   403   403   403   403
+removeAccountClientDevice         401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 signOut                           401   401   401   ok    403   ok    ok    ok    ok    ok    ok    403   403   403   403   403   403   403
 startVolumeMove                   401   401   401   404   404   404   404   404   ok    404   404   404   404   404   ok    404   404   404
 streamCapabilities                404   404   404   404   404   404   404   404   404   404   404   404   404   404   404   404   404   404
@@ -255,6 +267,7 @@ watchResources/watch_installation 401   401   401   404   404   404   404   404 
 watchResources/watch_organisation 401   401   401   404   404   404   ok    ok    ok    ok    404   404   404   404   404   404   404   404
 watchResources/watch_project      401   401   401   404   404   404   404   ok    ok    404   404   404   ok    404   404   404   404   404
 withdrawHostname                  401   401   401   404   404   404   404   403   ok    403   404   404   403   404   404   404   404   404
+withdrawTunneledHostname          401   401   401   404   404   404   404   403   ok    403   404   404   403   404   404   404   404   404
 withdrawIngress                   401   401   401   404   404   404   404   403   ok    403   404   404   403   404   404   404   404   404
 ";
 

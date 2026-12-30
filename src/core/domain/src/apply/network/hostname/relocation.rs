@@ -15,6 +15,9 @@ pub(super) fn prepare(
         return Err(ErrorCode::InvalidRequest.into());
     }
     let project = ingress::route_project(route)?;
+    if tunnel::exists_for_route(reader, route)? {
+        return Err(ErrorCode::HostnameAddressTunnel.into());
+    }
     let source_host = ports::ingress_host(reader, source_id)?;
     let current = claim(reader, route)?;
     let old = current.as_ref().and_then(|claim| {

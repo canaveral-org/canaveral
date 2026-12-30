@@ -189,6 +189,10 @@ enum Endpoint {
     HostnameAddressMove,
     Hostname,
     HostnameVerification,
+    TunnelProvider,
+    ConfigureTunnel,
+    TunnelDelegations,
+    TunnelPublication,
     IngressLimits,
     IngressAddresses,
     IngressDelegation,
@@ -312,6 +316,11 @@ enum Endpoint {
     Keys,
     Key,
     Me,
+    ClientDevices,
+    ProjectClientHistory,
+    OwnClientHistory,
+    ClientDevice,
+    AccountClientDevice,
     Password,
     OpenApi,
     Setup,
@@ -477,6 +486,13 @@ pub async fn build<S: Store + 'static>(
     }
     let limits = config.limits;
     let state = build_state_with_connector(ports, config, shutdown).await?;
+    if let Some(history) = state
+        .diagnostics
+        .as_ref()
+        .and_then(|local| local.client_history.clone())
+    {
+        tokio::spawn(history.flush(Arc::downgrade(&state)));
+    }
     let missing = || async { crate::ApiError::from(ErrorCode::NotFound) };
     let bound = bind(canaveral_api::OPERATIONS, BINDINGS).map_err(|unbound| {
         tracing::error!(
@@ -668,6 +684,8 @@ struct Ids {
     project_member_id: Option<Uuid>,
     key_id: Option<Uuid>,
     session_id: Option<Uuid>,
+    account_id: Option<Uuid>,
+    device_id: Option<Uuid>,
     lease_id: Option<Uuid>,
     capability_operation: Option<String>,
     port_name: Option<String>,
@@ -888,7 +906,14 @@ async fn dispatch<S: Store + 'static>(
     // advance it. A read is refused at once. A command is refused only as new
     // work: a retry of an operation that already committed replays its
     // receipt first, as apply would.
-    let clock_frozen = environment::requires_clock(endpoint, protected)
+    let clock_frozen = (environment::requires_clock(endpoint, protected)
+        || matches!(
+            endpoint,
+            Endpoint::TunnelProvider
+                | Endpoint::ConfigureTunnel
+                | Endpoint::TunnelPublication
+                | Endpoint::TunnelDelegations
+        ))
         && !state
             .store
             .ephemeral_clock_available()
@@ -959,7 +984,7 @@ async fn dispatch<S: Store + 'static>(
         || (expected == Method::DELETE
             && !matches!(
                 endpoint,
-                Endpoint::Logout | Endpoint::VolumeMove | Endpoint::VolumeMoveCopy
+                Endpoint::Logout | Endpoint::ClientDevice | Endpoint::AccountClientDevice | Endpoint::VolumeMove | Endpoint::VolumeMoveCopy
             )) {
         version(&parts.headers)?
     } else {
@@ -967,6 +992,10 @@ async fn dispatch<S: Store + 'static>(
     };
     let node = cluster::node(&state, endpoint, credentials.actor, &ids).await?;
     let request = Request::from_parts(parts, body);
+    if matches!(endpoint, Endpoint::ConfigureTunnel) {
+        return network::configure_tunnel(&state, credentials.actor, id, clock_frozen, request)
+            .await;
+    }
     if matches!(endpoint, Endpoint::Login) {
         return identity::sign_in(&state, &credentials, &ids, request, id).await;
     }
@@ -998,6 +1027,7 @@ async fn dispatch<S: Store + 'static>(
         Some(fingerprint) => fingerprint,
         None => input::fingerprint(&mutation, actor, if_match)?,
     };
+    let mutation = network::bind_tunnel_intent(mutation);
     let mutation = compute::protect_vm_create(state.store.as_ref(), mutation).await?;
     let command = CommandV2 {
         actor,
@@ -1016,7 +1046,16 @@ async fn dispatch<S: Store + 'static>(
         // still gets its receipt; only new work is refused.
         state.replay(command).await?.ok_or(refused)?
     } else {
-        state.propose(command).await?
+        match state.propose(command).await {
+            Err(error)
+                if matches!(endpoint, Endpoint::TunnelProvider)
+                    && error.0 == ErrorCode::TunnelProviderInUse =>
+            {
+                let detail = network::tunnel_removal_detail(&state, actor).await?;
+                return Ok(error.with_detail(detail));
+            }
+            outcome => outcome?,
+        }
     };
     let (outcome, expiry) = match outcome {
         Applied::Timed {
@@ -1301,6 +1340,8 @@ async fn get<S: Store>(
         }
         View::ShownApps(apps) => Ok(Json(apps).into_response()),
         View::Me(me) => Ok(Json(me).into_response()),
+        View::ClientDevices(items) => Ok(Json(json!({"items":items})).into_response()),
+        View::ClientHistory(page) => Ok(Json(page).into_response()),
         View::SecretsKeyStatus(status) => Ok(Json(status).into_response()),
         View::RecoveryKey(status) => Ok(Json(status).into_response()),
         View::Settings(list) => {
@@ -1695,6 +1736,8 @@ mod tests {
             key_id: id(10),
             port_name: Some("http".into()),
             session_id: id(11),
+            account_id: id(14),
+            device_id: id(15),
             lease_id: id(12),
             move_id: id(13),
             capability_operation: Some("files.read".into()),

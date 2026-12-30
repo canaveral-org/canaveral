@@ -20,6 +20,12 @@ crate::operations::options! {
         /// The API defaults to `50`.
         limit: Option<u16> => "limit",
     }
+    /// The query parameters of [`CanaveralClient::remove_tunnel_provider`](crate::CanaveralClient::remove_tunnel_provider).
+    #[derive(Default)]
+    RemoveTunnelProviderOptions {
+        /// Stop publishing locally and give up ownership of provider resources without deleting them.
+        leave_provider_records: Option<bool> => "leaveProviderRecords",
+    }
     /// The query parameters of [`CanaveralClient::look_up_model`](crate::CanaveralClient::look_up_model).
     #[derive(Default)]
     LookUpModelOptions {
@@ -56,6 +62,22 @@ crate::operations::options! {
         service: Option<String> => "service",
         /// How many lines at most, 100 when absent.
         lines: Option<u16> => "lines",
+    }
+    /// The query parameters of [`CanaveralClient::list_project_client_history`](crate::CanaveralClient::list_project_client_history).
+    #[derive(Default)]
+    ListProjectClientHistoryOptions {
+        before_time: Option<u64> => "beforeTime",
+        before_id: Option<Uuid> => "beforeId",
+        /// The API defaults to `50`.
+        limit: Option<u16> => "limit",
+    }
+    /// The query parameters of [`CanaveralClient::list_own_client_history`](crate::CanaveralClient::list_own_client_history).
+    #[derive(Default)]
+    ListOwnClientHistoryOptions {
+        before_time: Option<u64> => "beforeTime",
+        before_id: Option<Uuid> => "beforeId",
+        /// The API defaults to `50`.
+        limit: Option<u16> => "limit",
     }
     /// The query parameters of [`CanaveralClient::lookup_image`](crate::CanaveralClient::lookup_image).
     #[derive(Default)]

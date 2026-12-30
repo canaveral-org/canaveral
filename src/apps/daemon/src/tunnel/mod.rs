@@ -7,6 +7,8 @@ use zeroize::Zeroizing;
 pub mod cloudflare;
 #[cfg(any(target_os = "linux", test))]
 pub mod connector;
+pub mod credentials;
+pub mod reconcile;
 
 /// The caller commits a random intent before the first provider call and keeps
 /// it until deletion is confirmed. An ID, once learned, must be remembered.
@@ -116,6 +118,12 @@ pub trait Provider: Send + Sync {
     fn check_key(&self) -> impl Future<Output = Result<(), Error>> + Send;
     fn ensure_tunnel(&self, intent: &Intent) -> impl Future<Output = Result<String, Error>> + Send;
     fn token(&self, tunnel: &Intent) -> impl Future<Output = Result<ConnectorToken, Error>> + Send;
+    /// Change the credential and disconnect any replicas using the earlier one.
+    fn rotate_token(
+        &self,
+        tunnel: &Intent,
+        secret: &[u8; 32],
+    ) -> impl Future<Output = Result<ConnectorToken, Error>> + Send;
     fn set_routes(
         &self,
         tunnel: &Intent,
@@ -127,6 +135,13 @@ pub trait Provider: Send + Sync {
         record: &Intent,
         hostname: &str,
     ) -> impl Future<Output = Result<String, Error>> + Send;
+    /// Look up the exact name and verify ownership without creating a record.
+    fn find_dns(
+        &self,
+        tunnel: &Intent,
+        record: &Intent,
+        hostname: &str,
+    ) -> impl Future<Output = Result<Option<String>, Error>> + Send;
     fn remove_dns(
         &self,
         tunnel: &Intent,

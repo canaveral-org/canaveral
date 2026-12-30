@@ -1250,6 +1250,188 @@ paths:
         "410": {$ref: '#/components/responses/Problem410'}
         "500": {$ref: '#/components/responses/Problem500'}
         "503": {$ref: '#/components/responses/Problem503'}
+  /organisations/{organisationId}/projects/{projectId}/client-connections:
+    parameters:
+      - {$ref: '#/components/parameters/organisationId'}
+      - {in: path, name: projectId, required: true, schema: {$ref: '#/components/schemas/Id'}}
+    get:
+      operationId: listProjectClientHistory
+      x-domain-binding: QueryKind::ClientHistory
+      summary: List private service connections in the project as an admin
+      description: Older rows are discarded after 90 days or when the project exceeds 10,000 rows. Use both fields of nextBefore for the next page. A personal page reports the retention limit without disclosing any other person's traffic.
+      x-authorization:
+        - action: read_client_history
+          actors: [project_admin]
+          scope: project
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - {in: query, name: beforeTime, schema: {type: integer, minimum: 0}}
+        - {in: query, name: beforeId, schema: {$ref: '#/components/schemas/Id'}}
+        - {$ref: '#/components/parameters/Limit'}
+      responses:
+        "200":
+          description: The requested page of connections
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ClientHistoryPage'}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "429": {$ref: '#/components/responses/Problem429'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
+  /organisations/{organisationId}/projects/{projectId}/client-connections/mine:
+    parameters:
+      - {$ref: '#/components/parameters/organisationId'}
+      - {in: path, name: projectId, required: true, schema: {$ref: '#/components/schemas/Id'}}
+    get:
+      operationId: listOwnClientHistory
+      x-domain-binding: QueryKind::ClientHistory
+      summary: List your private service connections in this project
+      description: Older rows are discarded after 90 days or when the project exceeds 10,000 rows. Use both fields of nextBefore for the next page. A personal page reports the retention limit without disclosing any other person's traffic.
+      x-authorization:
+        - action: read_me
+          actors: [operator, organisation_owner, project_admin, member, foreign_organisation_owner]
+          scope: visible
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - {in: query, name: beforeTime, schema: {type: integer, minimum: 0}}
+        - {in: query, name: beforeId, schema: {$ref: '#/components/schemas/Id'}}
+        - {$ref: '#/components/parameters/Limit'}
+      responses:
+        "200":
+          description: The requested page of connections
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ClientHistoryPage'}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "429": {$ref: '#/components/responses/Problem429'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
+  /me/devices:
+    get:
+      operationId: listClientDevices
+      x-domain-binding: QueryKind::ClientDevices
+      summary: List the devices of the signed-in person
+      x-authorization:
+        - action: read_me
+          actors: [operator, organisation_owner, project_admin, member, foreign_organisation_owner]
+          scope: visible
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      responses:
+        "200":
+          description: The account's devices
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ClientDeviceList'}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "429": {$ref: '#/components/responses/Problem429'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
+  /me/devices/{deviceId}:
+    parameters:
+      - {in: path, name: deviceId, required: true, schema: {$ref: '#/components/schemas/Id'}}
+    put:
+      operationId: bindClientDevice
+      x-domain-binding: Mutation::BindClientDevice
+      summary: Bind this sign-in to a device
+      description: Register a new device only after a recent sign-in, or prove possession of a device's existing credential. A sign-in binds to one device.
+      x-authorization:
+        - action: edit_me
+          actors: [operator, organisation_owner, project_admin, member, foreign_organisation_owner]
+          scope: visible
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - {$ref: '#/components/parameters/OperationId'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ClientDeviceRegistration'}
+      responses:
+        "204":
+          description: This sign-in is bound to the device.
+        "409": {$ref: '#/components/responses/Problem409'}
+        "413": {$ref: '#/components/responses/Problem413'}
+        "415": {$ref: '#/components/responses/Problem415'}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "429": {$ref: '#/components/responses/Problem429'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
+    delete:
+      operationId: removeClientDevice
+      x-domain-binding: Mutation::RemoveClientDevice
+      summary: Remove one of the signed-in person's devices
+      x-authorization:
+        - action: edit_me
+          actors: [operator, organisation_owner, project_admin, member, foreign_organisation_owner]
+          scope: visible
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - {$ref: '#/components/parameters/OperationId'}
+      responses:
+        "204":
+          description: The removed device can no longer reach service ports.
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "429": {$ref: '#/components/responses/Problem429'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
+  /accounts/{accountId}/devices/{deviceId}:
+    parameters:
+      - {in: path, name: accountId, required: true, schema: {$ref: '#/components/schemas/Id'}}
+      - {in: path, name: deviceId, required: true, schema: {$ref: '#/components/schemas/Id'}}
+    delete:
+      operationId: removeAccountClientDevice
+      x-domain-binding: Mutation::RemoveClientDevice
+      summary: Remove another person's device as an operator
+      x-authorization:
+        - action: manage_cluster
+          actors: [operator]
+          scope: visible
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - {$ref: '#/components/parameters/OperationId'}
+      responses:
+        "204":
+          description: The removed device can no longer reach service ports.
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "429": {$ref: '#/components/responses/Problem429'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
   /me:
     get:
       operationId: getMe
@@ -1722,6 +1904,85 @@ components:
       required: true
       schema: {$ref: '#/components/schemas/Id'}
   schemas:
+    ClientHistoryRow:
+      type: object
+      additionalProperties: false
+      required: [id, project, principal, deviceId, serviceId, port, startedAt, endedAt, bytesFromClient, bytesToClient, endReason]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        project: {$ref: '#/components/schemas/ProjectScope'}
+        principal:
+          type: object
+          additionalProperties: false
+          required: [kind, id]
+          properties:
+            kind: {enum: [account, project_key]}
+            id: {$ref: '#/components/schemas/Id'}
+        deviceId:
+          anyOf: [{$ref: '#/components/schemas/Id'}, {type: "null"}]
+        serviceId: {$ref: '#/components/schemas/Id'}
+        port: {type: string}
+        startedAt: {type: integer, minimum: 0}
+        endedAt: {type: [integer, "null"], minimum: 0}
+        bytesFromClient: {type: integer, minimum: 0}
+        bytesToClient: {type: integer, minimum: 0}
+        attempts: {type: integer, minimum: 1, description: Refused connection attempts combined in this minute.}
+        endReason: {type: [string, "null"]}
+    ClientHistoryPosition:
+      type: object
+      additionalProperties: false
+      required: [at, id]
+      properties:
+        at: {type: integer, minimum: 0}
+        id: {$ref: '#/components/schemas/Id'}
+    ClientHistoryPage:
+      type: object
+      additionalProperties: false
+      required: [items, nextBefore, historyTruncated]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/ClientHistoryRow'}
+        nextBefore:
+          anyOf: [{$ref: '#/components/schemas/ClientHistoryPosition'}, {type: "null"}]
+        historyTruncated:
+          description: The project has discarded earlier records, or this is a personal page limited to retained records.
+          type: boolean
+    ClientDevice:
+      type: object
+      additionalProperties: false
+      required: [id, name, platform, createdAt, lastUsedAt, expiresAt]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        name: {type: string, minLength: 1, maxLength: 64}
+        platform: {type: string, minLength: 1, maxLength: 64}
+        createdAt: {type: integer, minimum: 0}
+        lastUsedAt: {type: integer, minimum: 0}
+        expiresAt: {type: integer, minimum: 0}
+    ClientDeviceList:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 32
+          items: {$ref: '#/components/schemas/ClientDevice'}
+    ClientDeviceRegistration:
+      type: object
+      additionalProperties: false
+      required: [name, platform, token, newRegistration]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 64}
+        platform: {type: string, minLength: 1, maxLength: 64}
+        token:
+          type: string
+          format: password
+          writeOnly: true
+          minLength: 54
+          maxLength: 54
+          pattern: '^cnv_device_[A-Za-z0-9_-]{43}$'
+        newRegistration: {type: boolean}
     IssuedLeaseKey:
       type: object
       additionalProperties: false

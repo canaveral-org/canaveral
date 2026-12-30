@@ -1297,8 +1297,7 @@ fn migrate(
     // Schema IDs 10 through 37 belong to other drafts.
     // Existing stores must pass the format check before this initializer runs.
     for next in (1..=9)
-        .chain(38..=96)
-        .chain([SCHEMA_VERSION])
+        .chain(38..=SCHEMA_VERSION)
         .filter(|next| *next > version)
     {
         match next {
@@ -1524,7 +1523,10 @@ fn migrate(
             // Format 92 records microVM start times and gates forced lease return.
             // Format 95 gates effective settings for paused microVMs.
             // Format 96 gates replacement of the project secrets key.
-            // Format 102 gates moving a hostname's public address.
+            // Format 97 records client devices and durable connection history.
+            // Format 98 records which service copies run earlier settings.
+            // Format 99 gates provider-managed hostnames.
+            // Format 100 gates moving a hostname's public address.
             // None of them changes the SQLite tables.
             56..=SCHEMA_VERSION => {
                 snapshot::migrate_snapshot_format(&tx, directory)

@@ -168,7 +168,7 @@ impl Palette {
             .into_iter()
             .any(|built_in| colours(&built_in.theme()) == colours(theme));
         let fit = |seed: &Theme| {
-            let mut p = Self::fit_field(seed, contrast, &field);
+            let (mut p, ground) = Self::fit_field(seed, contrast, &field);
             if built_in {
                 let change = p.change;
                 for colour in [
@@ -189,7 +189,7 @@ impl Palette {
                         .unwrap_or(end);
                 }
             }
-            p
+            (p, ground)
         };
         let mut refused = None;
         if seed.text.is_change_orange() {
@@ -200,24 +200,24 @@ impl Palette {
             seed.accent = None;
             refused = Some(ThemeError::OrangeAccent);
         }
-        let mut palette = fit(&seed);
+        let (mut palette, mut ground) = fit(&seed);
         if orange(&palette) && seed.accent.take().is_some() {
             refused = Some(ThemeError::OrangeAccent);
-            palette = fit(&seed);
+            (palette, ground) = fit(&seed);
         }
         if orange(&palette) {
             refused = Some(ThemeError::OrangeText);
             seed.text = end;
-            palette = fit(&seed);
+            (palette, ground) = fit(&seed);
         }
         // A chosen orange ground can tint a neutral selection towards the
         // reserved colour. Use the plain neutral ground if that still happens.
         if orange(&palette) {
             seed.background = if end == WHITE { BLACK } else { WHITE };
-            palette = fit(&seed);
+            (palette, ground) = fit(&seed);
         }
         Derived {
-            adjusted: palette.chrome != theme.background
+            adjusted: ground != theme.background
                 || (refused != Some(ThemeError::OrangeText) && palette.ink != theme.text)
                 || (refused.is_none()
                     && theme
@@ -230,12 +230,16 @@ impl Palette {
 
     /// A dark field mixes a light edge into its surface. If even white cannot
     /// be read on that mix, move the dark background a little further out.
-    fn fit_field(theme: &Theme, contrast: Contrast, field: &impl Fn(Rgb, Rgb) -> Rgb) -> Self {
+    fn fit_field(
+        theme: &Theme,
+        contrast: Contrast,
+        field: &impl Fn(Rgb, Rgb) -> Rgb,
+    ) -> (Self, Rgb) {
         let mut seed = theme.clone();
         let minimum = contrast.levels().0;
         for step in 0..50 {
             seed.background = theme.background.towards(BLACK, step as f32 / 50.);
-            let palette = Self::derive_colours(&seed, contrast, field);
+            let (palette, ground) = Self::derive_colours(&seed, contrast, field);
             if theme.appearance() == Appearance::Light
                 || palette.grounds().iter().all(|ground| {
                     let surface = field(*ground, palette.control_edge);
@@ -243,7 +247,7 @@ impl Palette {
                         && palette.ink.contrast(surface) >= minimum
                 })
             {
-                return palette;
+                return (palette, ground);
             }
         }
         seed.background = BLACK;
@@ -262,31 +266,37 @@ impl Palette {
         ]
     }
 
-    fn derive_colours(theme: &Theme, contrast: Contrast, field: &impl Fn(Rgb, Rgb) -> Rgb) -> Self {
+    /// The colours, and the background that the surfaces were built from.
+    fn derive_colours(
+        theme: &Theme,
+        contrast: Contrast,
+        field: &impl Fn(Rgb, Rgb) -> Rgb,
+    ) -> (Self, Rgb) {
         let dark = theme.appearance() == Appearance::Dark;
         let (end, outside) = if dark { (WHITE, BLACK) } else { (BLACK, WHITE) };
         let (text_level, edge_level) = contrast.levels();
         let (chosen, text, accent) = (theme.background, theme.text, theme.accent);
-        let chrome = (0..=50)
+        let ground = (0..=50)
             .map(|step| chosen.towards(outside, step as f32 / 50.))
             .find(|background| background.contrast(end) >= 14.)
             .unwrap_or(outside);
-        let ink = text.readable(&[chrome, chrome.towards(text, 0.12)], end, 7.);
+        let ink = text.readable(&[ground, ground.towards(text, 0.12)], end, 7.);
         let up = |share| {
             if dark {
-                chrome.towards(ink, share)
+                ground.towards(ink, share)
             } else {
-                chrome.towards(WHITE, 0.75)
+                ground.towards(WHITE, 0.75)
             }
         };
         let canvas = if dark {
-            chrome.towards(BLACK, 0.12)
+            ground.towards(BLACK, 0.12)
         } else {
-            chrome.towards(ink, 0.012)
+            ground.towards(ink, 0.012)
         };
         let grouped = up(0.028);
+        let chrome = grouped;
         let raised = up(0.06);
-        let hover = chrome.towards(ink, if dark { 0.075 } else { 0.05 });
+        let hover = chrome.towards(ink, 0.075);
         let selected_share = if dark { 0.115 } else { 0.085 };
         // Build the selected surface with the focus colour, then check the
         // marks and the text on it too.
@@ -375,7 +385,7 @@ impl Palette {
             )
         };
 
-        Self {
+        let palette = Self {
             chrome,
             canvas,
             grouped,
@@ -405,7 +415,8 @@ impl Palette {
             vm,
             address: quiet,
             secret,
-        }
+        };
+        (palette, ground)
     }
 
     /// Fits an additional provider colour to the surfaces it is drawn on.
@@ -672,6 +683,25 @@ mod tests {
                 Appearance::Light => p.raised.luminance() > p.tile.luminance(),
                 Appearance::Dark => p.raised.luminance() < p.tile.luminance(),
             });
+        }
+    }
+
+    #[test]
+    fn a_readable_theme_is_not_called_adjusted() {
+        for theme in BuiltIn::ALL {
+            let derived = Palette::derive(&theme.theme(), Contrast::Usual);
+            assert!(!derived.adjusted, "{theme:?}");
+        }
+    }
+
+    #[test]
+    fn the_surround_matches_the_panel_and_sits_above_the_canvas() {
+        for theme in BuiltIn::ALL {
+            for contrast in [Contrast::Usual, Contrast::More] {
+                let p = Palette::derive(&theme.theme(), contrast).palette;
+                assert_eq!(p.chrome, p.grouped);
+                assert!(p.chrome.luminance() > p.canvas.luminance(), "{theme:?}");
+            }
         }
     }
 

@@ -40,6 +40,7 @@ async fn a_secret_can_be_saved_replaced_and_deleted_from_the_canvas(cx: &mut Tes
             .clone()
     });
     choose(cx, window, &canvas, Thing::Service(service));
+    click(cx, window, "Variables");
     common::click_far_in_panel(cx, window, "new-secret");
     type_at_focus(cx, window, "fixture-secret");
     press(cx, window, &["tab"]);
@@ -124,6 +125,7 @@ async fn the_canvas_follows_volume_records_and_explains_the_missing_machine(
             .clone()
     });
     choose(cx, window, &canvas, Thing::Service(service));
+    click(cx, window, "Settings");
     shows(cx, window, super::errors::NO_MACHINE_HOLDS.what.as_ref());
 
     let nodes = installation
