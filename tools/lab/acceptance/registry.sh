@@ -37,6 +37,15 @@ else
   printf 'closed\n'
 fi
 CGI
+if [[ ${CVL_CHOICE:-} == L ]]; then
+  cat >"$world/root/www/cgi-bin/version" <<'CGI'
+#!/bin/sh
+printf 'Content-Type: text/plain\r\n\r\n'
+cat /release-image-version
+CGI
+  printf 'v1\n' >"$world/root/release-image-version"
+  chmod 0644 "$world/root/release-image-version"
+fi
 # A page that needs the API of the same app. It is part of the image, because a
 # container cannot run a program that it wrote itself.
 cat >"$world/root/www/cgi-bin/page" <<'CGI'
@@ -75,19 +84,34 @@ if [[ ${CVL_CHOICE:-} == E ]]; then
   find "$world/root" -type d -exec chmod 0755 {} +
 fi
 chmod 0755 "$world/root"
-tar --owner=0 --group=0 --numeric-owner --mtime=@0 -C "$world/root" -cf "$world/layer.tar" .
 digest() { printf 'sha256:%s' "$(sha256sum "$1" | cut -d' ' -f1)"; }
-jq -cn --arg layer "$(digest "$world/layer.tar")" \
-  '{architecture:"amd64",os:"linux",config:{Entrypoint:["/bin/sh"],Env:["PATH=/bin"]},rootfs:{type:"layers",diff_ids:[$layer]}}' >"$world/config.json"
 manifest=application/vnd.oci.image.manifest.v1+json
 config=application/vnd.oci.image.config.v1+json
 layer=application/vnd.oci.image.layer.v1.tar
 descriptor() { jq -cn --arg type "$2" --arg digest "$(digest "$1")" --argjson size "$(stat -c %s "$1")" '{mediaType:$type,digest:$digest,size:$size}'; }
-jq -cn --arg type "$manifest" --argjson config "$(descriptor "$world/config.json" "$config")" \
-  --argjson layer "$(descriptor "$world/layer.tar" "$layer")" \
-  '{schemaVersion:2,mediaType:$type,config:$config,layers:[$layer]}' >"$world/manifest.json"
-m=$(digest "$world/manifest.json")
-jq -cn --arg manifest "$manifest" --arg config "$config" --arg layer "$layer" --arg m "$m" \
-  --arg c "$(digest "$world/config.json")" --arg l "$(digest "$world/layer.tar")" \
-  '{($m):{file:"manifest.json",type:$manifest},($c):{file:"config.json",type:$config},($l):{file:"layer.tar",type:$layer}}' >"$world/image.json"
+publish() {
+  local prefix=$1 layer_file config_file manifest_file manifest_digest
+  layer_file=${prefix}layer.tar
+  config_file=${prefix}config.json
+  manifest_file=${prefix}manifest.json
+  tar --owner=0 --group=0 --numeric-owner --mtime=@0 -C "$world/root" -cf "$world/$layer_file" .
+  jq -cn --arg layer "$(digest "$world/$layer_file")" \
+    '{architecture:"amd64",os:"linux",config:{Entrypoint:["/bin/sh"],Env:["PATH=/bin"]},rootfs:{type:"layers",diff_ids:[$layer]}}' >"$world/$config_file"
+  jq -cn --arg type "$manifest" --argjson config "$(descriptor "$world/$config_file" "$config")" \
+    --argjson layer "$(descriptor "$world/$layer_file" "$layer")" \
+    '{schemaVersion:2,mediaType:$type,config:$config,layers:[$layer]}' >"$world/$manifest_file"
+  manifest_digest=$(digest "$world/$manifest_file")
+  jq -cn --arg manifest "$manifest" --arg config "$config" --arg layer "$layer" --arg m "$manifest_digest" \
+    --arg c "$(digest "$world/$config_file")" --arg l "$(digest "$world/$layer_file")" \
+    --arg mf "$manifest_file" --arg cf "$config_file" --arg lf "$layer_file" \
+    '{($m):{file:$mf,type:$manifest},($c):{file:$cf,type:$config},($l):{file:$lf,type:$layer}}' >"$world/${prefix}image.json"
+  printf '%s\n' "$manifest_digest"
+}
+m=$(publish '')
+if [[ ${CVL_CHOICE:-} == L ]]; then
+  printf 'v2\n' >"$world/root/release-image-version"
+  publish v2- >"$world/release-v2-digest"
+  printf '%s\n' "$m" >"$world/release-tag"
+  jq -s 'add' "$world/image.json" "$world/v2-image.json" >"$world/release-images.json"
+fi
 printf 'registry.example.com:5000/lab/acceptance@%s\n' "$m"

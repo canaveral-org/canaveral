@@ -33,10 +33,31 @@ const checks = {
     'five copies run without duplicates after the host returns'],
   J: ['ordinary renewal is enabled by default on installed control',
     'ordinary renewal survives an offline follower', 'ordinary renewal survives an offline leader'],
+  K: ['sandbox worker offers the trial image', 'two Normal sandboxes start',
+    'equal sandboxes keep running', 'higher sandboxes keep running',
+    'higher sandbox gets room and the paused sandbox resumes',
+    'Normal sandbox gets room from Low and the paused sandbox resumes',
+    'higher service gets room and the paused sandbox resumes',
+    'nothing is paused when that would not make enough room'],
+  L: ['three web copies roll from version one to two under traffic',
+    'the unhealthy release stops and working copies keep serving',
+    'one rollback command restores version one under traffic',
+    'release history identifies the author, time and running release',
+    'the same volume keeps its data across the releases and rollback',
+    'another app and all six daemons keep serving',
+    'a second default rollback keeps the rejected version out',
+    'restarting the leader during install leaves control driving the release',
+    'copy count and service stopped by hand survive rollback',
+    'rollback restores the newest good version after the second service fails',
+    'rollback replaces a running release'],
+  M: ['fixed HTTPS address serves the installed stack',
+    'a live source keeps its address',
+    'the same address serves after confirmed host loss',
+    'the moved address and all copies stay on surviving hosts'],
 };
 
 export function unrun(selection, reason) {
-  if (selection !== 'all' && !Object.hasOwn(checks, selection)) throw new Error('choose all or A through J');
+  if (selection !== 'all' && !Object.hasOwn(checks, selection)) throw new Error('choose all or A through M');
   return Object.entries(checks)
     .filter(([group]) => selection === 'all' || group === selection)
     .flatMap(([group, names]) => names.map(check => ({group, check, status: 'not run', reason})));

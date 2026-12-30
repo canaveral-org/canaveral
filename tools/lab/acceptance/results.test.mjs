@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
@@ -7,8 +7,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { unrun } from './results.mjs';
 import { probeDevice, projectMemberHistory, requireDeviceListenerRevocation } from './client-device.mjs';
+import { addressMoveEvidence } from './https-recovery.mjs';
+import { cliRefusal } from './diagnostics.mjs';
 
 test('disk inspection separates matches, read errors and a vanished file', t => {
   const tmp = mkdtempSync(join(tmpdir(), 'cvl-disk-scan-test-'));
@@ -76,8 +79,8 @@ esac
 
 test('three-node inventory marks every check not run and supports individual groups', () => {
   const results = unrun('all', 'no guests');
-  const counts = {A: 9, B: 3, C: 7, D: 5, E: 9, F: 3, G: 5, H: 9, I: 4, J: 3};
-  assert.equal(results.length, 57);
+  const counts = {A: 9, B: 3, C: 7, D: 5, E: 9, F: 3, G: 5, H: 9, I: 4, J: 3, K: 8, L: 11, M: 4};
+  assert.equal(results.length, 80);
   assert.equal(new Set(results.map(({group, check}) => `${group}:${check}`)).size, results.length);
   for (const [group, count] of Object.entries(counts)) {
     const selected = unrun(group, 'no guests');
@@ -89,8 +92,143 @@ test('three-node inventory marks every check not run and supports individual gro
 
 test('three-node inventory rejects unsupported group names', () => {
   for (const invalid of ['', 'a', 'ABC', 'constructor', '../lab']) {
-    assert.throws(() => unrun(invalid, 'no guests'), /choose all or A through J/);
+    assert.throws(() => unrun(invalid, 'no guests'), /choose all or A through M/);
   }
+});
+
+test('stack release measurements require traffic and three ready copies throughout', t => {
+  const tmp = mkdtempSync(join(tmpdir(), 'cvl-stack-release-test-'));
+  t.after(() => rmSync(tmp, {recursive: true, force: true}));
+  const script = fileURLToPath(new URL('./group-L.sh', import.meta.url));
+  const measure = (phase, visits, readiness) => {
+    writeFileSync(join(tmp, 'release-visits'), visits);
+    writeFileSync(join(tmp, 'release-ready'), readiness);
+    return spawnSync('bash', ['-ec', 'scratch=$1; source "$2"; release_measurements "$3"', 'bash', tmp, script, phase],
+      {encoding: 'utf8'});
+  };
+  const traffic = 'v1\nv2\nv2\n';
+  const readiness = '3\n3\n3\n';
+  const clean = measure('update', traffic, readiness);
+  assert.equal(clean.status, 0, clean.stderr);
+  assert.match(clean.stdout, /requests=3 v1=1 v2=2 failed=0 ready_samples=3 min_ready=3 unreadable=0/);
+  assert.equal(measure('update', `${traffic}failed\n`, readiness).status, 1);
+  assert.equal(measure('update', `${traffic}unexpected\n`, readiness).status, 1);
+  assert.equal(measure('update', traffic, `${readiness}2\n`).status, 1);
+  assert.equal(measure('update', traffic, `${readiness}unavailable\n`).status, 1);
+  assert.equal(measure('update', '', readiness).status, 1);
+  assert.equal(measure('broken', traffic, readiness).status, 1);
+  assert.equal(measure('broken', 'v2\nv2\nv2\n', readiness).status, 0);
+});
+
+
+test('release node list reports a refusal, a timeout and an incomplete page without retries', t => {
+  const tmp = mkdtempSync(join(tmpdir(), 'cvl-release-node-list-'));
+  t.after(() => rmSync(tmp, {recursive: true, force: true}));
+  const script = fileURLToPath(new URL('./group-L.sh', import.meta.url));
+  const client = join(tmp, 'cli');
+  const attempts = join(tmp, 'attempts');
+  writeFileSync(client, `#!/usr/bin/env bash
+printf '%s\\n' "$mode" >>"$attempts"
+case "$mode" in
+  refused)
+    printf 'synthetic diagnostic\\n%s\\n' '{"code":"forbidden","status":403,"title":"secret-token at 192.0.2.1"}' >&2
+    exit 3 ;;
+  timeout) exec sleep 3 ;;
+  five) printf '%s\\n' '{"items":[{},{},{},{},{"id":"secret-token"}]}' ;;
+esac
+`, {mode: 0o700});
+  const probe = (mode, deadline = '5') => {
+    const run = spawnSync('bash', ['-ec', 'scratch=$1; source "$2"; witness_api_probe "$3"', 'bash', tmp, script, deadline],
+      {encoding: 'utf8', env: {...process.env, attempts, mode, CVL_CLI: client, CVL_PORT: '1', CVL_SESSION: 'unused'}});
+    assert.equal(run.status, 0, run.stderr || run.stdout);
+    assert.doesNotMatch(run.stdout + run.stderr, /secret-token|192[.]0[.]2[.]1|synthetic diagnostic/);
+    const [result, at, elapsed, ...problem] = run.stdout.trim().split(' ');
+    assert.equal(result, 'fail');
+    assert.match(at, /^[0-9]{13}$/);
+    assert.match(elapsed, /^[0-9]+$/);
+    return problem.join(' ');
+  };
+  assert.equal(probe('refused'), '3 - forbidden 403');
+  assert.equal(probe('timeout', '.5'), '124 - probe_timeout -');
+  assert.equal(probe('five'), '0 5 unexpected_node_count 200');
+  assert.equal(readFileSync(attempts, 'utf8'), 'refused\ntimeout\nfive\n');
+});
+
+test('release leader samples report guest slots and timestamps for observed changes', t => {
+  const tmp = mkdtempSync(join(tmpdir(), 'cvl-release-leaders-'));
+  t.after(() => rmSync(tmp, {recursive: true, force: true}));
+  const script = fileURLToPath(new URL('./group-L.sh', import.meta.url));
+  const first = '00000000-0000-0000-0000-000000000001';
+  const second = '00000000-0000-0000-0000-000000000002';
+  writeFileSync(join(tmp, 'nodes.tsv'), `192.0.2.1 ${first}\n192.0.2.2 ${second}\n`);
+  const ssh = join(tmp, 'ssh');
+  writeFileSync(ssh, `#!/usr/bin/env bash
+date +%s
+cat "$scratch/report"
+`, {mode: 0o700});
+  const sample = (nodeId, term) => JSON.stringify({reportedAt: Math.floor(Date.now() / 1000), raftLeader: {status: 'known', nodeId, term}});
+  writeFileSync(join(tmp, 'before'), sample(first, 9));
+  writeFileSync(join(tmp, 'after'), sample(second, 10));
+  const run = spawnSync('bash', ['-ec', `
+    export scratch=$1 CVL_TEST_TMP=$1 CVL_SSH=$1/ssh
+    source "$2"
+    cp "$scratch/before" "$scratch/report"
+    state=$(witness_leader_state 192.0.2.1)
+    witness_leader_event start "$state"
+    sleep() {
+      if [[ -e $scratch/changed ]]; then
+        touch "$scratch/stop-witness"
+      else
+        cp "$scratch/after" "$scratch/report"
+        touch "$scratch/changed"
+      fi
+    }
+    witness_leaders 192.0.2.1 "$state"
+  `, 'bash', tmp, script], {encoding: 'utf8'});
+  assert.equal(run.status, 0, run.stderr || run.stdout);
+  const events = run.stdout.trim().split('\n');
+  assert.equal(events.length, 3, run.stdout);
+  assert.match(events[0], /^leader_start\(at_ms=[0-9]{13},state=known,node=guest-1,term=9\)$/);
+  assert.match(events[1], /^leader_change\(at_ms=[0-9]{13},state=known,node=guest-2,term=10\)$/);
+  assert.match(events[2], /^leader_end\(at_ms=[0-9]{13},state=known,node=guest-2,term=10\)$/);
+});
+
+test('release continuity requires successful samples from the second app, API and six daemons', t => {
+  const tmp = mkdtempSync(join(tmpdir(), 'cvl-release-continuity-'));
+  t.after(() => rmSync(tmp, {recursive: true, force: true}));
+  const script = fileURLToPath(new URL('./group-L.sh', import.meta.url));
+  const baseline = '123\n234\n345\n456\n567\n678';
+  const measure = (visits, control, daemons, ending = baseline) => {
+    writeFileSync(join(tmp, 'witness-visits'), visits);
+    writeFileSync(join(tmp, 'witness-api'), control);
+    writeFileSync(join(tmp, 'witness-daemons'), daemons);
+    writeFileSync(join(tmp, 'witness-leaders'), 'leader_start(at_ms=1000,state=known,node=guest-1,term=3)\n' +
+      'leader_change(at_ms=1200,state=known,node=guest-2,term=4)\n' +
+      'leader_end(at_ms=1500,state=known,node=guest-2,term=4)\n');
+    return spawnSync('bash', ['-ec', `
+      scratch=$1
+      source "$2"
+      daemon_baseline=$3
+      witness_daemon_starts() { printf '%s\\n' "$witness_end"; }
+      witness_end=$4
+      witness_measurement
+    `, 'bash', tmp, script, baseline, ending], {encoding: 'utf8'});
+  };
+  const clean = 'ok\nok\nok\n';
+  const failed = clean + 'fail\n';
+  const control = 'ok 1000 17 0 6 - 200\nok 1100 33 0 6 - 200\nok 1300 21 0 6 - 200\n';
+  const healthy = measure(clean, control, clean);
+  assert.equal(healthy.status, 0, healthy.stderr || healthy.stdout);
+  assert.match(healthy.stdout, /other_app_requests=3 failed=0 api_requests=3 api_failed=0 daemon_samples=3 daemon_sample_failures=0 daemons_unchanged=6/);
+  assert.match(healthy.stdout, /slowest_api_ms=33 slowest_api_at_ms=1100/);
+  assert.match(healthy.stdout, /leader_start.*leader_change.*leader_end/);
+  assert.equal(measure(failed, control, clean).status, 1);
+  const apiFailure = measure(clean, control + 'fail 1190 25 7 - unavailable 503\n', clean);
+  assert.equal(apiFailure.status, 1);
+  assert.match(apiFailure.stdout, /api_failure\(at_ms=1190,elapsed_ms=25,exit=7,items=-,code=unavailable,http_status=503\)/);
+  assert.equal(measure(clean, control, failed).status, 1);
+  assert.equal(measure(clean, control, clean, baseline.replace('678', '789')).status, 1);
+  assert.equal(measure(clean, control, 'ok\n').status, 1);
 });
 
 test('three-node summary distinguishes observed checks from checks never reached', async () => {
@@ -102,7 +240,184 @@ test('three-node summary distinguishes observed checks from checks never reached
   assert.match(summary, /\| cluster \| fail \| 1 \|/);
   assert.match(summary, /\| A \| plan before mutation \| pass \| steps=5 \|/);
   assert.match(summary, /\| H \| stop and resume \| not run \| no observation \|/);
-  assert.equal((summary.match(/\| not run \|/g) ?? []).length, 56);
+  assert.equal((summary.match(/\| not run \|/g) ?? []).length, unrun('all', 'inventory only').length - 1);
+});
+
+test('priority runner evidence leaves installed promises unverified', async () => {
+  const { completeResults, failedChecks, summarize } = await import('./summary.mjs');
+  const gaps = unrun('K', 'nested KVM unavailable in the installed host');
+  const runner = {lane: 'K', preflight: 'runner microVM fallback', status: 'pass',
+    measurement: 'filesKept=true sameLease=true'};
+  const records = [runner, ...gaps];
+  assert.deepEqual(completeResults(records, ['K']), records);
+  assert.deepEqual(failedChecks(records, ['K']), []);
+  assert.deepEqual(failedChecks(gaps, ['K']), gaps);
+  assert.equal(failedChecks([runner], ['K']).length, 8);
+  assert.equal(failedChecks([...records, {...gaps[0], status: 'fail'}], ['K']).length, 1);
+  const summary = summarize(records, ['K']);
+  assert.match(summary, /Group K ran 0 of 8 installed checks/);
+  assert.match(summary, /Nested KVM was unavailable in the installed host\. The runner fallback passed on the GitHub runner\./);
+  assert.match(summary, /runner microVM fallback \| pass \| filesKept=true sameLease=true/);
+  assert.equal((summary.match(/\| K \|.*\| not run \| nested KVM unavailable/g) ?? []).length, 8);
+});
+
+test('priority setup replays safe operations and a measured command limit fails without a retry', async t => {
+  const scratch = mkdtempSync(join(tmpdir(), 'cvl-priority-test-'));
+  t.after(() => rmSync(scratch, {recursive: true, force: true}));
+  const host = 'fixture-host';
+  const key = join(scratch, 'key');
+  const cli = join(scratch, 'canaveral');
+  const preload = join(scratch, 'mock-fetch.mjs');
+  const offers = join(scratch, 'offers');
+  const results = join(scratch, 'results.jsonl');
+  const requests = join(scratch, 'requests.jsonl');
+  const acknowledgements = join(scratch, 'acknowledgements.jsonl');
+  const secret = 'cnv_key_fixture_keep_private';
+  writeFileSync(key, secret);
+  const ssh = join(scratch, 'fixture-ssh');
+  writeFileSync(ssh, `#!/bin/bash
+[[ $# == 8 && $2 == sudo && $3 == -n && $4 == tail && $5 == -c && $6 == 65536 && $7 == -- ]] || exit 2
+cat <<'SERIAL'
+secret: cnv_key_fixture_keep_private
+canaveral-agent process limit concurrent_commands mutation=2 count=4 limit=4
+canaveral-agent process limit spawn_would_block mutation=1 count=0 limit=4
+canaveral-agent process limit concurrent_commands mutation=1 count=4 limit=4 private-address
+SERIAL
+  `, {mode: 0o700});
+  writeFileSync(preload, `
+import assert from 'node:assert/strict';
+import {appendFileSync} from 'node:fs';
+let requests = 0;
+globalThis.fetch = async (url, options) => {
+  assert.equal(new URL(url).pathname, '/api/v1/organisations/org/projects/project/ephemeral-choices');
+  assert.equal(options.headers.Authorization, 'ProjectKey ' + ${JSON.stringify(secret)});
+  appendFileSync(${JSON.stringify(offers)}, 'offer\\n');
+  if (++requests === 1) return Response.json({code: 'unavailable', detail: ${JSON.stringify(secret)}}, {status: 503});
+  return Response.json({items: [{image: 'priority-trial', kind: 'linux_sandbox', architecture: 'x86_64'}]});
+};
+`);
+  writeFileSync(cli, `#!/usr/bin/env node
+const fs = require('node:fs');
+const readline = require('node:readline');
+const path = process.env.CVL_TEST_REQUESTS;
+const host = ${JSON.stringify(host)};
+let submissions = 0;
+if (process.argv.includes('mcp')) {
+  readline.createInterface({input: process.stdin}).on('line', line => {
+    const {id, params: {name, arguments: args}} = JSON.parse(line);
+    let answer;
+    if (name === 'environment_request') {
+      fs.appendFileSync(path, JSON.stringify(args) + '\\n');
+      ++submissions;
+      answer = submissions === 1 || submissions === 4 ?
+        {status: 503, code: 'outcome_unknown', apiCode: 'unavailable', detail: ${JSON.stringify(secret)}} :
+        {value: {state: 'waiting'}};
+    } else if (name === 'capabilities_list') {
+      answer = {value: {channel: 'fixture-channel'}};
+    } else if (name === 'commands_run') {
+      if (process.env.CVL_TEST_LIMIT) {
+        fs.appendFileSync(path, JSON.stringify({command: args.mutation}) + '\\n');
+        answer = {status: 422, code: 'limit_exceeded'};
+      } else {
+        answer = {value: {command: 1, result: {code: 0,
+          stdout: {offset: 12, size: 36, eof: true, data: '12345678-1234-1234-1234-123456789abc'},
+          stderr: {offset: 4, size: 3, eof: true, data: 'err'},
+        }}};
+      }
+    } else if (name === 'commands_inspect') {
+      fs.appendFileSync(process.env.CVL_TEST_ACKS, JSON.stringify(args) + '\\n');
+      answer = {value: {}};
+    }
+    console.log(JSON.stringify({id, result: {structuredContent: answer}}));
+  });
+} else if (process.argv.includes('work')) {
+  const running = fs.readFileSync(path, 'utf8').trim().split('\\n').map(line => ({
+    work: {id: JSON.parse(line).requestId}, nodeId: host,
+  }));
+  console.log(JSON.stringify({running}));
+} else {
+  const id = process.argv.at(-1);
+  console.log(JSON.stringify({id, state: 'ready', lease: {id}}));
+}
+`, {mode: 0o700});
+  const outcome = await promisify(execFile)(process.execPath, [
+    '--import', preload,
+    fileURLToPath(new URL('./group-K.mjs', import.meta.url)), 'org', 'project', host, 'private-address', scratch, key,
+  ], {
+    timeout: 10_000,
+    env: {...process.env, CVL_CLI: cli, CVL_PORT: '12345',
+      CVL_SESSION: key, CVL_RESULTS: results, CVL_TEST_REQUESTS: requests, CVL_TEST_ACKS: acknowledgements},
+  }).then(() => assert.fail('trial did not propagate the measured refusal'), error => error);
+  assert.equal(outcome.code, 1);
+  const submitted = readFileSync(requests, 'utf8').trim().split('\n').map(JSON.parse);
+  assert.equal(readFileSync(offers, 'utf8'), 'offer\noffer\n');
+  assert.equal(submitted.length, 4);
+  const acks = readFileSync(acknowledgements, 'utf8').trim().split('\n').map(JSON.parse);
+  assert.deepEqual(acks, submitted.slice(1, 3).map(({requestId}) => ({
+    requestId, leaseId: requestId, channel: 'fixture-channel', command: 1, stdout: 48, stderr: 7,
+  })));
+  assert.equal(submitted[0].operationId, submitted[1].operationId);
+  assert.equal(submitted[0].requestId, submitted[1].requestId);
+  const recorded = readFileSync(results, 'utf8');
+  const rows = recorded.trim().split('\n').map(JSON.parse);
+  assert.deepEqual(rows.map(row => row.status), ['pass', 'pass', 'fail']);
+  const evidence = JSON.parse(rows[2].measurement);
+  assert.equal(evidence.step, 'equal sandboxes keep running');
+  assert.equal(evidence.waitingFor, 'equal sandboxes keep running');
+  assert.deepEqual(evidence.lastApi, {operation: 'environment_request', status: 503, code: 'unavailable', state: null});
+  assert.equal(evidence.retryCount, 0);
+  assert.ok(Number.isInteger(evidence.elapsedMs));
+  assert.doesNotMatch(recorded + outcome.stdout + outcome.stderr, /cnv_key_fixture_keep_private|private-address|127\.0\.0\.1/);
+
+  writeFileSync(requests, '');
+  writeFileSync(results, '');
+  const commandFailure = await promisify(execFile)(process.execPath, [
+    '--import', preload,
+    fileURLToPath(new URL('./group-K.mjs', import.meta.url)), 'org', 'project', host, 'private-address', scratch, key,
+  ], {
+    timeout: 10_000,
+    env: {...process.env, CVL_CLI: cli, CVL_SSH: ssh, CVL_PORT: '12345',
+      CVL_SESSION: key, CVL_RESULTS: results, CVL_TEST_REQUESTS: requests, CVL_TEST_LIMIT: '1'},
+  }).then(() => assert.fail('trial did not propagate the command refusal'), error => error);
+  assert.equal(commandFailure.code, 1);
+  const commandRows = readFileSync(results, 'utf8');
+  const failure = JSON.parse(JSON.parse(commandRows.trim().split('\n').at(-1)).measurement);
+  assert.equal(failure.step, 'seed first sandbox');
+  assert.equal(failure.lastApi.code, 'limit_exceeded');
+  assert.equal(failure.retryCount, 0);
+  assert.deepEqual(failure.commandLimit, { mutation: 1, serial: 'matched',
+    reason: 'spawn_would_block', count: 0, limit: 4, counter: 'tracked_commands' });
+  assert.equal(readFileSync(requests, 'utf8').trim().split('\n').map(JSON.parse)
+    .filter(record => record.command === 1).length, 1);
+  assert.doesNotMatch(commandRows + commandFailure.stdout + commandFailure.stderr,
+    /cnv_key_fixture_keep_private|private-address|127\.0\.0\.1/);
+});
+
+test('CLI refusal diagnostics show the exit and problem, with bounded redacted text', () => {
+  const code = 'hostname_address_source_unconfirmed';
+  assert.equal(cliRefusal(JSON.stringify({code, title: 'Source is still active'}), 5),
+    'cli_exit=5 problem=hostname_address_source_unconfirmed message="Source is still active"');
+  assert.equal(cliRefusal('', 0), 'cli_exit=0 problem=none message=""');
+  assert.equal(cliRefusal('error: unknown argument\nusage: command', 2),
+    'cli_exit=2 problem=none message="error: unknown argument"');
+  const report = cliRefusal('warning\n' + JSON.stringify({code: 'outcome_unknown', apiCode: code,
+    title: 'source '.repeat(60)}), 8);
+  assert.ok(report.startsWith('cli_exit=8 problem=hostname_address_source_unconfirmed message='));
+  assert.equal(JSON.parse(report.split(' message=')[1]).length, 200);
+  assert.ok(!cliRefusal(JSON.stringify({code, title: 'password=public-test-value'}), 5).includes('public-test-value'));
+});
+
+test('address move measures the first fixed-address answer and rejects early service', () => {
+  const address = '192.0.2.27';
+  const response = (at, ms, ok) => ({visitor: address, at, ms, ok, answeredBy: ok ? address : null});
+  const visits = [response(10, 5, true), response(25, 30, false),
+    response(40, 4, false), response(60, 4, true), response(62, 1, true)];
+  assert.deepEqual(addressMoveEvidence(visits, address, 20, 45, 50, 90, true), {
+    passed: true, sourceGrantWait: true, failedRequests: 2, powerCutToFirstAnswerMs: 43, confirmationToFirstAnswerMs: 18,
+  });
+  assert.equal(addressMoveEvidence(visits, address, 20, 45, 50, 90, false).passed, false);
+  assert.equal(addressMoveEvidence([...visits, response(30, 2, true)], address, 20, 45, 50, 90, true).passed, false);
+  assert.equal(addressMoveEvidence(visits.filter(visit => visit.at < 50), address, 20, 45, 50, 90, true).passed, false);
 });
 
 test('key retirement fails if any managed key file still holds the old key', t => {
@@ -299,7 +614,7 @@ test('a renewal passes only after the new certificate has answered for a while',
 
 test('the summary names the groups that were not selected', async () => {
   const { summarize } = await import('./summary.mjs');
-  assert.match(summarize([], ['B']), /nothing is known of: A, C, D, E, F, G, H, I, J\./);
+  assert.match(summarize([], ['B']), /nothing is known of: A, C, D, E, F, G, H, I, J, K, L, M\./);
   const all = [...new Set(unrun('all').map(record => record.group))];
   assert.doesNotMatch(summarize([], all), /nothing is known/);
 });
@@ -324,6 +639,45 @@ test('the first reservation of a service comes from any control node, after the 
   assert.equal(first('low').stdout, `${since + 8100}\n`);
   assert.equal(first('other').status, 1);
   assert.equal(first('high', 'one two').status, 1);
+});
+
+test('Group L accepts the CLI not-found response to the second default rollback', t => {
+  const scratch = mkdtempSync(join(tmpdir(), 'cvl-stack-rollback-test-'));
+  t.after(() => rmSync(scratch, {recursive: true, force: true}));
+  const group = readFileSync(new URL('./group-L.sh', import.meta.url), 'utf8');
+  const check = group.match(/^release_does_not_restore_rejected_version\(\) \{[\s\S]+?^\}/m)?.[0];
+  assert.ok(check);
+  const runner = String.raw`
+    set -euo pipefail
+    scratch=$1
+    digest_v1=v1-digest
+    connect() { [[ $1 == web ]]; }
+    wait_for() { [[ $1 == 25 && $2 == release_answer && $3 == v1 ]]; }
+    release_live_digests() { [[ $1 == v1-digest ]]; }
+    release_cli() {
+      case "$*" in
+        'releases releases') printf '[{"number":4},{"number":3},{"number":2},{"number":1}]\n' ;;
+        'rollback releases --yes')
+          printf '%s\n' "$ROLLBACK_PROBLEM" >&2
+          return "$ROLLBACK_EXIT"
+          ;;
+        *) return 99 ;;
+      esac
+    }
+  `;
+  const detail = 'This app has no earlier working release to go back to. Run `stack releases releases` to list releases. Use `stack rollback releases --to NUMBER` to install a specific release.';
+  const problem = JSON.stringify({
+    cause: {type: 'urn:canaveral:problem:not_found', title: 'Not found', status: 404, code: 'not_found', detail},
+    code: 'stack_stopped', deleteById: null, mayBeStopped: false, nextRunNeeds: null, resource: 'service releases',
+    title: `${detail} (not_found)`,
+  });
+  const run = exit => spawnSync('bash', ['-c', `${runner}\n${check}\nrelease_does_not_restore_rejected_version`, 'bash', scratch], {
+    encoding: 'utf8', env: {...process.env, ROLLBACK_EXIT: String(exit), ROLLBACK_PROBLEM: problem},
+  });
+  const expected = run(4);
+  assert.equal(expected.status, 0, expected.stderr);
+  assert.match(expected.stdout, /second_rollback_exit=4 refusal=not_found history_unchanged=1 v1_still_serving=1/);
+  assert.equal(run(5).status, 1);
 });
 
 test('HTTPS host loss requires four visits per second to each survivor and automatic fallback', async () => {
