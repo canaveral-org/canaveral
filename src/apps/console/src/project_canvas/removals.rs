@@ -72,6 +72,7 @@ pub(super) enum State {
     Draft,
     Sent(MutationId),
     Reading,
+    Removing,
     Held,
     Failed(String),
     Conflict,
@@ -86,6 +87,13 @@ impl Draft {
     pub fn busy(&self) -> bool {
         matches!(self.state, State::Sent(_) | State::Reading)
     }
+
+    pub fn can_take_back(&self) -> bool {
+        !matches!(
+            self.state,
+            State::Sent(_) | State::Reading | State::Removing
+        )
+    }
 }
 
 /// The confirmed volume. A later report may release the attachment, but
@@ -98,33 +106,14 @@ impl VolumeHold {
     }
 
     fn accepts(&self, current: &VolumeResource) -> bool {
-        let flags = |volume: &VolumeResource| {
-            volume
-                .conditions
-                .iter()
-                .filter(|condition| {
-                    !matches!(
-                        condition,
-                        VolumeCondition::AttachmentPending | VolumeCondition::DetachUnconfirmed
-                    )
-                })
-                .cloned()
-                .collect::<Vec<_>>()
-        };
-        let attached =
-            |volume: &VolumeResource| volume.observed.as_ref().is_some_and(|seen| seen.attached);
         let before = &self.0;
-        attached(before)
-            && !attached(current)
-            && before.spec == current.spec
+        before.spec == current.spec
             && before.generation == current.generation
             && before.managed_by == current.managed_by
-            && before.drift == current.drift
             && before.state == current.state
             && before.r#move == current.r#move
             && before.restored_from == current.restored_from
             && before.snapshot_schedule == current.snapshot_schedule
-            && flags(before) == flags(current)
     }
 }
 
@@ -275,7 +264,7 @@ impl ProjectCanvas {
             .waiting
             .removals
             .get(&removal.thing)
-            .is_some_and(Draft::busy)
+            .is_some_and(|draft| !draft.can_take_back())
         {
             return Err(errors::REOPEN_CHANGED);
         }
@@ -308,7 +297,7 @@ impl ProjectCanvas {
             .waiting
             .removals
             .get(&thing)
-            .is_some_and(|draft| !matches!(draft.state, State::Sent(_)))
+            .is_some_and(Draft::can_take_back)
         {
             self.waiting.removals.remove(&thing);
             if let Thing::Volume(id) = thing {
@@ -333,6 +322,36 @@ impl ProjectCanvas {
             draft.state = State::Draft;
             self.draw(cx);
         }
+    }
+
+    /// An acknowledged removal finishes when its own list no longer has it.
+    /// A read of an unrelated list is needed only before sending a new removal.
+    pub(super) fn finish_removals(&mut self, cx: &mut Context<Self>) {
+        if self.is_lost() || self.known_things().is_none() {
+            return;
+        }
+        let gone: Vec<_> = self
+            .waiting
+            .removals
+            .iter()
+            .filter_map(|(&thing, draft)| {
+                (matches!(draft.state, State::Reading | State::Removing)
+                    && (!matches!(thing, Thing::Database(_)) || self.databases_current(cx))
+                    && self.removal_version(thing).is_none())
+                .then_some(thing)
+            })
+            .collect();
+        for thing in gone {
+            self.forget_removal(thing, cx);
+        }
+    }
+
+    fn forget_removal(&mut self, thing: Thing, cx: &mut Context<Self>) {
+        self.waiting.removals.remove(&thing);
+        if let Thing::Volume(id) = thing {
+            self.waiting.held_volumes.remove(&id);
+        }
+        self.removed_by_us(thing, cx);
     }
 
     pub(super) fn follow_removals(&mut self, cx: &mut Context<Self>) {
@@ -363,14 +382,13 @@ impl ProjectCanvas {
             let draft = self.waiting.removals.get_mut(&thing).unwrap();
             let Some(version) = version else {
                 if !matches!(draft.state, State::Sent(_)) {
-                    self.waiting.removals.remove(&thing);
-                    if let Thing::Volume(id) = thing {
-                        self.waiting.held_volumes.remove(&id);
-                    }
-                    self.removed_by_us(thing, cx);
+                    self.forget_removal(thing, cx);
                 }
                 continue;
             };
+            if matches!(draft.state, State::Removing) {
+                continue;
+            }
             let carry = accepted_volume
                 || own.is_some_and(|(before, written)| {
                     draft.removal.version == before && version == written && written > before
@@ -427,7 +445,7 @@ impl ProjectCanvas {
     }
 
     pub(super) fn deploy_removal(&mut self, thing: Thing, cx: &mut Context<Self>) {
-        if !self.start_request(Send::Removal(thing)) {
+        if !self.start_request(Send::Removal(thing), cx) {
             return;
         }
         let removal = self.waiting.removals[&thing].removal;
@@ -437,7 +455,7 @@ impl ProjectCanvas {
                 self.track_receipt(*id, thing, removal.version, true, cx);
                 self.removal_was_sent(thing);
             }
-            Err(why) => self.removal_failed(thing, &why.what, cx),
+            Err(_) => self.removal_failed(thing, cx),
         }
         let draft = self.waiting.removals.get_mut(&thing).unwrap();
         draft.state = sent.map_or_else(|why| State::Failed(why.what.to_string()), State::Sent);
@@ -532,10 +550,10 @@ impl ProjectCanvas {
                     State::Failed(describe(error).what.to_string())
                 }
                 _ if active => State::Reading,
-                _ => State::Failed(text::READ_NOT_SEEN.into()),
+                _ => State::Removing,
             };
-            if let State::Failed(why) = &draft.state {
-                failed.push((draft.removal.thing, why.clone()));
+            if matches!(draft.state, State::Failed(_)) {
+                failed.push(draft.removal.thing);
             }
             let result = mutations.read(cx).state(id).cloned();
             super::progress::arrived(id, result.as_ref(), cx);
@@ -545,8 +563,8 @@ impl ProjectCanvas {
         for thing in refused {
             self.removal_was_refused(thing);
         }
-        for (thing, why) in failed {
-            self.removal_failed(thing, &why, cx);
+        for thing in failed {
+            self.removal_failed(thing, cx);
         }
         if changed {
             self.draw(cx);

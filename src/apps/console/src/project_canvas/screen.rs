@@ -977,6 +977,7 @@ impl ProjectCanvas {
                 self.drawn = None;
             }
         }
+        self.finish_removals(cx);
         if self.can_change(cx) && self.databases_current(cx) {
             self.draw_changes(&shows, cx);
         }

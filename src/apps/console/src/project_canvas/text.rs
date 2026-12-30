@@ -201,6 +201,7 @@ pub const ANSWER_LOST: &str = "The answer was lost. The project is being read ag
 pub const EARLIER_WORK_PENDING: &str = "Earlier work on this has not finished.";
 pub const READ_NOT_SEEN: &str =
     "The change was not confirmed in a read. Review it and press Deploy again.";
+pub const STILL_REMOVING: &str = "Still being removed.";
 pub const STILL_HELD: &str =
     "The machine is still holding this volume. Press Deploy again when it lets go.";
 
@@ -211,11 +212,9 @@ pub fn waiting_for_volume(name: &str) -> String {
 pub const TAKE_THEIRS: &str = "Take theirs";
 pub const KEEP_MINE: &str = "Keep mine";
 pub const DEPLOY_AGAIN: &str = "Deploy again";
-pub const LET_GO_FIRST: &str = "A change that lets go of it must be confirmed first.";
-pub const TAKEN_BACK: &str = "The change that lets go of it was taken back.";
 
-pub fn removal_connected(name: &str, user: &str, reason: &str) -> String {
-    format!("{name} stays: it is still connected to {user}. {reason}")
+pub fn removal_connected(name: &str, user: &str) -> String {
+    format!("{name} stays: it is still connected to {user}.")
 }
 
 pub fn remove_first(thing: Thing, from: Thing, to: Thing, name: &str, user: &str) -> String {
@@ -234,8 +233,8 @@ pub fn remove_first(thing: Thing, from: Thing, to: Thing, name: &str, user: &str
     }
 }
 
-pub fn removal_stays(name: &str, user: &str, reason: &str) -> String {
-    format!("{name} stays: {user} still uses it. {reason}")
+pub fn removal_stays(name: &str, user: &str) -> String {
+    format!("{name} stays: {user} still uses it.")
 }
 
 pub fn removal_effect(thing: Thing) -> &'static str {

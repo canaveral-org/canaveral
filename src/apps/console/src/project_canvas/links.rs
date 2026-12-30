@@ -370,7 +370,7 @@ impl ProjectCanvas {
             self.waiting.bindings.remove(database);
         }
         for database in conflicts {
-            self.release_failed(Thing::Database(database), text::DRAFT_CONFLICT, cx);
+            self.release_failed(Thing::Database(database), cx);
         }
         let lines: Vec<_> = self
             .waiting
@@ -443,7 +443,7 @@ impl ProjectCanvas {
                 continue;
             }
             self.waiting.bindings.applying.remove(&binding.database);
-            if !self.start_request(Send::Binding(binding.database)) {
+            if !self.start_request(Send::Binding(binding.database), cx) {
                 continue;
             }
             let next = match self.send_binding(binding, cx) {
@@ -452,7 +452,7 @@ impl ProjectCanvas {
                     State::Sent(id, previous)
                 }
                 Err(why) => {
-                    self.release_failed(Thing::Database(binding.database), &why, cx);
+                    self.release_failed(Thing::Database(binding.database), cx);
                     if let Some(line) = binding.line() {
                         self.on_blocks(cx, |blocks, canvas| {
                             blocks.withdraw_binding(line, binding.removes(), canvas);
@@ -543,8 +543,8 @@ impl ProjectCanvas {
             return false;
         }
         for (binding, answer) in &settled {
-            if let Err(why) = answer {
-                self.release_failed(Thing::Database(binding.database), why, cx);
+            if answer.is_err() {
+                self.release_failed(Thing::Database(binding.database), cx);
             }
         }
         self.on_blocks(cx, |blocks, canvas| {

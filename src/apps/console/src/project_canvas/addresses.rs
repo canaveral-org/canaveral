@@ -301,7 +301,7 @@ impl ProjectCanvas {
             true
         });
         for address in conflicts {
-            self.release_failed(Thing::Route(address), text::DRAFT_CONFLICT, cx);
+            self.release_failed(Thing::Route(address), cx);
         }
         let lines: Vec<_> = self
             .waiting
@@ -331,7 +331,7 @@ impl ProjectCanvas {
             .map(|draft| draft.link.clone())
             .collect();
         for link in links {
-            if !self.start_request(Send::Address(link.address)) {
+            if !self.start_request(Send::Address(link.address), cx) {
                 continue;
             }
             let before = self.address(link.address).map_or(0, |route| route.version);
@@ -341,7 +341,7 @@ impl ProjectCanvas {
                     State::Sent(id, before)
                 }
                 Err(why) => {
-                    self.release_failed(Thing::Route(link.address), &why.what, cx);
+                    self.release_failed(Thing::Route(link.address), cx);
                     State::Failed(why.what.to_string())
                 }
             };
@@ -423,8 +423,8 @@ impl ProjectCanvas {
             mutations.update(cx, |mutations, _| mutations.forget(id));
             changed = true;
         }
-        for (id, why) in failed {
-            self.release_failed(Thing::Route(id), &why, cx);
+        for (id, _) in failed {
+            self.release_failed(Thing::Route(id), cx);
         }
         if changed {
             self.draw(cx);

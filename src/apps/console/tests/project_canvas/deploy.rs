@@ -3,6 +3,9 @@ use super::*;
 use canaveral_console::canvas::CanvasEvent;
 use std::sync::{Arc, Mutex};
 
+#[path = "generated.rs"]
+mod generated;
+
 type AfterWrite = (&'static str, fn(&mut Shop));
 
 #[derive(Default)]
@@ -10,6 +13,7 @@ struct World {
     shop: Shop,
     fail: Vec<(&'static str, u16, &'static str)>,
     after: Vec<AfterWrite>,
+    slow: bool,
 }
 type Shared = Arc<Mutex<World>>;
 
@@ -32,8 +36,7 @@ fn last(path: &str) -> String {
 fn serve(fixture: &Fixture, shop: &Shop) -> Shared {
     let world: Shared = Arc::new(Mutex::new(World {
         shop: shop.clone(),
-        fail: vec![],
-        after: vec![],
+        ..World::default()
     }));
     macro_rules! read {
         ($op:literal, $f:ident) => {{
@@ -69,9 +72,22 @@ fn serve(fixture: &Fixture, shop: &Shop) -> Shared {
     fixture
         .api
         .reply_by("getOpenApi", |_| FakeResponse::problem(404, "not_found"));
-    fixture
-        .api
-        .reply_by("getHostname", |_| FakeResponse::problem(404, "not_found"));
+    let w = world.clone();
+    fixture.api.reply_by("getHostname", move |request| {
+        let id = last(&request.path);
+        let world = w.lock().unwrap();
+        let route = world.shop.routes.iter().find(|route| route["id"] == id);
+        let Some(route) = route else { return FakeResponse::problem(404, "not_found") };
+        FakeResponse::new(200, json!({
+            "routeId": route["id"], "hostname": route["spec"]["workload"]["config"]["listener"]["hostname"],
+            "generation": 1, "state": "active", "verification": null,
+            "txtName": "_canaveral.example.com", "txtValue": "proof-example-1",
+            "nodes": [NODE_ONE], "readyNodes": [NODE_ONE],
+            "certificate": { "state": "ready", "expiresAt": 1_796_515_200,
+                             "failureReason": null, "lastAttemptAt": null,
+                             "wrappingKeyIssue": null },
+        }))
+    });
     fixture.api.reply_by("listProjectMembers", |_| admin());
     fixture.api.reply_by("listShownApps", |_| {
         FakeResponse::new(200, common::no_apps(&["Ada Example"]))
@@ -95,60 +111,96 @@ fn serve(fixture: &Fixture, shop: &Shop) -> Shared {
     ] {
         let w = world.clone();
         fixture.api.reply_by(op, move |r: &FakeRequest| {
-            let mut w = w.lock().unwrap();
-            if let Some(at) = w.fail.iter().position(|(name, ..)| *name == op) {
-                let (_, status, code) = w.fail.remove(at);
-                return FakeResponse::problem(status, code);
-            }
-            let id = if op == "bindDatabase" {
-                r.path
-                    .split('/')
-                    .rev()
-                    .find(|p| p.len() == 36)
-                    .unwrap()
-                    .to_owned()
-            } else {
-                last(&r.path)
-            };
-            if op == "deleteService" && w.shop.databases.iter().any(|d| d["serviceId"] == id) {
-                return FakeResponse::problem(409, "parent_not_empty");
-            }
-            let list = match op {
-                "editService" | "deleteService" => &mut w.shop.services,
-                "bindDatabase" | "deleteDatabase" => &mut w.shop.databases,
-                "deleteVolume" => &mut w.shop.volumes,
-                "deleteSecret" => &mut w.shop.secrets,
-                _ => &mut w.shop.routes,
-            };
-            let Some(at) = list.iter().position(|i| i["id"] == id) else {
-                return FakeResponse::problem(404, "not_found");
-            };
-            if r.expected_version != list[at]["version"].as_u64() {
-                return FakeResponse::problem(409, "permanent_version_conflict");
-            }
-            if op.starts_with("delete") {
-                if op == "deleteDatabase" && !list[at]["serviceId"].is_null() {
-                    return FakeResponse::problem(409, "parent_not_empty");
-                }
-                list.remove(at);
-                return FakeResponse::new(204, Value::Null);
-            }
-            let v = list[at]["version"].as_u64().unwrap() + 1;
-            list[at]["version"] = json!(v);
-            if op == "bindDatabase" {
-                list[at]["serviceId"] = r.body["serviceId"].clone();
-            } else {
-                list[at]["spec"] = r.body["spec"].clone();
-            }
-            let result = list[at].clone();
-            if let Some(at) = w.after.iter().position(|(name, _)| *name == op) {
-                let (_, after) = w.after.remove(at);
-                after(&mut w.shop);
-            }
-            FakeResponse::new(200, result)
+            respond(&mut w.lock().unwrap(), op, r)
         });
     }
     world
+}
+
+/// Apply the API's own rules even if a test delays delivery of the answer.
+fn respond(w: &mut World, op: &str, r: &FakeRequest) -> FakeResponse {
+    if let Some(at) = w.fail.iter().position(|(name, ..)| *name == op) {
+        let (_, status, code) = w.fail.remove(at);
+        return FakeResponse::problem(status, code);
+    }
+    let id = if op == "bindDatabase" {
+        r.path
+            .split('/')
+            .rev()
+            .find(|p| p.len() == 36)
+            .unwrap()
+            .to_owned()
+    } else {
+        last(&r.path)
+    };
+    if op == "deleteService"
+        && (w.shop.databases.iter().any(|d| d["serviceId"] == id)
+            || w.shop
+                .routes
+                .iter()
+                .any(|route| route["spec"]["workload"]["config"]["backend"]["serviceId"] == id))
+    {
+        return FakeResponse::problem(409, "parent_not_empty");
+    }
+    if op == "deleteVolume"
+        && w.shop.services.iter().any(|service| {
+            service["spec"]["workload"]["config"]["containers"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .flat_map(|container| container["volumes"].as_array().into_iter().flatten())
+                .any(|mount| mount["id"] == id)
+        })
+    {
+        return FakeResponse::problem(409, "volume_writer_busy");
+    }
+    let slow = w.slow;
+    let list = match op {
+        "editService" | "deleteService" => &mut w.shop.services,
+        "bindDatabase" | "deleteDatabase" => &mut w.shop.databases,
+        "deleteVolume" => &mut w.shop.volumes,
+        "deleteSecret" => &mut w.shop.secrets,
+        _ => &mut w.shop.routes,
+    };
+    let Some(at) = list.iter().position(|i| i["id"] == id) else {
+        return FakeResponse::problem(404, "not_found");
+    };
+    assert_ne!(
+        list[at]["state"], "deleting",
+        "{op} was sent twice for {id}"
+    );
+    if r.expected_version != list[at]["version"].as_u64() {
+        return FakeResponse::problem(409, "permanent_version_conflict");
+    }
+    if op.starts_with("delete") {
+        if op == "deleteDatabase" && !list[at]["serviceId"].is_null() {
+            return FakeResponse::problem(409, "parent_not_empty");
+        }
+        if op == "deleteVolume" && list[at]["observed"]["attached"] == true {
+            return FakeResponse::problem(409, "volume_writer_busy");
+        }
+        if slow && matches!(op, "deleteService" | "deleteVolume" | "deleteDatabase") {
+            let one = &mut list[at];
+            one["version"] = json!(one["version"].as_u64().unwrap() + 1);
+            one["state"] = json!("deleting");
+        } else {
+            list.remove(at);
+        }
+        return FakeResponse::new(204, Value::Null);
+    }
+    let v = list[at]["version"].as_u64().unwrap() + 1;
+    list[at]["version"] = json!(v);
+    if op == "bindDatabase" {
+        list[at]["serviceId"] = r.body["serviceId"].clone();
+    } else {
+        list[at]["spec"] = r.body["spec"].clone();
+    }
+    let result = list[at].clone();
+    if let Some(at) = w.after.iter().position(|(name, _)| *name == op) {
+        let (_, after) = w.after.remove(at);
+        after(&mut w.shop);
+    }
+    FakeResponse::new(200, result)
 }
 
 fn writes(fixture: &Fixture) -> Vec<FakeRequest> {
@@ -1184,4 +1236,211 @@ async fn a_read_after_the_deadline_can_still_reveal_an_undone_binding(cx: &mut T
     let bar = waiting_text(cx, window);
     assert!(bar.contains("orders: Someone else changed this"), "{bar}");
     assert_eq!(operations(&fixture), ["bindDatabase"]);
+}
+
+fn pass_time(cx: &mut TestAppContext, fixture: &Fixture, seconds: u64) {
+    for _ in 0..4 {
+        fixture.answer_me();
+        fixture.answer_projects();
+        fixture.answer_organisations();
+    }
+    cx.executor().advance_clock(Duration::from_secs(seconds));
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+async fn each_removal_in_a_chain_gets_time_to_finish(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut shop = circular_shop(&["web", "api", "front"]);
+    shop.services[0]["spec"]["workload"]["config"]["containers"][0]["environment"] = json!([]);
+    let world = serve(&fixture, &shop);
+    world.lock().unwrap().slow = true;
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    for (index, name) in ["web", "api", "front"].into_iter().enumerate() {
+        remove(
+            cx,
+            &fixture,
+            window,
+            &screen,
+            service_in(&shop, index),
+            name,
+        );
+    }
+    deploy_bar(cx, window);
+    settle(cx);
+    for (index, name) in ["api", "front", "web"].into_iter().enumerate() {
+        assert_eq!(operations(&fixture), vec!["deleteService"; index + 1]);
+        assert!(world.lock().unwrap().shop.services.iter().any(|resource| {
+            resource["spec"]["name"] == name && resource["state"] == "deleting"
+        }));
+        pass_time(cx, &fixture, 12);
+        world
+            .lock()
+            .unwrap()
+            .shop
+            .services
+            .retain(|one| one["state"] != "deleting");
+        read_project(cx, &screen);
+    }
+    assert!(world.lock().unwrap().shop.services.is_empty());
+    assert!(!spoken(cx, window).contains("Still being removed"));
+}
+
+#[gpui_kit::test]
+async fn our_slow_removal_cannot_be_retried_or_taken_back(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let shop = linked(&["web", "api"]);
+    let world = serve(&fixture, &shop);
+    world.lock().unwrap().slow = true;
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    remove(cx, &fixture, window, &screen, web(), "web");
+    deploy_bar(cx, window);
+    settle(cx);
+    pass_time(cx, &fixture, 31);
+    read_project(cx, &screen);
+    let status = waiting_text(cx, window);
+    assert!(status.contains("Still being removed"), "{status}");
+    assert!(!status.contains("Someone else changed this"), "{status}");
+    click(cx, window, "review");
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(("take-back-draft", 0_usize)).is_none());
+        assert_eq!(window.find("apply").disabled(), Some(true));
+        assert_eq!(window.find("take-back").disabled(), Some(true));
+    })
+    .unwrap();
+    click(cx, window, "not-yet");
+    world
+        .lock()
+        .unwrap()
+        .shop
+        .services
+        .retain(|one| one["state"] != "deleting");
+    read_project(cx, &screen);
+    assert!(!spoken(cx, window).contains("Still being removed"));
+    assert_eq!(operations(&fixture), ["deleteService"]);
+}
+
+#[gpui_kit::test]
+async fn a_volume_report_does_not_invalidate_a_confirmed_removal(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(0);
+    let id = shop.free_volume();
+    let volume = &mut shop.volumes[0];
+    volume["spec"]["name"] = json!("spare-data");
+    let world = serve(&fixture, &shop);
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    remove(
+        cx,
+        &fixture,
+        window,
+        &screen,
+        Thing::Volume(parsed(&id)),
+        "spare-data",
+    );
+    {
+        let volume = &mut world.lock().unwrap().shop.volumes[0];
+        volume["version"] = json!(volume["version"].as_u64().unwrap() + 1);
+        volume["usage"] = common::filling_volumes(96 << 20, 1)["items"][0]["usage"].clone();
+    }
+    read_project(cx, &screen);
+    deploy_bar(cx, window);
+    settle(cx);
+    assert_eq!(operations(&fixture), ["deleteVolume"]);
+    assert!(world.lock().unwrap().shop.volumes.is_empty());
+}
+
+#[gpui_kit::test]
+async fn a_connection_added_during_deploy_prevents_the_removal(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let shop = linked(&["web", "api", "front"]);
+    let world = serve(&fixture, &shop);
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    unlink(cx, &fixture, window, &screen, web());
+    remove(cx, &fixture, window, &screen, service_in(&shop, 1), "api");
+    world.lock().unwrap().after.push(("editService", |shop| {
+        let front = &mut shop.services[2];
+        front["version"] = json!(front["version"].as_u64().unwrap() + 1);
+        front["spec"]["workload"]["config"]["containers"][0]["environment"] =
+            json!([{ "name": "PEER", "value": "api.cvl" }]);
+    }));
+    deploy_bar(cx, window);
+    settle(cx);
+    read_project(cx, &screen);
+    assert_eq!(operations(&fixture), ["editService"]);
+    let status = waiting_text(cx, window);
+    assert!(
+        status.contains("api stays: front still uses it"),
+        "{status}"
+    );
+}
+
+#[gpui_kit::test]
+async fn a_removal_by_someone_else_during_deploy_is_not_sent_again(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let shop = linked(&["web", "api"]);
+    let world = serve(&fixture, &shop);
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    unlink(cx, &fixture, window, &screen, web());
+    remove(cx, &fixture, window, &screen, service_in(&shop, 1), "api");
+    world.lock().unwrap().after.push(("editService", |shop| {
+        shop.services
+            .retain(|service| service["spec"]["name"] != "api");
+    }));
+    deploy_bar(cx, window);
+    settle(cx);
+    read_project(cx, &screen);
+    assert_eq!(operations(&fixture), ["editService"]);
+    assert!(!waiting_text(cx, window).contains("api was removed"));
+}
+
+#[gpui_kit::test]
+async fn a_late_undone_volume_edit_keeps_a_conflict_after_timeout_or_take_back(
+    cx: &mut TestAppContext,
+) {
+    for take_back in [false, true] {
+        let fixture = Fixture::signed_in();
+        let mut shop = Shop::new(3);
+        shop.routes.clear();
+        let volume = Thing::Volume(parsed(shop.volumes[0]["id"].as_str().unwrap()));
+        let world = serve(&fixture, &shop);
+        let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+        select(cx, &fixture, window, &screen, volume);
+        press(cx, window, &["l", "delete"]);
+        remove(cx, &fixture, window, &screen, volume, "web-data");
+        let reply = fixture.api.reply_later("editService");
+        deploy_bar(cx, window);
+        wait_for_operation(cx, &fixture, "editService");
+        if take_back {
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                window.click("review", cx);
+                window.render_frame(cx);
+                window.click("take-back", cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+        } else {
+            pass_time(cx, &fixture, 35);
+        }
+        let answer = {
+            let mut world = world.lock().unwrap();
+            let saved = respond(&mut world, "editService", &writes(&fixture)[0]);
+            let current = &mut world.shop.services[0];
+            current["version"] = json!(current["version"].as_u64().unwrap() + 1);
+            current["spec"] = shop.services[0]["spec"].clone();
+            saved
+        };
+        reply.send(answer);
+        settle(cx);
+        read_project(cx, &screen);
+        assert_eq!(
+            operations(&fixture),
+            ["editService"],
+            "take back {take_back}"
+        );
+        let status = waiting_text(cx, window);
+        assert!(status.contains("Someone else changed this"), "{status}");
+        assert!(!status.contains("Waiting to confirm"), "{status}");
+    }
 }

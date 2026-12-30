@@ -21085,7 +21085,15 @@ coverage:
           - project_canvas::deploy::after_a_partial_failure_only_the_named_failed_change_is_left_to_deploy
           - project_canvas::deploy::a_disappeared_service_keeps_its_name_in_the_waiting_reason
           - project_canvas::deploy::a_secret_waits_for_every_reader_even_if_another_is_removed
-          - canaveral_console::project_canvas::progress::tests::seeded_deploys_reach_a_state_that_can_be_left
+          - canaveral_console::project_canvas::progress::tests::a_deploy_permit_is_consumed_or_withdrawn_once
+          - canaveral_console::project_canvas::progress::tests::a_receipt_waits_for_the_written_version_then_compares_state
+          - project_canvas::deploy::generated::seeded_deploys_drive_the_canvas_and_leave_a_reason
+          - project_canvas::deploy::each_removal_in_a_chain_gets_time_to_finish
+          - project_canvas::deploy::our_slow_removal_cannot_be_retried_or_taken_back
+          - project_canvas::deploy::a_volume_report_does_not_invalidate_a_confirmed_removal
+          - project_canvas::deploy::a_connection_added_during_deploy_prevents_the_removal
+          - project_canvas::deploy::a_removal_by_someone_else_during_deploy_is_not_sent_again
+          - project_canvas::deploy::a_late_undone_volume_edit_keeps_a_conflict_after_timeout_or_take_back
           - project_canvas::deploy::a_three_service_cycle_is_removed_in_one_deploy
           - project_canvas::deploy::a_refusal_in_a_cycle_leaves_only_the_named_refused_removal
           - project_canvas::deploy::a_late_volume_release_uses_the_reported_version

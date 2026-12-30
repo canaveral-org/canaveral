@@ -22,7 +22,7 @@ use super::{
     details,
     links::{Bindings, State as BindingState},
     map::{Line, Map, Thing},
-    progress::{Attempt, BlockProgress, Confirmation, Observation, Receipt, WAIT_LIMIT},
+    progress::{Attempt, BlockProgress, Confirmation, Observation, WAIT_LIMIT},
     provider::{self, ProjectBlocks},
     removals::{Draft as RemovalDraft, Removal, State as RemovalState},
     screen::ProjectCanvas,
@@ -60,7 +60,7 @@ pub struct Waiting {
     sent: BTreeMap<Id, MutationId>,
     /// The version that an edit gave a service, until the project was read
     /// again and has it.
-    landed: BTreeMap<Id, Receipt>,
+    landed: BTreeMap<Id, Confirmation>,
     /// Why changes were dropped that are not possible any more.
     dropped: Vec<String>,
     /// What is kept of the changes on this computer, once that was read.
@@ -110,7 +110,7 @@ enum Release {
 enum ReleaseState {
     Waiting,
     Confirmed,
-    Refused(String),
+    Refused,
 }
 
 struct ReviewLine {
@@ -299,7 +299,7 @@ impl ProjectCanvas {
             .remove(&id)
             .expect("a waiting edit");
         self.no_longer_attempted(ReviewDraft::Settings(id));
-        self.disarm_release(Release::Service(draft.edit.place.2), words::TAKEN_BACK, cx);
+        self.disarm_release(Release::Service(draft.edit.place.2), cx);
         if let Some(link) = draft.edit.link {
             let line = link.line(draft.edit.place.2);
             let also_waiting = self.waiting.service_edits.values().any(|other| {
@@ -489,6 +489,16 @@ impl ProjectCanvas {
             .block_progress()
             .chain(self.adding.block_progress())
         {
+            let expired = self
+                .waiting
+                .landed
+                .get(&service)
+                .is_some_and(|read| read.expired);
+            let progress = if progress == Applying && expired {
+                Failed
+            } else {
+                progress
+            };
             mark(Thing::Service(service), progress);
         }
         for draft in self.waiting.bindings.drafts.values() {
@@ -527,7 +537,7 @@ impl ProjectCanvas {
                 RemovalState::Draft => Draft,
                 RemovalState::Sent(_) | RemovalState::Reading => Applying,
                 RemovalState::Held => Machine,
-                RemovalState::Failed(_) => Failed,
+                RemovalState::Failed(_) | RemovalState::Removing => Failed,
                 RemovalState::Conflict => Choice,
             };
             mark(thing, progress);
@@ -552,7 +562,9 @@ impl ProjectCanvas {
             self.draw(cx);
         }
         for service in self.waiting.changes.services() {
-            if self.waiting.sent.contains_key(&service) {
+            if self.waiting.sent.contains_key(&service)
+                || self.waiting.landed.contains_key(&service)
+            {
                 continue;
             }
             for line in self.waiting.changes.lines(service) {
@@ -685,9 +697,9 @@ impl ProjectCanvas {
         self.follow_removals(cx);
         let mut over: Vec<_> = Vec::new();
         let mut applied = false;
-        for (service, receipt) in self.waiting.landed.clone() {
+        for (service, read) in self.waiting.landed.clone() {
             let version = self.service_of(service).map(|service| service.version);
-            if receipt.observe(version, true) == Observation::Wait {
+            if read.receipt.observe(version, true) == Observation::Wait {
                 continue;
             }
             self.waiting.landed.remove(&service);
@@ -724,7 +736,7 @@ impl ProjectCanvas {
                 Change::Attach(folder) => current.as_ref() == Some(folder),
                 Change::Detach => !map.lines.contains(&ends),
             };
-            if done && changes.conflict(*line).is_none() {
+            if done && !changes.saving(*line) && changes.conflict(*line).is_none() {
                 changes.remove(*line);
                 over.push(*line);
             } else if changes.ready(*line) {
@@ -968,6 +980,10 @@ impl ProjectCanvas {
             && !self.requests_out()
             && self.can_change(cx)
             && self.apply_unavailable(cx).is_none()
+            && self.drafts().any(|draft| match draft {
+                ReviewDraft::Removal(thing) => self.waiting.removals[&thing].can_take_back(),
+                _ => true,
+            })
     }
 
     fn deploy_label(&self) -> &'static str {
@@ -991,10 +1007,7 @@ impl ProjectCanvas {
         let planned: BTreeSet<_> = self.drafts().filter(|draft| !self.paused(*draft)).collect();
         let permit = Attempt::new(planned.iter().map(|&draft| self.request_for(draft)));
         let removals = self.plan_removals(cx);
-        let deadline = cx.spawn(async move |canvas, cx| {
-            cx.background_executor().timer(WAIT_LIMIT).await;
-            let _ = canvas.update(cx, |canvas, cx| canvas.expire_deploy(cx));
-        });
+        let deadline = Self::deploy_deadline(cx);
         self.waiting.deployment = Some(Deployment {
             permit,
             _deadline: deadline,
@@ -1005,7 +1018,7 @@ impl ProjectCanvas {
             waiting_machine: None,
         });
         for id in self.adding.added().collect::<Vec<_>>() {
-            if !self.waiting.sent.contains_key(&id) && self.start_request(Send::New(id)) {
+            if !self.waiting.sent.contains_key(&id) && self.start_request(Send::New(id), cx) {
                 self.make(id, cx);
             }
         }
@@ -1041,7 +1054,7 @@ impl ProjectCanvas {
             if volumes.is_empty() && !settings {
                 continue;
             }
-            if !self.start_request(Send::Service(service)) {
+            if !self.start_request(Send::Service(service), cx) {
                 continue;
             }
             let before = self
@@ -1161,7 +1174,7 @@ impl ProjectCanvas {
     /// The edit of a service did not happen as far as anyone knows, so its
     /// lines are drafts again.
     fn failed(&mut self, service: Id, why: &str, cx: &mut Context<Self>) {
-        self.disarm_release(Release::Service(service), why, cx);
+        self.disarm_release(Release::Service(service), cx);
         for draft in self
             .waiting
             .service_edits
@@ -1223,8 +1236,17 @@ impl ProjectCanvas {
                         .get(&Thing::Service(service))
                         .map_or(version, |(_, written)| *written);
                     let active = self.waiting.deployment.is_some();
-                    if active {
-                        self.waiting.landed.insert(service, Receipt(version));
+                    if active
+                        || self
+                            .waiting
+                            .changes
+                            .lines(service)
+                            .into_iter()
+                            .any(|line| self.waiting.changes.saving(line))
+                    {
+                        self.waiting
+                            .landed
+                            .insert(service, Confirmation::new(version, active));
                     }
                     for draft in self
                         .waiting
@@ -1337,11 +1359,23 @@ impl ProjectCanvas {
         }
     }
 
-    pub(super) fn start_request(&mut self, step: Send) -> bool {
-        self.waiting
-            .deployment
-            .as_mut()
-            .is_some_and(|deploy| deploy.permit.start(&step))
+    fn deploy_deadline(cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |canvas, cx| {
+            cx.background_executor().timer(WAIT_LIMIT).await;
+            let _ = canvas.update(cx, |canvas, cx| canvas.expire_deploy(true, cx));
+        })
+    }
+
+    pub(super) fn start_request(&mut self, step: Send, cx: &mut Context<Self>) -> bool {
+        let Some(deploy) = &mut self.waiting.deployment else {
+            return false;
+        };
+        if !deploy.permit.start(&step) {
+            return false;
+        }
+        // A newly authorized step gets its own wait, even late in a chain.
+        deploy._deadline = Self::deploy_deadline(cx);
+        true
     }
 
     pub(super) fn track_receipt(
@@ -1441,30 +1475,29 @@ impl ProjectCanvas {
         cx.notify();
     }
 
-    fn expire_deploy(&mut self, cx: &mut Context<Self>) {
+    fn expire_deploy(&mut self, deadline: bool, cx: &mut Context<Self>) {
         let Some(deploy) = self.waiting.deployment.take() else {
             return;
         };
         // This is the deadline task itself. Let it return normally.
-        deploy._deadline.detach();
+        if deadline {
+            deploy._deadline.detach();
+        }
         self.waiting.outcome = Some(deploy.planned);
         self.waiting.bindings.disarm();
         for (thing, draft) in &mut self.waiting.removals {
-            if matches!(draft.state, RemovalState::Reading | RemovalState::Held) {
-                let why = if matches!(draft.state, RemovalState::Held) {
-                    words::STILL_HELD
-                } else {
-                    words::READ_NOT_SEEN
-                };
-                draft.state = RemovalState::Failed(why.into());
+            if matches!(draft.state, RemovalState::Reading) {
+                draft.state = RemovalState::Removing;
+            } else if matches!(draft.state, RemovalState::Held) {
+                draft.state = RemovalState::Failed(words::STILL_HELD.into());
             } else if deploy.removals.contains_key(thing)
                 && matches!(draft.state, RemovalState::Draft)
             {
                 draft.state = RemovalState::Failed(words::READ_NOT_SEEN.into());
             }
         }
-        for &service in std::mem::take(&mut self.waiting.landed).keys() {
-            self.waiting.changes.fail(service, words::READ_NOT_SEEN);
+        for read in self.waiting.landed.values_mut() {
+            read.expired = true;
         }
         for draft in self.waiting.service_edits.values_mut() {
             if let EditState::Reading(read) = &mut draft.state {
@@ -1788,13 +1821,13 @@ impl ProjectCanvas {
             Release::None => None,
         };
         match state {
-            Some(why) => ReleaseState::Refused(why.into()),
-            None if map.lines.contains(&line) => ReleaseState::Refused(words::LET_GO_FIRST.into()),
+            Some(_) => ReleaseState::Refused,
+            None if map.lines.contains(&line) => ReleaseState::Refused,
             None => ReleaseState::Confirmed,
         }
     }
 
-    fn blocked_removal(&mut self, thing: Thing, line: Line, why: &str) {
+    fn blocked_removal(&mut self, thing: Thing, line: Line) {
         let user = if line.from == thing {
             line.to
         } else {
@@ -1804,9 +1837,9 @@ impl ProjectCanvas {
             (line.from, line.to),
             (Thing::Service(_), Thing::Database(_))
         ) {
-            words::removal_connected(&self.thing_name(thing), &self.thing_name(user), why)
+            words::removal_connected(&self.thing_name(thing), &self.thing_name(user))
         } else {
-            words::removal_stays(&self.thing_name(thing), &self.thing_name(user), why)
+            words::removal_stays(&self.thing_name(thing), &self.thing_name(user))
         };
         if let Some(draft) = self
             .waiting
@@ -1818,7 +1851,7 @@ impl ProjectCanvas {
         }
     }
 
-    fn disarm_release(&mut self, release: Release, why: &str, cx: &mut Context<Self>) {
+    fn disarm_release(&mut self, release: Release, cx: &mut Context<Self>) {
         let Some(deploy) = &mut self.waiting.deployment else {
             return;
         };
@@ -1832,7 +1865,7 @@ impl ProjectCanvas {
             }
         });
         for (thing, line) in blocked {
-            self.blocked_removal(thing, line, why);
+            self.blocked_removal(thing, line);
         }
         cx.notify();
     }
@@ -1850,20 +1883,20 @@ impl ProjectCanvas {
             Thing::Service(id) => Release::Service(id),
             _ => return,
         };
-        self.disarm_release(step, words::TAKEN_BACK, cx);
+        self.disarm_release(step, cx);
     }
 
-    pub(super) fn release_failed(&mut self, thing: Thing, why: &str, cx: &mut Context<Self>) {
+    pub(super) fn release_failed(&mut self, thing: Thing, cx: &mut Context<Self>) {
         let step = match thing {
             Thing::Database(id) => Release::Database(id),
             Thing::Route(id) => Release::Address(id),
             _ => return,
         };
-        self.disarm_release(step, why, cx);
+        self.disarm_release(step, cx);
     }
 
-    pub(super) fn removal_failed(&mut self, thing: Thing, why: &str, cx: &mut Context<Self>) {
-        self.disarm_release(Release::Removal(thing), why, cx);
+    pub(super) fn removal_failed(&mut self, thing: Thing, cx: &mut Context<Self>) {
+        self.disarm_release(Release::Removal(thing), cx);
     }
 
     pub(super) fn removal_taken_back(&mut self, thing: Thing, cx: &mut Context<Self>) {
@@ -1878,11 +1911,11 @@ impl ProjectCanvas {
                 deploy.waiting_machine = None;
             }
         }
-        self.disarm_release(Release::Removal(thing), words::TAKEN_BACK, cx);
+        self.disarm_release(Release::Removal(thing), cx);
     }
 
     pub(super) fn cancel_deploy(&mut self, cx: &mut Context<Self>) {
-        self.expire_deploy(cx);
+        self.expire_deploy(false, cx);
         self.waiting.bindings.disarm();
     }
 
@@ -1995,8 +2028,8 @@ impl ProjectCanvas {
                         match self.release_state(release, line, &map) {
                             ReleaseState::Confirmed => {}
                             ReleaseState::Waiting => waiting = true,
-                            ReleaseState::Refused(why) => {
-                                refused.push((thing, line, why));
+                            ReleaseState::Refused => {
+                                refused.push((thing, line));
                                 waiting = true;
                                 break;
                             }
@@ -2009,7 +2042,7 @@ impl ProjectCanvas {
                                 && !uses.iter().any(|(old, _)| *old == line)
                         });
                         if let Some(line) = new_use {
-                            refused.push((thing, line, words::LET_GO_FIRST.into()));
+                            refused.push((thing, line));
                         } else if self.volume_still_held(thing) {
                             held.push(thing);
                         } else {
@@ -2020,14 +2053,14 @@ impl ProjectCanvas {
                     ready.push((thing, false));
                 }
             }
-            for (thing, line, why) in refused {
+            for (thing, line) in refused {
                 self.waiting
                     .deployment
                     .as_mut()
                     .unwrap()
                     .removals
                     .remove(&thing);
-                self.blocked_removal(thing, line, &why);
+                self.blocked_removal(thing, line);
             }
             let deploy = self.waiting.deployment.as_mut().unwrap();
             deploy.waiting_machine = held.iter().find_map(|thing| match thing {
@@ -2060,7 +2093,7 @@ impl ProjectCanvas {
             let deploy = self.waiting.deployment.take().unwrap();
             for (thing, uses) in deploy.removals {
                 if let Some((line, _)) = uses.first() {
-                    self.blocked_removal(thing, *line, words::LET_GO_FIRST);
+                    self.blocked_removal(thing, *line);
                 }
             }
             self.waiting.bindings.disarm();
@@ -2110,10 +2143,9 @@ impl ProjectCanvas {
     fn awaiting_read(&self) -> Option<Thing> {
         self.waiting
             .landed
-            .keys()
-            .next()
-            .copied()
-            .map(Thing::Service)
+            .iter()
+            .find(|(_, read)| !read.expired)
+            .map(|(&id, _)| Thing::Service(id))
             .or_else(|| {
                 self.waiting
                     .bindings
@@ -2150,7 +2182,7 @@ impl ProjectCanvas {
                 .deployment
                 .as_ref()
                 .is_some_and(|plan| plan.waiting_machine.is_some())
-            || !self.waiting.landed.is_empty()
+            || self.waiting.landed.values().any(|read| !read.expired)
             || self
                 .waiting
                 .bindings
@@ -2218,10 +2250,18 @@ impl ProjectCanvas {
             self.awaiting_read()
                 .map(|thing| format!("Waiting to confirm {}.", self.thing_name(thing)))
         };
+        let only_removing = count == self.waiting.removals.len()
+            && self
+                .waiting
+                .removals
+                .values()
+                .all(|draft| matches!(draft.state, RemovalState::Removing));
         let title = if let Some(wait) = &waiting_name {
             wait.clone()
         } else if sending {
             words::APPLYING.into()
+        } else if only_removing {
+            words::STILL_REMOVING.into()
         } else if let Some((applied, total)) = outcome {
             format!("{applied} of {total} changes are applied.")
         } else {
@@ -2288,6 +2328,7 @@ impl ProjectCanvas {
             let why = match &draft.state {
                 RemovalState::Failed(why) => why,
                 RemovalState::Conflict => words::DRAFT_CONFLICT,
+                RemovalState::Removing if !only_removing => words::STILL_REMOVING,
                 _ => return None,
             };
             Some(self.issue(thing, why))
@@ -2381,10 +2422,11 @@ impl ProjectCanvas {
                     row.conflict = changes
                         .conflict(line)
                         .map(|why| self.issue(Thing::Volume(volume), why));
-                    row.reason = changes
-                        .failure_for(line)
-                        .map(|why| self.issue(Thing::Volume(volume), why));
-                    if self.waiting.sent.contains_key(&id) && changes.saving(line) {
+                    row.reason = changes.failure_for(line).map(str::to_owned).or_else(|| {
+                        let read = self.waiting.landed.get(&id)?;
+                        (read.expired && changes.saving(line)).then(|| words::READ_NOT_SEEN.into())
+                    });
+                    if changes.saving(line) {
                         row.draft = None;
                     }
                     row
@@ -2523,8 +2565,11 @@ impl ProjectCanvas {
             if let RemovalState::Failed(why) = &draft.state {
                 row.reason = Some(self.issue(thing, why));
             }
-            if matches!(draft.state, RemovalState::Sent(_)) {
+            if !draft.can_take_back() {
                 row.draft = None;
+            }
+            if matches!(draft.state, RemovalState::Removing) {
+                row.reason = Some(self.issue(thing, words::STILL_REMOVING));
             }
             if let Thing::Service(id) = thing {
                 plan.entry(id).or_default().rows.push(row);
@@ -2741,6 +2786,14 @@ impl Review {
             .map_or(words::DEPLOY, |canvas| canvas.read(cx).deploy_label());
         let apply = review.downgrade();
         let take_back = self.canvas.clone();
+        let can_take_back = self.canvas.upgrade().is_some_and(|canvas| {
+            let canvas = canvas.read(cx);
+            !canvas.waiting.dropped.is_empty()
+                || canvas.drafts().any(|draft| match draft {
+                    ReviewDraft::Removal(thing) => canvas.waiting.removals[&thing].can_take_back(),
+                    _ => true,
+                })
+        });
         kit::review::actions(
             kit::main_action(
                 "apply",
@@ -2759,7 +2812,7 @@ impl Review {
                 "take-back",
                 words::TAKE_BACK_ALL,
                 None,
-                true,
+                can_take_back,
                 move |_, _, cx| {
                     let _ = take_back.update(cx, |canvas, cx| canvas.withdraw_all(cx));
                 },
