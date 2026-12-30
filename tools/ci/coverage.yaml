@@ -1151,6 +1151,30 @@ coverage:
           - "lab::phase1 pause expiry guest removes only the request its nonce wrote, idempotently and after an interrupted create"
           - "lab::phase1 pause expiry guest reads the mesh kernel deadline and classifies pings without their text"
           - "lab::phase1 pause expiry entry point refuses without the phase1 lab profile or owned slots before any guest call"
+  - capabilities:
+      - feature:lab_three_node_acceptance_results
+    checks:
+      - job: core/lab-linux
+        tests:
+          - "lab::disk inspection separates matches, read errors and a vanished file"
+          - "lab::three-node inventory marks every check not run and supports individual groups"
+          - "lab::three-node inventory rejects unsupported group names"
+          - "lab::three-node summary distinguishes observed checks from checks never reached"
+          - "lab::a missing matrix result marks the selected group and its checks as missing"
+          - "lab::guest diagnostics redact secrets and prefix guest output"
+          - "lab::HTTPS settling uses three fresh and agreeing daemon reports"
+          - "lab::management reads retry temporary errors and leave permanent errors visible"
+      - job: core/lab-macos
+        tests:
+          - "lab::disk inspection separates matches, read errors and a vanished file"
+          - "lab::three-node inventory marks every check not run and supports individual groups"
+          - "lab::three-node inventory rejects unsupported group names"
+          - "lab::three-node summary distinguishes observed checks from checks never reached"
+          - "lab::a missing matrix result marks the selected group and its checks as missing"
+          - "lab::guest diagnostics redact secrets and prefix guest output"
+          - "lab::HTTPS settling uses three fresh and agreeing daemon reports"
+          - "lab::management reads retry temporary errors and leave permanent errors visible"
+
   # The service upgrade rehearsal runs tools/lab/service-upgrade-guest.sh against
   # a fake guest and grades its evidence. It proves the helper and the grader,
   # not a guest, containerd, the registry or either release.
