@@ -78,7 +78,8 @@ wait_for() {
   printf 'group %s: %s timed out waiting for %s after %d attempts\n' "$group" "$step" "$1" "$retries" >&2
   case "$1" in
     replicas_ready) diagnose_replicas "$2" "$3" ;;
-    worker_replaced) diagnose_replicas worker 1 ;;
+    worker_replaced | worker_run) diagnose_replicas worker 1 ;;
+    secrets_key_retired) diagnose_key_replacement ;;
   esac
   return 1
 }
@@ -341,6 +342,13 @@ secrets_key_retired() {
       .retirementScope == "every_voter" and (.readyNodes | length) == $voters and
       .waitingNodes == [] and .reentry == []' >/dev/null
 }
+# The items to enter again name secrets and projects, so only their number is shown.
+diagnose_key_replacement() {
+  api --output json installation replace-secrets-key --status | jq -r '
+    "key replacement \(.state), old key retired \(.oldKeyRetired), scope \(.retirementScope), remaining \(.remaining), " +
+    "reason \(.reason // "none") on \(.reasonNode.name // .reasonNode // "no node"), " +
+    "waiting nodes \(.waitingNodes | length), ready nodes \(.readyNodes | length), to enter again \(.reentry | length)"' >&2 || true
+}
 rotate_secrets_key() {
   local probe previous request before expected address
   local -a addresses controls
@@ -352,8 +360,8 @@ rotate_secrets_key() {
   previous=$(wait_for 30 installed_key_fingerprint "$probe" "${controls[@]}") || return
   request=$(api --output json installation replace-secrets-key | jq -er '.request | strings') || return
   wait_for 80 secrets_key_retired "$request" "${#controls[@]}" || return
-  expected=$(secret_hash "$scratch/new") && before=$(worker_run) && restart_worker &&
-    wait_for 80 worker_replaced "$before" && wait_for 80 check_hash "$expected" || return 1
+  expected=$(secret_hash "$scratch/new") && wait_for 30 worker_run >/dev/null && before=$(worker_run) &&
+    restart_worker && wait_for 80 worker_replaced "$before" && wait_for 80 check_hash "$expected" || return 1
   for address in "${controls[@]}"; do
     if ! control_secrets_keys "$address" "$probe" retired <<<"$previous"; then
       printf 'could not confirm secrets key retirement on %s\n' "$address" >&2

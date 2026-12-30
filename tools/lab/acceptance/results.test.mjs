@@ -117,12 +117,15 @@ test('key retirement fails if any managed key file still holds the old key', t =
   writeFileSync(key, 'synthetic-successor-key');
   assert.equal(run('retired', current.stdout).status, 1);
   rmSync(key + '.offered');
-  writeFileSync(key + '.key-synthetic-id', previous);
-  const refused = run('retired', current.stdout);
-  assert.equal(refused.status, 1);
-  assert.equal(refused.stdout, '');
-  assert.equal(refused.stderr, 'retired secrets key is still present\n');
-  rmSync(key + '.key-synthetic-id');
+  for (const left of [key + '.key-synthetic-id', key + '.candidate-synthetic-id', join(tmp, '.tmpSynthetic')]) {
+    writeFileSync(left, previous);
+    const refused = run('retired', current.stdout);
+    assert.equal(refused.status, 1, left);
+    assert.equal(refused.stdout, '');
+    assert.equal(refused.stderr, 'retired secrets key is still present\n');
+    rmSync(left);
+  }
+  writeFileSync(join(tmp, 'other-state'), 'synthetic-state');
   writeFileSync(key, previous);
   assert.equal(run('retired', current.stdout).status, 1);
   writeFileSync(key, 'synthetic-successor-key');
