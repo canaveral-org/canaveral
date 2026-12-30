@@ -36,14 +36,14 @@ part has been proven, and on which platform.
 
 ## Status
 
-The Rust core is available as a [prerelease for testing](https://github.com/canaveral-org/canaveral/releases/tag/v0.10.0-rc.1).
+The Rust core is available as a [prerelease for testing](https://github.com/canaveralhq/canaveral/releases/tag/v0.10.0-rc.1).
 There is no supported stable release of the new core yet.
 See the [evidence](docs/evidence.md) for what has run on real hardware and
 [support](.github/SUPPORT.md) for the planned scope of 0.10.0.
 
 Release 0.9, the earlier TypeScript controller, is no longer on `main`. Its code
 and documents are at tag
-[`v0.9.0`](https://github.com/canaveral-org/canaveral/tree/v0.9.0). There is no
+[`v0.9.0`](https://github.com/canaveralhq/canaveral/tree/v0.9.0). There is no
 compatibility between 0.x and the new core.
 
 The web client and the TypeScript SDK were removed on 2026-12-15.
@@ -63,7 +63,7 @@ Sigstore signature on `SHA256SUMS`, checks the archive against it and runs
 
 ```sh
 version=0.10.0-rc.1
-curl -fsSLo install.sh "https://github.com/canaveral-org/canaveral/releases/download/v$version/install.sh" &&
+curl -fsSLo install.sh "https://github.com/canaveralhq/canaveral/releases/download/v$version/install.sh" &&
   sh install.sh --version "$version"
 ```
 
@@ -90,7 +90,7 @@ links `canaveral` and its short form `cvl` in `/usr/local/bin`.
 
 The maintainers keep design and technical documentation in a private Linear
 workspace, not in this repository. The last version published here is
-[in its history](https://github.com/canaveral-org/canaveral/tree/c38dc0e812fe1df83f0e2f04edaff94e77fd3d6e/docs).
+[in its history](https://github.com/canaveralhq/canaveral/tree/c38dc0e812fe1df83f0e2f04edaff94e77fd3d6e/docs).
 
 | Read | For |
 | --- | --- |

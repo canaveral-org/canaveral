@@ -57,7 +57,7 @@ pub const INTRO: [&str; 2] = [
 pub fn create_steps() -> Vec<String> {
     vec![
         "A cluster starts on its first machine, a Mac with Apple silicon or a Linux machine, and keeps its state there.".into(),
-        "The Console cannot install that machine yet. Follow the instructions at github.com/canaveral-org/canaveral, under Install the Canaveral service. They end with a setup credential, which makes you the first operator.".into(),
+        "The Console cannot install that machine yet. Follow the instructions at github.com/canaveralhq/canaveral, under Install the Canaveral service. They end with a setup credential, which makes you the first operator.".into(),
         "If you installed it on this computer, use this computer's cluster and set up your account there.".into(),
         "If it is another machine, give it a network address and a certificate as the instructions say. Then sign in there with the canaveral command, run canaveral cluster link, and connect here with the link that it prints.".into(),
     ]

@@ -16,7 +16,7 @@ const run = promisify(execFile);
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 
 const tagIdentity = (owner, version) => `https://github.com/${owner}/canaveral/.github/workflows/release.yaml@refs/tags/v${version}`;
-const IDENTITY = version => tagIdentity(version === '0.10.0-rc.1' ? 'seventwo-studio' : 'canaveral-org', version);
+const IDENTITY = version => tagIdentity(version === '0.10.0-rc.1' ? 'seventwo-studio' : 'canaveralhq', version);
 const ISSUER = 'https://token.actions.githubusercontent.com';
 
 /**
@@ -187,7 +187,7 @@ test('the install script refuses other systems, processors and versions', async 
 test('the install script defaults to the current release URL and keeps to POSIX sh', () => {
   const text = readFileSync(SCRIPT, 'utf8');
   assert.ok(text.startsWith('#!/bin/sh\n'));
-  assert.ok(text.includes('releases=${CANAVERAL_RELEASES_URL:-https://github.com/canaveral-org/canaveral/releases}\n'));
+  assert.ok(text.includes('releases=${CANAVERAL_RELEASES_URL:-https://github.com/canaveralhq/canaveral/releases}\n'));
   assert.match(text, /^version=$/m);
   // POSIX sh: no bash arrays, [[ tests, local or declare (the default prefix /usr/local is a path).
   assert.doesNotMatch(text, /\[\[|^\s*(local|declare)\b|[;&|]\s*(local|declare)\b|=\(/m);
@@ -220,13 +220,14 @@ test('the install script refuses a bad signature and another signing identity', 
   await assert.rejects(bad.install('--version', '0.10.0'), /signature over SHA256SUMS of release 0\.10\.0 does not verify/);
   assert.equal(bad.installed(), null);
   for (const [version, signer] of [
-    ['0.10.0', 'https://github.com/canaveral-org/canaveral/.github/workflows/release.yaml@refs/heads/main'],
-    ['0.10.0', tagIdentity('canaveral-org', '0.10.0-rc.2')],
+    ['0.10.0', 'https://github.com/canaveralhq/canaveral/.github/workflows/release.yaml@refs/heads/main'],
+    ['0.10.0', tagIdentity('canaveralhq', '0.10.0-rc.2')],
     ['0.10.0', tagIdentity('someone', '0.10.0')],
+    ['0.10.0', tagIdentity('canaveral-org', '0.10.0')],
     ['0.10.0', tagIdentity('canaveralorg', '0.10.0')],
     ['0.10.0', tagIdentity('seventwo-studio', '0.10.0')],
     ['0.10.0-rc.2', tagIdentity('seventwo-studio', '0.10.0-rc.2')],
-    ['0.10.0-rc.1', tagIdentity('canaveral-org', '0.10.0-rc.1')],
+    ['0.10.0-rc.1', tagIdentity('canaveralhq', '0.10.0-rc.1')],
     ['0.10.0-rc.1', tagIdentity('seventwo-studio', '0.10.0-rc.2')],
   ]) {
     const other = await fixture(t, { versions: [version], signer: () => signer });
