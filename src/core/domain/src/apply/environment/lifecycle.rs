@@ -760,16 +760,16 @@ pub(in crate::apply) fn prepare(
             if value.state != EphemeralState::Resuming || lease_lapsed(&value, at)? {
                 return Err(ErrorCode::EphemeralTransition.into());
             }
+            plan = match resumption(reader, at, &value)? {
+                Ok(plan) => plan,
+                Err(_) => return Err(ErrorCode::EphemeralAdmissionChanged.into()),
+            };
             if rules.priority_preemption()
                 && value.lease.is_some_and(|lease| lease.priority_interrupted)
                 && priority_preemption::offered_before_resume(reader, &value, at, offers)?
             {
                 return Err(ErrorCode::EphemeralAdmissionChanged.into());
             }
-            plan = match resumption(reader, at, &value)? {
-                Ok(plan) => plan,
-                Err(_) => return Err(ErrorCode::EphemeralAdmissionChanged.into()),
-            };
             let before = value.held();
             let max_lifetime = load_scopes(reader, *project, &queue(reader)?)?
                 .into_iter()

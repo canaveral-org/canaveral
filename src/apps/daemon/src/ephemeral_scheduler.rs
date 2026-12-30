@@ -261,7 +261,7 @@ async fn resume(
         return Ok(false);
     }
     let offers = control.offers();
-    for (target, node) in targets
+    for (target, _) in targets
         .iter()
         .filter(|(_, node)| offers.iter().any(|offer| offer.node == *node))
     {
@@ -269,11 +269,7 @@ async fn resume(
             project: target.project,
             request_id: target.request_id,
             generation: target.generation,
-            offers: offers
-                .iter()
-                .filter(|offer| offer.node == *node)
-                .cloned()
-                .collect(),
+            offers: offers.clone(),
         };
         match commit(control, actor, resumed).await? {
             Applied::Resource(Resource::Ephemeral(request))

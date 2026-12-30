@@ -57,6 +57,341 @@ fn budget(tx: &mut MemoryTransaction, cpu: u64) {
     put_node(tx, host);
 }
 
+fn sandbox_offer(tx: &mut MemoryTransaction, node: NodeActor, slots: u64) -> EphemeralOffer {
+    let mut host = fixture_node(tx, node);
+    host.inventory = inventory([slots, 1 << 30, 1 << 30, 0], AT);
+    host.cluster.budgets = NodeBudgets {
+        permanent: amounts([slots * 1000, 1 << 28, 1 << 28, 0]),
+        ephemeral: amounts([slots * 1000, slots << 20, 4096, 0]),
+        ..Default::default()
+    };
+    put_node(tx, host);
+    EphemeralOffer {
+        node,
+        kind: EphemeralKind::LinuxSandbox,
+        workload_kind: WorkloadKind::General,
+        access: BTreeSet::new(),
+        largest: amounts([slots * 1000, slots << 20, 4096, 0]),
+        images: [EphemeralImage {
+            project: None,
+            name: "priority:1".into(),
+            architecture: "aarch64".into(),
+        }]
+        .into(),
+    }
+}
+
+fn start_sandbox(
+    tx: &mut MemoryTransaction,
+    owner: Actor,
+    project: ProjectScope,
+    op: u64,
+    level: LevelId,
+    offer: &EphemeralOffer,
+) -> EphemeralRequest {
+    let request_id = id(op.into());
+    let spec = EphemeralSpec {
+        kind: offer.kind,
+        image: "priority:1".into(),
+        image_source: ImageSource::Installation,
+        architecture: "aarch64".into(),
+        workload_kind: offer.workload_kind,
+        resources: amounts([1000, 1 << 20, 512, 0]),
+        duration_seconds: 300,
+        access: BTreeSet::new(),
+        priority: 0,
+        level: Some(level),
+        preemptible: false,
+        pause_at_end: false,
+        queue_deadline: AT + 300,
+    };
+    assert!(matches!(
+        at_committed_clock(
+            tx,
+            command(
+                owner,
+                op,
+                None,
+                Mutation::SubmitEphemeral {
+                    project,
+                    request_id,
+                    spec,
+                }
+            )
+        ),
+        Applied::Resource(Resource::Ephemeral(_))
+    ));
+    let expected = environment::choose_offered(
+        tx,
+        maintenance::clock(tx).unwrap().at,
+        std::slice::from_ref(offer),
+    )
+    .ok()
+    .unwrap()
+    .unwrap();
+    assert_eq!(expected.request_id, request_id);
+    let lease_id = id(u128::from(op) + 1_000);
+    assert!(matches!(
+        at_committed_clock(
+            tx,
+            command(
+                Actor::Node(CONTROL),
+                op + 1,
+                None,
+                Mutation::AdmitOfferedEphemeral { expected, lease_id },
+            )
+        ),
+        Applied::Resource(Resource::Ephemeral(_))
+    ));
+    let ready = at_committed_clock(
+        tx,
+        command(
+            Actor::Node(offer.node),
+            op + 2,
+            None,
+            Mutation::ReadyEphemeral {
+                project,
+                request_id,
+                generation: expected.generation,
+                lease_id,
+                startup_millis: None,
+                admitted_at: None,
+            },
+        ),
+    );
+    let Applied::Resource(Resource::Ephemeral(value)) = ready else {
+        panic!("sandbox could not start: {ready:?}");
+    };
+    *value
+}
+
+fn sandbox_row(tx: &MemoryTransaction, value: &EphemeralRequest) -> EphemeralRequest {
+    let object = obj(
+        Collection::Ephemeral {
+            project: value.project,
+        },
+        value.id,
+    );
+    let Resource::Ephemeral(value) = required(tx, object).ok().unwrap() else {
+        panic!("missing sandbox");
+    };
+    *value
+}
+
+fn schedule_permanent(
+    tx: &mut MemoryTransaction,
+    object: Object,
+    op: u64,
+) -> Option<EphemeralHoldGrant> {
+    let observed_at = maintenance::clock(tx).unwrap().at;
+    let outcome = at_committed_clock(
+        tx,
+        command(
+            Actor::Node(CONTROL),
+            op,
+            None,
+            Mutation::SchedulePermanentPreemption {
+                object,
+                replica: 0,
+                generation: 1,
+                time: SAMPLE,
+                observed_at,
+            },
+        ),
+    );
+    let Applied::EphemeralHold(hold) = outcome else {
+        panic!("could not schedule service preemption: {outcome:?}");
+    };
+    hold
+}
+
+#[test]
+fn service_notice_is_withdrawn_at_the_deadline_when_another_host_has_room() {
+    let (mut tx, service, owner) = status_fixture(&[HOST, SECOND], 1);
+    let project = service.collection.project().unwrap();
+    let first = sandbox_offer(&mut tx, HOST, 1);
+    let second = sandbox_offer(&mut tx, SECOND, 1);
+    let victim = start_sandbox(&mut tx, owner, project, 100, NORMAL, &first);
+    let blocker = start_sandbox(&mut tx, owner, project, 110, HIGH, &second);
+    let hold = schedule_permanent(&mut tx, service, 120).unwrap();
+    let [notice] = hold.notices.as_slice() else {
+        panic!("one sandbox should be noticed");
+    };
+    assert_eq!(notice.request_id, victim.id);
+    assert_eq!(
+        sandbox_row(&tx, &victim).state,
+        EphemeralState::PreemptionNotice
+    );
+    at_committed_clock(
+        &mut tx,
+        command(
+            Actor::Node(SECOND),
+            121,
+            None,
+            Mutation::FailEphemeral {
+                project,
+                request_id: blocker.id,
+                generation: blocker.generation,
+                lease_id: blocker.lease.unwrap().id,
+            },
+        ),
+    );
+
+    maintenance::advance(&mut tx, notice.deadline - 1).unwrap();
+    attest(&mut tx, SECOND);
+    maintenance::advance(&mut tx, notice.deadline).unwrap();
+    environment::maintain(&mut tx, notice.deadline).unwrap();
+    // Test the deadline on its own. An assignment elsewhere also clears
+    // the notice, and would mask a failure here.
+    let victim = sandbox_row(&tx, &victim);
+    assert_eq!(victim.state, EphemeralState::Ready);
+    assert!(victim.lease.unwrap().notice_hold.is_none());
+    assert_eq!(reserve_replica(&mut tx, service, 0), SECOND);
+}
+
+#[test]
+fn waiting_service_can_make_room_again_after_its_held_machine_is_lost() {
+    let (mut tx, service, owner) = status_fixture(&[HOST, SECOND], 1);
+    let project = service.collection.project().unwrap();
+    let first = sandbox_offer(&mut tx, HOST, 1);
+    let second = sandbox_offer(&mut tx, SECOND, 1);
+    let victim = start_sandbox(&mut tx, owner, project, 100, NORMAL, &first);
+    let other = start_sandbox(&mut tx, owner, project, 110, NORMAL, &second);
+    let hold = schedule_permanent(&mut tx, service, 120).unwrap();
+    let [notice] = hold.notices.as_slice() else {
+        panic!("one sandbox should be noticed");
+    };
+    assert_eq!(notice.request_id, victim.id);
+    maintenance::advance(&mut tx, notice.deadline).unwrap();
+    environment::maintain(&mut tx, notice.deadline).unwrap();
+    assert_eq!(sandbox_row(&tx, &victim).state, EphemeralState::Pausing);
+
+    let mut lost = fixture_node(&tx, HOST);
+    lost.cluster.placement.fenced = true;
+    put_node(&mut tx, lost);
+    let mut before_expiry = tx.clone();
+    attest(&mut before_expiry, SECOND);
+    let replacement = schedule_permanent(&mut before_expiry, service, 121).unwrap();
+    assert_eq!(replacement.node_id, SECOND.node_id);
+    assert_eq!(replacement.notices[0].request_id, other.id);
+
+    maintenance::advance(&mut tx, hold.expires_at).unwrap();
+    environment::maintain(&mut tx, hold.expires_at).unwrap();
+    assert!(tx
+        .get(&RecordKey::EphemeralHold(HOST.node_id))
+        .unwrap()
+        .is_none());
+    attest(&mut tx, SECOND);
+    let replacement = schedule_permanent(&mut tx, service, 122).unwrap();
+    assert_eq!(replacement.node_id, SECOND.node_id);
+}
+
+#[test]
+fn automatic_resume_yields_to_a_higher_service_or_vm_that_can_make_room() {
+    for (vm, possible) in [(false, true), (true, true), (false, false), (true, false)] {
+        let (mut tx, first, owner) = status_fixture(&[HOST], 1);
+        let project = first.collection.project().unwrap();
+        let offer = sandbox_offer(&mut tx, HOST, 2);
+        let a = start_sandbox(&mut tx, owner, project, 100, NORMAL, &offer);
+        start_sandbox(&mut tx, owner, project, 110, NORMAL, &offer);
+        let hold = schedule_permanent(&mut tx, first, 120).unwrap();
+        let [notice] = hold.notices.as_slice() else {
+            panic!("one sandbox should be noticed");
+        };
+        assert_eq!(notice.request_id, a.id);
+        maintenance::advance(&mut tx, notice.deadline).unwrap();
+        environment::maintain(&mut tx, notice.deadline).unwrap();
+        assert!(matches!(
+            at_committed_clock(&mut tx, command(Actor::Node(HOST), 121, None,
+                Mutation::PausedEphemeral {
+                    project, request_id: notice.request_id, generation: notice.generation,
+                    lease_id: notice.lease_id, files_missing: false,
+                }
+            )),
+            Applied::Resource(Resource::Ephemeral(value)) if value.state == EphemeralState::Resuming
+        ));
+        // The pause has returned capacity and the first hold can expire.
+        // Put the first service below the sandbox's level before adding the
+        // higher waiter.
+        maintenance::advance(&mut tx, hold.expires_at).unwrap();
+        environment::maintain(&mut tx, hold.expires_at).unwrap();
+        assert_eq!(
+            at_committed_clock(
+                &mut tx,
+                command(
+                    owner,
+                    122,
+                    None,
+                    choose(project, LevelKind::App, first.id, Some(LOW)),
+                )
+            ),
+            Applied::Empty
+        );
+        if vm {
+            let vm = object(project, PermanentKind::Vm, 1_901);
+            let mut spec = vm_spec("aarch64");
+            let PermanentConfig::Vm(config) = &mut spec.workload else {
+                unreachable!()
+            };
+            config.resources.cpu_millicores = if possible { 2_000 } else { 3_000 };
+            resource_reply(at_committed_clock(
+                &mut tx,
+                command(
+                    owner,
+                    123,
+                    None,
+                    Mutation::CreateClusterVm {
+                        object: vm,
+                        spec: Box::new(spec),
+                        manager: PermanentManager::Direct,
+                    },
+                ),
+            ));
+            let (key, record) =
+                crate::cluster_records::protected::stage_host_contact(HostContact {
+                    node: HOST,
+                    revision: 1,
+                    last_report_at: Some(maintenance::clock(&tx).unwrap().at),
+                })
+                .into_write();
+            tx.put(key, record).unwrap();
+        } else {
+            let service = second_app(&mut tx, owner, first, if possible { 750 } else { 1_500 });
+            pin(&mut tx, service);
+            attest(&mut tx, HOST);
+        }
+
+        let result = at_committed_clock(
+            &mut tx,
+            command(
+                Actor::Node(CONTROL),
+                124,
+                None,
+                Mutation::AdmitResumedEphemeral {
+                    project,
+                    request_id: notice.request_id,
+                    generation: notice.generation,
+                    offers: vec![offer],
+                },
+            ),
+        );
+        if possible {
+            assert_eq!(
+                result,
+                Applied::Rejected(ErrorCode::EphemeralAdmissionChanged),
+                "vm={vm}"
+            );
+        } else {
+            assert!(
+                matches!(
+                    result, Applied::Resource(Resource::Ephemeral(value)) if value.state == EphemeralState::Admitted
+                ),
+                "vm={vm}"
+            );
+        }
+    }
+}
+
 #[test]
 fn work_queue_says_what_runs_and_what_an_app_waits_for() {
     let (mut tx, first, owner) = status_fixture(&[HOST], 2);

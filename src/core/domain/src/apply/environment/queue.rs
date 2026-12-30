@@ -138,11 +138,19 @@ pub(in crate::apply) enum Order {
 }
 
 /// The machine kept free for the request that waited too long.
-struct Kept {
+pub(super) struct Kept {
     node: Uuid,
     project: ProjectScope,
     request_id: Uuid,
     rank: usize,
+}
+
+impl Kept {
+    pub(super) fn excludes(&self, node: Uuid, value: &EphemeralRequest, rank: usize) -> bool {
+        rank >= self.rank
+            && self.node == node
+            && (self.project, self.request_id) != (value.project, value.id)
+    }
 }
 
 /// One pass over the waiting requests, for one level.
@@ -224,8 +232,9 @@ impl<'a> Turn<'a> {
 
     /// Whether the node is kept free for another request.
     fn kept_from(&self, node: Uuid, value: &EphemeralRequest) -> bool {
-        self.kept().is_some_and(|kept| {
-            kept.node == node && (kept.project, kept.request_id) != (value.project, value.id)
+        self.pass.is_some_and(|pass| {
+            pass.kept
+                .is_some_and(|kept| kept.excludes(node, value, pass.rank))
         })
     }
 }
@@ -512,7 +521,7 @@ pub(in crate::apply) fn choose(
     at: Timestamp,
     order: Order,
 ) -> Decision<Option<EphemeralAdmission>> {
-    plan(reader, at, order, Offers(None))
+    plan(reader, at, order, Offers(None), None)
 }
 
 /// Like [`choose`], but only among the nodes that offer to run the request.
@@ -522,7 +531,16 @@ pub(in crate::apply) fn choose_offered(
     at: Timestamp,
     offers: &[EphemeralOffer],
 ) -> Decision<Option<EphemeralAdmission>> {
-    plan(reader, at, Order::Levels, Offers(Some(offers)))
+    plan(reader, at, Order::Levels, Offers(Some(offers)), None)
+}
+
+pub(super) fn choose_offered_on(
+    reader: &impl Reader,
+    at: Timestamp,
+    offers: &[EphemeralOffer],
+    node: Uuid,
+) -> Decision<Option<EphemeralAdmission>> {
+    plan(reader, at, Order::Levels, Offers(Some(offers)), Some(node))
 }
 
 /// Can this still-waiting request run on an unheld offered machine?
@@ -530,23 +548,26 @@ pub(super) fn choose_offered_for(
     reader: &impl Reader,
     at: Timestamp,
     value: &EphemeralRequest,
+    rank: usize,
     offers: &[EphemeralOffer],
+    excluded: Uuid,
 ) -> Decision<bool> {
     if offers.is_empty() {
         return Ok(false);
     }
     let request = value.spec.placement(value.project);
-    for (node, ledger) in nodes(reader)? {
-        if Offers(Some(offers)).include(&node, value)
-            && active_hold(reader, node.id, at)?.is_none()
-            && crate::cluster::allocation(
-                &request,
-                PlacementNode {
-                    node: &node,
-                    ledger: &ledger,
-                },
-            )
-            .is_ok()
+    let nodes = nodes(reader)?;
+    let holds = holds(reader, &nodes, at)?;
+    let offers = Offers(Some(offers));
+    let kept = choose_kept(reader, at, &queue(reader)?, &nodes, &holds, offers)?;
+    for (node, ledger) in &nodes {
+        if node.id != excluded
+            && offers.include(node, value)
+            && !holds.contains_key(&node.id)
+            && !kept
+                .as_ref()
+                .is_some_and(|kept| kept.excludes(node.id, value, rank))
+            && crate::cluster::allocation(&request, PlacementNode { node, ledger }).is_ok()
         {
             return Ok(true);
         }
@@ -611,10 +632,10 @@ pub(super) fn still_admissible(
 
 /// The nodes' offers, or `None` to plan from committed state alone.
 #[derive(Clone, Copy)]
-struct Offers<'a>(Option<&'a [EphemeralOffer]>);
+pub(super) struct Offers<'a>(pub(super) Option<&'a [EphemeralOffer]>);
 
 impl Offers<'_> {
-    fn include(self, node: &Node, value: &EphemeralRequest) -> bool {
+    pub(super) fn include(self, node: &Node, value: &EphemeralRequest) -> bool {
         self.0.is_none_or(|offers| {
             offers.iter().any(|offer| {
                 offer.node.node_id == node.id
@@ -642,12 +663,13 @@ fn plan(
     at: Timestamp,
     order: Order,
     offers: Offers<'_>,
+    only_node: Option<Uuid>,
 ) -> Decision<Option<EphemeralAdmission>> {
     let queue = queue(reader)?;
     if queue.waiting == 0 {
         return Ok(None);
     }
-    let nodes = nodes(reader)?;
+    let mut nodes = nodes(reader)?;
     let holds = holds(reader, &nodes, at)?;
     if nodes.is_empty() {
         return Ok(None);
@@ -657,17 +679,9 @@ fn plan(
     }
     let levels = mutation::levels::levels(reader)?;
     let classes = queue.waiting_classes();
-    let mut kept = None;
-    for (rank, value) in ranked(reader, &levels, kept_requests(reader, &queue)?)? {
-        if let Some(node) = machine_for(reader, at, &queue, &nodes, &holds, &value, offers)? {
-            kept = Some(Kept {
-                node,
-                project: value.project,
-                request_id: value.id,
-                rank,
-            });
-            break;
-        }
+    let kept = choose_kept(reader, at, &queue, &nodes, &holds, offers)?;
+    if let Some(node) = only_node {
+        nodes.retain(|(host, _)| host.id == node);
     }
     // A project's own maximum only ever moves a request down, so no level
     // above the highest of these has anything waiting.
@@ -689,6 +703,52 @@ fn plan(
         }
     }
     Ok(None)
+}
+
+fn choose_kept(
+    reader: &impl Reader,
+    at: Timestamp,
+    queue: &Queue,
+    nodes: &Nodes,
+    holds: &BTreeMap<Uuid, Hold>,
+    offers: Offers<'_>,
+) -> Decision<Option<Kept>> {
+    let requests = kept_requests(reader, queue)?;
+    if requests.is_empty() {
+        return Ok(None);
+    }
+    let levels = mutation::levels::levels(reader)?;
+    for (rank, value) in ranked(reader, &levels, requests)? {
+        if let Some(node) = machine_for(reader, at, queue, nodes, holds, &value, offers)? {
+            return Ok(Some(Kept {
+                node,
+                project: value.project,
+                request_id: value.id,
+                rank,
+            }));
+        }
+    }
+    Ok(None)
+}
+
+pub(super) fn offered_kept(
+    reader: &impl Reader,
+    at: Timestamp,
+    nodes: &Nodes,
+    offers: Offers<'_>,
+) -> Decision<Option<Kept>> {
+    let queue = queue(reader)?;
+    if queue.kept.is_empty() {
+        return Ok(None);
+    }
+    choose_kept(
+        reader,
+        at,
+        &queue,
+        nodes,
+        &holds(reader, nodes, at)?,
+        offers,
+    )
 }
 
 /// How many requests the queue remembers to keep a machine free for.

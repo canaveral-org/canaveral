@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::apply::container::placement;
+use crate::apply::environment::priority_preemption::{on_host, Room, Search, MAX_TRIALS};
 use crate::apply::network::Gate;
 use canaveral_domain_cluster::{
     allocation, make_room, missing_room, KeptWork, LevelKind, MissingRoom, PlacementNode,
@@ -869,8 +870,7 @@ pub(in crate::apply) fn priority_preemption(
     let mut ranks = Ranks::new(reader)?;
     let rank = ranks.permanent(&slot)?;
     let mut best: Option<environment::priority_preemption::Scheduled> = None;
-    let mut search =
-        environment::priority_preemption::Search::new(environment::priority_preemption::MAX_TRIALS);
+    let mut search = Search::new(MAX_TRIALS);
     for (node, ledger, request) in hosts {
         if search.exhausted {
             return Ok(None);
@@ -878,7 +878,7 @@ pub(in crate::apply) fn priority_preemption(
         if environment::priority_preemption::node_held(reader, node.id)? {
             continue;
         }
-        let Some(victims) = environment::priority_preemption::on_host(
+        let Room::AfterInterruption(victims) = on_host(
             reader,
             at,
             &ranks.levels,
@@ -906,6 +906,48 @@ pub(in crate::apply) fn priority_preemption(
         }
     }
     Ok(best.filter(|_| !search.exhausted))
+}
+
+pub(in crate::apply) fn permanent_before_resume(
+    reader: &impl Reader,
+    host: PlacementNode<'_>,
+    at: Timestamp,
+    rank: usize,
+    search: &mut Search,
+) -> Decision<bool> {
+    let hosts = [(host.node.clone(), host.ledger.clone())];
+    let judge = Judge {
+        reader,
+        hosts: &hosts,
+        known: &BTreeMap::new(),
+        clock: at,
+        gate: Gate::Committed,
+        observed_at: at,
+        project: None,
+    };
+    let mut ranks = Ranks::new(reader)?;
+    let mut ahead = false;
+    permanent_slots(&judge, |value, replica| {
+        let slot_rank = ranks.permanent(value)?;
+        if slot_rank >= rank || value.spec.stopped() {
+            return Ok(true);
+        }
+        let object = permanent::resource_object(value);
+        if !container::moves::wanted(reader, object, value, replica)? {
+            return Ok(true);
+        }
+        let Ok(hosts) = permanent_hosts(&judge, value, replica)? else {
+            return Ok(true);
+        };
+        for (_, _, request) in hosts {
+            if on_host(reader, at, &ranks.levels, slot_rank, host, &request, search)?.can_start() {
+                ahead = true;
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    })?;
+    Ok(ahead)
 }
 
 pub(in crate::apply) fn permanent_fits_elsewhere(

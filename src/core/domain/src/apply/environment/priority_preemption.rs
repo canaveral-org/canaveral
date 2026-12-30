@@ -32,13 +32,14 @@ pub(super) fn schedule(
     let direct = choose_offered(reader, at, offers)?;
     let levels = mutation::levels::levels(reader)?;
     let nodes = queue::nodes(reader)?;
+    let offers = queue::Offers(Some(offers));
+    let kept = queue::offered_kept(reader, at, &nodes, offers)?;
     let (line, _) = line(reader, None, at, MAX_REQUESTS)?;
     let notice_by = notice_deadline(at)?;
     let mut notes = Vec::new();
     let mut remaining = MAX_TRIALS;
-    let requests = line.len();
-    for (index, entry) in line.into_iter().enumerate() {
-        let value = entry.request;
+    for (index, entry) in line.iter().enumerate() {
+        let value = &entry.request;
         if direct.is_some_and(|direct| {
             (direct.project, direct.request_id, direct.generation)
                 == (value.project, value.id, value.generation)
@@ -62,23 +63,23 @@ pub(super) fn schedule(
             }
         }
         let placement = value.spec.placement(value.project);
-        let mut search = Search::new(remaining / (requests - index));
+        let peers = line[index..].partition_point(|peer| peer.rank == entry.rank);
+        let mut search = Search::new(remaining / peers);
         let mut best: Option<Scheduled> = None;
         for (node, ledger) in &nodes {
             if search.exhausted {
                 break;
             }
             if stored_hold(reader, node.id)?.is_some()
-                || !offers.iter().any(|offer| {
-                    offer.node.node_id == node.id
-                        && offer.node.incarnation == node.cluster.incarnation
-                        && offer.covers(value.project, &value.spec)
-                })
+                || !offers.include(node, value)
+                || kept
+                    .as_ref()
+                    .is_some_and(|kept| kept.excludes(node.id, value, entry.rank))
             {
                 continue;
             }
             let host = PlacementNode { node, ledger };
-            let Some(victims) = on_host(
+            let Room::AfterInterruption(victims) = on_host(
                 reader,
                 at,
                 &levels,
@@ -147,33 +148,80 @@ pub(super) fn mark_search_limit(plan: &mut Plan, request: Object, limited: bool)
     plan.put(RecordKey::PrioritySearchLimit(request), record);
 }
 
-/// A system-paused sandbox stays paused while its node can start higher
-/// waiting work. Recheck from the offers carried by the admission command.
+/// A system-paused sandbox yields to higher work that can use its host,
+/// including work that still needs a permitted interruption to fit.
 pub(super) fn offered_before_resume(
     reader: &impl Reader,
     resumed: &EphemeralRequest,
     at: Timestamp,
     offers: &[EphemeralOffer],
 ) -> Decision<bool> {
-    let node = resumed.lease.ok_or(StoreError::Corrupt)?.node;
-    let offers = offers
-        .iter()
-        .filter(|offer| offer.node == node)
-        .cloned()
-        .collect::<Vec<_>>();
-    if offers.is_empty() {
+    let actor = resumed.lease.ok_or(StoreError::Corrupt)?.node;
+    if !offers.iter().any(|offer| offer.node == actor) {
         return Ok(false);
     }
-    let Some(next) = choose_offered(reader, at, &offers)? else {
+    let nodes = queue::nodes(reader)?;
+    let Some((node, ledger)) = nodes.iter().find(|(node, _)| {
+        node.id == actor.node_id && node.cluster.incarnation == actor.incarnation
+    }) else {
         return Ok(false);
     };
-    let next = lifecycle::live(reader, next.project, next.request_id, next.generation)?;
     let levels = mutation::levels::levels(reader)?;
-    let rank = |value: &EphemeralRequest| {
-        let maximum = mutation::levels::project_maximum(reader, value.project)?;
-        Ok::<_, Failure>(level_rank(&levels, &value.spec, maximum))
-    };
-    Ok(rank(&next)? < rank(resumed)?)
+    let maximum = mutation::levels::project_maximum(reader, resumed.project)?;
+    let rank = level_rank(&levels, &resumed.spec, maximum);
+    if rank == 0 {
+        return Ok(false);
+    }
+    let host = PlacementNode { node, ledger };
+    let mut search = Search::new(MAX_TRIALS);
+    if waiting(reader)? != 0 {
+        if let Some(next) = queue::choose_offered_on(reader, at, offers, node.id)? {
+            let next = lifecycle::live(reader, next.project, next.request_id, next.generation)?;
+            let maximum = mutation::levels::project_maximum(reader, next.project)?;
+            if level_rank(&levels, &next.spec, maximum) < rank {
+                return Ok(true);
+            }
+        }
+        let offers = queue::Offers(Some(offers));
+        let kept = queue::offered_kept(reader, at, &nodes, offers)?;
+        let (line, _) = line(reader, None, at, MAX_REQUESTS)?;
+        let notice_by = notice_deadline(at)?;
+        for entry in line.into_iter().take_while(|entry| entry.rank < rank) {
+            let value = entry.request;
+            if entry.limited
+                || value.spec.queue_deadline <= notice_by
+                || !offers.include(node, &value)
+                || kept
+                    .as_ref()
+                    .is_some_and(|kept| kept.excludes(node.id, &value, entry.rank))
+            {
+                continue;
+            }
+            if let Some(reference) = records::get(
+                reader,
+                &TriggerKey::new(request_object(value.project, value.id)),
+            )? {
+                if resolve_hold(reader, reference, at)?.is_some() {
+                    continue;
+                }
+            }
+            let placement = value.spec.placement(value.project);
+            if on_host(
+                reader,
+                at,
+                &levels,
+                entry.rank,
+                host,
+                &placement,
+                &mut search,
+            )?
+            .can_start()
+            {
+                return Ok(true);
+            }
+        }
+    }
+    compose::permanent_before_resume(reader, host, at, rank, &mut search)
 }
 
 fn notice_deadline(at: Timestamp) -> Decision<Timestamp> {
@@ -211,20 +259,12 @@ pub(super) fn still_needed(
             {
                 return Ok(false);
             }
-            let elsewhere = hold
-                .offers
-                .iter()
-                .filter(|offer| offer.node.node_id != node)
-                .cloned()
-                .collect::<Vec<_>>();
-            if queue::choose_offered_for(reader, at, &target, &elsewhere)? {
+            let maximum = mutation::levels::project_maximum(reader, *project)?;
+            let rank = level_rank(&levels, &target.spec, maximum);
+            if queue::choose_offered_for(reader, at, &target, rank, &hold.offers, node)? {
                 return Ok(false);
             }
-            let maximum = mutation::levels::project_maximum(reader, *project)?;
-            (
-                target.spec.placement(*project),
-                level_rank(&levels, &target.spec, maximum),
-            )
+            (target.spec.placement(*project), rank)
         }
         EphemeralPreemption::PermanentPriority {
             object,
@@ -263,18 +303,19 @@ pub(super) fn still_needed(
         Err(error) => return Err(error),
     };
     let mut ledger = mutation::cluster_view::ledger(&scope::OwnerView::reader(reader), node.id)?;
-    // The permanent stops in the same hold may still be releasing. Their
-    // current reservation stays charged until the executor returns it.
-    let mut releasing = Vec::new();
-    for &id in ledger.reservations.keys() {
-        if let Some(slot) = mutation::replacement_reservation(reader, id)? {
+    // Account for capacity already on its way back, including pauses
+    // committed for a request that no longer owns a hold.
+    let reservations: Vec<_> = ledger.reservations.keys().copied().collect();
+    for id in reservations {
+        if let Some(value) = assigned(reader, id)? {
+            if let Some(action) = releasing_ephemeral(&value, at) {
+                replace_reservation(&mut ledger, id, action);
+            }
+        } else if let Some(slot) = mutation::replacement_reservation(reader, id)? {
             if stopped(reader, slot.object, slot.replica)?.is_some() {
-                releasing.push(id);
+                ledger.reservations.remove(&id);
             }
         }
-    }
-    for id in releasing {
-        ledger.reservations.remove(&id);
     }
 
     let mut original = Vec::new();
@@ -415,6 +456,19 @@ enum Action {
     Stop,
 }
 
+fn releasing_ephemeral(value: &EphemeralRequest, at: Timestamp) -> Option<Action> {
+    if matches!(
+        value.state,
+        EphemeralState::Pausing | EphemeralState::Preempted
+    ) && value
+        .lease
+        .is_some_and(|lease| lease.priority_interrupted && !lease.fenced && at < lease.deadline)
+    {
+        return action(value.spec.kind).map(|(_, action)| action);
+    }
+    None
+}
+
 fn action(kind: EphemeralKind) -> Option<(LevelKind, Action)> {
     match kind {
         EphemeralKind::LinuxSandbox => Some((LevelKind::Sandbox, Action::Pause)),
@@ -546,6 +600,19 @@ fn combinations<'a>(
 
 /// Keep disk reservations and row counts while simulating a pause. A stop
 /// releases its reservation only when its host confirms it has finished.
+pub(in crate::apply) enum Room {
+    Now,
+    Returning,
+    AfterInterruption(Vec<Displaced>),
+    Blocked,
+}
+
+impl Room {
+    pub(in crate::apply) fn can_start(&self) -> bool {
+        !matches!(self, Self::Blocked)
+    }
+}
+
 pub(in crate::apply) fn on_host(
     reader: &impl Reader,
     at: Timestamp,
@@ -554,7 +621,7 @@ pub(in crate::apply) fn on_host(
     host: PlacementNode<'_>,
     request: &PlacementRequest,
     search: &mut Search,
-) -> Decision<Option<Vec<Displaced>>> {
+) -> Decision<Room> {
     let fits = |ledger: &CapacityLedger| {
         crate::cluster::allocation(
             request,
@@ -566,7 +633,7 @@ pub(in crate::apply) fn on_host(
         .is_ok()
     };
     if fits(host.ledger) {
-        return Ok(None);
+        return Ok(Room::Now);
     }
     let notice_by = notice_deadline(at)?;
     let mut candidates = Vec::new();
@@ -578,11 +645,7 @@ pub(in crate::apply) fn on_host(
                 continue;
             };
             let lease = value.lease.ok_or(StoreError::Corrupt)?;
-            if matches!(
-                value.state,
-                EphemeralState::Pausing | EphemeralState::Preempted
-            ) && lease.priority_interrupted
-            {
+            if let Some(action) = releasing_ephemeral(&value, at) {
                 replace_reservation(&mut arriving, id, action);
                 continue;
             }
@@ -645,14 +708,14 @@ pub(in crate::apply) fn on_host(
     }
     candidates.sort_unstable_by_key(|candidate| (Reverse(candidate.rank), candidate.id));
     if fits(&arriving) {
-        return Ok(None);
+        return Ok(Room::Returning);
     }
     let mut cleared = arriving.clone();
     for candidate in &candidates {
         candidate.replace(&mut cleared);
     }
     if !fits(&cleared) {
-        return Ok(None);
+        return Ok(Room::Blocked);
     }
     let remaining_disk = pause_disk_remaining(reader, host.node, CommandRules::PriorityPreemption)?;
     let count = candidates.len();
@@ -671,7 +734,7 @@ pub(in crate::apply) fn on_host(
     };
     for needed in 1..=count {
         if combinations(&groups, needed, count, &mut chosen, &mut accept, search) {
-            return Ok(Some(
+            return Ok(Room::AfterInterruption(
                 chosen
                     .into_iter()
                     .map(|candidate| candidate.value.clone())
@@ -682,5 +745,5 @@ pub(in crate::apply) fn on_host(
             break;
         }
     }
-    Ok(None)
+    Ok(Room::Blocked)
 }

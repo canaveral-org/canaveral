@@ -20,13 +20,17 @@ fn submit_priority(
     level: LevelKind,
     resources: Resources,
 ) {
+    submit_spec(tx, owner, request, priority_spec(level, resources));
+}
+
+fn submit_spec(tx: &mut MemoryTransaction, owner: Actor, request: u64, spec: EphemeralSpec) {
     state(
         send(
             tx,
             owner,
             request,
-            10,
-            submit(PROJECT, id(request.into()), priority_spec(level, resources)),
+            now(tx).max(10),
+            submit(PROJECT, id(request.into()), spec),
         ),
         EphemeralState::Waiting,
     );
@@ -36,12 +40,13 @@ fn ready(tx: &mut MemoryTransaction, request: u64, offer: EphemeralOffer) -> Uui
     let expected = choose_offered(tx, &[offer]).unwrap();
     assert_eq!(expected.request_id, id(request.into()));
     let lease_id = id(u128::from(request) + 1_000);
+    let at = now(tx).max(10);
     state(
         send(
             tx,
             CONTROL_ACTOR,
             request + 1_000,
-            10,
+            at,
             Mutation::AdmitOfferedEphemeral { expected, lease_id },
         ),
         EphemeralState::Admitted,
@@ -51,7 +56,7 @@ fn ready(tx: &mut MemoryTransaction, request: u64, offer: EphemeralOffer) -> Uui
             tx,
             Actor::Node(expected.node),
             request + 2_000,
-            10,
+            at,
             Mutation::ReadyEphemeral {
                 project: PROJECT,
                 request_id: expected.request_id,
@@ -64,6 +69,26 @@ fn ready(tx: &mut MemoryTransaction, request: u64, offer: EphemeralOffer) -> Uui
         EphemeralState::Ready,
     );
     lease_id
+}
+
+fn paused(tx: &mut MemoryTransaction, op: u64, notice: &EphemeralNotice) {
+    let at = now(tx);
+    state(
+        send(
+            tx,
+            Actor::Node(notice.node),
+            op,
+            at,
+            Mutation::PausedEphemeral {
+                project: PROJECT,
+                request_id: notice.request_id,
+                generation: notice.generation,
+                lease_id: notice.lease_id,
+                files_missing: false,
+            },
+        ),
+        EphemeralState::Resuming,
+    );
 }
 
 fn schedule(
@@ -110,6 +135,7 @@ fn priority_notice_keeps_one_hold_and_waits_for_a_slow_pause() {
     assert!(schedule(&mut tx, 21, vec![offer.clone()]).is_none());
     tick_until(&mut tx, noticed.deadline);
     tick_until(&mut tx, hold.expires_at + 1);
+    assert_eq!(recorded_hold_id(&tx, HOST.node_id), Some(hold.hold_id));
     assert_eq!(
         request_state(&tx, PROJECT, noticed.request_id).state,
         EphemeralState::Pausing
@@ -124,25 +150,274 @@ fn priority_notice_keeps_one_hold_and_waits_for_a_slow_pause() {
         request_state(&tx, PROJECT, other).state,
         EphemeralState::Ready
     );
-    let at = now(&tx);
-    state(
+    paused(&mut tx, 23, noticed);
+    let admission = choose_offered(&tx, &[offer]).unwrap();
+    assert_eq!(admission.request_id, id(3));
+}
+
+#[test]
+fn a_machine_kept_for_older_work_does_not_avert_a_priority_pause() {
+    let (mut tx, owner) = sandbox_world(1);
+    let mut host = fixture_node(&tx, HOST);
+    host.cluster.budgets.ephemeral.disk_bytes = 4 * SANDBOX[2];
+    put_node(&mut tx, host);
+    second_host(&mut tx);
+    let mut second = fixture_node(&tx, SECOND);
+    second.inventory = fixture_node(&tx, HOST).inventory;
+    second.cluster.budgets.ephemeral.cpu_millicores *= 2;
+    second.cluster.budgets.ephemeral.memory_bytes *= 2;
+    put_node(&mut tx, second);
+
+    let first = offer(HOST, &[IMAGE]);
+    let mut second = offer(SECOND, &[IMAGE]);
+    second.largest = amounts(SANDBOX.map(|part| part * 2));
+    let offers = vec![first.clone(), second.clone()];
+    let large = EphemeralSpec {
+        queue_deadline: 1_000,
+        ..priority_spec(LevelKind::App, second.largest)
+    };
+    submit_spec(&mut tx, owner, 1, large);
+    tick_until(&mut tx, 10 + KEEP_ROOM_AFTER_SECONDS - 5);
+    let small = |level| EphemeralSpec {
+        queue_deadline: 1_000,
+        ..priority_spec(level, amounts(SANDBOX))
+    };
+    // Keep the large one off the host just long enough to start the blocker.
+    let mut small_offer = second.clone();
+    small_offer.largest = amounts(SANDBOX);
+    submit_spec(&mut tx, owner, 2, small(LevelKind::App));
+    ready(&mut tx, 2, small_offer);
+    submit_spec(&mut tx, owner, 3, small(LevelKind::Sandbox));
+    ready(&mut tx, 3, first);
+    submit_spec(&mut tx, owner, 4, small(LevelKind::App));
+    tick_until(&mut tx, 10 + KEEP_ROOM_AFTER_SECONDS + 10);
+    assert_eq!(
+        environment::queue(&tx).unwrap().kept_for(),
+        &[request_state(&tx, PROJECT, id(1)).sequence]
+    );
+    assert_eq!(
+        environment::choose_offered(&tx, now(&tx), &offers).ok(),
+        Some(None)
+    );
+
+    let hold = schedule(&mut tx, 20, offers.clone()).unwrap();
+    let [notice] = hold.notices.as_slice() else {
+        panic!("one sandbox should be noticed");
+    };
+    assert_eq!((hold.node_id, notice.request_id), (HOST.node_id, id(3)));
+    tick_until(&mut tx, notice.deadline);
+    assert_eq!(
+        request_state(&tx, PROJECT, id(3)).state,
+        EphemeralState::Pausing
+    );
+    paused(&mut tx, 21, notice);
+    let next = environment::choose_offered(&tx, now(&tx), &offers)
+        .ok()
+        .unwrap()
+        .unwrap();
+    assert_eq!((next.request_id, next.node), (id(4), HOST));
+}
+
+#[test]
+fn automatic_resume_yields_to_higher_sandboxes_that_can_make_room() {
+    for possible in [true, false] {
+        let (mut tx, owner) = sandbox_world(2);
+        let mut host = fixture_node(&tx, HOST);
+        host.cluster.budgets.ephemeral.disk_bytes = 5 * SANDBOX[2];
+        put_node(&mut tx, host);
+        let mut offer = offer(HOST, &[IMAGE]);
+        offer.largest = amounts(SANDBOX.map(|part| 3 * part));
+        submit_priority(&mut tx, owner, 1, LevelKind::Sandbox, amounts(SANDBOX));
+        ready(&mut tx, 1, offer.clone());
+        submit_priority(&mut tx, owner, 2, LevelKind::Sandbox, amounts(SANDBOX));
+        ready(&mut tx, 2, offer.clone());
+        submit_priority(&mut tx, owner, 3, LevelKind::App, amounts(SANDBOX));
+        let hold = schedule(&mut tx, 20, vec![offer.clone()]).unwrap();
+        let [notice] = hold.notices.as_slice() else {
+            panic!("one sandbox should be noticed");
+        };
+        let running = if notice.request_id == id(1) {
+            id(2)
+        } else {
+            id(1)
+        };
+        tick_until(&mut tx, notice.deadline);
+        paused(&mut tx, 21, notice);
+        let higher = ready(&mut tx, 3, offer.clone());
+        let at = now(&tx);
         send(
             &mut tx,
             HOST_ACTOR,
+            22,
+            at,
+            Mutation::FailEphemeral {
+                project: PROJECT,
+                request_id: id(3),
+                generation: LIVE,
+                lease_id: higher,
+            },
+        );
+        if !possible {
+            second_host(&mut tx);
+            let mut other = fixture_node(&tx, SECOND);
+            other.inventory = fixture_node(&tx, HOST).inventory;
+            other.cluster.budgets.ephemeral.cpu_millicores = 3 * SANDBOX[0];
+            other.cluster.budgets.ephemeral.memory_bytes = 3 * SANDBOX[1];
+            put_node(&mut tx, other);
+        }
+        submit_priority(
+            &mut tx,
+            owner,
+            4,
+            LevelKind::App,
+            amounts(SANDBOX.map(|part| if possible { 2 * part } else { 3 * part })),
+        );
+        let resumed = send(
+            &mut tx,
+            CONTROL_ACTOR,
             23,
             at,
-            Mutation::PausedEphemeral {
+            Mutation::AdmitResumedEphemeral {
                 project: PROJECT,
-                request_id: noticed.request_id,
-                generation: noticed.generation,
-                lease_id: noticed.lease_id,
-                files_missing: false,
+                request_id: notice.request_id,
+                generation: notice.generation,
+                offers: vec![offer.clone()],
             },
-        ),
-        EphemeralState::Resuming,
+        );
+        if possible {
+            assert_eq!(
+                resumed,
+                Applied::Rejected(ErrorCode::EphemeralAdmissionChanged)
+            );
+            let hold = schedule(&mut tx, 24, vec![offer]).unwrap();
+            assert_eq!(hold.notices.len(), 1);
+            assert_eq!(hold.notices[0].request_id, running);
+        } else {
+            state(resumed, EphemeralState::Admitted);
+            assert!(schedule(&mut tx, 24, vec![offer]).is_none());
+        }
+    }
+}
+
+#[test]
+fn an_older_committed_pause_counts_at_selection_and_at_the_notice_deadline() {
+    for more_room_needed in [false, true] {
+        let (mut tx, owner) = sandbox_world(2);
+        let mut host = fixture_node(&tx, HOST);
+        host.cluster.budgets.ephemeral.disk_bytes = 5 * SANDBOX[2];
+        put_node(&mut tx, host);
+        let mut offer = offer(HOST, &[IMAGE]);
+        offer.largest = amounts(SANDBOX.map(|part| 2 * part));
+        for request in [1, 2] {
+            submit_priority(
+                &mut tx,
+                owner,
+                request,
+                LevelKind::Sandbox,
+                amounts(SANDBOX),
+            );
+            ready(&mut tx, request, offer.clone());
+        }
+        submit_priority(&mut tx, owner, 3, LevelKind::App, amounts(SANDBOX));
+        let first = schedule(&mut tx, 20, vec![offer.clone()]).unwrap();
+        let original = &first.notices[0];
+        tick_until(&mut tx, original.deadline);
+        let at = now(&tx);
+        state(
+            send(
+                &mut tx,
+                owner,
+                21,
+                at,
+                Mutation::CancelEphemeral {
+                    project: PROJECT,
+                    request_id: id(3),
+                    generation: LIVE,
+                },
+            ),
+            EphemeralState::Cancelled,
+        );
+        assert_eq!(recorded_hold_id(&tx, HOST.node_id), None);
+        submit_priority(
+            &mut tx,
+            owner,
+            4,
+            LevelKind::App,
+            amounts(SANDBOX.map(|part| if more_room_needed { 2 * part } else { part })),
+        );
+        let second = schedule(&mut tx, 22, vec![offer.clone()]);
+        if more_room_needed {
+            let second = second.unwrap();
+            let [notice] = second.notices.as_slice() else {
+                panic!("only the other sandbox should get notice");
+            };
+            assert_ne!(notice.lease_id, original.lease_id);
+            tick_until(&mut tx, notice.deadline);
+            assert_eq!(
+                request_state(&tx, PROJECT, notice.request_id).state,
+                EphemeralState::Pausing
+            );
+        } else {
+            assert!(second.is_none());
+            assert_eq!(
+                environment::choose_offered(&tx, at, &[offer]).ok(),
+                Some(None)
+            );
+        }
+        assert_eq!(
+            request_state(&tx, PROJECT, original.request_id).state,
+            EphemeralState::Pausing
+        );
+    }
+}
+
+#[test]
+fn the_highest_level_gets_search_time_before_a_lower_backlog() {
+    let (mut tx, owner) = sandbox_world(16);
+    let mut host = fixture_node(&tx, HOST);
+    host.inventory = inventory([32, 1 << 30, 1 << 30, 0], AT);
+    host.cluster.budgets.ephemeral = amounts([16_000, 160 << 20, 128 * 512, 0]);
+    put_node(&mut tx, host);
+    let mut offer = offer(HOST, &[IMAGE]);
+    offer.largest = amounts([3_000, 20 << 20, 3 * 512, 0]);
+    for request in 1..=16 {
+        submit_priority(
+            &mut tx,
+            owner,
+            request,
+            LevelKind::Sandbox,
+            amounts([1000, request << 20, 512, 0]),
+        );
+        ready(&mut tx, request, offer.clone());
+    }
+    // Only the three largest can free 45 MiB with three pauses.
+    submit_priority(
+        &mut tx,
+        owner,
+        17,
+        LevelKind::App,
+        amounts([3_000, 69 << 20, 3 * 512, 0]),
     );
-    let admission = choose_offered(&tx, &[offer]).unwrap();
-    assert_eq!(admission.request_id, id(3));
+    // The host currently uses 136 MiB. The waiter needs 69 MiB to use
+    // the 24 MiB already free and the 45 MiB freed by those three pauses.
+    for request in 18..=80 {
+        submit_priority(
+            &mut tx,
+            owner,
+            request,
+            LevelKind::Sandbox,
+            amounts(SANDBOX),
+        );
+    }
+    offer.largest.memory_bytes = 69 << 20;
+    let hold = schedule(&mut tx, 200, vec![offer]).unwrap();
+    assert_eq!(
+        hold.notices
+            .iter()
+            .map(|notice| notice.request_id)
+            .collect::<Vec<_>>(),
+        [id(14), id(15), id(16)]
+    );
 }
 
 #[test]

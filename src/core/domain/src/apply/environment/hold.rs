@@ -90,15 +90,35 @@ pub(super) fn resolve_stored_hold(
 }
 
 /// The hold in force on a node at commit time `at`. A hold is gone once its
-/// expiry is reached, even while the bounded sweep has yet to remove its row,
-/// so no command can cancel it, finish one of its notices, consume it, be
-/// excluded by it or recover it after that second.
+/// expiry is reached or its priority host is lost, even while the bounded
+/// sweep has yet to remove its row.
 pub(super) fn active_hold(
     reader: &impl Reader,
     node: Uuid,
     at: Timestamp,
 ) -> StorageResult<Option<Hold>> {
-    Ok(stored_hold(reader, node)?.filter(|hold| at < hold.expires_at))
+    let hold = stored_hold(reader, node)?.filter(|hold| at < hold.expires_at);
+    if hold
+        .as_ref()
+        .is_some_and(|hold| hold.priority_node.is_some())
+        && !priority_host_available(reader, node)?
+    {
+        return Ok(None);
+    }
+    Ok(hold)
+}
+
+fn priority_host_available(reader: &impl Reader, node: Uuid) -> StorageResult<bool> {
+    let Some(Resource::Node(value)) = object_resource(reader, obj(Collection::Nodes, node))? else {
+        return Ok(false);
+    };
+    let actor = NodeActor {
+        node_id: node,
+        incarnation: value.cluster.incarnation,
+    };
+    Ok(value.cluster.state == NodeState::Active
+        && !value.cluster.placement.fenced
+        && !crate::protected_host_authority_closed(reader, actor)?)
 }
 
 /// The hold a reference names, if that hold is still the one recorded on its
@@ -243,7 +263,7 @@ pub(super) fn extend_releasing_hold(
     mut hold: Hold,
     at: Timestamp,
 ) -> Decision<bool> {
-    if hold.priority_node.is_none() {
+    if hold.priority_node.is_none() || !priority_host_available(reader, node)? {
         return Ok(false);
     }
     let Some(mut expires_at) = issuer_deadline(at, lifecycle::HOLD_SECONDS) else {
@@ -300,7 +320,9 @@ pub(super) fn extend_releasing_hold(
                     value.state,
                     EphemeralState::Pausing | EphemeralState::Preempted
                 )
-                && value.lease.is_some_and(|lease| lease.priority_interrupted)
+                && value.lease.is_some_and(|lease| {
+                    lease.priority_interrupted && !lease.fenced && at < lease.deadline
+                })
         });
     }
     for &(object, replica) in &hold.stopping {
