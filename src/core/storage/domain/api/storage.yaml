@@ -17,9 +17,11 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/SecretsRotationStatus"}
+        "400": {$ref: "#/components/responses/Problem400"}
         "401": {$ref: "#/components/responses/Problem401"}
         "403": {$ref: "#/components/responses/Problem403"}
         "404": {$ref: "#/components/responses/Problem404"}
+        "408": {$ref: "#/components/responses/Problem408"}
         "429": {$ref: "#/components/responses/Problem429"}
         "500": {$ref: "#/components/responses/Problem500"}
         "503": {$ref: "#/components/responses/Problem503"}
@@ -38,9 +40,11 @@ paths:
         - {$ref: "#/components/parameters/OperationId"}
       responses:
         "204": {description: Replacement requested}
+        "400": {$ref: "#/components/responses/Problem400"}
         "401": {$ref: "#/components/responses/Problem401"}
         "403": {$ref: "#/components/responses/Problem403"}
         "404": {$ref: "#/components/responses/Problem404"}
+        "408": {$ref: "#/components/responses/Problem408"}
         "409": {$ref: "#/components/responses/Problem409"}
         "429": {$ref: "#/components/responses/Problem429"}
         "500": {$ref: "#/components/responses/Problem500"}

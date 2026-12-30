@@ -383,6 +383,7 @@ async fn a_lost_control_node_comes_back_on_a_new_machine() {
     let incomplete_restore = WorkingDirectory::new();
     let incomplete_state = incomplete_restore.path().join("state");
     std::fs::create_dir(&incomplete_state).unwrap();
+    std::fs::set_permissions(&incomplete_state, std::fs::Permissions::from_mode(0o700)).unwrap();
     let restored_without_key = restore(&incomplete, &incomplete_state, &unlock).await;
     assert!(
         restored_without_key.status.success(),

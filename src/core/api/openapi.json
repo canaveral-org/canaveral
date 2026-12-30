@@ -16611,6 +16611,9 @@
             },
             "description": "Progress"
           },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
           "401": {
             "$ref": "#/components/responses/Problem401"
           },
@@ -16619,6 +16622,9 @@
           },
           "404": {
             "$ref": "#/components/responses/Problem404"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
           },
           "429": {
             "$ref": "#/components/responses/Problem429"
@@ -16661,6 +16667,9 @@
           "204": {
             "description": "Replacement requested"
           },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
           "401": {
             "$ref": "#/components/responses/Problem401"
           },
@@ -16669,6 +16678,9 @@
           },
           "404": {
             "$ref": "#/components/responses/Problem404"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
           },
           "409": {
             "$ref": "#/components/responses/Problem409"
