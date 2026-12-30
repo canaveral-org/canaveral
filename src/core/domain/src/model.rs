@@ -142,6 +142,9 @@ impl Resource {
     rename_all_fields = "camelCase"
 )]
 pub enum Mutation {
+    Tunnel {
+        command: crate::tunnel::TunnelMutation,
+    },
     AddModel {
         id: Uuid,
         spec: Box<crate::ModelSpec>,
@@ -239,6 +242,8 @@ pub enum Mutation {
         /// schema 66.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         serves_https: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        connector_ready: Option<bool>,
     },
     SetIngressLimits {
         limits: crate::IngressLimits,
@@ -1034,6 +1039,7 @@ pub enum Applied {
     IngressProjection(Box<crate::IngressProjection>),
     IngressStatus(crate::IngressStatus),
     HostnameStatus(Box<crate::HostnameStatus>),
+    AbandonedTunnel(Box<crate::tunnel::AbandonedTunnel>),
     Resource(Resource),
     Session(Session),
     /// The hold a preemption command took or found for its trigger, or none

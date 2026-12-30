@@ -79,6 +79,8 @@ pub(crate) fn committed_container_work(
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum RecordKey {
+    TunnelState,
+    TunnelPlatform(NodeActor),
     HostnameLimits,
     SharedWebListeners(Uuid),
     SharedWebPort(u16),
@@ -395,6 +397,7 @@ fn is_zero(value: &u64) -> bool {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum Record {
+    TunnelState(Box<crate::tunnel::TunnelState>),
     DatabaseName(Uuid),
     VolumeName(Uuid),
     DatabaseServiceCount(u64),
@@ -1926,6 +1929,7 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
     let identity = identify(reader, query.actor, at)?;
     let value = match query.kind {
         QueryKind::Hostname(query) => network::read_hostname(reader, identity, query)?,
+        QueryKind::Tunnel(query) => network::read_tunnel(reader, identity, query)?,
         QueryKind::Ingress(query) => network::read_ingress(
             reader,
             identity,

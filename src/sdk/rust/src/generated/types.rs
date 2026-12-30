@@ -14,6 +14,41 @@ use serde::{Deserialize, Serialize};
 use crate::generated_support::{string_enum, union, Fits};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AbandonedTunnel {
+    #[serde(rename = "records")]
+    pub records: Vec<AbandonedTunnelRecordsItem>,
+    #[serde(rename = "tunnelId")]
+    pub tunnel_id: Option<String>,
+}
+
+impl Fits for AbandonedTunnel {
+    fn fits(&self) -> bool {
+        true
+            && self.records.fits()
+            && self.tunnel_id.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AbandonedTunnelRecordsItem {
+    #[serde(rename = "hostname")]
+    pub hostname: String,
+    #[serde(rename = "id")]
+    pub id: Option<String>,
+    #[serde(rename = "intent")]
+    pub intent: Id,
+}
+
+impl Fits for AbandonedTunnelRecordsItem {
+    fn fits(&self) -> bool {
+        true
+            && self.hostname.fits()
+            && self.id.fits()
+            && self.intent.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AccessibilityAct {
     #[serde(rename = "action")]
     pub action: String,
@@ -2216,6 +2251,35 @@ string_enum! {
         Cancelled => "cancelled",
         TimedOut => "timed_out",
         Failed => "failed",
+    }
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct ConfigureTunnelInput {
+    #[serde(rename = "account")]
+    pub account: TunnelAccount,
+    #[serde(rename = "expectedRevision")]
+    pub expected_revision: u64,
+    #[serde(rename = "key")]
+    pub key: String,
+}
+
+impl std::fmt::Debug for ConfigureTunnelInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConfigureTunnelInput")
+            .field("account", &self.account)
+            .field("expected_revision", &self.expected_revision)
+            .field("key", &"[redacted]")
+            .finish()
+    }
+}
+
+impl Fits for ConfigureTunnelInput {
+    fn fits(&self) -> bool {
+        true
+            && self.account.fits()
+            && self.expected_revision.fits()
+            && self.key.fits()
     }
 }
 
@@ -5349,6 +5413,132 @@ impl Fits for MaintenanceBlocker {
             && self.node_id.fits()
             && self.reason.fits()
             && self.work.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ManagedTunnelStatus {
+    #[serde(rename = "account", default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::generated_support::present")]
+    pub account: Option<Option<TunnelAccount>>,
+    #[serde(rename = "connectors")]
+    pub connectors: Vec<ManagedTunnelStatusConnectorsItem>,
+    #[serde(rename = "delegations")]
+    pub delegations: Vec<ManagedTunnelStatusDelegationsItem>,
+    #[serde(rename = "hostnames")]
+    pub hostnames: Vec<ManagedTunnelStatusHostnamesItem>,
+    #[serde(rename = "httpsEndsAtProvider")]
+    pub https_ends_at_provider: bool,
+    #[serde(rename = "keyRevision")]
+    pub key_revision: u64,
+    #[serde(rename = "securityNotice")]
+    pub security_notice: String,
+}
+
+impl Fits for ManagedTunnelStatus {
+    fn fits(&self) -> bool {
+        true
+            && self.account.fits()
+            && self.connectors.fits()
+            && self.delegations.fits()
+            && self.hostnames.fits()
+            && self.https_ends_at_provider.fits()
+            && self.key_revision.fits()
+            && self.security_notice.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ManagedTunnelStatusConnectorsItem {
+    #[serde(rename = "node")]
+    pub node: ManagedTunnelStatusConnectorsItemNode,
+    #[serde(rename = "ready")]
+    pub ready: bool,
+    #[serde(rename = "stopping")]
+    pub stopping: bool,
+    #[serde(rename = "until")]
+    pub until: u64,
+}
+
+impl Fits for ManagedTunnelStatusConnectorsItem {
+    fn fits(&self) -> bool {
+        true
+            && self.node.fits()
+            && self.ready.fits()
+            && self.stopping.fits()
+            && self.until.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ManagedTunnelStatusConnectorsItemNode {
+    #[serde(rename = "incarnation")]
+    pub incarnation: u64,
+    #[serde(rename = "nodeId")]
+    pub node_id: Id,
+}
+
+impl Fits for ManagedTunnelStatusConnectorsItemNode {
+    fn fits(&self) -> bool {
+        true
+            && self.incarnation.fits()
+            && self.node_id.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ManagedTunnelStatusDelegationsItem {
+    #[serde(rename = "name")]
+    pub name: String,
+    #[serde(rename = "project")]
+    pub project: ManagedTunnelStatusDelegationsItemProject,
+    #[serde(rename = "suffix")]
+    pub suffix: bool,
+}
+
+impl Fits for ManagedTunnelStatusDelegationsItem {
+    fn fits(&self) -> bool {
+        true
+            && self.name.fits()
+            && self.project.fits()
+            && self.suffix.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ManagedTunnelStatusDelegationsItemProject {
+    #[serde(rename = "organisationId")]
+    pub organisation_id: Id,
+    #[serde(rename = "projectId")]
+    pub project_id: Id,
+}
+
+impl Fits for ManagedTunnelStatusDelegationsItemProject {
+    fn fits(&self) -> bool {
+        true
+            && self.organisation_id.fits()
+            && self.project_id.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ManagedTunnelStatusHostnamesItem {
+    #[serde(rename = "generation")]
+    pub generation: u64,
+    #[serde(rename = "hostname")]
+    pub hostname: String,
+    #[serde(rename = "reason")]
+    pub reason: TunnelWait,
+    #[serde(rename = "routeId")]
+    pub route_id: Id,
+}
+
+impl Fits for ManagedTunnelStatusHostnamesItem {
+    fn fits(&self) -> bool {
+        true
+            && self.generation.fits()
+            && self.hostname.fits()
+            && self.reason.fits()
+            && self.route_id.fits()
     }
 }
 
@@ -9015,6 +9205,19 @@ impl Fits for PublicNodeIdentity {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PublishTunneledHostnameInput {
+    #[serde(rename = "routeGeneration")]
+    pub route_generation: u64,
+}
+
+impl Fits for PublishTunneledHostnameInput {
+    fn fits(&self) -> bool {
+        true
+            && self.route_generation.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RecoveryKeyRegistration {
     #[serde(rename = "publicKey")]
     pub public_key: RecoveryPublicKey,
@@ -11069,6 +11272,81 @@ impl Fits for TransferReady {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TunnelAccount {
+    #[serde(rename = "accountId")]
+    pub account_id: String,
+    #[serde(rename = "keyKind")]
+    pub key_kind: TunnelAccountKeyKind,
+    #[serde(rename = "zoneId")]
+    pub zone_id: String,
+    #[serde(rename = "zoneName")]
+    pub zone_name: String,
+}
+
+impl Fits for TunnelAccount {
+    fn fits(&self) -> bool {
+        true
+            && self.account_id.fits()
+            && self.key_kind.fits()
+            && self.zone_id.fits()
+            && self.zone_name.fits()
+    }
+}
+
+string_enum! {
+    TunnelAccountKeyKind {
+        User => "user",
+        Account => "account",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TunnelDelegationInput {
+    #[serde(rename = "allowed")]
+    pub allowed: bool,
+    #[serde(rename = "name")]
+    pub name: String,
+    #[serde(rename = "organisationId")]
+    pub organisation_id: Id,
+    #[serde(rename = "projectId")]
+    pub project_id: Id,
+    #[serde(rename = "suffix")]
+    pub suffix: bool,
+}
+
+impl Fits for TunnelDelegationInput {
+    fn fits(&self) -> bool {
+        true
+            && self.allowed.fits()
+            && self.name.fits()
+            && self.organisation_id.fits()
+            && self.project_id.fits()
+            && self.suffix.fits()
+    }
+}
+
+string_enum! {
+    TunnelWait {
+        TunnelPending => "tunnel_pending",
+        TokenPending => "token_pending",
+        ConnectorPending => "connector_pending",
+        OnlyOneConnector => "only_one_connector",
+        OriginPending => "origin_pending",
+        RoutesPending => "routes_pending",
+        DnsPending => "dns_pending",
+        DnsOccupied => "dns_occupied",
+        ProviderUnavailable => "provider_unavailable",
+        ProviderRateLimited => "provider_rate_limited",
+        ProviderKeyDenied => "provider_key_denied",
+        ProviderOwnershipChanged => "provider_ownership_changed",
+        ProviderConfigurationInvalid => "provider_configuration_invalid",
+        SecretUnavailable => "secret_unavailable",
+        Withdrawing => "withdrawing",
+        Active => "active",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct UnwritableFolder {
     #[serde(rename = "folder")]
     pub folder: String,
@@ -12411,6 +12689,8 @@ pub fn round_trip(
         serde_json::to_value(&decoded).map(|encoded| (encoded, fits)).map_err(|e| e.to_string())
     }
     Some(match name {
+        "AbandonedTunnel" => again::<AbandonedTunnel>(value),
+        "AbandonedTunnelRecordsItem" => again::<AbandonedTunnelRecordsItem>(value),
         "AccessibilityAct" => again::<AccessibilityAct>(value),
         "AccessibilityNode" => again::<AccessibilityNode>(value),
         "AccessibilityPage" => again::<AccessibilityPage>(value),
@@ -12530,6 +12810,7 @@ pub fn round_trip(
         "CommandProcess" => again::<CommandProcess>(value),
         "CommandStatus" => again::<CommandStatus>(value),
         "CommandStatusState" => again::<CommandStatusState>(value),
+        "ConfigureTunnelInput" => again::<ConfigureTunnelInput>(value),
         "ControlCaIssuer" => again::<ControlCaIssuer>(value),
         "ControlEndpoints" => again::<ControlEndpoints>(value),
         "ControlLeafSpki" => again::<ControlLeafSpki>(value),
@@ -12733,6 +13014,12 @@ pub fn round_trip(
         "LifecycleSnapshotId" => again::<LifecycleSnapshotId>(value),
         "MaintenanceBlockReason" => again::<MaintenanceBlockReason>(value),
         "MaintenanceBlocker" => again::<MaintenanceBlocker>(value),
+        "ManagedTunnelStatus" => again::<ManagedTunnelStatus>(value),
+        "ManagedTunnelStatusConnectorsItem" => again::<ManagedTunnelStatusConnectorsItem>(value),
+        "ManagedTunnelStatusConnectorsItemNode" => again::<ManagedTunnelStatusConnectorsItemNode>(value),
+        "ManagedTunnelStatusDelegationsItem" => again::<ManagedTunnelStatusDelegationsItem>(value),
+        "ManagedTunnelStatusDelegationsItemProject" => again::<ManagedTunnelStatusDelegationsItemProject>(value),
+        "ManagedTunnelStatusHostnamesItem" => again::<ManagedTunnelStatusHostnamesItem>(value),
         "Me" => again::<Me>(value),
         "MetricsPoints" => again::<MetricsPoints>(value),
         "MetricsReason" => again::<MetricsReason>(value),
@@ -12938,6 +13225,7 @@ pub fn round_trip(
         "ProjectScope" => again::<ProjectScope>(value),
         "PublicControlCa" => again::<PublicControlCa>(value),
         "PublicNodeIdentity" => again::<PublicNodeIdentity>(value),
+        "PublishTunneledHostnameInput" => again::<PublishTunneledHostnameInput>(value),
         "RecoveryKeyRegistration" => again::<RecoveryKeyRegistration>(value),
         "RecoveryKeyRotation" => again::<RecoveryKeyRotation>(value),
         "RecoveryKeyStatus" => again::<RecoveryKeyStatus>(value),
@@ -13057,6 +13345,10 @@ pub fn round_trip(
         "TransferManifest" => again::<TransferManifest>(value),
         "TransferPosition" => again::<TransferPosition>(value),
         "TransferReady" => again::<TransferReady>(value),
+        "TunnelAccount" => again::<TunnelAccount>(value),
+        "TunnelAccountKeyKind" => again::<TunnelAccountKeyKind>(value),
+        "TunnelDelegationInput" => again::<TunnelDelegationInput>(value),
+        "TunnelWait" => again::<TunnelWait>(value),
         "UnwritableFolder" => again::<UnwritableFolder>(value),
         "Version" => again::<Version>(value),
         "VmPage" => again::<VmPage>(value),

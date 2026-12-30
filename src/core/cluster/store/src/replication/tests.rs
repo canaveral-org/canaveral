@@ -377,6 +377,7 @@ impl ConsensusGate for TestGate {
             Command::V2(command) if matches!(command.mutation,
                 canaveral_domain::Mutation::SignIn { session_id, .. } if session_id == Uuid::from_u128(6_200)
             ) || matches!(command.mutation, canaveral_domain::Mutation::RenewProtectedExecution { .. })
+              || matches!(&command.mutation, canaveral_domain::Mutation::Tunnel { command } if command.internal())
         )
     }
 
@@ -722,6 +723,13 @@ impl ConsensusGate for TestGate {
                 | canaveral_domain::Mutation::AdvanceClock { .. }
         ) {
             assert_eq!(outcome, &Outcome::V1(canaveral_domain::Applied::Empty));
+        } else if matches!(body.mutation, canaveral_domain::Mutation::Tunnel { .. }) {
+            assert_eq!(
+                outcome,
+                &Outcome::V1(canaveral_domain::Applied::Rejected(
+                    canaveral_domain::ErrorCode::IngressClaimStale,
+                ))
+            );
         } else if !matches!(
             body.mutation,
             canaveral_domain::Mutation::RenewProtectedExecution { .. }
@@ -14437,5 +14445,58 @@ async fn protected_renewal_across_a_leader_change_applies_at_most_once() {
         .unwrap();
     assert_ne!(reply.data, Some(Applied::Empty.into()));
     assert_eq!(protected_ledger_last(restored).await, once);
+    group.close().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn tunnel_effect_commands_require_the_current_consensus_leader() {
+    use canaveral_domain::{
+        tunnel::{TunnelEffect, TunnelMutation},
+        Actor, Applied, CommandV2, ErrorCode, Mutation,
+    };
+    let mut group = Group::start(review_seed(621), 3).await;
+    let stale = group.node(0).leader_command_authority().await.unwrap();
+    let command = Command::V2(CommandV2 {
+        actor: Actor::Internal,
+        at: 0,
+        if_match: None,
+        operation: None,
+        mutation: Mutation::Tunnel {
+            command: TunnelMutation::Begin {
+                expected_revision: 0,
+                effect: TunnelEffect::EnsureTunnel,
+                worker: Uuid::from_u128(621),
+            },
+        },
+    });
+    let outcome = Applied::Rejected(ErrorCode::IngressClaimStale).into();
+    assert_eq!(
+        group.node(0).propose(command.clone()).await.unwrap(),
+        rejected_leader_command()
+    );
+    assert_eq!(
+        group
+            .node(0)
+            .propose_leader_command(stale, command.clone())
+            .await
+            .unwrap()
+            .outcome,
+        outcome
+    );
+    group.stop(0).await;
+    let leader = group.node(group.leader(0).await);
+    assert!(leader
+        .propose_leader_command(stale, command.clone())
+        .await
+        .is_err());
+    let current = leader.leader_command_authority().await.unwrap();
+    assert_eq!(
+        leader
+            .propose_leader_command(current, command)
+            .await
+            .unwrap()
+            .outcome,
+        outcome
+    );
     group.close().await;
 }

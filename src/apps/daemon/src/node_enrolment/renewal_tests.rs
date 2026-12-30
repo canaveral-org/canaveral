@@ -2346,6 +2346,7 @@ async fn ingress_snapshot_uses_authenticated_ingress_node_over_mtls() {
                     observations: IngressObservations::default(),
                     challenge_ack: None,
                     serves_https: false,
+                    connector_ready: None,
                 },
             )
             .await
