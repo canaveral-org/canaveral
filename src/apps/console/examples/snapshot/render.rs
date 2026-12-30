@@ -318,7 +318,7 @@ fn reference_logs() -> serde_json::Value {
         .map(|(index, (stream, text))| {
             fixture::log_line(
                 1_798_500_000_000 + (index as u64) * 1_000,
-                "web",
+                "main",
                 stream,
                 text,
             )
@@ -641,7 +641,13 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
                 // Only the shop answers for a service that is made, first
                 // without it.
                 if !creates && !shop.services.is_empty() {
-                    if snapshot
+                    if reference {
+                        // Each tab reads the use again, how often is not fixed.
+                        let used = snapshot.service.used();
+                        fixture.api.reply_by("getServiceMetrics", move |_| {
+                            FakeResponse::new(200, used.clone())
+                        });
+                    } else if snapshot
                         .steps
                         .iter()
                         .any(|step| matches!(step, Step::Click(name) if name == "Metrics"))
@@ -749,9 +755,17 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
                 _ => FakeResponse::new(200, fixture::nginx()),
             };
             fixture.api.reply("lookupImage", answer);
-            fixture.answer_vms();
             fixture.answer_queue(true);
-            fixture.answer_routes();
+            if reference {
+                // The shop answers for all that is in the project. A queued
+                // answer would come before its own and lose two of its things.
+                for _ in 0..2 {
+                    fixture.answer_projects();
+                }
+            } else {
+                fixture.answer_vms();
+                fixture.answer_routes();
+            }
             if !creates && !reference {
                 fixture.answer_databases();
             }
