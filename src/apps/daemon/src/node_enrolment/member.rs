@@ -2606,6 +2606,72 @@ pub(super) async fn serve_output(
     }
 }
 
+/// Poll every voter's local relay. A quiet or unavailable voter must not
+/// keep another voter from handing an offer to this host.
+#[cfg(any(test, target_os = "linux"))]
+pub(super) fn poll_clients<'a>(
+    state: &MemberState,
+    subject: SubjectId,
+    key: &'a KeyPair,
+) -> impl futures_util::Stream<
+    Item = Result<Option<(canaverald::client_stream::Offer, Connection)>, Failure>,
+> + 'a {
+    use futures_util::stream::{select_all, unfold};
+    let retry = Duration::from_secs(1);
+    select_all(state.for_each_voter().into_iter().map(move |voter| {
+        Box::pin(unfold(
+            (voter, Duration::ZERO, retry),
+            move |(voter, delay, backoff)| async move {
+                tokio::time::sleep(delay).await;
+                let response = tokio::time::timeout(DEADLINE, poll_client(&voter, subject, key))
+                    .await
+                    .unwrap_or(Err(Failure::Network));
+                let (delay, backoff) = match &response {
+                    Ok(Some(_)) => (Duration::ZERO, retry),
+                    Ok(None) => (Duration::from_millis(50), retry),
+                    Err(_) => (backoff, (backoff * 2).min(DEADLINE)),
+                };
+                Some((response, (voter, delay, backoff)))
+            },
+        ))
+    }))
+}
+
+#[cfg(any(test, target_os = "linux"))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum ClientPollTrust {
+    Current,
+    Renewed,
+    Changed,
+}
+
+/// Certificate renewal preserves this host's identity, but the next poll
+/// must use the renewed certificate. Other trust changes invalidate offers.
+#[cfg(any(test, target_os = "linux"))]
+pub(super) fn client_poll_trust(previous: &MemberState, current: &MemberState) -> ClientPollTrust {
+    let (Phase::Active { certificate: old }, Phase::Active { certificate: new }) =
+        (&previous.phase, &current.phase)
+    else {
+        return ClientPollTrust::Changed;
+    };
+    if old.subject != new.subject
+        || previous.installation_id != current.installation_id
+        || previous.epoch != current.epoch
+        || previous.node_id != current.node_id
+        || previous.endpoints != current.endpoints
+        || previous.authorities != current.authorities
+        || previous.checkpoint != current.checkpoint
+        || previous.private_key != current.private_key
+    {
+        return ClientPollTrust::Changed;
+    }
+    if old.certificate == new.certificate {
+        ClientPollTrust::Current
+    } else {
+        ClientPollTrust::Renewed
+    }
+}
+
 /// Asks control for one client connection to a copy on this host. The
 /// returned connection waits for the host's answer to the offer.
 #[cfg(any(test, target_os = "linux"))]
@@ -2629,6 +2695,11 @@ pub(super) async fn poll_client(
         &state.authorities,
         state.checkpoint.as_ref(),
     )?;
+    stream
+        .get_ref()
+        .0
+        .set_nodelay(true)
+        .map_err(|_| Failure::Network)?;
     write_frame(&mut stream, &Request::ClientPollV1, REQUEST_LIMIT).await?;
     let Reply::ClientOfferV1 { offer } = read_frame(&mut stream, REPLY_LIMIT).await? else {
         return Err(crypto_error());
