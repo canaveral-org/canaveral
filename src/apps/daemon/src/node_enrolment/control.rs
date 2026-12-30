@@ -4983,14 +4983,14 @@ pub(super) mod tests {
         host.probe_task.abort();
     }
 
-    #[tokio::test]
-    async fn two_hosts_pull_durable_service_placement_over_mtls() {
-        remote_placement_fixture(PlacementCase::Service).await;
+    #[test]
+    fn two_hosts_pull_durable_service_placement_over_mtls() {
+        placement_case(PlacementCase::Service);
     }
 
-    #[tokio::test]
-    async fn registry_lookup_does_not_delay_placement_or_cleanup() {
-        remote_placement_fixture(PlacementCase::Registry).await;
+    #[test]
+    fn registry_lookup_does_not_delay_placement_or_cleanup() {
+        placement_case(PlacementCase::Registry);
     }
 
     enum PlacementCase {
@@ -5011,13 +5011,13 @@ pub(super) mod tests {
 
     /// The operator drains the host a service runs on. Its copy leaves for
     /// the other host and comes back, and one copy is ready all the time.
-    #[tokio::test]
-    async fn a_drained_host_hands_its_service_over_and_takes_it_back_over_mtls() {
-        remote_placement_fixture(PlacementCase::Drain).await;
+    #[test]
+    fn a_drained_host_hands_its_service_over_and_takes_it_back_over_mtls() {
+        placement_case(PlacementCase::Drain);
     }
 
-    /// The calls of a volume case nest deeper than the 2 MiB of a test thread.
-    fn volume_case(case: PlacementCase) {
+    /// The shared fixture's debug poll frame and nested calls exceed 2 MiB.
+    fn placement_case(case: PlacementCase) {
         let run = || {
             tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -5035,45 +5035,45 @@ pub(super) mod tests {
 
     #[test]
     fn enrolled_host_provisions_its_pin_over_mtls_and_replays_a_lost_report() {
-        volume_case(PlacementCase::LocalVolume);
+        placement_case(PlacementCase::LocalVolume);
     }
 
     #[test]
     fn enrolled_host_provisions_and_attaches_its_scheduled_copy_over_mtls() {
-        volume_case(PlacementCase::ScheduledVolume);
+        placement_case(PlacementCase::ScheduledVolume);
     }
 
     #[test]
     fn three_voters_serve_a_scheduled_volume_to_its_enrolled_writer() {
-        volume_case(PlacementCase::ScheduledVolumeWithVoters);
+        placement_case(PlacementCase::ScheduledVolumeWithVoters);
     }
 
     #[test]
     fn enrolled_writer_blocks_launch_until_attachment_and_release_until_stop() {
-        volume_case(PlacementCase::VolumeWriter);
+        placement_case(PlacementCase::VolumeWriter);
     }
 
     #[test]
     fn enrolled_host_without_a_budget_and_draining_still_detaches_its_volume() {
-        volume_case(PlacementCase::ClosedVolumeWriter);
+        placement_case(PlacementCase::ClosedVolumeWriter);
     }
 
     #[test]
     fn enrolled_host_without_a_budget_and_draining_still_deletes_its_volume() {
-        volume_case(PlacementCase::ClosedVolumeRemoval);
+        placement_case(PlacementCase::ClosedVolumeRemoval);
     }
 
-    #[tokio::test]
-    async fn a_volume_moves_between_enrolled_hosts_and_keeps_its_data() {
-        remote_placement_fixture(PlacementCase::VolumeMove).await;
+    #[test]
+    fn a_volume_moves_between_enrolled_hosts_and_keeps_its_data() {
+        placement_case(PlacementCase::VolumeMove);
     }
 
     /// The same move through the sockets that a node opens for it.
     #[cfg(all(target_os = "linux", feature = "native-host-fixture"))]
-    #[tokio::test]
+    #[test]
     #[ignore = "requires root and a network namespace of its own"]
-    async fn a_volume_moves_over_the_cluster_network() {
-        remote_placement_fixture(PlacementCase::VolumeMoveNetwork).await;
+    fn a_volume_moves_over_the_cluster_network() {
+        placement_case(PlacementCase::VolumeMoveNetwork);
     }
 
     async fn remote_placement_fixture(case: PlacementCase) {
@@ -5110,7 +5110,8 @@ pub(super) mod tests {
         let single = tempfile::tempdir().unwrap();
         let db = single.path().join("store");
         let mut multiple = if replicated {
-            Some(volume_voters().await)
+            // All placement cases share this future layout. Keep Raft setup on the heap.
+            Some(Box::pin(volume_voters()).await)
         } else {
             None
         };
@@ -5523,7 +5524,10 @@ pub(super) mod tests {
                     volume_fixture::loopback()
                 };
                 let actors = (operator, controller, nodes);
-                volume_fixture::moved(&store, actors, project, networks, &rpc, renew).await;
+                Box::pin(volume_fixture::moved(
+                    &store, actors, project, networks, &rpc, renew,
+                ))
+                .await;
             } else {
                 let placement = if scheduled {
                     VolumePlacement::Scheduled
@@ -5532,7 +5536,7 @@ pub(super) mod tests {
                         node_id: second.subject.node_id,
                     }
                 };
-                let (disks, pin, report) = volume_fixture::run(
+                let (disks, pin, report) = Box::pin(volume_fixture::run(
                     &store,
                     operator,
                     controller,
@@ -5545,10 +5549,10 @@ pub(super) mod tests {
                             .await
                             .unwrap();
                     },
-                )
+                ))
                 .await;
                 if matches!(case, PlacementCase::ClosedVolumeRemoval) {
-                    volume_fixture::removal(
+                    Box::pin(volume_fixture::removal(
                         &store,
                         operator,
                         controller,
@@ -5556,7 +5560,7 @@ pub(super) mod tests {
                         (object, pin),
                         disks.path(),
                         &rpc,
-                    )
+                    ))
                     .await;
                 }
                 if scheduled {
@@ -5576,7 +5580,7 @@ pub(super) mod tests {
                     };
                     dispatch.map(|d| d.work)
                 };
-                volume_fixture::writer(
+                Box::pin(volume_fixture::writer(
                     &store,
                     operator,
                     controller,
@@ -5584,7 +5588,7 @@ pub(super) mod tests {
                     (object, closed, replicated),
                     &rpc,
                     &ready,
-                )
+                ))
                 .await;
                 if let Some((pin, _)) = &scheduled_copy {
                     volume_fixture::release_scheduled(
