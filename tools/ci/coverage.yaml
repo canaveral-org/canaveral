@@ -3872,6 +3872,7 @@ coverage:
     checks:
       - job: core/foundation-store
         tests:
+          - canaveral_store::replication::tests::liveness::a_joint_replacement_can_finish_with_its_overlapping_majorities
           - canaveral_store::replication::tests::liveness::membership_transitions_stay_live_under_random_faults
           - canaveral_store::replication::tests::liveness::a_restart_waits_out_a_stopped_nodes_timed_transport_hold
           - canaveral_store::replication::tests::liveness::a_stalled_run_ends_its_process_with_its_progress

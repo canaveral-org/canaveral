@@ -2171,9 +2171,9 @@ impl Replication {
         })
     }
 
-    // An unsealed entry must be acceptable to both electorates. A newly
-    // promoted voter must also be known to accept it: finalization waits for
-    // every incoming voter to store the joint entry.
+    // An unsealed entry must be acceptable to a majority of each voter set.
+    // A newly promoted voter must also be known to accept it: finalization
+    // waits for every incoming voter to store the joint entry.
     pub(super) async fn check_renewal_promotions(
         self: &Arc<Self>,
         old: &crate::raft::Membership,
@@ -2219,8 +2219,11 @@ impl Replication {
                 None => {}
             }
         }
-        if before.intersection(&passive).count() <= before.len() / 2
-            || after.intersection(&passive).count() <= after.len() / 2
+        if old
+            .get_joint_config()
+            .iter()
+            .chain(proposed.get_joint_config())
+            .any(|voters| voters.intersection(&passive).count() <= voters.len() / 2)
         {
             return Err(MembershipError::RenewalVoterModeUnknown);
         }
