@@ -354,7 +354,23 @@ pub fn details(request: &EphemeralRequest) -> Vec<(&'static str, String)> {
     rows
 }
 
-/// What someone needs to know about the time left.
+/// Why it can't come back from its pause.
+fn pause_problem(problem: &EphemeralLeasePauseProblem) -> String {
+    match problem {
+        EphemeralLeasePauseProblem::FilesMissing => {
+            "Its machine does not find its files now. Check the disks of that machine.".into()
+        }
+        EphemeralLeasePauseProblem::StartFailed => {
+            "It did not start in time, and is paused again. Its files are kept.".into()
+        }
+        EphemeralLeasePauseProblem::Unknown(other) => {
+            format!("It has a problem that this Console does not know ({other}).")
+        }
+    }
+}
+
+/// What someone needs to know about the time left, after what keeps it from
+/// coming back.
 pub fn borrowed_time(request: &EphemeralRequest) -> Vec<String> {
     if let Some(reason) = &request.refusal {
         return vec![format!(
@@ -369,15 +385,17 @@ pub fn borrowed_time(request: &EphemeralRequest) -> Vec<String> {
     else {
         return Vec::new();
     };
+    let mut notes: Vec<_> = lease.pause_problem.iter().map(pause_problem).collect();
     if let Some(wipe) = wipe(&request.state, lease) {
-        return vec![wipe];
+        notes.push(wipe);
+        return notes;
     }
     let deadline = lease.deadline;
-    let mut notes = vec![format!(
+    notes.push(format!(
         "Yours until {} UTC on {}.",
         format::clock(deadline),
         format::date(deadline)
-    )];
+    ));
     if let Some(notice) = lease.notice_deadline {
         notes.push(format!(
             "It may be taken back from {}.",
@@ -450,16 +468,7 @@ fn lease(lease: &EphemeralLease) -> Vec<(&'static str, String)> {
         details.push((KEPT, format::moment(until)));
     }
     if let Some(problem) = &lease.pause_problem {
-        let text = match problem {
-            EphemeralLeasePauseProblem::FilesMissing => {
-                "Its machine does not find its files now. Check the disks of that machine.".into()
-            }
-            EphemeralLeasePauseProblem::StartFailed => {
-                "It did not start in time, and is paused again. Its files are kept.".into()
-            }
-            EphemeralLeasePauseProblem::Unknown(other) => format!("Other ({other})"),
-        };
-        details.push((PAUSE_PROBLEM, text));
+        details.push((PAUSE_PROBLEM, pause_problem(problem)));
     }
     if let Some(how) = &lease.ended_as {
         details.push((ENDED, ended(how)));

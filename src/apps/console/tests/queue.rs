@@ -381,6 +381,22 @@ async fn a_cancel_dialog_names_the_waiting_request(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+async fn a_paused_environment_says_first_why_it_does_not_come_back(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut paused = common::leased_request();
+    paused["state"] = json!("paused");
+    paused["lease"]["keptUntil"] = json!(1_765_771_400);
+    paused["lease"]["pauseProblem"] = json!("files_missing");
+    let (window, _) = on_request(cx, &fixture, LEASED, paused, false).await;
+    let tree = spoken(cx, window);
+    let problem = tree.find("Its machine does not find its files now.");
+    let wiped = tree.find("Its files are wiped on");
+    assert!(problem.is_some() && problem < wiped, "{tree}");
+    // The technical details, which say it too, are still closed.
+    assert!(!tree.contains(words::PAUSE_PROBLEM), "{tree}");
+}
+
+#[gpui_kit::test]
 async fn a_lease_is_renewed_and_released(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, shell) = on_request(cx, &fixture, LEASED, common::leased_request(), true).await;

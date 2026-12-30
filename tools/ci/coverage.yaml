@@ -9788,6 +9788,7 @@ coverage:
           - queue::a_request_shows_its_lease_and_what_holds_it_back
           - queue::a_cancel_dialog_names_the_waiting_request
           - queue::a_refused_request_shows_the_refusal_before_any_placement
+          - queue::a_paused_environment_says_first_why_it_does_not_come_back
           - queue::a_lease_is_renewed_and_released
           - canaveral_console::model::text::queue::tests::the_queue_and_its_states_read_well
           - canaveral_console::model::text::queue::tests::a_paused_request_says_when_its_files_are_wiped
