@@ -367,6 +367,7 @@ fn samples() -> Golden {
                 identity_revision: 3,
                 challenge_ack: Some(1),
                 serves_https: false,
+                connector_ready: None,
                 observations: IngressObservations(BTreeMap::from([(
                     IngressRuntimeState::ProjectConnectionShareExhausted,
                     vec![1],
@@ -380,6 +381,7 @@ fn samples() -> Golden {
                 identity_revision: 3,
                 challenge_ack: Some(1),
                 serves_https: true,
+                connector_ready: None,
                 observations: IngressObservations(BTreeMap::from([(
                     IngressRuntimeState::ProjectConnectionShareExhausted,
                     vec![1],
@@ -2272,6 +2274,28 @@ fn samples() -> Golden {
         .chain(permanent_mutations)
         .chain(service_mutations)
         .chain(storage_mutations)
+        .chain([
+            (
+                session,
+                Mutation::Tunnel {
+                    command: tunnel::TunnelMutation::Claim {
+                        route,
+                        route_generation: 1,
+                        intent: id,
+                    },
+                },
+            ),
+            (
+                Actor::Internal,
+                Mutation::Tunnel {
+                    command: tunnel::TunnelMutation::Begin {
+                        expected_revision: 1,
+                        effect: tunnel::TunnelEffect::EnsureTunnel,
+                        worker: id,
+                    },
+                },
+            ),
+        ])
         .map(|(actor, mutation)| {
             Command::V2(CommandV2 {
                 actor,
@@ -2613,6 +2637,7 @@ fn samples() -> Golden {
                 hostname_http: Vec::new(),
                 hostname_https: Vec::new(),
                 hostname_upstreams: Vec::new(),
+                tunnel: None,
                 limits: IngressLimits::default(), publications: Vec::new(), preparations: vec![IngressPreparation { listener: IngressRetirement { route, generation: 1 }, assignment_id: id, source: "10.128.0.2".parse().unwrap(), source_slice_generation: 1 }], withdrawals: vec![IngressRetirement { route, generation: 1 }],
             })),
             Applied::IngressStatus(IngressStatus {

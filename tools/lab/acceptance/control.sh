@@ -57,11 +57,11 @@ wait_for_control() {
 # Reads lines of "TIME ANSWERED" in milliseconds, and fails when the visitor was
 # without an answer for ten seconds or one in five requests failed. The time
 # before the first answer and after the last one counts too.
-continuous_requests() { # FILE START END
-  awk -v start="$2" -v up="$3" 'BEGIN {last=start} $1 >= start && $1 <= up {
+continuous_requests() { # FILE START END [strict]
+  awk -v start="$2" -v up="$3" -v strict="${4:-}" 'BEGIN {last=start} $1 >= start && $1 <= up {
     samples++; if ($2 == 1) {if ($1-last > max) max=$1-last; last=$1} else failed++
   } END {if (up-last > max) max=up-last; printf "requests=%d failed=%d longest_gap_ms=%d",samples,failed,max
-    exit !(samples && max < 10000 && failed*5 < samples)}' "$1"
+    exit !(samples && max < 10000 && (strict == "strict" ? !failed : failed*5 < samples))}' "$1"
 }
 # When control first gave a machine to SERVICE after SINCE, in milliseconds since
 # 1970. The leader logs it; after a change of leader it can be another node.

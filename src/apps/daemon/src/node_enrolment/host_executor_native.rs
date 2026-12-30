@@ -2223,7 +2223,9 @@ async fn run(case: Case) {
         });
         let passes = async {
             loop {
-                if let Some((worker, _)) = worker.as_mut().filter(|(task, _)| task.is_finished()) {
+                if let Some((worker, _)) =
+                    worker.as_mut().filter(|(worker, _)| worker.is_finished())
+                {
                     panic!("managed volume worker stopped: {:?}", worker.await);
                 }
                 // The service is not placed before the executor says that it

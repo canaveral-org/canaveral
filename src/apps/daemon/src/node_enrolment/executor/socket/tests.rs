@@ -61,7 +61,15 @@ impl Host {
 
     fn serve(&mut self, account: u32) {
         let listener = self.bind(false).unwrap();
-        self.served = Some(tokio::spawn(serve(listener, account, self.queue.clone())));
+        self.served = Some(tokio::spawn(serve(
+            listener,
+            account,
+            self.queue.clone(),
+            #[cfg(target_os = "linux")]
+            async {
+                None
+            },
+        )));
     }
 
     fn stop(&mut self) {
@@ -123,6 +131,38 @@ async fn the_three_calls_reach_the_executors_own_queue() {
         .unwrap()
         .unwrap();
     assert!(host.queue.retirement_confirmed(&intent, &[]));
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn unavailable_tunnel_startup_keeps_the_executor_socket_serving() {
+    let (subject, dispatch) = fixture();
+    let mut host = Host::new(subject);
+    let listener = host.bind(false).unwrap();
+    let (finish, held) = tokio::sync::oneshot::channel();
+    let (reported, completed) = tokio::sync::oneshot::channel();
+    host.served = Some(tokio::spawn(serve(
+        listener,
+        own(),
+        host.queue.clone(),
+        async move {
+            held.await.unwrap();
+            reported.send(()).unwrap();
+            None
+        },
+    )));
+    let client = host.client();
+    let tunnel_status = || client.exchange(Call::TunnelV1 { update: None });
+    assert_eq!(tunnel_status().await, Some(Answer::Tunnel { ready: None }));
+    assert_eq!(client.start(&dispatch).await, RemoteResult::Unknown);
+    assert!(host.queue.intent(&dispatch).unwrap().is_some());
+
+    finish.send(()).unwrap();
+    completed.await.unwrap();
+    let second = with_permit(&dispatch, dispatch.work.permit.id + 1);
+    assert_eq!(tunnel_status().await, Some(Answer::Tunnel { ready: None }));
+    assert_eq!(client.start(&second).await, RemoteResult::Unknown);
+    assert!(host.queue.intent(&second).unwrap().is_some());
 }
 
 #[tokio::test]
@@ -531,6 +571,7 @@ async fn only_the_daemons_account_gets_through() {
             .unwrap(),
         DAEMON,
         host.queue.clone(),
+        async { None },
     ));
     let start = |account, group| {
         let client = host.client();

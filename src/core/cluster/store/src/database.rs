@@ -1677,6 +1677,7 @@ fn migrate(
             // Format 96 gates replacement of the project secrets key.
             // Format 97 records client devices and durable connection history.
             // Format 98 records which service copies run earlier settings.
+            // Format 99 gates provider-managed hostnames.
             // None of them changes the SQLite tables.
             56..=SCHEMA_VERSION => {
                 snapshot::migrate_snapshot_format(&tx, directory)

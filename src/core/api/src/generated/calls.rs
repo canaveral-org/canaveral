@@ -311,6 +311,19 @@ pub type ClearVolumeHoldRequest = VolumeRecoveryInput;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ConfigureTunnelParams {
+}
+
+impl Validate for ConfigureTunnelParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+pub type ConfigureTunnelRequest = ConfigureTunnelInput;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ConnectServiceParams {
     pub organisation_id: Id,
     pub port_name: String,
@@ -2337,6 +2350,34 @@ impl Validate for GetSharedWebListenersParams {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GetTunnelParams {
+}
+
+impl Validate for GetTunnelParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GetTunneledHostnameParams {
+    pub organisation_id: Id,
+    pub project_id: Id,
+    pub resource_id: Id,
+}
+
+impl Validate for GetTunneledHostnameParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        self.resource_id.validate().map_err(|e| e.within("resourceId"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct GetVmParams {
     pub organisation_id: Id,
     pub project_id: Id,
@@ -3611,6 +3652,25 @@ pub type PublishIngressRequest = IngressPublish;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PublishTunneledHostnameParams {
+    pub organisation_id: Id,
+    pub project_id: Id,
+    pub resource_id: Id,
+}
+
+impl Validate for PublishTunneledHostnameParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        self.resource_id.validate().map_err(|e| e.within("resourceId"))?;
+        Ok(())
+    }
+}
+
+pub type PublishTunneledHostnameRequest = PublishTunneledHostnameInput;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReadNodeLogParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lines: Option<u64>,
@@ -3758,6 +3818,20 @@ impl Validate for RemoveSystemImageParams {
         self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
         self.project_id.validate().map_err(|e| e.within("projectId"))?;
         self.resource_id.validate().map_err(|e| e.within("resourceId"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RemoveTunnelProviderParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leave_provider_records: Option<bool>,
+}
+
+impl Validate for RemoveTunnelProviderParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.leave_provider_records.validate().map_err(|e| e.within("leaveProviderRecords"))?;
         Ok(())
     }
 }
@@ -4383,6 +4457,19 @@ pub type SetSharedWebListenersRequest = SharedWebListeners;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SetTunnelDelegationParams {
+}
+
+impl Validate for SetTunnelDelegationParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+pub type SetTunnelDelegationRequest = TunnelDelegationInput;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SetVolumeSnapshotScheduleParams {
     pub organisation_id: Id,
     pub project_id: Id,
@@ -4681,6 +4768,23 @@ pub struct WithdrawIngressParams {
 }
 
 impl Validate for WithdrawIngressParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        self.resource_id.validate().map_err(|e| e.within("resourceId"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WithdrawTunneledHostnameParams {
+    pub organisation_id: Id,
+    pub project_id: Id,
+    pub resource_id: Id,
+}
+
+impl Validate for WithdrawTunneledHostnameParams {
     fn validate(&self) -> Result<(), Invalid> {
         self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
         self.project_id.validate().map_err(|e| e.within("projectId"))?;
@@ -5249,6 +5353,102 @@ pub enum ChangeSettingResponse {
 }
 
 impl ChangeSettingResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::NoContent => 204,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::NoContent => Ok(None),
+        }
+    }
+}
+
+/// The successes of `removeTunnelProvider`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum RemoveTunnelProviderResponse {
+    /// 200
+    Ok(AbandonedTunnel),
+    /// 204
+    NoContent,
+}
+
+impl RemoveTunnelProviderResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+            Self::NoContent => 204,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
+            Self::NoContent => Ok(None),
+        }
+    }
+}
+
+/// The successes of `getTunnel`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum GetTunnelResponse {
+    /// 200
+    Ok(ManagedTunnelStatus),
+}
+
+impl GetTunnelResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
+/// The successes of `configureTunnel`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ConfigureTunnelResponse {
+    /// 204
+    NoContent,
+}
+
+impl ConfigureTunnelResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::NoContent => 204,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::NoContent => Ok(None),
+        }
+    }
+}
+
+/// The successes of `setTunnelDelegation`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SetTunnelDelegationResponse {
+    /// 204
+    NoContent,
+}
+
+impl SetTunnelDelegationResponse {
     /// The HTTP status.
     pub fn status(&self) -> u16 {
         match self {
@@ -8277,6 +8477,75 @@ impl PublishIngressResponse {
     pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
         match self {
             Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
+/// The successes of `withdrawTunneledHostname`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum WithdrawTunneledHostnameResponse {
+    /// 204
+    NoContent,
+}
+
+impl WithdrawTunneledHostnameResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::NoContent => 204,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::NoContent => Ok(None),
+        }
+    }
+}
+
+/// The successes of `getTunneledHostname`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum GetTunneledHostnameResponse {
+    /// 200
+    Ok(ManagedTunnelStatus),
+}
+
+impl GetTunneledHostnameResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
+/// The successes of `publishTunneledHostname`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PublishTunneledHostnameResponse {
+    /// 204
+    NoContent,
+}
+
+impl PublishTunneledHostnameResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::NoContent => 204,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::NoContent => Ok(None),
         }
     }
 }

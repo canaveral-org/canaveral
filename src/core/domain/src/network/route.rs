@@ -134,6 +134,14 @@ pub fn admit_hostnames(
             route: object,
             route_generation,
             ..
+        }
+        | Mutation::Tunnel {
+            command:
+                crate::tunnel::TunnelMutation::Claim {
+                    route: object,
+                    route_generation,
+                    ..
+                },
         } => current(object)
             .filter(|row| row.generation == *route_generation)
             .map_or(Ok(()), |row| route(&row.spec)),

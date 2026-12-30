@@ -72,6 +72,7 @@ fn fixture(
         hostname_http: Vec::new(),
         hostname_https: Vec::new(),
         hostname_upstreams: Vec::new(),
+        tunnel: None,
         preparations: Vec::new(),
         publications: vec![IngressPublication {
             route,

@@ -149,6 +149,7 @@ fn participants(
     let mut nodes: BTreeSet<_> = hostname::https::participants(reader, project, clock)?
         .into_iter()
         .collect();
+    nodes.extend(super::super::tunnel::participants(reader, project, clock)?);
     let mut unavailable = BTreeSet::new();
     let mut fences = BTreeMap::new();
     for route in routes(

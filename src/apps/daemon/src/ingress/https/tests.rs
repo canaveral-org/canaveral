@@ -263,6 +263,7 @@ impl Fixture {
             hostname_challenges: Vec::new(),
             hostname_http: Vec::new(),
             hostname_upstreams: Vec::new(),
+            tunnel: None,
             hostname_https: names
                 .iter()
                 .enumerate()
