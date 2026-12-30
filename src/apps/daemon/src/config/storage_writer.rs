@@ -466,7 +466,9 @@ async fn provision_pair(member: &str) -> (Fixture, super::StorageHost<FakeVolume
             spec: VolumeSpec {
                 name: String::new(),
                 size_bytes: 2 * BLOCK,
-                placement: VolumePlacement::Scheduled,
+                placement: VolumePlacement::Local {
+                    node_id: f.node.node_id,
+                },
             },
         },
         None,

@@ -1,6 +1,6 @@
 use super::{
     permanent,
-    render::{self, Cell, Listing, Tone},
+    render::{self, Cell, Format, Listing, Style, Tone, View},
     resources::Page,
     Api, Failure,
 };
@@ -18,6 +18,7 @@ use uuid::Uuid;
 
 #[derive(Subcommand)]
 pub(super) enum Command {
+    /// A scheduled volume waits until a service or VM uses it.
     Create {
         id: Uuid,
         #[arg(long)]
@@ -296,7 +297,16 @@ fn state(volume: &Value) -> Cell {
         } else {
             Tone::Waiting
         };
-        Cell::toned(conditions.join(", ").replace('_', " "), tone)
+        let labels = conditions.iter().map(|condition| {
+            if *condition == "allocation_pending"
+                && volume["spec"]["placement"]["kind"] == "scheduled"
+            {
+                "waiting for a workload or placement".into()
+            } else {
+                condition.replace('_', " ")
+            }
+        });
+        Cell::toned(labels.collect::<Vec<_>>().join(", "), tone)
     } else if volume["state"] == "deleting" {
         Cell::toned("deleting", Tone::Waiting)
     } else if volume["observed"]["attached"] == true {
@@ -306,9 +316,43 @@ fn state(volume: &Value) -> Cell {
     }
 }
 
+fn work_detail(volume: &Value) -> Option<&'static str> {
+    let conditions = volume["conditions"].as_array()?;
+    let has = |condition: &str| conditions.iter().any(|value| value == condition);
+    if has("engine_refused") {
+        Some("The volume engine refused a step. See the volume host log for the reason.")
+    } else if has("provision_pending") {
+        Some("A host has the allocation and has yet to confirm provisioning.")
+    } else if has("attachment_pending") {
+        Some("The volume host has yet to confirm attachment to the workload.")
+    } else if has("allocation_pending") {
+        if volume["spec"]["placement"]["kind"] == "scheduled" {
+            Some("The volume waits for a service or VM that uses it and a host that can run it.")
+        } else {
+            Some("Control has yet to commit a volume copy on its host.")
+        }
+    } else {
+        None
+    }
+}
+
+fn show(volume: &Value, style: Style) -> String {
+    let mut text = View::Fields.render(volume, Format::Person(style));
+    if let Some(detail) = work_detail(volume) {
+        text.push('\n');
+        text.push_str(detail);
+        text.push('\n');
+    }
+    text
+}
+
 impl Command {
-    pub(super) fn listing(&self) -> Option<&'static Listing> {
-        matches!(self, Self::List(_)).then_some(&VOLUMES)
+    pub(super) fn view(&self) -> View {
+        match self {
+            Self::List(_) => View::Listing(&VOLUMES),
+            Self::Show { .. } => View::Text(show),
+            _ => View::Fields,
+        }
     }
 
     pub(super) async fn run(self, api: &Api, org: Uuid, project: Uuid) -> Result<Value, Failure> {
@@ -452,7 +496,21 @@ fn placement_known(spec: &VolumeCreate) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use render::{Format, Style, View};
+
+    #[test]
+    fn volume_show_explains_pending_work_only_in_the_human_view() {
+        let volume = json!({
+            "conditions": ["allocation_pending"],
+            "spec": {"placement": {"kind": "scheduled"}},
+        });
+        let view = Command::Show { id: Uuid::nil() }.view();
+        let text = view.render(&volume, Format::Person(Style::default()));
+        assert!(text.contains("The volume waits for a service or VM that uses it"));
+        for format in [Format::Json, Format::Pretty] {
+            let rendered: Value = serde_json::from_str(&view.render(&volume, format)).unwrap();
+            assert_eq!(rendered, volume);
+        }
+    }
 
     #[test]
     fn a_list_of_volumes_shows_names_use_and_a_full_machine() {
