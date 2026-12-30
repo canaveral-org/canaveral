@@ -677,13 +677,13 @@ fn permanent_slots<R: Reader>(
                     continue;
                 }
                 let object = permanent::resource_object(&value);
-                // The extra copies of a service that leaves a draining machine
-                // wait for room like its own copies.
+                // Extra copies wait for room like the service's own copies.
                 let moves = container::moves::moves(judge.reader, object)?;
+                let rollout = container::rollout::rollout(judge.reader, object)?;
                 let extra = moves
                     .standins
                     .iter()
-                    .filter(|(_, copy)| !container::moves::over(&value, copy))
+                    .filter(|(_, copy)| !container::moves::over(&value, &rollout, copy))
                     .map(|(slot, _)| *slot);
                 for replica in (0..value.spec.replica_count()).chain(extra) {
                     let workload = permanent_assignment(object, replica);

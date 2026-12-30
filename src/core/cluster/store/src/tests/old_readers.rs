@@ -3,9 +3,10 @@
 use super::epoch::set_fixture_epoch;
 use super::*;
 use crate::format::{
-    before_client_ports, before_hostname_backends, before_secrets_rotation as before_gate,
-    before_service_inputs, before_service_stop, before_volume_destinations, before_volume_names,
-    ALPN, RAFT_FORMAT, SCHEMA_VERSION, SNAPSHOT_FORMAT, VM_DISPATCH_ALPN,
+    before_client_ports, before_hostname_backends, before_service_inputs,
+    before_service_rollouts as before_gate, before_service_stop, before_startup,
+    before_volume_destinations, before_volume_names, ALPN, RAFT_FORMAT, SCHEMA_VERSION,
+    SNAPSHOT_FORMAT, VM_DISPATCH_ALPN,
 };
 use std::io::{Read, Seek};
 
@@ -151,7 +152,7 @@ async fn service_folder_and_command_edits_replay_the_rule_of_the_original_entry(
         |service| service.containers[0].command = Some(vec!["server".into()]),
     ];
     for change in changes {
-        service_edits_replay("settings", before_gate::SCHEMA_VERSION, change).await;
+        service_edits_replay("settings", before_startup::SCHEMA_VERSION, change).await;
     }
 }
 

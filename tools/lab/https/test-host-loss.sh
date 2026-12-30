@@ -236,6 +236,25 @@ wait_for 'three ready copies of web' 120 ready "$web" 3
 wait_for 'two ready copies of api' 120 ready "$backend" 2
 say stack_ready
 
+# A local mesh grant can be open while the control-side placement attestation
+# is missing. Check the actual placements before testing loss or ingress.
+spread() { # SERVICE NAME
+  local placement
+  placement=$(permanent service show "$1" | jq -c '{
+    ready: [.observed[]? | select(.state == "ready") | .replica],
+    placements: [.replicaSteps[]? | {replica} + .remotePlacement]
+  }')
+  jq -e '
+    .ready as $ready |
+    [.placements[] | select(.state == "placed" and (.replica as $slot | $ready | index($slot) != null)) | .nodeId]
+    | unique | length > 1
+  ' <<<"$placement" >/dev/null ||
+    fail "$2 has ready copies on fewer than two hosts: $placement"
+}
+spread "$web" web
+spread "$backend" api
+say ready_copies_on_multiple_hosts
+
 member=$(cli member --organisation "$org" --project "$project" list | jq -er '.items[0].id')
 cli ingress project --organisation "$org" --project "$project" grant "$member" >/dev/null
 hostname() { cli ingress project --organisation "$org" --project "$project" hostname "$@"; }

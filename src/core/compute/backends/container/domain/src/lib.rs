@@ -40,7 +40,7 @@ pub use readiness::{
 pub use remote::{PlacementTime, RemoteProgress, RemoteRefusal, RemoteResult};
 pub use visit::{
     plan_lost, plan_visit, slot_withdrawing, LostAction, LostPermit, ServiceSlot, VisitAction,
-    VisitPlacement,
+    VisitPlacement, IMAGE_LOOKUP_SLOT,
 };
 
 use serde::{Deserialize, Serialize};
@@ -94,6 +94,9 @@ const fn probe_success_threshold() -> u8 {
 }
 
 pub const SERVICE_OBSERVATION_STALE_SECONDS: Timestamp = 15;
+/// How long a new copy without a health check has to keep running before a
+/// change replaces the next one.
+pub const SETTLE_SECONDS: Timestamp = 10;
 
 /// What a consumer of a service endpoint page subtracts from
 /// `valid_until - clock` before it treats the row as current on its own

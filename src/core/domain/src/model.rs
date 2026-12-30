@@ -279,6 +279,9 @@ pub enum Mutation {
         /// delivers it. A command from before hosts did leaves this out.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         secret_files: bool,
+        /// Revalidate the move with the one-at-a-time rollout rules.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        service_steps: bool,
     },
     /// Create or replace the tile of a service on the members' dashboard.
     ShowApp {
