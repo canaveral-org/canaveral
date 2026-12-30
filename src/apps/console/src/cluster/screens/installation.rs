@@ -159,7 +159,7 @@ impl Render for InstallationScreen {
                 loading: text::LOADING,
                 empty: Vec::new(),
             },
-            move |_, _, cx| installation.update(cx, |live, cx| live.reload(cx)),
+            move |_, _, cx| installation.update(cx, |live, cx| live.try_again(cx)),
             |installation| {
                 kit::column("installation-settings", Gap::Group)
                     .child(kit::setting_rows(
@@ -190,7 +190,7 @@ impl Render for InstallationScreen {
                 loading: text::LOADING,
                 empty: Vec::new(),
             },
-            move |_, _, cx| diagnostics.update(cx, |live, cx| live.reload(cx)),
+            move |_, _, cx| diagnostics.update(cx, |live, cx| live.try_again(cx)),
             |diagnostics| {
                 kit::setting_rows(
                     "diagnostics-fields",

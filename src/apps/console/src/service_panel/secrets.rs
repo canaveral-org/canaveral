@@ -69,7 +69,7 @@ impl ServicePanel {
             );
         }
         if matches!(live.state(), LiveState::Failed(_)) {
-            let reload: Reload = |this, cx| this.secrets.update(cx, |live, cx| live.reload(cx));
+            let reload: Reload = |this, cx| this.secrets.update(cx, |live, cx| live.try_again(cx));
             content.push(self.unread("secrets-unread", words::UNREAD, reload, cx));
         }
         let mut add = None;

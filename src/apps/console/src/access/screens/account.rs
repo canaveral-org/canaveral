@@ -184,7 +184,7 @@ impl Render for AccountScreen {
                 loading: text::LOADING_ORGANISATIONS,
                 empty: vec![text::NO_ORGANISATIONS.into()],
             },
-            move |_, _, cx| organisations.update(cx, |live, cx| live.reload(cx)),
+            move |_, _, cx| organisations.update(cx, |live, cx| live.try_again(cx)),
             |items| {
                 if me.memberships.is_empty() {
                     return kit::paragraphs("empty", vec![text::NO_ORGANISATIONS.into()], cx)

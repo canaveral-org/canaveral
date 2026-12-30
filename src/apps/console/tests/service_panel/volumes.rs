@@ -53,7 +53,7 @@ async fn with_volumes(
     let answer = |operation: &str, body| fixture.api.reply(operation, FakeResponse::new(200, body));
     answer("listRoutes", common::routes());
     fixture.api.reply("listVolumes", listed(volumes));
-    answer("listServices", services(&service));
+    answer_service_list(fixture, &service);
     answer("listNodes", machines);
     answer("listVms", common::vms());
     fixture.answer_secrets();
@@ -75,6 +75,13 @@ fn services(service: &Value) -> Value {
     services["items"][1]["spec"]["workload"]["config"]["containers"][0]["volumes"] =
         json!([{ "id": UPLOADS, "destination": "/uploads" }]);
     services
+}
+
+fn answer_service_list(fixture: &Fixture, service: &Value) {
+    let response = services(service);
+    fixture.api.reply_by("listServices", move |_| {
+        FakeResponse::new(200, response.clone())
+    });
 }
 
 /// Types over what the field with the focus has.
@@ -103,7 +110,7 @@ fn change(
     let answer = |operation: &str, body| fixture.api.reply(operation, FakeResponse::new(200, body));
     answer("editService", service.clone());
     answer("getService", service.clone());
-    answer("listServices", services(&service));
+    answer_service_list(fixture, &service);
     fixture.api.reply("listVolumes", listed(volumes));
     click(cx, window, "submit");
     assert!(!dialog_open(cx, window));
@@ -270,11 +277,13 @@ async fn a_volume_that_something_else_got_is_not_given(cx: &mut TestAppContext) 
     let mut others = services(&service);
     others["items"][1]["spec"]["workload"]["config"]["containers"][0]["volumes"] =
         json!([{ "id": FREE, "destination": "/data" }]);
+    fixture.api.reply_by("listServices", move |_| {
+        FakeResponse::new(200, others.clone())
+    });
     for _ in 0..2 {
         fixture.answer_operator();
         answer("listRoutes", common::routes());
         fixture.api.reply("listVolumes", listed(&volumes));
-        answer("listServices", others.clone());
         answer("listNodes", machines(&[NODE_ONE, NODE_TWO]));
         answer("listVms", common::vms());
         fixture.answer_secrets();
@@ -360,6 +369,53 @@ async fn the_machine_is_chosen_only_when_it_is_not_known(cx: &mut TestAppContext
     // The API makes up a name for a volume that nobody named.
     assert_eq!(create.body.get("name"), None);
     expect(&said(cx, window), &[volume_words::FOLLOWS]);
+}
+
+#[gpui_kit::test]
+async fn placement_fills_an_empty_machine_choice(cx: &mut TestAppContext) {
+    placement_after_opening(cx, None, NODE_ONE).await;
+}
+
+#[gpui_kit::test]
+async fn placement_keeps_the_machine_someone_chose(cx: &mut TestAppContext) {
+    placement_after_opening(cx, Some(NODE_TWO), NODE_TWO).await;
+}
+
+async fn placement_after_opening(cx: &mut TestAppContext, chosen: Option<&str>, expected: &str) {
+    let fixture = Fixture::signed_in();
+    let placed = one_copy(json!([]));
+    let mut waiting = placed.clone();
+    waiting["observed"] = json!([]);
+    waiting.as_object_mut().unwrap().remove("replicaSteps");
+    let nodes = machines(&[NODE_ONE, NODE_TWO]);
+    for _ in 0..2 {
+        fixture
+            .api
+            .reply("listNodes", FakeResponse::new(200, nodes.clone()));
+    }
+    let window = with_volumes(cx, &fixture, (waiting, &[]), nodes).await;
+    click(cx, window, "new-volume");
+    typed(cx, window, "photos");
+    if let Some(chosen) = chosen {
+        click(cx, window, chosen.to_owned());
+    }
+    // The setup also queues the last-exit read, which a waiting copy does
+    // not use. Consume that answer before the one that has its placement.
+    for _ in 0..2 {
+        fixture
+            .api
+            .reply("listVms", FakeResponse::new(200, common::vms()));
+        read_again(cx, &fixture, placed.clone());
+    }
+    let made = FakeResponse::new(201, volume(FREE, expected, false));
+    fixture.api.reply("createVolume", made);
+    fixture.api.reply("listVolumes", listed(&[]));
+    click(cx, window, "submit");
+    let create = sent(&fixture, "createVolume")
+        .pop()
+        .unwrap_or_else(|| panic!("no volume was sent: {}", said(cx, window)));
+    assert_eq!(create.body["placement"]["nodeId"], expected);
+    assert_eq!(create.body["name"], "photos");
 }
 
 #[gpui_kit::test]

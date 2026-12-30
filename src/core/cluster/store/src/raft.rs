@@ -556,8 +556,8 @@ impl Backend {
         let (Some(start), Some(end)) = (start, end) else {
             return Ok(Vec::new());
         };
-        self.0.run(move |handle| {
-            let mut statement = handle.connection.prepare(
+        self.0.read_connection(move |connection| {
+            let mut statement = connection.prepare(
                 "SELECT position, entry FROM raft_log WHERE position BETWEEN ?1 AND ?2 ORDER BY position LIMIT ?3",
             ).map_err(sql_error)?;
             let limit = if bounded { crate::replication::MAX_APPEND_ENTRIES as i64 } else { -1 };
@@ -596,7 +596,7 @@ impl RaftLogReader<Types> for Backend {
 
     async fn read_vote(&mut self) -> io::Result<Option<Vote>> {
         self.0
-            .run(|handle| raft_state(&handle.connection, VOTE))
+            .read_connection(|connection| raft_state(connection, VOTE))
             .await
             .map_err(io_error)
     }
@@ -607,9 +607,8 @@ impl RaftLogStorage<Types> for Backend {
 
     async fn get_log_state(&mut self) -> io::Result<LogState<Types>> {
         self.0
-            .run(|handle| {
-                let last = handle
-                    .connection
+            .read_connection(|connection| {
+                let last = connection
                     .query_row(
                         "SELECT position, entry FROM raft_log ORDER BY position DESC LIMIT 1",
                         [],
@@ -626,7 +625,7 @@ impl RaftLogStorage<Types> for Backend {
                         Ok(entry.log_id)
                     })
                     .transpose()?;
-                let last_purged_log_id = raft_state(&handle.connection, PURGED)?;
+                let last_purged_log_id = raft_state(connection, PURGED)?;
                 Ok(LogState {
                     last_log_id: last_log_id.or(last_purged_log_id),
                     last_purged_log_id,
@@ -681,8 +680,7 @@ impl RaftLogStorage<Types> for Backend {
 
     async fn read_committed(&mut self) -> io::Result<Option<LogId>> {
         self.0
-            .run(|handle| {
-                let connection = &handle.connection;
+            .read_connection(|connection| {
                 Ok(
                     crate::replication::renewal::recover_committed(connection)?.max(
                         crate::replication::loss_history::recover_committed(connection)?,
@@ -1028,8 +1026,7 @@ impl RaftStateMachine<Types> for Backend {
 
     async fn applied_state(&mut self) -> io::Result<(Option<LogId>, Membership)> {
         self.0
-            .run(move |handle| {
-                let db = &handle.connection;
+            .read_connection(|db| {
                 let position = last_applied(db)?;
                 let membership: Option<Membership> = raft_state(db, MEMBERSHIP)?;
                 if position.is_some() && membership.is_none() {
@@ -1427,6 +1424,10 @@ impl RaftStateMachine<Types> for Backend {
                     fault.reach(crate::tests::Point::AfterLossResolutionCommit);
                 }
                 if trust_changed {
+                    #[cfg(test)]
+                    if let Some(fault) = &handle.fault {
+                        fault.reach(crate::tests::Point::BeforeTrustReconcile);
+                    }
                     database.reconcile_trust(&handle.connection)?;
                 }
 

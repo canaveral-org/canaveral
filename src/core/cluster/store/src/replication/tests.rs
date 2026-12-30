@@ -7919,6 +7919,54 @@ async fn leaf_rotation_waits_for_offline_learner_to_apply_overlap() {
     group.close().await;
 }
 
+#[tokio::test]
+async fn leaf_rotation_waits_for_online_learner_to_publish_overlap() {
+    let mut group = Group::start_group(264, 1, GateMode::Test, true).await;
+    let learner = group.stage_test_learner(0).await;
+    let leader = group.node(0);
+    let leader_id = group.id(0);
+    let revision = leader.view().await.unwrap().committed.revision.unwrap();
+    let new_pin =
+        rcgen::PublicKeyData::subject_public_key_info(&rcgen::KeyPair::generate().unwrap());
+    let intent = MembershipIntent {
+        operation_id: Uuid::from_u128(4_693),
+        expected_revision: revision,
+        change: MembershipChange::UpdateEndpoints {
+            identity: group.identities[0],
+            endpoints: ControlEndpoints::default(),
+            leaf_spki: Some(new_pin.clone()),
+        },
+    };
+    let learner_store = group.node(learner);
+    let (committed, release) =
+        crate::tests::pause_at(learner_store, crate::tests::Point::BeforeTrustReconcile).await;
+    let staged = leader.prepare_membership(intent.clone()).await.unwrap();
+    tokio::time::timeout(TEST_TIMEOUT, committed.notified())
+        .await
+        .unwrap();
+    let persisted = learner_store
+        .database
+        .read_connection(crate::raft::last_applied)
+        .await
+        .unwrap();
+    let trust = learner_store.applied_trust();
+    let accepting_while_parked =
+        trust.borrow().alternate_leaf_pins.get(&leader_id) == Some(&new_pin);
+    let refused = leader.apply_membership(intent.operation_id, revision).await;
+    release.send(()).unwrap();
+    assert!(persisted.is_some_and(|position| position.index >= staged.index));
+    assert!(!accepting_while_parked);
+    assert_eq!(refused, Err(MembershipError::LearnerBehind));
+
+    group.applied(learner, staged.index).await;
+    assert_eq!(trust.borrow().alternate_leaf_pins[&leader_id], new_pin);
+    leader
+        .apply_membership(intent.operation_id, revision)
+        .await
+        .unwrap();
+    group.close().await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn aborted_receipt_and_endpoint_survive_new_leader_and_snapshot() {
     let seed = 264;

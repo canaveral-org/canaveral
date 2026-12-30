@@ -720,7 +720,8 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
     for (name, state) in VMS.into_iter().cycle().take(snapshot.vms) {
         shop.vm(name, state, None);
     }
-    let canvas_service = matches!(snapshot.route, Route::ProjectCanvas(..)) && !snapshot.panel;
+    let on_canvas = matches!(snapshot.route, Route::ProjectCanvas(..));
+    let canvas_service = on_canvas && !snapshot.panel;
     if canvas_service && !shop.services.is_empty() {
         let generation = if reference { 4 } else { 3 };
         shop.services[0]["generation"] = serde_json::json!(generation);
@@ -838,7 +839,7 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             ),
         );
     }
-    if !reference
+    if !on_canvas
         && snapshot
             .steps
             .iter()
@@ -940,8 +941,8 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
                     .api
                     .reply("getHostname", FakeResponse::new(200, claim));
             }
-            if matches!(snapshot.route, Route::ProjectCanvas(..)) {
-                shop.answer_resources(&fixture, !reference);
+            if on_canvas {
+                shop.answer(&fixture);
                 // Only the shop answers for a service that is made, first
                 // without it.
                 if !creates && !shop.services.is_empty() {
@@ -964,7 +965,7 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
                     if reference {
                         fixture.answer_no_choice();
                     } else {
-                        shop.answer_panel(&fixture, 0);
+                        shop.answer_panel(&fixture);
                     }
                 }
                 // A move is not saved, which is the only outcome that shows. The
@@ -1014,7 +1015,9 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             if matches!(snapshot.route, Route::Databases | Route::Database(..)) {
                 fixture.answer_databases();
             }
-            if !creates && !reference {
+            // The canvas and its panel share the standing answers of the shop. A
+            // queued one for another screen would come before those.
+            if !on_canvas && !creates {
                 fixture.answer_services();
                 for answer in answers() {
                     fixture
@@ -1037,7 +1040,7 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
                     .api
                     .reply("getHostname", FakeResponse::new(200, fixture::hostname()));
             }
-            if !reference {
+            if !on_canvas {
                 let secrets = FakeResponse::new(200, fixture::secrets(1));
                 fixture.api.reply("listSecrets", secrets);
             }
@@ -1065,31 +1068,33 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             };
             fixture.api.reply("lookupImage", answer);
             fixture.answer_queue(true);
-            if reference {
-                // The shop answers for all that is in the project. A queued
-                // answer would come before its own and lose two of its things.
+            if on_canvas {
                 for _ in 0..2 {
                     fixture.answer_projects();
+                }
+                if !reference {
+                    let apps = FakeResponse::new(200, fixture::shown_apps(true));
+                    fixture.api.reply("listShownApps", apps);
                 }
             } else {
                 fixture.answer_vms();
                 fixture.answer_routes();
+                if !creates {
+                    fixture.answer_databases();
+                }
+                fixture.api.reply_by("listShownApps", |request| {
+                    let apps = if request.path.contains(fixture::PROJECT) {
+                        fixture::shown_apps(true)
+                    } else {
+                        fixture::no_apps(&["Ada Example"])
+                    };
+                    FakeResponse::new(200, apps)
+                });
+                // The dialog that changes the tile of the service.
+                fixture
+                    .api
+                    .reply("getService", FakeResponse::new(200, fixture::api_service()));
             }
-            if !creates && !reference {
-                fixture.answer_databases();
-            }
-            fixture.api.reply_by("listShownApps", |request| {
-                let apps = if request.path.contains(fixture::PROJECT) {
-                    fixture::shown_apps(true)
-                } else {
-                    fixture::no_apps(&["Ada Example"])
-                };
-                FakeResponse::new(200, apps)
-            });
-            // The dialog that changes the tile of the service.
-            fixture
-                .api
-                .reply("getService", FakeResponse::new(200, fixture::api_service()));
             // Last, because the map reads some of the above too.
             fixture.answer_nodes();
             // The Console asks for it when it does not understand an answer.

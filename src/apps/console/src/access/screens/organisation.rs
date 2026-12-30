@@ -336,7 +336,7 @@ impl OrganisationScreen {
                 loading: organisations::LOADING,
                 empty: Vec::new(),
             },
-            move |_, _, cx| organisation.update(cx, |live, cx| live.reload(cx)),
+            move |_, _, cx| organisation.update(cx, |live, cx| live.try_again(cx)),
             |organisation| {
                 let made = text::made(organisation.created_at);
                 let mut about = vec![
@@ -427,7 +427,7 @@ impl OrganisationScreen {
                 loading: words::LOADING,
                 empty: vec![words::EMPTY.into()],
             },
-            move |_, _, cx| members.update(cx, |live, cx| live.reload(cx)),
+            move |_, _, cx| members.update(cx, |live, cx| live.try_again(cx)),
             |members| {
                 let cards = members
                     .iter()
@@ -503,7 +503,7 @@ impl OrganisationScreen {
                 loading: words::AUDIT_LOADING,
                 empty: vec![words::AUDIT_EMPTY.into()],
             },
-            move |_, _, cx| audit.update(cx, |live, cx| live.reload(cx)),
+            move |_, _, cx| audit.update(cx, |live, cx| live.try_again(cx)),
             |records| {
                 let cards = records
                     .iter()
@@ -541,7 +541,7 @@ impl OrganisationScreen {
                     loading: words::AUDIT_RECORD_LOADING,
                     empty: Vec::new(),
                 },
-                move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
+                move |_, _, cx| reload.update(cx, |live, cx| live.try_again(cx)),
                 |record| {
                     // The top of the card has no room for all of it.
                     let mut details = vec![

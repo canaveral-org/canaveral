@@ -23,6 +23,15 @@ pub(crate) struct Rows<'db> {
     renewal_roster: Option<RenewalRosterEvidence>,
     #[cfg(test)]
     fault: Option<&'db crate::tests::Fault>,
+    #[cfg(test)]
+    byte_counts: Option<&'db RowBytes>,
+}
+
+#[cfg(test)]
+#[derive(Debug, Default)]
+pub(crate) struct RowBytes {
+    pub(crate) read: std::cell::Cell<usize>,
+    pub(crate) written: std::cell::Cell<usize>,
 }
 
 impl<'db> Rows<'db> {
@@ -36,7 +45,15 @@ impl<'db> Rows<'db> {
             renewal_roster: None,
             #[cfg(test)]
             fault,
+            #[cfg(test)]
+            byte_counts: None,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_byte_counts(mut self, counts: &'db RowBytes) -> Self {
+        self.byte_counts = Some(counts);
+        self
     }
 
     pub(crate) fn with_renewal_roster(mut self, evidence: Option<RenewalRosterEvidence>) -> Self {
@@ -143,14 +160,18 @@ impl Reader for Rows<'_> {
 
     fn get(&self, key: &RecordKey) -> StorageResult<Option<Record>> {
         self.connection
-            .query_row(
-                "SELECT data FROM records WHERE key = ?1",
-                [encode(key)?],
-                |row| row.get::<_, Vec<u8>>(0),
-            )
+            .prepare_cached("SELECT data FROM records WHERE key = ?1")
+            .map_err(sql_error)?
+            .query_row([encode(key)?], |row| row.get::<_, Vec<u8>>(0))
             .optional()
             .map_err(sql_error)?
-            .map(|data| decode(&data))
+            .map(|data| {
+                #[cfg(test)]
+                if let Some(counts) = self.byte_counts {
+                    counts.read.set(counts.read.get() + data.len());
+                }
+                decode(&data)
+            })
             .transpose()
     }
 
@@ -202,7 +223,7 @@ impl Reader for Rows<'_> {
             .map_or(&[][..], |id| id.as_bytes().as_slice());
         let mut statement = self
             .connection
-            .prepare(
+            .prepare_cached(
                 "SELECT object_id, data FROM records WHERE collection = ?1 AND object_id > ?2
              ORDER BY object_id LIMIT ?3",
             )
@@ -223,7 +244,12 @@ impl Reader for Rows<'_> {
                     .map_err(|_| StoreError::Corrupt)?,
             )
             .map_err(|_| StoreError::Corrupt)?;
-            let record = decode(&row.get::<_, Vec<u8>>(1).map_err(sql_error)?)?;
+            let data: Vec<u8> = row.get(1).map_err(sql_error)?;
+            #[cfg(test)]
+            if let Some(counts) = self.byte_counts {
+                counts.read.set(counts.read.get() + data.len());
+            }
+            let record = decode(&data)?;
             objects.push((Object { collection, id }, record));
         }
         Ok(objects)
@@ -252,11 +278,9 @@ impl Reader for Rows<'_> {
 
     fn change_bounds(&self) -> StorageResult<(Cursor, Cursor)> {
         self.connection
-            .query_row(
-                "SELECT floor, latest FROM change_bounds WHERE singleton = 1",
-                [],
-                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
-            )
+            .prepare_cached("SELECT floor, latest FROM change_bounds WHERE singleton = 1")
+            .map_err(sql_error)?
+            .query_row([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))
             .map_err(sql_error)
             .and_then(|(floor, latest)| Ok((Cursor(unsigned(floor)?), Cursor(unsigned(latest)?))))
     }
@@ -322,7 +346,9 @@ impl Transaction for Rows<'_> {
         let encoded_key = encode(&key)?;
         if record == Record::Pruned {
             self.connection
-                .execute("DELETE FROM records WHERE key = ?1", [encoded_key])
+                .prepare_cached("DELETE FROM records WHERE key = ?1")
+                .map_err(sql_error)?
+                .execute([encoded_key])
                 .map_err(sql_error)?;
             return Ok(());
         }
@@ -334,12 +360,18 @@ impl Transaction for Rows<'_> {
             ),
             None => (None, None),
         };
+        let data = encode(&record)?;
+        #[cfg(test)]
+        if let Some(counts) = self.byte_counts {
+            counts.written.set(counts.written.get() + data.len());
+        }
         self.connection
-            .execute(
+            .prepare_cached(
                 "INSERT INTO records (key, data, collection, object_id) VALUES (?1, ?2, ?3, ?4)
              ON CONFLICT (key) DO UPDATE SET data = excluded.data",
-                params![encoded_key, encode(&record)?, collection, object_id],
             )
+            .map_err(sql_error)?
+            .execute(params![encoded_key, data, collection, object_id])
             .map_err(sql_error)?;
         #[cfg(test)]
         if let Some(fault) = self.fault {
@@ -361,25 +393,26 @@ impl Transaction for Rows<'_> {
             subject,
             change,
         })?;
+        #[cfg(test)]
+        if let Some(counts) = self.byte_counts {
+            counts.written.set(counts.written.get() + data.len());
+        }
         self.connection
-            .execute(
-                "INSERT INTO changes (cursor, data) VALUES (?1, ?2)",
-                params![sql_index(cursor.0)?, data],
-            )
+            .prepare_cached("INSERT INTO changes (cursor, data) VALUES (?1, ?2)")
+            .map_err(sql_error)?
+            .execute(params![sql_index(cursor.0)?, data])
             .map_err(sql_error)?;
         if floor > previous_floor.0 {
             self.connection
-                .execute(
-                    "DELETE FROM changes WHERE cursor <= ?1",
-                    [sql_index(floor)?],
-                )
+                .prepare_cached("DELETE FROM changes WHERE cursor <= ?1")
+                .map_err(sql_error)?
+                .execute([sql_index(floor)?])
                 .map_err(sql_error)?;
         }
         self.connection
-            .execute(
-                "UPDATE change_bounds SET floor = ?1, latest = ?2 WHERE singleton = 1",
-                params![sql_index(floor)?, sql_index(cursor.0)?],
-            )
+            .prepare_cached("UPDATE change_bounds SET floor = ?1, latest = ?2 WHERE singleton = 1")
+            .map_err(sql_error)?
+            .execute(params![sql_index(floor)?, sql_index(cursor.0)?])
             .map_err(sql_error)?;
         Ok(())
     }

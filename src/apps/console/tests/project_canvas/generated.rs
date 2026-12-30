@@ -107,7 +107,7 @@ fn mounts(service: &Value, volume: &Value) -> bool {
 fn report_machine(shop: &mut Shop) {
     shop.services.retain(|s| s["state"] != "deleting");
     shop.volumes.retain(|s| s["state"] != "deleting");
-    shop.databases.retain(|s| s["state"] != "deleting");
+    shop.databases.retain(|one| !super::deploy::is_leaving(one));
     let services = shop.services.clone();
     for v in &mut shop.volumes {
         if v["observed"]["attached"] == true

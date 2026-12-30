@@ -162,7 +162,10 @@ impl Command {
                     return Err(Failure::StackNeedsYes);
                 }
                 if !yes && terminal {
-                    let mut prompt = format!("Restore container settings for stack {}. {ROLLBACK_DATA} {ROLLBACK_RUNTIME}", safe(&name));
+                    let mut prompt = format!(
+                        "Restore container settings for stack {}. {ROLLBACK_DATA} {ROLLBACK_RUNTIME}",
+                        safe(&name)
+                    );
                     if !removed.is_empty() {
                         let _ = write!(prompt, " Remove services {}.", removed.join(", "));
                     }
@@ -651,16 +654,15 @@ impl From<ApplyError> for Failure {
                         format!("{} ({})", safe(title), problem.code)
                     }
                     Error::UncertainMutation(_) => {
-                        let hint = format!("Canaveral did not confirm the change. Use stack releases {} to find it and stack watch {} NUMBER to follow it", safe(&error.item.name), safe(&error.item.name));
-                        return Self::StackStopped {
-                            item: title(&error.item),
-                            reason: hint,
-                            retry: true,
-                            remove: None,
-                            delete: None,
-                            down: false,
-                            cause: None,
-                        };
+                        let code = api_error
+                            .code()
+                            .map(|code| format!(" ({})", safe(code.as_str())))
+                            .unwrap_or_default();
+                        format!(
+                            "Canaveral did not confirm the change{code}. Use stack releases {name} to find it \
+                             and stack watch {name} NUMBER to follow it",
+                            name = safe(&error.item.name)
+                        )
                     }
                     Error::Transport(_) => "Canaveral did not confirm the change".into(),
                     other => other.to_string(),
@@ -1052,7 +1054,7 @@ Stack shop: 3 to create, 0 to change, 0 to remove, 0 unchanged.
             .all(|sent| sent.operation_id.is_none()));
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_run_that_stops_says_where_and_how_to_go_on() {
         let fake = FakeApi::new();
         project(&fake, vec![]);
@@ -1074,9 +1076,49 @@ Stack shop: 3 to create, 0 to change, 0 to remove, 0 unchanged.
         // Without an answer nobody knows, and the ID of one change is no help.
         project(&fake, vec![]);
         fake.disconnect("createService");
-        let failure = run(&fake, &["apply"]).await.unwrap_err().to_string();
-        assert!(failure.contains("did not confirm the change"), "{failure}");
-        assert!(!failure.contains("--operation-id"), "{failure}");
+        let failure = run(&fake, &["apply"]).await.unwrap_err();
+        assert!(failure.to_string().contains("did not confirm the change"));
+        let cause = &failure.json()["cause"];
+        assert_eq!(cause["code"], "outcome_unknown");
+        assert!(cause["operationId"].is_string());
+        let title = cause["title"].as_str().unwrap();
+        assert!(title.contains("Run the same command again"), "{title}");
+        assert!(!title.contains("--operation-id"), "{title}");
+
+        for (status, code) in [(409, "permanent_busy"), (412, "version_conflict")] {
+            project(&fake, vec![]);
+            fake.reply("createService", FakeResponse::problem(503, "unavailable"));
+            fake.reply("createService", FakeResponse::problem(status, code));
+            let failure = run(&fake, &["apply"]).await.unwrap_err();
+            let text = failure.to_string();
+            assert!(
+                text.contains(&format!("did not confirm the change ({code})")),
+                "{text}"
+            );
+            assert_eq!(failure.json()["cause"]["apiCode"], code);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stack_apply_replays_a_store_refusal_with_the_same_operation() {
+        let fake = FakeApi::new();
+        project(&fake, vec![]);
+        fake.reply("createService", FakeResponse::problem(503, "unavailable"));
+        fake.reply(
+            "createService",
+            FakeResponse::new(201, json!({"version": 1})),
+        );
+        fake.reply("createRoute", FakeResponse::new(201, json!({"version": 1})));
+        run(&fake, &["apply", "--yes"]).await.unwrap();
+        let requests = fake.requests();
+        let service = requests
+            .iter()
+            .filter(|request| request.operation == "createService")
+            .collect::<Vec<_>>();
+        assert_eq!(service.len(), 2);
+        assert!(service[0].operation_id.is_some());
+        assert_eq!(service[0], service[1]);
+        assert_eq!(requests.last().unwrap().operation, "createRoute");
     }
 
     #[tokio::test]

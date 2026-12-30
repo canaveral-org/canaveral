@@ -54,7 +54,7 @@ pub struct TileEditor {
 impl TileEditor {
     pub fn open(place: Place, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let (organisation, project, id) = place;
-        let service = live::service(organisation, project, id, cx);
+        let service = live::service_for_app_tile(organisation, project, id, cx);
         let routes = live::routes(organisation, project, cx);
         let shown = api::project_apps(organisation, project, cx);
         // What another screen reads too may have failed before.
