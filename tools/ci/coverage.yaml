@@ -21087,6 +21087,7 @@ coverage:
           - project_canvas::deploy::a_secret_waits_for_every_reader_even_if_another_is_removed
           - canaveral_console::project_canvas::progress::tests::a_deploy_permit_is_consumed_or_withdrawn_once
           - canaveral_console::project_canvas::progress::tests::a_receipt_waits_for_the_written_version_then_compares_state
+          - canaveral_console::project_canvas::service_edits::tests::only_whole_words_in_variable_names_mean_a_secret
           - project_canvas::deploy::generated::seeded_deploys_drive_the_canvas_and_leave_a_reason
           - project_canvas::deploy::each_removal_in_a_chain_gets_time_to_finish
           - project_canvas::deploy::our_slow_removal_cannot_be_retried_or_taken_back

@@ -482,19 +482,28 @@ fn is_sensitive(name: &str, value: Option<&str>) -> bool {
     const WORDS: &[&str] = &[
         "secret",
         "pass",
+        "password",
+        "passwords",
+        "passwd",
+        "passphrase",
         "pwd",
         "private",
         "pin",
         "token",
+        "tokens",
         "key",
+        "apikey",
+        "privatekey",
         "auth",
         "credential",
+        "credentials",
         "cookie",
         "dsn",
     ];
     const PREFIXES: &[&str] = &["sk-", "ghp_", "github_pat_", "eyj", "akia", "asia", "xox"];
     let name = name.to_ascii_lowercase();
-    WORDS.iter().any(|part| name.contains(part))
+    name.split(|character: char| !character.is_ascii_alphanumeric())
+        .any(|part| WORDS.contains(&part))
         || value.is_some_and(|value| {
             let lower = value.to_ascii_lowercase();
             let random_key = value.len() >= 20
@@ -751,6 +760,31 @@ mod tests {
                 ("ADDRESS", "postgres://name:sensitive@db")
             ])
         );
+    }
+
+    #[test]
+    fn only_whole_words_in_variable_names_mean_a_secret() {
+        for name in [
+            "PIN",
+            "APP_PIN",
+            "API_TOKEN",
+            "PASSWORD",
+            "tls-private-key",
+            "Db_Dsn",
+        ] {
+            assert!(is_sensitive(name, Some("ordinary")), "{name}");
+        }
+        for name in [
+            "SHIPPING_HOST",
+            "PING_URL",
+            "PASSWORDLESS",
+            "KEYBOARD",
+            "AUTHOR",
+            "BYPASS",
+        ] {
+            assert!(!is_sensitive(name, Some("ordinary")), "{name}");
+        }
+        assert!(is_sensitive("PING_URL", Some("Bearer actual-secret")));
     }
 
     #[test]
