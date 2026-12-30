@@ -2969,34 +2969,70 @@ async fn grow_three_daemons(mixed: bool) {
     assert_eq!(prepared.status(), 200, "{}", prepared.text().await.unwrap());
     finalize(live.clone(), op, expected.clone(), !mixed).await;
     if mixed {
-        let write = |address: SocketAddr| {
+        use std::{cell::Cell, rc::Rc};
+
+        const WRITE_INTERVAL: Duration = Duration::from_millis(100);
+        const MAX_WRITE_REFUSAL: Duration = Duration::from_secs(2);
+        // Allow five sample intervals for timing noise on shared runners.
+        const BASELINE_NOISE: Duration = Duration::from_millis(500);
+        let write = |address: SocketAddr, settled: Rc<Cell<bool>>| {
             let client = &client;
             async move {
-                let (organisation, member) = (Uuid::new_v4(), Uuid::new_v4());
-                let operation = Uuid::new_v4().to_string();
-                timeout(TIMEOUT, async {
-                    loop {
-                        let response = client
-                            .put(format!("http://{address}/api/v1/organisations/{organisation}"))
-                            .bearer_auth(token)
-                            .header("Operation-Id", &operation)
-                            .json(&json!({"name":"During a renewal rollout","firstOwnerId":member,"setup":null}))
-                            .send()
-                            .await
-                            .unwrap();
-                        let status = response.status();
-                        if status == 201 {
-                            break;
+                let mut longest = Duration::ZERO;
+                let mut refusals = Vec::new();
+                loop {
+                    let (organisation, member) = (Uuid::new_v4(), Uuid::new_v4());
+                    let operation = Uuid::new_v4().to_string();
+                    let started = Instant::now();
+                    let mut refused = false;
+                    let finished = timeout(TIMEOUT, async {
+                        loop {
+                            let after_final = settled.get();
+                            let response = client
+                                .put(format!("http://{address}/api/v1/organisations/{organisation}"))
+                                .bearer_auth(token)
+                                .header("Operation-Id", &operation)
+                                .json(&json!({"name":"During a renewal rollout","firstOwnerId":member,"setup":null}))
+                                .send()
+                                .await
+                                .unwrap();
+                            let status = response.status();
+                            if status == 201 {
+                                break after_final;
+                            }
+                            let hint = response
+                                .headers()
+                                .get("canaveral-leader")
+                                .and_then(|value| value.to_str().ok())
+                                .map(str::to_owned);
+                            let problem = response.text().await.unwrap();
+                            assert_eq!(status, 503, "{problem}");
+                            refused = true;
+                            if refusals.len() < 5 {
+                                refusals.push((after_final, hint, problem));
+                            }
+                            tokio::time::sleep(WRITE_INTERVAL).await;
                         }
-                        // A voter can still be applying the final configuration.
-                        // A stuck joint transition never makes this write succeed.
-                        assert_eq!(status, 503, "{}", response.text().await.unwrap());
-                        tokio::time::sleep(Duration::from_millis(100)).await;
+                    })
+                    .await
+                    .expect("control did not accept a write during the renewal rollout");
+                    let elapsed = started.elapsed();
+                    if refused {
+                        longest = longest.max(elapsed);
+                    } else {
+                        assert!(
+                            elapsed <= MAX_WRITE_REFUSAL,
+                            "write stalled for {elapsed:?}"
+                        );
                     }
-                }).await.expect("control did not accept a write during the renewal rollout");
+                    if finished {
+                        return (longest, refusals);
+                    }
+                    tokio::time::sleep(WRITE_INTERVAL).await;
+                }
             }
         };
-        write(leader.address).await;
+        write(leader.address, Rc::new(Cell::new(true))).await;
         timeout(TIMEOUT, async {
             loop {
                 if control.local_status().await["containerPlacement"]["reason"]
@@ -3056,11 +3092,88 @@ async fn grow_three_daemons(mixed: bool) {
             .collect::<Vec<_>>();
         let ports = [first, next[0], next[1]];
         let works = [&control, &hosts[0], &hosts[1]];
-        for (target, indices) in [
-            (Some(false), [1, 2, 0]),
-            (None, order),
-            (Some(false), order),
-            (None, order),
+        let exercise_voter_changes = |phase: &'static str| {
+            let (live, voters, control, control_set, follow, finalize, write) = (
+                &live,
+                &voters,
+                &control,
+                &control_set,
+                &follow,
+                &finalize,
+                &write,
+            );
+            async move {
+                // Keep the first daemon a voter so all probes enter at the same endpoint.
+                // Keep the demoted voter's CA so it can return as a learner.
+                let current_leader =
+                    wait_for_raft_leader(control, |leader| leader["nodeId"].is_string()).await;
+                let departing = voters[1..]
+                    .iter()
+                    .find(|voter| **voter != current_leader["nodeId"])
+                    .unwrap();
+                let without: Vec<_> = voters
+                    .iter()
+                    .filter(|voter| *voter != departing)
+                    .cloned()
+                    .collect();
+                let changes = [
+                    (
+                        "demote",
+                        json!({"Transition":{"voters":without,
+                        "departing":{(departing.as_str().unwrap()):{"RetainLearner":{"keep_ca":true}}}}}),
+                    ),
+                    (
+                        "promote",
+                        json!({"Transition":{"voters":voters,"departing":{}}}),
+                    ),
+                ];
+                let mut windows = [Duration::ZERO; 2];
+                for ((action, change), longest) in changes.into_iter().zip(&mut windows) {
+                    let before =
+                        wait_for_raft_leader(control, |leader| leader["term"].is_u64()).await;
+                    let expected = revision(control_set(live[0]).await);
+                    let op = Uuid::new_v4();
+                    let settled = Rc::new(Cell::new(false));
+                    let transition = async {
+                        let prepared = follow(
+                            live.clone(),
+                            op,
+                            json!({"action":"prepare","expectedRevision":expected,"change":change}),
+                        )
+                        .await;
+                        assert_eq!(prepared.status(), 200, "{}", prepared.text().await.unwrap());
+                        finalize(live.clone(), op, expected, false).await;
+                        settled.set(true);
+                    };
+                    let ((), (unavailable, refusals)) =
+                        tokio::join!(transition, write(live[0], settled.clone()));
+                    let after = control_set(live[0]).await;
+                    assert!(after["pending"].is_null(), "{after}");
+                    eprintln!(
+                        "seed {seed} {phase} {action}: longest write refusal {unavailable:?}, \
+                         Raft leader {} term {} before, final entry leader {} term {}, \
+                         refusals (after finalization, leader hint, problem): {refusals:?}",
+                        before["nodeId"],
+                        before["term"],
+                        after["current"]["leader"],
+                        after["current"]["term"]
+                    );
+                    assert!(
+                        unavailable <= MAX_WRITE_REFUSAL,
+                        "{phase} {action} refused writes for {unavailable:?}"
+                    );
+                    *longest = unavailable;
+                }
+                windows
+            }
+        };
+        let mut baseline: Option<[Duration; 2]> = None;
+        let mut longest = Duration::ZERO;
+        for (phase, target, indices) in [
+            ("set up explicit off", Some(false), [1, 2, 0]),
+            ("roll on", None, order),
+            ("roll off", Some(false), order),
+            ("roll back on", None, order),
         ] {
             for (step, index) in indices.into_iter().enumerate() {
                 let mut configured = modes.get();
@@ -3094,8 +3207,8 @@ async fn grow_three_daemons(mixed: bool) {
                     join,
                 ))
                 .await;
-                let status = control_set(live[0]).await;
-                write(live[0]).await;
+                control_set(live[0]).await;
+                write(live[0], Rc::new(Cell::new(true))).await;
 
                 timeout(TIMEOUT, async {
                     loop {
@@ -3125,51 +3238,32 @@ async fn grow_three_daemons(mixed: bool) {
                 })
                 .await
                 .expect("the leader did not report its renewal readiness");
-                // Keep the first daemon a voter so it can observe each change.
-                // Keep the demoted voter's CA so it can rejoin as a learner.
-                if (target.is_none() && step == 1) || target == Some(false) {
-                    let current_leader =
-                        wait_for_raft_leader(&control, |leader| leader["nodeId"].is_string()).await;
-                    let departing = voters[1..]
-                        .iter()
-                        .find(|voter| **voter != current_leader["nodeId"])
-                        .unwrap();
-                    let without: Vec<_> = voters
-                        .iter()
-                        .filter(|voter| *voter != departing)
-                        .cloned()
-                        .collect();
-                    let changes = [
-                        (
-                            revision(status),
-                            json!({"Transition":{"voters":without,
-                            "departing":{(departing.as_str().unwrap()):{"RetainLearner":{"keep_ca":true}}}}}),
-                        ),
-                        (
-                            Value::Null,
-                            json!({"Transition":{"voters":voters,"departing":{}}}),
-                        ),
-                    ];
-                    for (expected, change) in changes {
-                        let expected = if expected.is_null() {
-                            revision(control_set(live[0]).await)
-                        } else {
-                            expected
-                        };
-                        let op = Uuid::new_v4();
-                        let prepared = follow(
-                            live.clone(),
-                            op,
-                            json!({"action":"prepare","expectedRevision":expected,"change":change}),
-                        )
-                        .await;
-                        assert_eq!(prepared.status(), 200, "{}", prepared.text().await.unwrap());
-                        finalize(live.clone(), op, expected, false).await;
-                        write(live[0]).await;
+                if phase != "set up explicit off"
+                    && ((target.is_none() && step == 1) || target == Some(false))
+                {
+                    let windows = exercise_voter_changes(phase).await;
+                    let baseline = baseline.expect("all-off baseline was measured first");
+                    for (step, (trial, reference)) in windows.into_iter().zip(baseline).enumerate()
+                    {
+                        assert!(
+                            trial <= reference + BASELINE_NOISE,
+                            "{phase} voter change {step} refused writes for {trial:?}; \
+                             the all-off control was {reference:?}"
+                        );
+                        longest = longest.max(trial);
                     }
                 }
             }
+            if phase == "set up explicit off" {
+                assert!(modes.get().iter().all(|mode| *mode == Some(false)));
+                baseline = Some(exercise_voter_changes("all-off baseline").await);
+            }
         }
+        eprintln!(
+            "renewal order {order:?} seed {seed}: longest mixed-mode write refusal {longest:?}, \
+             all-off baseline {:?}",
+            baseline.unwrap()
+        );
         let current_leader = wait_for_raft_leader(&control, |leader| leader["term"].is_u64()).await;
         if current_leader["nodeId"] == voters[0] {
             leader.kill().await;
