@@ -555,29 +555,29 @@ fn joined_panel_pictures() {
         path
     });
     let mut images = Vec::new();
+    let panel = |appearance, scale| Snapshot {
+        route: render::detail("canvas").unwrap(),
+        appearance,
+        contrast: Contrast::Usual,
+        size: (1240, 800),
+        scale,
+        text_size: 100,
+        service: FakeService::Healthy,
+        steps: vec![Step::SelectManagedService],
+        panel: false,
+        logs: false,
+        session: FakeSession::SignedIn,
+        offline_logs: false,
+        machines: None,
+        projects: None,
+        blocks: 3,
+        reported: false,
+        vms: 0,
+        lone: false,
+        canvas_databases: false,
+    };
     for (appearance, name) in [(Appearance::Light, "light"), (Appearance::Dark, "dark")] {
-        let image = render(&Snapshot {
-            route: render::detail("canvas").unwrap(),
-            appearance,
-            contrast: Contrast::Usual,
-            size: (1240, 800),
-            scale: 2.,
-            text_size: 100,
-            service: FakeService::Healthy,
-            steps: vec![Step::SelectManagedService],
-            panel: false,
-            logs: false,
-            session: FakeSession::SignedIn,
-            offline_logs: false,
-            machines: None,
-            projects: None,
-            blocks: 3,
-            reported: false,
-            vms: 0,
-            lone: false,
-            canvas_databases: false,
-        })
-        .unwrap();
+        let image = render(&panel(appearance, 2.)).unwrap();
         assert_eq!(image.dimensions(), (2480, 1600));
         if let Some(output) = &output {
             image
@@ -587,6 +587,57 @@ fn joined_panel_pictures() {
         images.push(image);
     }
     assert_ne!(images[0], images[1]);
+
+    let Some(output) = std::env::var_os("CANAVERAL_PANEL_SNAPSHOTS").map(std::path::PathBuf::from)
+    else {
+        return;
+    };
+    std::fs::create_dir_all(&output).unwrap();
+    let save = |name, snapshot: &Snapshot| {
+        let image = render(snapshot).unwrap_or_else(|error| panic!("{name}: {error}"));
+        let scale = snapshot.scale as u32;
+        assert_eq!(
+            image.dimensions(),
+            (
+                u32::from(snapshot.size.0) * scale,
+                u32::from(snapshot.size.1) * scale
+            )
+        );
+        image.save(output.join(name)).unwrap();
+    };
+    for (appearance, name) in [(Appearance::Light, "light"), (Appearance::Dark, "dark")] {
+        for scale in [1., 2.] {
+            for tab in ["Deployments", "Variables", "Metrics", "Logs", "Settings"] {
+                let mut snapshot = panel(appearance, scale);
+                snapshot.canvas_databases = true;
+                match tab {
+                    "Logs" | "Metrics" => {
+                        snapshot.logs = tab == "Logs";
+                        snapshot.steps.push(Step::Click(tab.into()));
+                    }
+                    _ => snapshot.steps.push(Step::ClickTab(tab)),
+                }
+                let filename = format!("{}-{name}@{scale}x.png", tab.to_lowercase());
+                save(filename, &snapshot);
+            }
+            let mut narrow = panel(appearance, scale);
+            narrow.size = (720, 480);
+            narrow.text_size = 200;
+            narrow.steps = vec![
+                Step::Focus("Canvas".into()),
+                Step::SelectVolumeBlock,
+                Step::Press("l".into()),
+                Step::Press("delete".into()),
+                Step::SelectManagedService,
+                Step::Focus("Review changes".into()),
+            ];
+            save(format!("narrow-waiting-{name}@{scale}x.png"), &narrow);
+            narrow
+                .steps
+                .extend([Step::Focus("Close".into()), Step::Press("enter".into())]);
+            save(format!("narrow-back-{name}@{scale}x.png"), &narrow);
+        }
+    }
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]

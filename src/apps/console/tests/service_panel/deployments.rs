@@ -384,6 +384,7 @@ async fn losing_the_role_while_the_dialog_is_open_prevents_rollback(cx: &mut Tes
     let (window, shell) = open(cx, fixture.connection()).await;
     settle(cx);
     fixture.answer_no_choice();
+    fixture.answer_projects();
     fixture.answer_routes();
     for _ in 0..2 {
         fixture

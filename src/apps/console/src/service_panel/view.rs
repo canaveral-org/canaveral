@@ -1124,10 +1124,8 @@ impl ServicePanel {
         cx: &Context<Self>,
     ) -> AnyElement {
         let compact = low && kit::text_size::percent(cx) > 100;
-        // The frame puts its own title above a standalone service. When
-        // Logs fills the frame, the panel has the name instead.
-        let show_name = self.beside.is_some() || self.showing_logs(cx);
-        let title = known.filter(|_| show_name).map(|service| {
+        // The frame supplies the title on the service's own screen.
+        let title = known.filter(|_| self.beside.is_some()).map(|service| {
             let name = SharedString::from(service.spec.name.clone());
             div()
                 .id("name")

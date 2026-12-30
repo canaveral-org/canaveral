@@ -407,6 +407,16 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
                 // Only the shop answers for a service that is made, first
                 // without it.
                 if !creates && !shop.services.is_empty() {
+                    if snapshot
+                        .steps
+                        .iter()
+                        .any(|step| matches!(step, Step::Click(name) if name == "Metrics"))
+                    {
+                        fixture.api.reply(
+                            "getServiceMetrics",
+                            FakeResponse::new(200, snapshot.service.used()),
+                        );
+                    }
                     shop.answer_panel(&fixture, 0);
                 }
                 // A move is not saved, which is the only outcome that shows. The
@@ -644,7 +654,11 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             }
         }
     }
-    if snapshot.logs {
+    let opens_logs = snapshot
+        .steps
+        .iter()
+        .any(|step| matches!(step, Step::Click(name) if name == "Logs"));
+    if snapshot.logs && !opens_logs {
         if !snapshot.panel && matches!(snapshot.route, Route::ProjectCanvas(..)) {
             for action in [
                 Step::Press("tab".into()),
