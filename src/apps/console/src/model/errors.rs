@@ -1904,6 +1904,7 @@ fn known(code: &ErrorCode) -> Option<Wording> {
         ),
         // Connecting to a service from this computer.
         ClientDeviceRequired => w("This connection requires a client device.", "Update the Console and try again."),
+        ClientDeviceLimit => w("This account has reached its client device limit.", "Remove a device first."),
         ClientDeviceSignIn => w("This device needs a fresh sign-in.", "Sign in again before connecting."),
         ClientDeviceRevoked => w("This device can no longer connect.", "Sign in again to enrol this device."),
         ClientHistoryUnavailable => w("The control node cannot record this connection.", "Try again or ask an operator to check the connection journal."),

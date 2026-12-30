@@ -153,7 +153,7 @@ enum Source {
     /// Settings, resolved when the session starts.
     Settings(Settings),
     Given {
-        client: CanaveralClient,
+        client: Box<CanaveralClient>,
         store: SessionStore,
         profile: Option<(ProfileStore, ProfileName)>,
     },
@@ -202,7 +202,7 @@ impl Connection {
     /// tests. There are no profile changes to poll.
     pub fn new(client: CanaveralClient, store: SessionStore) -> Self {
         Self::with_source(Source::Given {
-            client,
+            client: Box::new(client),
             store,
             profile: None,
         })
@@ -212,7 +212,7 @@ impl Connection {
     /// Console follows.
     pub fn profile(client: CanaveralClient, profiles: ProfileStore, name: ProfileName) -> Self {
         Self::with_source(Source::Given {
-            client,
+            client: Box::new(client),
             store: profiles.session(&name),
             profile: Some((profiles, name)),
         })
@@ -332,7 +332,7 @@ impl Connection {
                     profile,
                     generation,
                     opened: Ok(Opened {
-                        client,
+                        client: *client,
                         store,
                         address,
                         ca_certificate: None,

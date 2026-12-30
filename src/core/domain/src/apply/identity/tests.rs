@@ -2578,11 +2578,11 @@ fn an_idle_projects_client_history_is_pruned_at_the_retention_limit() {
 }
 
 #[test]
-fn the_client_history_limit_discards_the_oldest_row() {
+fn the_client_history_limit_discards_from_the_largest_share() {
     let mut world = world();
     crate::apply::advance_fixture_clock(&mut world.tx, AT).unwrap();
     let principal = ClientHistoryPrincipal::Account(world.accounts[&Who::Member]);
-    let rows = (1..=CLIENT_HISTORY_CAP + 1)
+    let mut rows = (1..=CLIENT_HISTORY_CAP + 1)
         .map(|id| ClientHistoryRow {
             id: Uuid::from_u128(id as u128),
             project: PROJECT,
@@ -2598,6 +2598,7 @@ fn the_client_history_limit_discards_the_oldest_row() {
             attempts: None,
         })
         .collect::<Vec<_>>();
+    rows[0].principal = ClientHistoryPrincipal::Account(world.accounts[&Who::Owner]);
     for batch in rows.chunks(CLIENT_HISTORY_BATCH) {
         assert_eq!(
             device_command(
@@ -2615,8 +2616,12 @@ fn the_client_history_limit_discards_the_oldest_row() {
         .unwrap()
         .unwrap();
     assert_eq!(index.positions.len(), CLIENT_HISTORY_CAP);
-    assert_eq!(index.discarded_through, Some(rows[0].position()));
-    assert_eq!(index.positions[0], rows[1].position());
+    assert_eq!(index.discarded_through, None);
+    assert!(index.evicted.contains(&rows[1].position()));
+    assert_eq!(
+        index.positions[..2],
+        [rows[0].position(), rows[2].position()]
+    );
     for (who, truncated) in [(Who::Member, true), (Who::Owner, false)] {
         let query = QueryKind::ClientHistory {
             project: PROJECT,
@@ -2628,8 +2633,97 @@ fn the_client_history_limit_discards_the_oldest_row() {
             panic!("personal history");
         };
         assert_eq!(page.history_truncated, truncated);
+        if who == Who::Owner {
+            assert_eq!(page.items, vec![rows[0].clone()]);
+        }
     }
     assert!(index
         .omitted_people
         .contains_key(&world.accounts[&Who::Member]));
+}
+
+#[test]
+fn a_conflicting_attempt_does_not_discard_valid_history_in_the_same_batch() {
+    let mut world = world();
+    crate::apply::advance_fixture_clock(&mut world.tx, AT).unwrap();
+    let attempt = ClientHistoryRow {
+        id: id(6062),
+        project: PROJECT,
+        principal: ClientHistoryPrincipal::Account(world.accounts[&Who::Member]),
+        device_id: None,
+        service_id: id(6080),
+        port: "http".into(),
+        started_at: 960,
+        ended_at: Some(961),
+        bytes_from_client: 0,
+        bytes_to_client: 0,
+        end_reason: Some("client_connection_refused".into()),
+        attempts: std::num::NonZeroU64::new(1),
+    };
+    let conflict = ClientHistoryRow {
+        attempts: std::num::NonZeroU64::new(2),
+        ..attempt.clone()
+    };
+    let valid = ClientHistoryRow {
+        id: id(6063),
+        ..attempt.clone()
+    };
+    let put = |world: &mut World, rows| {
+        device_command(
+            world,
+            Actor::Internal,
+            Mutation::RecordClientHistory { rows },
+            AT,
+        )
+    };
+    assert_eq!(put(&mut world, vec![attempt.clone()]), Applied::Empty);
+    assert_eq!(
+        put(&mut world, vec![conflict, valid.clone()]),
+        Applied::Empty
+    );
+    let load =
+        |id| records::get(&world.tx, records::ClientHistoryRowKey::new(PROJECT, id)).unwrap();
+    assert_eq!(load(attempt.id), Some(attempt));
+    assert_eq!(load(valid.id), Some(valid));
+}
+
+#[test]
+fn client_device_limit_asks_the_person_to_remove_a_device() {
+    let mut world = world();
+    let account = world.accounts[&Who::Member];
+    crate::apply::advance_fixture_clock(&mut world.tx, AT).unwrap();
+    for number in 80..80 + MAX_CLIENT_DEVICES as u8 {
+        let session = world.sign_in(account, number);
+        assert_eq!(
+            device_command(
+                &mut world,
+                session,
+                bind_device(device_proof(number), true),
+                AT
+            ),
+            Applied::Empty
+        );
+    }
+    let session = world.sign_in(account, 120);
+    let bind = bind_device(device_proof(120), true);
+    assert_eq!(
+        device_command(&mut world, session, bind.clone(), AT),
+        Applied::Rejected(ErrorCode::ClientDeviceLimit)
+    );
+    assert_eq!(
+        device_command(
+            &mut world,
+            session,
+            Mutation::RemoveClientDevice {
+                account_id: None,
+                device_id: device_proof(80).id,
+            },
+            AT
+        ),
+        Applied::Empty
+    );
+    assert_eq!(
+        device_command(&mut world, session, bind, AT),
+        Applied::Empty
+    );
 }

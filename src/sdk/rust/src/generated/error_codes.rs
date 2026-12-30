@@ -54,6 +54,8 @@ pub enum ErrorCode {
     ClientConnectionRefused,
     /// `client_copy_lost`
     ClientCopyLost,
+    /// `client_device_limit`
+    ClientDeviceLimit,
     /// `client_device_required`
     ClientDeviceRequired,
     /// `client_device_revoked`
@@ -445,6 +447,7 @@ impl ErrorCode {
         Self::ClientConnectionLimit,
         Self::ClientConnectionRefused,
         Self::ClientCopyLost,
+        Self::ClientDeviceLimit,
         Self::ClientDeviceRequired,
         Self::ClientDeviceRevoked,
         Self::ClientDeviceSignIn,
@@ -653,6 +656,7 @@ impl ErrorCode {
             Self::ClientConnectionLimit => "client_connection_limit",
             Self::ClientConnectionRefused => "client_connection_refused",
             Self::ClientCopyLost => "client_copy_lost",
+            Self::ClientDeviceLimit => "client_device_limit",
             Self::ClientDeviceRequired => "client_device_required",
             Self::ClientDeviceRevoked => "client_device_revoked",
             Self::ClientDeviceSignIn => "client_device_sign_in",
@@ -864,6 +868,7 @@ impl From<&str> for ErrorCode {
             "client_connection_limit" => Self::ClientConnectionLimit,
             "client_connection_refused" => Self::ClientConnectionRefused,
             "client_copy_lost" => Self::ClientCopyLost,
+            "client_device_limit" => Self::ClientDeviceLimit,
             "client_device_required" => Self::ClientDeviceRequired,
             "client_device_revoked" => Self::ClientDeviceRevoked,
             "client_device_sign_in" => Self::ClientDeviceSignIn,

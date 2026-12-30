@@ -2,13 +2,16 @@
 
 use super::{records::*, *};
 use crate::client_history::{CLIENT_HISTORY_BATCH, CLIENT_HISTORY_CAP, CLIENT_HISTORY_DAYS};
-use std::collections::BTreeMap;
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, BTreeSet, VecDeque},
+};
 
 pub(in crate::apply) fn prepare(reader: &impl Reader, command: &CommandV2) -> Decision<Plan> {
     let Mutation::RecordClientHistory { rows } = &command.mutation else {
         return Err(StoreError::Corrupt.into());
     };
-    if rows.is_empty() || rows.len() > CLIENT_HISTORY_BATCH || rows.iter().any(|row| !row.valid()) {
+    if rows.is_empty() || rows.len() > CLIENT_HISTORY_BATCH {
         return Err(ErrorCode::InvalidRequest.into());
     }
     let now = super::super::maintenance::clock(reader)?.at;
@@ -16,7 +19,7 @@ pub(in crate::apply) fn prepare(reader: &impl Reader, command: &CommandV2) -> De
         return Err(ErrorCode::ServiceClockUnavailable.into());
     }
     let mut projects = BTreeMap::<ProjectScope, Vec<_>>::new();
-    for row in rows {
+    for row in rows.iter().filter(|row| row.valid()) {
         projects.entry(row.project).or_default().push(row);
     }
     let mut plan = Plan::new(Applied::Empty);
@@ -28,7 +31,9 @@ pub(in crate::apply) fn prepare(reader: &impl Reader, command: &CommandV2) -> De
         let floor = now.saturating_sub(CLIENT_HISTORY_DAYS);
         for row in new {
             let position = row.position();
-            if position.at <= floor || index.discarded_through.is_some_and(|last| position <= last)
+            if position.at <= floor
+                || index.discarded_through.is_some_and(|last| position <= last)
+                || index.evicted.contains(&position)
             {
                 continue;
             }
@@ -45,7 +50,9 @@ pub(in crate::apply) fn prepare(reader: &impl Reader, command: &CommandV2) -> De
                     || old.started_at != row.started_at
                     || old.attempts != row.attempts
                 {
-                    return Err(ErrorCode::OperationConflict.into());
+                    // Keep the first committed facts for this receipt. One inconsistent
+                    // retry must not block other receipts in the same journal batch.
+                    continue;
                 }
                 // A replay of an open observation cannot undo the close.
                 if old.ended_at.is_some() {
@@ -54,29 +61,89 @@ pub(in crate::apply) fn prepare(reader: &impl Reader, command: &CommandV2) -> De
             } else {
                 let position_index = index.positions.binary_search(&position).unwrap_err();
                 index.positions.insert(position_index, position);
+                index.retained_principals.insert(row.id, row.principal);
             }
             pending.insert(row.id, row.clone());
         }
-        let excess = (index.positions.len().saturating_sub(CLIENT_HISTORY_CAP))
-            .max(index.positions.partition_point(|entry| entry.at <= floor));
-        let omitted: Vec<_> = index.positions.drain(..excess).collect();
-        for position in omitted {
-            index.discarded_through = Some(position);
+        let expired = index.positions.partition_point(|entry| entry.at <= floor);
+        let expired: Vec<_> = index.positions.drain(..expired).collect();
+        if let Some(position) = expired.last() {
+            index.discarded_through = Some(*position);
+        }
+        let evicted = evict(reader, project, &mut index)?;
+        for position in expired.into_iter().chain(evicted) {
             let key = ClientHistoryRowKey::new(project, position.id);
-            let row = match pending.remove(&position.id) {
-                Some(row) => row,
-                None => records::get(reader, key)?.ok_or(StoreError::Corrupt)?,
+            let principal = match index.retained_principals.remove(&position.id) {
+                Some(principal) => principal,
+                None => {
+                    records::get(reader, key)?
+                        .ok_or(StoreError::Corrupt)?
+                        .principal
+                }
             };
-            index.mark_omitted(row.principal, now);
+            pending.remove(&position.id);
+            index.mark_omitted(principal, now);
             records::stage_prune(&mut plan, key);
         }
         index.trim_omitted(floor);
+        index.trim_evicted(floor);
         for (id, row) in pending {
             records::stage(&mut plan, ClientHistoryRowKey::new(project, id), row);
         }
         records::stage(&mut plan, index_key, index);
     }
     Ok(plan)
+}
+
+/// Drop from the largest retained share. With equal shares, take the oldest
+/// row first. The retained index is capped, and the ordering changes only for
+/// the principal whose oldest row was removed.
+fn evict(
+    reader: &impl Reader,
+    project: ProjectScope,
+    index: &mut ClientHistoryIndex,
+) -> StorageResult<BTreeSet<ClientHistoryPosition>> {
+    let excess = index.positions.len().saturating_sub(CLIENT_HISTORY_CAP);
+    if excess == 0 {
+        return Ok(BTreeSet::new());
+    }
+    let mut by_principal = BTreeMap::<_, VecDeque<_>>::new();
+    for position in &index.positions {
+        // Older indexes have no principal cache. Read each missing entry once.
+        let principal = match index.retained_principals.entry(position.id) {
+            std::collections::btree_map::Entry::Occupied(entry) => *entry.get(),
+            std::collections::btree_map::Entry::Vacant(entry) => *entry.insert(
+                records::get(reader, ClientHistoryRowKey::new(project, position.id))?
+                    .ok_or(StoreError::Corrupt)?
+                    .principal,
+            ),
+        };
+        by_principal
+            .entry(principal)
+            .or_default()
+            .push_back(*position);
+    }
+    let mut order = by_principal
+        .iter()
+        .map(|(principal, positions)| (Reverse(positions.len()), positions[0], *principal))
+        .collect::<BTreeSet<_>>();
+    let mut removed = BTreeSet::new();
+    for _ in 0..excess {
+        let (_, oldest, principal) = order.pop_first().ok_or(StoreError::Corrupt)?;
+        removed.insert(oldest);
+        let positions = by_principal
+            .get_mut(&principal)
+            .ok_or(StoreError::Corrupt)?;
+        positions.pop_front();
+        if let Some(next) = positions.front() {
+            order.insert((Reverse(positions.len()), *next, principal));
+        }
+    }
+    index
+        .positions
+        .retain(|position| !removed.contains(position));
+    index.evicted.extend(&removed);
+    Ok(removed)
 }
 
 pub(in crate::apply) fn read(
@@ -114,6 +181,7 @@ pub(in crate::apply) fn read(
         .get(&account)
         .is_some_and(|at| *at > floor);
     let known_omission = index.discarded_through.is_some()
+        || !index.evicted.is_empty()
         || index
             .positions
             .first()
@@ -172,15 +240,21 @@ pub(in crate::apply) fn prune(
         let row_key = ClientHistoryRowKey::new(project, position.id);
         let row = records::get(tx, row_key)?.ok_or(StoreError::Corrupt)?;
         index.mark_omitted(row.principal, now);
+        index.retained_principals.remove(&position.id);
         records::prune_now(tx, row_key)?;
     }
-    let before = index.omitted_people.len();
+    let before = (index.omitted_people.len(), index.evicted.len());
     index.trim_omitted(floor);
-    if expired > 0 || before != index.omitted_people.len() {
+    index.trim_evicted(floor);
+    if expired > 0 || before != (index.omitted_people.len(), index.evicted.len()) {
         tx.put(
             RecordKey::ClientHistoryIndex(project),
             Record::ClientHistoryIndex(index.clone()),
         )?;
     }
-    Ok(!index.positions.is_empty() || !index.omitted_people.is_empty())
+    Ok(
+        !index.positions.is_empty()
+            || !index.omitted_people.is_empty()
+            || !index.evicted.is_empty(),
+    )
 }

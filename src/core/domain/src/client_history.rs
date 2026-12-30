@@ -1,13 +1,13 @@
 use canaveral_domain_foundation::{ProjectScope, Timestamp};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 pub const CLIENT_HISTORY_DAYS: Timestamp = 90 * 24 * 60 * 60;
 pub const CLIENT_HISTORY_CAP: usize = 10_000;
 pub const CLIENT_HISTORY_BATCH: usize = 128;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "id", rename_all = "snake_case")]
 pub enum ClientHistoryPrincipal {
     Account(Uuid),
@@ -95,6 +95,10 @@ pub struct ClientHistoryIndex {
     pub discarded_through: Option<ClientHistoryPosition>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub omitted_people: BTreeMap<Uuid, Timestamp>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) retained_principals: BTreeMap<Uuid, ClientHistoryPrincipal>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) evicted: BTreeSet<ClientHistoryPosition>,
 }
 
 impl ClientHistoryIndex {
@@ -120,10 +124,19 @@ impl ClientHistoryIndex {
         }
     }
 
+    pub(crate) fn trim_evicted(&mut self, floor: Timestamp) {
+        self.evicted.retain(|position| position.at > floor);
+        while self.evicted.len() > CLIENT_HISTORY_CAP {
+            self.evicted.pop_first();
+        }
+    }
+
     pub(crate) fn valid(&self) -> bool {
         let valid = |position: &ClientHistoryPosition| position.at != 0 && !position.id.is_nil();
         self.positions.len() <= CLIENT_HISTORY_CAP
             && self.omitted_people.len() <= CLIENT_HISTORY_CAP
+            && self.retained_principals.len() <= self.positions.len()
+            && self.evicted.len() <= CLIENT_HISTORY_CAP
             && self
                 .omitted_people
                 .iter()

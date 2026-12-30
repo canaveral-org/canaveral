@@ -129,7 +129,7 @@ pub(in crate::apply) fn prepare(
                     }
                     rows.retain(|row| row.device.expires_at > now);
                     if rows.len() >= MAX_CLIENT_DEVICES {
-                        return Err(ErrorCode::RateLimited.into());
+                        return Err(ErrorCode::ClientDeviceLimit.into());
                     }
                     let index = rows.partition_point(|row| row.device.id < proof.id);
                     rows.insert(

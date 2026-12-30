@@ -41,6 +41,7 @@ struct Api {
     /// The Authorization header and port name of each connection.
     seen: Arc<Mutex<Vec<(String, String)>>>,
     reject_existing_device: Arc<Mutex<bool>>,
+    device_limit_reached: Arc<Mutex<bool>>,
     device_binds: Arc<Mutex<Vec<(String, bool)>>>,
 }
 
@@ -63,7 +64,12 @@ fn service(name: &str, ports: Value) -> Value {
 }
 
 fn problem(status: u16, code: &str) -> Response {
-    let body = json!({"type": "about:blank", "title": code, "status": status, "code": code});
+    let title = if code == "client_device_limit" {
+        "Remove a device first"
+    } else {
+        code
+    };
+    let body = json!({"type": "about:blank", "title": title, "status": status, "code": code});
     let kind = [(header::CONTENT_TYPE, "application/problem+json")];
     (
         StatusCode::from_u16(status).unwrap(),
@@ -146,6 +152,9 @@ impl Fixture {
                     let name = body["name"].as_str().unwrap().to_owned();
                     let new = body["newRegistration"].as_bool().unwrap();
                     api.device_binds.lock().unwrap().push((name, new));
+                    if new && *api.device_limit_reached.lock().unwrap() {
+                        return problem(409, "client_device_limit");
+                    }
                     if !new && *api.reject_existing_device.lock().unwrap() {
                         return problem(401, "client_device_revoked");
                     }
@@ -477,4 +486,15 @@ async fn connect_reenrols_once_when_a_saved_device_was_removed() {
             ("Renamed computer".into(), true),
         ]
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn connect_explains_the_client_device_limit() {
+    let ports = json!([{"name": "http", "port": 80, "clients": true}]);
+    let fixture = Fixture::start(vec![service("web", ports)]).await;
+    *fixture.api.device_limit_reached.lock().unwrap() = true;
+    let (exit, problem) = fixture.failure(&["web"]).await;
+    assert_eq!(exit, 5);
+    assert_eq!(problem["code"], "client_device_limit");
+    assert_eq!(problem["title"], "Remove a device first");
 }

@@ -375,6 +375,7 @@
     {"version":"1","outcome":{"kind":"rejected","value":"client_port_closed"}},
     {"version":"1","outcome":{"kind":"rejected","value":"client_history_unavailable"}},
     {"version":"1","outcome":{"kind":"rejected","value":"client_device_required"}},
+    {"version":"1","outcome":{"kind":"rejected","value":"client_device_limit"}},
     {"version":"1","outcome":{"kind":"rejected","value":"client_device_sign_in"}},
     {"version":"1","outcome":{"kind":"rejected","value":"client_device_revoked"}},
     {"version":"1","outcome":{"kind":"rejected","value":"client_no_healthy_copy"}},

@@ -457,7 +457,8 @@
                         "volume_moving",
                         "volume_move_refused",
                         "volume_move_finished",
-                        "no_eligible_node"
+                        "no_eligible_node",
+                        "client_device_limit"
                       ]
                     },
                     "status": {
@@ -5017,6 +5018,7 @@
           "priority_level_not_allowed",
           "client_port_closed",
           "client_history_unavailable",
+          "client_device_limit",
           "client_device_required",
           "client_device_sign_in",
           "client_device_revoked",
@@ -30915,7 +30917,7 @@
     },
     "/organisations/{organisationId}/projects/{projectId}/services/{resourceId}/ports/{portName}/connect": {
       "get": {
-        "description": "For a signed-in person, negotiate canaveral.connect.device.v1 and send the bound\ndevice ID and token separated by one space in Canaveral-Client-Device. A project\nkey uses canaveral.connect.v1 and does not send a device credential.\nEach WebSocket carries one TCP connection to one\nhealthy copy of exactly this service, on a port whose clients field is true. The API\nchecks access, picks a copy and connects to it before it accepts the upgrade, so\nevery refusal is a plain HTTP problem: client_port_closed, client_no_healthy_copy,\nclient_host_unreachable, client_connection_refused or client_connection_limit.\nA project member reaches only a service that the project shows to its members. Any\nother service is not_found to them.\n\nA Canaveral-Connect-Probe header with value 1 checks reachability. It returns\nan open event and closes without forwarding application traffic or recording\na connection in history.\n\nThere is no first request. An open event confirms readiness. Binary frames contain\nbetween 1 and 32768 bytes and must fit within available send credit. A half_close\nevent ends only its sender's direction. A close control cancels the connection, and a\nclose event reports that both directions ended.\n\nThe connection ends as soon as the caller may no longer use the port, the port or the\nservice goes, or the copy is no longer healthy. A problem frame then precedes Close.\nCode 4400 means correct the framing. Codes 4401, 4403 and 4404 mean stop. Code 1013\nmeans open a new connection, which can reach another copy. A connection cannot be\nresumed. The server sends pings and closes a connection that stops answering them.\n",
+        "description": "For a signed-in person, negotiate canaveral.connect.device.v1 and send the bound\ndevice ID and token separated by one space in Canaveral-Client-Device. A project\nkey uses canaveral.connect.v1 and does not send a device credential.\nEach WebSocket carries one TCP connection to one\nhealthy copy of exactly this service, on a port whose clients field is true. The API\nchecks access, picks a copy and connects to it before it accepts the upgrade, so\nevery refusal is a plain HTTP problem: client_port_closed, client_no_healthy_copy,\nclient_host_unreachable, client_connection_refused or client_connection_limit.\nA project member reaches only a service that the project shows to its members. Any\nother service is not_found to them.\n\nThere is no first request. An open event confirms readiness. Binary frames contain\nbetween 1 and 32768 bytes and must fit within available send credit. A half_close\nevent ends only its sender's direction. A close control cancels the connection, and a\nclose event reports that both directions ended.\n\nThe connection ends as soon as the caller may no longer use the port, the port or the\nservice goes, or the copy is no longer healthy. A problem frame then precedes Close.\nCode 4400 means correct the framing. Codes 4401, 4403 and 4404 mean stop. Code 1013\nmeans open a new connection, which can reach another copy. A connection cannot be\nresumed. The server sends pings and closes a connection that stops answering them.\n",
         "operationId": "connectService",
         "parameters": [
           {

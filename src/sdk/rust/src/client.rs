@@ -546,7 +546,6 @@ impl<R> Call<R> {
             headers,
             authorization: self.client.credentials.authorization(),
             client_device: None,
-            service_probe: false,
             body: self
                 .json_body()
                 .map(|body| Zeroizing::new(body.to_string().into_bytes())),

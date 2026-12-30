@@ -173,19 +173,6 @@ pub(in crate::api) async fn upgrade<S: Store + 'static>(
     if !ws.requested_protocols().any(|value| value == protocol) {
         return Err(ErrorCode::UpgradeRequired.into());
     }
-    let probe = if matches!(wanted.way, Way::Port(_)) {
-        match auth::single_header(
-            &parts.headers,
-            "canaveral-connect-probe",
-            ErrorCode::InvalidRequest,
-        )? {
-            Some("1") => true,
-            None => false,
-            Some(_) => return Err(ErrorCode::InvalidRequest.into()),
-        }
-    } else {
-        false
-    };
     let changes = state.config.change_signal.subscribe();
     let (target, use_due) = wanted.target(&state).await?;
     let admitted = state
@@ -231,23 +218,12 @@ pub(in crate::api) async fn upgrade<S: Store + 'static>(
         match open(relay.as_deref(), state.client_connections.turn(), &target).await {
             Ok(stream) => stream,
             Err(error) => {
-                if let Some((journal, row)) = history.filter(|_| !probe) {
+                if let Some((journal, row)) = history {
                     journal.refuse(row, error.code()).await;
                 }
                 return Err(error.into());
             }
         };
-    if probe {
-        // The relay established the backend connection. No application frames
-        // travel on a preflight socket, and no stream is handed to the caller.
-        drop(tunnel);
-        return Ok(ws
-            .protocols([protocol])
-            .on_upgrade(|mut socket| async move {
-                let _ = socket.send(text(&Event::Open)).await;
-                let _ = socket.close().await;
-            }));
-    }
     if let Some(proof) = wanted.device.filter(|_| use_due) {
         state
             .propose(CommandV2 {

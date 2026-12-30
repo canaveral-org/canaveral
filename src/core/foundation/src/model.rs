@@ -345,6 +345,7 @@ errors! {
     ClientPortClosed => ("client_port_closed", 403, "This port is not open to clients"),
     ClientHistoryUnavailable => ("client_history_unavailable", 503, "Connection history is unavailable on this control node"),
     ClientDeviceRequired => ("client_device_required", 426, "Update this client to connect with an enrolled device"),
+    ClientDeviceLimit => ("client_device_limit", 409, "Remove a device first"),
     ClientDeviceSignIn => ("client_device_sign_in", 401, "Sign in again before using this device"),
     ClientDeviceRevoked => ("client_device_revoked", 401, "Sign in again to enrol this device"),
     ClientNoHealthyCopy => ("client_no_healthy_copy", 503, "No healthy copy is running"),

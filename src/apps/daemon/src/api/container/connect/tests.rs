@@ -387,6 +387,18 @@ async fn a_refusal_is_a_plain_problem_before_the_upgrade() {
         job.failed(OpenFailure::Refused);
     });
     assert_eq!(answer, (502, "client_connection_refused".into()));
+    let reasons = history_receipts(&fixture)
+        .into_iter()
+        .filter_map(|row| row.end_reason)
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(
+        reasons,
+        [
+            "client_no_healthy_copy".to_owned(),
+            "client_connection_refused".to_owned()
+        ]
+        .into()
+    );
 
     let mut other = fixture.request();
     other.headers_mut().insert(
@@ -715,7 +727,7 @@ async fn a_real_stream_refreshes_its_device_and_replicates_its_receipt() {
 }
 
 #[tokio::test]
-async fn an_initial_probe_never_opens_an_audited_stream() {
+async fn a_legacy_probe_header_cannot_bypass_history() {
     let fixture = Fixture::start(Ok(target(vec![copy(0)]))).await;
     let mut request = fixture.request();
     request
@@ -729,11 +741,27 @@ async fn an_initial_probe_never_opens_an_audited_stream() {
     });
     let mut client = client.unwrap().0;
     assert_eq!(event(&mut client).await, json!({"type": "open"}));
-    assert_eq!(host.read(&mut [0; 1]).await.unwrap(), 0);
-    assert_eq!(
-        std::fs::read_dir(fixture.journal_directory.path().join("history"))
-            .unwrap()
-            .count(),
-        0
-    );
+    client
+        .send(tungstenite::Message::Binary(vec![9].into()))
+        .await
+        .unwrap();
+    let mut byte = [0];
+    timeout(Duration::from_secs(2), host.read_exact(&mut byte))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(byte, [9]);
+    let receipts = history_receipts(&fixture);
+    assert_eq!(receipts.len(), 1);
+    assert_eq!(receipts[0].service_id, service().id);
+    assert!(receipts[0].attempts.is_none());
+}
+
+fn history_receipts(fixture: &Fixture) -> Vec<ClientHistoryRow> {
+    std::fs::read_dir(fixture.journal_directory.path().join("history"))
+        .unwrap()
+        .map(|entry| {
+            serde_json::from_slice(&std::fs::read(entry.unwrap().path()).unwrap()).unwrap()
+        })
+        .collect()
 }
