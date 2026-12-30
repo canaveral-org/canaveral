@@ -63,7 +63,7 @@ async fn renewal_starts_with_every_voter_and_keeps_quorum_after_restarts() {
             // Both surviving voters must be able to renew in a fresh term,
             // even though one of them may not have witnessed the first round.
             cut(&group, 0, true);
-            tokio::time::advance(Duration::from_secs(95)).await;
+            tokio::time::sleep(Duration::from_secs(95)).await;
             let new = group.leader(0).await;
             assert_eq!(
                 tokio::time::timeout(Duration::from_secs(2), ready(group.node(new)))
@@ -120,7 +120,7 @@ async fn renewal_witness_survives_reopen_but_does_not_follow_a_file_copy() {
             node_id: owner.node_id,
             epoch: owner.epoch,
         },
-        group.options(0),
+        group.restart_options(0).await,
     )
     .await
     .unwrap();
