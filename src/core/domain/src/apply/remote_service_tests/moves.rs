@@ -140,8 +140,9 @@ impl Cluster {
         next
     }
 
-    pub(super) fn step(&mut self, action: RemotePlacement) {
+    pub(super) fn step(&mut self, action: RemotePlacement) -> bool {
         let label = format!("{action:?}");
+        let offering = matches!(&action, RemotePlacement::Offer { .. });
         let attempted_move = match &action {
             RemotePlacement::Move { object, next } => Some((*object, *next)),
             _ => None,
@@ -155,8 +156,16 @@ impl Cluster {
                     "the planner repeats a rejected move without a state change: {label}: {code:?}"
                 );
             }
-            assert_eq!(code, ErrorCode::PermanentBusy, "{label}");
+            // A reservation survives the host losing authority. Try its offer
+            // again on a later pass, after the host has had a chance to report.
+            assert!(
+                code == ErrorCode::PermanentBusy
+                    || (offering && code == ErrorCode::PermanentReportAuthority),
+                "{label}: {code:?}"
+            );
+            return false;
         }
+        true
     }
 
     /// One controller pass over every service, as `PlacementReconciler`.
@@ -173,6 +182,15 @@ impl Cluster {
             panic!("no reconcile page")
         };
         for item in items {
+            if matches!(
+                item.object.collection,
+                Collection::Permanent {
+                    resource_kind: PermanentKind::Route,
+                    ..
+                }
+            ) {
+                continue;
+            }
             let next = self.next_move(item.object);
             assert!(item.moving || next.is_none(), "{next:?} would be missed");
             if let Some(next) = next {
@@ -264,8 +282,7 @@ impl Cluster {
                     ledger_revision,
                 },
             };
-            self.step(action);
-            return true;
+            return self.step(action);
         }
     }
 
@@ -331,7 +348,11 @@ impl Cluster {
                         _ if work.images.is_empty() || deleting => Some(RemoteResult::Absent),
                         None => Some(RemoteResult::Accepted),
                         // It never comes up, so there is nothing to report.
-                        Some(RemoteResult::Accepted) if broken || waiting => None,
+                        Some(RemoteResult::Accepted | RemoteResult::Downloading { .. })
+                            if broken || waiting =>
+                        {
+                            None
+                        }
                         Some(RemoteResult::Started | RemoteResult::Probe { .. }) if crashed => {
                             Some(RemoteResult::Exited {
                                 container: 0,
@@ -354,7 +375,11 @@ impl Cluster {
                                 }
                             })
                         }
-                        Some(RemoteResult::Accepted | RemoteResult::Started) => {
+                        Some(
+                            RemoteResult::Accepted
+                            | RemoteResult::Downloading { .. }
+                            | RemoteResult::Started,
+                        ) => {
                             self.started_at.entry(permit).or_insert(now);
                             Some(RemoteResult::Started)
                         }
@@ -391,7 +416,7 @@ impl Cluster {
         }
     }
 
-    fn report(&mut self, work: PermanentWork, result: RemoteResult) {
+    pub(super) fn report(&mut self, work: PermanentWork, result: RemoteResult) {
         let sequence = container::progress(&OwnerView::reader(&self.tx), work.object, work.replica)
             .unwrap()
             .filter(|progress| progress.work == work)

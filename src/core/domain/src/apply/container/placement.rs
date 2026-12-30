@@ -639,6 +639,180 @@ pub(in crate::apply) fn fits_on(
     ))
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(in crate::apply) enum ReleaseRoom {
+    Available,
+    Unavailable,
+    Unknown,
+}
+
+/// Check room for a stack update, counting returned reservations for a stop-first change.
+pub(in crate::apply) fn release_room(
+    reader: &impl Reader,
+    object: Object,
+    earlier: Option<&PermanentResource>,
+    spec: &PermanentSpec,
+    stopped_writers: &[Object],
+) -> Decision<ReleaseRoom> {
+    if spec.stopped() {
+        return Ok(ReleaseRoom::Available);
+    }
+    let Some(earlier) = earlier else {
+        let project = object.collection.project().ok_or(StoreError::Corrupt)?;
+        let candidate =
+            permanent::new_permanent(object, project, spec.clone(), PermanentManager::Direct);
+        return release_copies_fit(reader, &candidate, stopped_writers);
+    };
+    if earlier.spec.stopped() || permanent::release_requires_stop(&earlier.spec, spec) {
+        let mut candidate = earlier.clone();
+        candidate.spec = spec.clone();
+        let mut returning = stopped_writers.to_vec();
+        returning.push(object);
+        return release_copies_fit(reader, &candidate, &returning);
+    }
+    if earlier.spec.replica_count() < 2
+        || spec.replica_count() < 2
+        || !earlier.spec.volume_ids().is_empty()
+        || !spec.volume_ids().is_empty()
+        || permanent::same_copies(&earlier.spec, spec)
+    {
+        return Ok(ReleaseRoom::Available);
+    }
+    let mut candidate = earlier.clone();
+    candidate.spec = spec.clone();
+    let Some(slot) = moves::free_slot(reader, object, earlier)? else {
+        return Ok(ReleaseRoom::Unavailable);
+    };
+    if !permanent::quota_allows_one_more(reader, &environment::Quota, &candidate)? {
+        return Ok(ReleaseRoom::Unavailable);
+    }
+    let selection = place_with_settings(
+        reader,
+        &environment::Holds,
+        object,
+        slot,
+        earlier,
+        &candidate,
+        Gate::Committed,
+        true,
+        true,
+    )?;
+    if matches!(selection.decision, PlacementDecision::Place { .. }) || selection.waiting.is_some()
+    {
+        return Ok(ReleaseRoom::Available);
+    }
+    Ok(
+        if nodes(reader)?
+            .iter()
+            .any(|node| reports_release_room(node, &candidate))
+        {
+            ReleaseRoom::Unavailable
+        } else {
+            ReleaseRoom::Unknown
+        },
+    )
+}
+
+fn reports_release_room(node: &Node, value: &PermanentResource) -> bool {
+    node.inventory.platform == HostPlatform::Linux
+        && node.inventory.reported_at > 0
+        && node.inventory.logical_cpus > 0
+        && node.inventory.memory_bytes > 0
+        && node.cluster.state == NodeState::Active
+        && node.cluster.roles.host.contains(&HostRole::Container)
+        && node.cluster.identity.enrolment_public_key.is_some()
+        && node.cluster.tenancy
+            == (NodeTenancy::Dedicated {
+                organisation_id: value.project.organisation_id,
+            })
+}
+
+/// Simulate all desired slots together on private ledgers. A stop-first
+/// change returns the old reservations, and each simulated copy takes room
+/// that the next copy cannot count again.
+fn release_copies_fit(
+    reader: &impl Reader,
+    value: &PermanentResource,
+    stopped_writers: &[Object],
+) -> Decision<ReleaseRoom> {
+    let object = permanent::resource_object(value);
+    let clock = maintenance::clock(reader)?.at;
+    let view = OwnerView::reader(reader);
+    let nodes = nodes(reader)?;
+    if !nodes.iter().any(|node| reports_release_room(node, value)) {
+        return Ok(ReleaseRoom::Unknown);
+    }
+    let mut returned = BTreeSet::new();
+    for &writer in stopped_writers {
+        if let Some(Resource::Permanent(earlier)) = object_resource(reader, writer)? {
+            let slots = 0..permanent::replica_span(reader, writer, &earlier)?;
+            returned.extend(
+                slots
+                    .chain(moves::standin_slots(reader, writer)?)
+                    .map(|slot| permanent_assignment(writer, slot)),
+            );
+        }
+    }
+    let mut ledgers = nodes
+        .into_iter()
+        .map(|node| {
+            let mut ledger = mutation::cluster_view::ledger(&view, node.id)?;
+            ledger
+                .reservations
+                .retain(|assignment, _| !returned.contains(assignment));
+            Ok((node, ledger))
+        })
+        .collect::<StorageResult<Vec<_>>>()?;
+    for replica in 0..value.spec.replica_count() {
+        let volumes = storage::requirements_after_stopping(
+            reader,
+            object,
+            value.project,
+            &value.spec.volume_ids(),
+            replica,
+            stopped_writers,
+        )?;
+        if matches!(volumes.access, VolumeAccess::Blocked(_)) {
+            return Ok(ReleaseRoom::Unavailable);
+        }
+        let assignment = permanent_assignment(object, replica);
+        let mut placed = false;
+        for (node, ledger) in &mut ledgers {
+            let Ok(request) = host_request(
+                reader,
+                &environment::Holds,
+                node,
+                value,
+                assignment,
+                volumes.node,
+                clock,
+                Gate::Committed,
+                true,
+            )?
+            else {
+                continue;
+            };
+            let facts = AssignmentFacts {
+                slot: Ok(()),
+                hold: Ok(()),
+                reserved: ledger.reservations.contains_key(&assignment),
+            };
+            if let Ok(reservation) =
+                crate::cluster::admit_assignment(node, ledger, assignment, &request, &facts)
+            {
+                if ledger.reserve(node, ledger.revision, reservation).is_ok() {
+                    placed = true;
+                    break;
+                }
+            }
+        }
+        if !placed {
+            return Ok(ReleaseRoom::Unavailable);
+        }
+    }
+    Ok(ReleaseRoom::Available)
+}
+
 /// Scheduler refusals left once every host check has passed.
 fn allocation_refusal(code: ErrorCode) -> PlacementBlockReason {
     match code {
@@ -2659,7 +2833,7 @@ fn starting(
         || ran
         || !matches!(
             progress(reader, work)?.map(|entry| entry.result),
-            Some(RemoteResult::Accepted | RemoteResult::Unknown)
+            Some(RemoteResult::Accepted | RemoteResult::Downloading { .. } | RemoteResult::Unknown)
         )
     {
         return Err(ErrorCode::PermanentReportAuthority.into());
@@ -3792,7 +3966,8 @@ fn report(
         && previous.is_some()
         && matches!(
             next.result,
-            RemoteResult::Started
+            RemoteResult::Downloading { .. }
+                | RemoteResult::Started
                 | RemoteResult::Probe { .. }
                 | RemoteResult::Unknown
                 | RemoteResult::Absent
@@ -3811,7 +3986,7 @@ fn report(
         return Err(ErrorCode::PermanentReportStale.into());
     }
     use RemoteResult::*;
-    if retiring && matches!(next.result, Started | Probe { .. }) {
+    if retiring && matches!(next.result, Started | Probe { .. } | Downloading { .. }) {
         return Ok(Plan::new(Applied::Empty));
     }
     if let Exited { container, .. } = reported_result {
@@ -3844,7 +4019,19 @@ fn report(
                 unstarted: true,
             })
         }
-        (Some(Accepted | Started | Probe { .. } | Unknown), Started) => {
+        (Some(Accepted | Downloading { .. } | Unknown), Downloading { bytes })
+            if bytes > 0
+                && bytes <= MAX_API_INTEGER
+                && view
+                    .runs
+                    .iter()
+                    .any(|run| run.work == work && run.sample.is_none()) =>
+        {
+            let mut plan = Plan::new(Applied::Empty);
+            plan.stage(super::stage_progress(work.object, work.replica, Some(next)));
+            return Ok(plan);
+        }
+        (Some(Accepted | Downloading { .. } | Started | Probe { .. } | Unknown), Started) => {
             update(PermanentRunUpdate::Observe(PermanentObservation {
                 sequence: next.sequence,
                 exits: 0,
@@ -3858,7 +4045,7 @@ fn report(
             report: sample,
         },
         (
-            Some(Accepted | Started | Probe { .. } | Unknown),
+            Some(Accepted | Downloading { .. } | Started | Probe { .. } | Unknown),
             Exited {
                 container,
                 exit_status,
@@ -3881,10 +4068,13 @@ fn report(
             plan.stage(super::stage_progress(work.object, work.replica, Some(next)));
             return Ok(plan);
         }
-        (Some(Accepted | Started | Probe { .. }), Unknown) => {
+        (Some(Accepted | Downloading { .. } | Started | Probe { .. }), Unknown) => {
             update(PermanentRunUpdate::Hold(PermanentHold::Start))
         }
-        (Some(Accepted | Started | Probe { .. } | Unknown), Absent | Exited { .. }) => {
+        (
+            Some(Accepted | Downloading { .. } | Started | Probe { .. } | Unknown),
+            Absent | Exited { .. },
+        ) => {
             // Only a cleanup that proved stop, destroy and detach reports
             // absence. It clears a start hold and releases the permit for a
             // fresh offer through the same path as a refused launch.
@@ -3904,7 +4094,7 @@ fn report(
             plan.stage(super::stage_progress(work.object, work.replica, Some(next)));
             return Ok(plan);
         }
-        (Some(Accepted), Refused { reason })
+        (Some(Accepted | Downloading { .. }), Refused { reason })
         | (
             Some(Unknown),
             Refused {
@@ -3952,7 +4142,7 @@ fn report(
     if service_steps
         && matches!(
             (previous.map(|last| last.result), next.result),
-            (None, Accepted) | (Some(Accepted), Started)
+            (None, Accepted) | (Some(Accepted | Downloading { .. }), Started)
         )
     {
         let clock = maintenance::clock(reader)?.at;

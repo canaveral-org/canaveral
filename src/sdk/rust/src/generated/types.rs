@@ -5409,6 +5409,8 @@ impl Fits for LifecycleSnapshotId {
     }
 }
 
+pub type ListStackReleasesResponse = Vec<StackRelease>;
+
 string_enum! {
     MaintenanceBlockReason {
         OtherNodeDown => "other_node_down",
@@ -7855,6 +7857,8 @@ pub struct PermanentHealthCheck {
     pub path: Option<String>,
     #[serde(rename = "port")]
     pub port: String,
+    #[serde(rename = "startPeriodSeconds", default, skip_serializing_if = "Option::is_none")]
+    pub start_period_seconds: Option<u64>,
     #[serde(rename = "successThreshold", default, skip_serializing_if = "Option::is_none")]
     pub success_threshold: Option<u64>,
     #[serde(rename = "timeoutSeconds")]
@@ -7868,6 +7872,7 @@ impl Fits for PermanentHealthCheck {
             && self.interval_seconds.fits()
             && self.path.fits()
             && self.port.fits()
+            && self.start_period_seconds.fits()
             && self.success_threshold.fits()
             && self.timeout_seconds.fits()
     }
@@ -10953,6 +10958,342 @@ impl Fits for ShownApps {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StackRelease {
+    #[serde(rename = "changedServices")]
+    pub changed_services: Vec<String>,
+    #[serde(rename = "createdAt")]
+    pub created_at: Timestamp,
+    #[serde(rename = "createdBy", default, skip_serializing_if = "Option::is_none")]
+    pub created_by: Option<ServiceChangeActor>,
+    #[serde(rename = "current", default, skip_serializing_if = "Option::is_none")]
+    pub current: Option<bool>,
+    #[serde(rename = "intent", default, skip_serializing_if = "Option::is_none")]
+    pub intent: Option<Id>,
+    #[serde(rename = "interruptedServices", default, skip_serializing_if = "Option::is_none")]
+    pub interrupted_services: Option<Vec<String>>,
+    #[serde(rename = "keptServices")]
+    pub kept_services: Vec<String>,
+    #[serde(rename = "number")]
+    pub number: StackReleaseNumber,
+    #[serde(rename = "pending", default, skip_serializing_if = "Option::is_none")]
+    pub pending: Option<StackReleasePending>,
+    #[serde(rename = "removedServices")]
+    pub removed_services: Vec<String>,
+    #[serde(rename = "restoredFrom", default, skip_serializing_if = "Option::is_none")]
+    pub restored_from: Option<StackReleaseNumber>,
+    #[serde(rename = "result")]
+    pub result: StackReleaseResult,
+    #[serde(rename = "rollbackOf", default, skip_serializing_if = "Option::is_none")]
+    pub rollback_of: Option<StackReleaseNumber>,
+    #[serde(rename = "rolledBack", default, skip_serializing_if = "Option::is_none")]
+    pub rolled_back: Option<bool>,
+    #[serde(rename = "roomRisks", default, skip_serializing_if = "Option::is_none")]
+    pub room_risks: Option<Vec<String>>,
+    #[serde(rename = "roomUnknown", default, skip_serializing_if = "Option::is_none")]
+    pub room_unknown: Option<Vec<String>>,
+    #[serde(rename = "services")]
+    pub services: Vec<StackReleaseMember>,
+    #[serde(rename = "stack")]
+    pub stack: String,
+    #[serde(rename = "steps")]
+    pub steps: Vec<StackReleaseStep>,
+}
+
+impl Fits for StackRelease {
+    fn fits(&self) -> bool {
+        true
+            && self.changed_services.fits()
+            && self.created_at.fits()
+            && self.created_by.fits()
+            && self.current.fits()
+            && self.intent.fits()
+            && self.interrupted_services.fits()
+            && self.kept_services.fits()
+            && self.number.fits()
+            && self.pending.fits()
+            && self.removed_services.fits()
+            && self.restored_from.fits()
+            && self.result.fits()
+            && self.rollback_of.fits()
+            && self.rolled_back.fits()
+            && self.room_risks.fits()
+            && self.room_unknown.fits()
+            && self.services.fits()
+            && self.stack.fits()
+            && self.steps.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StackReleaseApply {
+    #[serde(rename = "confirm", default, skip_serializing_if = "Option::is_none")]
+    pub confirm: Option<bool>,
+    #[serde(rename = "intent")]
+    pub intent: Id,
+    #[serde(rename = "kind")]
+    pub kind: String,
+    #[serde(rename = "preview", default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<bool>,
+    #[serde(rename = "removals")]
+    pub removals: Vec<String>,
+    #[serde(rename = "resources", default, skip_serializing_if = "Option::is_none")]
+    pub resources: Option<Vec<StackReleaseResource>>,
+    #[serde(rename = "services")]
+    pub services: Vec<StackReleaseTarget>,
+}
+
+impl Fits for StackReleaseApply {
+    fn fits(&self) -> bool {
+        true
+            && self.confirm.fits()
+            && self.intent.fits()
+            && crate::generated_support::is_const(&self.kind, "\"apply\"")
+            && self.preview.fits()
+            && self.removals.fits()
+            && self.resources.fits()
+            && self.services.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StackReleaseMember {
+    #[serde(rename = "adopt")]
+    pub adopt: bool,
+    #[serde(rename = "images", default, skip_serializing_if = "Option::is_none")]
+    pub images: Option<std::collections::BTreeMap<String, String>>,
+    #[serde(rename = "name")]
+    pub name: String,
+    #[serde(rename = "revision")]
+    pub revision: Version,
+    #[serde(rename = "service")]
+    pub service: Id,
+}
+
+impl Fits for StackReleaseMember {
+    fn fits(&self) -> bool {
+        true
+            && self.adopt.fits()
+            && self.images.fits()
+            && self.name.fits()
+            && self.revision.fits()
+            && self.service.fits()
+    }
+}
+
+pub type StackReleaseNumber = u64;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StackReleasePending {
+    #[serde(rename = "name", default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(rename = "reason")]
+    pub reason: StackReleasePendingReason,
+}
+
+impl Fits for StackReleasePending {
+    fn fits(&self) -> bool {
+        true
+            && self.name.fits()
+            && self.reason.fits()
+    }
+}
+
+string_enum! {
+    StackReleasePendingReason {
+        StartingStep => "starting_step",
+        StoppingCopies => "stopping_copies",
+        MovingVolume => "moving_volume",
+        PullingImages => "pulling_images",
+        StartingCopy => "starting_copy",
+        Readiness => "readiness",
+        ExtraCapacity => "extra_capacity",
+        Removal => "removal",
+        Restoring => "restoring",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StackReleaseRequest {
+    #[serde(rename = "action")]
+    pub action: StackReleaseRequestAction,
+    #[serde(rename = "name")]
+    pub name: String,
+}
+
+impl Fits for StackReleaseRequest {
+    fn fits(&self) -> bool {
+        true
+            && self.action.fits()
+            && self.name.fits()
+    }
+}
+
+union! {
+    StackReleaseRequestAction {
+        StackReleaseApply(StackReleaseApply),
+        StackReleaseRollback(StackReleaseRollback),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StackReleaseResource {
+    #[serde(rename = "name")]
+    pub name: String,
+    #[serde(rename = "object")]
+    pub object: std::collections::BTreeMap<String, serde_json::Value>,
+    #[serde(rename = "operations")]
+    pub operations: Vec<std::collections::BTreeMap<String, serde_json::Value>>,
+}
+
+impl Fits for StackReleaseResource {
+    fn fits(&self) -> bool {
+        true
+            && self.name.fits()
+            && self.object.fits()
+            && self.operations.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StackReleaseResult {
+    #[serde(rename = "at", default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<Timestamp>,
+    #[serde(rename = "by", default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<ServiceChangeActor>,
+    #[serde(rename = "number", default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<StackReleaseNumber>,
+    #[serde(rename = "position", default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<u64>,
+    #[serde(rename = "reason", default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(rename = "recoveryError", default, skip_serializing_if = "Option::is_none")]
+    pub recovery_error: Option<String>,
+    #[serde(rename = "service", default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<String>,
+    #[serde(rename = "state")]
+    pub state: StackReleaseResultState,
+}
+
+impl Fits for StackReleaseResult {
+    fn fits(&self) -> bool {
+        true
+            && self.at.fits()
+            && self.by.fits()
+            && self.number.fits()
+            && self.position.fits()
+            && self.reason.fits()
+            && self.recovery_error.fits()
+            && self.service.fits()
+            && self.state.fits()
+    }
+}
+
+string_enum! {
+    StackReleaseResultState {
+        Installing => "installing",
+        Installed => "installed",
+        Stopped => "stopped",
+        Replaced => "replaced",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StackReleaseRollback {
+    #[serde(rename = "confirm", default, skip_serializing_if = "Option::is_none")]
+    pub confirm: Option<bool>,
+    #[serde(rename = "kind")]
+    pub kind: String,
+    #[serde(rename = "preview", default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<bool>,
+    #[serde(rename = "remove")]
+    pub remove: bool,
+    #[serde(rename = "to", default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<StackReleaseNumber>,
+}
+
+impl Fits for StackReleaseRollback {
+    fn fits(&self) -> bool {
+        true
+            && self.confirm.fits()
+            && crate::generated_support::is_const(&self.kind, "\"roll_back\"")
+            && self.preview.fits()
+            && self.remove.fits()
+            && self.to.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StackReleaseStep {
+    #[serde(rename = "action")]
+    pub action: StackReleaseStepAction,
+    #[serde(rename = "at")]
+    pub at: Timestamp,
+    #[serde(rename = "by", default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<ServiceChangeActor>,
+    #[serde(rename = "id", default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<Id>,
+    #[serde(rename = "kind", default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<StackReleaseStepKind>,
+    #[serde(rename = "service")]
+    pub service: String,
+}
+
+impl Fits for StackReleaseStep {
+    fn fits(&self) -> bool {
+        true
+            && self.action.fits()
+            && self.at.fits()
+            && self.by.fits()
+            && self.id.fits()
+            && self.kind.fits()
+            && self.service.fits()
+    }
+}
+
+string_enum! {
+    StackReleaseStepAction {
+        Started => "started",
+        Parking => "parking",
+        WaitingForRoom => "waiting_for_room",
+        Installed => "installed",
+        Removed => "removed",
+        DeletionPending => "deletion_pending",
+        Restoring => "restoring",
+        Restored => "restored",
+        Stopped => "stopped",
+    }
+}
+
+string_enum! {
+    StackReleaseStepKind {
+        Route => "route",
+        Volume => "volume",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StackReleaseTarget {
+    #[serde(rename = "adopt", default, skip_serializing_if = "Option::is_none")]
+    pub adopt: Option<bool>,
+    #[serde(rename = "overwrite", default, skip_serializing_if = "Option::is_none")]
+    pub overwrite: Option<bool>,
+    #[serde(rename = "service")]
+    pub service: Id,
+    #[serde(rename = "spec")]
+    pub spec: ServiceSpec,
+}
+
+impl Fits for StackReleaseTarget {
+    fn fits(&self) -> bool {
+        true
+            && self.adopt.fits()
+            && self.overwrite.fits()
+            && self.service.fits()
+            && self.spec.fits()
+    }
+}
+
 union! {
     StartVolumeMoveResponse {
         VolumeResource(VolumeResource),
@@ -13073,6 +13414,7 @@ pub fn round_trip(
         "LeavingWork" => again::<LeavingWork>(value),
         "LifecycleSnapshot" => again::<LifecycleSnapshot>(value),
         "LifecycleSnapshotId" => again::<LifecycleSnapshotId>(value),
+        "ListStackReleasesResponse" => again::<ListStackReleasesResponse>(value),
         "MaintenanceBlockReason" => again::<MaintenanceBlockReason>(value),
         "MaintenanceBlocker" => again::<MaintenanceBlocker>(value),
         "ManagedTunnelStatus" => again::<ManagedTunnelStatus>(value),
@@ -13388,6 +13730,22 @@ pub fn round_trip(
         "SharedWebListeners" => again::<SharedWebListeners>(value),
         "ShownApp" => again::<ShownApp>(value),
         "ShownApps" => again::<ShownApps>(value),
+        "StackRelease" => again::<StackRelease>(value),
+        "StackReleaseApply" => again::<StackReleaseApply>(value),
+        "StackReleaseMember" => again::<StackReleaseMember>(value),
+        "StackReleaseNumber" => again::<StackReleaseNumber>(value),
+        "StackReleasePending" => again::<StackReleasePending>(value),
+        "StackReleasePendingReason" => again::<StackReleasePendingReason>(value),
+        "StackReleaseRequest" => again::<StackReleaseRequest>(value),
+        "StackReleaseRequestAction" => again::<StackReleaseRequestAction>(value),
+        "StackReleaseResource" => again::<StackReleaseResource>(value),
+        "StackReleaseResult" => again::<StackReleaseResult>(value),
+        "StackReleaseResultState" => again::<StackReleaseResultState>(value),
+        "StackReleaseRollback" => again::<StackReleaseRollback>(value),
+        "StackReleaseStep" => again::<StackReleaseStep>(value),
+        "StackReleaseStepAction" => again::<StackReleaseStepAction>(value),
+        "StackReleaseStepKind" => again::<StackReleaseStepKind>(value),
+        "StackReleaseTarget" => again::<StackReleaseTarget>(value),
         "StartVolumeMoveResponse" => again::<StartVolumeMoveResponse>(value),
         "SystemImage" => again::<SystemImage>(value),
         "SystemImageArchitecture" => again::<SystemImageArchitecture>(value),

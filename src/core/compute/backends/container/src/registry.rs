@@ -717,8 +717,17 @@ impl RegistryClient {
     }
 
     pub async fn pull(&self, resolved: &ResolvedImage) -> Result<PulledImage, PullError> {
+        self.pull_observing(resolved, |_| {}).await
+    }
+
+    /// Reports compressed layer bytes received while preparing the image.
+    pub async fn pull_observing(
+        &self,
+        resolved: &ResolvedImage,
+        progress: impl FnMut(u64),
+    ) -> Result<PulledImage, PullError> {
         let permit = self.reserve()?;
-        self.bounded(self.stage(resolved, permit)).await
+        self.bounded(self.stage(resolved, permit, progress)).await
     }
 
     fn reserve(&self) -> Result<OwnedSemaphorePermit, PullError> {
@@ -741,6 +750,7 @@ impl RegistryClient {
         &self,
         resolved: &ResolvedImage,
         permit: OwnedSemaphorePermit,
+        progress: impl FnMut(u64),
     ) -> Result<PulledImage, PullError> {
         let platform = Platform::native()?;
         if platform != resolved.platform {
@@ -796,7 +806,14 @@ impl RegistryClient {
         append_blob(&mut archive, &leaf, &bytes)?;
         append_blob(&mut archive, &manifest.config, &config_bytes)?;
         let expanded = self
-            .layers(&mut session, &mut archive, &manifest, &config, block_size)
+            .layers(
+                &mut session,
+                &mut archive,
+                &manifest,
+                &config,
+                block_size,
+                progress,
+            )
             .await?;
         append(&mut archive, "index.json", &index)?;
         append(&mut archive, "oci-layout", layout)?;
@@ -837,8 +854,10 @@ impl RegistryClient {
         manifest: &Manifest,
         config: &ImageConfiguration,
         block_size: u64,
+        mut progress: impl FnMut(u64),
     ) -> Result<u64, PullError> {
         let mut remaining = self.limits.expanded_bytes;
+        let mut received = 0u64;
         for (blob, diff_id) in manifest.layers.iter().zip(&config.rootfs.diff_ids) {
             let layer = blob.layer()?;
             let mut budget = crate::unpack::LayerBudget::new(
@@ -850,10 +869,11 @@ impl RegistryClient {
             let mut response = session.blob(blob).await?;
             header(archive, &blob_path(blob), blob.size)?;
             while let Some(chunk) = response.next().await? {
-                budget.push(chunk.as_ref())?;
-                archive
-                    .write_all(chunk.as_ref())
-                    .map_err(|_| PullError::Staging)?;
+                let bytes = chunk.as_ref();
+                budget.push(bytes)?;
+                archive.write_all(bytes).map_err(|_| PullError::Staging)?;
+                received = received.saturating_add(bytes.len() as u64);
+                progress(received);
             }
             remaining = budget.finish_with_diff(Some(diff_id))?;
             pad(archive, blob.size)?;

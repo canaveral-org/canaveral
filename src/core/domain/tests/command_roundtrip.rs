@@ -502,6 +502,46 @@ fn samples() -> Golden {
             object: remote_service,
             next: ServiceMove::KeepHome { replica: 0 },
         }),
+        (
+            session,
+            Mutation::StackRelease {
+                project,
+                name: "shop".into(),
+                action: StackReleaseAction::Apply {
+                    intent: id,
+                    services: Vec::new(),
+                    removals: vec!["old".into()],
+                    confirm: true,
+                    preview: false,
+                    resources: Vec::new(),
+                },
+            },
+        ),
+        (
+            session,
+            Mutation::StackRelease {
+                project,
+                name: "shop".into(),
+                action: StackReleaseAction::RollBack {
+                    to: Some(0),
+                    remove: true,
+                    preview: false,
+                    confirm: true,
+                },
+            },
+        ),
+        (
+            Actor::Internal,
+            Mutation::StackRelease {
+                project,
+                name: "shop".into(),
+                action: StackReleaseAction::Advance {
+                    number: 2,
+                    position: 1,
+                    epoch: 3,
+                },
+            },
+        ),
         remote(RemotePlacement::Move {
             object: remote_service,
             next: ServiceMove::AbandonHomeTrial { replica: 0 },
@@ -556,6 +596,7 @@ fn samples() -> Golden {
                 passed: true,
             },
         }),
+        remote_report(RemoteResult::Downloading { bytes: 42 }),
         remote_report(RemoteResult::Absent),
         (
             Actor::ProjectKey(verifier),
@@ -1464,6 +1505,7 @@ fn samples() -> Golden {
                         clients: None,
                     }],
                     health_check: Some(HealthCheck {
+                        start_period_seconds: 0,
                         port: "http".into(),
                         interval_seconds: 10,
                         timeout_seconds: 2,
@@ -2772,8 +2814,9 @@ fn command_roundtrip() {
         .iter()
         .cloned()
     {
-        let action = &command["command"]["mutation"]["action"];
-        if !action.is_null() {
+        let mutation = &command["command"]["mutation"];
+        if mutation["kind"] == "remote_placement" {
+            let action = &mutation["action"];
             assert_eq!(
                 serde_json::from_value::<PredecessorStep>(action.clone()).is_err(),
                 matches!(
@@ -2789,12 +2832,12 @@ fn command_roundtrip() {
                 )
             );
         }
-        let result = &command["command"]["mutation"]["action"]["progress"]["result"];
+        let result = &mutation["action"]["progress"]["result"];
         if !result.is_null() {
-            let absent = result["state"] == "absent";
+            let added = matches!(result["state"].as_str(), Some("absent" | "downloading"));
             assert_eq!(
                 serde_json::from_value::<PredecessorResult>(result.clone()).is_err(),
-                absent
+                added
             );
         }
         let binding = command["command"]["mutation"]["admission"]["binding"].clone();

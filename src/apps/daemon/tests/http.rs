@@ -200,7 +200,12 @@ impl Reply {
     }
 
     fn assert_status(&self, status: u16) {
-        assert_eq!(self.status, status);
+        assert_eq!(
+            self.status,
+            status,
+            "{}",
+            String::from_utf8_lossy(&self.bytes)
+        );
     }
 
     fn code(&self, code: ErrorCode) {
@@ -231,10 +236,21 @@ impl Reply {
                     .iter()
                     .find(|code| value["code"] == code.code())
                     .unwrap();
-                assert!(
-                    value == json!(Problem::from(*code)),
-                    "problem response contains unexpected data"
-                );
+                let mut expected = json!(Problem::from(*code));
+                if op["operationId"] == "installStackRelease"
+                    && matches!(
+                        code,
+                        ErrorCode::ServiceVersionVolumeMissing
+                            | ErrorCode::SecretUnresolved
+                            | ErrorCode::ModelUnresolved
+                            | ErrorCode::ModelNotFound
+                            | ErrorCode::ModelRemoving
+                    )
+                    && value.get("detail").is_some()
+                {
+                    expected["detail"] = value["detail"].clone();
+                }
+                assert_eq!(value, expected, "problem response contains unexpected data");
             }
         } else {
             assert!(self.bytes.is_empty());
@@ -2072,6 +2088,9 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
             }
             Some(json!({"generation": 1}))
         }
+        "installStackRelease" => Some(json!({
+            "name": "shop", "action": {"kind": "apply", "intent": id(1210), "services": [], "removals": []},
+        })),
         "manageVm" | "manageService" | "manageRoute" => {
             Some(json!({"manager": {"kind": "stack", "id": id(996)}}))
         }
@@ -2205,7 +2224,7 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
         "signIn" => Some(login_body(f.operator_account, PASSWORD)),
         _ => None,
     };
-    let path = template
+    let mut path = template
         .split('/')
         .map(|segment| {
             segment
@@ -2221,6 +2240,9 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
         })
         .collect::<Vec<_>>()
         .join("/");
+    if operation == "listStackReleases" {
+        path.push_str("?name=shop");
+    }
     Case {
         path,
         body,
@@ -2692,12 +2714,17 @@ async fn first_owner_setup_receipt_replays_after_redemption() {
 
 #[tokio::test]
 async fn tenant_matrix() {
-    tenant_operations(|_| true).await;
+    check_tenant_matrix(|_| true).await;
+}
+
+#[tokio::test]
+async fn stack_release_access_matrix() {
+    check_tenant_matrix(|name| matches!(name, "listStackReleases" | "installStackRelease")).await;
 }
 
 #[tokio::test]
 async fn tunnel_tenant_matrix() {
-    tenant_operations(|name| {
+    check_tenant_matrix(|name| {
         matches!(
             name,
             "configureTunnel"
@@ -2712,7 +2739,7 @@ async fn tunnel_tenant_matrix() {
     .await;
 }
 
-async fn tenant_operations(included: impl Fn(&str) -> bool) {
+async fn check_tenant_matrix(select: impl Fn(&str) -> bool) {
     let mut answers = access_table::Answers::new();
     for (method, template, operation) in operations() {
         let name = operation["operationId"].as_str().unwrap();
@@ -2721,7 +2748,7 @@ async fn tenant_operations(included: impl Fn(&str) -> bool) {
         // the current key, so recovery_key_routes checks those operations.
         // The access table checks who may use either. A volume moves between two
         // nodes, which volume_move sets up and checks against the table.
-        if !included(name)
+        if !select(name)
             || access_table::SEPARATE.contains(&name)
             || volume_move::OPERATIONS.contains(&name)
             || uncovered_operations().contains(name)

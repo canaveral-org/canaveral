@@ -867,6 +867,7 @@ mod tests {
         "role-changes",
         "setting-changes",
         "settings",
+        "stack-releases",
         "watch",
         "work-queue",
     ];

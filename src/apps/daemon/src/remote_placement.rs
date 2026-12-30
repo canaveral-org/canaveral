@@ -1,6 +1,7 @@
 mod images;
 mod lost;
 mod routes;
+mod stack_releases;
 pub(crate) mod volume_moves;
 
 use crate::{local, local_cli::Failure};
@@ -1424,6 +1425,19 @@ impl ScanTurns {
 }
 
 pub(crate) async fn run(
+    store: &SqliteStore,
+    controller: NodeActor,
+    replicated: bool,
+    images: ImageResolver,
+    signal: Option<&ChangeSignal>,
+) {
+    tokio::join!(
+        run_placement(store, controller, replicated, images, signal),
+        stack_releases::run(store, replicated, signal),
+    );
+}
+
+async fn run_placement(
     store: &SqliteStore,
     controller: NodeActor,
     replicated: bool,

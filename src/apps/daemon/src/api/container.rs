@@ -57,6 +57,8 @@ pub(super) const BINDINGS: &[Binding] = &[
     (OperationId::GetServiceMetrics, Endpoint::ServiceMetrics),
     (OperationId::ListServiceVersions, Endpoint::ServiceVersions),
     (OperationId::RollBackService, Endpoint::ServiceRollback),
+    (OperationId::ListStackReleases, Endpoint::StackReleases),
+    (OperationId::InstallStackRelease, Endpoint::StackReleases),
     (OperationId::RestartService, Endpoint::ServiceRestart),
     (OperationId::LookupImage, Endpoint::ImageLookup),
 ];
@@ -95,6 +97,28 @@ pub(super) async fn query<S: Store>(
             };
             Read::Response(Json(versions).into_response())
         }
+        Endpoint::StackReleases => {
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Options {
+                name: String,
+            }
+            let options: Options = serde_urlencoded::from_str(query.unwrap_or_default())
+                .map_err(|_| ErrorCode::InvalidRequest)?;
+            let read = state
+                .read(
+                    actor,
+                    QueryKind::StackReleases {
+                        project: ids.project()?,
+                        name: options.name,
+                    },
+                )
+                .await?;
+            let View::StackReleases(releases) = read.value else {
+                return Err(ErrorCode::Internal.into());
+            };
+            Read::Response(Json(releases).into_response())
+        }
         Endpoint::ImageLookup => {
             Read::Response(image::get(state, actor, ids.project()?, query).await?)
         }
@@ -116,8 +140,26 @@ pub(super) async fn mutation(
             super::input::permanent(endpoint, method, ids, request).await
         }
         Endpoint::ServiceRollback => Ok(rollback(endpoint, ids, request).await),
+        Endpoint::StackReleases => Ok(stack_release(ids, request).await),
         _ => Err(Box::new(request)),
     }
+}
+
+input!(Release {
+    name: String,
+    action: StackReleaseAction
+});
+
+async fn stack_release(ids: &Ids, request: Request) -> ApiResult<Mutation> {
+    let input: Release = body(request).await?;
+    if matches!(input.action, StackReleaseAction::Advance { .. }) {
+        return Err(ErrorCode::InvalidRequest.into());
+    }
+    Ok(Mutation::StackRelease {
+        project: ids.project()?,
+        name: input.name,
+        action: input.action,
+    })
 }
 
 input!(Rollback {

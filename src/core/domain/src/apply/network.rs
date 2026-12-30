@@ -40,6 +40,27 @@ pub(in crate::apply) fn guard(
     ingress::guard(reader, identity, mutation)
 }
 
+/// Check the listener's existing publication owner before an app changes any resources.
+pub(super) fn require_stack_listener_available(
+    reader: &impl Reader,
+    route: Object,
+    listener: &RouteListener,
+) -> Decision<()> {
+    let (key, code) = match listener {
+        RouteListener::Https { hostname, .. } => (
+            RecordKey::HostnameOwner(crate::canonical_hostname(hostname)?),
+            ErrorCode::HostnameAlreadyClaimed,
+        ),
+        RouteListener::Tcp { port } => (RecordKey::IngressPort(*port), ErrorCode::IngressPortTaken),
+    };
+    match reader.get(&key)? {
+        None => Ok(()),
+        Some(Record::PermanentObject(owner)) if owner == route => Ok(()),
+        Some(Record::PermanentObject(_)) => Err(code.into()),
+        Some(_) => Err(StoreError::Corrupt.into()),
+    }
+}
+
 /// Whether Network owns `mutation`; [`prepare`] handles exactly these.
 pub(in crate::apply) fn owns(mutation: &Mutation) -> bool {
     matches!(mutation, Mutation::Tunnel { .. })

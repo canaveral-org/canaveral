@@ -318,6 +318,23 @@ pub(in crate::apply) fn stage_health(permit: Version, health: Option<Health>) ->
     Staged::new(HealthKey(permit), health)
 }
 
+#[cfg(feature = "testing")]
+pub(crate) fn write_fixture_health(
+    tx: &mut impl Transaction,
+    permit: Version,
+    observation: Option<(&ServiceSpec, PermanentObservation, Timestamp)>,
+) -> StorageResult<()> {
+    let health = observation.map(|(service, sample, now)| {
+        let mut health = Health::default();
+        assert!(health
+            .observe(Some(service), true, sample, now.max(1), false)
+            .is_some_and(|(ready, _)| ready));
+        health
+    });
+    let (key, row) = stage_health(permit, health).into_write();
+    tx.put(key, row)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

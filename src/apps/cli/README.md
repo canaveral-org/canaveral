@@ -267,3 +267,21 @@ repeated this way. Read the current state instead, for example with `whoami`.
 `stack apply` takes no operation ID. Run the same command again to continue.
 It asks before it removes or stops something, or takes a volume from a service.
 Without a terminal, look at `stack plan` first and add `--yes`.
+
+### Stack releases
+
+`canaveral stack apply app.yaml` records a release when a service changes. Its
+images are pinned by digest. Services update in file order. If a replacement
+fails to become healthy, the release stops at that service and restores its
+earlier settings. Repeat an interrupted apply with the same file and options
+to continue it.
+
+- `canaveral stack releases NAME` shows the retained release numbers, authors,
+  dates, changed services, and results.
+- `canaveral stack rollback NAME` restores the previous fully installed
+  release. Use `--to N` to choose another retained release. The rollback is
+  recorded as a release of its own.
+
+Rollback brings back services that were removed. It leaves newer services
+running unless you add `--remove`. Rollback restores container settings.
+Saved volume and database data stays as it is.

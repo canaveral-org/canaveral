@@ -721,3 +721,175 @@ async fn who_may_not_see_secrets_can_plan_the_rest() {
         assert_eq!(reasons, [Reason::SecretsHidden]);
     }
 }
+
+#[tokio::test]
+async fn retrying_a_stack_release_resumes_without_resubmitting_the_service() {
+    let file = read(&format!(
+        "stack: shop\nservices:\n  web:\n    architecture: aarch64\n    containers:\n      \
+         web: {{ image: \"ghcr.io/example/web@{DIGEST}\", memory: 64MiB }}\n"
+    ))
+    .unwrap();
+    let choices = Choices::default();
+    let fixture = Fixture::new();
+    let contract = json!({
+        "components": {"schemas": {"RegistryImageRef": {}}},
+        "paths": {"/organisations/{organisationId}/projects/{projectId}/stack-releases": {
+            "post": {"operationId": "installStackRelease"}
+        }}
+    });
+    let client = fixture.api.client();
+    fixture
+        .api
+        .reply("getOpenApi", FakeResponse::new(200, contract.clone()));
+    fixture.lists(Vec::new(), Vec::new());
+    let on = client.stack_project(ORGANISATION, PROJECT).await.unwrap();
+    fixture
+        .api
+        .reply("listStackReleases", FakeResponse::new(200, json!([])));
+    let pending = json!({
+        "number": 1, "services": [{"name": "web"}],
+        "result": {"state": "installing", "position": 0}
+    });
+    fixture.api.reply(
+        "installStackRelease",
+        FakeResponse::new(200, pending.clone()),
+    );
+    fixture.api.hang("listStackReleases");
+    let plan = on.plan(&file, &choices);
+    let attempt = tokio::time::timeout(
+        std::time::Duration::from_secs(1),
+        on.apply_release(&file, &plan, &choices, |_| {}),
+    )
+    .await;
+    assert!(attempt.is_err());
+    let sent = fixture.sent();
+    assert_eq!(sent.len(), 1);
+    let action = &sent[0].body["action"];
+    assert_eq!(action["kind"], "apply");
+    let known = resource(
+        Uuid::parse_str(action["services"][0]["service"].as_str().unwrap()).unwrap(),
+        1,
+        &json!({
+            "manager": owner(), "spec": action["services"][0]["spec"],
+        }),
+    );
+    let mut pending = pending;
+    pending["intent"] = action["intent"].clone();
+    fixture
+        .api
+        .reply("getOpenApi", FakeResponse::new(200, contract));
+    fixture.lists(vec![known.clone()], Vec::new());
+    let on = client.stack_project(ORGANISATION, PROJECT).await.unwrap();
+    fixture.api.reply(
+        "listStackReleases",
+        FakeResponse::new(200, json!([pending])),
+    );
+    fixture.api.reply(
+        "listStackReleases",
+        FakeResponse::new(
+            200,
+            json!([{
+                "number": 1, "services": [{"name": "web"}], "result": {"state": "installed"}
+            }]),
+        ),
+    );
+    let plan = on.plan(&file, &choices);
+    assert!(plan.matches());
+    let release = on
+        .apply_release(&file, &plan, &choices, |_| {})
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(release["number"], 1);
+    assert_eq!(fixture.sent().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn watch_retries_a_store_outage_without_restarting_the_release() {
+    let fixture = Fixture::new();
+    let client = fixture.api.client();
+    fixture.api.reply(
+        "listStackReleases",
+        FakeResponse::new(
+            503,
+            json!({
+                "code": "unavailable", "status": 503, "title": "Store unavailable",
+                "type": "urn:canaveral:problem:unavailable",
+            }),
+        ),
+    );
+    fixture.api.reply(
+        "listStackReleases",
+        FakeResponse::new(
+            200,
+            json!([{
+                "number": 7,
+                "result": {"state": "installed"},
+                "steps": [
+                    {"service": "web", "action": "started"},
+                    {"service": "web", "action": "waiting_for_room"},
+                    {"service": "web", "action": "installed"}
+                ],
+            }]),
+        ),
+    );
+    let mut actions = Vec::new();
+    let release = client
+        .watch_stack_release(ORGANISATION, PROJECT, "shop", 7, |event| match event {
+            canaveral_sdk::stack::ReleaseEvent::Step(step) => {
+                actions.push(step["action"].as_str().unwrap().to_owned())
+            }
+            canaveral_sdk::stack::ReleaseEvent::Waiting(_) => {
+                panic!("a finished release has no pending step")
+            }
+            canaveral_sdk::stack::ReleaseEvent::Reconnecting { .. } => {
+                panic!("a quick retry needs no warning")
+            }
+        })
+        .await
+        .unwrap();
+    assert_eq!(release["number"], 7);
+    assert_eq!(actions, ["started", "waiting_for_room", "installed"]);
+    assert!(fixture.sent().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn watch_reports_each_sustained_wait_once() {
+    let fixture = Fixture::new();
+    let client = fixture.api.client();
+    let pending = json!([{
+        "number": 7,
+        "result": {"state": "installing", "position": 0},
+        "pending": {"reason": "extra_capacity", "name": "web"},
+        "steps": [{"service": "web", "action": "started"}],
+    }]);
+    for _ in 0..8 {
+        fixture
+            .api
+            .reply("listStackReleases", FakeResponse::new(200, pending.clone()));
+    }
+    fixture.api.reply(
+        "listStackReleases",
+        FakeResponse::new(
+            200,
+            json!([{
+                "number": 7,
+                "result": {"state": "installed"},
+                "steps": [
+                    {"service": "web", "action": "started"},
+                    {"service": "web", "action": "installed"}
+                ],
+            }]),
+        ),
+    );
+    let mut waits = Vec::new();
+    client
+        .watch_stack_release(ORGANISATION, PROJECT, "shop", 7, |event| {
+            if let canaveral_sdk::stack::ReleaseEvent::Waiting(wait) = event {
+                waits.push(wait.clone());
+            }
+        })
+        .await
+        .unwrap();
+    assert_eq!(waits, [json!({"reason": "extra_capacity", "name": "web"})]);
+}

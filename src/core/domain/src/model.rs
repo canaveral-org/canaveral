@@ -506,6 +506,12 @@ pub enum Mutation {
         patch: serde_json::Value,
         manager: PermanentManager,
     },
+    /// Records or advances an installation of a stack's services.
+    StackRelease {
+        project: ProjectScope,
+        name: String,
+        action: crate::StackReleaseAction,
+    },
     /// Gives a service the settings and images of an earlier generation.
     RollBackService {
         object: Object,
@@ -1056,6 +1062,11 @@ pub enum Command {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum Applied {
+    StackRelease(Box<crate::StackRelease>),
+    StackReleaseRefused {
+        reason: ErrorCode,
+        detail: String,
+    },
     IngressProjection(Box<crate::IngressProjection>),
     IngressStatus(crate::IngressStatus),
     HostnameStatus(Box<crate::HostnameStatus>),

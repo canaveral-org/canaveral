@@ -1556,6 +1556,30 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "This earlier version of the service is no longer kept.",
             "Choose another version.",
         ),
+        StackHistoryFull => w(
+            "Every recorded stack in this project is still in use.",
+            "Remove an app before installing another stack in the project.",
+        ),
+        VolumeSwapUnsupported => w(
+            "A release cannot swap volume writers between services.",
+            "Move the volumes in separate releases.",
+        ),
+        ReleaseNoProgress => w(
+            "The release made no progress for ten minutes.",
+            "Check service placement and logs before trying the release again.",
+        ),
+        ReleaseNoRoom => w(
+            "No node had room for an extra service copy.",
+            "Free room on a node and try the release again.",
+        ),
+        ServiceReleaseRequiresStop => w(
+            "This release needs to stop or remove services.",
+            "Review the affected services and confirm the release.",
+        ),
+        ReleaseServiceUnready => w(
+            "A service in this release did not become ready in time.",
+            "Check the service's health check and logs before trying again.",
+        ),
         ServiceVersionVolumeMissing => w(
             "A volume that this version uses no longer exists.",
             "Choose another version, or change the settings yourself.",

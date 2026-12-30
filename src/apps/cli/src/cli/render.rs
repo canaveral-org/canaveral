@@ -245,7 +245,7 @@ fn distance(time: u64, now: u64) -> String {
 }
 
 /// The exact time in UTC, such as `2026-12-27 21:20:04 UTC`.
-fn moment(time: u64) -> String {
+pub(crate) fn moment(time: u64) -> String {
     let (hour, minute, second) = (time / 3600 % 24, time / 60 % 60, time % 60);
     // Counted in years that start in March, so a leap day comes last.
     let days = time / 86_400 + 719_468;
