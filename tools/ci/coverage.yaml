@@ -5330,6 +5330,7 @@ coverage:
       - job: core/foundation-store
         tests:
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::priority::priority_notice_keeps_one_hold_and_waits_for_a_slow_pause
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::priority::low_sandboxes_pause_first_and_only_for_higher_work
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::priority::priority_notice_respects_the_paused_disk_budget
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::priority::another_free_machine_averts_a_priority_pause
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::priority::a_machine_kept_for_older_work_does_not_avert_a_priority_pause

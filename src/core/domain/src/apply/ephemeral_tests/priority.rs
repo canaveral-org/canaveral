@@ -1,6 +1,6 @@
 use super::*;
 use crate::{EphemeralHoldGrant, LevelKind, PriorityLevels};
-use canaveral_domain_cluster::WaitReason;
+use canaveral_domain_cluster::{WaitReason, CRITICAL, HIGH, LOW, NORMAL};
 
 const IMAGE: &str = "priority:1";
 
@@ -153,6 +153,65 @@ fn priority_notice_keeps_one_hold_and_waits_for_a_slow_pause() {
     paused(&mut tx, 23, noticed);
     let admission = choose_offered(&tx, &[offer]).unwrap();
     assert_eq!(admission.request_id, id(3));
+}
+
+#[test]
+fn low_sandboxes_pause_first_and_only_for_higher_work() {
+    for (running, challenger, expected) in [
+        ([NORMAL, LOW], HIGH, Some(id(2))),
+        ([NORMAL, LOW], NORMAL, Some(id(2))),
+        ([CRITICAL, HIGH], HIGH, None),
+        ([CRITICAL, CRITICAL], CRITICAL, None),
+    ] {
+        let (mut tx, owner) = sandbox_world(2);
+        let mut host = fixture_node(&tx, HOST);
+        host.cluster.budgets.ephemeral.disk_bytes = 3 * SANDBOX[2];
+        put_node(&mut tx, host);
+        let offer = offer(HOST, &[IMAGE]);
+        let levels = PriorityLevels {
+            project_maximum: CRITICAL,
+            ..PriorityLevels::default()
+        };
+        tx.put(
+            RecordKey::PriorityLevels,
+            Record::Resource(Resource::PriorityLevels(Box::new(levels))),
+        )
+        .unwrap();
+        let at_level = |level| EphemeralSpec {
+            level: Some(level),
+            ..priority_spec(LevelKind::Sandbox, amounts(SANDBOX))
+        };
+        for (request, level) in (1..=2).zip(running) {
+            submit_spec(&mut tx, owner, request, at_level(level));
+            ready(&mut tx, request, offer.clone());
+        }
+        submit_spec(&mut tx, owner, 3, at_level(challenger));
+        let hold = schedule(&mut tx, 20, vec![offer]);
+        if let Some(expected) = expected {
+            let hold = hold.unwrap();
+            let [notice] = hold.notices.as_slice() else {
+                panic!("one Low sandbox should be noticed");
+            };
+            assert_eq!(notice.request_id, expected);
+            tick_until(&mut tx, notice.deadline);
+            assert_eq!(
+                request_state(&tx, PROJECT, expected).state,
+                EphemeralState::Pausing
+            );
+            assert_eq!(
+                request_state(&tx, PROJECT, id(1)).state,
+                EphemeralState::Ready
+            );
+        } else {
+            assert!(hold.is_none());
+            for request in [id(1), id(2)] {
+                assert_eq!(
+                    request_state(&tx, PROJECT, request).state,
+                    EphemeralState::Ready
+                );
+            }
+        }
+    }
 }
 
 #[test]

@@ -81,13 +81,13 @@ impl LevelKind {
         Self::Simulator,
     ];
 
-    /// The least that has to happen to this kind before its room is free. A
-    /// simulator cannot be paused, so it waits its turn unless its level
-    /// allows a stop.
+    /// The least policy that lets this kind give way. A sandbox gives up its
+    /// running capacity by pausing with its files kept, even on a level that
+    /// only allows unloading. A simulator requires permission to stop.
     fn needs(self) -> GivesWay {
         match self {
-            Self::Model => GivesWay::Unload,
-            Self::Sandbox | Self::Desktop | Self::Browser => GivesWay::Pause,
+            Self::Model | Self::Sandbox => GivesWay::Unload,
+            Self::Desktop | Self::Browser => GivesWay::Pause,
             Self::Database | Self::App | Self::Vm | Self::Simulator => GivesWay::Stop,
         }
     }
@@ -687,5 +687,13 @@ mod tests {
         );
         levels.levels[2].gives_way = GivesWay::Unload;
         assert_eq!(leaves(&levels, 250, 1, work(LevelKind::Desktop)), None);
+        assert_eq!(
+            leaves(&levels, 250, 1, work(LevelKind::Sandbox)),
+            Some([4].into())
+        );
+        assert_eq!(
+            leaves(&levels, 250, 1, work(LevelKind::Model)),
+            Some([4].into())
+        );
     }
 }
