@@ -9,7 +9,10 @@ use super::{
 use canaveral_domain::{
     EphemeralImage, EphemeralKind, EphemeralOffer, EphemeralRequest, Resources, WorkloadKind,
 };
-use std::{collections::BTreeSet, path::PathBuf};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+};
 
 /// Bounds that keep a poll within one request frame.
 pub(super) const MAX_IMAGES: usize = 32;
@@ -43,6 +46,10 @@ pub(super) struct Report {
     pub(super) generation: u64,
     pub(super) lease_id: Uuid,
     pub(super) outcome: LeaseOutcome,
+    /// Identifies this observation across retries, even for the same lease
+    /// after it resumes. Older workers omit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) report_id: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) startup_millis: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -67,7 +74,7 @@ pub(super) enum LeaseOutcome {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Leases {
-    /// The committed clock, read after the leases.
+    /// The committed clock in the same snapshot as the leases.
     pub(super) at: canaveral_domain::Timestamp,
     pub(super) leases: Vec<EphemeralRequest>,
     /// Connections to agents that the node must open now.
@@ -83,6 +90,7 @@ impl Report {
             generation,
             lease_id,
             outcome,
+            report_id: _,
             startup_millis,
             admitted_at,
         } = self;
@@ -174,10 +182,22 @@ pub(super) async fn commit(
         return Err(Failure::Api(ErrorCode::InvalidRequest));
     }
     for report in reports {
-        let id = Uuid::new_v4();
-        let operation = Operation {
-            id,
-            fingerprint: Fingerprint::of(id.as_bytes()),
+        // An ambiguous reply can make the worker retry through a new leader.
+        // Bind the receipt to the authenticated worker and the exact report.
+        let operation = if report.report_id.is_some() {
+            let encoded = serde_json::to_vec(&("ephemeral lease report", node, report))
+                .map_err(|_| crypto_error())?;
+            let fingerprint = Fingerprint::of(&encoded);
+            Operation {
+                id: Uuid::from_bytes(fingerprint.bytes()[..16].try_into().expect("fixed length")),
+                fingerprint,
+            }
+        } else {
+            let id = Uuid::new_v4();
+            Operation {
+                id,
+                fingerprint: Fingerprint::of(id.as_bytes()),
+            }
         };
         let actor = Actor::Node(node);
         match control::propose(store, signal, actor, report.mutation(), Some(operation)).await {
@@ -204,28 +224,154 @@ pub(super) async fn held(
         .await
         .map_err(|_| Failure::Api(ErrorCode::Unavailable))?
         .map_err(Failure::Api)?;
-    let View::NodeEphemerals(leases) = reply.value else {
+    let View::NodeEphemerals { leases, at } = reply.value else {
         return Err(crypto_error());
     };
     Ok(Leases {
-        at: placement::committed_clock(store).await?,
+        at,
         leases,
         agents: vec![],
     })
 }
 
-/// Ask control for the leases of the node that `member` is, over that node's
-/// own certificate.
-#[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
-pub(super) async fn exchange(
-    member: Result<(MemberState, SubjectId), Failure>,
-    request: Request,
-) -> Result<Leases, Failure> {
-    let (state, subject) = member?;
-    let mut stream = member::connect_as(&state, subject).await?;
-    write_frame(&mut stream, &request, REQUEST_LIMIT).await?;
+/// Polls already in flight, at most one per endpoint. A slow control can
+/// finish advertising in the background while the worker uses a fresh
+/// answer from another one.
+#[derive(Default)]
+pub(super) struct Polls {
+    tasks: tokio::task::JoinSet<()>,
+    running: BTreeMap<SocketAddr, tokio::task::AbortHandle>,
+}
+
+impl Polls {
+    pub(super) async fn exchange<T: Send + 'static>(
+        &mut self,
+        state: MemberState,
+        subject: SubjectId,
+        request: Request,
+        sample: impl Fn() -> Result<T, Failure> + Clone + Send + Sync + 'static,
+        agents: impl Fn(SocketAddr, Vec<AgentRequest>) + Clone + Send + Sync + 'static,
+    ) -> Result<(Leases, T), Failure> {
+        while self.tasks.try_join_next().is_some() {}
+        self.running.retain(|endpoint, task| {
+            if !state.endpoints().contains(endpoint) {
+                task.abort();
+                return false;
+            }
+            !task.is_finished()
+        });
+
+        if let [endpoint] = state.endpoints() {
+            let (mut answer, sampled) =
+                exchange_at(&state, subject, *endpoint, &request, &sample).await?;
+            if !answer.agents.is_empty() {
+                agents(*endpoint, std::mem::take(&mut answer.agents));
+            }
+            return Ok((answer, sampled));
+        }
+
+        let mut offer = request.clone();
+        let reports = reports_mut(&mut offer)?;
+        let advertise_again = state.endpoints().len() > 1 && !reports.is_empty();
+        reports.clear();
+
+        // Only answers to this turn can drive the lease engine. The read
+        // behind each successful answer is linearizable, including on a
+        // follower. A follower that has not applied the boundary must wait.
+        let state = Arc::new(state);
+        let (send, mut replies) = tokio::sync::mpsc::unbounded_channel();
+        for &endpoint in state.endpoints() {
+            self.running.entry(endpoint).or_insert_with(|| {
+                let (state, send, agents) = (state.clone(), send.clone(), agents.clone());
+                let (request, offer, sample) = (request.clone(), offer.clone(), sample.clone());
+                self.tasks.spawn(async move {
+                    let reply = exchange_at(&state, subject, endpoint, &request, &sample).await;
+                    let rejected = reply.is_err()
+                        && !matches!(reply, Err(Failure::Api(ErrorCode::RateLimited)));
+                    let deliver = |(mut answer, sampled): (Leases, T)| {
+                        if !answer.agents.is_empty() {
+                            agents(endpoint, std::mem::take(&mut answer.agents));
+                        }
+                        (answer, sampled)
+                    };
+                    let _ = send.send(reply.map(deliver));
+                    drop(send);
+                    // A follower cannot commit a worker's report. It
+                    // still needs the offer and may have agent tickets.
+                    if rejected && advertise_again {
+                        if let Ok(answer) =
+                            exchange_at(&state, subject, endpoint, &offer, &sample).await
+                        {
+                            deliver(answer);
+                        }
+                    }
+                })
+            });
+        }
+        drop(send);
+        let mut failed = Failure::Network;
+        while let Some(reply) = replies.recv().await {
+            match reply {
+                Ok(answer) => return Ok(answer),
+                Err(error) => failed = error,
+            }
+        }
+        Err(failed)
+    }
+}
+
+fn reports_mut(request: &mut Request) -> Result<&mut Vec<Report>, Failure> {
+    match request {
+        Request::MicroVmV1 { poll } => Ok(&mut poll.reports),
+        Request::SimulatorsV1 { poll } => Ok(&mut poll.reports),
+        _ => Err(crypto_error()),
+    }
+}
+
+async fn exchange_at<T>(
+    state: &MemberState,
+    subject: SubjectId,
+    endpoint: SocketAddr,
+    request: &Request,
+    sample: &impl Fn() -> Result<T, Failure>,
+) -> Result<(Leases, T), Failure> {
+    tokio::time::timeout(DEADLINE, async {
+        let reply = send_poll(state, subject, endpoint, request, sample).await;
+        if matches!(
+            reply,
+            Err(Failure::Network | Failure::Api(ErrorCode::InvalidRequest))
+        ) {
+            let mut legacy = request.clone();
+            let mut stripped = false;
+            for report in reports_mut(&mut legacy)? {
+                stripped |= report.report_id.take().is_some();
+            }
+            // Earlier controls may close the connection on an unknown field.
+            // Keep the measurements if that control understands them.
+            if stripped {
+                return send_poll(state, subject, endpoint, &legacy, sample).await;
+            }
+        }
+        reply
+    })
+    .await
+    .unwrap_or(Err(Failure::Network))
+}
+
+async fn send_poll<T>(
+    state: &MemberState,
+    subject: SubjectId,
+    endpoint: SocketAddr,
+    request: &Request,
+    sample: &impl Fn() -> Result<T, Failure>,
+) -> Result<(Leases, T), Failure> {
+    let mut stream = member::connect_as(state, subject, endpoint).await?;
+    // A reply's committed clock counts from its own worker clock sample,
+    // including after a retry on an earlier control.
+    let sampled = sample()?;
+    write_frame(&mut stream, request, REQUEST_LIMIT).await?;
     match read_frame(&mut stream, REPLY_BYTES).await? {
-        Reply::MicroVmV1 { leases } | Reply::SimulatorsV1 { leases } => Ok(leases),
+        Reply::MicroVmV1 { leases } | Reply::SimulatorsV1 { leases } => Ok((leases, sampled)),
         Reply::Rejected { code } => Err(Failure::Api(code)),
         _ => Err(crypto_error()),
     }
@@ -254,12 +400,12 @@ impl StartupRetry {
 }
 
 #[cfg(any(target_os = "linux", test))]
-pub(super) async fn poll_with_startup(
+pub(super) async fn poll_with_startup<T>(
     poll: Poll,
     measurements: &[Report],
     retry: &mut StartupRetry,
-    mut send: impl AsyncFnMut(Poll) -> Result<Leases, Failure>,
-) -> Result<(Leases, bool), Failure> {
+    mut send: impl AsyncFnMut(Poll) -> Result<T, Failure>,
+) -> Result<(T, bool), Failure> {
     let has_measurements = !measurements.is_empty()
         || poll
             .reports
@@ -327,6 +473,7 @@ mod tests {
             generation: 1,
             lease_id: Uuid::from_u128(4),
             outcome: LeaseOutcome::Ready,
+            report_id: None,
             startup_millis: Some(412),
             admitted_at: Some(10),
         };
@@ -352,11 +499,12 @@ mod tests {
         let mut retry = StartupRetry::default();
         let mut sent = Vec::new();
 
-        let failed = poll_with_startup(poll.clone(), &[pending], &mut retry, async |poll| {
-            sent.push(poll.reports);
-            Err(Failure::Network)
-        })
-        .await;
+        let failed =
+            poll_with_startup::<Leases>(poll.clone(), &[pending], &mut retry, async |poll| {
+                sent.push(poll.reports);
+                Err(Failure::Network)
+            })
+            .await;
         assert!(matches!(failed, Err(Failure::Network)));
         assert_eq!(sent, [vec![report, pending], vec![plain]]);
         assert!(retry.due());

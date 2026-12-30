@@ -2380,7 +2380,10 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
         } => environment::choices(reader, identity, project, offers)?,
         QueryKind::NodeEphemerals { node } => {
             scheduler_control(reader, identity)?;
-            View::NodeEphemerals(environment::on_node(reader, node)?)
+            View::NodeEphemerals {
+                at,
+                leases: environment::on_node(reader, node)?,
+            }
         }
         QueryKind::ScanEphemeralExpiry(cursor) => {
             scheduler_control(reader, identity)?;

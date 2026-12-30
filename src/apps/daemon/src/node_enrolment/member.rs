@@ -2467,10 +2467,10 @@ pub(super) async fn report_system(
 
 /// Connect to control with this node's certificate, for work beside the
 /// daemon's own that reads the enrolment from disk.
-#[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
 pub(super) async fn connect_as(
     state: &MemberState,
     expected: SubjectId,
+    endpoint: SocketAddr,
 ) -> Result<tokio_rustls::client::TlsStream<TcpStream>, Failure> {
     let (subject, key) = state.local_identity()?;
     if subject != expected {
@@ -2480,7 +2480,7 @@ pub(super) async fn connect_as(
         return Err(crypto_error());
     };
     let stream = connect(
-        &state.endpoints,
+        std::slice::from_ref(&endpoint),
         &state.authorities,
         Some((&key, certificate)),
     )

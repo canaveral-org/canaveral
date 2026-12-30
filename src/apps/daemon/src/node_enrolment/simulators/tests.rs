@@ -504,7 +504,10 @@ impl Control {
                 panic!("another request")
             };
             let (controller, node) = (self.controller, self.node);
-            answer(&self.store, None, &self.offers, controller, node, poll).await
+            let sampled = host::continuous();
+            answer(&self.store, None, &self.offers, controller, node, poll)
+                .await
+                .map(|answer| (answer, sampled))
         };
         worker.turn(answer).await.unwrap();
     }
@@ -662,6 +665,7 @@ fn a_full_list_of_devices_fits_one_poll() {
         generation: u64::MAX,
         lease_id: Uuid::nil(),
         outcome: LeaseOutcome::Removed,
+        report_id: Some(Uuid::nil()),
         startup_millis: None,
         admitted_at: None,
     };
@@ -719,7 +723,7 @@ async fn a_borrower_reaches_a_simulator_over_the_line_of_its_mac() {
         node: NODE,
     };
     let control = Arc::new(host.control(id).unwrap());
-    let open = || {
+    let open = |targets: &Arc<CarriedTargets>| {
         let offer = canaveral_mobile_control::SimulatorControl::advertisement();
         let carrier = targets.carry(NODE, id, offer).unwrap();
         // Small, so that a file does not pass in one piece.
@@ -728,7 +732,7 @@ async fn a_borrower_reaches_a_simulator_over_the_line_of_its_mac() {
         let serving = tokio::spawn(line::serve(near, carrier));
         (serving, tokio::spawn(carried))
     };
-    let (serving, carrying) = open();
+    let (serving, carrying) = open(&targets);
 
     assert!(connector.reaches(NODE));
     let simulator = targets.provider();
@@ -798,10 +802,23 @@ async fn a_borrower_reaches_a_simulator_over_the_line_of_its_mac() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(parts(), 1);
-    let (older, (serving, carrying)) = ((serving, carrying), open());
+    let follower = Arc::new(CarriedTargets::default());
+    let (follower_serving, follower_carrying) = open(&follower);
+    let call = Call::new(Operation::FilesUpload, Some(1), begin("follower.ipa")).unwrap();
+    follower
+        .provider()
+        .invoke(target, Uuid::from_u128(9), call)
+        .await
+        .unwrap();
+    assert_eq!(parts(), 2);
+    let (older, (serving, carrying)) = ((serving, carrying), open(&targets));
     older.0.await.unwrap();
     assert!(older.1.await.unwrap().is_err());
+    // The other control's line and unfinished upload are still live.
+    assert_eq!(parts(), 1);
+    follower_serving.abort();
+    let _ = follower_serving.await;
+    assert!(follower_carrying.await.unwrap().is_err());
     assert_eq!(parts(), 0);
     let status = json!({"step": "status", "transfer": 5});
     assert_eq!(

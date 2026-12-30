@@ -5,7 +5,7 @@
 use super::{
     member::MemberState,
     microvm::{
-        exchange, poll_with_startup, Capacity, LeaseOutcome, Leases, Poll, Report, StartupRetry,
+        poll_with_startup, Capacity, LeaseOutcome, Leases, Poll, Polls, Report, StartupRetry,
         MAX_IMAGES, MAX_IMAGE_NAME, MAX_REPORTS,
     },
     microvm_agents::AgentRequest,
@@ -310,6 +310,10 @@ impl Worker {
         let mut reports = BTreeMap::<Uuid, Report>::new();
         let mut measurements = BTreeMap::<Uuid, Report>::new();
         let mut startup_retry = StartupRetry::default();
+        let mut polls = Polls::default();
+        let join_agents = self.agent_channels();
+        let runtime = Arc::clone(&self.runtime);
+        let sample = move || runtime.clock_sample().map_err(engine_unavailable);
         let mut held = 0;
         loop {
             let full = held >= self.settings.max_microvms as usize;
@@ -338,27 +342,27 @@ impl Worker {
             if matches!(&member, Ok((_, subject)) if *subject != self.subject) {
                 return Err(local("microvm_host_node_changed"));
             }
-            // The lease deadlines in the answer count from this sample.
-            let sampled = self.runtime.clock_sample().map_err(engine_unavailable)?;
             let mut pause = IDLE;
             let mut answered = Vec::new();
             let answer = match member {
-                Ok(member) => {
+                Ok((state, subject)) => {
                     poll_with_startup(poll, &pending, &mut startup_retry, async |poll| {
-                        tokio::time::timeout(
-                            DEADLINE,
-                            exchange(Ok(member.clone()), Request::MicroVmV1 { poll }),
-                        )
-                        .await
-                        .unwrap_or(Err(Failure::Network))
+                        polls
+                            .exchange(
+                                state.clone(),
+                                subject,
+                                Request::MicroVmV1 { poll },
+                                sample.clone(),
+                                join_agents.clone(),
+                            )
+                            .await
                     })
                     .await
                 }
                 Err(error) => Err(error),
             };
             match answer {
-                Ok((mut answer, took_measurements)) => {
-                    self.join_agents(std::mem::take(&mut answer.agents));
+                Ok(((answer, sampled), took_measurements)) => {
                     if self.runtime.probe().is_ok() {
                         self.condition.working();
                     }
@@ -387,47 +391,56 @@ impl Worker {
     }
 
     /// Join connections that control asked for to the agents in the guests.
-    fn join_agents(&self, asked: Vec<AgentRequest>) {
-        for request in asked {
-            let runtime = Arc::clone(&self.runtime);
-            let state_dir = self.state_dir.clone();
-            let subject = self.subject;
-            let connects = Arc::clone(&self.connects);
-            tokio::spawn(async move {
-                let opened = async {
-                    let agent = tokio::task::spawn_blocking(move || {
-                        runtime.connect_agent(request.lease_id)
-                    })
-                    .await
-                    .map_err(engine_unavailable)?
-                    .map_err(guest_unreachable)?;
-                    agent.set_nonblocking(true).map_err(guest_unreachable)?;
-                    let agent =
-                        tokio::net::UnixStream::from_std(agent).map_err(guest_unreachable)?;
-                    let _turn = connects.acquire().await.map_err(engine_unavailable)?;
-                    loop {
-                        match open_agent_channel(&state_dir, subject, request.ticket).await {
-                            Ok(control) => break Ok((agent, control)),
-                            // Nobody waits for it any more.
-                            Err(error @ Failure::Api(ErrorCode::NotFound)) => break Err(error),
-                            Err(_) => tokio::time::sleep(RECONNECT).await,
+    fn agent_channels(
+        &self,
+    ) -> impl Fn(SocketAddr, Vec<AgentRequest>) + Clone + Send + Sync + 'static {
+        let runtime = Arc::clone(&self.runtime);
+        let state_dir = self.state_dir.clone();
+        let subject = self.subject;
+        let connects = Arc::clone(&self.connects);
+        move |endpoint, asked| {
+            for request in asked {
+                let runtime = Arc::clone(&runtime);
+                let state_dir = state_dir.clone();
+                let connects = Arc::clone(&connects);
+                tokio::spawn(async move {
+                    let opened = async {
+                        let agent = tokio::task::spawn_blocking(move || {
+                            runtime.connect_agent(request.lease_id)
+                        })
+                        .await
+                        .map_err(engine_unavailable)?
+                        .map_err(guest_unreachable)?;
+                        agent.set_nonblocking(true).map_err(guest_unreachable)?;
+                        let agent =
+                            tokio::net::UnixStream::from_std(agent).map_err(guest_unreachable)?;
+                        let _turn = connects.acquire().await.map_err(engine_unavailable)?;
+                        loop {
+                            match open_agent_channel(&state_dir, subject, endpoint, request.ticket)
+                                .await
+                            {
+                                Ok(control) => break Ok((agent, control)),
+                                // Nobody waits for it any more.
+                                Err(error @ Failure::Api(ErrorCode::NotFound)) => break Err(error),
+                                Err(_) => tokio::time::sleep(RECONNECT).await,
+                            }
+                        }
+                    };
+                    match tokio::time::timeout(DEADLINE, opened)
+                        .await
+                        .unwrap_or(Err(Failure::Network))
+                    {
+                        // It ends when either side closes, at the latest with the
+                        // guest.
+                        Ok((mut agent, mut control)) => {
+                            let _ = tokio::io::copy_bidirectional(&mut agent, &mut control).await;
+                        }
+                        Err(error) => {
+                            tracing::warn!(condition = "microvm_host_agent_unreachable", lease = %request.lease_id, %error, "control could not reach a microVM");
                         }
                     }
-                };
-                match tokio::time::timeout(DEADLINE, opened)
-                    .await
-                    .unwrap_or(Err(Failure::Network))
-                {
-                    // It ends when either side closes, at the latest with the
-                    // guest.
-                    Ok((mut agent, mut control)) => {
-                        let _ = tokio::io::copy_bidirectional(&mut agent, &mut control).await;
-                    }
-                    Err(error) => {
-                        tracing::warn!(condition = "microvm_host_agent_unreachable", lease = %request.lease_id, %error, "control could not reach a microVM");
-                    }
-                }
-            });
+                });
+            }
         }
     }
 
@@ -522,6 +535,7 @@ fn step(
         generation: request.generation,
         lease_id: lease.id,
         outcome,
+        report_id: Some(Uuid::new_v4()),
         startup_millis,
         admitted_at: startup_millis.map(|_| lease.admitted_at),
     })
@@ -530,10 +544,11 @@ fn step(
 async fn open_agent_channel(
     state_dir: &Path,
     expected: SubjectId,
+    endpoint: SocketAddr,
     ticket: Uuid,
 ) -> Result<tokio_rustls::client::TlsStream<tokio::net::TcpStream>, Failure> {
     let (state, _) = enrolled(state_dir)?;
-    let mut stream = member::connect_as(&state, expected).await?;
+    let mut stream = member::connect_as(&state, expected, endpoint).await?;
     let request = Request::MicroVmAgentV1 { ticket };
     write_frame(&mut stream, &request, REQUEST_LIMIT).await?;
     match read_frame(&mut stream, REPLY_LIMIT).await? {
@@ -569,6 +584,7 @@ mod tests {
             generation: 1,
             lease_id: Uuid::from_u128(4),
             outcome,
+            report_id: None,
             startup_millis: None,
             admitted_at: None,
         };

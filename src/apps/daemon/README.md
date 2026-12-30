@@ -162,7 +162,7 @@ your images again after an upgrade: with an older image, a pause stops the
 programs as a power cut does.
 
 A node without KVM logs `microvm_host_kvm_missing` and gets no requests.
-Control hands out requests only while it has one voter.
+The worker polls every control endpoint. The control leader hands out requests.
 
 ## Simulators
 
