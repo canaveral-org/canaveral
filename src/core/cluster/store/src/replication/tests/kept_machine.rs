@@ -247,13 +247,44 @@ async fn the_replicated_scheduler_extends_an_earlier_pause_using_the_chosen_sett
 async fn the_replicated_scheduler_applies_priority_holds_under_the_new_rule() {
     use canaveral_domain::{
         Collection, CommandRules, DiskInventory, EphemeralImage, EphemeralOffer, EphemeralState,
-        ErrorCode, Object, Query, QueryKind, Subject, View,
+        ErrorCode, LevelKind, Object, PriorityLevels, Query, QueryKind, Subject, View,
     };
 
     let group = Group::start_group(9_314, 1, GateMode::Test, true).await;
     let store = group.node(0);
-    let (node, project, low, spec) = seed_ephemeral_queue(store).await;
+    let (node, project, legacy, mut spec) = seed_ephemeral_queue(store).await;
     let host = Actor::Node(node);
+    // The older fixture chose a numeric low level that cannot pause. Queue a
+    // fresh request on the shipped sandbox level to test the default policy.
+    let pending = next_admission(store, node).await.unwrap();
+    assert_eq!(pending.request_id, legacy);
+    done(
+        store,
+        operator(),
+        38,
+        None,
+        Mutation::CancelEphemeral {
+            project,
+            request_id: legacy,
+            generation: pending.generation,
+        },
+    )
+    .await;
+    let low = Uuid::from_u128(299);
+    spec.priority = 0;
+    spec.level = Some(0);
+    done(
+        store,
+        operator(),
+        39,
+        None,
+        Mutation::SubmitEphemeral {
+            project,
+            request_id: low,
+            spec: spec.clone(),
+        },
+    )
+    .await;
     let at = committed_clock(store).await;
     let View::Resource(Resource::Node(record)) = store
         .read(Query {
@@ -272,6 +303,7 @@ async fn the_replicated_scheduler_applies_priority_holds_under_the_new_rule() {
         panic!("no host");
     };
     let mut inventory = record.inventory;
+    inventory.memory_bytes = 64 << 20;
     inventory.disk = Some(DiskInventory {
         total_bytes: 64 << 20,
         available_bytes: 64 << 20,
@@ -374,7 +406,7 @@ async fn the_replicated_scheduler_applies_priority_holds_under_the_new_rule() {
             project,
             request_id: high,
             spec: EphemeralSpec {
-                level: Some(0),
+                level: Some(PriorityLevels::default().defaults[&LevelKind::App]),
                 resources,
                 queue_deadline: at + 100,
                 ..spec
@@ -385,6 +417,22 @@ async fn the_replicated_scheduler_applies_priority_holds_under_the_new_rule() {
     let schedule = Mutation::SchedulePriorityPreemption {
         offers: vec![offer.clone()],
     };
+
+    // A caller on the current rule cannot pick victims with the old numbers.
+    let old_notice = Mutation::NoticeEphemeralPreemption {
+        trigger: canaveral_domain::EphemeralPreemption::HigherPriority {
+            project,
+            request_id: high,
+            generation: generation + 1,
+        },
+    };
+    assert_eq!(
+        store
+            .propose(command(host, 50, None, old_notice))
+            .await
+            .unwrap(),
+        Applied::Rejected(ErrorCode::Unavailable).into()
+    );
 
     // An entry from the preceding rules cannot create the new hold.
     let old = Prepared::Command {
@@ -421,22 +469,20 @@ async fn the_replicated_scheduler_applies_priority_holds_under_the_new_rule() {
         );
     }
     let paused = store
-        .propose(command(
-            host,
-            48,
-            None,
-            Mutation::ExpireEphemeral {
-                project,
-                request_id: low,
-                generation,
-            },
-        ))
+        .read(Query {
+            actor: operator(),
+            at,
+            kind: QueryKind::Get(Subject::Object(Object {
+                collection: Collection::Ephemeral { project },
+                id: low,
+            })),
+        })
         .await
-        .unwrap();
-    assert!(
-        matches!(paused, Outcome::V1(Applied::Resource(Resource::Ephemeral(value)))
-        if value.state == EphemeralState::Pausing)
-    );
+        .unwrap()
+        .unwrap()
+        .value;
+    assert!(matches!(paused, View::Resource(Resource::Ephemeral(value))
+        if value.state == EphemeralState::Pausing));
     done(
         store,
         host,

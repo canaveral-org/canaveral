@@ -534,11 +534,20 @@ fn priority_stop_frees_only_the_needed_copy_and_keeps_its_reason() {
         )
     };
 
-    assert_eq!(run(&mut tx, schedule(121)), Applied::EphemeralHold(None));
+    assert_eq!(
+        at_committed_clock(&mut tx, schedule(121)),
+        Applied::EphemeralHold(None)
+    );
     let low = choose(project, LevelKind::App, first.id, Some(NORMAL));
-    assert_eq!(run(&mut tx, command(owner, 120, None, low)), Applied::Empty);
+    assert_eq!(
+        at_committed_clock(&mut tx, command(owner, 120, None, low)),
+        Applied::Empty
+    );
     // Normal gives way by pausing. An app requires Stop, even below the waiter.
-    assert_eq!(run(&mut tx, schedule(122)), Applied::EphemeralHold(None));
+    assert_eq!(
+        at_committed_clock(&mut tx, schedule(122)),
+        Applied::EphemeralHold(None)
+    );
     assert!(work(&tx, owner, project)
         .running
         .iter()
@@ -552,8 +561,21 @@ fn priority_stop_frees_only_the_needed_copy_and_keeps_its_reason() {
         Record::Resource(Resource::PriorityLevels(Box::new(levels))),
     )
     .unwrap();
-    let Applied::EphemeralHold(Some(hold)) = run(&mut tx, schedule(123)) else {
-        panic!("no priority hold");
+    let status = work(&tx, owner, project);
+    assert!(
+        status.running.iter().all(|row| row.work.level.id == NORMAL),
+        "{status:?}"
+    );
+    assert!(
+        status
+            .waiting
+            .iter()
+            .any(|row| { row.work.id == Some(second.id) && row.reason == WaitReason::Room }),
+        "{status:?}"
+    );
+    let outcome = at_committed_clock(&mut tx, schedule(123));
+    let Applied::EphemeralHold(Some(hold)) = outcome else {
+        panic!("no priority hold: {outcome:?}");
     };
     assert_eq!(hold.node_id, HOST.node_id);
     let queue = work(&tx, owner, project);
@@ -642,22 +664,25 @@ fn the_scheduler_keeps_default_app_database_and_vm_reservations() {
     let revision = mutation::cluster_view::ledger(&scope::OwnerView::reader(&tx), HOST.node_id)
         .unwrap()
         .revision;
-    assert!(matches!(
-        run(
-            &mut tx,
-            internal(
-                Actor::Node(CONTROL),
-                Mutation::AssignPermanent {
-                    object: vm,
-                    replica: 0,
-                    generation: 1,
-                    node: HOST,
-                    expected_revision: revision,
-                }
-            )
+    let assigned = run(
+        &mut tx,
+        command(
+            Actor::Node(CONTROL),
+            134,
+            None,
+            Mutation::AssignPermanent {
+                object: vm,
+                replica: 0,
+                generation: 1,
+                node: HOST,
+                expected_revision: revision,
+            },
         ),
-        Applied::Resource(Resource::Node(_))
-    ));
+    );
+    assert!(
+        matches!(assigned, Applied::Resource(Resource::Node(_))),
+        "{assigned:?}"
+    );
 
     let challenger = object(project, PermanentKind::Service, 1_606);
     let mut desired = spec(PermanentKind::Service, 16);
@@ -690,8 +715,16 @@ fn the_scheduler_keeps_default_app_database_and_vm_reservations() {
     let ledger =
         mutation::cluster_view::ledger(&scope::OwnerView::reader(&tx), HOST.node_id).unwrap();
     budget(&mut tx, ledger.usage().0.cpu_millicores);
+    attest(&mut tx, HOST);
     let before = work(&tx, owner, project);
     assert_eq!(before.running.len(), 3);
+    assert!(
+        before
+            .waiting
+            .iter()
+            .any(|row| { row.work.id == Some(challenger.id) && row.reason == WaitReason::Room }),
+        "{before:?}"
+    );
     assert!(before
         .running
         .iter()
@@ -704,7 +737,7 @@ fn the_scheduler_keeps_default_app_database_and_vm_reservations() {
         .running
         .iter()
         .any(|row| row.work.id == Some(vm.id) && row.work.level.id == HIGH));
-    let outcome = run(
+    let outcome = at_committed_clock(
         &mut tx,
         command(
             Actor::Node(CONTROL),

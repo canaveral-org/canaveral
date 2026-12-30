@@ -5284,6 +5284,8 @@ coverage:
         tests:
           - canaveral_store::replication::tests::kept_machine::the_replicated_scheduler_applies_priority_holds_under_the_new_rule
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::work_queue::priority_stop_frees_only_the_needed_copy_and_keeps_its_reason
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::work_queue::the_scheduler_keeps_default_app_database_and_vm_reservations
+          - canaveral_store::replication::tests::loss_inventory::replacement::vms_of_a_lost_machine_move_by_level
   - capabilities:
       - feature:work-queue-order-and-reasons
       - feature:work-queue-tenant-isolation

@@ -418,6 +418,7 @@ fn object_owner(object: &Object) -> Owner {
         | Collection::EphemeralWaiting
         | Collection::EphemeralTerminal
         | Collection::EphemeralHoldDeadline
+        | Collection::EphemeralNoticeDeadline
         | Collection::EphemeralRank { .. }
         | Collection::EphemeralShapes { .. }
         | Collection::EphemeralShapeQueue { .. }

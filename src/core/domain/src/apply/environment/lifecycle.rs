@@ -900,7 +900,7 @@ pub(in crate::apply) fn prepare(
                     *time,
                     *observed_at,
                 )?,
-                Mutation::NoticeEphemeralPreemption { trigger } => {
+                Mutation::NoticeEphemeralPreemption { trigger } if !rules.priority_preemption() => {
                     match victims(reader, at, trigger)? {
                         Selection::None => return Ok(Plan::new(Applied::EphemeralHold(None))),
                         // A retry under a new operation ID finds the hold it first took.
@@ -929,6 +929,8 @@ pub(in crate::apply) fn prepare(
             };
             let priority = !matches!(command.mutation, Mutation::NoticeEphemeralPreemption { .. });
             let trigger = &trigger;
+            let notice_at =
+                issuer_deadline(at, PREEMPTION_NOTICE_SECONDS).unwrap_or(Timestamp::MAX);
             let mut leases = Vec::new();
             let taken = {
                 let mut expires_at =
@@ -953,6 +955,7 @@ pub(in crate::apply) fn prepare(
                     trigger: trigger.clone(),
                     expires_at,
                     deadline_key: obj(Collection::EphemeralHoldDeadline, Uuid::from_u128(position)),
+                    notice_at: (priority && !selected.is_empty()).then_some(notice_at),
                     victims: selected
                         .iter()
                         .map(|value| {
@@ -994,6 +997,12 @@ pub(in crate::apply) fn prepare(
                     RecordKey::Subject(Subject::Object(hold.deadline_key)),
                     Record::EphemeralHoldRef(reference),
                 );
+                if let Some(key) = hold.notice_key() {
+                    plan.put(
+                        RecordKey::Subject(Subject::Object(key)),
+                        Record::EphemeralHoldRef(reference),
+                    );
+                }
                 records::stage(&mut plan, HoldKey::new(node), hold.clone());
                 hold
             };
@@ -1001,9 +1010,7 @@ pub(in crate::apply) fn prepare(
                 let lease = value.lease.as_mut().ok_or(StoreError::Corrupt)?;
                 lease.notice_from = Some(value.state);
                 value.state = EphemeralState::PreemptionNotice;
-                let deadline = issuer_deadline(at, PREEMPTION_NOTICE_SECONDS)
-                    .unwrap_or(Timestamp::MAX)
-                    .min(lease.deadline);
+                let deadline = notice_at.min(lease.deadline);
                 lease.notice_deadline = Some(deadline);
                 lease.notice_hold = Some(taken.id());
                 if priority {
@@ -1049,7 +1056,7 @@ pub(super) fn priority_notice_due(
     Ok(resolve_hold(reader, reference, at)?.is_some())
 }
 
-fn finish_priority_notice(
+pub(super) fn finish_priority_notice(
     reader: &impl Reader,
     plan: &mut Plan,
     value: &mut EphemeralRequest,

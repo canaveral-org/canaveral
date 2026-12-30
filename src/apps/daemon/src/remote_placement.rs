@@ -895,7 +895,7 @@ impl PlacementReconciler {
                     },
                     View::PlacementDecision(PlacementDecision::Blocked { .. }) => {
                         return self
-                            .make_room(store, signal, (object, replica, generation), first)
+                            .make_room(store, true, signal, (object, replica, generation), first)
                             .await;
                     }
                     _ => return Err(local("unexpected VM placement decision")),
@@ -909,6 +909,7 @@ impl PlacementReconciler {
     async fn make_room(
         &self,
         store: &SqliteStore,
+        replicated: bool,
         signal: Option<&ChangeSignal>,
         (object, replica, generation): (Object, u16, u64),
         first: bool,
@@ -935,22 +936,41 @@ impl PlacementReconciler {
         if !first {
             return Ok(Visit::HasRoom);
         }
-        let time = self.placement_time()?;
-        match self
-            .submit_cluster_vm(
-                store,
-                signal,
-                Mutation::SchedulePermanentPreemption {
-                    object,
-                    replica,
-                    generation,
-                    time,
-                    observed_at: crate::node_enrolment::now(),
-                },
-            )
-            .await?
-        {
-            Applied::EphemeralHold(_)
+        let id = Uuid::new_v4();
+        let command = Command::V2(CommandV2 {
+            actor: Actor::Node(self.controller),
+            at: 0,
+            operation: Some(Operation {
+                id,
+                fingerprint: Fingerprint::of(id.as_bytes()),
+            }),
+            if_match: None,
+            mutation: Mutation::SchedulePermanentPreemption {
+                object,
+                replica,
+                generation,
+                time: self.placement_time()?,
+                observed_at: crate::node_enrolment::now(),
+            },
+        });
+        let outcome = if replicated {
+            store
+                .propose_local_with_index(command)
+                .await
+                .map(|(_, outcome)| outcome)
+        } else {
+            store.propose(command).await
+        };
+        let Outcome::V1(applied) = outcome.map_err(|_| Failure::Network)?;
+        match applied {
+            Applied::EphemeralHold(Some(_)) => {
+                if let Some(signal) = signal {
+                    signal.notify();
+                    signal.notify_placement();
+                }
+                Ok(Visit::Done)
+            }
+            Applied::EphemeralHold(None)
             | Applied::Rejected(ErrorCode::PermanentPlacementStale | ErrorCode::NotFound) => {
                 Ok(Visit::Done)
             }
@@ -1124,7 +1144,13 @@ impl PlacementReconciler {
                         }) =>
                 {
                     return self
-                        .make_room(store, signal, (object, replica, generation), first)
+                        .make_room(
+                            store,
+                            replicated,
+                            signal,
+                            (object, replica, generation),
+                            first,
+                        )
                         .await;
                 }
                 VisitAction::Done => return Ok(Visit::Done),

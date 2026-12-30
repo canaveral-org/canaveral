@@ -126,7 +126,13 @@ fn replace(
         &assign.mutation,
         CommandRules::CURRENT,
     )?;
-    super::cluster::record_permanent_assignment(&mut plan, source.workload_id, slot, destination);
+    super::cluster::record_permanent_assignment(
+        &mut plan,
+        tx,
+        source.workload_id,
+        slot,
+        destination,
+    )?;
     write_plan(tx, plan)?;
     let plan = permanent::prepare(
         tx,

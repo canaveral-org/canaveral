@@ -31,11 +31,7 @@ pub(in crate::apply) fn scan_expiry(
         let extended = lifecycle::extend_pause(reader, &mut value, rules)?;
         let lapsed =
             (value.state.running() || value.state.paused()) && lifecycle::lease_lapsed(&value, at)?;
-        if extended
-            || lapsed
-            || lifecycle::pauses_now(reader, &value, at, rules)?
-            || lifecycle::priority_notice_due(reader, &value, at)?
-        {
+        if extended || lapsed || lifecycle::pauses_now(reader, &value, at, rules)? {
             due.push(expiry_target(&value));
         }
     }
@@ -170,6 +166,7 @@ fn sweep(
     at: Timestamp,
     ended: &mut Vec<LeaseGeneration>,
 ) -> StorageResult<()> {
+    sweep_priority_notices(tx, at, ended)?;
     for (entry, row) in tx.objects(Collection::EphemeralHoldDeadline, None, SWEEP_BATCH)? {
         if at < (entry.id.as_u128() >> 64) as u64 {
             break;
@@ -295,6 +292,47 @@ fn sweep(
     state.kept = kept;
     state.sweep_after = after;
     records::put_now(tx, QueueKey, state)
+}
+
+/// New notices carry their own deadline row, which only the versioned
+/// scheduling command can write. Old clock entries never encounter one.
+fn sweep_priority_notices(
+    tx: &mut impl Transaction,
+    at: Timestamp,
+    ended: &mut Vec<LeaseGeneration>,
+) -> StorageResult<()> {
+    for (entry, row) in tx.objects(Collection::EphemeralNoticeDeadline, None, SWEEP_BATCH)? {
+        if at < (entry.id.as_u128() >> 64) as u64 {
+            break;
+        }
+        let Record::EphemeralHoldRef(reference) = row else {
+            return Err(StoreError::Corrupt);
+        };
+        let Some(hold) =
+            resolve_stored_hold(tx, reference)?.filter(|hold| hold.notice_key() == Some(entry))
+        else {
+            return Err(StoreError::Corrupt);
+        };
+        if at < hold.expires_at {
+            for victim in &hold.victims {
+                let Some(mut value) = noticed(tx, hold.id(), victim)? else {
+                    continue;
+                };
+                let mut plan = Plan::new(Applied::Empty);
+                let finished = lifecycle::finish_priority_notice(tx, &mut plan, &mut value, at)
+                    .map_err(projection_failure)?;
+                if finished {
+                    put_request(&mut plan, value).map_err(projection_failure)?;
+                }
+                commit_maintenance(tx, plan, at, ended)?;
+                if !finished {
+                    break;
+                }
+            }
+        }
+        tx.put(RecordKey::Subject(Subject::Object(entry)), Record::Pruned)?;
+    }
+    Ok(())
 }
 
 fn commit_maintenance(

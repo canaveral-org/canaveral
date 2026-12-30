@@ -724,6 +724,7 @@ impl CollectionAccess for Collection {
             Self::Ephemeral { .. } => route(OperationId::GetEphemeral),
             Self::EphemeralWaiting
             | Self::EphemeralHoldDeadline
+            | Self::EphemeralNoticeDeadline
             | Self::EphemeralTerminal
             | Self::EphemeralRank { .. }
             | Self::EphemeralShapes { .. }
@@ -768,6 +769,7 @@ impl CollectionAccess for Collection {
             Self::Ephemeral { .. } => route(OperationId::ListEphemeral),
             Self::EphemeralWaiting
             | Self::EphemeralHoldDeadline
+            | Self::EphemeralNoticeDeadline
             | Self::EphemeralTerminal
             | Self::EphemeralRank { .. }
             | Self::EphemeralShapes { .. }
@@ -2656,6 +2658,7 @@ fn list(
         | Collection::Models
         | Collection::EphemeralWaiting
         | Collection::EphemeralHoldDeadline
+        | Collection::EphemeralNoticeDeadline
         | Collection::EphemeralTerminal
         | Collection::Ephemeral { .. }
         | Collection::EphemeralRank { .. }

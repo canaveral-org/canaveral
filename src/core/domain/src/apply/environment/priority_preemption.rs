@@ -4,7 +4,7 @@ use super::*;
 use std::cmp::Reverse;
 
 const MAX_REQUESTS: usize = 64;
-const MAX_TRIALS: usize = 16_384;
+pub(in crate::apply) const MAX_TRIALS: usize = 16_384;
 
 pub(in crate::apply) struct Scheduled {
     pub(super) trigger: EphemeralPreemption,
@@ -55,7 +55,7 @@ pub(super) fn schedule(
         let mut best: Option<Scheduled> = None;
         for (node, ledger) in &nodes {
             if trials >= MAX_TRIALS {
-                break;
+                return Ok(None);
             }
             if stored_hold(reader, node.id)?.is_some()
                 || !offers.iter().any(|offer| {
@@ -86,7 +86,10 @@ pub(super) fn schedule(
                 best = Some(Scheduled::new(trigger.clone(), node.id, victims));
             }
         }
-        if best.is_some() || trials >= MAX_TRIALS {
+        if trials > MAX_TRIALS {
+            return Ok(None);
+        }
+        if best.is_some() {
             return Ok(best);
         }
     }
@@ -415,7 +418,7 @@ pub(in crate::apply) fn on_host(
     if !fits(&cleared) {
         return Ok(None);
     }
-    let remaining_disk = pause_disk_remaining(reader, host.node, CommandRules::CURRENT)?;
+    let remaining_disk = pause_disk_remaining(reader, host.node, CommandRules::PriorityPreemption)?;
     for count in 1..=candidates.len() {
         let mut indices = (0..count).collect::<Vec<_>>();
         loop {

@@ -266,8 +266,13 @@ fn send_raw(
     command.at = at;
     command.operation.as_mut().unwrap().fingerprint =
         Fingerprint::of(&serde_json::to_vec(&command.mutation).unwrap());
-    let result = run(tx, command.clone());
-    assert_eq!(run(tx, command), result, "receipt {op}");
+    let rules = if matches!(command.mutation, Mutation::NoticeEphemeralPreemption { .. }) {
+        CommandRules::PausedSettings
+    } else {
+        CommandRules::CURRENT
+    };
+    let result = run_under(tx, command.clone(), rules);
+    assert_eq!(run_under(tx, command, rules), result, "receipt {op}");
     result
 }
 

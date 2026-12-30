@@ -722,9 +722,13 @@ fn command(actor: Actor, seq: u64, version: Option<u64>, mutation: Mutation) -> 
 }
 
 fn run(tx: &mut MemoryTransaction, command: CommandV2) -> Applied {
+    run_under(tx, command, CommandRules::CURRENT)
+}
+
+fn run_under(tx: &mut MemoryTransaction, command: CommandV2, rules: CommandRules) -> Applied {
     let at = maintenance::clock(tx).unwrap().at.max(command.at);
     maintenance::advance(tx, at).unwrap();
-    let Outcome::V1(applied) = apply(tx, Command::V2(command)).unwrap();
+    let Outcome::V1(applied) = apply_under(tx, Command::V2(command), rules).unwrap();
     applied
 }
 

@@ -8,12 +8,25 @@ pub struct Hold {
     pub(super) trigger: EphemeralPreemption,
     pub(super) expires_at: Timestamp,
     pub(super) deadline_key: Object,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) notice_at: Option<Timestamp>,
     pub(super) victims: Vec<Victim>,
 }
 
 impl Hold {
     pub(in crate::apply) fn id(&self) -> Uuid {
         self.deadline_key.id
+    }
+
+    pub(super) fn notice_key(&self) -> Option<Object> {
+        self.notice_at.map(|at| {
+            let sequence = self.id().as_u128() as u64;
+            let position = (u128::from(at) << 64) | u128::from(sequence);
+            obj(
+                Collection::EphemeralNoticeDeadline,
+                Uuid::from_u128(position),
+            )
+        })
     }
 }
 
@@ -217,6 +230,9 @@ fn clear_hold(plan: &mut Plan, reader: &impl Reader, node: Uuid, hold: &Hold) ->
         RecordKey::Subject(Subject::Object(hold.deadline_key)),
         Record::Pruned,
     );
+    if let Some(key) = hold.notice_key() {
+        plan.put(RecordKey::Subject(Subject::Object(key)), Record::Pruned);
+    }
     records::stage_prune(plan, HoldKey::new(node));
     if let EphemeralPreemption::HigherPriority {
         project,

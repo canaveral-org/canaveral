@@ -253,6 +253,7 @@ pub(in crate::apply) fn authorize<'r>(
                                 | Collection::Models
                                 | Collection::EphemeralWaiting
                                 | Collection::EphemeralHoldDeadline
+                                | Collection::EphemeralNoticeDeadline
                                 | Collection::EphemeralTerminal
                                 | Collection::EphemeralRank { .. }
                                 | Collection::EphemeralShapes { .. }

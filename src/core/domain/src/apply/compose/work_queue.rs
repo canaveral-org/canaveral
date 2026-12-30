@@ -271,18 +271,21 @@ pub(super) fn running<R: Reader>(
 }
 
 fn borrowed_work(value: &EphemeralRequest, level: WorkPriority) -> Known {
-    let interruption = value
-        .lease
-        .filter(|lease| lease.priority_interrupted)
-        .and_then(|_| match value.state {
-            EphemeralState::PreemptionNotice => Some(PriorityInterruption::Notice),
-            EphemeralState::Pausing => Some(PriorityInterruption::Pausing),
-            EphemeralState::Paused | EphemeralState::Resuming => Some(PriorityInterruption::Paused),
-            EphemeralState::Preempted | EphemeralState::Destroyed => {
-                Some(PriorityInterruption::Stopped)
-            }
-            _ => None,
-        });
+    let interruption =
+        value
+            .lease
+            .filter(|lease| lease.priority_interrupted)
+            .and(match value.state {
+                EphemeralState::PreemptionNotice => Some(PriorityInterruption::Notice),
+                EphemeralState::Pausing => Some(PriorityInterruption::Pausing),
+                EphemeralState::Paused | EphemeralState::Resuming => {
+                    Some(PriorityInterruption::Paused)
+                }
+                EphemeralState::Preempted | EphemeralState::Destroyed => {
+                    Some(PriorityInterruption::Stopped)
+                }
+                _ => None,
+            });
     let otherwise = match value.state {
         EphemeralState::Paused => Some(KeptWork::Paused),
         EphemeralState::Resuming => Some(KeptWork::Resuming),
@@ -851,6 +854,9 @@ pub(in crate::apply) fn priority_preemption(
     let mut best: Option<environment::priority_preemption::Scheduled> = None;
     let mut trials = 0;
     for (node, ledger, request) in hosts {
+        if trials >= environment::priority_preemption::MAX_TRIALS {
+            return Ok(None);
+        }
         if environment::priority_preemption::node_held(reader, node.id)? {
             continue;
         }
@@ -881,7 +887,7 @@ pub(in crate::apply) fn priority_preemption(
             ));
         }
     }
-    Ok(best)
+    Ok(best.filter(|_| trials <= environment::priority_preemption::MAX_TRIALS))
 }
 
 /// Why one copy without a machine waits. `None` when it is not meant to run

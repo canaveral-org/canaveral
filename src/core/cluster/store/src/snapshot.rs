@@ -1517,9 +1517,9 @@ async fn populated_ephemeral_snapshot_round_trips_and_refuses_older_format() {
         seed_ephemeral_queue,
     };
     use canaveral_domain::{
-        Actor, Applied, Collection, CredentialKind, EphemeralPolicy, EphemeralPreemption,
-        EphemeralScope, EphemeralState, LeaseScope, LeaseTarget, Mutation, Outcome, Query,
-        QueryKind, Store, View,
+        Actor, Applied, Collection, CommandRules, CredentialKind, EphemeralPolicy,
+        EphemeralPreemption, EphemeralScope, EphemeralState, LeaseScope, LeaseTarget, Mutation,
+        Outcome, Query, QueryKind, Store, View,
     };
 
     let directory = tempfile::tempdir().unwrap();
@@ -1639,10 +1639,24 @@ async fn populated_ephemeral_snapshot_round_trips_and_refuses_older_format() {
     .into_iter()
     .enumerate()
     {
-        let Outcome::V1(outcome) = source
-            .propose(command(actor, index as u64 + 500, None, mutation))
-            .await
-            .unwrap();
+        let legacy = matches!(mutation, Mutation::NoticeEphemeralPreemption { .. });
+        let command = command(actor, index as u64 + 500, None, mutation);
+        let Outcome::V1(outcome) = if legacy {
+            // The snapshot includes a hold written under the preceding rules.
+            source
+                .raft
+                .client_write(crate::raft::Prepared::Command {
+                    command: Box::new(command),
+                    forwarded_by: None,
+                    rules: CommandRules::PausedSettings,
+                })
+                .await
+                .unwrap()
+                .data
+                .unwrap()
+        } else {
+            source.propose(command).await.unwrap()
+        };
         assert!(!matches!(outcome, Applied::Rejected(_)), "{outcome:?}");
     }
     let mut image = build(&source.database).await.unwrap();

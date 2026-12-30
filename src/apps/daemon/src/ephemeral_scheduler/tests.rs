@@ -1130,6 +1130,8 @@ async fn priority_pause_keeps_the_lease_and_resumes_it_after_the_waiter() {
     let mut fixture = Fixture::seed(store, 2, HostPlatform::Linux).await;
     let project = fixture.project(100).await;
     let mut scheduler = Scheduler::default();
+    let high_level =
+        canaveral_domain::PriorityLevels::default().defaults[&canaveral_domain::LevelKind::App];
     let borrowed = EphemeralSpec {
         kind: EphemeralKind::LinuxSandbox,
         image: IMAGE.into(),
@@ -1142,8 +1144,8 @@ async fn priority_pause_keeps_the_lease_and_resumes_it_after_the_waiter() {
         },
         duration_seconds: 300,
         access: Default::default(),
-        priority: 1,
-        level: None,
+        priority: 0,
+        level: Some(0),
         preemptible: false,
         pause_at_end: false,
         queue_deadline: START + 100,
@@ -1181,7 +1183,7 @@ async fn priority_pause_keeps_the_lease_and_resumes_it_after_the_waiter() {
                     disk_bytes: 2 * SLOT.disk_bytes,
                     ..SLOT
                 },
-                level: Some(0),
+                level: Some(high_level),
                 ..borrowed.clone()
             },
         )
@@ -1210,7 +1212,7 @@ async fn priority_pause_keeps_the_lease_and_resumes_it_after_the_waiter() {
             52,
             EphemeralSpec {
                 resources: SLOT,
-                level: Some(0),
+                level: Some(high_level),
                 ..borrowed
             },
         )
@@ -1234,8 +1236,8 @@ async fn priority_pause_keeps_the_lease_and_resumes_it_after_the_waiter() {
         EphemeralState::PreemptionNotice
     );
     tick_to(&fixture.store, notice).await;
-    assert_eq!(scheduler.step(&fixture).await.unwrap().expired, 1);
     assert_eq!(fixture.request(low).await.0, EphemeralState::Pausing);
+    assert_eq!(scheduler.step(&fixture).await.unwrap().expired, 0);
     assert_eq!(fixture.request(high).await.0, EphemeralState::Waiting);
     fixture
         .write(
