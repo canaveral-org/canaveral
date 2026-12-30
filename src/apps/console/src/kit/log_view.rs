@@ -4,10 +4,11 @@ use super::measure;
 use std::ops::Range;
 
 use gpui_kit::{
-    component::StyledExt as _, div, list, AnyElement, App, Div, ElementId, FocusHandle, FollowMode,
-    HighlightStyle, InteractiveElement as _, IntoElement, KeyDownEvent, ListOffset, ListState,
-    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
-    StyledText, TestSupportExt as _, UnderlineStyle, Window,
+    component::StyledExt as _, div, list, prelude::FluentBuilder as _, AnyElement, App, Div,
+    ElementId, FocusHandle, FollowMode, HighlightStyle, InteractiveElement as _, IntoElement,
+    KeyDownEvent, ListOffset, ListState, ParentElement as _, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, StyledText, TestSupportExt as _, UnderlineStyle,
+    Window,
 };
 
 use crate::model::text::{FOLLOW_LOGS, LOG_TIME_UNAVAILABLE, PAUSE_FOLLOWING_LOGS, PAUSE_LOGS};
@@ -184,47 +185,51 @@ impl Line {
         });
         let text = StyledText::new(self.text).with_highlights(marks);
         let quiet = colors(cx).quiet;
-        let provenance = div()
-            .flex()
+        let time = div()
+            .id("log-time")
+            .test_support()
             .flex_none()
-            .gap(measure::SM)
-            .max_w_full()
-            .child(
-                div()
-                    .id("log-time")
-                    .test_support()
-                    .flex_none()
-                    .w(measure::LOG_TIME)
-                    .truncate()
-                    .text_color(quiet)
-                    .child(self.time),
-            )
-            .children(self.service.map(|service| {
-                div()
-                    .id("log-service")
-                    .test_support()
-                    .min_w_0()
-                    .w(if compact {
-                        measure::LOG_SERVICE
-                    } else {
-                        measure::FIELD_NAME
-                    })
-                    .truncate()
-                    .font_semibold()
-                    .child(service)
-            }));
+            .w(measure::LOG_TIME)
+            .truncate()
+            .text_color(quiet)
+            .child(self.time);
+        let can_stack = self.service.is_some();
+        let header = if let Some(service) = self.service {
+            div()
+                .flex()
+                .flex_none()
+                .gap(measure::SM)
+                .max_w_full()
+                .child(time)
+                .child(
+                    div()
+                        .id("log-service")
+                        .test_support()
+                        .min_w_0()
+                        .w(if compact {
+                            measure::LOG_SERVICE
+                        } else {
+                            measure::FIELD_NAME
+                        })
+                        .truncate()
+                        .font_semibold()
+                        .child(service),
+                )
+                .into_any_element()
+        } else {
+            time.into_any_element()
+        };
         div()
             .id(self.id)
             .test_support()
             .role(Role::ListItem)
             .aria_label(self.label)
             .flex()
-            .flex_wrap()
             .items_start()
             .min_w_0()
             .w_full()
-            .gap_x(measure::SM)
-            .gap_y(measure::XXS)
+            .gap(measure::SM)
+            .when(can_stack, |row| row.flex_wrap().gap_y(measure::XXS))
             .border_l_2()
             .border_color(if self.error {
                 super::mark::color(crate::model::look::Tone::Danger, cx)
@@ -232,16 +237,20 @@ impl Line {
                 gpui_kit::transparent_black()
             })
             .pl(measure::DENSE_INSET)
-            .pr(measure::LOG_MESSAGE_INSET)
+            .pr(if can_stack {
+                measure::LOG_MESSAGE_INSET
+            } else {
+                measure::BODY
+            })
             .py(if compact { measure::XXS } else { measure::XS })
             .text_color(colors(cx).ink)
-            .child(provenance)
+            .child(header)
             .child(
                 div()
                     .id("log-text")
                     .test_support()
                     .flex_1()
-                    .flex_basis(measure::LOG_BODY_MIN)
+                    .when(can_stack, |body| body.flex_basis(measure::LOG_BODY_MIN))
                     .min_w_0()
                     .children((!self.source.is_empty()).then(|| {
                         div()
