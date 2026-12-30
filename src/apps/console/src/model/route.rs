@@ -9,6 +9,7 @@ pub enum Route {
     Home,
     Connection,
     Account,
+    Appearance,
     Installation,
     Organisations,
     /// One organisation, below [`Route::Organisations`].
@@ -120,7 +121,12 @@ pub const AREAS: &[Area] = &[
     },
     Area {
         title: "Account",
-        routes: &[Route::Account, Route::Connection, Route::Organisations],
+        routes: &[
+            Route::Account,
+            Route::Connection,
+            Route::Organisations,
+            Route::Appearance,
+        ],
     },
 ];
 
@@ -232,7 +238,7 @@ impl Route {
             Route::Nodes | Route::Settings | Route::Placement | Route::Installation => {
                 audience == Audience::Operators
             }
-            Route::Dashboard | Route::Account | Route::Connection => true,
+            Route::Dashboard | Route::Account | Route::Connection | Route::Appearance => true,
             _ => audience != Audience::Members,
         }
     }
@@ -243,6 +249,7 @@ impl Route {
             Route::Home => "Home",
             Route::Connection => "Connection",
             Route::Account => "Account",
+            Route::Appearance => super::text::appearance::TITLE,
             Route::Installation => "Installation",
             Route::Organisations => "Organisations",
             Route::Organisation(_) => "Organisation",
@@ -427,7 +434,15 @@ mod tests {
         let open: Vec<_> = Route::all()
             .filter(|route| Audience::Members.may_visit(*route))
             .collect();
-        assert_eq!(open, [Route::Dashboard, Route::Account, Route::Connection]);
+        assert_eq!(
+            open,
+            [
+                Route::Dashboard,
+                Route::Account,
+                Route::Connection,
+                Route::Appearance
+            ]
+        );
         for detail in details() {
             assert!(!Audience::Members.may_visit(detail));
             assert!(Audience::Builders.may_visit(detail));

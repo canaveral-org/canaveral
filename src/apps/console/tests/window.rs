@@ -191,10 +191,10 @@ async fn the_tabs_work_from_the_keyboard(cx: &mut TestAppContext) {
         press(window, cx, &["shift-tab"]);
         assert_eq!(focus(window), "Connection", "it starts at the current tab");
         press(window, cx, &["right", "right"]);
-        assert_eq!(focus(window), "Organisations");
+        assert_eq!(focus(window), Route::Appearance.tab());
         assert_eq!(shell.read(cx).route(), Route::Connection);
         press(window, cx, &["enter"]);
-        assert_eq!(shell.read(cx).route(), Route::Organisations);
+        assert_eq!(shell.read(cx).route(), Route::Appearance);
         press(window, cx, &["home", "space"]);
         assert_eq!(shell.read(cx).route(), Route::Account);
         assert_eq!(focus(window), "Overview");
@@ -295,7 +295,7 @@ async fn keys_still_work_when_what_had_the_focus_is_gone(cx: &mut TestAppContext
     in_shell(cx, |shell, window, cx| {
         // A tab, on the way to a place without tabs.
         press(window, cx, &["shift-tab", "right", "right", "enter"]);
-        assert_eq!(focus(window), "Organisations");
+        assert_eq!(focus(window), Route::Appearance.tab());
         press(window, cx, &["secondary-4"]);
         assert_eq!(shell.read(cx).route(), Route::Databases);
         assert_eq!(focus(window), "content");
@@ -386,6 +386,7 @@ async fn a_screen_reader_gets_every_screen(cx: &mut TestAppContext) {
             let mut expected = match route {
                 Route::Connection => text::connection(state, session.title(), session.profile()),
                 Route::Account => text::account_unavailable(state),
+                Route::Appearance => vec![text::appearance::LIGHT_AND_DARK.into()],
                 // Every other screen reads from the API, so it says how to
                 // sign in.
                 _ => text::unavailable(state),
