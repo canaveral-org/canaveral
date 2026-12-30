@@ -73,8 +73,8 @@ esac
 
 test('three-node inventory marks every check not run and supports individual groups', () => {
   const results = unrun('all', 'no guests');
-  const counts = {A: 9, B: 3, C: 6, D: 5, E: 6, F: 3, G: 5, H: 9};
-  assert.equal(results.length, 46);
+  const counts = {A: 9, B: 3, C: 7, D: 5, E: 6, F: 3, G: 5, H: 9};
+  assert.equal(results.length, 47);
   assert.equal(new Set(results.map(({group, check}) => `${group}:${check}`)).size, results.length);
   for (const [group, count] of Object.entries(counts)) {
     const selected = unrun(group, 'no guests');
@@ -99,7 +99,39 @@ test('three-node summary distinguishes observed checks from checks never reached
   assert.match(summary, /\| cluster \| fail \| 1 \|/);
   assert.match(summary, /\| A \| plan before mutation \| pass \| steps=5 \|/);
   assert.match(summary, /\| H \| stop and resume \| not run \| no observation \|/);
-  assert.equal((summary.match(/\| not run \|/g) ?? []).length, 45);
+  assert.equal((summary.match(/\| not run \|/g) ?? []).length, 46);
+});
+
+test('key retirement fails if any managed key file still holds the old key', t => {
+  const tmp = mkdtempSync(join(tmpdir(), 'cvl-key-retirement-'));
+  t.after(() => rmSync(tmp, {recursive: true, force: true}));
+  const key = join(tmp, 'service-secrets-wrapping-key');
+  const script = fileURLToPath(new URL('./secrets-key-files.sh', import.meta.url));
+  const run = (mode, input) => spawnSync('bash', [script, mode, key], {encoding: 'utf8', input});
+  const previous = 'synthetic-previous-key';
+  writeFileSync(key + '.offered', previous);
+  const current = run('current');
+  assert.equal(current.status, 0, current.stderr);
+  assert.match(current.stdout, /^[0-9a-f]{64}\n$/);
+
+  writeFileSync(key, 'synthetic-successor-key');
+  assert.equal(run('retired', current.stdout).status, 1);
+  rmSync(key + '.offered');
+  for (const left of [key + '.key-synthetic-id', key + '.candidate-synthetic-id', join(tmp, '.tmpSynthetic')]) {
+    writeFileSync(left, previous);
+    const refused = run('retired', current.stdout);
+    assert.equal(refused.status, 1, left);
+    assert.equal(refused.stdout, '');
+    assert.equal(refused.stderr, 'retired secrets key is still present\n');
+    rmSync(left);
+  }
+  writeFileSync(join(tmp, 'other-state'), 'synthetic-state');
+  writeFileSync(key, previous);
+  assert.equal(run('retired', current.stdout).status, 1);
+  writeFileSync(key, 'synthetic-successor-key');
+  assert.equal(run('retired', current.stdout).status, 0);
+  rmSync(key);
+  assert.equal(run('retired', current.stdout).status, 1);
 });
 
 test('a missing matrix result marks the selected group and its checks as missing', async () => {
