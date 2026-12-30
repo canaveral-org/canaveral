@@ -10,7 +10,7 @@ import { inDays, releases } from './release.mjs';
 import { directoryStore, githubStore } from './store.mjs';
 
 const sha = data => createHash('sha256').update(data).digest('hex');
-const about = { canaveral: { repository: 'canaveral-org/canaveral', commit: 'b'.repeat(40) }, debian: '2026-12-27', run: null };
+const about = { canaveral: { repository: 'canaveralhq/canaveral', commit: 'b'.repeat(40) }, debian: '2026-12-27', run: null };
 
 // Stand-in for gpg: a signature is the name of the key with the checksum of the
 // list, and a keyring is the names of its keys. The trial uses the real one.
@@ -87,7 +87,7 @@ function workshop(t, kind) {
   for (const key of ['dev', 'stable', 'other']) writeFileSync(join(dir, `${key}.key`), `${key}\n`);
   const root = join(dir, 'server'), work = join(dir, 'work'), calls = [];
   mkdirSync(root); mkdirSync(work);
-  const store = kind === 'github' ? githubStore('canaveral-org/canaveral', fakeGithub(root, calls)) : directoryStore(root);
+  const store = kind === 'github' ? githubStore('canaveralhq/canaveral', fakeGithub(root, calls)) : directoryStore(root);
   const as = (key, over = store) => releases({ store: over, keys: join(dir, 'keys'), key: key && join(dir, `${key}.key`), work, pause: 0 });
   // A build with its own content in each file.
   const candidate = async (version, content = version) => {
@@ -118,8 +118,8 @@ test('a version is the date, the number and the attempt of a run', () => {
 
 test('a page links the commit of each build and says how to verify it', () => {
   const text = page('dev', [{ version: '20261231.2.1', ...about }], '2027-01-30');
-  assert.match(text, /gh attestation verify FILE --repo canaveral-org\/canaveral`/);
-  assert.ok(text.includes(`| 20261231.2.1 | [\`bbbbbbbbb\`](https://github.com/canaveral-org/canaveral/commit/${'b'.repeat(40)}) | 2026-12-27 |`));
+  assert.match(text, /gh attestation verify FILE --repo canaveralhq\/canaveral`/);
+  assert.ok(text.includes(`| 20261231.2.1 | [\`bbbbbbbbb\`](https://github.com/canaveralhq/canaveral/commit/${'b'.repeat(40)}) | 2026-12-27 |`));
 });
 
 test('the name of a file is what the updater of a machine looks for', () => {
@@ -223,7 +223,7 @@ both('a publication that stops at any moment leaves a good list, and the next on
       if (name === 'upload' && args[0].length > 1) shop.store.upload(folder, args[0].slice(0, 1));
       throw new Error('stopped');
     };
-    const fresh = shop.calls.length ? githubStore('canaveral-org/canaveral', fakeGithub(shop.root, [])) : shop.store;
+    const fresh = shop.calls.length ? githubStore('canaveralhq/canaveral', fakeGithub(shop.root, [])) : shop.store;
     Object.assign(shop.store, fresh);
     await shop.as('dev', failing).publish('dev', first, candidates[0]);
     left = stop;
@@ -250,7 +250,7 @@ both('the first publication can stop at any moment too', async shop => {
   for (let stop = 0; stop < files.length + 6; stop++) {
     rmSync(shop.root, { recursive: true });
     mkdirSync(shop.root);
-    if (shop.calls.length) Object.assign(shop.store, githubStore('canaveral-org/canaveral', fakeGithub(shop.root, [])));
+    if (shop.calls.length) Object.assign(shop.store, githubStore('canaveralhq/canaveral', fakeGithub(shop.root, [])));
     let left = stop;
     const failing = { ...shop.store };
     for (const name of ['create', 'upload', 'rename', 'remove', 'describe']) failing[name] = (folder, ...args) => {

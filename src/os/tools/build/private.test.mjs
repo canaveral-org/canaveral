@@ -46,7 +46,7 @@ test('accepts a published test key, but no other key beside it', () => {
   const text = known.split('-----')[2].replace(/\s/g, '');
   published.add(createHash('sha256').update(text).digest('hex'));
   assert.deepEqual(look('/usr/lib/libgnutls.so.30', `\0${known}\0${known}`), []);
-  for (const keys of [known + other, other + known, known.replace(text, `${text.slice(0, -1)}A`)]) {
+  for (const keys of [known + other, other + known, known.replace(text, text.slice(0, -1) + (text.endsWith('A') ? 'B' : 'A'))]) {
     assert.match(look('/usr/lib/libgnutls.so.30', keys).join(), /Holds a private key/);
   }
 });

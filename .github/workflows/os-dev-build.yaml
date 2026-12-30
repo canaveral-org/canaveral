@@ -2,7 +2,8 @@ name: OS dev build
 run-name: OS dev build ${{ github.run_number }}
 # Builds what was merged, signs it, tries it and puts it on the dev track. Every
 # trigger starts from main, and the environments with the keys open only there.
-# Nothing runs until the owner has made those environments and set the repository
+# The number is this repository, which keeps it when its name changes. Nothing
+# runs until the owner has made those environments and set the repository
 # variable CANAVERAL_OS_PUBLISHING to enabled.
 on:
   push:
@@ -23,7 +24,7 @@ defaults:
     working-directory: src/os
 jobs:
   plan:
-    if: github.repository == 'canaveral-org/canaveral' && vars.CANAVERAL_OS_PUBLISHING == 'enabled' && github.ref == 'refs/heads/main'
+    if: github.repository_id == '1445961009' && vars.CANAVERAL_OS_PUBLISHING == 'enabled' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

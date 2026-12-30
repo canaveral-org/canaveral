@@ -287,7 +287,7 @@ async function main([action, ...args], env) {
     if (action === 'offer' && args.length === 3) {
       const commit = name => (/^[0-9a-f]{40}$/.test(env[name] ?? '') ? env[name] : (() => { throw new Error(`${name} is not a commit`); })());
       await release.offer(...args, {
-        canaveral: { repository: 'canaveral-org/canaveral', commit: commit('COMMIT') },
+        canaveral: { repository: 'canaveralhq/canaveral', commit: commit('COMMIT') },
         debian: debianDate(), run: env.RUN_URL ?? null,
       });
     } else if (action === 'fetch' && args.length === 3) console.log(await release.fetch(...args));

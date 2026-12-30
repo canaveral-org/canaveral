@@ -645,7 +645,7 @@ test('the OS publishes nothing until the owner has turned that on', () => {
   for (const track of ['dev', 'nightly', 'stable']) {
     const { permissions, jobs } = parse(readFileSync(new URL(`os-${track}-build.yaml`, directory), 'utf8'));
     assert.deepEqual(permissions, {});
-    assert.equal(jobs.plan.if, "github.repository == 'canaveral-org/canaveral' && vars.CANAVERAL_OS_PUBLISHING == 'enabled' && github.ref == 'refs/heads/main'");
+    assert.equal(jobs.plan.if, "github.repository_id == '1445961009' && vars.CANAVERAL_OS_PUBLISHING == 'enabled' && github.ref == 'refs/heads/main'");
     // Every other job needs the plan, which also refuses unprotected keys.
     for (const [name, job] of Object.entries(jobs)) if (name !== 'plan') assert.ok([job.needs].flat().includes('plan'), `${track} ${name}`);
   }
