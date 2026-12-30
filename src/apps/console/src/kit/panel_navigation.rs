@@ -2,9 +2,10 @@
 
 use super::measure;
 use gpui_kit::{
-    base::A11yDisabledExt as _, canvas, div, AnyElement, App, FocusHandle, InteractiveElement as _,
-    IntoElement, KeyDownEvent, Orientation, ParentElement as _, RenderOnce, Role, ScrollHandle,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
+    base::A11yDisabledExt as _, canvas, div, prelude::FluentBuilder as _, AnyElement, App,
+    FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, Orientation,
+    ParentElement as _, RenderOnce, Role, ScrollHandle, StatefulInteractiveElement as _,
+    Styled as _, TestSupportExt as _, Window,
 };
 use std::rc::Rc;
 
@@ -46,7 +47,7 @@ pub fn tabs<const N: usize>(
         .flex_wrap()
         .gap_x(match space {
             super::TabSpace::Standard => measure::XL,
-            super::TabSpace::Compact => measure::DENSE_INSET,
+            super::TabSpace::Compact => measure::XS,
         })
         .gap_y(match space {
             super::TabSpace::Standard => measure::XS,
@@ -210,4 +211,88 @@ pub fn symbol(symbol: super::Symbol, cx: &App) -> impl IntoElement {
         .size(measure::XL)
         .text_color(colors(cx).ink)
         .child(symbol.icon().size(measure::LG))
+}
+
+/// The rows of the settings index and the content it points to share the same top.
+pub(crate) fn detail_settings_layout(
+    beside: Option<AnyElement>,
+    content: impl IntoElement,
+    narrow: bool,
+) -> impl IntoElement {
+    div()
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .gap(measure::XL)
+        .px(measure::XL)
+        .py(measure::LG)
+        .when(narrow, |frame| frame.flex_col())
+        .children(beside.map(|menu| {
+            div()
+                .flex_none()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .when(!narrow, |index| index.w(measure::PANEL_INDEX))
+                .child(menu)
+        }))
+        .child(content)
+}
+
+pub(crate) fn detail_settings_scroll(
+    inline: Option<AnyElement>,
+    items: impl IntoIterator<Item = AnyElement>,
+    scroll: &ScrollHandle,
+) -> gpui_kit::base::ObservedElement<gpui_kit::Stateful<gpui_kit::Div>> {
+    div()
+        .id("settings-scroll")
+        .test_support()
+        .track_scroll(scroll)
+        .min_h_0()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(measure::LG)
+        .overflow_y_scroll()
+        .children(inline.map(|menu| div().flex_none().child(menu)))
+        .children(items)
+}
+
+pub(crate) fn detail_setting(
+    index: usize,
+    title: Option<&'static str>,
+    focus: &FocusHandle,
+    section: AnyElement,
+    cx: &App,
+) -> impl IntoElement {
+    div()
+        .id(("setting", index))
+        .test_support()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .gap(measure::SM)
+        .when(index > 0, |section| {
+            section
+                .border_t_1()
+                .border_color(super::card::edge(cx))
+                .pt(measure::LG)
+        })
+        .child(
+            div()
+                .id("setting-title")
+                .test_support()
+                .track_focus(focus)
+                .when_some(title, |heading, title| {
+                    heading
+                        .role(Role::Heading)
+                        .aria_level(3)
+                        .aria_label(title)
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .child(title)
+                })
+                .a11y_disabled(false),
+        )
+        .child(section)
 }

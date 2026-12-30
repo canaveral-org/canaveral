@@ -5,17 +5,13 @@ use std::rc::Rc;
 use canaveral_sdk::types::ServiceResource;
 use gpui_kit::{
     AnyElement, App, Context, ElementId, IntoElement, ParentElement as _, Role,
-    StatefulInteractiveElement as _, Styled as _, Window,
+    StatefulInteractiveElement as _, Window,
 };
 
-use super::{
-    model::text as panel,
-    view::{said, Reload},
-    ServicePanel,
-};
+use super::{model::text as panel, view::Reload, ServicePanel};
 use crate::{
     api::live,
-    kit::{self, colors, detail_panel, menu::MenuEntry, Symbol},
+    kit::{self, detail_panel, menu::MenuEntry, Symbol},
     model::{
         live::LiveState,
         secrets::{self, Used},
@@ -36,12 +32,8 @@ impl ServicePanel {
         let read = live.state().items();
         let services = self.services.read(cx).state().items().unwrap_or_default();
         let used = secrets::used(service, read.unwrap_or_default(), services);
-        let quiet = |id: &'static str, text: String| {
-            said(id, text)
-                .text_size(kit::points(12.))
-                .text_color(colors(cx).quiet)
-                .into_any_element()
-        };
+        let quiet =
+            |id: &'static str, text: String| kit::quiet_line(id, text, cx).into_any_element();
         let part = |content: AnyElement| {
             detail_panel::detail_section("secrets", words::SECTION, Vec::new(), content)
                 .into_any_element()
@@ -167,10 +159,7 @@ impl ServicePanel {
     ) -> AnyElement {
         if secrets::readers(service).is_empty() {
             let several = service.spec.workload.config.containers.len() > 1;
-            return said("full", words::full(several))
-                .text_size(kit::points(12.))
-                .text_color(colors(cx).quiet)
-                .into_any_element();
+            return kit::quiet_line("full", words::full(several), cx).into_any_element();
         }
         let why = self.edit_refusal(service, cx);
         let enabled = why.is_none();

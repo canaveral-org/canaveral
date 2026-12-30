@@ -95,6 +95,7 @@ pub enum Step {
     DamagedAppearance,
     Theme(canaveral_console::model::themes::BuiltIn),
     CanvasReference,
+    LongPanelWords,
     CanvasDrafts(usize),
     CanvasSavedPlaces,
     /// Opens the menu of what is at this point.
@@ -299,6 +300,42 @@ fn reference_image(tag: &str) -> serde_json::Value {
     })
 }
 
+fn reference_logs() -> serde_json::Value {
+    let events = [
+        ("stdout", "Listening on 0.0.0.0:8080"),
+        ("stdout", "Health check passed"),
+        ("stdout", "GET /cart 200 18ms"),
+        ("stdout", "POST /orders 201 64ms"),
+        ("stderr", "Slow query: orders 812ms"),
+        ("stdout", "GET /products 200 9ms"),
+        ("stderr", "Mail service refused the request"),
+        ("stdout", "Retrying in 5s"),
+        ("stdout", "Mail queued"),
+    ];
+    let lines = events
+        .into_iter()
+        .enumerate()
+        .map(|(index, (stream, text))| {
+            fixture::log_line(
+                1_798_500_000_000 + (index as u64) * 1_000,
+                "web",
+                stream,
+                text,
+            )
+        })
+        .collect();
+    fixture::log_page(
+        "reference",
+        false,
+        vec![fixture::log_copy(
+            0,
+            fixture::NODE_ONE,
+            "available",
+            vec![fixture::log_run(1, lines)],
+        )],
+    )
+}
+
 pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
     let reference = snapshot
         .steps
@@ -314,7 +351,29 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
         )
         .into());
     }
+    let opens = |tab: &str| {
+        snapshot
+            .steps
+            .iter()
+            .any(|step| matches!(step, Step::Click(name) if name == tab))
+    };
+    let long = snapshot
+        .steps
+        .iter()
+        .any(|step| matches!(step, Step::LongPanelWords));
     let mut shop = shop::Shop::new(if reference { 8 } else { snapshot.blocks });
+    if reference && opens("Variables") {
+        shop = shop.with_secrets().with_databases();
+        shop.secrets[0]["name"] = "SESSION_KEY".into();
+        shop.services[0]["spec"]["workload"]["config"]["containers"][0]["environment"] = serde_json::json!([
+            { "name": "LOG_LEVEL", "value": "info" },
+            { "name": "PUBLIC_URL", "value": "https://shop.example.com" },
+        ]);
+    }
+    if long {
+        shop.routes[0]["spec"]["workload"]["config"]["listener"]["hostname"] =
+            "checkout-public-preview.europe-west.service-management.example.com".into();
+    }
     if !reference && snapshot.blocks > 0 {
         shop = shop.with_secrets();
     }
@@ -403,6 +462,10 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
     if reference {
         let config = &mut shop.services[0]["spec"]["workload"]["config"];
         config["containers"][0]["image"] = reference_image("2.8.0");
+        if long {
+            config["containers"][0]["image"]["repository"] =
+                "example-commerce/fulfilment/europe-west/checkout-preview-web-container".into();
+        }
         config["containers"][0]["healthCheck"] = serde_json::json!({
             "port": "http", "intervalSeconds": 10, "timeoutSeconds": 3, "failureThreshold": 3,
         });
@@ -466,7 +529,7 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
                     version(3, "2.7.3", now.saturating_sub(86_400), ada.clone()),
                     version(
                         2,
-                        "2.7.2",
+                        "2.7.3",
                         now.saturating_sub(3 * 86_400),
                         serde_json::json!({
                             "kind": "person", "accountId": fixture::ADA, "displayName": "Sam Example"
@@ -509,8 +572,10 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
     {
         fixture.answer_databases();
     }
-    if snapshot.logs {
-        let pages = if snapshot.offline_logs {
+    if snapshot.logs || (reference && opens("Logs")) {
+        let pages = if reference {
+            vec![reference_logs()]
+        } else if snapshot.offline_logs {
             vec![fixture::offline_logs()]
         } else {
             fixture::sample_log_pages().to_vec()
@@ -562,7 +627,7 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
         FakeSession::SignedIn => {
             fixture.answer_operator();
             if matches!(snapshot.route, Route::ProjectCanvas(..)) {
-                shop.answer(&fixture);
+                shop.answer_resources(&fixture, !reference);
                 // Only the shop answers for a service that is made, first
                 // without it.
                 if !creates && !shop.services.is_empty() {
@@ -576,7 +641,12 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
                             FakeResponse::new(200, snapshot.service.used()),
                         );
                     }
-                    shop.answer_panel(&fixture, 0);
+                    if reference {
+                        shop.answer_lists(&fixture);
+                        fixture.answer_no_choice();
+                    } else {
+                        shop.answer_panel(&fixture, 0);
+                    }
                 }
                 // A move is not saved, which is the only outcome that shows. The
                 // places are read again before.
@@ -622,10 +692,12 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             }
             if !creates {
                 fixture.answer_services();
-                for answer in answers() {
-                    fixture
-                        .api
-                        .reply("getService", FakeResponse::new(200, answer));
+                if !reference {
+                    for answer in answers() {
+                        fixture
+                            .api
+                            .reply("getService", FakeResponse::new(200, answer));
+                    }
                 }
                 let volumes = match snapshot.service {
                     FakeService::Filling => fixture::filling_volumes(96 << 20, 2),
@@ -1312,7 +1384,7 @@ fn take(step: &Step, window: &mut Window, cx: &mut App) {
         }
         Step::Create => take(&Step::Click("Deploy".into()), window, cx),
         Step::CanvasReference => unreachable!("the reference uses the project canvas"),
-        Step::CanvasDrafts(_) | Step::CanvasSavedPlaces => {}
+        Step::CanvasDrafts(_) | Step::CanvasSavedPlaces | Step::LongPanelWords => {}
         #[cfg(test)]
         Step::Focus(name) => {
             for _ in 0..100 {

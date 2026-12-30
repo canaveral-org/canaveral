@@ -1769,3 +1769,60 @@ async fn the_keyboard_opens_both_technical_service_dialogs(cx: &mut TestAppConte
         press(cx, window, &["escape"]);
     }
 }
+
+#[gpui_kit::test]
+async fn standalone_short_logs_with_multiple_apps_show_two_full_lines(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut service = common::healthy_service();
+    let containers = service["spec"]["workload"]["config"]["containers"]
+        .as_array_mut()
+        .unwrap();
+    let mut other = containers[0].clone();
+    other["name"] = json!("proxy");
+    containers.push(other);
+    let (window, _) = on_service(cx, &fixture, vec![ok(service)]).await;
+    cx.update(|cx| canaveral_console::kit::text_size::set(200, cx));
+    VisualTestContext::from_window(window, cx).simulate_resize(size(px(720.), px(480.)));
+    let logs = (0..8)
+        .map(|index| {
+            common::log_line(
+                1_798_500_000_000 + index,
+                if index % 2 == 0 { "web" } else { "proxy" },
+                "stdout",
+                "Ready",
+            )
+        })
+        .collect();
+    let answer = common::log_page(
+        "page",
+        false,
+        vec![common::log_copy(
+            0,
+            common::NODE_ONE,
+            "available",
+            vec![common::log_run(1, logs)],
+        )],
+    );
+    fixture
+        .api
+        .reply("getServiceLogs", FakeResponse::new(200, answer));
+    click(cx, window, "Logs");
+    settle(cx);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let lines = window.find("log-lines").bounds();
+        let whole = window
+            .within("log-lines")
+            .find_all_by_role(gpui_kit::Role::ListItem)
+            .into_iter()
+            .filter(|row| {
+                row.visible()
+                    && row.bounds().top() >= lines.top() - px(1.)
+                    && row.bounds().bottom() <= lines.bottom() + px(1.)
+            })
+            .count();
+        assert!(whole >= 2, "{whole} whole lines in {lines:?}");
+        assert!(window.find("log-options").visible());
+    })
+    .unwrap();
+}

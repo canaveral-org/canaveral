@@ -88,6 +88,10 @@ kit/detail_panel.rs::detail_fold	- The Deployments tab draws this shared panel p
 kit/detail_panel.rs::detail_heading	- The Deployments tab draws this shared panel part in the panel reference snapshots.
 kit/detail_panel.rs::detail_surface	- The Deployments tab draws this shared panel part in the panel reference snapshots.
 kit/detail_panel.rs::inset_panel	- The Deployments tab draws this shared panel part in the panel reference snapshots.
+kit/detail_panel.rs::inset_card	- The service panel uses the inset card in its Settings and Deployments snapshots.
+kit/detail_panel.rs::detail_log	- The Logs tab shows this viewport in the panel snapshots.
+kit/detail_panel.rs::detail_choice	- The Settings tab uses this face for service settings.
+kit/detail_panel.rs::active_tab	- The service panel uses the active tab container in its snapshots.
 kit/detail_panel.rs::detail_chart	- The Metrics tab draws this chart in the panel snapshots.
 kit/detail_panel.rs::detail_value	- The Variables tab draws this row in the panel snapshots.
 kit/detail_panel.rs::detail_section	- The Variables tab draws these sections in the panel snapshots.
@@ -110,6 +114,11 @@ kit/layout.rs::page	Page
 kit/layout.rs::split	Split
 kit/list_row.rs::items	Rows
 kit/list_row.rs::leading_items	- The Rows sample covers these columns and Projects shows them when something needs attention.
+kit/log_view.rs::compact_toolbar	- The service Logs tab uses the compact toolbar in narrow windows.
+kit/log_view.rs::watch_toolbar_width	- The service Logs tab measures the toolbar width in the panel snapshots.
+kit/log_view.rs::result_notice	- The service Logs tab shows this notice with the output.
+kit/log_view.rs::new_lines_face	- The service Logs tab shows this face when new lines arrive.
+kit/log_view.rs::filter_item	- The service Logs tab shows a filter at roomy widths in its snapshot.
 kit/log_view.rs::above	- The Project Logs scene shows notices above the output in a roomy window.
 kit/log_view.rs::follow	Log
 kit/log_view.rs::frame	Log
@@ -144,6 +153,9 @@ kit/meter.rs::gauge_bar	Meter
 kit/meter.rs::meter	Meter	kit::meter::meter
 kit/panel_navigation.rs::index	Split
 kit/panel_navigation.rs::symbol	Icon
+kit/panel_navigation.rs::detail_setting	- The service Settings tab uses these indexed sections.
+kit/panel_navigation.rs::detail_settings_layout	- The Settings tab shows the index beside its content.
+kit/panel_navigation.rs::detail_settings_scroll	- The Settings tab uses this indexed scroll area.
 kit/panel_navigation.rs::tabs	Tabs	kit::panel_navigation::tabs
 kit/review.rs::actions	Change review
 kit/review.rs::change	Change review

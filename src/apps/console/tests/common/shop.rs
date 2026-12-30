@@ -305,6 +305,10 @@ impl Shop {
 
     /// Answers one read of everything in the shop.
     pub fn answer(&self, fixture: &Fixture) {
+        self.answer_resources(fixture, true);
+    }
+
+    pub fn answer_resources(&self, fixture: &Fixture, queued_services: bool) {
         let page = |items: &[Value]| {
             FakeResponse::new(
                 200,
@@ -330,10 +334,24 @@ impl Shop {
         // The list leaves out where the copies are and what is published.
         let listed: Vec<_> = self.services.iter().cloned().map(without_details).collect();
         fixture.api.reply("listServices", page(&listed));
-        for service in &self.services {
-            fixture
-                .api
-                .reply("getService", FakeResponse::new(200, service.clone()));
+        if queued_services {
+            for service in &self.services {
+                fixture
+                    .api
+                    .reply("getService", FakeResponse::new(200, service.clone()));
+            }
+        } else {
+            let services = self.services.clone();
+            fixture.api.reply_by("getService", move |request| {
+                let id = request.path.rsplit('/').next().unwrap_or_default();
+                services
+                    .iter()
+                    .find(|service| service["id"] == id)
+                    .map_or_else(
+                        || FakeResponse::problem(404, "not_found"),
+                        |service| FakeResponse::new(200, service.clone()),
+                    )
+            });
         }
         fixture.api.reply("listVms", page(&self.vms));
         fixture.api.reply("listVolumes", page(&self.volumes));

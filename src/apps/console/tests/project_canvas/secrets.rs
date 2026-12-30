@@ -102,7 +102,27 @@ async fn a_new_value_from_a_service_is_known_on_the_canvas_at_once(cx: &mut Test
         settle(cx);
     };
     common::scroll_panel_to_end(cx, window);
-    click_within(cx, window, ElementId::named_usize("secret", 0), "replace");
+    click_within(
+        cx,
+        window,
+        ElementId::named_usize("secret", 0),
+        ("secret-menu", 0usize),
+    );
+    let name = "New value: database-password";
+    let mut chosen = false;
+    for _ in 0..4 {
+        if common::walk::Tree::read(cx, window)
+            .nodes
+            .iter()
+            .any(|node| node.role == "MenuItem" && node.name == name && node.selected)
+        {
+            press(cx, window, &["enter"]);
+            chosen = true;
+            break;
+        }
+        press(cx, window, &["down"]);
+    }
+    assert!(chosen, "the secret menu did not offer {name}");
     give(cx, 4);
     choose(cx, window, &screen, password());
     click(cx, window, "replace");

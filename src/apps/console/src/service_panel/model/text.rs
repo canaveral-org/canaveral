@@ -248,6 +248,7 @@ pub const HISTORY_LOADING: &str = "Reading earlier versions…";
 pub const HISTORY_EMPTY: &str = "There are no earlier versions.";
 pub const IMAGE_UNKNOWN: &str = "Image not known";
 pub const VIEW_LOGS: &str = "View logs";
+pub const VIEW_TROUBLE_LOGS: &str = "View logs for copies in trouble";
 pub const LOGS_UNAVAILABLE: &str = "Logs cannot be read right now.";
 pub const ROLLBACK: &str = "Go back to this";
 pub const ROLLBACK_TITLE: &str = "Go back to this version";

@@ -445,15 +445,29 @@ async fn losing_the_role_while_the_dialog_is_open_prevents_rollback(cx: &mut Tes
         let changes = buttons
             .iter()
             .filter(|button| {
-                button
-                    .label()
-                    .is_some_and(|label| !label.starts_with("Copy"))
+                button.label().is_some_and(|label| {
+                    !label.starts_with("Copy") && !label.starts_with("Actions for")
+                })
             })
             .collect::<Vec<_>>();
-        assert_eq!(changes.len(), 4);
+        assert_eq!(changes.len(), 2);
         assert!(changes.iter().all(|button| button.disabled() == Some(true)));
     })
     .unwrap();
+    super::secret_menu(cx, window);
+    let menu = common::walk::Tree::read(cx, window);
+    for name in ["New value:", "Take away:"] {
+        let item = menu
+            .nodes
+            .iter()
+            .find(|node| node.role == "MenuItem" && node.name.starts_with(name))
+            .unwrap_or_else(|| panic!("secret menu did not offer {name}"));
+        assert!(!item.is_enabled());
+        assert!(item
+            .name
+            .contains(errors::SERVICE_CHANGE_FOR_ADMINS.what.as_ref()));
+    }
+    press(cx, window, &["escape"]);
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(window.find("edit-variables").disabled(), Some(true));
@@ -655,4 +669,79 @@ async fn an_open_rollback_reports_a_failed_service_read(cx: &mut TestAppContext)
         "{:?}",
         tree.usable()
     );
+}
+
+#[gpui_kit::test]
+async fn each_service_tab_uses_the_same_content_edge_at_both_text_sizes(cx: &mut TestAppContext) {
+    for percent in [100, 200] {
+        let scale = f32::from(percent) / 100.;
+        let fixture = Fixture::signed_in();
+        fixture.api.reply_by("getOpenApi", |_| {
+            FakeResponse::new(200, common::contract(common::known("")))
+        });
+        let mut service = common::healthy_service();
+        service["spec"]["workload"]["config"]["containers"][0]["environment"] =
+            json!([{ "name": "REGION", "value": "west" }]);
+        fixture.api.reply(
+            "listServiceVersions",
+            FakeResponse::new(200, versions(&service)),
+        );
+        fixture.api.reply(
+            "getServiceMetrics",
+            FakeResponse::new(200, common::healthy_use()),
+        );
+        fixture.api.reply(
+            "getServiceLogs",
+            FakeResponse::new(200, common::sample_logs()),
+        );
+        fixture.answer_databases();
+        let (window, _) = beside(cx, &fixture, service).await;
+        cx.update(|cx| canaveral_console::kit::text_size::set(percent, cx));
+        VisualTestContext::from_window(window, cx)
+            .simulate_resize(size(px(860. * scale), px(845. * scale)));
+        let near = |observed: gpui_kit::Pixels, expected: gpui_kit::Pixels| {
+            assert!(
+                (observed - expected).abs() <= px(1.),
+                "{percent}%: {observed:?} vs {expected:?}"
+            );
+        };
+        for (tab, first) in [
+            ("Deployments", ElementId::named_usize("address", 0)),
+            ("Variables", ElementId::from("environment-variables")),
+            ("Metrics", ElementId::from("processor")),
+            ("Logs", ElementId::from("log-controls")),
+            ("Settings", ElementId::from("settings-index")),
+        ] {
+            click(cx, window, tab);
+            settle(cx);
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                let panel = window.find("service-panel").bounds();
+                let tabs = window.find("service-views").bounds();
+                let first = if tab == "Metrics" {
+                    window.within("service-charts").find(first.clone())
+                } else {
+                    window.find(first.clone())
+                }
+                .bounds();
+                near(first.left(), panel.left() + px(24. * scale));
+                near(first.top(), tabs.bottom() + px(16. * scale));
+                if tab == "Settings" {
+                    let content = window.find("settings-scroll").bounds();
+                    near(content.left(), first.left() + px((128. + 24.) * scale));
+                    near(content.top(), first.top());
+                    let card = window.find("address-rows").bounds();
+                    let row = window
+                        .within("address-rows")
+                        .find(ElementId::named_usize("address", 0))
+                        .bounds();
+                    near(card.left(), content.left());
+                    near(row.left(), card.left() + px(12. * scale));
+                    near(row.right(), card.right() - px(12. * scale));
+                    near(row.top(), card.top() + px(12. * scale));
+                }
+            })
+            .unwrap();
+        }
+    }
 }

@@ -5,15 +5,43 @@ use std::ops::Range;
 
 use gpui_kit::{
     base::A11yDisabledExt as _, component::StyledExt as _, div, list, prelude::FluentBuilder as _,
-    px, AnyElement, App, Div, ElementId, FocusHandle, FollowMode, HighlightStyle,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ListOffset, ListState, ParentElement as _,
-    Pixels, Role, SharedString, StatefulInteractiveElement as _, Styled as _, StyledText,
-    TestSupportExt as _, UnderlineStyle, Window,
+    AnyElement, App, Div, ElementId, FocusHandle, FollowMode, HighlightStyle,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ListAlignment, ListOffset, ListState,
+    ParentElement as _, Pixels, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    StyledText, TestSupportExt as _, UnderlineStyle, Window,
 };
 
 use crate::model::text::{FOLLOW_LOGS, LOG_TIME_UNAVAILABLE, PAUSE_FOLLOWING_LOGS, PAUSE_LOGS};
 
 use super::{action_sized, colors, focus_frame, scrollbar, scrolling_gestures, theme};
+
+pub(crate) fn service_lines(cx: &App) -> ListState {
+    ListState::new(0, ListAlignment::Top, measure::LOG_OVERSCAN)
+        .with_uniform_item_height(measure::LOG_FIRST_ESTIMATE.to_pixels(measure::rem_size(cx)))
+}
+
+pub(crate) fn reset_service_lines(lines: &ListState, count: usize, cx: &App) {
+    lines.reset_with_uniform_height(
+        count,
+        measure::LOG_LATER_ESTIMATE.to_pixels(measure::rem_size(cx)),
+    );
+}
+
+pub(crate) fn result_notice(id: ElementId, text: String, cx: &App) -> impl IntoElement {
+    div()
+        .id(id)
+        .role(Role::ListItem)
+        .aria_label(text.clone())
+        .w_full()
+        .py(measure::XS)
+        .pr(measure::LOG_MESSAGE_INSET)
+        .text_color(colors(cx).quiet)
+        .child(text)
+}
+
+pub(crate) fn new_lines_face(title: String) -> Div {
+    div().px(measure::SM).py(measure::XS).child(title)
+}
 
 pub fn frame(compact: bool) -> Div {
     div()
@@ -23,7 +51,6 @@ pub fn frame(compact: bool) -> Div {
         .min_h_0()
         .min_w_0()
         .gap(measure::MD)
-        .when(compact, |frame| frame.gap(measure::LOG_FRAME_COMPACT_GAP))
         .text_size(measure::DETAIL)
         .line_height(if compact {
             measure::BODY
@@ -86,6 +113,7 @@ pub fn toolbar(
 /// A search and one menu leave more of a short window for the lines.
 pub(crate) fn compact_toolbar(
     search: impl IntoElement,
+    copy: Option<AnyElement>,
     choices: impl IntoElement,
 ) -> impl IntoElement {
     div()
@@ -97,7 +125,30 @@ pub(crate) fn compact_toolbar(
         .items_center()
         .gap(measure::XS)
         .child(div().flex_1().min_w_0().child(search))
+        .children(copy)
         .child(choices)
+}
+
+/// Switches to one menu when the width of the log surface runs out.
+pub(crate) fn watch_toolbar_width(
+    narrow: bool,
+    on_change: impl Fn(bool, &mut App) + 'static,
+) -> impl IntoElement {
+    gpui_kit::canvas(
+        |_, _, _| (),
+        move |bounds, (), window, cx| {
+            let now_narrow = super::in_points(bounds.size.width, cx) < measure::LOG_TOOLBAR_WIDE;
+            if narrow != now_narrow {
+                window.defer(cx, move |_, cx| on_change(now_narrow, cx));
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
+pub(crate) fn filter_item(choice: AnyElement) -> impl IntoElement {
+    div().min_w_0().max_w_full().child(choice)
 }
 
 pub fn clock(millis: Option<u64>, zone: &jiff::tz::TimeZone) -> String {
@@ -186,7 +237,7 @@ pub fn scroll_key(state: &ListState, event: &KeyDownEvent, align_lines: bool) ->
 }
 
 fn scroll_step(state: &ListState, by: Pixels, align_lines: bool) {
-    if align_lines && by > px(0.) && state.is_following_tail() {
+    if align_lines && by > measure::ORIGIN && state.is_following_tail() {
         return;
     }
     let from = state.logical_scroll_top();
@@ -300,20 +351,27 @@ impl Line {
                     .flex_1()
                     .when(can_stack, |body| body.flex_basis(measure::LOG_BODY_MIN))
                     .min_w_0()
+                    .when(compact, |body| body.flex().items_start().gap(measure::SM))
                     .children((!self.source.is_empty()).then(|| {
                         div()
                             .flex()
-                            .flex_wrap()
-                            .gap_x(measure::SM)
+                            .when(!compact, |source| source.flex_wrap())
+                            .gap_x(if compact { measure::XXS } else { measure::SM })
+                            .when(compact, |source| {
+                                source.flex_none().max_w(gpui_kit::relative(0.42))
+                            })
                             .text_color(quiet)
-                            .children(
-                                self.source
-                                    .into_iter()
-                                    .map(|part| div().min_w_0().child(part)),
-                            )
+                            .children(self.source.into_iter().map(|part| {
+                                div()
+                                    .min_w_0()
+                                    .when(compact, |part| part.truncate())
+                                    .child(part)
+                            }))
                     }))
                     .child(
                         div()
+                            .min_w_0()
+                            .when(compact, |text| text.flex_1())
                             .whitespace_normal()
                             .font_family(theme::mono(cx))
                             .child(text),
@@ -437,13 +495,14 @@ fn to_line_start(
     view: Pixels,
 ) -> Pixels {
     let hidden = to.offset_in_item;
-    if hidden == px(0.) {
+    if hidden == measure::ORIGIN {
         return hidden;
     }
-    let up = by < px(0.);
+    let up = by < measure::ORIGIN;
     let next = to.item_ix + 1;
     let (passed, back, on) = if up {
-        let passed = next < from.item_ix || (next == from.item_ix && from.offset_in_item > px(0.));
+        let passed =
+            next < from.item_ix || (next == from.item_ix && from.offset_in_item > measure::ORIGIN);
         (passed, line - hidden, -hidden)
     } else {
         (to.item_ix > from.item_ix, -hidden, line - hidden)
@@ -453,13 +512,14 @@ fn to_line_start(
     } else if on.abs() < by.abs() && (by + on).abs() <= view {
         on
     } else {
-        px(0.)
+        measure::ORIGIN
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui_kit::px;
 
     /// Where a step ends in a list of lines that are all this high.
     fn step(from: f32, by: f32, line: f32, view: f32) -> f32 {

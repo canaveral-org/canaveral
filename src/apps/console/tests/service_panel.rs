@@ -35,7 +35,7 @@ use common::{
 };
 use gpui_kit::{
     px, size, test::TestWindowExt as _, AnyWindowHandle, AppContext as _, ElementId,
-    TestAppContext, VisualTestContext,
+    InputEvent as _, TestAppContext, VisualTestContext,
 };
 use serde_json::{json, Value};
 
@@ -255,7 +255,23 @@ async fn an_address_is_copied_with_one_click(cx: &mut TestAppContext) {
         (0_usize, "https://app.example.com"),
         (1, "example-api:8080"),
     ] {
-        click_within(cx, window, ElementId::named_usize("address", row), "copy");
+        let id = ElementId::named_usize("address", row);
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let position = window.find(id.clone()).bounds().center();
+            window.dispatch_event(
+                gpui_kit::MouseMoveEvent {
+                    position,
+                    pressed_button: None,
+                    modifiers: gpui_kit::Modifiers::default(),
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.render_frame(cx);
+        })
+        .unwrap();
+        click_within(cx, window, id, "copy");
         let copied = cx.read_from_clipboard().and_then(|item| item.text());
         assert_eq!(copied.as_deref(), Some(address));
     }
@@ -874,11 +890,29 @@ fn change(cx: &mut TestAppContext, window: AnyWindowHandle, fixture: &Fixture, s
     read_again(cx, fixture, service);
 }
 
-/// Clicks a button of the first secret, which is far down in the panel.
-fn click_secret(cx: &mut TestAppContext, window: AnyWindowHandle, button: &'static str) {
-    common::scroll_to_end(cx, window);
-    let secret = gpui_kit::ElementId::named_usize("secret", 0);
-    common::click_within(cx, window, secret, button);
+/// Opens the actions of the first secret, which is far down in the panel.
+fn secret_menu(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    common::click_far(
+        cx,
+        window,
+        gpui_kit::ElementId::named_usize("secret-menu", 0),
+    );
+}
+
+fn click_secret(cx: &mut TestAppContext, window: AnyWindowHandle, name: &str) {
+    secret_menu(cx, window);
+    for _ in 0..4 {
+        if common::walk::Tree::read(cx, window)
+            .nodes
+            .iter()
+            .any(|node| node.role == "MenuItem" && node.name == name && node.selected)
+        {
+            press(cx, window, &["enter"]);
+            return;
+        }
+        press(cx, window, &["down"]);
+    }
+    panic!("secret menu did not offer {name}");
 }
 
 fn secrets_of(edit: &FakeRequest) -> &Value {
@@ -941,10 +975,12 @@ async fn a_new_secret_is_given_to_the_service_and_never_shown(cx: &mut TestAppCo
     assert_eq!(edits.len(), 1);
     assert_eq!(edits[0].expected_version, Some(6));
     assert_eq!(*secrets_of(&edits[0]), json!([{ "id": id }]));
-    expect(
-        &said(cx, window),
-        &["database-password", "/run/secrets/database-password"],
-    );
+    let tree = said(cx, window);
+    expect(&tree, &["database-password"]);
+    assert!(!tree.contains("/run/secrets/database-password"), "{tree}");
+    click_secret(cx, window, "Copy /run/secrets/database-password");
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("/run/secrets/database-password"));
 }
 
 #[gpui_kit::test]
@@ -955,18 +991,20 @@ async fn a_new_value_keeps_the_lines_of_a_pasted_key(cx: &mut TestAppContext) {
     let secrets = FakeResponse::new(200, common::secrets(3));
     let window = with_secrets(cx, &fixture, service, secrets).await;
     let tree = said(cx, window);
+    expect(&tree, &["database-password", "Also used by"]);
+
+    assert!(!tree.contains("/run/secrets/database-password"), "{tree}");
+    secret_menu(cx, window);
     expect(
-        &tree,
+        &said(cx, window),
         &[
-            "database-password",
             "/run/secrets/database-password",
-            "Also used by",
             "New value: database-password",
             "Take away: database-password",
         ],
     );
-
-    click_secret(cx, window, "replace");
+    press(cx, window, &["escape"]);
+    click_secret(cx, window, "New value: database-password");
     expect(&said(cx, window), &[secret_words::REPLACE_INTRO]);
     click(cx, window, "submit");
     expect(&said(cx, window), &[&errors::SECRET_VALUE_MISSING.what]);
@@ -1052,7 +1090,7 @@ async fn a_secret_of_the_project_is_given_and_taken_away(cx: &mut TestAppContext
     let edits = sent(&fixture, "editService");
     assert_eq!(*secrets_of(&edits[0]), json!([{ "id": common::MAIL_KEY }]));
 
-    click_secret(cx, window, "take");
+    click_secret(cx, window, "Take away: mail-key");
     expect(&said(cx, window), &[secret_words::TAKE_INTRO]);
     change(cx, window, &fixture, service.clone());
     // Answers from before are still on their way.

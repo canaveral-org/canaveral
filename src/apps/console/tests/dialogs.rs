@@ -455,3 +455,31 @@ async fn a_change_with_a_secret_is_not_kept_after_its_dialog(cx: &mut TestAppCon
     assert!(!dialog_open(cx, window));
     assert!(!kept(cx, id));
 }
+
+#[gpui_kit::test]
+async fn a_long_one_time_credential_keeps_the_saved_button_in_view(cx: &mut TestAppContext) {
+    use gpui_kit::{px, size, test::TestWindowExt as _, VisualTestContext};
+
+    let (_, window, _) = on_account(cx).await;
+    cx.update(|cx| canaveral_console::kit::text_size::set(200, cx));
+    VisualTestContext::from_window(window, cx).simulate_resize(size(px(720.), px(480.)));
+    cx.update_window(window, |_, window, cx| {
+        let credential = Secret::new("one-time demo credential ".repeat(120));
+        secret_dialog::open("Join string", credential, window, cx);
+        window.render_frame(cx);
+        let value = window.find("once-secret");
+        let body = window
+            .find_all("scroll-area")
+            .into_iter()
+            .find(|area| value.path().starts_with(area.path()))
+            .expect("the credential body scrolls separately from the footer");
+        let saved = window.find("saved");
+        assert!(saved.visible());
+        assert!(value.bounds().size.height <= px(128.));
+        assert!(value.bounds().intersect(&body.bounds()).bottom() <= saved.bounds().top() + px(1.));
+        assert!(saved.bounds().bottom() <= window.viewport_size().height);
+    })
+    .unwrap();
+    click(cx, window, "saved");
+    assert!(!dialog_open(cx, window));
+}

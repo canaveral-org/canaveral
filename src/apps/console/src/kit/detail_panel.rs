@@ -12,7 +12,11 @@ use gpui_kit::{
     TestSupportExt as _, Window,
 };
 
-use gpui_kit::{base::StyledExt as _, component::Sizable as _};
+use gpui_kit::{
+    base::{ObservedElement, StyledExt as _},
+    component::Sizable as _,
+    Stateful,
+};
 
 use super::{card, column, kind_color, line, look::hsla, measure, palette, Gap, Icon, Symbol};
 use crate::model::{
@@ -26,7 +30,12 @@ pub(crate) fn inset_panel(contents: impl IntoElement, full: bool) -> impl IntoEl
 }
 
 /// The frame colour and open corner of an inset panel.
-pub(crate) fn detail_surface(inset: bool, cx: &App) -> Div {
+pub(crate) fn detail_surface(
+    inset: bool,
+    in_scrolling_page: bool,
+    window: &Window,
+    cx: &App,
+) -> Div {
     let palette = palette(cx);
     div()
         .size_full()
@@ -37,6 +46,15 @@ pub(crate) fn detail_surface(inset: bool, cx: &App) -> Div {
         .bg(hsla(palette.grouped))
         .text_color(hsla(palette.ink))
         .text_size(measure::BODY)
+        .when(in_scrolling_page, |panel| {
+            if super::is_low(window, cx) {
+                panel.h_auto()
+            } else {
+                let height = super::height(window, cx);
+                let bars = measure::SERVICE_PAGE_BARS.to_pixels(window.rem_size());
+                panel.h((height - bars).max(height * measure::SERVICE_PAGE_SHARE))
+            }
+        })
         .when(inset, |panel| {
             panel.relative().rounded_tl(measure::FRAME_CORNER).child(
                 div()
@@ -52,23 +70,36 @@ pub(crate) fn detail_surface(inset: bool, cx: &App) -> Div {
 
 /// A heading, a standing and the controls for the panel on one centre line.
 pub(crate) fn detail_heading(
+    title_id: &'static str,
     name: Option<(Kind, SharedString)>,
     standing: Option<AnyElement>,
     actions: Vec<AnyElement>,
     compact: bool,
     cx: &App,
 ) -> impl IntoElement {
+    let icon = if compact {
+        measure::ICON
+    } else {
+        measure::ICON_LARGE
+    };
     line("panel-heading", Gap::Related)
         .test_support()
         .flex_none()
         .px(measure::XL)
-        .when(compact, |head| head.py(measure::XS))
+        .when(compact, |head| {
+            head.py(measure::XS).line_height(measure::ICON_LARGE)
+        })
         .when(!compact, |head| {
             head.pt(measure::PANEL_HEAD_TOP)
                 .pb(measure::PANEL_HEAD_BOTTOM)
         })
         .child(
-            line("panel-identity", Gap::Related)
+            div()
+                .id("panel-identity")
+                .flex()
+                .min_w_0()
+                .items_center()
+                .gap(if compact { measure::SM } else { measure::MD })
                 .flex_1()
                 .min_w_0()
                 .when_some(name, |head, (kind, name)| {
@@ -76,25 +107,29 @@ pub(crate) fn detail_heading(
                         div()
                             .id("panel-kind")
                             .test_support()
-                            .size(measure::ICON_LARGE)
+                            .size(icon)
                             .flex_none()
                             .child(
                                 Symbol::Kind(kind)
                                     .icon()
-                                    .size(measure::ICON_LARGE)
+                                    .size(icon)
                                     .text_color(kind_color(kind, cx)),
                             ),
                     )
                     .child(
                         div()
-                            .id("name")
+                            .id(title_id)
                             .test_support()
                             .role(Role::Heading)
                             .aria_level(2)
                             .aria_label(name.clone())
                             .min_w_0()
                             .truncate()
-                            .text_size(measure::PANEL_TITLE)
+                            .text_size(if compact {
+                                measure::BODY
+                            } else {
+                                measure::PANEL_TITLE
+                            })
                             .font_semibold()
                             .child(name),
                     )
@@ -114,6 +149,67 @@ pub(crate) fn detail_heading(
 
 pub(crate) fn detail_content(body: AnyElement) -> Div {
     div().px(measure::XL).py(measure::LG).child(body)
+}
+
+pub(crate) fn active_tab(title: &'static str) -> Stateful<Div> {
+    div()
+        .id("active-tab")
+        .role(Role::TabPanel)
+        .aria_label(title)
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .flex_col()
+}
+
+pub(crate) fn detail_log(body: AnyElement, compact: bool) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .px(measure::XL)
+        .pt(if compact { measure::SM } else { measure::LG })
+        .child(body)
+}
+
+pub(crate) fn inset_card(
+    id: impl Into<ElementId>,
+    beside: bool,
+    cx: &App,
+) -> ObservedElement<Stateful<Div>> {
+    let light = beside && super::theme::shown(cx) == crate::model::palette::Appearance::Light;
+    let inset = measure::MD.to_pixels(measure::rem_size(cx)) - measure::EDGE;
+    card::surface(cx)
+        .id(id)
+        .test_support()
+        .when(light, |card| card.bg(hsla(palette(cx).canvas)))
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(measure::SM)
+        .p(inset)
+}
+
+pub(crate) fn detail_choice(title: String, current: String, unavailable: bool, cx: &App) -> Div {
+    let theme = palette(cx);
+    div()
+        .flex()
+        .flex_col()
+        .gap(measure::XS)
+        .px(measure::MD)
+        .py(measure::SM)
+        .rounded(measure::CONTROL_CORNER)
+        .border_1()
+        .border_color(gpui_kit::transparent_black())
+        .when(unavailable, |choice| {
+            choice.opacity(super::system::faded(measure::DISABLED_CONTROL, cx))
+        })
+        .when(!unavailable, |choice| {
+            choice.hover(|style| style.bg(hsla(theme.tile)))
+        })
+        .child(title)
+        .child(super::quiet(current, cx))
 }
 
 fn tone_edge(tone: Tone, cx: &App) -> Rgb {
@@ -263,6 +359,7 @@ pub(crate) fn version_action(
                 .hover(hsla(palette(cx).hover)),
         )
         .outline()
+        .bg(gpui_kit::transparent_black())
         .small()
         .label(label)
         .on_click(on_click)
@@ -453,10 +550,14 @@ pub(crate) fn detail_value(
     cx: &App,
 ) -> impl IntoElement {
     let quiet = hsla(palette(cx).quiet);
+    let spoken = value
+        .as_ref()
+        .map_or_else(|| name.clone(), |value| format!("{name}. {value}"));
     div()
         .id(id)
         .test_support()
         .role(Role::ListItem)
+        .aria_label(spoken)
         .flex()
         .min_w_0()
         .items_center()
@@ -490,6 +591,7 @@ pub(crate) fn detail_section(
     content: impl IntoElement,
 ) -> impl IntoElement {
     column(id, Gap::Small)
+        .test_support()
         .child(
             line("section-heading", Gap::Small)
                 .justify_between()

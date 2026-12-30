@@ -6,7 +6,8 @@ use canaveral_sdk::types::{
     PermanentManager, PermanentState, ServiceResource, ServiceSpec, ServiceVersion,
 };
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, IntoElement, ParentElement as _, Render, Window,
+    AnyElement, AppContext as _, Context, IntoElement, ParentElement as _, Render, Role,
+    StatefulInteractiveElement as _, Window,
 };
 
 use super::{
@@ -67,13 +68,12 @@ impl ServicePanel {
             .children(self.conditions(service, copies, cx))
             .child(self.view_logs("trouble-logs", cx));
         Some(
-            kit::card(
-                "trouble",
-                words::TROUBLE,
-                None,
-                vec![content.into_any_element()],
-            )
-            .into_any_element(),
+            self.surface("trouble", cx)
+                .role(Role::Group)
+                .aria_label(words::TROUBLE)
+                .child(kit::card_title(words::TROUBLE))
+                .child(content)
+                .into_any_element(),
         )
     }
 
@@ -88,6 +88,7 @@ impl ServicePanel {
                 this.activate(Tab::Logs, window, cx);
             }),
         )
+        .named(Some(words::VIEW_TROUBLE_LOGS.into()))
         .into_any_element()
     }
 
@@ -268,6 +269,7 @@ impl ServicePanel {
             }),
         );
         let action = action
+            .quiet_text(cx)
             .named(words::rollback_label(generation, why.as_deref()))
             .into_any_element();
         let mut name = words::deployment_names(&version.spec);

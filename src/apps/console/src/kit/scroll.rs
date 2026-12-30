@@ -67,7 +67,7 @@ impl RenderOnce for Scrolling {
             .read(cx)
             .clone();
         let measure_header = self.header.map(|header| {
-            let previous = window.use_keyed_state("page-header-height", cx, |_, _| measure::ORIGIN);
+            let previous = window.use_keyed_state("page-header-height", cx, |_, _| None);
             let scroll = handle.clone();
             canvas(
                 |_, _, _| (),
@@ -80,14 +80,14 @@ impl RenderOnce for Scrolling {
                         measure::ORIGIN
                     };
                     let before = *previous.read(cx);
-                    if before == height {
+                    if before == Some(height) {
                         return;
                     }
                     let previous = previous.clone();
                     let scroll = scroll.clone();
                     window.defer(cx, move |window, cx| {
-                        previous.update(cx, |previous, _| *previous = height);
-                        if height > before && header.page_has_focus {
+                        previous.update(cx, |previous, _| *previous = Some(height));
+                        if before.is_some_and(|before| height > before) && header.page_has_focus {
                             scroll.scroll_to_top_of_item(1);
                             window.refresh();
                         }

@@ -250,7 +250,9 @@ fn walk_dialogs(cx: &mut TestAppContext, window: AnyWindowHandle, shell: &Entity
         // The button that showed each of the ones that were not there at first.
         let mut shown_by: HashMap<String, Node> = HashMap::new();
         while let Some(button) = waiting.pop_front() {
-            if button.name == canaveral_console::service_panel::model::text::VIEW_LOGS
+            use canaveral_console::service_panel::model::text::{VIEW_LOGS, VIEW_TROUBLE_LOGS};
+            // Both actions switch tabs. The log controls have their own keyboard test.
+            if [VIEW_LOGS, VIEW_TROUBLE_LOGS].contains(&button.name.as_str())
                 || NOT_PRESSED.contains(&button.name.as_str())
                 || button.element.contains(NOT_PRESSED_ID)
             {

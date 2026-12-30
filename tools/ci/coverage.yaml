@@ -9251,6 +9251,7 @@ coverage:
       - job: core/console
         tests:
           - dialogs::a_secret_is_shown_once_copied_and_forgotten
+          - dialogs::a_long_one_time_credential_keeps_the_saved_button_in_view
   - capabilities:
       - feature:console-invitations
     checks:
@@ -9532,6 +9533,7 @@ coverage:
       - job: core/console
         tests:
           - services::standalone_logs_show_the_service_name_once
+          - services::standalone_short_logs_with_multiple_apps_show_two_full_lines
           - service_panel::logs::logs_drain_pages_and_read_only_in_the_logs_view
           - service_panel::logs::service_log_gap_notices_wrap_in_the_smallest_window
           - service_panel::logs::logs_follow_the_bottom_and_keep_the_anchor_when_scrolled_up
@@ -16652,6 +16654,7 @@ coverage:
           - service_panel::deployments::variable_text_quotes_values_and_discloses_only_secret_names
           - service_panel::deployments::losing_the_role_while_the_dialog_is_open_prevents_rollback
           - service_panel::deployments::the_panel_chrome_and_first_address_share_the_content_edges
+          - service_panel::deployments::each_service_tab_uses_the_same_content_edge_at_both_text_sizes
           - project_canvas::choosing_another_service_keeps_the_tab_and_shows_that_service
           - project_canvas::a_stack_service_cannot_roll_back_and_disabled_actions_say_why
           - services::the_trackpad_scrolls_nested_service_settings_at_both_sizes

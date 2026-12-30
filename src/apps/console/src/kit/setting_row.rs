@@ -47,6 +47,11 @@ impl SettingRow {
         }
     }
 
+    pub(crate) fn spoken_label(mut self, name: String) -> Self {
+        self.spoken = name.into();
+        self
+    }
+
     pub fn note(mut self, note: impl Into<SharedString>) -> Self {
         self.note = Some(note.into());
         self
