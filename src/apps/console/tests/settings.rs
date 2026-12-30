@@ -345,7 +345,11 @@ async fn who_may_only_see_a_project_gets_no_buttons_and_no_history(cx: &mut Test
 
 #[gpui_kit::test]
 async fn a_read_only_setting_wraps_its_explanation_and_opens_its_details(cx: &mut TestAppContext) {
-    use gpui_kit::{px, size, test::TestWindowExt as _, VisualTestContext};
+    use gpui_kit::{
+        px, size,
+        test::{TestQueryExt as _, TestWindowExt as _},
+        Role, VisualTestContext,
+    };
 
     // Both explanations are the text of the daemon catalogue.
     let dns = "Public DNS servers that answer internet names for services with internet access. Canaveral never uses the machine's own DNS server instead.";
@@ -399,6 +403,15 @@ async fn a_read_only_setting_wraps_its_explanation_and_opens_its_details(cx: &mu
         assert!(details.contains(text), "missing {text}: {details}");
     }
     assert!(!details.contains("Name(\"submit\")"), "{details}");
+    cx.update_window(window, |_, window, _| {
+        let close_buttons = window
+            .find_all_by_role(Role::Button)
+            .into_iter()
+            .filter(|button| button.label() == Some("Close") && button.visible())
+            .count();
+        assert_eq!(close_buttons, 1, "one control closes the details");
+    })
+    .unwrap();
     common::press(cx, window, &["escape"]);
     assert!(!dialog_open(cx, window));
     visit(cx, window, &shell, Route::Settings);

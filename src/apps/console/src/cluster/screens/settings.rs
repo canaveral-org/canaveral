@@ -211,18 +211,7 @@ impl SettingsScreen {
             setting.name.clone(),
             details.into(),
             |_| true,
-            |_| {
-                Some(
-                    kit::button_of(
-                        "close-setting-details",
-                        crate::model::text::CLOSE,
-                        kit::ButtonKind::Main,
-                        kit::ButtonState::Ready,
-                        |_, window, cx| kit::close_dialog(window, cx),
-                    )
-                    .into_any_element(),
-                )
-            },
+            |_| None,
             Some(ScrollHandle::new()),
             window,
             cx,
