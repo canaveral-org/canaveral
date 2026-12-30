@@ -1558,6 +1558,16 @@ pub(crate) const WITHDRAW_HOSTNAME: Route = Route {
     body: false,
 };
 
+/// `moveHostnameAddress`: `PUT /organisations/{organisationId}/projects/{projectId}/routes/{resourceId}/hostname/address-move`
+pub(crate) const MOVE_HOSTNAME_ADDRESS: Route = Route {
+    operation_id: "moveHostnameAddress",
+    method: "PUT",
+    path: "/organisations/{organisationId}/projects/{projectId}/routes/{resourceId}/hostname/address-move",
+    query: &[],
+    versioned: true,
+    body: true,
+};
+
 /// `verifyHostname`: `POST /organisations/{organisationId}/projects/{projectId}/routes/{resourceId}/hostname/verification`
 pub(crate) const VERIFY_HOSTNAME: Route = Route {
     operation_id: "verifyHostname",
@@ -2405,6 +2415,7 @@ pub(crate) const ROUTES: &[Route] = &[
     GET_HOSTNAME,
     CLAIM_HOSTNAME,
     WITHDRAW_HOSTNAME,
+    MOVE_HOSTNAME_ADDRESS,
     VERIFY_HOSTNAME,
     MANAGE_ROUTE,
     GET_INGRESS_PUBLICATION,

@@ -159,6 +159,8 @@ pub(crate) struct Shared {
 pub struct CanaveralClient {
     pub(crate) shared: Arc<Shared>,
     pub(crate) credentials: Credentials,
+    pub(crate) store_retry_window: Duration,
+    pub(crate) store_retry_notice: Option<fn(Option<Uuid>)>,
     pub(crate) device: Option<crate::ClientDeviceCredential>,
     #[cfg(all(unix, feature = "stored-credentials"))]
     pub(crate) local_device: Option<crate::client_device::local::LocalDevice>,
@@ -200,6 +202,8 @@ impl CanaveralClient {
                 mutation_retries: options.mutation_retries,
             }),
             credentials: options.credentials,
+            store_retry_window: Duration::ZERO,
+            store_retry_notice: None,
             device: None,
             #[cfg(all(unix, feature = "stored-credentials"))]
             local_device: None,
@@ -218,6 +222,8 @@ impl CanaveralClient {
         Self {
             shared: Arc::clone(&self.shared),
             credentials,
+            store_retry_window: self.store_retry_window,
+            store_retry_notice: self.store_retry_notice,
             device: None,
             #[cfg(all(unix, feature = "stored-credentials"))]
             local_device: self.local_device.as_ref().map(|device| {
@@ -265,6 +271,21 @@ impl CanaveralClient {
         self.local_device
             .as_ref()
             .is_some_and(|device| device.take_enrolled())
+    }
+
+    /// Retry reads and replayable, operation-ID mutations after a 503
+    /// `unavailable`. The window begins after the first failed call, with
+    /// the first call's normal retry options. Defaults to zero.
+    pub fn with_store_retry_window(mut self, window: Duration) -> Self {
+        self.store_retry_window = window;
+        self
+    }
+
+    /// Call `notice` once before the first automatic store-unavailable retry
+    /// of each request. Reads pass no operation ID.
+    pub fn with_store_retry_notice(mut self, notice: fn(Option<Uuid>)) -> Self {
+        self.store_retry_notice = Some(notice);
+        self
     }
 
     /// Open a WebSocket on a GET route.
@@ -566,12 +587,9 @@ impl<R> Call<R> {
     /// Send the call.
     pub async fn send(self) -> Result<ApiResponse<R>, Error> {
         let call = self.untyped();
-        let response = if call.identity == Identity::Read {
-            mutation::read(&call).await
-        } else {
-            mutation::send(&call).await
-        };
-        response.map(ApiResponse::typed)
+        mutation::execute(&call, call.identity == Identity::Read)
+            .await
+            .map(ApiResponse::typed)
     }
 }
 

@@ -3,10 +3,10 @@
 use std::{cell::RefCell, rc::Rc};
 
 use canaveral_sdk::types::Id;
-use gpui_kit::{App, Window};
+use gpui_kit::{App, Entity, Window};
 
 use super::{
-    change_dialog::{self, Change, ChoiceSpec, Form},
+    change_dialog::{self, Change, ChangeDialog, ChoiceSpec, Form},
     permanent::field,
 };
 use crate::{
@@ -31,7 +31,13 @@ pub enum Machine {
 }
 
 /// Opens the dialog that makes a volume in a project, then calls `made`.
-pub fn create(place: (Id, Id), machine: Machine, made: Made, window: &mut Window, cx: &mut App) {
+pub fn create(
+    place: (Id, Id),
+    machine: Machine,
+    made: Made,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<ChangeDialog> {
     let (organisation, project) = place;
     let sent: Rc<RefCell<Option<Offer>>> = Rc::default();
     let done = sent.clone();
@@ -92,5 +98,5 @@ pub fn create(place: (Id, Id), machine: Machine, made: Made, window: &mut Window
             made(offer, window, cx);
         }
     });
-    change_dialog::open_form(change, form, Some(done), window, cx);
+    change_dialog::open_form(change, form, Some(done), window, cx)
 }

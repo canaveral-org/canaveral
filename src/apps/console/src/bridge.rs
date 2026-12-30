@@ -8,6 +8,7 @@
 use std::{
     future::Future,
     panic,
+    pin::Pin,
     sync::{
         atomic::{AtomicUsize, Ordering},
         Arc,
@@ -16,6 +17,13 @@ use std::{
 
 use gpui_kit::{App, Global, Task};
 use tokio::{runtime::Runtime, task::AbortHandle};
+
+/// A future that [`run`] can run. In a browser it stays on the one thread.
+pub type Boxed<T> = Pin<Box<dyn Future<Output = T> + Send>>;
+
+/// What such a future is made of.
+pub trait Movable: Send {}
+impl<T: Send> Movable for T {}
 
 /// The runtime, as a GPUI global. It ends with the application.
 pub struct Bridge {

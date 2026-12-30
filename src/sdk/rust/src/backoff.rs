@@ -51,13 +51,31 @@ pub(crate) async fn wait_until(at: SystemTime) {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use tokio::time::sleep;
+pub(crate) use tokio::time::{sleep, timeout_at, Instant};
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) use web_time::Instant;
 
 #[cfg(target_arch = "wasm32")]
 pub(crate) async fn sleep(delay: Duration) {
     // The browser's timer's delay is a signed 32-bit count of milliseconds.
     let millis = delay.as_millis().min(i32::MAX as u128) as u32;
     gloo_timers::future::TimeoutFuture::new(millis).await;
+}
+
+/// Waits for `work` until `deadline`, as tokio's function does.
+#[cfg(target_arch = "wasm32")]
+pub(crate) async fn timeout_at<T>(
+    deadline: Instant,
+    work: impl std::future::Future<Output = T>,
+) -> Result<T, ()> {
+    use futures_util::future::{select, Either};
+
+    let end = sleep(deadline.saturating_duration_since(Instant::now()));
+    match select(std::pin::pin!(work), std::pin::pin!(end)).await {
+        Either::Left((done, _)) => Ok(done),
+        Either::Right(_) => Err(()),
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]

@@ -978,17 +978,29 @@ pub enum CommandRules {
     ServiceSteps,
     /// Service rollouts with the paused microVM rules from schema 95.
     ServiceRollouts,
+    /// A removed host releases ingress once its grants expire.
+    FenceRemovedIngress,
 }
 
 impl CommandRules {
-    pub const CURRENT: Self = Self::ServiceRollouts;
+    pub const CURRENT: Self = Self::FenceRemovedIngress;
+
+    fn fence_removed_ingress(self) -> bool {
+        self == Self::FenceRemovedIngress
+    }
 
     fn service_steps(self) -> bool {
-        matches!(self, Self::ServiceSteps | Self::ServiceRollouts)
+        matches!(
+            self,
+            Self::ServiceSteps | Self::ServiceRollouts | Self::FenceRemovedIngress
+        )
     }
 
     fn paused_settings(self) -> bool {
-        matches!(self, Self::PausedSettings | Self::ServiceRollouts)
+        matches!(
+            self,
+            Self::PausedSettings | Self::ServiceRollouts | Self::FenceRemovedIngress
+        )
     }
 
     fn fence_removed_ephemerals(self) -> bool {
@@ -998,6 +1010,7 @@ impl CommandRules {
                 | Self::PausedSettings
                 | Self::ServiceSteps
                 | Self::ServiceRollouts
+                | Self::FenceRemovedIngress
         )
     }
 
@@ -1024,7 +1037,8 @@ impl CommandRules {
             | Self::FenceRemovedEphemerals
             | Self::PausedSettings
             | Self::ServiceSteps
-            | Self::ServiceRollouts => true,
+            | Self::ServiceRollouts
+            | Self::FenceRemovedIngress => true,
         }
     }
 
@@ -1050,7 +1064,8 @@ impl CommandRules {
             | Self::FenceRemovedEphemerals
             | Self::PausedSettings
             | Self::ServiceSteps
-            | Self::ServiceRollouts => true,
+            | Self::ServiceRollouts
+            | Self::FenceRemovedIngress => true,
         }
     }
 
@@ -1074,7 +1089,8 @@ impl CommandRules {
             | Self::FenceRemovedEphemerals
             | Self::PausedSettings
             | Self::ServiceSteps
-            | Self::ServiceRollouts => true,
+            | Self::ServiceRollouts
+            | Self::FenceRemovedIngress => true,
         }
     }
 
@@ -1101,7 +1117,8 @@ impl CommandRules {
             | Self::FenceRemovedEphemerals
             | Self::PausedSettings
             | Self::ServiceSteps
-            | Self::ServiceRollouts => true,
+            | Self::ServiceRollouts
+            | Self::FenceRemovedIngress => true,
         }
     }
 
@@ -1128,7 +1145,8 @@ impl CommandRules {
             | Self::FenceRemovedEphemerals
             | Self::PausedSettings
             | Self::ServiceSteps
-            | Self::ServiceRollouts => true,
+            | Self::ServiceRollouts
+            | Self::FenceRemovedIngress => true,
         }
     }
 
@@ -1155,7 +1173,8 @@ impl CommandRules {
             | Self::FenceRemovedEphemerals
             | Self::PausedSettings
             | Self::ServiceSteps
-            | Self::ServiceRollouts => true,
+            | Self::ServiceRollouts
+            | Self::FenceRemovedIngress => true,
         }
     }
 
@@ -1183,7 +1202,8 @@ impl CommandRules {
             | Self::FenceRemovedEphemerals
             | Self::PausedSettings
             | Self::ServiceSteps
-            | Self::ServiceRollouts => true,
+            | Self::ServiceRollouts
+            | Self::FenceRemovedIngress => true,
         }
     }
 
@@ -1210,7 +1230,8 @@ impl CommandRules {
             | Self::FenceRemovedEphemerals
             | Self::PausedSettings
             | Self::ServiceSteps
-            | Self::ServiceRollouts => true,
+            | Self::ServiceRollouts
+            | Self::FenceRemovedIngress => true,
         }
     }
 
@@ -1237,7 +1258,8 @@ impl CommandRules {
             | Self::FenceRemovedEphemerals
             | Self::PausedSettings
             | Self::ServiceSteps
-            | Self::ServiceRollouts => true,
+            | Self::ServiceRollouts
+            | Self::FenceRemovedIngress => true,
         }
     }
 
@@ -1265,7 +1287,8 @@ impl CommandRules {
             | Self::FenceRemovedEphemerals
             | Self::ServiceSteps
             | Self::PausedSettings
-            | Self::ServiceRollouts => true,
+            | Self::ServiceRollouts
+            | Self::FenceRemovedIngress => true,
         }
     }
 
@@ -1292,7 +1315,8 @@ impl CommandRules {
             | Self::FenceRemovedEphemerals
             | Self::PausedSettings
             | Self::ServiceSteps
-            | Self::ServiceRollouts => true,
+            | Self::ServiceRollouts
+            | Self::FenceRemovedIngress => true,
         }
     }
 
@@ -1319,7 +1343,8 @@ impl CommandRules {
             | Self::FenceRemovedEphemerals
             | Self::PausedSettings
             | Self::ServiceSteps
-            | Self::ServiceRollouts => true,
+            | Self::ServiceRollouts
+            | Self::FenceRemovedIngress => true,
         }
     }
 
@@ -1346,7 +1371,8 @@ impl CommandRules {
             | Self::FenceRemovedEphemerals
             | Self::PausedSettings
             | Self::ServiceSteps
-            | Self::ServiceRollouts => true,
+            | Self::ServiceRollouts
+            | Self::FenceRemovedIngress => true,
         }
     }
 
@@ -1373,7 +1399,8 @@ impl CommandRules {
             | Self::FenceRemovedEphemerals
             | Self::PausedSettings
             | Self::ServiceSteps
-            | Self::ServiceRollouts => true,
+            | Self::ServiceRollouts
+            | Self::FenceRemovedIngress => true,
         }
     }
 
@@ -1400,7 +1427,8 @@ impl CommandRules {
             | Self::FenceRemovedEphemerals
             | Self::PausedSettings
             | Self::ServiceSteps
-            | Self::ServiceRollouts => true,
+            | Self::ServiceRollouts
+            | Self::FenceRemovedIngress => true,
         }
     }
 
@@ -1426,7 +1454,8 @@ impl CommandRules {
             | Self::FenceRemovedEphemerals
             | Self::PausedSettings
             | Self::ServiceSteps
-            | Self::ServiceRollouts => ProjectRules::AdminsBuild,
+            | Self::ServiceRollouts
+            | Self::FenceRemovedIngress => ProjectRules::AdminsBuild,
         }
     }
 }

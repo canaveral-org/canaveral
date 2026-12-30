@@ -1,8 +1,15 @@
 //! Poll the SDK on GPUI's foreground executor in the browser.
 
-use std::{cell::Cell, future::Future, rc::Rc};
+use std::{cell::Cell, future::Future, pin::Pin, rc::Rc};
 
 use gpui_kit::{App, Global, Task};
+
+/// A future that [`run`] can run. The page has one thread, and what the browser
+/// answers cannot leave it.
+pub type Boxed<T> = Pin<Box<dyn Future<Output = T>>>;
+
+pub trait Movable {}
+impl<T> Movable for T {}
 
 #[derive(Default)]
 struct Pending(Rc<Cell<usize>>);

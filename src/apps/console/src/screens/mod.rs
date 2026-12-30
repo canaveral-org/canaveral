@@ -509,8 +509,11 @@ impl Screens {
     ) -> Entity<ProjectCanvas> {
         // Another project replaces the one kept, which stops reading.
         let key = (organisation, project);
-        if let Some((_, screen)) = self.canvas.as_ref().filter(|(kept, _)| *kept == key) {
-            return screen.clone();
+        if let Some((kept, screen)) = &self.canvas {
+            if *kept == key {
+                return screen.clone();
+            }
+            screen.update(cx, |canvas, cx| canvas.leave(cx));
         }
         let navigate = self.navigate.clone();
         let screen = cx.new(|cx| ProjectCanvas::new(organisation, project, navigate, cx));
@@ -695,9 +698,6 @@ impl Screens {
 
     /// Lets a screen that `route` leaves behind stop what only its cards need.
     pub fn left_for(&self, route: Route, cx: &mut App) {
-        if let Some(projects) = self.projects().filter(|_| route != Route::Projects) {
-            projects.update(cx, |screen, cx| screen.rest(cx));
-        }
         if let Some(routes) = self.routes().filter(|_| route != Route::Routes) {
             routes.update(cx, |screen, _| screen.rest());
         }

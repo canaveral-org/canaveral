@@ -51,6 +51,27 @@ pub(super) enum Operator {
         #[arg(long = "port", value_parser = clap::value_parser!(u16))]
         ports: Vec<u16>,
     },
+    /// Move a hostname and its HTTPS address after removing the source.
+    ///
+    /// Give the address to the replacement through your network and keep it
+    /// out of the source's boot configuration. Wait for the old grants to expire
+    /// if listener withdrawal is pending. Move all hostnames sharing the
+    /// address to the same replacement before changing the source listeners.
+    /// If the original reservation changed, withdraw the remaining names and
+    /// claim them on the replacement.
+    MoveHostnameAddress {
+        #[command(flatten)]
+        scope: Place,
+        route: Uuid,
+        #[arg(long)]
+        generation: u64,
+        #[arg(long = "from")]
+        source: Uuid,
+        #[arg(long = "to")]
+        target: Uuid,
+        #[arg(long)]
+        address: IpAddr,
+    },
     Limits,
     SetLimits {
         settings: PathBuf,
@@ -230,6 +251,7 @@ impl Command {
                 command:
                     Operator::Delegation { scope }
                     | Operator::SetDelegation { scope, .. }
+                    | Operator::MoveHostnameAddress { scope, .. }
                     | Operator::Tunnel(tunnel::Operator::Delegate { scope, .. }),
             } => Some(scope),
             Self::Operator { .. } => None,
@@ -284,6 +306,26 @@ impl Operator {
                     .untyped()
                     .untyped()
             }
+            Self::MoveHostnameAddress {
+                route,
+                generation,
+                source,
+                target,
+                address,
+                ..
+            } => client
+                .move_hostname_address(
+                    scope.organisation,
+                    scope.project,
+                    route,
+                    generation,
+                    Body::raw(json!({
+                        "sourceNodeId": source,
+                        "targetNodeId": target,
+                        "address": address,
+                    })),
+                )
+                .untyped(),
             Self::Limits => client.get_ingress_limits().untyped(),
             Self::SetLimits { settings } => {
                 let body = permanent::read_spec(&settings)?;
@@ -515,6 +557,47 @@ mod tests {
             }
             assert_eq!(parse(&command).method, "GET");
         }
+    }
+
+    #[test]
+    fn operator_moves_a_hostname_address_through_the_public_api() {
+        let org = "00000000-0000-0000-0000-000000000001";
+        let project = "00000000-0000-0000-0000-000000000002";
+        let route = "00000000-0000-0000-0000-000000000003";
+        let source = "00000000-0000-0000-0000-000000000004";
+        let target = "00000000-0000-0000-0000-000000000005";
+        let move_address = parse(&[
+            "ingress",
+            "operator",
+            "move-hostname-address",
+            route,
+            "--organisation",
+            org,
+            "--project",
+            project,
+            "--generation",
+            "7",
+            "--from",
+            source,
+            "--to",
+            target,
+            "--address",
+            "192.0.2.1",
+        ]);
+        assert_eq!(
+            (move_address.method, move_address.path, move_address.version),
+            (
+                "PUT",
+                format!(
+                    "/organisations/{org}/projects/{project}/routes/{route}/hostname/address-move"
+                ),
+                Some(7)
+            )
+        );
+        assert_eq!(
+            move_address.body,
+            Some(json!({"sourceNodeId":source,"targetNodeId":target,"address":"192.0.2.1"}))
+        );
     }
 
     #[test]

@@ -408,6 +408,7 @@ fn credential_authorized(mutation: &Mutation) -> bool {
         | Mutation::RemoveVolumeMoveCopy { .. }
         | Mutation::SetHostnameLimits { .. }
         | Mutation::SetSharedWebListeners { .. }
+        | Mutation::MoveHostnameAddress { .. }
         | Mutation::ClaimHostname { .. }
         | Mutation::VerifyHostname { .. }
         | Mutation::WithdrawHostname { .. }

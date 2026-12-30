@@ -7,25 +7,36 @@ pub(super) fn index(
     add: bool,
 ) -> Decision<()> {
     for binding in &claim.nodes {
-        let key = RecordKey::NodeHostnameChallenges(binding.node);
-        let mut routes = ingress::routes(reader, &key, MAX_HOSTNAME_ORDERS_PER_DAY)?;
-        if add {
-            if routes.len() == usize::from(MAX_HOSTNAME_ORDERS_PER_DAY) {
-                return Err(ErrorCode::HostnameInstallationOrderLimit.into());
-            }
-            routes.push(claim.route);
-        } else {
-            routes.retain(|route| *route != claim.route);
-        }
-        plan.put(
-            key,
-            if routes.is_empty() {
-                Record::Pruned
-            } else {
-                Record::IngressRoutes(routes)
-            },
-        );
+        index_node(reader, plan, claim.route, binding.node, add)?;
     }
+    Ok(())
+}
+
+pub(super) fn index_node(
+    reader: &impl Reader,
+    plan: &mut Plan,
+    route: Object,
+    node: NodeActor,
+    add: bool,
+) -> Decision<()> {
+    let key = RecordKey::NodeHostnameChallenges(node);
+    let mut routes = ingress::routes(reader, &key, MAX_HOSTNAME_ORDERS_PER_DAY)?;
+    if add {
+        if routes.len() == usize::from(MAX_HOSTNAME_ORDERS_PER_DAY) {
+            return Err(ErrorCode::HostnameInstallationOrderLimit.into());
+        }
+        routes.push(route);
+    } else {
+        routes.retain(|entry| *entry != route);
+    }
+    plan.put(
+        key,
+        if routes.is_empty() {
+            Record::Pruned
+        } else {
+            Record::IngressRoutes(routes)
+        },
+    );
     Ok(())
 }
 

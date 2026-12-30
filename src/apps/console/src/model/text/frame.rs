@@ -25,6 +25,7 @@ pub const ACCOUNT: &str = "Account";
 pub const WAIT: &str = "Wait for the connection to finish.";
 pub const READING: &str = "Still looking for things…";
 pub const INCOMPLETE: &str = "Some things could not be read.";
+pub const EARLIER_RESULTS: &str = "The connection was lost. These are earlier results.";
 pub const THINGS: &str = "Things";
 pub const ACTIONS: &str = "Actions";
 pub const CLEAR_SEARCH: &str = "Clear search";

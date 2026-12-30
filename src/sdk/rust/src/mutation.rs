@@ -17,7 +17,7 @@
 //! retry says nothing about the earlier dispatch.
 
 use crate::{
-    backoff::{after, retry_after_delay, retry_delay, wait_until},
+    backoff::{after, now, retry_after_delay, retry_delay, sleep, timeout_at, wait_until, Instant},
     client::{interpret, Call},
     transport::Request,
     ApiError, ApiResponse, CanaveralClient, Credentials, Error, ErrorCode, InvalidResponseError,
@@ -210,6 +210,7 @@ pub(crate) struct Progress {
     dispatches: u64,
     failures: u32,
     retry_at: Option<SystemTime>,
+    store_retry_reported: bool,
 }
 
 impl Progress {
@@ -227,7 +228,7 @@ impl Progress {
     /// number.
     fn dispatch(&mut self) -> u64 {
         self.dispatches += 1;
-        self.first_sent.get_or_insert_with(crate::backoff::now);
+        self.first_sent.get_or_insert_with(now);
         self.outcome.get_or_insert_with(|| Unknown {
             reason: UncertainReason::Interrupted,
             api_error: None,
@@ -301,6 +302,79 @@ async fn exchange(client: &CanaveralClient, request: &Request) -> Answer {
     }
 }
 
+pub(crate) async fn execute(call: &Call, read_only: bool) -> Result<ApiResponse, Error> {
+    let response = dispatch(call, read_only).await;
+    let window = call.client.store_retry_window;
+    let mut error = match response {
+        Err(error) if !window.is_zero() => error,
+        response => return response,
+    };
+    let Some(deadline) = Instant::now().checked_add(window) else {
+        return Err(error);
+    };
+    let unavailable = |error: &Error| {
+        error.status() == Some(503) && error.code() == Some(&ErrorCode::Unavailable)
+    };
+    let mut read_failures = 0;
+    let mut notice = call.client.store_retry_notice;
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let (earliest, read_delay) = match &error {
+            Error::UncertainMutation(unknown)
+                if unknown.reason == UncertainReason::Server
+                    && unknown.operation_id.is_some()
+                    && unknown.can_retry()
+                    && unavailable(&unknown.cause) =>
+            {
+                // send() waits until this call's own retry_at and reuses its
+                // receipt identity, credentials, body and preconditions.
+                let earliest = unknown
+                    .retry_at
+                    .and_then(|at| at.duration_since(now()).ok())
+                    .unwrap_or_default();
+                (earliest, Duration::ZERO)
+            }
+            Error::Api(_) if read_only && unavailable(&error) => {
+                let delay = error
+                    .retry_after()
+                    .unwrap_or_default()
+                    .max(retry_delay(read_failures));
+                read_failures += 1;
+                (delay, delay)
+            }
+            _ => return Err(error),
+        };
+        if earliest >= remaining {
+            return Err(error);
+        }
+        if let Some(notice) = notice.take().filter(|_| {
+            read_only || !std::mem::replace(&mut call.progress().store_retry_reported, true)
+        }) {
+            notice(call.sent_operation_id());
+        }
+        match timeout_at(deadline, async {
+            if !read_delay.is_zero() {
+                sleep(read_delay).await;
+            }
+            dispatch(call, read_only).await
+        })
+        .await
+        {
+            Ok(Ok(response)) => return Ok(response),
+            Ok(Err(next)) => error = next,
+            Err(_) => return Err(error),
+        }
+    }
+}
+
+async fn dispatch(call: &Call, read_only: bool) -> Result<ApiResponse, Error> {
+    if read_only {
+        read(call).await
+    } else {
+        send(call).await
+    }
+}
+
 /// Send a read. Reads carry no operation ID, so they never report an
 /// uncertain outcome.
 pub(crate) async fn read(call: &Call) -> Result<ApiResponse, Error> {
@@ -317,7 +391,7 @@ pub(crate) async fn read(call: &Call) -> Result<ApiResponse, Error> {
                     return Err(error);
                 }
                 retries -= 1;
-                crate::backoff::sleep(retry_after.max(retry_delay(0))).await;
+                sleep(retry_after.max(retry_delay(0))).await;
             }
         }
     }
@@ -341,7 +415,7 @@ pub(crate) async fn send(call: &Call) -> Result<ApiResponse, Error> {
         let dispatch = {
             let mut progress = call.progress();
             let replay = progress.may_have_committed();
-            if replay && !(call.replayable() && progress.in_window(crate::backoff::now())) {
+            if replay && !(call.replayable() && progress.in_window(now())) {
                 return Err(uncertain(call, &progress));
             }
             progress.dispatch()
@@ -398,7 +472,7 @@ pub(crate) async fn send(call: &Call) -> Result<ApiResponse, Error> {
 /// same state.
 fn uncertain(call: &Call, progress: &Progress) -> Error {
     let outcome = progress.outcome.clone().expect("a dispatched mutation");
-    let now = crate::backoff::now();
+    let now = now();
     let next = progress.retry_at.map_or(now, |at| at.max(now));
     Error::UncertainMutation(Box::new(UncertainMutationError {
         operation_id: call.sent_operation_id(),

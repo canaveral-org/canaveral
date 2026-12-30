@@ -892,3 +892,81 @@ async fn only_a_simulator_that_runs_has_a_screen(cx: &mut TestAppContext) {
 #[cfg(feature = "daemon-integration")]
 #[path = "queue/installed.rs"]
 mod installed;
+
+#[gpui_kit::test]
+async fn the_queue_reads_again_when_a_request_is_reported(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let streams: Vec<FakeStream> = (0..8)
+        .map(|index| {
+            let stream = fixture.api.accept("watchResources");
+            stream.send(json!({
+                "version": 1, "type": "checkpoint", "cursor": format!("start-{index}"),
+            }));
+            stream
+        })
+        .collect();
+    let mut requests = common::ephemeral_requests();
+    let shown = requests.clone();
+    fixture.api.reply_by("listEphemeral", move |_| {
+        FakeResponse::new(200, shown.clone())
+    });
+    fixture
+        .api
+        .reply_by("getMe", |_| FakeResponse::new(200, common::me()));
+    let projects = |request: &canaveral_sdk::testing::FakeRequest| {
+        let body = if request.path.contains(LAB) {
+            common::projects()
+        } else {
+            json!({ "items": [], "nextCursor": null })
+        };
+        FakeResponse::new(200, body)
+    };
+    fixture.api.reply_by("listProjects", projects);
+    fixture.api.reply_by("listOrganisations", |_| {
+        FakeResponse::new(200, common::organisations())
+    });
+    let (window, _) = on_queue(cx, &fixture, false).await;
+    for _ in 0..5 {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        settle(cx);
+    }
+    assert!(!spoken(cx, window).contains("example/reported"));
+
+    let changed = requests["items"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|request| request["id"] == WAITING)
+        .unwrap();
+    changed["version"] = json!(4);
+    changed["spec"]["image"] = json!("example/reported");
+    fixture.api.reply_by("listEphemeral", move |_| {
+        FakeResponse::new(200, requests.clone())
+    });
+    let before = count(&fixture, "listEphemeral");
+    let followed = fixture.api.requests();
+    let followed = followed
+        .iter()
+        .filter(|request| request.operation == "watchResources");
+    for stream in streams.iter().take(followed.count()) {
+        stream.send(json!({
+            "version": 1, "type": "upsert", "cursor": "reported",
+            "subject": {
+                "kind": "ephemeral", "id": WAITING,
+                "organisationId": LAB, "projectId": PROJECT,
+            },
+            "resourceVersion": 4, "resource": {},
+        }));
+    }
+    for _ in 0..3 {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        settle(cx);
+    }
+    assert_eq!(count(&fixture, "listEphemeral"), before + 1);
+    let tree = spoken(cx, window);
+    assert!(tree.contains("example/reported"), "{tree}");
+}

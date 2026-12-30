@@ -226,6 +226,20 @@ pub fn copies(service: &ServiceResource) -> Vec<Copy> {
         .collect()
 }
 
+pub(crate) fn unsettled(service: &ServiceResource) -> bool {
+    use CopyState::{Removing, Replacing, Starting, Stopping, Unreported, Waiting};
+    service.state == PermanentState::Deleting
+        || rest(service) == Some(Rest::Stopping)
+        || copies(service).iter().any(|copy| {
+            matches!(
+                copy.state,
+                Waiting | Replacing | Starting | Unreported | Removing | Stopping
+            ) || service.replica_steps.is_some()
+                && copy.node.is_none()
+                && !matches!(copy.state, CopyState::Blocked(_))
+        })
+}
+
 /// `copies` with what an answer that prefers the output from before the last
 /// stop adds: a node has such output only of a copy that stopped.
 pub fn with_output(mut copies: Vec<Copy>, output: &[ServiceReplicaOutput]) -> Vec<Copy> {

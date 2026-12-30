@@ -530,6 +530,54 @@ async fn an_active_leader_can_report_ready_while_its_own_witness_is_locked() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_parked_witness_probe_yields_to_each_callers_deadline() {
+    let group = Group::start_group(9633, 3, GateMode::Test, true).await;
+    automatic(&group);
+    let leader = group.node(0);
+    let authority = leader.leader_command_authority().await.unwrap();
+    assert!(leader
+        .automatic_ordinary_renewal_ready(authority)
+        .await
+        .unwrap());
+    let before = leader.health().await.unwrap().last_applied;
+    let second = group.node(1).database.lock_renewal_witness().await;
+    let third = group.node(2).database.lock_renewal_witness().await;
+    let probes = &leader.replication.as_ref().unwrap().readiness_probes;
+    let started = tokio::time::Instant::now();
+    let server = async {
+        let answer = tokio::time::timeout(
+            Duration::from_millis(75),
+            leader.automatic_ordinary_renewal_ready(authority),
+        )
+        .await;
+        (answer, started.elapsed())
+    };
+    let client = async {
+        let answer = tokio::time::timeout(
+            Duration::from_millis(25),
+            leader.automatic_ordinary_renewal_ready(authority),
+        )
+        .await;
+        assert_eq!(probes.joiners(authority), 1, "the callers share one probe");
+        (answer, started.elapsed())
+    };
+    let ((server, server_elapsed), (client, client_elapsed)) = tokio::join!(biased; server, client);
+    assert!(server.is_err());
+    assert!(client.is_err());
+    assert_eq!(server_elapsed, Duration::from_millis(75));
+    assert_eq!(client_elapsed, Duration::from_millis(25));
+    assert_eq!(probes.joiners(authority), 0);
+    drop((second, third));
+    assert!(leader
+        .automatic_ordinary_renewal_ready(authority)
+        .await
+        .unwrap());
+    assert_eq!(leader.health().await.unwrap().last_applied, before);
+    eprintln!("parked renewal witness: one shared probe, client {client_elapsed:?}, server {server_elapsed:?}, zero applied entries");
+    group.close().await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn shared_readiness_is_refused_when_the_leader_changes_during_the_probe() {
     let group = Group::start_group(9630, 3, GateMode::Test, true).await;
     automatic(&group);

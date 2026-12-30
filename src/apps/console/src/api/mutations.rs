@@ -12,7 +12,7 @@ use canaveral_sdk::{Call, Error};
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, Task};
 use serde_json::Value;
 
-use super::Session;
+use super::{revisions::Recheck, Session};
 use crate::bridge;
 
 /// Names one change in the store.
@@ -39,6 +39,7 @@ struct Entry {
     call: Call,
     state: MutationState,
     then: Option<Then>,
+    recheck: Option<Recheck>,
     /// The `Canaveral-Expires-At` header of the answer: when a credential
     /// that the change issued expires.
     expires_at: Option<u64>,
@@ -72,7 +73,7 @@ impl Mutations {
     /// Sends a change and keeps it until [`Mutations::forget`]. The store
     /// keeps the response as JSON, whatever the call's type.
     pub fn send<R>(&mut self, call: Call<R>, cx: &mut Context<Self>) -> MutationId {
-        self.insert(call, None, cx)
+        self.insert(call, None, None, cx)
     }
 
     /// Sends a change, and runs `then` each time a send of it settles, also
@@ -83,13 +84,24 @@ impl Mutations {
         then: impl Fn(&MutationState, &mut App) + 'static,
         cx: &mut Context<Self>,
     ) -> MutationId {
-        self.insert(call, Some(Rc::new(then)), cx)
+        self.insert(call, Some(Rc::new(then)), None, cx)
+    }
+
+    pub(super) fn send_rechecking<R>(
+        &mut self,
+        call: Call<R>,
+        then: impl Fn(&MutationState, &mut App) + 'static,
+        recheck: Option<Recheck>,
+        cx: &mut Context<Self>,
+    ) -> MutationId {
+        self.insert(call, Some(Rc::new(then)), recheck, cx)
     }
 
     fn insert<R>(
         &mut self,
         call: Call<R>,
         then: Option<Then>,
+        recheck: Option<Recheck>,
         cx: &mut Context<Self>,
     ) -> MutationId {
         let call = call.untyped();
@@ -101,6 +113,7 @@ impl Mutations {
                 call,
                 state: MutationState::Sending,
                 then,
+                recheck,
                 expires_at: None,
                 let_go: false,
                 _sending: None,
@@ -154,10 +167,37 @@ impl Mutations {
         };
         entry.state = MutationState::Sending;
         // A clone of the call is the same operation.
-        let sending = bridge::run(cx, entry.call.clone().send());
+        let mut call = entry.call.clone();
+        let mut recheck = entry.recheck.take();
+        let session = Session::global(cx);
+        let reads = session.read(cx).shared_reads.clone();
+        let sending = bridge::run(cx, call.clone().send());
         entry._sending = Some(cx.spawn(async move |this, cx| {
-            let (state, expires_at) = match sending.await {
-                Ok(response) => (MutationState::Done(response.data), response.expires_at),
+            let mut answer = sending.await;
+            while let (Some(check), Err(error)) = (&mut recheck, &answer) {
+                let Some(next) = check.after_refusal(&call, error, cx).await else {
+                    break;
+                };
+                let next_send = this.update(cx, |this, cx| {
+                    let entry = this.entries.get_mut(&id)?;
+                    entry.call = next.clone();
+                    Some(bridge::run(cx, next.clone().send()))
+                });
+                let Ok(Some(next_send)) = next_send else {
+                    return;
+                };
+                call = next;
+                answer = next_send.await;
+            }
+            let (state, expires_at) = match answer {
+                Ok(response) => {
+                    cx.update(|cx| {
+                        if reads.same_session(&session.read(cx).shared_reads) {
+                            reads.wrote(call.path(), &response);
+                        }
+                    });
+                    (MutationState::Done(response.data), response.expires_at)
+                }
                 Err(error) => (MutationState::Failed(error), None),
             };
             let then = this.update(cx, |this, cx| {

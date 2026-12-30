@@ -107,6 +107,14 @@ impl HealthScreen {
     /// How everything does, once all of it is read.
     fn everything(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let machines = self.machines.as_ref();
+        // What was read before someone was away may be hours old, and this says
+        // how everything does now.
+        let before = self.work.read(cx).catching_up()
+            || machines.is_some_and(|it| it.nodes.read(cx).catching_up());
+        if before {
+            return kit::quiet_line("health-before", map_words::WORK_LOADING, cx)
+                .into_any_element();
+        }
         if let Some(nodes) = machines.map(|machines| &machines.nodes) {
             // Without them nobody can say that everything is healthy.
             if !matches!(nodes.read(cx).state(), LiveState::Loaded(_)) {
@@ -255,7 +263,7 @@ fn state_of<T: Send + 'static>(
             loading: words::LOADING,
             empty: Vec::new(),
         },
-        move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
+        move |_, _, cx| reload.update(cx, |live, cx| live.try_again(cx)),
         shown,
         cx,
     )

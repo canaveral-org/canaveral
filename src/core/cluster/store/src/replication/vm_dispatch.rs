@@ -239,11 +239,9 @@ impl Replication {
     pub(super) async fn vm_dispatch_enabled(&self) -> StorageResult<bool> {
         let local = self.local;
         self.database
-            .run(move |handle| {
-                let tx = handle.connection.transaction().map_err(sql_error)?;
-                let state = control_state(&tx)?;
-                let Some(membership): Option<Membership> = raft_state(&tx, raft::MEMBERSHIP)?
-                else {
+            .read_connection(move |tx| {
+                let state = control_state(tx)?;
+                let Some(membership): Option<Membership> = raft_state(tx, raft::MEMBERSHIP)? else {
                     return Ok(false);
                 };
                 Ok(state
@@ -383,8 +381,7 @@ impl Replication {
         proposed: Voters,
     ) -> Result<(), MembershipError> {
         let local = self.local;
-        let supported = self.database.run(move |handle| {
-            let db = &handle.connection;
+        let supported = self.database.read_connection(move |db| {
             let state = control_state(db)?;
             if let Some(support) = state.dispatch_support(local.epoch) {
                 return Ok(voters_certified(local, &proposed, support));

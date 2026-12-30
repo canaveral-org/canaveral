@@ -105,7 +105,7 @@ impl Session {
     pub fn connect(&mut self, cx: &mut Context<Self>) {
         self.sign_in = browser::read(SIGN_IN.as_ref());
         self.refreshing = None;
-        self.refresh = super::live::Refresh::default();
+        self.refresh = super::pacing::Refresh::default();
         self.client = None;
         self.set(State::Connecting, cx);
         match self.connection.client() {

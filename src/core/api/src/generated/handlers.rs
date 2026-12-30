@@ -3811,6 +3811,33 @@ pub fn register_manage_volume<R: Registrar + ?Sized>(registrar: &mut R, handler:
     registrar.add(operation(OperationId::ManageVolume), call);
 }
 
+/// `moveHostnameAddress`: PUT /organisations/{organisationId}/projects/{projectId}/routes/{resourceId}/hostname/address-move.
+pub trait MoveHostnameAddress: Send + Sync {
+    fn move_hostname_address(&self, cx: &Context, params: MoveHostnameAddressParams, body: MoveHostnameAddressRequest) -> impl Future<Output = Result<MoveHostnameAddressResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `moveHostnameAddress`: decodes and validates its parameters and body, calls it and encodes the result.
+pub fn register_move_hostname_address<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl MoveHostnameAddress + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            let body = match server::body(&request) {
+                Ok(body) => body,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.move_hostname_address(&cx, params, body).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::MoveHostnameAddress), call);
+}
+
 /// `openVmScreen`: GET /organisations/{organisationId}/projects/{projectId}/vms/{resourceId}/screen.
 pub trait OpenVmScreen: Send + Sync {
     fn open_vm_screen(&self, cx: &Context, params: OpenVmScreenParams) -> impl Future<Output = Result<OpenVmScreenResponse, Problem>> + Send;
@@ -5692,9 +5719,9 @@ pub fn register_identity<R: Registrar + ?Sized, H: IdentityApi + 'static>(regist
 
 /// Every `network` operation the API registers: implement each trait and
 /// pass the handler to [`register_network`].
-pub trait NetworkApi: ClaimHostname + ConfigureTunnel + CreateRoute + DeleteRoute + EditRoute + GetHostname + GetHostnameLimits + GetIngressAddresses + GetIngressDelegation + GetIngressLimits + GetIngressPermission + GetIngressPublication + GetRoute + GetSharedWebListeners + GetTunnel + GetTunneledHostname + ListRoutes + ManageRoute + PublishIngress + PublishTunneledHostname + RemoveTunnelProvider + SetHostnameLimits + SetIngressAddresses + SetIngressDelegation + SetIngressLimits + SetIngressPermission + SetSharedWebListeners + SetTunnelDelegation + VerifyHostname + WithdrawHostname + WithdrawIngress + WithdrawTunneledHostname {}
+pub trait NetworkApi: ClaimHostname + ConfigureTunnel + CreateRoute + DeleteRoute + EditRoute + GetHostname + GetHostnameLimits + GetIngressAddresses + GetIngressDelegation + GetIngressLimits + GetIngressPermission + GetIngressPublication + GetRoute + GetSharedWebListeners + GetTunnel + GetTunneledHostname + ListRoutes + ManageRoute + MoveHostnameAddress + PublishIngress + PublishTunneledHostname + RemoveTunnelProvider + SetHostnameLimits + SetIngressAddresses + SetIngressDelegation + SetIngressLimits + SetIngressPermission + SetSharedWebListeners + SetTunnelDelegation + VerifyHostname + WithdrawHostname + WithdrawIngress + WithdrawTunneledHostname {}
 
-impl<T: ?Sized + ClaimHostname + ConfigureTunnel + CreateRoute + DeleteRoute + EditRoute + GetHostname + GetHostnameLimits + GetIngressAddresses + GetIngressDelegation + GetIngressLimits + GetIngressPermission + GetIngressPublication + GetRoute + GetSharedWebListeners + GetTunnel + GetTunneledHostname + ListRoutes + ManageRoute + PublishIngress + PublishTunneledHostname + RemoveTunnelProvider + SetHostnameLimits + SetIngressAddresses + SetIngressDelegation + SetIngressLimits + SetIngressPermission + SetSharedWebListeners + SetTunnelDelegation + VerifyHostname + WithdrawHostname + WithdrawIngress + WithdrawTunneledHostname> NetworkApi for T {}
+impl<T: ?Sized + ClaimHostname + ConfigureTunnel + CreateRoute + DeleteRoute + EditRoute + GetHostname + GetHostnameLimits + GetIngressAddresses + GetIngressDelegation + GetIngressLimits + GetIngressPermission + GetIngressPublication + GetRoute + GetSharedWebListeners + GetTunnel + GetTunneledHostname + ListRoutes + ManageRoute + MoveHostnameAddress + PublishIngress + PublishTunneledHostname + RemoveTunnelProvider + SetHostnameLimits + SetIngressAddresses + SetIngressDelegation + SetIngressLimits + SetIngressPermission + SetSharedWebListeners + SetTunnelDelegation + VerifyHostname + WithdrawHostname + WithdrawIngress + WithdrawTunneledHostname> NetworkApi for T {}
 
 /// Registers every `network` operation of `handler`.
 pub fn register_network<R: Registrar + ?Sized, H: NetworkApi + 'static>(registrar: &mut R, handler: Arc<H>) {
@@ -5716,6 +5743,7 @@ pub fn register_network<R: Registrar + ?Sized, H: NetworkApi + 'static>(registra
     register_get_tunneled_hostname(registrar, Arc::clone(&handler));
     register_list_routes(registrar, Arc::clone(&handler));
     register_manage_route(registrar, Arc::clone(&handler));
+    register_move_hostname_address(registrar, Arc::clone(&handler));
     register_publish_ingress(registrar, Arc::clone(&handler));
     register_publish_tunneled_hostname(registrar, Arc::clone(&handler));
     register_remove_tunnel_provider(registrar, Arc::clone(&handler));

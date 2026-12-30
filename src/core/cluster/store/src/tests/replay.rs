@@ -84,14 +84,14 @@ async fn change_bounds(store: &SqliteStore) -> (Cursor, Cursor) {
 
 #[test]
 fn golden_formats_are_the_first_release_formats() {
-    assert_eq!(crate::format::SCHEMA_VERSION, SCHEMA + 49);
+    assert_eq!(crate::format::SCHEMA_VERSION, SCHEMA + 50);
     assert_eq!(crate::format::RAFT_FORMAT, RAFT);
-    assert_eq!(crate::format::SNAPSHOT_FORMAT, "CNVSNP87");
+    assert_eq!(crate::format::SNAPSHOT_FORMAT, "CNVSNP88");
     assert_eq!(crate::format::FRAME_MAGIC, b"CNVV");
-    assert_eq!(crate::format::ALPN, b"canaveral-store/75");
+    assert_eq!(crate::format::ALPN, b"canaveral-store/76");
     assert_eq!(
         crate::format::VM_DISPATCH_ALPN,
-        b"canaveral-store/75-vm-dispatch"
+        b"canaveral-store/76-vm-dispatch"
     );
 }
 
@@ -437,11 +437,12 @@ async fn schema_upgrade_reseals_the_first_release_snapshot() {
 }
 
 #[tokio::test]
-async fn tunnel_upgrade_reseals_both_predecessor_databases() {
-    // Both SQLite files were written by their own revisions with
+async fn address_move_upgrade_reseals_predecessor_databases() {
+    // The SQLite files were written by their own revisions with
     // first_release_store, followed by snapshot::build and a clean shutdown.
     // Version 97: 0509f3ae07e2dd6bb14c28755f42404dc7c3f925.
     // Version 98: 626edbb75e6cc4f6db22a3b68d03b705958df468.
+    // Version 99: a8a47aa8db10a7313a8ddecc99d4bb7576d3a86f.
     for (name, schema, magic) in [
         (
             "before-service-rollouts.sqlite",
@@ -452,6 +453,11 @@ async fn tunnel_upgrade_reseals_both_predecessor_databases() {
             "before-tunnels.sqlite",
             crate::format::before_tunnels::SCHEMA_VERSION,
             crate::format::before_tunnels::SNAPSHOT_FORMAT,
+        ),
+        (
+            "before-hostname-address-move.sqlite",
+            crate::format::before_hostname_address_move::SCHEMA_VERSION,
+            crate::format::before_hostname_address_move::SNAPSHOT_FORMAT,
         ),
     ] {
         let directory = tempdir().unwrap();

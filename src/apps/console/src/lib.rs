@@ -2,6 +2,9 @@
 //!
 //! The Console reaches the API only through the Rust SDK.
 
+// A page has one thread, so what is shared there need not leave it.
+#![cfg_attr(target_arch = "wasm32", allow(clippy::arc_with_non_send_sync))]
+
 #[cfg(target_arch = "wasm32")]
 mod address;
 pub mod api;

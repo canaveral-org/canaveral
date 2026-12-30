@@ -1,5 +1,5 @@
 use crate::{
-    backoff::{retry_delay, wait_until},
+    backoff::{retry_delay, wait_until, Instant},
     client::Call,
     generated::routes::WATCH_RESOURCES,
     transport::{invalid_frame, Frame, Socket},
@@ -8,11 +8,15 @@ use crate::{
 use futures_util::stream;
 use serde::Deserialize;
 use serde_json::Value;
-use std::{collections::VecDeque, time::SystemTime};
+use std::{
+    collections::VecDeque,
+    time::{Duration, SystemTime},
+};
 use uuid::Uuid;
 
 const PROTOCOL: &str = "canaveral.watch.v1";
 const MAX_MESSAGE_BYTES: usize = 128 * 1024;
+const STABLE_CONNECTION: Duration = Duration::from_secs(30);
 
 /// Which resources a watch follows.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -139,6 +143,7 @@ impl CanaveralClient {
             cursor,
             delivered: None,
             socket: None,
+            connected_since: None,
             held: VecDeque::new(),
             ended: false,
             failures: 0,
@@ -220,6 +225,7 @@ struct Follower {
     /// The view has no valid cursor, so it must be read again.
     relist: bool,
     socket: Option<Socket>,
+    connected_since: Option<Instant>,
     /// Events that a received message still has to follow.
     held: VecDeque<WatchEvent>,
     /// The cursor of the event that the caller has now.
@@ -243,7 +249,6 @@ impl Follower {
             let connecting = self.socket.is_none();
             match self.receive().await {
                 Ok(message) => {
-                    self.failures = 0;
                     // The first message shows where the API started, so a list
                     // that is read from now on joins up with the stream.
                     if std::mem::take(&mut self.relist) {
@@ -269,7 +274,9 @@ impl Follower {
             Some(socket) => socket,
             none => {
                 let cursor = self.cursor.clone();
-                none.insert(self.client.connect_watch(self.scope, cursor).await?)
+                let socket = self.client.connect_watch(self.scope, cursor).await?;
+                self.connected_since = Some(Instant::now());
+                none.insert(socket)
             }
         };
         receive(socket).await
@@ -277,6 +284,13 @@ impl Follower {
 
     fn recover(&mut self, error: Error) -> Result<WatchEvent, Error> {
         self.socket = None;
+        if self
+            .connected_since
+            .take()
+            .is_some_and(|connected| connected.elapsed() >= STABLE_CONNECTION)
+        {
+            self.failures = 0;
+        }
         let closed = |codes: &[u16]| matches!(&error, Error::Closed { code: Some(code) } if codes.contains(code));
         let status = error.api_error().map(|error| error.status);
         if status == Some(401) || closed(&[4401]) {

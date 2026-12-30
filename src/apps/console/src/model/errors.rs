@@ -1960,6 +1960,26 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "Hostnames still use this shared web listener.",
             "Move or remove them first.",
         ),
+        HostnameAddressSourceUnconfirmed => w(
+            "The source node may still serve this address.",
+            "Remove the source node first.",
+        ),
+        HostnameAddressSourceMismatch => w(
+            "The source needs the hostname and a reservation for this single address on ports 80 and 443.",
+            "If the reservation changed, withdraw the hostname, then claim it on the replacement.",
+        ),
+        HostnameAddressTargetUnavailable => w(
+            "The replacement cannot serve this address for this organisation.",
+            "Choose an active Linux ingress node that accepts this organisation and can reserve ports 80 and 443 for this address.",
+        ),
+        HostnameAddressTunnel => w(
+            "A tunnel hostname has no host address to move.",
+            "Manage the hostname through its tunnel.",
+        ),
+        HostnameAddressInUse => w(
+            "A third node already holds or uses this address.",
+            "Check where this address is configured and which routes use it.",
+        ),
         // Settings.
         SettingUnknown => w(
             "The installation does not know this setting.",

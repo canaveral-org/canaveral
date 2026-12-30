@@ -1702,6 +1702,231 @@ async fn one_way_schedule(seed: u64) -> (memory::FaultCounts, usize) {
 }
 
 #[tokio::test(start_paused = true)]
+async fn hostname_address_move_commits_with_a_current_majority_and_replays_on_return() {
+    use canaveral_domain::persistence::{Reader, Record, RecordKey, Transaction};
+    use canaveral_domain::{
+        Actor, Applied, Collection, HostRole, HostnameProofResult, HostnameVerification, Mutation,
+        NodeActor, NodeTenancy, Object, PermanentKind, Query, QueryKind, Resource,
+        SharedWebListeners, View,
+    };
+
+    let mut group = Group::start(829, 3).await;
+    let control = NodeActor {
+        node_id: group.id(0),
+        incarnation: 1,
+    };
+    let [source, target] = [630, 631].map(|id| NodeActor {
+        node_id: Uuid::from_u128(id),
+        incarnation: 1,
+    });
+    let store = group.node(0);
+    let at = match store
+        .read(Query {
+            actor: Actor::Internal,
+            at: 0,
+            kind: QueryKind::Clock,
+        })
+        .await
+        .unwrap()
+        .unwrap()
+        .value
+    {
+        View::Clock(at) => at,
+        other => panic!("missing committed clock: {other:?}"),
+    };
+    let operator = crate::tests::operator();
+    let (project, owner) =
+        canaveral_domain::testing::hostname_project_fixture(store, at, operator, 501, 700).await;
+    group.converge(0).await;
+    for index in 0..3 {
+        group
+            .node(index)
+            .database
+            .run(move |handle| {
+                let mut rows = crate::records::Rows::new(&handle.connection, None);
+                let mut host = rows.node(control.node_id)?.unwrap();
+                host.cluster.roles.control = false;
+                host.cluster.control_ca = None;
+                host.cluster.roles.host.insert(HostRole::Ingress);
+                host.cluster.tenancy = NodeTenancy::Shared;
+                host.version = 1;
+                for (id, name) in [
+                    (source.node_id, "Ingress source"),
+                    (target.node_id, "Replacement"),
+                ] {
+                    host.id = id;
+                    host.name = name.into();
+                    rows.put(
+                        test_node_key(id),
+                        Record::Resource(Resource::Node(host.clone())),
+                    )?;
+                    rows.put(
+                        RecordKey::CapacityLedger(id),
+                        Record::CapacityLedger(Default::default()),
+                    )?;
+                }
+                rows.put(
+                    RecordKey::IngressPlatform(target),
+                    Record::ExecutionRevision(at + 120),
+                )
+            })
+            .await
+            .unwrap();
+    }
+    let store = group.node(0);
+    let route = Object {
+        collection: Collection::Permanent {
+            project,
+            resource_kind: PermanentKind::Route,
+        },
+        id: Uuid::from_u128(702),
+    };
+    let address = "192.0.2.10".parse().unwrap();
+    let propose = |actor, seq, expected, mutation| {
+        store.propose(crate::tests::command(actor, seq, expected, mutation))
+    };
+    for (seq, mutation) in [
+        (
+            720,
+            Mutation::SetIngressAddresses {
+                node_id: source.node_id,
+                addresses: vec![address],
+            },
+        ),
+        (
+            721,
+            Mutation::SetSharedWebListeners {
+                node_id: source.node_id,
+                listeners: SharedWebListeners {
+                    addresses: vec![address],
+                    ports: vec![80, 443],
+                },
+            },
+        ),
+    ] {
+        assert_eq!(
+            propose(operator, seq, None, mutation).await.unwrap(),
+            Applied::Empty.into()
+        );
+    }
+    let Outcome::V1(Applied::HostnameStatus(claim)) = propose(
+        owner,
+        722,
+        None,
+        Mutation::ClaimHostname {
+            route,
+            route_generation: 1,
+            nodes: vec![source.node_id],
+        },
+    )
+    .await
+    .unwrap() else {
+        panic!("claim hostname")
+    };
+    let generation = claim.generation;
+    assert!(matches!(
+        propose(
+            owner,
+            723,
+            Some(generation),
+            Mutation::VerifyHostname {
+                route,
+                verification: Some(HostnameVerification {
+                    generation,
+                    observed_at: at,
+                    verifier: control,
+                    result: HostnameProofResult::Matched,
+                }),
+                ownership_epoch: 0,
+            }
+        )
+        .await
+        .unwrap(),
+        Outcome::V1(Applied::HostnameStatus(_))
+    ));
+    assert_eq!(
+        propose(
+            operator,
+            724,
+            Some(1),
+            Mutation::RemoveNode {
+                node: source,
+                force: true
+            }
+        )
+        .await
+        .unwrap(),
+        Applied::Empty.into()
+    );
+    let moving = crate::tests::command(
+        operator,
+        725,
+        Some(generation),
+        Mutation::MoveHostnameAddress {
+            route,
+            source_node_id: source.node_id,
+            target_node_id: target.node_id,
+            address,
+        },
+    );
+    group.converge(0).await;
+
+    // Schema 99 cannot establish the ALPN connection, as the real TLS test
+    // verifies. Model that unavailability here, then let it return on 100.
+    group.stop(2).await;
+    group.network.cut(group.id(0), group.id(1), true);
+    group.network.cut(group.id(1), group.id(0), true);
+    assert_eq!(
+        group.node(0).propose(moving.clone()).await,
+        Err(StoreError::Unavailable)
+    );
+    let stationed = |store: &SqliteStore| {
+        let database = store.database.clone();
+        async move {
+            let Some(Record::HostnameClaim(claim)) = database
+                .snapshot(move |rows| rows.get(&RecordKey::HostnameClaim(route)))
+                .await
+                .unwrap()
+            else {
+                panic!("hostname claim")
+            };
+            assert_eq!(claim.generation, generation);
+            let [binding] = claim.nodes.as_slice() else {
+                panic!("expected exactly one hostname binding");
+            };
+            binding.node
+        }
+    };
+    assert_eq!(stationed(group.node(0)).await, source);
+
+    group.network.cut(group.id(0), group.id(1), false);
+    group.network.cut(group.id(1), group.id(0), false);
+    let outcome = tokio::time::timeout(TEST_TIMEOUT, async {
+        loop {
+            let leader = group.leader(2).await;
+            match group.node(leader).propose(moving.clone()).await {
+                Ok(outcome) => return (leader, outcome),
+                Err(StoreError::Unavailable) => {
+                    tokio::time::sleep(Duration::from_millis(100)).await
+                }
+                Err(error) => panic!("address move after restoring quorum: {error:?}"),
+            }
+        }
+    })
+    .await
+    .expect("address move after restoring quorum");
+    let (leader, outcome) = outcome;
+    assert_eq!(outcome, Applied::Empty.into());
+    group.converge(leader).await;
+    group.restart(2).await;
+    group.converge(leader).await;
+    for index in 0..3 {
+        assert_eq!(stationed(group.node(index)).await, target);
+    }
+    group.close().await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn lagging_member_restarts_cut_snapshot_stream() {
     let seed = 41;
     let group = Group::start(seed, 3).await;
@@ -4597,6 +4822,16 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
             CommandRules::ServiceRollouts,
         ),
         (
+            serde_json::json!({"fence_removed_ingress": {"command": bare}}),
+            None,
+            CommandRules::FenceRemovedIngress,
+        ),
+        (
+            serde_json::json!({"fence_removed_ingress": {"forwarded_by": peer_value, "command": bare}}),
+            Some(peer),
+            CommandRules::FenceRemovedIngress,
+        ),
+        (
             serde_json::json!({"service_history": {"command": bare}}),
             None,
             CommandRules::ServiceHistory,
@@ -4628,7 +4863,7 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
         (Prepared::proposed(command.clone(), Some(peer)), Some(peer)),
     ] {
         assert!(
-            matches!(new, Prepared::Command { forwarded_by, rules: CommandRules::ServiceRollouts, .. } if forwarded_by == origin)
+            matches!(new, Prepared::Command { forwarded_by, rules: CommandRules::FenceRemovedIngress, .. } if forwarded_by == origin)
         );
     }
     // A rule this version does not know is refused, not read as an earlier one.
@@ -7671,6 +7906,54 @@ async fn leaf_rotation_waits_for_offline_learner_to_apply_overlap() {
             .alternate_leaf_pins
             .contains_key(&group.id(0)));
     }
+    group.close().await;
+}
+
+#[tokio::test]
+async fn leaf_rotation_waits_for_online_learner_to_publish_overlap() {
+    let mut group = Group::start_group(264, 1, GateMode::Test, true).await;
+    let learner = group.stage_test_learner(0).await;
+    let leader = group.node(0);
+    let leader_id = group.id(0);
+    let revision = leader.view().await.unwrap().committed.revision.unwrap();
+    let new_pin =
+        rcgen::PublicKeyData::subject_public_key_info(&rcgen::KeyPair::generate().unwrap());
+    let intent = MembershipIntent {
+        operation_id: Uuid::from_u128(4_693),
+        expected_revision: revision,
+        change: MembershipChange::UpdateEndpoints {
+            identity: group.identities[0],
+            endpoints: ControlEndpoints::default(),
+            leaf_spki: Some(new_pin.clone()),
+        },
+    };
+    let learner_store = group.node(learner);
+    let (committed, release) =
+        crate::tests::pause_at(learner_store, crate::tests::Point::BeforeTrustReconcile).await;
+    let staged = leader.prepare_membership(intent.clone()).await.unwrap();
+    tokio::time::timeout(TEST_TIMEOUT, committed.notified())
+        .await
+        .unwrap();
+    let persisted = learner_store
+        .database
+        .read_connection(crate::raft::last_applied)
+        .await
+        .unwrap();
+    let trust = learner_store.applied_trust();
+    let accepting_while_parked =
+        trust.borrow().alternate_leaf_pins.get(&leader_id) == Some(&new_pin);
+    let refused = leader.apply_membership(intent.operation_id, revision).await;
+    release.send(()).unwrap();
+    assert!(persisted.is_some_and(|position| position.index >= staged.index));
+    assert!(!accepting_while_parked);
+    assert_eq!(refused, Err(MembershipError::LearnerBehind));
+
+    group.applied(learner, staged.index).await;
+    assert_eq!(trust.borrow().alternate_leaf_pins[&leader_id], new_pin);
+    leader
+        .apply_membership(intent.operation_id, revision)
+        .await
+        .unwrap();
     group.close().await;
 }
 
