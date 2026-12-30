@@ -162,31 +162,32 @@ fn priority_notice_respects_the_paused_disk_budget() {
         node_id: HOST.node_id,
     };
     let key = PAUSED_MICROVM_DISK_BUDGET.key;
-    let edit = edit(place, key, false, Some(0_u64.into()), None).unwrap();
-    assert_eq!(
-        run(
-            &mut tx,
-            command(
-                operator,
-                900,
-                Some(1),
-                Mutation::ChangeSetting {
-                    place,
-                    key: key.into(),
-                    edit,
-                }
-            )
-        ),
-        Applied::Empty
-    );
+    let limit_disk = |tx: &mut MemoryTransaction, version, limit: u64| {
+        let edit = edit(place, key, false, Some(limit.into()), None).unwrap();
+        let mut change = command(
+            operator,
+            900 + version,
+            Some(version),
+            Mutation::ChangeSetting {
+                place,
+                key: key.into(),
+                edit,
+            },
+        );
+        change.at = 10;
+        assert_eq!(run(tx, change), Applied::Empty);
+    };
+    limit_disk(&mut tx, 1, 0);
     submit_priority(&mut tx, owner, 1, LevelKind::Sandbox, amounts(SANDBOX));
     ready(&mut tx, 1, offer.clone());
     submit_priority(&mut tx, owner, 2, LevelKind::App, amounts(SANDBOX));
-    assert!(schedule(&mut tx, 20, vec![offer]).is_none());
+    assert!(schedule(&mut tx, 20, vec![offer.clone()]).is_none());
     assert_eq!(
         request_state(&tx, PROJECT, id(1)).state,
         EphemeralState::Ready
     );
+    limit_disk(&mut tx, 2, 20);
+    assert_eq!(schedule(&mut tx, 21, vec![offer]).unwrap().notices.len(), 1);
 }
 
 #[test]
