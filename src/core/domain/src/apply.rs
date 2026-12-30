@@ -881,17 +881,16 @@ pub(crate) fn advance_fixture_clock(tx: &mut impl Transaction, at: Timestamp) ->
     network::maintain(tx, at)
 }
 
-/// Runs Environment's maintenance sweep and hands the lease generations it
-/// ended to Identity, which prunes their credentials in the same
-/// transaction. Maintenance never starts a generation.
+/// Runs Environment's maintenance sweep and hands suspended and ended lease
+/// generations to Identity in the same transaction. A suspension withdraws
+/// the key and keeps its owner recorded. Maintenance never starts a generation.
 fn maintain_environment(tx: &mut impl Transaction, at: Timestamp) -> StorageResult<()> {
     let mut plan = Plan::new(Applied::Empty);
     for event in environment::maintain(tx, at)? {
         match event {
             LeaseGeneration::Ended { object } => lease_key::remove(&mut plan, object),
-            LeaseGeneration::Started { .. } | LeaseGeneration::Suspended { .. } => {
-                return Err(StoreError::Corrupt)
-            }
+            LeaseGeneration::Suspended { object } => lease_key::withdraw(&mut plan, tx, object)?,
+            LeaseGeneration::Started { .. } => return Err(StoreError::Corrupt),
         }
     }
     for (key, row) in plan.writes {

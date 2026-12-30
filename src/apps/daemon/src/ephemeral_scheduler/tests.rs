@@ -1358,6 +1358,10 @@ async fn priority_notice_is_withdrawn_when_an_unrelated_lease_frees_room() {
             project,
             52,
             EphemeralSpec {
+                resources: Resources {
+                    disk_bytes: 0,
+                    ..SLOT
+                },
                 level: Some(high_level),
                 ..spec
             },

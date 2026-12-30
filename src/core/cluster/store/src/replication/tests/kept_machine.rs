@@ -303,6 +303,7 @@ async fn the_replicated_scheduler_applies_priority_holds_under_the_new_rule() {
         panic!("no host");
     };
     let mut inventory = record.inventory;
+    inventory.reported_at += 1;
     inventory.memory_bytes = 64 << 20;
     inventory.disk = Some(DiskInventory {
         total_bytes: 64 << 20,
