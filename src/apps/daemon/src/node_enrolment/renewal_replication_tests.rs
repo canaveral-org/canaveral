@@ -2427,3 +2427,6 @@ async fn client_offer_on_a_nonfirst_voter_survives_loss_of_the_first_listener() 
     .await
     .expect("the three-voter relay fixture hung");
 }
+
+#[path = "renewal_replication_tests/sandbox_polls.rs"]
+mod sandbox_polls;

@@ -1124,6 +1124,7 @@ struct Admission {
     metrics: std::sync::Mutex<MemberWindow>,
     systems: std::sync::Mutex<MemberWindow>,
     microvms: std::sync::Mutex<MemberWindow>,
+    simulator_lines: std::sync::Mutex<MemberWindow>,
     /// Connections to agents, apart from the polls that announce them.
     microvm_agents: std::sync::Mutex<MemberWindow>,
     models: std::sync::Mutex<MemberWindow>,
@@ -1319,9 +1320,11 @@ impl Default for Admission {
             clients: MemberWindow::new(128).into(),
             metrics: MemberWindow::new(8).into(),
             systems: MemberWindow::new(8).into(),
-            // One poll each second, and up to four while a lease changes. A Mac
-            // that lends simulators polls at most as often.
-            microvms: MemberWindow::new(32).into(),
+            // Up to four polls per second while a lease changes, with an
+            // offer-only retry on a follower and room for older wire replies.
+            // Each control keeps its own window.
+            microvms: MemberWindow::new(64).into(),
+            simulator_lines: MemberWindow::new(128).into(),
             microvm_agents: MemberWindow::new(64).into(),
             models: MemberWindow::new(32).into(),
             ingress: std::sync::Mutex::default(),
@@ -1894,7 +1897,7 @@ async fn connection(
     if let Request::SimulatorLineV1 { lease, offer } = request {
         let node = match peer {
             Some(chain) => {
-                lending_node(services, captured, &chain, &services.limits.microvms).await
+                lending_node(services, captured, &chain, &services.limits.simulator_lines).await
             }
             None => Err(Failure::Api(ErrorCode::InvalidCredentials)),
         };
@@ -2188,6 +2191,19 @@ async fn lease_reply(
     let node = lending_node(services, captured, chain, &services.limits.microvms).await?;
     let (store, signal, microvms) = (services.store, services.signal, services.microvms);
     let controller = services.ca.node;
+    // The replication lane cannot relay a lease report under its worker's
+    // identity. Refuse it here so this follower can take the offer-only retry.
+    let reports = match &request {
+        Request::MicroVmV1 { poll } => &poll.reports,
+        Request::SimulatorsV1 { poll } => &poll.reports,
+        _ => return Err(Failure::Api(ErrorCode::InvalidRequest)),
+    };
+    if services.replicated && !reports.is_empty() {
+        store
+            .leader_command_authority()
+            .await
+            .map_err(|_| Failure::Api(ErrorCode::Unavailable))?;
+    }
     Ok(match request {
         Request::MicroVmV1 { poll } => Reply::MicroVmV1 {
             leases: super::microvm::answer(store, signal, microvms, controller, node, poll).await?,
