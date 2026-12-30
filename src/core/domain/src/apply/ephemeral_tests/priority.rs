@@ -187,7 +187,14 @@ fn priority_notice_respects_the_paused_disk_budget() {
         EphemeralState::Ready
     );
     limit_disk(&mut tx, 2, 20);
-    assert_eq!(schedule(&mut tx, 21, vec![offer]).unwrap().notices.len(), 1);
+    let hold = schedule(&mut tx, 21, vec![offer]).unwrap();
+    assert_eq!(hold.notices.len(), 1);
+    limit_disk(&mut tx, 3, 0);
+    tick_until(&mut tx, hold.notices[0].deadline);
+    assert_eq!(
+        request_state(&tx, PROJECT, id(1)).state,
+        EphemeralState::Ready
+    );
 }
 
 #[test]

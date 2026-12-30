@@ -264,6 +264,7 @@ pub(super) fn still_needed(
     }
 
     let mut original = Vec::new();
+    let mut disk = 0;
     for victim in victims {
         let Some((kind, action)) = action(victim.spec.kind) else {
             return Ok(false);
@@ -282,7 +283,7 @@ pub(super) fn still_needed(
             return Ok(false);
         };
         original.push((lease.id, reservation));
-        replace_reservation(&mut ledger, lease.id, action);
+        disk += replace_reservation(&mut ledger, lease.id, action);
     }
 
     let fits = |ledger: &CapacityLedger| {
@@ -295,7 +296,9 @@ pub(super) fn still_needed(
         )
         .is_ok()
     };
-    if !fits(&ledger) {
+    if disk > pause_disk_remaining(reader, &node, CommandRules::PriorityPreemption)?
+        || !fits(&ledger)
+    {
         return Ok(false);
     }
     // A strict subset may now suffice, for example after an unrelated
