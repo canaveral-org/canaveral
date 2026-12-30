@@ -106,6 +106,7 @@ pub(in crate::apply) struct IngressHost {
     pub(in crate::apply::network) control: bool,
     /// Whether the node is in the active state.
     pub(in crate::apply::network) active: bool,
+    pub(in crate::apply::network) excluded: bool,
 }
 
 impl IngressHost {
@@ -121,6 +122,7 @@ impl IngressHost {
             tenancy: node.cluster.tenancy,
             control: node.cluster.roles.control,
             active: node.cluster.state == NodeState::Active,
+            excluded: node.cluster.state == NodeState::Removed || node.cluster.placement.fenced,
         }
     }
 
@@ -177,6 +179,31 @@ pub(in crate::apply::network) fn find_ingress_host(
             _ => None,
         },
     )
+}
+
+pub(in crate::apply::network) fn another_host_allows_address(
+    reader: &impl Reader,
+    source: NodeActor,
+    address: std::net::IpAddr,
+) -> StorageResult<bool> {
+    const PAGE: usize = 128;
+    let mut after = None;
+    loop {
+        let rows = reader.objects(Collection::Nodes, after, PAGE)?;
+        for (_, row) in &rows {
+            let Record::Resource(Resource::Node(node)) = row else {
+                return Err(StoreError::Corrupt);
+            };
+            let node = actor(node);
+            if node != source && ingress::addresses(reader, node)?.contains(&address) {
+                return Ok(true);
+            }
+        }
+        if rows.len() < PAGE {
+            return Ok(false);
+        }
+        after = rows.last().map(|(entry, _)| entry.id);
+    }
 }
 
 /// Network's endpoint input: what a service declares and which of its

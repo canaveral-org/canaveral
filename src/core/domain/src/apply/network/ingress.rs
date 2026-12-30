@@ -525,6 +525,39 @@ pub(in crate::apply::network) fn tcp_listener_count(
     Ok(listeners)
 }
 
+pub(in crate::apply::network) fn tcp_uses_address(
+    reader: &impl Reader,
+    node: NodeActor,
+    address: IpAddr,
+) -> StorageResult<bool> {
+    for route in routes(
+        reader,
+        &RecordKey::IngressNode(node),
+        MAX_INGRESS_LISTENERS_PER_NODE,
+    )? {
+        let publication = claim(reader, route)?.ok_or(StoreError::Corrupt)?;
+        if publication.attachments.iter().any(|binding| {
+            binding.node == node && !binding.withdrawn && binding.addresses.contains(&address)
+        }) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+pub(in crate::apply::network) fn require_platform(
+    reader: &impl Reader,
+    node: NodeActor,
+    clock: Timestamp,
+) -> Decision<()> {
+    if !matches!(reader.get(&RecordKey::IngressPlatform(node))?,
+        Some(Record::ExecutionRevision(until)) if clock < until
+    ) {
+        return Err(ErrorCode::IngressPlatformUnavailable.into());
+    }
+    Ok(())
+}
+
 fn publish(
     reader: &impl Reader,
     route: Object,
@@ -608,11 +641,7 @@ fn publish(
                 return Err(ErrorCode::IngressAddressDenied.into());
             }
         }
-        if !matches!(reader.get(&RecordKey::IngressPlatform(node_actor))?,
-            Some(Record::ExecutionRevision(until)) if clock < until
-        ) {
-            return Err(ErrorCode::IngressPlatformUnavailable.into());
-        }
+        require_platform(reader, node_actor, clock)?;
         let key = RecordKey::IngressNode(node_actor);
         let mut current = routes(reader, &key, MAX_INGRESS_LISTENERS_PER_NODE)?;
         let listeners =

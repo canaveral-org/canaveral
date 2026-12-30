@@ -84,11 +84,11 @@ async fn change_bounds(store: &SqliteStore) -> (Cursor, Cursor) {
 
 #[test]
 fn golden_formats_are_the_first_release_formats() {
-    assert_eq!(crate::format::SCHEMA_VERSION, SCHEMA + 46);
+    assert_eq!(crate::format::SCHEMA_VERSION, SCHEMA + 52);
     assert_eq!(crate::format::RAFT_FORMAT, RAFT);
-    assert_eq!(crate::format::SNAPSHOT_FORMAT, "CNVSNP84");
+    assert_eq!(crate::format::SNAPSHOT_FORMAT, "CNVSNP90");
     assert_eq!(crate::format::FRAME_MAGIC, b"CNVV");
-    assert_eq!(crate::format::ALPN, b"canaveral-store/72");
+    assert_eq!(crate::format::ALPN, b"canaveral-store/78");
 }
 
 /// The SQLite store reaches the memory store's transcript, keeps its state
@@ -414,6 +414,48 @@ async fn schema_upgrade_reseals_the_first_release_snapshot() {
             .unwrap();
         assert_eq!(version, crate::format::SCHEMA_VERSION);
     }
+}
+
+#[tokio::test]
+async fn address_move_upgrade_reseals_a_compacted_schema_96_store() {
+    use crate::format::before_hostname_address_move as before;
+
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("store.db");
+    let (store, _) = first_release_store(&path).await;
+    let mut snapshot = snapshot::build(&store.database).await.unwrap();
+    let mut current = Vec::new();
+    snapshot.snapshot.read_to_end(&mut current).unwrap();
+    store.shutdown().await.unwrap();
+
+    let mut previous_body = current[..current.len() - 16].to_vec();
+    previous_body[..8].copy_from_slice(before::SNAPSHOT_FORMAT.as_bytes());
+    let mut previous_image = Vec::new();
+    sealed(&previous_body)
+        .read_to_end(&mut previous_image)
+        .unwrap();
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.pragma_update(None, "user_version", before::SCHEMA_VERSION)
+        .unwrap();
+    db.execute("DELETE FROM snapshot_chunks", []).unwrap();
+    for (position, chunk) in previous_image.chunks(64 * 1024).enumerate() {
+        db.execute(
+            "INSERT INTO snapshot_chunks (position, data) VALUES (?1, ?2)",
+            rusqlite::params![i64::try_from(position).unwrap(), chunk],
+        )
+        .unwrap();
+    }
+    drop(db);
+
+    let reopened = SqliteStore::open(&path, options()).await.unwrap();
+    let mut snapshot = snapshot::current(&reopened.database)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut migrated = Vec::new();
+    snapshot.snapshot.read_to_end(&mut migrated).unwrap();
+    assert_eq!(migrated, current);
+    reopened.shutdown().await.unwrap();
 }
 
 /// `body` with a valid length and checksum footer.

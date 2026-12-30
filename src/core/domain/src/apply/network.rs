@@ -46,6 +46,7 @@ fn hostname_mutation(mutation: &Mutation) -> bool {
         mutation,
         Mutation::SetHostnameLimits { .. }
             | Mutation::SetSharedWebListeners { .. }
+            | Mutation::MoveHostnameAddress { .. }
             | Mutation::ClaimHostname { .. }
             | Mutation::VerifyHostname { .. }
             | Mutation::RefreshHostnameProof { .. }
@@ -95,6 +96,13 @@ pub(in crate::apply) fn prepare(
 /// a mutation whose access Network does not describe.
 pub(in crate::apply) fn access(mutation: &Mutation) -> Option<Decision<mutation::Access>> {
     Some(match *mutation {
+        Mutation::MoveHostnameAddress { route, .. } => {
+            let endpoint = operation::route(OperationId::MoveHostnameAddress);
+            ingress::route_access(route, endpoint).map(|mut access| {
+                access.target = Target::Installation;
+                access
+            })
+        }
         Mutation::ClaimHostname { route, .. } => {
             ingress::route_access(route, operation::route(OperationId::ClaimHostname))
         }

@@ -20178,6 +20178,32 @@ coverage:
           - http::tenant_matrix
           - http::hostname_cases::hostname_claim_verifies_replays_hides_and_withdraws_via_http
   - capabilities:
+      - feature:hostname-address-move
+      - command:MoveHostnameAddress
+      - error:hostname_address_source_unconfirmed
+      - error:hostname_address_source_mismatch
+      - error:hostname_address_target_unavailable
+      - error:hostname_address_in_use
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::hostnames::hostname_address_moves_only_after_confirmation_and_the_last_grant
+          - canaveral_store::tests::replay::address_move_upgrade_reseals_a_compacted_schema_96_store
+          - canaveral_store::replication::tests::tls_processes::obsolete_alpn_is_refused_as_a_version_mismatch
+  - capabilities:
+      - api:moveHostnameAddress
+    checks:
+      - job: core/foundation
+        tests:
+          - http::tenant_matrix
+          - http::hostname_cases::hostname_claim_verifies_replays_hides_and_withdraws_via_http
+  - capabilities:
+      - cli:ingress operator move-hostname-address
+    checks:
+      - job: core/foundation
+        tests:
+          - canaveral-bin::cli::ingress_client::tests::operator_moves_a_hostname_address_through_the_public_api
+  - capabilities:
       - cli:ingress operator hostname-limits
       - cli:ingress operator set-hostname-limits
       - cli:ingress operator shared-web-listeners

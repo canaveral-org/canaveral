@@ -108,6 +108,14 @@ pub enum ErrorCode {
     Forbidden,
     /// `host_project_network_limit`
     HostProjectNetworkLimit,
+    /// `hostname_address_in_use`
+    HostnameAddressInUse,
+    /// `hostname_address_source_mismatch`
+    HostnameAddressSourceMismatch,
+    /// `hostname_address_source_unconfirmed`
+    HostnameAddressSourceUnconfirmed,
+    /// `hostname_address_target_unavailable`
+    HostnameAddressTargetUnavailable,
     /// `hostname_already_claimed`
     HostnameAlreadyClaimed,
     /// `hostname_connection_limit`
@@ -464,6 +472,10 @@ impl ErrorCode {
         Self::FirstOwnerSetupComplete,
         Self::Forbidden,
         Self::HostProjectNetworkLimit,
+        Self::HostnameAddressInUse,
+        Self::HostnameAddressSourceMismatch,
+        Self::HostnameAddressSourceUnconfirmed,
+        Self::HostnameAddressTargetUnavailable,
         Self::HostnameAlreadyClaimed,
         Self::HostnameConnectionLimit,
         Self::HostnameInstallationOrderLimit,
@@ -668,6 +680,10 @@ impl ErrorCode {
             Self::FirstOwnerSetupComplete => "first_owner_setup_complete",
             Self::Forbidden => "forbidden",
             Self::HostProjectNetworkLimit => "host_project_network_limit",
+            Self::HostnameAddressInUse => "hostname_address_in_use",
+            Self::HostnameAddressSourceMismatch => "hostname_address_source_mismatch",
+            Self::HostnameAddressSourceUnconfirmed => "hostname_address_source_unconfirmed",
+            Self::HostnameAddressTargetUnavailable => "hostname_address_target_unavailable",
             Self::HostnameAlreadyClaimed => "hostname_already_claimed",
             Self::HostnameConnectionLimit => "hostname_connection_limit",
             Self::HostnameInstallationOrderLimit => "hostname_installation_order_limit",
@@ -875,6 +891,10 @@ impl From<&str> for ErrorCode {
             "first_owner_setup_complete" => Self::FirstOwnerSetupComplete,
             "forbidden" => Self::Forbidden,
             "host_project_network_limit" => Self::HostProjectNetworkLimit,
+            "hostname_address_in_use" => Self::HostnameAddressInUse,
+            "hostname_address_source_mismatch" => Self::HostnameAddressSourceMismatch,
+            "hostname_address_source_unconfirmed" => Self::HostnameAddressSourceUnconfirmed,
+            "hostname_address_target_unavailable" => Self::HostnameAddressTargetUnavailable,
             "hostname_already_claimed" => Self::HostnameAlreadyClaimed,
             "hostname_connection_limit" => Self::HostnameConnectionLimit,
             "hostname_installation_order_limit" => Self::HostnameInstallationOrderLimit,

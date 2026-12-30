@@ -186,6 +186,7 @@ impl<S: Store> State<S> {
 enum Endpoint {
     HostnameLimits,
     SharedWebListeners,
+    HostnameAddressMove,
     Hostname,
     HostnameVerification,
     IngressLimits,

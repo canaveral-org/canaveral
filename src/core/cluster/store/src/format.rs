@@ -1,5 +1,7 @@
 //! Coupled persistent and replication formats.
 //!
+//! Schema 102 gates the command that moves a hostname's public address.
+//!
 //! Schema 96 records a secrets key replacement separately from the active
 //! key. Earlier readers would keep accepting writes under the previous key
 //! after the new key starts sealing. Existing commands do not introduce a
@@ -132,13 +134,21 @@
 //! entry alone decides, so voters that applied different prefixes before the
 //! upgrade still agree. Older entries are read as they are, so the log keeps
 //! its format number.
-pub(crate) const SCHEMA_VERSION: u32 = 96;
+pub(crate) const SCHEMA_VERSION: u32 = 102;
 pub(crate) const RAFT_FORMAT: u32 = 47;
-pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP84";
+pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP90";
 pub(crate) const FRAME_MAGIC: &[u8; 4] = b"CNVV";
-pub(crate) const ALPN: &[u8] = b"canaveral-store/72";
+pub(crate) const ALPN: &[u8] = b"canaveral-store/78";
 /// The same protocol, offered by a peer that supports protected VM dispatch.
-pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/72-vm-dispatch";
+pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/78-vm-dispatch";
+
+#[cfg(test)]
+pub(crate) mod before_hostname_address_move {
+    pub(crate) const SCHEMA_VERSION: u32 = 96;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP84";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/72";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/72-vm-dispatch";
+}
 
 #[cfg(test)]
 pub(crate) mod before_secrets_rotation {

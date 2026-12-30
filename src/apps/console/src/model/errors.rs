@@ -1878,6 +1878,22 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "Hostnames still use this shared web listener.",
             "Move or remove them first.",
         ),
+        HostnameAddressSourceUnconfirmed => w(
+            "The source node may still serve this address.",
+            "Remove or fence the source node first.",
+        ),
+        HostnameAddressSourceMismatch => w(
+            "The source needs a dedicated reservation for this hostname and address on ports 80 and 443.",
+            "Check the hostname and shared web listener on the source node.",
+        ),
+        HostnameAddressTargetUnavailable => w(
+            "The replacement cannot serve this address for this organisation.",
+            "Choose an active Linux ingress node that accepts this organisation and has no shared web listeners.",
+        ),
+        HostnameAddressInUse => w(
+            "Another ingress publication or node already uses this address.",
+            "Check where this address is configured and which routes use it.",
+        ),
         // Settings.
         SettingUnknown => w(
             "The installation does not know this setting.",

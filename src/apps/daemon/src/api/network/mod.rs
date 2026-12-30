@@ -53,6 +53,10 @@ pub(super) const BINDINGS: &[Binding] = &[
         Endpoint::SharedWebListeners,
     ),
     (
+        OperationId::MoveHostnameAddress,
+        Endpoint::HostnameAddressMove,
+    ),
+    (
         OperationId::SetSharedWebListeners,
         Endpoint::SharedWebListeners,
     ),
@@ -261,6 +265,14 @@ struct HostnameClaimInput {
     nodes: Vec<Uuid>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct HostnameAddressMoveInput {
+    source_node_id: Uuid,
+    target_node_id: Uuid,
+    address: std::net::IpAddr,
+}
+
 /// Network's commands. The request comes back for an endpoint Network does
 /// not decode.
 pub(super) async fn mutation(
@@ -272,8 +284,8 @@ pub(super) async fn mutation(
     use Endpoint::*;
     match (endpoint, method) {
         (
-            HostnameLimits | SharedWebListeners | Hostname | IngressLimits | IngressAddresses
-            | IngressDelegation | IngressPermission | IngressPublication,
+            HostnameLimits | SharedWebListeners | HostnameAddressMove | Hostname | IngressLimits
+            | IngressAddresses | IngressDelegation | IngressPermission | IngressPublication,
             &Method::PUT,
         )
         | (Hostname | IngressPublication, &Method::DELETE) => {
@@ -301,6 +313,15 @@ async fn decode(
             Mutation::SetSharedWebListeners {
                 node_id: required(ids.node_id)?,
                 listeners,
+            }
+        }
+        (HostnameAddressMove, &Method::PUT) => {
+            let input: HostnameAddressMoveInput = body(request).await?;
+            Mutation::MoveHostnameAddress {
+                route: route(ids)?,
+                source_node_id: input.source_node_id,
+                target_node_id: input.target_node_id,
+                address: input.address,
             }
         }
         (Hostname, &Method::PUT) => {
@@ -387,6 +408,7 @@ mod tests {
             "setHostnameLimits",
             "getSharedWebListeners",
             "setSharedWebListeners",
+            "moveHostnameAddress",
             "getHostname",
             "claimHostname",
             "withdrawHostname",

@@ -181,6 +181,32 @@ async fn hostname_claim_verifies_replays_hides_and_withdraws_via_http() {
     verified.assert_status(200);
     assert_eq!(verified.json()["state"], "verified");
     assert_eq!(verified.json()["verification"]["result"], "matched");
+    let move_path = format!("{path}/address-move");
+    let relocate = json!({
+        "sourceNodeId": f.node,
+        "targetNodeId": id(999),
+        "address": ingress_cases::ADDRESS,
+    });
+    server
+        .send(
+            Method::PUT,
+            &move_path,
+            operator,
+            Some(relocate.clone()),
+            None,
+        )
+        .await
+        .code(ErrorCode::PreconditionRequired);
+    server
+        .send(
+            Method::PUT,
+            &move_path,
+            operator,
+            Some(relocate),
+            Some(generation),
+        )
+        .await
+        .code(ErrorCode::HostnameAddressTargetUnavailable);
     for (check, issue) in [
         (
             HostnameWrappingKeyCheck::Unavailable(HostnameWrappingKeyIssue::Missing),

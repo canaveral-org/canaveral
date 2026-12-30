@@ -442,6 +442,7 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
     match mutation {
         M::SetHostnameLimits { .. }
         | M::SetSharedWebListeners { .. }
+        | M::MoveHostnameAddress { .. }
         | M::ClaimHostname { .. }
         | M::VerifyHostname { .. }
         | M::RefreshHostnameProof { .. }

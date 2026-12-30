@@ -7,6 +7,7 @@ pub(in crate::apply::network) mod http;
 pub(in crate::apply::network) mod https;
 mod keys;
 mod order;
+mod relocation;
 pub(in crate::apply::network) mod upstream;
 
 const ORDER_WINDOW: u64 = 86_400;
@@ -1001,6 +1002,21 @@ pub(in crate::apply::network) fn prepare(
         }
         Mutation::SetSharedWebListeners { node_id, listeners } => {
             return set_listeners(reader, *node_id, listeners)
+        }
+        Mutation::MoveHostnameAddress {
+            route,
+            source_node_id,
+            target_node_id,
+            address,
+        } => {
+            return relocation::prepare(
+                reader,
+                *route,
+                command.if_match,
+                *source_node_id,
+                *target_node_id,
+                *address,
+            )
         }
         Mutation::ClaimHostname {
             route,

@@ -167,6 +167,12 @@ pub enum Mutation {
         node_id: Uuid,
         listeners: crate::SharedWebListeners,
     },
+    MoveHostnameAddress {
+        route: Object,
+        source_node_id: Uuid,
+        target_node_id: Uuid,
+        address: std::net::IpAddr,
+    },
     ClaimHostname {
         route: Object,
         route_generation: Version,
