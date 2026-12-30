@@ -143,6 +143,23 @@ coverage:
           - boundaries::a stale ownerCrates entry fails
           - boundaries::an adapter depending on the coordinator fails unless excepted, and the exception only shrinks
   - capabilities:
+      - feature:plugins
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_plugin::name::tests::a_name_of_an_unknown_plugin_is_kept_unchanged
+          - canaveral_plugin::name::tests::a_name_is_also_a_valid_feature_of_a_node
+          - canaveral_plugin::registry::tests::a_need_finds_its_provider_and_neither_plugin_knows_the_other
+          - canaveral_plugin::registry::tests::two_plugins_with_one_name_are_refused
+          - canaveral_plugin::registry::tests::a_plugin_that_is_not_built_in_is_not_found
+          - canaveral_plugin::testing::tests::the_test_plugins_keep_every_promise
+          - canaveral_plugin::testing::tests::a_broken_promise_is_named
+          - canaveral_plugins::tests::every_plugin_keeps_its_promises
+      - job: validate
+        tests:
+          - boundaries::plugins depend on the shared words only, and only the build list depends on them
+          - boundaries::a plugin is named only in its crate, the build list and the exceptions
+  - capabilities:
       - feature:owner-crate-suites
     checks:
       - job: core/foundation-store
@@ -155,7 +172,7 @@ coverage:
           - canaveral_domain_storage::tests::engine_identity_is_scoped_to_the_project
           - canaveral_domain_storage::tests::consumer_identity_changes_with_the_execution_permit
         localCommands:
-          - cargo test -p canaveral-domain -p canaveral-domain-cluster -p canaveral-domain-compute -p canaveral-domain-container -p canaveral-domain-environment -p canaveral-domain-foundation -p canaveral-domain-identity -p canaveral-domain-network -p canaveral-domain-storage -p canaveral-store --all-features --locked
+          - cargo test -p canaveral-domain -p canaveral-domain-cluster -p canaveral-domain-compute -p canaveral-domain-container -p canaveral-domain-environment -p canaveral-domain-foundation -p canaveral-domain-identity -p canaveral-domain-network -p canaveral-domain-storage -p canaveral-plugin -p canaveral-plugins -p canaveral-store --all-features --locked
       - job: core/foundation
         localCommands:
           - cargo test -p canaverald -p canaveral-domain-access -p canaveral-cli --locked

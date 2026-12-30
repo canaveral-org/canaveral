@@ -230,6 +230,8 @@
         "canaveral-domain-identity",
         "canaveral-domain-network",
         "canaveral-domain-storage",
+        "canaveral-plugin",
+        "canaveral-plugins",
         "canaveral-store",
         "canaveral-cli",
         "canaverald"

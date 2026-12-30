@@ -837,6 +837,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "canaveral-plugin"
+version = "0.10.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "canaveral-plugins"
+version = "0.10.0"
+dependencies = [
+ "canaveral-plugin",
+]
+
+[[package]]
 name = "canaveral-sdk"
 version = "0.10.0"
 dependencies = [
