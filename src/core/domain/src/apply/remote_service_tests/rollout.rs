@@ -1778,7 +1778,10 @@ fn a_removed_hosts_ready_report_does_not_replace_a_live_cover() {
 
 #[test]
 fn redundant_proven_covers_give_room_to_superseding_settings() {
-    for seed in [65, 96, 146, 153, 184, 246, 274, 320, 321, 1395] {
+    for seed in [
+        65, 96, 146, 153, 184, 246, 274, 320, 321, 419, 445, 461, 496, 497, 510, 512, 558, 563,
+        583, 687, 732, 782, 813, 1011, 1026, 1161, 1190, 1238, 1254, 1268, 1305, 1325, 1395, 1622,
+    ] {
         shuffled_rollout(seed);
     }
 }
@@ -1851,13 +1854,20 @@ fn a_home_trial_keeps_its_room_and_settings_through_restoration() {
 #[ignore = "extended local rollout matrix"]
 fn shuffled_rollout_events_recover_across_five_thousand_seeds() {
     use std::sync::atomic::{AtomicUsize, Ordering};
+
     const SEQUENCES: u64 = 5_000;
+    let start = std::env::var("CANAVERAL_ROLLOUT_SEED_START")
+        .map(|value| value.parse::<u32>().expect("a numeric rollout seed"))
+        .unwrap_or_default();
+    let start = u64::from(start);
+    let end = start + SEQUENCES;
+    eprintln!("Running rollout seeds {start}..{end}");
     let failed = AtomicUsize::new(0);
     std::thread::scope(|scope| {
         for worker in 0..3 {
             let failed = &failed;
             scope.spawn(move || {
-                for seed in (worker..SEQUENCES).step_by(3) {
+                for seed in (start + worker..end).step_by(3) {
                     if std::panic::catch_unwind(|| shuffled_rollout(seed)).is_err() {
                         eprintln!("rollout seed {seed} failed");
                         failed.fetch_add(1, Ordering::Relaxed);
@@ -1869,7 +1879,7 @@ fn shuffled_rollout_events_recover_across_five_thousand_seeds() {
     assert_eq!(
         failed.into_inner(),
         0,
-        "failures across {SEQUENCES} sequences"
+        "failures across rollout seeds {start}..{end}"
     );
 }
 
