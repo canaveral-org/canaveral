@@ -89,6 +89,8 @@ async function main([track, wanted = ''], env) {
     const describe = release.describe;
     if (track === 'dev') {
       if (wanted && wanted !== 'none' && !dev.includes(wanted)) throw new Error(`Release ${wanted} is not on dev`);
+      const { sha: newest } = api(`repos/${repository}/commits/main`);
+      if (newest !== env.GITHUB_SHA) { say(`Nothing to do: main has ${newest} now, which has a run of its own.`); return print({ go: false }); }
       const reason = dev.length ? changed((await describe('dev', dev[0])).canaveral) : 'There is no dev build yet';
       if (!reason) { say(`Nothing to do: nothing changed since ${dev[0]} that can reach a machine.`); return print({ go: false }); }
       const { created_at: created } = api(`repos/${repository}/actions/runs/${env.GITHUB_RUN_ID}`);

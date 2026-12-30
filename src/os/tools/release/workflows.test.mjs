@@ -26,6 +26,11 @@ test('a pull request, from a fork or not, starts no job with a key or with right
   }
 });
 
+test('a dev build waits for the last one, and none is dropped while it waits', () => {
+  assert.match(workflows.get('os-dev-build.yaml'), /^concurrency:\n {2}group: os-dev-build\n {2}queue: max\n/m);
+  assert.match(readFileSync(new URL('plan.mjs', import.meta.url), 'utf8'), /newest !== env\.GITHUB_SHA/);
+});
+
 test('every key comes from a protected environment, and only main gets that far', () => {
   for (const name of publishing) {
     const text = workflows.get(name);

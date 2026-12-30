@@ -13,11 +13,11 @@ on:
         description: Release that the trial updates from. Empty is the newest, "none" only tries a new disk.
         type: string
 permissions: {}
-# A build takes half an hour. Merges that arrive meanwhile share the next one.
+# A build takes half an hour. Merges that arrive meanwhile wait, and the plan of
+# each ends at once unless it is the newest, so they share the next build.
 concurrency:
-  # A run on another branch does nothing, and must not replace one that waits.
-  group: os-dev-build-${{ github.ref }}
-  cancel-in-progress: false
+  group: os-dev-build
+  queue: max
 defaults:
   run:
     working-directory: src/os
