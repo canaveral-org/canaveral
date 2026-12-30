@@ -64,7 +64,7 @@ test('a change of the Console runs its tests against a real daemon', async () =>
   const suites = parse(readFileSync(new URL('local-suites.yaml', import.meta.url), 'utf8'));
   const [{ cache, prepare: [toolchain, daemon], checks: [, ...checks] }] = consoleCoverage(['core/console'], suites);
   assert.deepEqual([toolchain, daemon].map(({ args, directory }) => [args.at(-1), directory]), [
-    ['tools/ci/retry.sh rustup toolchain install', '.'], ['cargo build --locked -p canaverald --bin canaverald', '.']]);
+    ['tools/ci/retry.sh rustup toolchain install', '.'], ['cargo build --locked -p canaverald -p canaveral-cli --bin canaverald --bin canaveral', '.']]);
   assert.equal(cache, 'daemon-binary');
   const programs = consoleDaemonTests();
   assert.ok(programs.length);

@@ -15,7 +15,9 @@ use canaveral_sdk::{
 use gpui_kit::{App, Entity};
 use serde_json::json;
 
-use super::{live, Live, MutationId, MutationState, Mutations, Session};
+use super::{
+    live, revisions::Recheck, Live, MutationId, MutationState, Mutations, Revision, Session,
+};
 use crate::model::{
     errors::{self, Wording},
     forms,
@@ -119,8 +121,7 @@ pub fn accept_invitation(credential: &str, cx: &mut App) -> Result<MutationId, W
                     MutationState::Sending => false,
                 };
                 if read_again {
-                    session.update(cx, |session, cx| session.refresh_me(cx));
-                    live::reload_organisations(cx);
+                    session.update(cx, |session, cx| session.refresh_memberships(cx));
                 }
             },
             cx,
@@ -189,9 +190,10 @@ pub fn create_organisation(
         },
     );
     let reload = move |cx: &mut App| {
-        live::reload_organisations(cx);
-        if !invite {
-            Session::global(cx).update(cx, |session, cx| session.refresh_me(cx));
+        if invite {
+            live::reload_organisations(cx);
+        } else {
+            Session::global(cx).update(cx, |session, cx| session.refresh_memberships(cx));
         }
     };
     Ok((send(call, false, reload, cx), setup))
@@ -217,9 +219,50 @@ pub(super) fn send_reading<R>(
     reload: impl Fn(&mut App) + 'static,
     cx: &mut App,
 ) -> MutationId {
+    send_with_check(call, again, reload, None, cx)
+}
+
+/// Sends a change whose precondition can be reconsidered after a definite refusal.
+pub(super) fn send_versioned(
+    revision: Revision,
+    read: Call,
+    write: impl Fn(u64) -> Call + 'static,
+    reload: impl Fn(&mut App) + 'static,
+    cx: &mut App,
+) -> MutationId {
+    send_versioned_reading(
+        revision,
+        read,
+        write,
+        |state| reads_again(state, true),
+        reload,
+        cx,
+    )
+}
+
+pub(super) fn send_versioned_reading(
+    revision: Revision,
+    read: Call,
+    write: impl Fn(u64) -> Call + 'static,
+    again: impl Fn(&MutationState) -> bool + 'static,
+    reload: impl Fn(&mut App) + 'static,
+    cx: &mut App,
+) -> MutationId {
+    let call = write(revision.number);
+    let recheck = Recheck::new(revision, read, write, cx);
+    send_with_check(call, again, reload, recheck, cx)
+}
+
+fn send_with_check<R>(
+    call: Call<R>,
+    again: impl Fn(&MutationState) -> bool + 'static,
+    reload: impl Fn(&mut App) + 'static,
+    recheck: Option<Recheck>,
+    cx: &mut App,
+) -> MutationId {
     let from = Session::global(cx).read(cx).confirmed_sign_in();
     Mutations::global(cx).update(cx, |mutations, cx| {
-        mutations.send_then(
+        mutations.send_rechecking(
             call,
             move |state, cx| {
                 let current = Session::global(cx).read(cx).confirmed_sign_in();
@@ -233,6 +276,7 @@ pub(super) fn send_reading<R>(
                     reload(cx);
                 }
             },
+            recheck,
             cx,
         )
     })

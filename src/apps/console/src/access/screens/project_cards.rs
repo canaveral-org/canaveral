@@ -20,9 +20,9 @@ pub const MOST_READ: usize = 12;
 
 /// What is in these projects, while it is read again and again.
 struct Reading {
+    organisation: Id,
     projects: Vec<Id>,
-    _lists: Entity<Live<BTreeMap<Id, Look>>>,
-    _observing: Subscription,
+    lists: BTreeMap<Id, (Entity<Live<Look>>, Subscription)>,
 }
 
 /// What the card of a project knows of it.
@@ -101,38 +101,28 @@ impl ProjectCards {
             return;
         }
         let reading = self.reading.as_ref();
-        if reading.is_some_and(|reading| reading.projects == ids) {
+        if reading
+            .is_some_and(|reading| reading.organisation == organisation && reading.projects == ids)
+        {
             return;
         }
         self.seen.retain(|id, _| ids.contains(id));
-        let lists = api::project_lists(organisation, ids.clone(), cx);
-        let observing = cx.observe(&lists, |this, lists, cx| {
-            match lists.read(cx).state() {
-                LiveState::Loaded(read) => {
-                    for (&id, look) in read {
-                        let seen = match look {
-                            Look::Into(lists) => Seen::Of(Outline::new(lists)),
-                            Look::Locked => Seen::Locked,
-                            Look::Failed => Seen::failed(this.seen.remove(&id)),
-                        };
-                        this.seen.insert(id, seen);
-                    }
-                }
-                LiveState::Failed(_) => {
-                    let projects = this.reading.iter().flat_map(|reading| &reading.projects);
-                    for id in projects {
-                        let before = this.seen.remove(id);
-                        this.seen.insert(*id, Seen::failed(before));
-                    }
-                }
-                _ => {}
-            }
-            cx.notify();
-        });
+        let lists = ids
+            .iter()
+            .copied()
+            .map(|project| {
+                let live = api::project_picture(organisation, project, cx);
+                let observing = cx.observe(&live, move |this, live, cx| {
+                    this.saw(project, &live, cx);
+                });
+                self.saw(project, &live, cx);
+                (project, (live, observing))
+            })
+            .collect();
         self.reading = Some(Reading {
+            organisation,
             projects: ids,
-            _lists: lists,
-            _observing: observing,
+            lists,
         });
     }
 
@@ -140,6 +130,17 @@ impl ProjectCards {
     /// cards keep their pictures.
     pub fn rest(&mut self) {
         self.reading = None;
+    }
+
+    fn saw(&mut self, project: Id, live: &Entity<Live<Look>>, cx: &mut Context<Self>) {
+        let seen = match live.read(cx).state() {
+            LiveState::Loaded(Look::Into(lists)) => Seen::Of(Outline::new(lists)),
+            LiveState::Loaded(Look::Locked) => Seen::Locked,
+            LiveState::Failed(_) => Seen::failed(self.seen.remove(&project)),
+            _ => return,
+        };
+        self.seen.insert(project, seen);
+        cx.notify();
     }
 
     /// Reads out how many of these projects could not be read.
@@ -152,6 +153,14 @@ impl ProjectCards {
 
     /// The card of a project, with its picture and a single line of health.
     pub fn card(&self, organisation: Id, project: &Project, cx: &App) -> AnyElement {
+        if let Some((live, _)) = self
+            .reading
+            .as_ref()
+            .filter(|reading| reading.organisation == organisation)
+            .and_then(|reading| reading.lists.get(&project.id))
+        {
+            live.read(cx).displayed();
+        }
         let seen = self
             .seen
             .get(&project.id)

@@ -62,7 +62,7 @@ async fn a_rollback_uses_the_kept_generation_and_preserves_run_state(cx: &mut Te
     for (operation, result) in [
         ("rollBackService", changed.clone()),
         ("getService", changed.clone()),
-        ("listServices", common::service_resources()),
+        ("listServices", listed(&changed)),
         (
             "listServiceVersions",
             json!({ "generation": 4, "versions": [], "wasReady": false }),
@@ -121,6 +121,11 @@ async fn rollback_refusals_are_explained_in_the_confirmation(cx: &mut TestAppCon
                 "listServices",
                 FakeResponse::new(200, common::service_resources()),
             );
+        }
+        if status == 412 {
+            fixture
+                .api
+                .reply("getService", FakeResponse::new(200, service.clone()));
         }
         fixture
             .api
@@ -415,9 +420,20 @@ async fn losing_the_role_while_the_dialog_is_open_prevents_rollback(cx: &mut Tes
         member["role"] = json!("member");
     }
     // The panel's access read polls, independently of the dialog.
+    fixture.api.reply_by("listProjectMembers", move |_| {
+        FakeResponse::new(200, members.clone())
+    });
+    fixture.api.reply(
+        "getServiceMetrics",
+        FakeResponse::new(200, common::no_use()),
+    );
     fixture
         .api
-        .reply("listProjectMembers", FakeResponse::new(200, members));
+        .reply_by("listVolumes", |_| FakeResponse::new(200, common::volumes()));
+    fixture.answer_me();
+    fixture
+        .api
+        .reply("listSecrets", FakeResponse::new(200, common::secrets(1)));
     read_again(cx, &fixture, service);
     fixture
         .api
@@ -655,8 +671,8 @@ async fn an_open_rollback_reports_a_failed_service_read(cx: &mut TestAppContext)
     earlier(cx, window, 2);
     assert!(dialog_open(cx, window));
     let failed = || FakeResponse::problem(403, "forbidden");
-    read_again_as(cx, &fixture, [failed()]);
-    read_again_as(cx, &fixture, [failed()]);
+    read_again_as(cx, &fixture, [failed()], common::service_resources());
+    read_again_as(cx, &fixture, [failed()], common::service_resources());
     fixture.api.reply(
         "rollBackService",
         FakeResponse::problem(412, "version_conflict"),

@@ -107,7 +107,7 @@ pub fn delete_database(
         Removal {
             place: (organisation, project),
             thing: Thing::Database(database),
-            version,
+            revision: super::Revision::exact(version),
         },
         cx,
     ) {

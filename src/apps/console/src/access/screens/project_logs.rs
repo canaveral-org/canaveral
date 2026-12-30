@@ -652,7 +652,7 @@ impl Render for ProjectLogs {
                 loading: words::SERVICE_LOADING,
                 empty: vec![words::SERVICE_EMPTY.into()],
             },
-            move |_, _, cx| services.update(cx, |live, cx| live.reload(cx)),
+            move |_, _, cx| services.update(cx, |live, cx| live.try_again(cx)),
             |_| div().into_any_element(),
             cx,
         )

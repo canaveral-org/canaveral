@@ -20,7 +20,7 @@ use super::{
     ServicePanel, Tab,
 };
 use crate::{
-    api::live,
+    api::{displayed, followers::Scope, live},
     kit::{self, colors, detail_panel, hue, timeline::Line, Icon, Symbol},
     model::{
         errors, format,
@@ -155,7 +155,7 @@ impl ServicePanel {
                 }
                 let reload: Reload = |this, cx| {
                     if let Some((_, usage, _)) = &this.usage {
-                        usage.update(cx, |live, cx| live.reload(cx));
+                        usage.update(cx, |live, cx| live.try_again(cx));
                     }
                 };
                 self.unread("use-unread", words::USE_UNREAD, reload, cx)
@@ -365,7 +365,7 @@ impl ServicePanel {
                 loading: list_words::LAST_ERROR_LOADING,
                 empty: Vec::new(),
             },
-            move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
+            move |_, _, cx| reload.update(cx, |live, cx| live.try_again(cx)),
             |_| {
                 let notes = errors.iter().enumerate().map(|(index, (error, copies))| {
                     let wrote = matches!(error, services::LastError::Wrote(_));
@@ -437,11 +437,11 @@ impl ServicePanel {
         let unread = |state: &'static str, text, live: Reload| self.unread(state, text, live, cx);
         let mut notes = Vec::new();
         if matches!(routes, LiveState::Failed(_)) {
-            let reload: Reload = |this, cx| this.routes.update(cx, |live, cx| live.reload(cx));
+            let reload: Reload = |this, cx| this.routes.update(cx, |live, cx| live.try_again(cx));
             notes.push(unread("routes-unread", words::ROUTES_UNREAD, reload));
         }
         if has_port && name == NameUse::Unknown && matches!(services, LiveState::Failed(_)) {
-            let reload: Reload = |this, cx| this.services.update(cx, |live, cx| live.reload(cx));
+            let reload: Reload = |this, cx| this.services.update(cx, |live, cx| live.try_again(cx));
             notes.push(unread("name-unread", words::NAME_UNREAD, reload));
         }
         let quiet =
@@ -598,7 +598,7 @@ impl ServicePanel {
         let unread = matches!(state, Some(LiveState::Failed(_))).then(|| {
             let reload: Reload = |this, cx| {
                 if let Some(volumes) = &this.volumes {
-                    volumes.update(cx, |live, cx| live.reload(cx));
+                    volumes.update(cx, |live, cx| live.try_again(cx));
                 }
             };
             self.unread("volumes-unread", words::VOLUMES_UNREAD, reload, cx)
@@ -1261,7 +1261,7 @@ impl ServicePanel {
                 loading: list_words::SERVICE_LOADING,
                 empty: Vec::new(),
             },
-            move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
+            move |_, _, cx| reload.update(cx, |live, cx| live.try_again(cx)),
             |_| div().into_any_element(),
             cx,
         );
@@ -1327,6 +1327,17 @@ fn headed(
 
 impl Render for ServicePanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (organisation, project, _) = self.place;
+        displayed::surface(
+            cx.entity_id(),
+            Some(Scope::Project(organisation, project)),
+            || self.render_panel(window, cx),
+        )
+    }
+}
+
+impl ServicePanel {
+    fn render_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let narrow = kit::is_narrow(window, cx);
         let low = kit::is_low(window, cx);
         let outer_scroll = self.scrolls_with_page(low);
@@ -1367,6 +1378,9 @@ impl Render for ServicePanel {
             self._observing
                 .push(cx.observe(&members, |_, _, cx| cx.notify()));
             self.members = Some(members);
+        }
+        if let Some(members) = &self.members {
+            members.read(cx).displayed();
         }
         if self.tab == Tab::Logs && self.logs.is_none() {
             self.start_logs(window, cx);

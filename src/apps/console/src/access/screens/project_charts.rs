@@ -35,6 +35,7 @@ pub struct ProjectCharts {
 }
 
 struct Read {
+    generation: u64,
     usage: Entity<Live<Usage>>,
     last: Option<Usage>,
     _observing: Subscription,
@@ -70,18 +71,22 @@ impl ProjectCharts {
         }
     }
 
-    fn seen(&mut self, id: Id, cx: &mut Context<Self>) {
+    fn seen(&mut self, id: Id, generation: u64, cx: &mut Context<Self>) {
         if self.session.read(cx).confirmed_sign_in().is_none()
             || !self
                 .last_services
                 .list(self.session.read(cx))
-                .is_some_and(|items| items.iter().any(|service| service.id == id))
+                .is_some_and(|items| {
+                    items
+                        .iter()
+                        .any(|service| service.id == id && service.generation == generation)
+                })
         {
             return;
         }
         let read = self.reads.entry(id).or_insert_with(|| {
             let (organisation, project) = self.project;
-            let usage = live::service_usage(organisation, project, id, cx);
+            let usage = live::service_usage(organisation, project, id, generation, cx);
             let last = usage.read(cx).state().loaded().cloned();
             let subscription = cx.observe(&usage, move |this, entity, cx| {
                 let Some(read) = this.reads.get_mut(&id) else {
@@ -97,6 +102,7 @@ impl ProjectCharts {
             });
             cx.notify();
             Read {
+                generation,
                 usage,
                 last,
                 _observing: subscription,
@@ -106,8 +112,11 @@ impl ProjectCharts {
     }
 
     fn rows(&mut self, services: &[ServiceResource], cx: &mut Context<Self>) -> AnyElement {
-        self.reads
-            .retain(|id, _| services.iter().any(|service| service.id == *id));
+        self.reads.retain(|id, read| {
+            services
+                .iter()
+                .any(|service| service.id == *id && service.generation == read.generation)
+        });
         let usage = |read: &Read| read.last.as_ref().map(Usage::as_of);
         let end = self.reads.values().filter_map(usage).max().unwrap_or(0);
         let mut services: Vec<_> = services
@@ -123,8 +132,9 @@ impl ProjectCharts {
         });
         let owner = cx.weak_entity();
         let rows = services.into_iter().map(|(service, description)| {
-            let id = service.id;
+            let (id, generation) = (service.id, service.generation);
             let owner = owner.clone();
+            let usage = self.reads.get(&id).map(|read| read.usage.clone());
             div()
                 .relative()
                 .child(self.row(service, description, self.reads.get(&id), end, cx))
@@ -133,8 +143,11 @@ impl ProjectCharts {
                     if visible.size.width > gpui_kit::Pixels::default()
                         && visible.size.height > gpui_kit::Pixels::default()
                     {
+                        if let Some(usage) = &usage {
+                            usage.read(cx).displayed();
+                        }
                         window.defer(cx, move |_, cx| {
-                            let _ = owner.update(cx, |view, cx| view.seen(id, cx));
+                            let _ = owner.update(cx, |view, cx| view.seen(id, generation, cx));
                         });
                     }
                 })
@@ -189,7 +202,7 @@ impl ProjectCharts {
                         loading: words::USE_LOADING,
                         empty: vec![words::NO_MEASUREMENTS.into()],
                     },
-                    move |_, _, cx| reload.update(cx, |usage, cx| usage.reload(cx)),
+                    move |_, _, cx| reload.update(cx, |usage, cx| usage.try_again(cx)),
                     |usage| {
                         if usage.is_known() {
                             div().into_any_element()
@@ -319,7 +332,7 @@ impl Render for ProjectCharts {
             },
             {
                 let services = services.clone();
-                move |_, _, cx| services.update(cx, |live, cx| live.reload(cx))
+                move |_, _, cx| services.update(cx, |live, cx| live.try_again(cx))
             },
             |_| div().into_any_element(),
             cx,

@@ -82,7 +82,7 @@ async fn a_new_value_from_a_service_is_known_on_the_canvas_at_once(cx: &mut Test
     let fixture = Fixture::signed_in();
     let mut shop = Shop::new(5).with_secrets();
     let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
-    shop.answer_panel(&fixture, 0);
+    shop.answer_panel(&fixture);
     choose(cx, window, &screen, web());
     fixture.answer_databases();
     click(cx, window, "Variables");
@@ -93,10 +93,6 @@ async fn a_new_value_from_a_service_is_known_on_the_canvas_at_once(cx: &mut Test
         shop.secrets[0]["version"] = json!(version);
         let replaced = FakeResponse::new(200, shop.secrets[0].clone());
         fixture.api.reply("replaceSecret", replaced);
-        // The panel has a list of its own, and the canvas reads another.
-        let page = json!({ "items": shop.secrets, "nextCursor": null, "watchCursor": "c1" });
-        let page = FakeResponse::new(200, page);
-        fixture.api.reply("listSecrets", page);
         shop.answer(&fixture);
         click(cx, window, "submit");
         settle(cx);

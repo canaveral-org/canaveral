@@ -14,7 +14,7 @@ async fn a_service_line_deploys_a_named_address_setting_and_keeps_other_variable
     shop.services[0]["spec"]["workload"]["config"]["containers"][0]["environment"] =
         json!([sibling]);
     let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
-    shop.answer_panel(&fixture, 0);
+    shop.answer_panel(&fixture);
     let source = Thing::Service(parsed(shop.services[0]["id"].as_str().unwrap()));
     choose(cx, window, &screen, source);
     let focus_canvas = |cx: &mut TestAppContext| {
@@ -75,7 +75,7 @@ async fn a_service_line_deploys_a_named_address_setting_and_keeps_other_variable
         FakeResponse::new(200, shop.services[0].clone()),
     );
     shop.answer(&fixture);
-    shop.answer_panel(&fixture, 0);
+    shop.answer_panel(&fixture);
     deploy(cx, window);
     let writes = volume_changes(&fixture, "editService");
     assert_eq!(writes.len(), 1);
@@ -101,7 +101,7 @@ async fn a_service_line_deploys_a_named_address_setting_and_keeps_other_variable
         FakeResponse::new(200, shop.services[0].clone()),
     );
     shop.answer(&fixture);
-    shop.answer_panel(&fixture, 0);
+    shop.answer_panel(&fixture);
     deploy(cx, window);
     let writes = volume_changes(&fixture, "editService");
     assert_eq!(writes.len(), 2);

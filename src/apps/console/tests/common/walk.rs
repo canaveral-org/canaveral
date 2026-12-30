@@ -554,7 +554,11 @@ pub fn go_to(cx: &mut TestAppContext, window: AnyWindowHandle, target: &Node) ->
     for _ in 0..MOST_STOPS {
         let tree = Tree::read(cx, window);
         if let Some(focused) = tree.focused() {
-            if focused.element == target.element && focused.name == target.name {
+            // A project's picture can arrive while Tab is travelling to it.
+            // Its element identifies the project and its label gains the read.
+            let project_card = target.element.starts_with("Name(\"open-")
+                && target.name.starts_with("Open project ");
+            if focused.element == target.element && (focused.name == target.name || project_card) {
                 return true;
             }
             if !seen.insert(focused.id.clone()) {

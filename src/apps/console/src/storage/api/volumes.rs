@@ -7,8 +7,8 @@ use canaveral_sdk::{
 use gpui_kit::App;
 
 use super::{
-    changes::{client, send},
-    MutationId, Place,
+    changes::{client, send, send_versioned},
+    MutationId, Place, Revision,
 };
 use crate::model::errors::Wording;
 
@@ -42,25 +42,37 @@ pub fn create_volume(
 /// read: `editVolume`.
 pub fn edit_volume(
     (organisation, project, id): Place,
-    version: u64,
+    version: Revision,
     edit: VolumeEdit,
     reload: impl Fn(&mut App) + 'static,
     cx: &mut App,
 ) -> Result<MutationId, Wording> {
-    let call = client(cx)?.edit_volume(organisation, project, id, version, edit);
-    Ok(send(call, true, reload, cx))
+    let client = client(cx)?;
+    let read = client.get_volume(organisation, project, id).untyped();
+    let write = move |version| {
+        client
+            .edit_volume(organisation, project, id, version, edit.clone())
+            .untyped()
+    };
+    Ok(send_versioned(version, read, write, reload, cx))
 }
 
 pub(crate) fn manage_volume(
     (organisation, project, id): Place,
-    version: u64,
+    version: Revision,
     manager: crate::model::specs::Manager,
     reload: impl Fn(&mut App) + 'static,
     cx: &mut App,
 ) -> Result<MutationId, Wording> {
     let body = super::permanent::management(manager);
-    let call = client(cx)?.manage_volume(organisation, project, id, version, body);
-    Ok(send(call, true, reload, cx))
+    let client = client(cx)?;
+    let read = client.get_volume(organisation, project, id).untyped();
+    let write = move |version| {
+        client
+            .manage_volume(organisation, project, id, version, body.clone())
+            .untyped()
+    };
+    Ok(send_versioned(version, read, write, reload, cx))
 }
 
 /// Removes a volume with everything in it, on the version that was read:

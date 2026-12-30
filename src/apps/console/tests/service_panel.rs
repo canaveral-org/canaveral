@@ -59,9 +59,13 @@ async fn beside(
 ) -> (AnyWindowHandle, Asked) {
     let answer = |operation: &str, body| fixture.api.reply(operation, FakeResponse::new(200, body));
     answer("listRoutes", common::routes());
-    answer("listVolumes", common::volumes());
+    fixture
+        .api
+        .reply_by("listVolumes", |_| FakeResponse::new(200, common::volumes()));
     fixture.answer_secrets();
-    answer("listServices", common::service_resources());
+    fixture.api.reply_by("listServices", |_| {
+        FakeResponse::new(200, common::service_resources())
+    });
     answer("getServiceMetrics", common::no_use());
     beside_project(cx, fixture, service).await
 }
@@ -189,7 +193,7 @@ async fn the_panel_shows_a_service_without_technical_words(cx: &mut TestAppConte
     }
     let failed = FakeResponse::problem(503, "unavailable");
     // The first of these reads still gets the answer from before.
-    read_again_as(cx, &fixture, [failed]);
+    read_again_as(cx, &fixture, [failed], common::service_resources());
     read_again(cx, &fixture, common::healthy_service());
     let tree = said(cx, window);
     assert!(!tree.contains(common::IMAGE), "{tree}");
@@ -436,9 +440,10 @@ async fn what_could_not_be_read_is_said_and_read_again(cx: &mut TestAppContext) 
         "listServices",
         "getServiceMetrics",
     ] {
+        // Each part that opens again asks again.
         fixture
             .api
-            .reply(operation, FakeResponse::problem(403, "forbidden"));
+            .reply_by(operation, |_| FakeResponse::problem(403, "forbidden"));
     }
     fixture.answer_secrets();
     let (window, _) = beside_project(cx, &fixture, common::healthy_service()).await;
@@ -461,22 +466,43 @@ async fn what_could_not_be_read_is_said_and_read_again(cx: &mut TestAppContext) 
     for wrong in ["example-api:8080", words::NO_ADDRESS] {
         assert!(!tree.contains(wrong), "shows {wrong}: {tree}");
     }
-    let answer = |operation: &str, body| fixture.api.reply(operation, FakeResponse::new(200, body));
-    answer("listRoutes", common::routes());
-    answer("listVolumes", common::volumes());
     fixture.answer_secrets();
-    answer("listServices", common::service_resources());
-    answer("getServiceMetrics", common::healthy_use());
-    for (tab, part, read) in [
-        ("Deployments", "routes-unread", "https://app.example.com"),
-        ("Deployments", "name-unread", "example-api:8080"),
-        ("Settings", "volumes-unread", "10 GB"),
-        ("Metrics", "use-unread", "236 MB of 512 MB now"),
+    for (tab, part, operation, body, read) in [
+        (
+            "Deployments",
+            "routes-unread",
+            "listRoutes",
+            common::routes(),
+            "https://app.example.com",
+        ),
+        (
+            "Deployments",
+            "name-unread",
+            "listServices",
+            common::service_resources(),
+            "example-api:8080",
+        ),
+        (
+            "Settings",
+            "volumes-unread",
+            "listVolumes",
+            common::volumes(),
+            "10 GB",
+        ),
+        (
+            "Metrics",
+            "use-unread",
+            "getServiceMetrics",
+            common::healthy_use(),
+            "236 MB of 512 MB now",
+        ),
     ] {
         click(cx, window, tab);
         if tab == "Settings" {
             settings(cx, window, 4);
         }
+        assert!(!said(cx, window).contains(read), "{read} before Try again");
+        fixture.api.reply(operation, FakeResponse::new(200, body));
         click_within(cx, window, ElementId::from(part), "again");
         expect(&said(cx, window), &[read]);
     }
@@ -634,8 +660,18 @@ async fn with_use(
 
 /// Waits until everything that the panel reads each 15 seconds was read again.
 fn read_again(cx: &mut TestAppContext, fixture: &Fixture, service: Value) {
+    let list = listed(&service);
     let answers = [service.clone(), service].map(|service| FakeResponse::new(200, service));
-    read_again_as(cx, fixture, answers);
+    read_again_as(cx, fixture, answers, list);
+}
+
+/// The services of the project, with `service` as its own read gives it.
+fn listed(service: &Value) -> Value {
+    let mut services = common::service_resources();
+    services["items"][0] = service.clone();
+    let listed = services["items"][0].as_object_mut().unwrap();
+    listed.remove("replicaSteps");
+    services
 }
 
 /// The same, with these answers for the service.
@@ -643,6 +679,7 @@ fn read_again_as<const N: usize>(
     cx: &mut TestAppContext,
     fixture: &Fixture,
     services: [FakeResponse; N],
+    list: Value,
 ) {
     let answer = |operation: &str, body| fixture.api.reply(operation, FakeResponse::new(200, body));
     for service in services {
@@ -651,7 +688,7 @@ fn read_again_as<const N: usize>(
         answer("listRoutes", common::routes());
         answer("listVolumes", common::volumes());
         fixture.answer_secrets();
-        answer("listServices", common::service_resources());
+        answer("listServices", list.clone());
         answer("listNodes", common::nodes());
         fixture.api.reply("getService", service);
     }
@@ -720,6 +757,9 @@ async fn the_panel_charts_what_the_copies_use(cx: &mut TestAppContext) {
 async fn use_that_is_not_measured_is_never_a_number(cx: &mut TestAppContext) {
     // One machine measures and the other does not.
     let fixture = Fixture::signed_in();
+    fixture.api.reply_by("getService", |_| {
+        FakeResponse::new(200, common::starting_service())
+    });
     let used = common::first_use();
     let window = with_use(cx, &fixture, common::starting_service(), used.clone()).await;
     let why = format!("Copy 2: {}", common::NOT_MEASURED);
@@ -750,6 +790,8 @@ async fn use_that_is_not_measured_is_never_a_number(cx: &mut TestAppContext) {
     assert!(!tree.contains("9%"), "keeps numbers: {tree}");
 
     // Without any number there is no chart, only what a copy may use.
+    cx.update_window(window, |_, window, _| window.remove_window())
+        .unwrap();
     let fixture = Fixture::signed_in();
     let mut nothing = used;
     nothing["copies"].as_array_mut().unwrap().remove(0);
@@ -930,7 +972,7 @@ fn change(cx: &mut TestAppContext, window: AnyWindowHandle, fixture: &Fixture, s
     let answer = |operation: &str, body| fixture.api.reply(operation, FakeResponse::new(200, body));
     answer("editService", service.clone());
     answer("getService", service.clone());
-    answer("listServices", common::service_resources());
+    answer("listServices", listed(&service));
     click(cx, window, "submit");
     assert!(!dialog_open(cx, window));
     // The first read after it can still get an answer from before.

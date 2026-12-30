@@ -178,11 +178,6 @@ impl ProjectsScreen {
         self.dialog = Some(change_dialog::open(change, window, cx).downgrade());
     }
 
-    /// Stops reading what is in the projects while another screen shows.
-    pub fn rest(&self, cx: &mut App) {
-        self.cards.update(cx, |cards, _| cards.rest());
-    }
-
     fn list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let choice = self.choice.read(cx);
         let (organisation, projects) = (choice.organisation()?, choice.projects()?);
@@ -209,7 +204,7 @@ impl ProjectsScreen {
                 loading: words::LOADING,
                 empty: Vec::new(),
             },
-            move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
+            move |_, _, cx| reload.update(cx, |live, cx| live.try_again(cx)),
             |_| kit::column("empty-project-read", Gap::None).into_any_element(),
             cx,
         );

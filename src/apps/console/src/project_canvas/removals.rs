@@ -5,7 +5,7 @@ use gpui_kit::{App, Context, Window};
 
 use super::{applying::Send, map::Thing, screen::ProjectCanvas, text};
 use crate::{
-    api::{self, live, MutationId, MutationState, Mutations},
+    api::{self, live, MutationId, MutationState, Mutations, Revision},
     canvas::Refusal,
     kit,
     model::{
@@ -25,11 +25,11 @@ pub(super) fn open_volume_removal(
     change_dialog::open_canvas_removal(Thing::Volume(subject.volume.id), window, cx);
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Removal {
     pub place: (Id, Id),
     pub thing: Thing,
-    pub version: u64,
+    pub revision: Revision,
 }
 
 impl Removal {
@@ -51,11 +51,19 @@ impl Removal {
         Some(Self {
             place,
             thing,
-            version: version.parse().ok()?,
+            revision: Revision::exact(version.parse().ok()?),
         })
     }
 
-    pub fn written(self) -> String {
+    /// Whether `current` is what the person confirmed, apart from what a machine
+    /// reported since. The data of a volume can grow with a report, so a volume
+    /// has a rule of its own: [`VolumeHold`].
+    fn confirms(&self, current: &Revision) -> bool {
+        self.revision.number == current.number
+            || (!matches!(self.thing, Thing::Volume(_)) && self.revision.same_settings(current))
+    }
+
+    pub fn written(&self) -> String {
         let (kind, id) = match self.thing {
             Thing::Service(id) => ("service", id),
             Thing::Route(id) => ("address", id),
@@ -64,7 +72,7 @@ impl Removal {
             Thing::Secret(id) => ("secret", id),
             Thing::Vm(id) => ("machine", id),
         };
-        format!("remove {kind} {id} {}\n", self.version)
+        format!("remove {kind} {id} {}\n", self.revision.number)
     }
 }
 
@@ -183,6 +191,36 @@ impl ProjectCanvas {
         }
     }
 
+    /// The resource as it was read last, to tell a change from a report.
+    pub(super) fn revision_of(&self, thing: Thing) -> Option<Revision> {
+        let version = self.removal_version(thing)?;
+        let things = self.known_things()?;
+        let read = match thing {
+            Thing::Service(id) => {
+                let service = serde_json::json!(self.service_of(id)?);
+                Revision::of(version, service, things.specs.get(&id))
+            }
+            Thing::Route(id) => {
+                let route = things.routes.iter().find(|route| route.id == id)?;
+                Revision::of(
+                    version,
+                    serde_json::json!(route),
+                    things.route_specs.get(&id),
+                )
+            }
+            Thing::Vm(id) => {
+                let machine = things.vms.iter().find(|machine| machine.id == id)?;
+                Revision::of(version, serde_json::json!(machine), None)
+            }
+            Thing::Volume(id) => {
+                let volume = things.volumes.iter().find(|volume| volume.id == id)?;
+                Revision::of(version, serde_json::json!(volume), None)
+            }
+            Thing::Database(_) | Thing::Secret(_) => Revision::exact(version),
+        };
+        Some(read)
+    }
+
     /// An earlier request can have lost its answer without starting removal.
     pub(super) fn removal_is_reported(&self, thing: Thing) -> bool {
         let Some(things) = self.known_things() else {
@@ -218,7 +256,7 @@ impl ProjectCanvas {
         let Some(block) = map.blocks.get(&thing) else {
             return;
         };
-        let Some(version) = self.removal_version(thing).filter(|_| self.can_change(cx)) else {
+        let Some(revision) = self.revision_of(thing).filter(|_| self.can_change(cx)) else {
             return;
         };
         if !self.can_stage_removal(thing, cx) {
@@ -227,7 +265,7 @@ impl ProjectCanvas {
         let removal = Removal {
             place: self.project_place(),
             thing,
-            version,
+            revision,
         };
         let mut note = self.removal_requirements(thing, cx);
         let mut intro = text::REMOVAL_WAITS;
@@ -261,7 +299,7 @@ impl ProjectCanvas {
             Vec::new(),
             text::ADD_TO_CHANGES,
             Box::new(move |_, cx| {
-                if change_dialog::collect_canvas_removal(removal, cx) {
+                if change_dialog::collect_canvas_removal(removal.clone(), cx) {
                     return Err(errors::NOTHING_CHANGED);
                 }
                 Err(errors::REOPEN_CHANGED)
@@ -286,7 +324,9 @@ impl ProjectCanvas {
         if self.project_place() != removal.place || !self.can_change(cx) {
             return Err(errors::SERVICE_CHANGE_FOR_ADMINS);
         }
-        if self.removal_version(removal.thing) != Some(removal.version)
+        if !self
+            .revision_of(removal.thing)
+            .is_some_and(|current| removal.confirms(&current))
             || !self.can_stage_removal(removal.thing, cx)
         {
             return Err(errors::REOPEN_CHANGED);
@@ -314,15 +354,16 @@ impl ProjectCanvas {
                 self.waiting.held_volumes.insert(id, hold);
             }
         }
+        let thing = removal.thing;
         self.waiting.removals.insert(
-            removal.thing,
+            thing,
             Draft {
                 removal,
                 state: State::Draft,
             },
         );
         self.draw(cx);
-        self.reveal_thing(removal.thing, cx);
+        self.reveal_thing(thing, cx);
         Ok(())
     }
 
@@ -343,7 +384,7 @@ impl ProjectCanvas {
     }
 
     pub(super) fn keep_my_removal(&mut self, thing: Thing, cx: &mut Context<Self>) {
-        let Some(version) = self.removal_version(thing) else {
+        let Some(revision) = self.revision_of(thing) else {
             return;
         };
         if let Some(draft) = self
@@ -352,7 +393,7 @@ impl ProjectCanvas {
             .get_mut(&thing)
             .filter(|draft| matches!(draft.state, State::Conflict))
         {
-            draft.removal.version = version;
+            draft.removal.revision = revision;
             draft.state = State::Draft;
             self.draw(cx);
         }
@@ -397,7 +438,7 @@ impl ProjectCanvas {
             if self.removal_request_in_flight(thing, cx) {
                 continue;
             }
-            let version = self.removal_version(thing);
+            let current = self.revision_of(thing);
             let accepted_volume = match (thing, self.known_things()) {
                 (Thing::Volume(id), Some(things)) => self
                     .waiting
@@ -413,8 +454,10 @@ impl ProjectCanvas {
                 .get(&thing)
                 .copied()
                 .or_else(|| super::progress::own_version(self.project_place(), thing, cx));
+            let ours = super::progress::own_removal(self.project_place(), thing, cx)
+                && self.removal_is_reported(thing);
             let draft = self.waiting.removals.get_mut(&thing).unwrap();
-            let Some(version) = version else {
+            let Some(current) = current else {
                 if !matches!(draft.state, State::Sent(_)) {
                     self.forget_removal(thing, cx);
                 }
@@ -423,17 +466,33 @@ impl ProjectCanvas {
             if matches!(draft.state, State::Removing) {
                 continue;
             }
-            let carry = accepted_volume
+            let confirmed = draft.removal.revision.number;
+            if confirmed == current.number {
+                // One that was kept over a restart knows only its number.
+                draft.removal.revision = current;
+                continue;
+            }
+            // A report says nothing about why a removal could not be applied.
+            let reported = draft.removal.confirms(&current);
+            let carry = reported
+                || accepted_volume
                 || own.is_some_and(|(before, written)| {
-                    draft.removal.version == before && version == written && written > before
+                    confirmed == before && current.number == written && written > before
                 });
-            if carry && !draft.busy() && draft.removal.version != version {
-                draft.removal.version = version;
-                if !matches!(draft.state, State::Held) {
+            if carry && !draft.busy() {
+                draft.removal.revision = current;
+                let keeps = matches!(draft.state, State::Held)
+                    || (reported && matches!(draft.state, State::Failed(_)));
+                if !keeps {
                     draft.state = State::Draft;
                 }
-            } else if version != draft.removal.version && !draft.busy() {
-                draft.state = State::Conflict;
+            } else if !draft.busy() {
+                // The list can come after the draft, and our answer after we left.
+                draft.state = if ours {
+                    State::Removing
+                } else {
+                    State::Conflict
+                };
             }
         }
     }
@@ -482,11 +541,12 @@ impl ProjectCanvas {
         if !self.start_request(Send::Removal(thing), cx) {
             return;
         }
-        let removal = self.waiting.removals[&thing].removal;
+        let removal = self.waiting.removals[&thing].removal.clone();
+        let version = removal.revision.number;
         let sent = self.send_removal(removal, cx);
         match &sent {
             Ok(id) => {
-                self.track_receipt(*id, thing, removal.version, true, cx);
+                self.track_receipt(*id, thing, version, true, cx);
                 self.removal_was_sent(thing);
             }
             Err(_) => self.removal_failed(thing, cx),
@@ -500,7 +560,7 @@ impl ProjectCanvas {
         removal: Removal,
         cx: &mut Context<Self>,
     ) -> Result<MutationId, Wording> {
-        if self.removal_version(removal.thing) != Some(removal.version) {
+        if self.removal_version(removal.thing) != Some(removal.revision.number) {
             return Err(errors::REOPEN_CHANGED);
         }
         if let Thing::Volume(id) = removal.thing {
@@ -520,26 +580,27 @@ impl ProjectCanvas {
                 let _ = things.update(cx, |things, cx| things.reload(cx));
             }
         };
-        let version = removal.version;
+        let revision = removal.revision;
+        let version = revision.number;
         match removal.thing {
             Thing::Service(id) => api::delete(
                 api::Kind::Service,
                 (organisation, project, id),
-                version,
+                revision,
                 reload,
                 cx,
             ),
             Thing::Route(id) => api::delete(
                 api::Kind::Route,
                 (organisation, project, id),
-                version,
+                revision,
                 reload,
                 cx,
             ),
             Thing::Vm(id) => api::delete(
                 api::Kind::Vm,
                 (organisation, project, id),
-                version,
+                revision,
                 reload,
                 cx,
             ),

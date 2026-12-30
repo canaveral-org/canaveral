@@ -153,7 +153,7 @@ impl VmScreen {
             return;
         };
         let fill = specs::vm_fill(&read.resource.spec);
-        let (place, version, reload) = (self.place(), read.resource.version, self.reload());
+        let (place, version, reload) = (self.place(), read.revision.clone(), self.reload());
         let spec = read.spec;
         let change = Change::new(
             words::EDIT_TITLE,
@@ -169,7 +169,14 @@ impl VmScreen {
             Box::new(move |values, cx| {
                 let entry = specs::vm(&vm_form(values))?;
                 let reload = reload.clone();
-                api::edit_vm(place, version, &spec, &entry, move |cx| reload(cx), cx)
+                api::edit_vm(
+                    place,
+                    version.clone(),
+                    &spec,
+                    &entry,
+                    move |cx| reload(cx),
+                    cx,
+                )
             }),
         );
         self.open(
@@ -190,7 +197,7 @@ impl VmScreen {
             Kind::Vm,
             words::EDIT_JSON_TITLE,
             self.place(),
-            permanent::fixed(read.resource.version),
+            permanent::fixed(read.revision),
             api::spec_text(&read.spec),
             self.reload(),
         );
@@ -205,7 +212,7 @@ impl VmScreen {
         let (change, form) = permanent::manage(
             Kind::Vm,
             self.place(),
-            permanent::fixed(read.resource.version),
+            permanent::fixed(read.revision),
             self.reload(),
         );
         self.open(change, form, None, window, cx);
@@ -221,7 +228,7 @@ impl VmScreen {
             Kind::Vm,
             (words::DELETE_TITLE, words::DELETE_INTRO),
             self.place(),
-            permanent::fixed(read.resource.version),
+            permanent::fixed(read.revision),
             self.reload(),
             (self.navigate.clone(), Route::VirtualMachines),
         );
@@ -308,7 +315,7 @@ impl Render for VmScreen {
                 loading: words::VM_LOADING,
                 empty: vec![words::VM_EMPTY.into()],
             },
-            move |_, _, cx| vm.update(cx, |live, cx| live.reload(cx)),
+            move |_, _, cx| vm.update(cx, |live, cx| live.try_again(cx)),
             |read| {
                 let rows = words::details(&read.resource)
                     .into_iter()
