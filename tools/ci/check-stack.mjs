@@ -12,6 +12,9 @@ const pathsFrom = output => output.split('\0').filter(Boolean);
 const commitAt = (cwd, ref) => git(cwd, 'rev-parse', '--verify', '--end-of-options', ref + '^{commit}').trim();
 const treePaths = (cwd, commit) => new Set(pathsFrom(git(cwd, 'ls-tree', '-r', '--name-only', '-z', commit)));
 const consoleDir = 'src/apps/console';
+const osDir = 'src/os';
+// These build outside the workspace, each with a lockfile of its own.
+const ownWorkspace = path => [consoleDir, osDir].some(directory => path.startsWith(directory + '/'));
 const deferred = [
   'Developer-side compiled inventories, hosted builds and merge-queue checks',
   'Native and cross-platform fixtures, Swift suites, Console rendering and daemon integration',
@@ -26,7 +29,7 @@ function assertCheckout(cwd, head) {
   }
 }
 
-const crateManifest = path => path.endsWith('/Cargo.toml') && !path.startsWith(consoleDir + '/');
+const crateManifest = path => path.endsWith('/Cargo.toml') && !ownWorkspace(path);
 
 // Whether a change outside the crates can change how each of them builds: the
 // compiler, Cargo's settings, or a dependency, feature or profile of the
@@ -52,7 +55,7 @@ function editedPackages(cwd, start, head, paths, files) {
   }
   return [...roots].sort().flatMap(root => {
     const manifest = root + 'Cargo.toml';
-    if (root === consoleDir + '/' || !files.has(manifest)) return [];
+    if (ownWorkspace(root) || !files.has(manifest)) return [];
     const source = git(cwd, 'show', head + ':' + manifest);
     // The workspace manifests declare the Cargo package name in [package].
     const section = source.split(/^[\t ]*\[/m).find(text => /^package\][\t ]*(?:#.*)?\r?\n/.test(text));
@@ -122,7 +125,7 @@ export function planChecks(cwd, start, head) {
   const rust = changedWorkspace || crates.length > 0;
   const manifest = has(path => /(^|\/)Cargo\.(toml|lock)$/.test(path));
   const rootPolicy = paths.includes('deny.toml') ||
-    has(path => !path.startsWith(consoleDir + '/') && /(^|\/)Cargo\.(toml|lock)$/.test(path));
+    has(path => !ownWorkspace(path) && /(^|\/)Cargo\.(toml|lock)$/.test(path));
   const checks = [];
   const add = (command, args, directory = '.') => checks.push({ command, args, directory });
   const node = (...args) => add(process.execPath, args);
@@ -169,6 +172,15 @@ export function planChecks(cwd, start, head) {
   }
   if (rust && !crates.includes('canaveral-cli')) {
     cargo('test', '--locked', '-p', 'canaveral-cli', '--test', 'client_binary');
+  }
+  if (under(osDir + '/') || has(path => /^\.github\/workflows\/os[.-]/.test(path))) {
+    // Syntax and fixtures only. Booting an image is the hosted os-ci check.
+    add('sh', ['dev', 'check'], osDir);
+    for (const crate of ['connection', 'setup'].map(name => osDir + '/' + name).filter(under)) {
+      add('cargo', ['fmt', '--check'], crate);
+      add('cargo', ['clippy', '--locked', '--all-targets', '--', '-D', 'warnings'], crate);
+      add('cargo', ['test', '--locked'], crate);
+    }
   }
   if (area('console') || area('sdk') || apiFragment || crates.includes('canaveral-sdk')) {
     const consoleCargo = (...args) => add('cargo', args, consoleDir);

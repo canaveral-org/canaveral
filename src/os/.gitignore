@@ -1,0 +1,7 @@
+# Made by tools/signing/make-keys.sh.
+*.key
+mkosi.output/
+mkosi.cache/
+mkosi.tools/
+setup/target/
+connection/target/

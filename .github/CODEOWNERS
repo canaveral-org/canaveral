@@ -26,6 +26,9 @@
 # Canaveral Console.
 /src/apps/console/ @lucasilverentand
 
+# Canaveral OS.
+/src/os/ @lucasilverentand
+
 # Container runtime release assets the fixtures download and verify.
 /src/core/compute/backends/container/runtime-pins.json @lucasilverentand
 
