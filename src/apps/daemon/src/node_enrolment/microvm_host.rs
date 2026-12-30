@@ -548,7 +548,7 @@ async fn open_agent_channel(
     ticket: Uuid,
 ) -> Result<tokio_rustls::client::TlsStream<tokio::net::TcpStream>, Failure> {
     let (state, _) = enrolled(state_dir)?;
-    let mut stream = member::connect_as(&state, expected, endpoint).await?;
+    let mut stream = member::connect_as(&state, expected, std::slice::from_ref(&endpoint)).await?;
     let request = Request::MicroVmAgentV1 { ticket };
     write_frame(&mut stream, &request, REQUEST_LIMIT).await?;
     match read_frame(&mut stream, REPLY_LIMIT).await? {

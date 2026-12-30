@@ -314,7 +314,7 @@ async fn a_sandbox_worker_with_a_follower_first_offers_to_every_control() {
         };
         assert_eq!(ticket.0, follower_endpoint);
         assert_eq!(ticket.1.lease_id, lease.id);
-        let mut guest = member::connect_as(&member, subject, ticket.0)
+        let mut guest = member::connect_as(&member, subject, std::slice::from_ref(&ticket.0))
             .await
             .unwrap();
         write_frame(

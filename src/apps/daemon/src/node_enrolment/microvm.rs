@@ -365,7 +365,7 @@ async fn send_poll<T>(
     request: &Request,
     sample: &impl Fn() -> Result<T, Failure>,
 ) -> Result<(Leases, T), Failure> {
-    let mut stream = member::connect_as(state, subject, endpoint).await?;
+    let mut stream = member::connect_as(state, subject, std::slice::from_ref(&endpoint)).await?;
     // A reply's committed clock counts from its own worker clock sample,
     // including after a retry on an earlier control.
     let sampled = sample()?;

@@ -190,8 +190,14 @@ pub(super) async fn hold(state_dir: PathBuf, subject: SubjectId, host: Arc<Host>
             }
             let control = control.as_ref().ok_or_else(crypto_error)?;
             while tasks.try_join_next().is_some() {}
-            lines.retain(|endpoint, _| state.endpoints().contains(endpoint));
-            for &endpoint in state.endpoints() {
+            // A second line to the same voter would replace the first.
+            let first: BTreeSet<_> = state
+                .for_each_voter()
+                .into_iter()
+                .filter_map(|voter| voter.endpoints().first().copied())
+                .collect();
+            lines.retain(|endpoint, _| first.contains(endpoint));
+            for endpoint in first {
                 lines.entry(endpoint).or_insert_with(|| {
                     let (close, closed) = oneshot::channel();
                     tasks.spawn(hold_endpoint(
@@ -224,25 +230,43 @@ async fn hold_endpoint(
     endpoint: SocketAddr,
     mut closed: oneshot::Receiver<()>,
 ) {
+    let mut known = None;
     loop {
         let connecting = async {
             let state = MemberState::read(&state_dir)?.ok_or_else(crypto_error)?;
-            open(&state, subject, lease, endpoint).await
+            let voter = state
+                .for_each_voter()
+                .into_iter()
+                .find(|voter| voter.endpoints().first() == Some(&endpoint))
+                .ok_or_else(crypto_error)?;
+            open(&voter, subject, lease).await
         };
         let stream = tokio::select! {
             _ = &mut closed => return,
             stream = connecting => stream,
         };
-        if let Ok(stream) = stream {
-            let mut stopping = false;
-            let stop = async {
-                let _ = (&mut closed).await;
-                stopping = true;
-            };
-            let _ = carry_until(stream, Arc::clone(&control), Arc::clone(&host), lease, stop).await;
-            if stopping {
-                return;
+        let result = match stream {
+            Ok(stream) => {
+                let mut stopping = false;
+                let stop = async {
+                    let _ = (&mut closed).await;
+                    stopping = true;
+                };
+                let result =
+                    carry_until(stream, Arc::clone(&control), Arc::clone(&host), lease, stop).await;
+                if stopping {
+                    return;
+                }
+                result
             }
+            Err(error) => Err(error),
+        };
+        let error = result.err().map(|error| error.to_string());
+        if error != known {
+            if let Some(error) = &error {
+                tracing::debug!(%lease, %endpoint, %error, "a borrowed simulator cannot be controlled yet");
+            }
+            known = error;
         }
         tokio::select! {
             _ = &mut closed => return,
@@ -255,10 +279,10 @@ async fn open(
     state: &MemberState,
     subject: SubjectId,
     lease: Uuid,
-    endpoint: SocketAddr,
 ) -> Result<impl AsyncRead + AsyncWrite + Unpin, Failure> {
     let opened = async {
-        let mut stream = super::super::member::connect_as(state, subject, endpoint).await?;
+        let mut stream =
+            super::super::member::connect_as(state, subject, state.endpoints()).await?;
         let offer: Advertisement = SimulatorControl::advertisement();
         let request = Request::SimulatorLineV1 { lease, offer };
         write_frame(&mut stream, &request, REQUEST_LIMIT).await?;

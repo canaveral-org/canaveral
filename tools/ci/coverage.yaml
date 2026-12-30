@@ -20252,6 +20252,7 @@ coverage:
       - job: core/foundation
         tests:
           - canaverald-bin::node_enrolment::control::renewal_replication_tests::sandbox_polls::a_sandbox_worker_with_a_follower_first_offers_to_every_control
+          - canaverald-bin::node_enrolment::member::tests::a_member_knows_which_addresses_belong_to_one_voter
           - canaverald-bin::node_enrolment::simulators::tests::a_borrower_reaches_a_simulator_over_the_line_of_its_mac
       - job: core/microvm-native
         tests: [durable::microvm_host::a_person_runs_one_command_in_a_microvm]

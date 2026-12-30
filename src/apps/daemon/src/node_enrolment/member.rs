@@ -203,7 +203,7 @@ impl MemberState {
 
     /// This member once for each voter, with only that voter's addresses, in
     /// the order it contacts them.
-    fn for_each_voter(&self) -> Vec<Self> {
+    pub(super) fn for_each_voter(&self) -> Vec<Self> {
         let voter = |address: &SocketAddr| {
             let known = &self.checkpoint.as_ref()?.endpoints;
             known
@@ -2470,7 +2470,7 @@ pub(super) async fn report_system(
 pub(super) async fn connect_as(
     state: &MemberState,
     expected: SubjectId,
-    endpoint: SocketAddr,
+    endpoints: &[SocketAddr],
 ) -> Result<tokio_rustls::client::TlsStream<TcpStream>, Failure> {
     let (subject, key) = state.local_identity()?;
     if subject != expected {
@@ -2479,12 +2479,7 @@ pub(super) async fn connect_as(
     let Phase::Active { certificate } = &state.phase else {
         return Err(crypto_error());
     };
-    let stream = connect(
-        std::slice::from_ref(&endpoint),
-        &state.authorities,
-        Some((&key, certificate)),
-    )
-    .await?;
+    let stream = connect(endpoints, &state.authorities, Some((&key, certificate))).await?;
     pinned_voter(
         &stream,
         state.installation_id,
