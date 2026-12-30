@@ -2202,7 +2202,7 @@ async fn client_offer_on_a_nonfirst_voter_survives_loss_of_the_first_listener() 
         // Overlap the offers of every voter. These connections are real and an
         // offer expires after four seconds, so a busy machine sets the size.
         // Tests with a paused clock cover a full queue and how fast it drains.
-        const COUNTS: [u16; 3] = [12, 6, 6];
+        const COUNTS: [u16; 3] = [6, 6, 6];
         let count = COUNTS.iter().sum::<u16>();
         let first_voter_replies = Cell::new(0);
         let first_voter_done = Cell::new(None);
