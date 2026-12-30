@@ -209,6 +209,7 @@ async fn cli_moves_a_hostname_address_only_after_confirmation_and_expiry() {
             observations: IngressObservations::default(),
             challenge_ack: None,
             serves_https: true,
+            connector_ready: None,
         },
         None,
         deadline,

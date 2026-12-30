@@ -4789,6 +4789,16 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
             CommandRules::PausedSettings,
         ),
         (
+            serde_json::json!({"service_rollouts": {"command": bare}}),
+            None,
+            CommandRules::ServiceRollouts,
+        ),
+        (
+            serde_json::json!({"service_rollouts": {"forwarded_by": peer_value, "command": bare}}),
+            Some(peer),
+            CommandRules::ServiceRollouts,
+        ),
+        (
             serde_json::json!({"fence_removed_ingress": {"command": bare}}),
             None,
             CommandRules::FenceRemovedIngress,

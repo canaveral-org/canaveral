@@ -33,7 +33,7 @@ fn earlier_binary_negotiates(offered: &[u8]) -> bool {
 
 #[test]
 fn the_formats_change_together_at_the_old_reader_gate() {
-    assert_eq!(SCHEMA_VERSION, 99);
+    assert_eq!(SCHEMA_VERSION, 100);
     const { assert!(SCHEMA_VERSION > before_tunnels::SCHEMA_VERSION) };
     assert_ne!(SNAPSHOT_FORMAT, before_tunnels::SNAPSHOT_FORMAT);
     assert_eq!(SNAPSHOT_FORMAT.len(), before_tunnels::SNAPSHOT_FORMAT.len());
