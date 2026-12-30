@@ -1165,7 +1165,9 @@ mod tests {
             Err(ErrorCode::SecretsKeyChanging)
         );
         assert!(custody.files.version_path(old_key.id).exists() && old_alias.exists());
-        custody.rotate_once().await.unwrap();
+        let restarted = Custody::new(Arc::clone(&custody.store), key_path(dir.path()));
+        restarted.rotate_once().await.unwrap();
+        drop(restarted);
         assert!(!custody.files.version_path(old_key.id).exists() && !old_alias.exists());
         let reply = custody
             .store

@@ -342,6 +342,19 @@ impl Custody {
         authority: Option<LeaderCommandAuthority>,
         step: SecretsKeyStep,
     ) -> Result<(), ErrorCode> {
+        let waiting = match &step {
+            SecretsKeyStep::Prepared { waiting, .. } | SecretsKeyStep::Retired { waiting, .. } => {
+                waiting.clone()
+            }
+            _ => Vec::new(),
+        };
+        let lost = matches!(
+            step,
+            SecretsKeyStep::ReportKeyLoss {
+                old_key_lost: true,
+                ..
+            }
+        );
         let command = Command::V2(CommandV2 {
             actor: Actor::Internal,
             at: 0,
@@ -360,7 +373,15 @@ impl Custody {
             None => self.store.propose(command).await.map_err(unavailable)?,
         };
         match outcome {
-            Outcome::V1(Applied::Empty) => Ok(()),
+            Outcome::V1(Applied::Empty) => {
+                if !waiting.is_empty() {
+                    tracing::warn!(voters = ?waiting, "secrets key replacement is waiting for voters");
+                }
+                if lost {
+                    tracing::warn!("the previous secrets key is unavailable on every voter; enter the listed values again");
+                }
+                Ok(())
+            }
             Outcome::V1(Applied::Rejected(code)) => Err(code),
             _ => Err(ErrorCode::Internal),
         }

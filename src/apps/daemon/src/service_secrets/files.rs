@@ -266,8 +266,11 @@ impl KeyFiles {
         for entry in fs::read_dir(parent)? {
             let entry = entry?;
             let name = entry.file_name();
-            let Some(suffix) = name.as_bytes().strip_prefix(prefix)
-                .and_then(|suffix| std::str::from_utf8(suffix).ok()) else {
+            let Some(suffix) = name
+                .as_bytes()
+                .strip_prefix(prefix)
+                .and_then(|suffix| std::str::from_utf8(suffix).ok())
+            else {
                 continue;
             };
             let version = suffix.strip_prefix(".key-").is_some_and(|id| {

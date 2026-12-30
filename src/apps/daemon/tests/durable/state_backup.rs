@@ -390,7 +390,10 @@ async fn a_lost_control_node_comes_back_on_a_new_machine() {
         String::from_utf8_lossy(&restored_without_key.stderr)
     );
     let incomplete_report: Value = serde_json::from_slice(&restored_without_key.stdout).unwrap();
-    assert_eq!(incomplete_report["installationId"], report["installationId"]);
+    assert_eq!(
+        incomplete_report["installationId"],
+        report["installationId"]
+    );
     let warnings = incomplete_report["warnings"].as_array().unwrap();
     assert_eq!(warnings.len(), 1);
     let warning = warnings[0].as_str().unwrap();

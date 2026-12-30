@@ -153,7 +153,11 @@ fn missing_key(name: &str, values: u64) -> String {
     } else {
         "current"
     };
-    let subject = if values == 1 { "value needs" } else { "values need" };
+    let subject = if values == 1 {
+        "value needs"
+    } else {
+        "values need"
+    };
     format!("The {kind} project secrets key is missing or unreadable. {values} secret {subject} re-entry if the key cannot be recovered.")
 }
 
