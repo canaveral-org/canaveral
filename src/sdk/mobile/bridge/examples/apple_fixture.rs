@@ -1,4 +1,4 @@
-#[path = "../../../../apps/console/tests/common/daemon.rs"]
+#[path = "../../../../apps/console/tests/common/daemon/process.rs"]
 mod daemon;
 
 use std::io::{self, Write as _};

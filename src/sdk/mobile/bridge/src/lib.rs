@@ -28,7 +28,7 @@ type Capability = Arc<tokio::sync::Mutex<CapabilityConnection>>;
 
 #[derive(Clone)]
 enum Handle {
-    Client(CanaveralClient),
+    Client(Box<CanaveralClient>),
     Retry(Arc<UncertainMutationError>),
     Watch(Watch),
     Capability(Capability),
@@ -110,7 +110,7 @@ fn argument<T: DeserializeOwned>(args: &mut Value, key: &str) -> Result<T, Bridg
 
 fn client(id: u64) -> Result<CanaveralClient, BridgeError> {
     match lock(&HANDLES).get(&id).cloned() {
-        Some(Handle::Client(client)) => Ok(client),
+        Some(Handle::Client(client)) => Ok(*client),
         _ => Err(BridgeError::InvalidRequest),
     }
 }
@@ -218,11 +218,11 @@ async fn dispatch(mut request: Value) -> Result<Value, BridgeError> {
     let id: u64 = argument(&mut request, "handle")?;
     match command.as_str() {
         "connect" => Ok(json!(store(Handle::Client(
-            connect(argument(&mut args, "address")?).await?
+            connect(argument(&mut args, "address")?).await?.into()
         )))),
         "authenticate" => {
             let client = client(id)?.with_credentials(credentials(&mut args, Credentials::bearer)?);
-            Ok(json!(store(Handle::Client(client))))
+            Ok(json!(store(Handle::Client(client.into()))))
         }
         "call" => {
             let name: String = argument(&mut request, "operation")?;
