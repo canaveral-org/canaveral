@@ -782,6 +782,7 @@ impl PlacementReconciler {
             ServiceMove::EndHomeTrial { replica } => ("end_home_trial", replica),
             ServiceMove::RestoreHome { replica } => ("restore_home", replica),
             ServiceMove::KeepHome { replica } => ("keep_home", replica),
+            ServiceMove::AbandonHomeTrial { replica } => ("abandon_home_trial", replica),
             ServiceMove::StartNew { home } => ("start_new", home),
             ServiceMove::Replace { replica } => ("replace", replica),
             ServiceMove::TryReplace { replica } => ("try_replace", replica),

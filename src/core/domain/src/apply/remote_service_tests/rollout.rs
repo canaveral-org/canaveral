@@ -88,6 +88,238 @@ fn a_change_replaces_every_copy_while_as_many_keep_serving() {
 }
 
 #[test]
+fn a_completed_change_keeps_copies_on_distinct_available_hosts() {
+    for replicas in [2, 3] {
+        exercises_spread_after_changes(replicas);
+    }
+}
+
+fn assert_spread(cluster: &Cluster, service: Object, replicas: u16) {
+    let serving = cluster.serving(service);
+    assert_eq!(serving.len(), usize::from(replicas));
+    let hosts = serving
+        .iter()
+        .map(|(_, host)| host)
+        .collect::<BTreeSet<_>>();
+    assert_eq!(
+        hosts.len(),
+        usize::from(replicas),
+        "copies per host: {serving:?}"
+    );
+}
+
+fn exercises_spread_after_changes(replicas: u16) {
+    let hosts = &HOSTS[..usize::from(replicas)];
+    let mut cluster = Cluster::new(hosts, replicas);
+    let service = cluster.service();
+    assert_spread(&cluster, service, replicas);
+    let first = rename(&mut cluster, "changed-name");
+    cluster.settle(replicas);
+    assert!(converged(&cluster, first, replicas));
+    assert_spread(&cluster, service, replicas);
+
+    rename(&mut cluster, "later-name");
+    cluster.settle(replicas);
+    let version = permanent::row(&cluster.tx, service).ok().unwrap().version;
+    let back = cluster.command(
+        cluster.owner,
+        Some(version),
+        Mutation::RollBackService {
+            object: service,
+            generation: first,
+            manager: PermanentManager::Direct,
+        },
+    );
+    assert!(matches!(back, Applied::Resource(_)), "{back:?}");
+    let restored = permanent::row(&cluster.tx, service)
+        .ok()
+        .unwrap()
+        .generation;
+    cluster.settle(replicas);
+    assert!(converged(&cluster, restored, replicas));
+    assert_spread(&cluster, service, replicas);
+
+    if replicas == 2 {
+        let mut cluster = Cluster::new(&HOSTS, replicas);
+        let service = cluster.service();
+        let leaving = cluster.serving(service)[0].1;
+        cluster.drain(leaving, true);
+        cluster.settle(replicas);
+        assert_eq!(cluster.reserved(leaving), 0);
+        assert_spread(&cluster, service, replicas);
+    }
+}
+
+fn two_services_wait_for_attestation(return_after: Option<u8>) {
+    let mut cluster = Cluster::pending(&HOSTS, 3);
+    let web = cluster.service();
+    let api = Object {
+        id: id(87_001),
+        ..web
+    };
+    let mut spec = permanent::row(&cluster.tx, web).ok().unwrap().spec;
+    spec.name = "api".into();
+    let PermanentConfig::Service(service) = &mut spec.workload else {
+        panic!("expected a service");
+    };
+    service.replicas = 2;
+    let applied = cluster.command(
+        cluster.owner,
+        None,
+        Mutation::CreatePermanent {
+            object: api,
+            manager: PermanentManager::Direct,
+            spec: Box::new(spec),
+        },
+    );
+    assert!(matches!(applied, Applied::Resource(_)), "{applied:?}");
+    cluster.step(RemotePlacement::ResolveImages {
+        failure: None,
+        object: api,
+        generation: 1,
+        images: Some(images()),
+    });
+    for host in [SECOND, THIRD] {
+        cluster.silent_hosts.insert(host);
+        cluster
+            .tx
+            .put(
+                RecordKey::MeshPlacementAdmission(host.node_id),
+                Record::Pruned,
+            )
+            .unwrap();
+    }
+    cluster.control();
+    for service in [web, api] {
+        assert_eq!(cluster.view(service, 0).reservation.unwrap().node, HOST);
+        assert!(cluster.view(service, 1).reservation.is_none());
+        assert_eq!(
+            steps(&cluster.tx, cluster.owner, service)[1],
+            RemotePlacementStep::Blocked {
+                reason: PlacementBlockReason::MeshAdmissionMissing
+            },
+        );
+    }
+    let before = maintenance::clock(&cluster.tx).unwrap().at;
+    for round in 1..=4 {
+        cluster.tick(4);
+        if return_after.is_none() {
+            // These workers keep reporting inventory but never attest for
+            // placement. Fresh contact must not reset a home's deadline.
+            for host in [SECOND, THIRD] {
+                let mut node = fixture_node(&cluster.tx, host);
+                node.cluster.updated_at = maintenance::clock(&cluster.tx).unwrap().at;
+                put_node(&mut cluster.tx, node);
+            }
+        }
+        if return_after == Some(round) {
+            cluster.silent_hosts.clear();
+        }
+        cluster.hosts();
+        cluster.control();
+        if return_after.is_none() && round < 4 {
+            assert!(
+                cluster.view(web, 1).reservation.is_none(),
+                "clock {}",
+                before + 4 * u64::from(round)
+            );
+        }
+    }
+    cluster.settle(0);
+    if return_after.is_some() {
+        assert_spread(&cluster, web, 3);
+        assert_spread(&cluster, api, 2);
+    } else {
+        for (service, replicas) in [(web, 3), (api, 2)] {
+            assert!((0..replicas).all(|slot| {
+                cluster
+                    .view(service, slot)
+                    .reservation
+                    .is_some_and(|held| held.node == HOST)
+            }));
+        }
+    }
+}
+
+#[test]
+fn first_placements_wait_briefly_for_other_workers_to_attest() {
+    two_services_wait_for_attestation(Some(2));
+    two_services_wait_for_attestation(None);
+
+    let mut cluster = Cluster::pending(&HOSTS, 3);
+    for host in [SECOND, THIRD] {
+        cluster.resize(host, 0);
+        cluster
+            .tx
+            .put(
+                RecordKey::MeshPlacementAdmission(host.node_id),
+                Record::Pruned,
+            )
+            .unwrap();
+    }
+    cluster.control();
+    assert_eq!(
+        cluster.reserved(HOST),
+        3,
+        "an attestation cannot make room on the other hosts"
+    );
+}
+
+fn wait_for_network_before_adoption(clean_up: bool) {
+    let mut cluster = Cluster::new(&[HOST, SECOND], 2);
+    let service = cluster.service();
+    cluster.resize(HOST, 64);
+    cluster.resize(SECOND, 32);
+    cluster.pending_cleanup_hosts.insert(SECOND);
+    let changed = rename(&mut cluster, "updated-settings");
+    let waiting = RemotePlacementStep::Blocked {
+        reason: PlacementBlockReason::ProjectNetworkCleanupPending,
+    };
+    for _ in 0..90 {
+        if steps(&cluster.tx, cluster.owner, service).contains(&waiting) {
+            break;
+        }
+        pass(
+            &mut cluster,
+            2,
+            "reach the home with pending network cleanup",
+        );
+    }
+    assert!(steps(&cluster.tx, cluster.owner, service).contains(&waiting));
+    assert!(!matches!(
+        cluster.next_move(service),
+        Some(ServiceMove::AdoptExtra { .. })
+    ));
+    if clean_up {
+        cluster.pending_cleanup_hosts.clear();
+        cluster.hosts();
+        cluster.settle(2);
+        assert!(converged(&cluster, changed, 2));
+        assert_spread(&cluster, service, 2);
+    } else {
+        for _ in 0..4 {
+            pass(&mut cluster, 2, "waiting for network cleanup");
+        }
+        assert!(cluster
+            .moves()
+            .standins
+            .values()
+            .any(|copy| copy.reason == MoveReason::Drain && !copy.retiring));
+        assert_eq!(cluster.reserved(SECOND), 0);
+        assert!(cluster
+            .serving(service)
+            .iter()
+            .all(|&(_, host)| host == HOST));
+    }
+}
+
+#[test]
+fn adoption_waits_for_a_better_hosts_network_cleanup_until_the_deadline() {
+    wait_for_network_before_adoption(true);
+    wait_for_network_before_adoption(false);
+}
+
+#[test]
 fn a_change_that_never_becomes_healthy_leaves_the_old_copies_and_can_be_undone() {
     let mut cluster = Cluster::new(&HOSTS, 3);
     let service = cluster.service();
@@ -619,6 +851,128 @@ fn long_failure_cycles_allow_a_correction_at_capacity() {
             let fixed = rename(&mut cluster, "correction");
             finish_change(&mut cluster, fixed, replicas);
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum TrialHostLoss {
+    None,
+    Silent,
+    Removed,
+    RemoveAnother,
+    RemoveBeforeEdit,
+    RemoveAfterSilence,
+    ReturnAfterSilence,
+}
+
+fn correction_after_trial_host_loss(replicas: u16, loss: TrialHostLoss, download: u64) {
+    let hosts = &HOSTS[..usize::from(replicas)];
+    let mut cluster = Cluster::new(hosts, replicas);
+    let service = cluster.service();
+    let old = cluster.view(service, 0).resource.generation;
+    for &host in hosts {
+        cluster.resize(host, 32);
+    }
+    cluster.launches.insert(old, Launch::Crash);
+    for _ in 0..40 {
+        pass(&mut cluster, 0, "the proven settings keep crashing");
+    }
+    if matches!(loss, TrialHostLoss::RemoveBeforeEdit) {
+        cluster.remove(hosts[0]);
+    }
+    let fixed = rename(&mut cluster, "correction");
+    cluster.launches.insert(fixed, Launch::Slow(download));
+    let label = format!("{replicas} replicas, {loss:?}, {download}s download");
+    let mut trial = None;
+    for _ in 0..96 {
+        cluster.tick(4);
+        cluster.control();
+        let state = container::rollout::rollout(&cluster.tx, service).unwrap();
+        trial = state.home_trial.and_then(|trial| {
+            cluster
+                .view(service, trial.replica)
+                .permit
+                .filter(|permit| permit.generation == fixed)
+                .map(|permit| (trial.replica, permit))
+        });
+        if trial.is_some() {
+            break;
+        }
+        cluster.hosts();
+    }
+    let (trial_slot, permit) = trial.unwrap_or_else(|| panic!("{label}: no offered trial"));
+    let lost = permit.node;
+    let silent = matches!(
+        loss,
+        TrialHostLoss::Silent
+            | TrialHostLoss::RemoveAfterSilence
+            | TrialHostLoss::ReturnAfterSilence
+    );
+    if silent {
+        cluster.silent_hosts.insert(lost);
+    }
+    match loss {
+        TrialHostLoss::Removed => cluster.remove(lost),
+        TrialHostLoss::RemoveAnother => {
+            cluster.remove(*hosts.iter().find(|host| **host != lost).unwrap());
+        }
+        _ => {}
+    }
+    let ready = |cluster: &Cluster| {
+        cluster
+            .serving(service)
+            .into_iter()
+            .filter(|&(slot, _)| cluster.view(service, slot).resource.generation == fixed)
+            .count()
+    };
+    let intact = matches!(
+        loss,
+        TrialHostLoss::None | TrialHostLoss::ReturnAfterSilence
+    );
+    let expected = usize::from(replicas) - usize::from(!intact);
+    for elapsed in 0..500 {
+        pass(&mut cluster, 0, &label);
+        if silent && elapsed == 130 {
+            let view = cluster.view(service, trial_slot);
+            assert_eq!(view.permit, Some(permit), "{label}: silent permit changed");
+            assert_eq!(view.reservation.unwrap().node, lost, "{label}");
+            assert_eq!(ready(&cluster), usize::from(replicas) - 1, "{label}");
+            match loss {
+                TrialHostLoss::RemoveAfterSilence => cluster.remove(lost),
+                TrialHostLoss::ReturnAfterSilence => {
+                    cluster.silent_hosts.remove(&lost);
+                }
+                _ => {}
+            }
+        }
+        if (!silent || elapsed > 130) && ready(&cluster) == expected {
+            break;
+        }
+    }
+    let state = container::rollout::rollout(&cluster.tx, service).unwrap();
+    assert_eq!(
+        ready(&cluster),
+        expected,
+        "{label}: trial {:?}, failed {}",
+        state.home_trial,
+        state.in_place_failed
+    );
+}
+
+#[test]
+fn a_correction_reaches_the_other_homes_after_losing_the_trial_host() {
+    for (replicas, loss, download) in [
+        (3, TrialHostLoss::Silent, 20),
+        (3, TrialHostLoss::Removed, 20),
+        (3, TrialHostLoss::RemoveAnother, 20),
+        (3, TrialHostLoss::RemoveBeforeEdit, 20),
+        (3, TrialHostLoss::None, 20),
+        (2, TrialHostLoss::Removed, 20),
+        (2, TrialHostLoss::Silent, 0),
+        (3, TrialHostLoss::RemoveAfterSilence, 20),
+        (3, TrialHostLoss::ReturnAfterSilence, 20),
+    ] {
+        correction_after_trial_host_loss(replicas, loss, download);
     }
 }
 
@@ -2340,16 +2694,20 @@ fn shuffled_rollout_events_recover_across_five_thousand_seeds() {
     let count = std::env::var("CANAVERAL_ROLLOUT_SEED_COUNT")
         .map(|value| value.parse::<u32>().expect("a numeric seed count"))
         .unwrap_or(5_000);
+    let workers = std::env::var("CANAVERAL_ROLLOUT_SEED_WORKERS")
+        .map(|value| value.parse::<usize>().expect("a numeric worker count"))
+        .unwrap_or(3);
     assert!(count > 0);
+    assert!((1..=3).contains(&workers));
     let start = u64::from(start);
     let end = start + u64::from(count);
     eprintln!("Running rollout seeds {start}..{end}");
     let failed = AtomicUsize::new(0);
     std::thread::scope(|scope| {
-        for worker in 0..3 {
+        for worker in 0..workers {
             let failed = &failed;
             scope.spawn(move || {
-                for seed in (start + worker..end).step_by(3) {
+                for seed in (start + worker as u64..end).step_by(workers) {
                     if std::panic::catch_unwind(|| shuffled_rollout_with_failures(seed, true))
                         .is_err()
                     {
@@ -2403,6 +2761,21 @@ fn shuffled_rollout_with_failures(seed: u64, extended: bool) {
         incarnation: 1,
     };
     let mut random = Rng(800_009 + seed);
+    if extended && seed.is_multiple_of(47) {
+        let mut trial = Rng(seed);
+        let loss = [
+            TrialHostLoss::Silent,
+            TrialHostLoss::RemoveAfterSilence,
+            TrialHostLoss::ReturnAfterSilence,
+        ][trial.next(3) as usize];
+        correction_after_trial_host_loss(2 + trial.next(2) as u16, loss, trial.next(41));
+    }
+    if extended && seed.is_multiple_of(53) {
+        let mut placement = Rng(seed);
+        exercises_spread_after_changes(2 + placement.next(2) as u16);
+        two_services_wait_for_attestation(Some(1 + placement.next(3) as u8));
+        wait_for_network_before_adoption(placement.next(2) == 0);
+    }
     let tight = random.next(2) == 0;
     let mut events = vec![
         Event::Edit(Launch::Slow(4 * random.next(51))),

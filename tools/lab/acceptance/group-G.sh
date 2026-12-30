@@ -18,46 +18,9 @@ replaced_elsewhere() {
 recovered() {
   replaced_elsewhere "$high_app" && replaced_elsewhere "$low_app"
 }
-running_tasks() {
-  "$CVL_SSH" "$1" sudo -n bash -euc '
-    ctr=$(find /var/lib/canaveral-containers -name ctr -type f -print -quit)
-    [[ -x $ctr ]]
-    ctl=("$ctr" --address /run/canaveral-containerd/containerd.sock)
-    all=$("${ctl[@]}" namespaces list -q)
-    count=0
-    for ns in $all; do
-      tasks=$("${ctl[@]}" -n "$ns" tasks list -q)
-      while IFS= read -r task; do
-        if [[ -n $task ]]; then count=$((count + 1)); fi
-      done <<<"$tasks"
-    done
-    printf "%d\n" "$count"
-  ' </dev/null
-}
-# How many containers each container host runs, such as "n4:0,n5:3,n6:3".
-task_counts() {
-  local address slot=0 counts='' count
-  while read -r address _; do
-    slot=$((slot + 1))
-    if ((slot <= 3)); then continue; fi
-    count=$(running_tasks "$address") && [[ $count =~ ^[0-9]+$ ]] || return
-    counts+="${counts:+,}n$slot:$count"
-  done <"$CVL_TEST_TMP/nodes.tsv"
-  printf '%s' "$counts"
-}
-# How many copies control placed on each of them, in the same form.
-placed_counts() {
-  local documents node slot=0 counts='' count
-  documents=$(cli service show "$high_app" && cli service show "$low_app") || return
-  while read -r _ node; do
-    slot=$((slot + 1))
-    if ((slot <= 3)); then continue; fi
-    count=$(jq -sr --arg node "$node" '[.[].replicaSteps[].remotePlacement |
-      select(.state == "placed" and .nodeId == $node)] | length' <<<"$documents") || return
-    counts+="${counts:+,}n$slot:$count"
-  done <"$CVL_TEST_TMP/nodes.tsv"
-  printf '%s' "$counts"
-}
+# shellcheck source=/dev/null
+source "$here/container-counts.sh"
+placed_counts() { placed_counts_for "$high_app" "$low_app"; }
 # True for six containers in total and none on the machine that was removed.
 six_elsewhere() {
   [[ ,$1, == *",n$lost_slot:0,"* ]] && awk -F'[:,]' '{for (i=2; i<=NF; i+=2) sum+=$i} END {exit sum != 6}' <<<"$1"

@@ -4696,6 +4696,7 @@ async fn service_rollout_survives_snapshot_install() {
             },
         )]
         .into(),
+        spread_until: [(2, AT + 15)].into(),
         home_trial: Some(canaveral_domain::HomeTrial {
             replica: 1,
             earlier: 40,

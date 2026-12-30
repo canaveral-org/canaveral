@@ -187,6 +187,13 @@ pub struct ServiceRollout {
         deserialize_with = "by_number"
     )]
     pub settling: BTreeMap<u16, SettlingCopy>,
+    /// Committed deadlines for homes waiting briefly for a less loaded host.
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "by_number"
+    )]
+    pub spread_until: BTreeMap<u16, Timestamp>,
     /// Earlier settings that can fill a slot again if a change with no spare
     /// room cannot start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -293,6 +300,8 @@ pub enum ServiceMove {
     RestoreHome { replica: u16 },
     /// A copy works and no longer needs its fallback.
     KeepHome { replica: u16 },
+    /// A trial lost its host or room. Let another home try the change.
+    AbandonHomeTrial { replica: u16 },
     /// After a change, start an extra copy with the new settings.
     StartNew { home: u16 },
     /// Keep a ready change extra as the cover of a desired home without room.

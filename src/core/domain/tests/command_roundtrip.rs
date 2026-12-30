@@ -454,6 +454,10 @@ fn samples() -> Golden {
             object: remote_service,
             next: ServiceMove::KeepHome { replica: 0 },
         }),
+        remote(RemotePlacement::Move {
+            object: remote_service,
+            next: ServiceMove::AbandonHomeTrial { replica: 0 },
+        }),
         remote(RemotePlacement::DeliverSecrets {
             work: remote_work,
             enrolment_key: "fixture-key".into(),

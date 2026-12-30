@@ -10,6 +10,8 @@ use crate::apply::*;
 use canaveral_domain_container::{IMAGE_LOOKUP_SLOT, SETTLE_SECONDS};
 use std::collections::BTreeSet;
 
+const SPREAD_WAIT_SECONDS: Timestamp = 15;
+
 pub(in crate::apply) fn rollout(
     reader: &dyn Reader,
     object: Object,
@@ -202,6 +204,14 @@ pub(in crate::apply) fn begin(
     if value.generation == earlier.generation && !value.spec.stopped() {
         let mut next = before.clone();
         next.kept.retain(|slot, _| *slot < count);
+        next.spread_until.retain(|slot, _| *slot < count);
+        if count > earlier_count && !earlier.spec.stopped() {
+            let until = maintenance::clock(reader)?
+                .at
+                .saturating_add(SPREAD_WAIT_SECONDS);
+            next.spread_until
+                .extend((earlier_count..count).map(|slot| (slot, until)));
+        }
         resize_unoffered(&mut next, earlier_count, count);
         if (earlier.spec.stopped() || count > earlier_count)
             && permanent::protection(reader, object)? == PermanentProtection::Local
@@ -310,6 +320,46 @@ pub(in crate::apply) fn begin(
     }
     plan.stage(service.stage_rollout(next.clone()));
     Ok(next)
+}
+
+pub(super) fn note_spread_wait(
+    plan: &mut Plan,
+    reader: &impl Reader,
+    object: Object,
+    homes: impl IntoIterator<Item = u16>,
+    clock: Timestamp,
+) -> StorageResult<()> {
+    let Some(service) = ServiceView::of(object) else {
+        return Ok(());
+    };
+    let mut state = service.rollout(&plan.view(reader))?;
+    let mut changed = false;
+    for home in homes {
+        if let std::collections::btree_map::Entry::Vacant(slot) = state.spread_until.entry(home) {
+            slot.insert(clock.saturating_add(SPREAD_WAIT_SECONDS));
+            changed = true;
+        }
+    }
+    if changed {
+        plan.stage(service.stage_rollout(state));
+    }
+    Ok(())
+}
+
+pub(super) fn clear_spread_wait(
+    plan: &mut Plan,
+    reader: &impl Reader,
+    object: Object,
+    replica: u16,
+) -> StorageResult<()> {
+    let Some(service) = ServiceView::of(object) else {
+        return Ok(());
+    };
+    let mut state = service.rollout(&plan.view(reader))?;
+    if state.spread_until.remove(&replica).is_some() {
+        plan.stage(service.stage_rollout(state));
+    }
+    Ok(())
 }
 
 /// Records that this home received its first permit. Losing the permit later
@@ -572,22 +622,33 @@ pub(in crate::apply) fn end_home_trial(
     Ok(())
 }
 
-pub(in crate::apply) fn finish_home_trial(
+pub(super) enum HomeTrialEnd {
+    Keep,
+    Restore,
+    Abandon,
+}
+
+pub(super) fn finish_home_trial(
     plan: &mut Plan,
     reader: &impl Reader,
     object: Object,
-    restore: bool,
+    end: HomeTrialEnd,
 ) -> Decision<()> {
     let service = ServiceView::of(object).ok_or(StoreError::Corrupt)?;
     let mut state = rollout(reader, object)?;
     let trial = state.home_trial.as_mut().ok_or(StoreError::Corrupt)?;
     state.settling.remove(&trial.replica);
-    if restore {
-        state.kept.insert(trial.replica, trial.earlier);
-        state.in_place_failed = true;
-        trial.phase = HomeTrialPhase::Restoring;
-    } else {
-        state.home_trial = None;
+    match end {
+        HomeTrialEnd::Restore => {
+            state.kept.insert(trial.replica, trial.earlier);
+            state.in_place_failed = true;
+            trial.phase = HomeTrialPhase::Restoring;
+        }
+        HomeTrialEnd::Keep => state.home_trial = None,
+        HomeTrialEnd::Abandon => {
+            state.home_trial = None;
+            state.in_place_failed = false;
+        }
     }
     forget_settings(&mut state, &moves::moves(reader, object)?);
     plan.stage(service.stage_rollout(state));

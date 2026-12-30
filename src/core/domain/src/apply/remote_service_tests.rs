@@ -1025,7 +1025,7 @@ fn spreading_never_chooses_an_ineligible_host() {
     assert_eq!(place_replica(&mut tx, object, 0), HOST);
     let second = fixture_node(&tx, SECOND);
     assert_eq!(chosen(&tx, object, 1), Some(SECOND));
-    let variants: [fn(&mut Node); 10] = [
+    let variants: [fn(&mut Node); 9] = [
         // Tenancy.
         |node| node.cluster.tenancy = NodeTenancy::Shared,
         |node| {
@@ -1036,8 +1036,7 @@ fn spreading_never_chooses_an_ineligible_host() {
         // Capacity budget: none at all, then one millicore short of a replica.
         |node| node.cluster.budgets.permanent = Resources::default(),
         |node| node.cluster.budgets.permanent = amounts([31, 320, 420, 510]),
-        // Gates: the mesh admission no longer matches, holds, removal, role.
-        |node| node.cluster.identity.revision += 1,
+        // Holds, removal, and role.
         |node| node.cluster.placement.draining = true,
         |node| node.cluster.placement.fenced = true,
         |node| node.cluster.state = NodeState::Removed,
@@ -1052,7 +1051,11 @@ fn spreading_never_chooses_an_ineligible_host() {
         put_node(&mut tx, node);
         assert_eq!(chosen(&tx, object, 1), Some(HOST));
     }
+    let mut second = second;
+    second.cluster.identity.revision += 1;
     put_node(&mut tx, second);
+    assert_eq!(chosen(&tx, object, 1), None);
+    attest(&mut tx, SECOND);
     assert_eq!(chosen(&tx, object, 1), Some(SECOND));
 }
 
@@ -2886,7 +2889,7 @@ fn a_policy_suppressed_slot_releases_its_reservation() {
 #[test]
 fn remote_launch_edits_wait_for_old_permit_cleanup_before_replacement() {
     for field in ["command", "args", "image"] {
-        let (mut tx, object, owner, mut spec) = fixture_with_service();
+        let (mut tx, object, owner, mut spec) = fixture_with_hosts(&[HOST], 2, None);
         let resolve = |generation, images| RemotePlacement::ResolveImages {
             failure: None,
             object,
@@ -3062,7 +3065,7 @@ fn remote_launch_edits_wait_for_old_permit_cleanup_before_replacement() {
 #[test]
 fn remote_scale_down_releases_only_after_cleanup_and_finishes_deletion() {
     for (deleting, started) in [(false, true), (true, true), (true, false)] {
-        let (mut tx, object, owner, _) = fixture_with_service();
+        let (mut tx, object, owner, _) = fixture_with_hosts(&[HOST], 2, None);
         attest(&mut tx, HOST);
         resource_reply(remote(
             &mut tx,
@@ -5354,7 +5357,7 @@ fn settled(tx: &MemoryTransaction, node: NodeActor) -> (Version, Vec<PermanentWo
 /// issues it until its cleanup, and nothing brings it back after that.
 #[test]
 fn a_host_may_forget_a_service_permit_only_once_control_is_done_with_it() {
-    let (mut tx, object, _, _) = fixture_with_service();
+    let (mut tx, object, _, _) = fixture_with_hosts(&[HOST], 2, None);
     attest(&mut tx, HOST);
     let resolve = RemotePlacement::ResolveImages {
         object,

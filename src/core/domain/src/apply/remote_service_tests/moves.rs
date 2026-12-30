@@ -25,6 +25,7 @@ pub(super) struct Cluster {
     pub(super) launches: BTreeMap<Version, Launch>,
     pub(super) failing_slots: BTreeMap<u16, Version>,
     pub(super) silent_hosts: BTreeSet<NodeActor>,
+    pub(super) pending_cleanup_hosts: BTreeSet<NodeActor>,
     accepted_at: BTreeMap<Version, Timestamp>,
     started_at: BTreeMap<Version, Timestamp>,
     probed_at: BTreeMap<Version, Timestamp>,
@@ -45,8 +46,14 @@ pub(super) enum Launch {
 
 impl Cluster {
     pub(super) fn new(hosts: &[NodeActor], replicas: u16) -> Self {
+        let mut cluster = Self::pending(hosts, replicas);
+        cluster.settle(0);
+        cluster
+    }
+
+    pub(super) fn pending(hosts: &[NodeActor], replicas: u16) -> Self {
         let (tx, service, owner) = status_fixture(hosts, replicas);
-        let mut cluster = Self {
+        Self {
             tx,
             hosts: hosts.to_vec(),
             owner,
@@ -59,12 +66,11 @@ impl Cluster {
             launches: BTreeMap::new(),
             failing_slots: BTreeMap::new(),
             silent_hosts: BTreeSet::new(),
+            pending_cleanup_hosts: BTreeSet::new(),
             accepted_at: BTreeMap::new(),
             started_at: BTreeMap::new(),
             probed_at: BTreeMap::new(),
-        };
-        cluster.settle(0);
-        cluster
+        }
     }
 
     pub(super) fn service(&self) -> Object {
@@ -353,6 +359,9 @@ impl Cluster {
                 }
                 let Some(next) = next else { break };
                 after = Some(next);
+            }
+            if self.pending_cleanup_hosts.contains(&host) {
+                continue;
             }
             for network in host_project_networks(&self.tx, host).unwrap() {
                 let (project, generation) = (network.project, network.slice.generation);
@@ -1145,6 +1154,7 @@ fn a_service_with_a_volume_leaves_last_and_waits_for_its_host() {
         launches: BTreeMap::new(),
         failing_slots: BTreeMap::new(),
         silent_hosts: BTreeSet::new(),
+        pending_cleanup_hosts: BTreeSet::new(),
         accepted_at: BTreeMap::new(),
         started_at: BTreeMap::new(),
         probed_at: BTreeMap::new(),

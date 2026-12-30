@@ -1167,6 +1167,7 @@ coverage:
           - "lab::management reads retry temporary errors and leave permanent errors visible"
           - "lab::continuous requests fail on a long gap, many failures or no answer at the end"
           - "lab::a renewal passes only after the new certificate has answered for a while"
+          - "lab::HTTPS host loss requires four visits per second to each survivor and automatic fallback"
           - "lab::the summary names the groups that were not selected"
           - "lab::the first reservation of a service comes from any control node, after the loss"
       - job: core/lab-macos
@@ -1181,6 +1182,7 @@ coverage:
           - "lab::management reads retry temporary errors and leave permanent errors visible"
           - "lab::continuous requests fail on a long gap, many failures or no answer at the end"
           - "lab::a renewal passes only after the new certificate has answered for a while"
+          - "lab::HTTPS host loss requires four visits per second to each survivor and automatic fallback"
           - "lab::the summary names the groups that were not selected"
           - "lab::the first reservation of a service comes from any control node, after the loss"
 
@@ -18090,6 +18092,10 @@ coverage:
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_healthy_cover_stays_while_another_home_tries_the_current_settings
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_removed_hosts_ready_report_does_not_replace_a_live_cover
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_home_trial_keeps_its_room_and_settings_through_restoration
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_correction_reaches_the_other_homes_after_losing_the_trial_host
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_completed_change_keeps_copies_on_distinct_available_hosts
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::first_placements_wait_briefly_for_other_workers_to_attest
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::adoption_waits_for_a_better_hosts_network_cleanup_until_the_deadline
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::rollout_moves_keep_the_rule_that_was_logged
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::service_edits_keep_their_rollout_rule_when_pause_settings_are_available
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::mixed_rollout_events_recover_with_tight_and_spare_room

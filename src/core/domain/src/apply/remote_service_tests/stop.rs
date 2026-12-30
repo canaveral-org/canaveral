@@ -500,6 +500,8 @@ fn a_start_while_stopping_replaces_the_old_replicas_after_they_ended() {
         report(&mut tx, *old, 3, RemoteResult::Absent);
     }
     drive(&mut tx, object);
+    confirm_network_cleanup(&mut tx, object, SECOND);
+    drive(&mut tx, object);
     for replica in 0..3 {
         let next = work(&tx, object, replica);
         assert_eq!(next.permit.generation, 2);
