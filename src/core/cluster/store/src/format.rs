@@ -1,5 +1,10 @@
 //! Coupled persistent and replication formats.
 //!
+//! Schema 96 records a secrets key replacement separately from the active
+//! key. Earlier readers would keep accepting writes under the previous key
+//! after the new key starts sealing. Existing commands do not introduce a
+//! replacement record and keep their original rules.
+//!
 //! Schema 95 gates the effective settings and pause start time of paused
 //! microVMs. Earlier pause commands keep their original defaults.
 //!
@@ -128,7 +133,7 @@
 //! upgrade still agree. Older entries are read as they are, so the log keeps
 //! its format number.
 // Schema 98 gates provider-managed hostname state and its leader commands.
-// Versions 96 and 97 are reserved for the changes this branch follows.
+// Version 97 is reserved for the change this branch follows.
 pub(crate) const SCHEMA_VERSION: u32 = 98;
 pub(crate) const RAFT_FORMAT: u32 = 47;
 pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP86";
@@ -139,6 +144,14 @@ pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/74-vm-dispatch";
 
 #[cfg(test)]
 pub(crate) mod before_tunnels {
+    pub(crate) const SCHEMA_VERSION: u32 = 96;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP84";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/72";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/72-vm-dispatch";
+}
+
+#[cfg(test)]
+pub(crate) mod before_secrets_rotation {
     pub(crate) const SCHEMA_VERSION: u32 = 95;
     pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP83";
     pub(crate) const ALPN: &[u8] = b"canaveral-store/71";

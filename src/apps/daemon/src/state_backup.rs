@@ -15,7 +15,7 @@ pub(crate) use restore::{hold, refuse_unfinished, Restore};
 use crate::{node_enrolment::mesh, private_file};
 use canaveral_domain::{Actor, BackupKeyRequest, Query, QueryKind, Store, View};
 use canaveral_store::{
-    backup::{BackupError, BackupImage},
+    backup::{read_stopped, BackupError, BackupImage},
     SqliteStore, STATE_FORMAT_VERSION,
 };
 use sealed::{Header, Sealer};
@@ -65,6 +65,7 @@ const OPTIONAL: [&str; 2] = [crate::node_enrolment::MEMBER_FILE, mesh::KEY_FILE]
 /// Their paths are settings. A restore puts them at the default ones.
 const WRAPPING_KEYS: [&str; 2] = ["hostname-wrapping-key", SECRETS_KEY];
 const SECRETS_KEY: &str = "service-secrets-wrapping-key";
+const PREVIOUS_SECRETS_KEY: &str = "previous-service-secrets-wrapping-key";
 
 /// The first part of the encrypted content: what follows, in order.
 #[derive(Serialize, Deserialize)]
@@ -125,7 +126,8 @@ fn node_files(settings: &Settings) -> io::Result<Files> {
         .chain(
             WRAPPING_KEYS
                 .into_iter()
-                .zip(settings.wrapping_keys.clone()),
+                .zip(settings.wrapping_keys.clone())
+                .take(1),
         );
     for (name, path) in optional {
         match read(name, &path) {
@@ -137,24 +139,45 @@ fn node_files(settings: &Settings) -> io::Result<Files> {
     Ok(files)
 }
 
-/// Say so when the state holds secrets and `files` has no key for them. A
-/// backup is still worth making, but it cannot bring the secrets back.
-async fn secrets_problem(store: &SqliteStore, files: &Files) -> Result<Option<String>, String> {
-    if files.iter().any(|(name, _)| name == SECRETS_KEY) {
-        return Ok(None);
-    }
-    let query = Query {
+fn secrets_query() -> Query {
+    Query {
         actor: Actor::Internal,
         at: 0,
-        kind: QueryKind::SecretsKey,
-    };
-    match store.read(query).await {
-        Ok(Ok(reply)) => Ok(matches!(reply.value, View::SecretsKey(Some(_))).then(|| {
-            "the key file of the project secrets is missing, so the backup cannot bring them back"
-                .into()
-        })),
-        _ => Err("could not read the state".into()),
+        kind: QueryKind::SecretsBackupKeys,
     }
+}
+
+fn missing_key(name: &str, values: u64) -> String {
+    let kind = if name == PREVIOUS_SECRETS_KEY {
+        "previous"
+    } else {
+        "current"
+    };
+    let subject = if values == 1 {
+        "value needs"
+    } else {
+        "values need"
+    };
+    format!("The {kind} project secrets key is missing or unreadable. {values} secret {subject} re-entry if the key cannot be recovered.")
+}
+
+fn project_keys(view: View, path: &Path, files: &mut Files) -> Result<Option<String>, String> {
+    let View::SecretsBackupKeys(keys) = view else {
+        return Err("could not read the project secrets in the backup".into());
+    };
+    Ok([SECRETS_KEY, PREVIOUS_SECRETS_KEY]
+        .into_iter()
+        .zip(keys)
+        .filter_map(
+            |(name, (id, values))| match crate::service_secrets::backup_key(path, id) {
+                Some(bytes) => {
+                    files.push((name.into(), bytes));
+                    None
+                }
+                None => Some(missing_key(name, values)),
+            },
+        )
+        .reduce(|first, second| format!("{first}; {second}")))
 }
 
 fn describe(error: BackupError) -> String {
@@ -203,7 +226,11 @@ fn store_size(state: &Path) -> io::Result<u64> {
 }
 
 /// Make one backup and return when it was made.
-async fn create(store: &SqliteStore, settings: &Settings, at: u64) -> Result<PathBuf, String> {
+async fn create(
+    store: &SqliteStore,
+    settings: &Settings,
+    at: u64,
+) -> Result<(PathBuf, Option<String>), String> {
     let failed = |error: io::Error| format!("could not write the backup: {error}");
     let directory = settings.state.join(DIRECTORY);
     private_file::private_state_dir(&directory).map_err(failed)?;
@@ -217,7 +244,7 @@ async fn create(store: &SqliteStore, settings: &Settings, at: u64) -> Result<Pat
     // The store is read last. A roster in the node's files is then never
     // newer than the state, and an unchanged second read shows that both
     // belong together.
-    let files = node_files(settings).map_err(failed)?;
+    let mut files = node_files(settings).map_err(failed)?;
     let scratch = tempfile::Builder::new()
         .prefix(IMAGE)
         .tempdir_in(&directory)
@@ -230,13 +257,19 @@ async fn create(store: &SqliteStore, settings: &Settings, at: u64) -> Result<Pat
     if node_files(settings).map_err(failed)? != files {
         return Err("the node's own files changed; trying again soon".into());
     }
+    // Read the exact backup image. A rotation after the copy can make a
+    // requested key unavailable, but can never substitute a different key.
+    let view = read_stopped(image.clone(), state.identity, secrets_query())
+        .await
+        .map_err(describe)?;
+    let warning = project_keys(view, &settings.wrapping_keys[1], &mut files)?;
     tokio::task::spawn_blocking(move || {
         let path = directory.join(name(at));
         let mut out = partial(&directory, PARTIAL)?;
         seal(&mut out, &state, files, &image, at)?;
         drop(scratch);
         publish(out, &path)?;
-        Ok(path)
+        Ok((path, warning))
     })
     .await
     .map_err(|_| "the backup was interrupted".to_owned())?
@@ -470,11 +503,20 @@ pub(crate) async fn run(
         });
         let attempt = async {
             let state = store.backup_preview().await.map_err(describe)?;
+            let mut files = node_files(&settings)
+                .map_err(|error| format!("could not read the node's own files: {error}"))?;
+            let view = store
+                .read(secrets_query())
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .ok_or("could not read the project secrets")?
+                .value;
+            project_keys(view, &settings.wrapping_keys[1], &mut files)?;
             let basis = Basis {
                 roster: state.roster,
                 recovery_public_key: state.recovery_public_key,
-                files: node_files(&settings)
-                    .map_err(|error| format!("could not read the node's own files: {error}"))?,
+                files,
             };
             if last
                 .as_ref()
@@ -483,8 +525,7 @@ pub(crate) async fn run(
                 return Ok(());
             }
             let at = crate::node_enrolment::now();
-            let file = create(store, &settings, at).await?;
-            let without_key = secrets_problem(store, &basis.files).await?;
+            let (file, without_key) = create(store, &settings, at).await?;
             last = Some((tokio::time::Instant::now(), basis));
             status.send_modify(|status| status.last_backup_at = Some(at));
             let uncopied = store_copies(&settings, file, installation, at).await.err();
@@ -495,12 +536,16 @@ pub(crate) async fn run(
             Ok(())
         }
         .await;
+        let failed = attempt.is_err();
         let problem = attempt.err().or_else(|| incomplete.clone());
         if problem != status.borrow().problem {
             match &problem {
-                Some(problem) => {
+                Some(problem) if failed => {
                     tracing::warn!(condition = "state_backup_failed", %problem, "the cluster state is not backed up");
                 }
+                Some(problem) => tracing::warn!(
+                    condition = "state_backup_incomplete", %problem, "the cluster backup completed with a warning"
+                ),
                 None => tracing::info!(
                     condition = "state_backup_recovered",
                     "the cluster state is backed up again"

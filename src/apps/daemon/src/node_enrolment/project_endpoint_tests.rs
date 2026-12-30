@@ -1154,6 +1154,33 @@ async fn an_accepted_start_receives_its_secrets_once_they_are_on_record() {
         ask(work, 0).await,
         Ok((1, b"synthetic first value".to_vec()))
     );
+    // The accepted start can still receive the same revision after custody
+    // opens and reseals it with the replacement key.
+    let rotation_id = Uuid::new_v4();
+    assert_eq!(
+        settle(
+            &store,
+            Command::V2(CommandV2 {
+                actor: operator,
+                at: now(),
+                if_match: None,
+                operation: Some(Operation {
+                    id: rotation_id,
+                    fingerprint: Fingerprint::of(rotation_id.as_bytes()),
+                }),
+                mutation: Mutation::ReplaceSecretsKey,
+            }),
+        )
+        .await,
+        Applied::Empty,
+    );
+    for _ in 0..5 {
+        custody.rotate_once().await.unwrap();
+    }
+    assert!(matches!(
+        ask(work, 0).await,
+        Ok((1, value)) if value.as_slice() == b"synthetic first value"
+    ));
     // The host queued the start and knows no more. A replacement before the
     // start is what the next request returns.
     report(2, RemoteResult::Unknown).await;

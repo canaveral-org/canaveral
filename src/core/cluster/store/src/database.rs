@@ -1291,7 +1291,7 @@ fn migrate(
     replicated: bool,
     recovery_learner: bool,
 ) -> Result<(), OpenError> {
-    if (96..SCHEMA_VERSION).contains(&version) {
+    if (97..SCHEMA_VERSION).contains(&version) {
         return Err(OpenError::InvalidSchema);
     }
     let tx = db
@@ -1300,7 +1300,7 @@ fn migrate(
     // Schema IDs 10 through 37 belong to other drafts.
     // Existing stores must pass the format check before this initializer runs.
     for next in (1..=9)
-        .chain(38..=95)
+        .chain(38..=96)
         .chain([SCHEMA_VERSION])
         .filter(|next| *next > version)
     {
@@ -1526,8 +1526,10 @@ fn migrate(
             // Format 91 gates environments that pause at their end.
             // Format 92 records microVM start times and gates forced lease return.
             // Format 95 gates effective settings for paused microVMs.
+            // Format 96 gates replacement of the project secrets key.
+            // Format 98 gates provider-managed hostnames.
             // None of them changes the SQLite tables.
-            56..=95 | SCHEMA_VERSION => {
+            56..=96 | SCHEMA_VERSION => {
                 snapshot::migrate_snapshot_format(&tx, directory)
                     .map_err(|_| OpenError::InvalidSchema)?;
             }

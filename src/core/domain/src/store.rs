@@ -215,6 +215,16 @@ pub enum QueryKind {
     /// The key every secret of this installation is sealed with, if one was
     /// ever used. Internal callers only.
     SecretsKey,
+    /// The keys referenced by a backup image, with the number of values under each.
+    SecretsBackupKeys,
+    /// The same for an operator.
+    SecretsKeyStatus,
+    /// Values that are not sealed with the newest key, after `after`. Internal
+    /// callers only.
+    OldSecretValues {
+        after: Option<Object>,
+        limit: u16,
+    },
     Get(Subject),
     /// The apps a project shows, as the caller may see them.
     ShownApps {
@@ -492,7 +502,10 @@ pub enum View {
         /// Seconds from the service clock to the time of day, once known.
         ahead: Option<i64>,
     },
-    SecretsKey(Option<crate::SecretsKeyId>),
+    SecretsKey(Option<crate::SecretsKeyState>),
+    SecretsBackupKeys(Vec<(crate::SecretsKeyId, u64)>),
+    SecretsKeyStatus(crate::SecretsRotationStatus),
+    OldSecretValues(Vec<crate::OldSecretValue>),
     RecoveryKey(crate::RecoveryKeyStatus),
     Settings(crate::settings::SettingList),
     HostnameIngressCertificate {

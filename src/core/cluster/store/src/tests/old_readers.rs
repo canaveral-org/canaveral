@@ -3,7 +3,7 @@
 use super::epoch::set_fixture_epoch;
 use super::*;
 use crate::format::{
-    before_client_ports, before_hostname_backends, before_paused_settings as before_gate,
+    before_client_ports, before_hostname_backends, before_secrets_rotation as before_gate,
     before_service_inputs, before_service_stop, before_tunnels, before_volume_destinations,
     before_volume_names, ALPN, RAFT_FORMAT, SCHEMA_VERSION, SNAPSHOT_FORMAT, VM_DISPATCH_ALPN,
 };

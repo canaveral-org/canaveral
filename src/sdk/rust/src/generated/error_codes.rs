@@ -322,6 +322,8 @@ pub enum ErrorCode {
     SecretQuota,
     /// `secret_unresolved`
     SecretUnresolved,
+    /// `secrets_key_changing`
+    SecretsKeyChanging,
     /// `secrets_key_unavailable`
     SecretsKeyUnavailable,
     /// `secrets_single_control`
@@ -581,6 +583,7 @@ impl ErrorCode {
         Self::SecretInUse,
         Self::SecretQuota,
         Self::SecretUnresolved,
+        Self::SecretsKeyChanging,
         Self::SecretsKeyUnavailable,
         Self::SecretsSingleControl,
         Self::ServiceClockUnavailable,
@@ -790,6 +793,7 @@ impl ErrorCode {
             Self::SecretInUse => "secret_in_use",
             Self::SecretQuota => "secret_quota",
             Self::SecretUnresolved => "secret_unresolved",
+            Self::SecretsKeyChanging => "secrets_key_changing",
             Self::SecretsKeyUnavailable => "secrets_key_unavailable",
             Self::SecretsSingleControl => "secrets_single_control",
             Self::ServiceClockUnavailable => "service_clock_unavailable",
@@ -1002,6 +1006,7 @@ impl From<&str> for ErrorCode {
             "secret_in_use" => Self::SecretInUse,
             "secret_quota" => Self::SecretQuota,
             "secret_unresolved" => Self::SecretUnresolved,
+            "secrets_key_changing" => Self::SecretsKeyChanging,
             "secrets_key_unavailable" => Self::SecretsKeyUnavailable,
             "secrets_single_control" => Self::SecretsSingleControl,
             "service_clock_unavailable" => Self::ServiceClockUnavailable,

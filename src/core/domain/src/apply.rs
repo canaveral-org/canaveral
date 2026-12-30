@@ -154,6 +154,8 @@ pub enum RecordKey {
     SecretsKey,
     /// How many system images the project keeps. Absent for none.
     OwnImageCount(ProjectScope),
+    /// The progress of a secrets key replacement.
+    SecretsKeyChange,
     // Storage's volume keys are sealed: only Storage builds their payloads.
     VolumeCopy(storage::keys::VolumeCopyKey),
     VolumeCopyIdentity(storage::keys::CopyIdentityKey),
@@ -397,6 +399,8 @@ pub enum Record {
     SecretValue {
         revision: Version,
         sealed: SealedSecret,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        unreadable: bool,
     },
     SecretName(Uuid),
     /// The newest revision that each host received. It outlives the permit and
@@ -408,6 +412,7 @@ pub enum Record {
     SecretCount(u64),
     OwnImageCount(u64),
     SecretsKey(SecretsKeyId),
+    SecretsKeyChange(SecretsRotation),
     HostnameLimits(HostnameLimits),
     SharedWebListeners(NodeActor, SharedWebListeners),
     HostnameClaim(Box<HostnameClaim>),
@@ -2282,6 +2287,28 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
         QueryKind::SecretsKey => {
             check(reader, identity, Action::Internal, Target::Public)?;
             View::SecretsKey(secrets::key(reader)?)
+        }
+        QueryKind::SecretsBackupKeys => {
+            check(reader, identity, Action::Internal, Target::Public)?;
+            View::SecretsBackupKeys(secrets::backup_keys(reader)?)
+        }
+        QueryKind::SecretsKeyStatus => {
+            check(
+                reader,
+                identity,
+                route(OperationId::GetSecretsKey).action(),
+                Target::Installation,
+            )?;
+            View::SecretsKeyStatus(secrets::rotation_status(reader)?)
+        }
+        QueryKind::OldSecretValues { after, limit } => {
+            check(reader, identity, Action::Internal, Target::Public)?;
+            View::OldSecretValues(secrets::old_values(
+                reader,
+                after,
+                page_size(limit)?,
+                false,
+            )?)
         }
         QueryKind::ServiceSecrets {
             work,
