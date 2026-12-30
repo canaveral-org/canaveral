@@ -179,7 +179,7 @@ pub(in crate::apply) fn prepare(
                 },
             )?;
             storage::models::forget_node(&mut plan, reader, node.node_id)?;
-            network::forget_tunnel_platform(&mut plan, *node);
+            network::forget_tunnel_platform(&mut plan, reader, *node)?;
             plan.outcome = Applied::Empty;
             Ok(plan)
         }

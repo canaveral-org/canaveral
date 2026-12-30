@@ -234,12 +234,20 @@ pub(in crate::apply) fn fence_node(
     reader: &impl Reader,
     node: NodeActor,
 ) -> StorageResult<()> {
-    forget_tunnel_platform(plan, node);
+    forget_tunnel_platform(plan, reader, node)?;
     ingress::fence(plan, reader, node)
 }
 
-pub(in crate::apply) fn forget_tunnel_platform(plan: &mut Plan, node: NodeActor) {
-    plan.put(RecordKey::TunnelPlatform(node), Record::Pruned);
+pub(in crate::apply) fn forget_tunnel_platform(
+    plan: &mut Plan,
+    reader: &impl Reader,
+    node: NodeActor,
+) -> StorageResult<()> {
+    let view = scope::OwnerView::new(reader, &plan.writes);
+    if records::tunnel_platform(&view, node)?.is_some() {
+        plan.stage(records::stage_tunnel_platform(node, None));
+    }
+    Ok(())
 }
 
 /// Whether `host` may activate its slice of `project` at `generation`.

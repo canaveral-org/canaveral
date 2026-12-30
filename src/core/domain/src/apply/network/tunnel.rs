@@ -949,10 +949,10 @@ pub(super) fn project(
     {
         return Ok(None);
     }
-    plan.put(
-        RecordKey::TunnelPlatform(host.actor),
-        Record::ExecutionRevision(now.saturating_add(12)),
-    );
+    plan.stage(records::stage_tunnel_platform(
+        host.actor,
+        Some(now.saturating_add(12)),
+    ));
     let mut row = state(reader)?;
     let Some(index) = row
         .connectors
