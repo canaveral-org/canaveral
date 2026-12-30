@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2154,SC2329 # Sourced by installed acceptance groups.
 running_tasks() {
-  "$CVL_SSH" "$1" sudo -n bash -euc '
+  timeout 10 "$CVL_SSH" "$1" sudo -n bash -euc '
     ctr=$(find /var/lib/canaveral-containers -name ctr -type f -print -quit)
     [[ -x $ctr ]]
     ctl=("$ctr" --address /run/canaveral-containerd/containerd.sock)

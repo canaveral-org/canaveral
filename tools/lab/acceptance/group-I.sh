@@ -60,6 +60,16 @@ most_running() {
   awk -F'[:,]' '{sum=0; for (i=2; i<=NF; i+=2) if ($i != "?") sum+=$i; if (sum > most) most=sum} END {print most+0}' "$counts_file"
 }
 
+# The surviving hosts keep exactly their copies. They are judged apart, because
+# a host that boots hides a sixth container from the total.
+extra_copies() { # LOST_SLOT MOST_ON_SURVIVORS
+  awk -F'[:,]' -v lost="n$1" -v most="$2" '{sum=0; blind=0
+    for (i=1; i<NF; i+=2) if ($i != lost) {if ($(i+1) == "?") blind=1; else sum+=$(i+1)}
+    if (sum > most) extra++; if (blind) unread++; else seen++}
+    END {printf "extra=%d survivors_unreadable=%d", extra, unread
+      exit !(!extra && seen >= 30 && unread <= seen)}' "$counts_file"
+}
+
 returned_with_copies() {
   local counts
   counts=$(ready_on_returned_host) &&
@@ -213,10 +223,11 @@ WEB
         fi
         sleep 2
       done
-      printf 'copies=5 most_running=%d counts_since_power=%d samples=%d control_unanswered=%d' \
-        "$(most_running)" "$(wc -l <"$counts_file")" "$samples" "$unanswered"
-      ((samples >= 10 && unanswered <= samples && $(wc -l <"$counts_file") >= 30 && $(most_running) == 5)) &&
-        kill -0 "$record_updater" 2>/dev/null && wait_for 5 returned_with_copies
+      printf 'samples=%d control_unanswered=%d ' "$samples" "$unanswered"
+      ((samples >= 10 && unanswered <= samples)) && wait_for 5 returned_with_copies &&
+        kill -0 "$record_updater" 2>/dev/null || return 1
+      printf 'most_running=%d counts_since_power=%d ' "$(most_running)" "$(wc -l <"$counts_file")"
+      extra_copies "$lost_slot" "$((5 - lost_copies))" && (($(most_running) == 5))
     }
     check 'five copies run without duplicates after the host returns' no_duplicates || true
   else
