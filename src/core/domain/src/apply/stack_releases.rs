@@ -1154,29 +1154,37 @@ pub(super) fn prepare(
                 return Ok(plan);
             };
             let progress = &mut running.progress;
+            let finishing = progress.finishing.is_some();
             let new_epoch = progress.epoch != *epoch;
             if new_epoch {
                 progress.epoch = *epoch;
-                if progress.finishing.is_some() {
+                if finishing {
                     // The new leader starts from the last committed observation.
                     if let (Some(last), Some(deadline)) =
                         (progress.progress_at, &mut progress.deadline)
                     {
                         *deadline = deadline.saturating_add(target.at.saturating_sub(last));
                     }
+                } else {
+                    // These steps record progress, not the last observation.
+                    // Start a bounded window at the new leader's first advance.
+                    progress.deadline = None;
+                    progress.progress_at = None;
                 }
                 for wait in [&mut progress.waiting, &mut progress.donor_wait]
                     .into_iter()
                     .flatten()
                 {
                     wait.settling.clear();
+                    if !finishing {
+                        wait.idle_since = None;
+                    }
                 }
             }
             let release = book.releases.last_mut().ok_or(StoreError::Corrupt)?;
             let steps = OwnerView::reader(reader)
                 .get(&PlanKey(*project, stack))?
                 .unwrap_or_default();
-            let finishing = progress.finishing.is_some();
             let decision = if finishing {
                 Ok(())
             } else {

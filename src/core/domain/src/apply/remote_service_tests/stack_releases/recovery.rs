@@ -4,6 +4,9 @@ use super::*;
 #[path = "recovery/matrix.rs"]
 mod matrix;
 
+#[path = "recovery/leader_change.rs"]
+mod leader_change;
+
 const HOSTS: [NodeActor; 3] = [HOST, SECOND, THIRD];
 
 fn fixture(replicas: u16) -> (Cluster, PermanentSpec) {
