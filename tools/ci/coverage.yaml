@@ -9237,6 +9237,8 @@ coverage:
           - live::a_read_stays_awake_until_the_last_window_leaves_it
           - live::each_screen_refreshes_its_displayed_reads_without_a_stream
           - live::each_screen_refreshes_its_displayed_reads_with_a_stream
+          - live::counters::a_claim_does_not_hide_changes_of_its_route
+          - live::counters::changed_settings_do_not_hide_changes_of_their_machine
           - live::shared_answers_are_cleared_when_the_same_accounts_access_changes
           - live::returning_to_an_old_or_failed_read_refreshes_it_at_once
           - live::the_last_read_survives_waiting_and_transient_failures
@@ -9264,6 +9266,8 @@ coverage:
           - canaveral_console::api::shared_reads::tests::a_read_cannot_move_a_resource_behind_a_confirmed_write
           - canaveral_console::api::shared_reads::tests::generated_shared_reads_converge_without_duplicate_requests
           - canaveral_console::api::shared_reads::tests::a_list_reader_reuses_all_the_pages
+          - canaveral_console::api::shared_reads::tests::a_part_of_a_resource_does_not_say_its_version
+          - canaveral_console::api::shared_reads::tests::an_action_that_answers_with_its_resource_says_its_version
           - canaveral_console::api::shared_reads::tests::sign_ins_resource_ids_and_privileged_reads_have_separate_answers
           - canaveral_console::api::shared_reads::tests::metrics_for_new_settings_get_a_fresh_answer
           - canaveral_console::api::shared_reads::tests::dropping_the_last_reader_cancels_the_call_and_releases_the_answer

@@ -49,8 +49,11 @@ impl Key {
         }
     }
 
-    fn versioned_topic(&self) -> Option<Topic> {
-        self.topic.filter(|_| self.answer == AnswerKind::Resource)
+    fn versions<T: Tracked>(&self, value: &T) -> Vec<(Topic, u64)> {
+        self.topic
+            .filter(|_| self.answer == AnswerKind::Resource)
+            .map(|topic| value.versions(topic, Topic::is_whole(&self.path)))
+            .unwrap_or_default()
     }
 }
 
@@ -103,6 +106,24 @@ impl Topic {
         })
     }
 
+    /// Whether `path` is that of a list or of one resource, and not of a part
+    /// below it. A part can have a counter of its own: the ETag of a hostname
+    /// is the number of its claim, not the version of its route.
+    fn is_whole(path: &str) -> bool {
+        let pieces: Vec<_> = path.trim_start_matches('/').split('/').collect();
+        let below = match pieces.as_slice() {
+            ["organisations", _, "projects", _, _, rest @ ..] => rest,
+            ["organisations", _, _, rest @ ..] => rest,
+            [_, rest @ ..] => rest,
+            [] => return false,
+        };
+        match below {
+            [] => true,
+            [id] => id.parse::<Id>().is_ok(),
+            _ => false,
+        }
+    }
+
     fn matches(self, subject: &WatchSubject) -> bool {
         if self.kind != subject.kind
             && !(self.kind == "project" && subject.kind == "project_member")
@@ -138,15 +159,18 @@ type Pause = Pin<Box<dyn Future<Output = ()> + Send>>;
 const REPORT_INTERVAL: Duration = Duration::from_secs(2);
 
 trait Tracked {
-    fn versions(&self, topic: Topic) -> Vec<(Topic, u64)>;
+    /// The versions in an answer on the path of `topic`, which is that of a
+    /// `whole` resource or list, or of a part of one.
+    fn versions(&self, topic: Topic, whole: bool) -> Vec<(Topic, u64)>;
 }
 
-fn object_version(value: &Value, topic: Topic, version: Option<u64>) -> Option<(Topic, u64)> {
-    let id = value["id"]
-        .as_str()
-        .and_then(|id| id.parse().ok())
-        .or(topic.id)?;
-    let version = version.or_else(|| value["version"].as_u64())?;
+fn object_version(value: &Value, topic: Topic, etag: Option<u64>) -> Option<(Topic, u64)> {
+    let named = value["id"].as_str().and_then(|id| id.parse().ok());
+    let id = topic.id.or(named)?;
+    if named.is_some_and(|named| named != id) {
+        return None;
+    }
+    let version = etag.or_else(|| value["version"].as_u64())?;
     Some((
         Topic {
             id: Some(id),
@@ -157,15 +181,22 @@ fn object_version(value: &Value, topic: Topic, version: Option<u64>) -> Option<(
 }
 
 impl Tracked for ApiResponse {
-    fn versions(&self, topic: Topic) -> Vec<(Topic, u64)> {
-        object_version(&self.data, topic, self.version)
+    fn versions(&self, topic: Topic, whole: bool) -> Vec<(Topic, u64)> {
+        // An action below a resource can answer with the resource itself.
+        let known = whole || topic.id.is_some() && self.data.get("id").is_some();
+        known
+            .then(|| object_version(&self.data, topic, self.version.filter(|_| whole)))
+            .flatten()
             .into_iter()
             .collect()
     }
 }
 
 impl Tracked for Collected {
-    fn versions(&self, topic: Topic) -> Vec<(Topic, u64)> {
+    fn versions(&self, topic: Topic, whole: bool) -> Vec<(Topic, u64)> {
+        if !whole {
+            return Vec::new();
+        }
         self.items
             .iter()
             .filter_map(|item| object_version(item, topic, None))
@@ -271,7 +302,7 @@ impl SharedReads {
         let Some(topic) = Topic::path(path) else {
             return;
         };
-        let report = response.versions(topic);
+        let report = response.versions(topic, Topic::is_whole(path));
         {
             let mut versions = self.versions.lock().expect("lock resource versions");
             for (resource, version) in report {
@@ -482,8 +513,8 @@ impl ReadClient {
             receipt.oldest = Some(asked);
         }
         receipt.outdated |= outdated;
-        if let (Ok(value), Some(topic)) = (&answer, key.versioned_topic()) {
-            for (resource, version) in value.versions(topic) {
+        if let Ok(value) = &answer {
+            for (resource, version) in key.versions(value) {
                 let newest = receipt.versions.entry(resource).or_default();
                 *newest = (*newest).max(version);
             }
@@ -707,10 +738,7 @@ fn attempt<T: Tracked + Clone + Send + Sync + 'static>(
 }
 
 fn below_known_version<T: Tracked>(key: &Key, value: &T, versions: &Versions) -> bool {
-    let Some(topic) = key.versioned_topic() else {
-        return false;
-    };
-    let observed = value.versions(topic);
+    let observed = key.versions(value);
     let mut versions = versions.lock().expect("lock resource versions");
     if precedes_known_version(
         observed.iter().map(|(topic, version)| (topic, version)),
@@ -775,6 +803,76 @@ mod tests {
                 Default::default(),
             )
             .untyped()
+    }
+
+    #[test]
+    fn a_part_of_a_resource_does_not_say_its_version() {
+        run(async {
+            let api = FakeApi::new();
+            let client = api.client();
+            let (organisation, project) = (Uuid::from_u128(1), Uuid::from_u128(2));
+            let id = Uuid::from_u128(3);
+            let claim = || {
+                FakeResponse::new(200, json!({ "routeId": id, "generation": 900 }))
+                    .header("etag", "\"900\"")
+            };
+            let parts = [
+                client.get_hostname(organisation, project, id).untyped(),
+                client
+                    .get_ingress_publication(organisation, project, id)
+                    .untyped(),
+                client.list_node_settings(id).untyped(),
+            ];
+            for part in parts {
+                let scope = SharedReads::default();
+                let whole = match part.path().starts_with("/nodes") {
+                    true => client.get_node(id).untyped(),
+                    false => client.get_route(organisation, project, id).untyped(),
+                };
+                let operation = part.route().operation_id;
+                let read = handle(&api, &scope);
+                api.reply(operation, claim());
+                let answer = read.get(part.clone()).await.unwrap();
+                assert_eq!(answer.version, Some(900), "{operation}");
+                scope.wrote(part.path(), &answer);
+
+                let resource = json!({ "id": id, "version": 4 });
+                api.reply(
+                    whole.route().operation_id,
+                    FakeResponse::new(200, resource).header("etag", "\"4\""),
+                );
+                read.get(whole.clone()).await.unwrap();
+                assert!(!read.outdated(), "{operation} set the version of another");
+            }
+        });
+    }
+
+    #[test]
+    fn an_action_that_answers_with_its_resource_says_its_version() {
+        run(async {
+            let api = FakeApi::new();
+            let id = Uuid::from_u128(3);
+            let call = api.client().roll_back_service(
+                Uuid::from_u128(1),
+                Uuid::from_u128(2),
+                id,
+                8,
+                canaveral_sdk::types::ServiceRollback {
+                    generation: 1,
+                    manager: None,
+                },
+            );
+            let scope = SharedReads::default();
+            let topic = Topic::path(call.path()).unwrap();
+            for (named, version, known) in [(Uuid::from_u128(4), 90, None), (id, 9, Some(9))] {
+                let body = json!({ "id": named, "version": version });
+                api.reply(call.route().operation_id, FakeResponse::new(200, body));
+                let answer = call.clone().untyped().send().await.unwrap();
+                scope.wrote(call.path(), &answer);
+                let versions = scope.versions.lock().unwrap();
+                assert_eq!(versions.get(&topic).copied(), known);
+            }
+        });
     }
 
     #[test]

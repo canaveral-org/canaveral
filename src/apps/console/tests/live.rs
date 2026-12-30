@@ -2,6 +2,8 @@
 //! read again.
 
 mod common;
+#[path = "live/counters.rs"]
+mod counters;
 
 use std::time::{Duration, SystemTime};
 
