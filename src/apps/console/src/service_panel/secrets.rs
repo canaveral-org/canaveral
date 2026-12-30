@@ -2,13 +2,14 @@
 
 use std::rc::Rc;
 
-use canaveral_sdk::types::{PermanentState, ServiceResource};
+use canaveral_sdk::types::ServiceResource;
 use gpui_kit::{
     div, AnyElement, App, ClickEvent, Context, ElementId, InteractiveElement as _, IntoElement,
     ParentElement as _, Role, StatefulInteractiveElement as _, Styled as _,
 };
 
 use super::{
+    model::text as panel,
     view::{row, said, Reload},
     ServicePanel,
 };
@@ -108,7 +109,8 @@ impl ServicePanel {
             head = head.child(text);
         }
         let actions = used.known.as_ref().map(|(_, version)| {
-            let enabled = self.changes_secrets(service, cx);
+            let why = self.edit_refusal(service, cx);
+            let enabled = why.is_none();
             let (organisation, project, _) = self.place;
             let (place, version) = ((organisation, project, used.id), *version);
             let note = words::replacing(used);
@@ -124,7 +126,13 @@ impl ServicePanel {
                     service.take_secret(container, (id, taken.clone()), window, cx);
                 });
             });
-            let label = |words| Some(words::named(words, &name));
+            let label = |action| {
+                let name = words::named(action, &name);
+                Some(match &why {
+                    Some(why) => panel::disabled(&name, why),
+                    None => name,
+                })
+            };
             kit::row(
                 "actions",
                 vec![
@@ -152,13 +160,6 @@ impl ServicePanel {
             .into_any_element()
     }
 
-    fn changes_secrets(&self, service: &ServiceResource, cx: &App) -> bool {
-        self.change_unavailable.is_none()
-            && self.service.read(cx).signed_in(cx)
-            && service.state != PermanentState::Deleting
-            && self.managed_on_canvas(service).is_none()
-    }
-
     /// The buttons that give the service one more, or why there are none.
     fn add(
         &self,
@@ -173,7 +174,9 @@ impl ServicePanel {
                 .text_color(colors(cx).quiet)
                 .into_any_element();
         }
-        let enabled = self.changes_secrets(service, cx);
+        let why = self.edit_refusal(service, cx);
+        let enabled = why.is_none();
+        let label = |action| why.as_deref().map(|why| panel::disabled(action, why));
         let create = cx.listener(|this, _, window, cx| {
             let (organisation, project, _) = this.place;
             let service = this.service.downgrade();
@@ -185,7 +188,10 @@ impl ServicePanel {
             screens::secrets::create((organisation, project), made, window, cx);
         });
         let mut actions =
-            vec![kit::action("new-secret", words::NEW, None, enabled, create).into_any_element()];
+            vec![
+                kit::action("new-secret", words::NEW, label(words::NEW), enabled, create)
+                    .into_any_element(),
+            ];
         if !offers.is_empty() {
             let give = cx.listener(move |this, _, window, cx| {
                 let offers = offers.clone();
@@ -193,7 +199,8 @@ impl ServicePanel {
                     .update(cx, |service, cx| service.give_secret(offers, window, cx));
             });
             actions.push(
-                kit::action("use-secret", words::USE, None, enabled, give).into_any_element(),
+                kit::action("use-secret", words::USE, label(words::USE), enabled, give)
+                    .into_any_element(),
             );
         }
         kit::row("add-secret", actions).into_any_element()

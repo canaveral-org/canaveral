@@ -148,8 +148,12 @@ mod tests {
             | "refresh_service_readiness"
             | "report_permanent" => Some(Relay::OwnNode),
             "advance_clock" | "remote_placement" => None,
-            // The voter that forwards it checked the current password.
-            "change_password" => Some(Relay::Voter),
+            // The forwarding voter checked the password or device admission.
+            "change_password"
+            | "bind_client_device"
+            | "use_client_device"
+            | "remove_client_device"
+            | "record_client_history" => Some(Relay::Voter),
             // The fixture wraps an internal sign-in.
             "relative_time" => Some(Relay::Voter),
             "allocate_volume"
@@ -545,7 +549,7 @@ mod tests {
         let learner = peer(3, 1);
         let commands = fixtures();
         let kinds: BTreeSet<_> = commands.iter().map(|(kind, _)| kind.as_str()).collect();
-        assert_eq!(kinds.len(), 157, "the fixture names every mutation kind");
+        assert_eq!(kinds.len(), 161, "the fixture names every mutation kind");
         for (kind, command) in &commands {
             let Command::V2(envelope) = command;
             let control_only = matches!(
@@ -565,8 +569,32 @@ mod tests {
             // The same row under a client credential: an operator session may
             // rotate a node identity, which the domain checks. A password
             // change always acts as a session.
+            let session_device = matches!(
+                kind.as_str(),
+                "bind_client_device" | "use_client_device" | "remove_client_device"
+            );
+            let connection_history = kind == "record_client_history";
             let credential_row = matches!(rule, Some(Relay::Credential))
-                || matches!(kind.as_str(), "rotate_node_identity" | "change_password");
+                || matches!(kind.as_str(), "rotate_node_identity" | "change_password")
+                || session_device;
+            let voter_without_node = matches!(
+                kind.as_str(),
+                "change_password" | "sign_in" | "relative_time"
+            ) || session_device
+                || connection_history;
+            if session_device || connection_history {
+                let Actor::Session(verifier) = session() else {
+                    unreachable!()
+                };
+                assert!(
+                    !permitted(
+                        &with_actor(command, Actor::ProjectKey(verifier)),
+                        voter,
+                        &voters,
+                    ),
+                    "{kind} as a project key"
+                );
+            }
             // Each sender forwards the row as its own command and under a
             // session credential. Only a voter of every voter set holds
             // anything beyond its own node.
@@ -621,10 +649,7 @@ mod tests {
                 // incarnation.
                 matches!(rule, Some(Relay::Credential))
                     || (kind == "initialise" && !control_only)
-                    || matches!(
-                        kind.as_str(),
-                        "change_password" | "sign_in" | "relative_time"
-                    ),
+                    || voter_without_node,
                 "{kind} for another incarnation of its own node"
             );
             // Nor for another member's node, whether it is a voter or a
@@ -634,11 +659,7 @@ mod tests {
                 assert_eq!(
                     permitted(&from(command, other), sender, &voters),
                     sender == voter
-                        && (matches!(rule, Some(Relay::Credential))
-                            || matches!(
-                                kind.as_str(),
-                                "change_password" | "sign_in" | "relative_time"
-                            )),
+                        && (matches!(rule, Some(Relay::Credential)) || voter_without_node),
                     "{kind} naming another member, from {label}"
                 );
             }
@@ -650,7 +671,8 @@ mod tests {
                     &voters
                 ),
                 !control_only
-                    && matches!(kind.as_str(), "initialise" | "sign_in" | "relative_time"),
+                    && (matches!(kind.as_str(), "initialise" | "sign_in" | "relative_time")
+                        || connection_history),
                 "{kind} as internal"
             );
             // A member that is not a voter refuses what needs one itself.

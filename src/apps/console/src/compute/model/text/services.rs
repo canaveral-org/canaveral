@@ -608,7 +608,7 @@ fn seconds(count: u64) -> String {
     }
 }
 
-fn health_check(check: &PermanentHealthCheck) -> String {
+pub fn health_check(check: &PermanentHealthCheck) -> String {
     format!(
         "Port {} every {}. After {} it gets no traffic.",
         check.port,

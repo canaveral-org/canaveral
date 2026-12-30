@@ -191,6 +191,14 @@ fn a_member_reaches_only_a_service_that_is_shown_to_them() {
     base.show_app(base.route);
     assert_eq!(base.target(member, "http").unwrap().copies, base.works);
 
+    let closed = Err(ErrorCode::ClientPortClosed);
+    assert_eq!(base.target(member, "https"), closed);
+    base.set_clients(Some(false));
+    assert_eq!(base.target(member, "http"), closed);
+    assert_eq!(base.target(base.owner, "http"), closed);
+    base.set_clients(Some(true));
+    assert_eq!(base.target(member, "http").unwrap().copies, base.works);
+
     // A connection asks again at every change, so hiding the app ends it.
     let hide = Mutation::HideApp {
         project: base.service.collection.project().unwrap(),

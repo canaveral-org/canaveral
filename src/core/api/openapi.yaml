@@ -153,6 +153,8 @@ components:
                   enum:
                   - unauthenticated
                   - invalid_credentials
+                  - client_device_sign_in
+                  - client_device_revoked
                 status:
                   const: 401
       description: Authentication required or credentials invalid
@@ -330,6 +332,7 @@ components:
                   - volume_move_refused
                   - volume_move_finished
                   - no_eligible_node
+                  - client_device_limit
                 status:
                   const: 409
       description: Operation or resource conflict
@@ -446,6 +449,7 @@ components:
                 code:
                   enum:
                   - upgrade_required
+                  - client_device_required
                 status:
                   const: 426
       description: WebSocket upgrade required
@@ -543,6 +547,7 @@ components:
                   - client_no_healthy_copy
                   - client_host_unreachable
                   - client_copy_lost
+                  - client_history_unavailable
                 status:
                   const: 503
       description: The store, the clock required for ephemeral leases or service endpoints, or a capability session is unavailable, a lease claim should be retried, or the node holds no voter's authority for the write (`voter_required`). Retry with backoff; for `voter_required`, send the request to a control voter.
@@ -1611,6 +1616,167 @@ components:
       required:
       - routeGeneration
       - nodes
+      type: object
+    ClientDevice:
+      additionalProperties: false
+      properties:
+        createdAt:
+          minimum: 0
+          type: integer
+        expiresAt:
+          minimum: 0
+          type: integer
+        id:
+          $ref: '#/components/schemas/Id'
+        lastUsedAt:
+          minimum: 0
+          type: integer
+        name:
+          maxLength: 64
+          minLength: 1
+          type: string
+        platform:
+          maxLength: 64
+          minLength: 1
+          type: string
+      required:
+      - id
+      - name
+      - platform
+      - createdAt
+      - lastUsedAt
+      - expiresAt
+      type: object
+    ClientDeviceList:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/ClientDevice'
+          maxItems: 32
+          type: array
+      required:
+      - items
+      type: object
+    ClientDeviceRegistration:
+      additionalProperties: false
+      properties:
+        name:
+          maxLength: 64
+          minLength: 1
+          type: string
+        newRegistration:
+          type: boolean
+        platform:
+          maxLength: 64
+          minLength: 1
+          type: string
+        token:
+          format: password
+          maxLength: 54
+          minLength: 54
+          pattern: ^cnv_device_[A-Za-z0-9_-]{43}$
+          type: string
+          writeOnly: true
+      required:
+      - name
+      - platform
+      - token
+      - newRegistration
+      type: object
+    ClientHistoryPage:
+      additionalProperties: false
+      properties:
+        historyTruncated:
+          description: The project has discarded earlier records, or this is a personal page limited to retained records.
+          type: boolean
+        items:
+          items:
+            $ref: '#/components/schemas/ClientHistoryRow'
+          type: array
+        nextBefore:
+          anyOf:
+          - $ref: '#/components/schemas/ClientHistoryPosition'
+          - type: 'null'
+      required:
+      - items
+      - nextBefore
+      - historyTruncated
+      type: object
+    ClientHistoryPosition:
+      additionalProperties: false
+      properties:
+        at:
+          minimum: 0
+          type: integer
+        id:
+          $ref: '#/components/schemas/Id'
+      required:
+      - at
+      - id
+      type: object
+    ClientHistoryRow:
+      additionalProperties: false
+      properties:
+        attempts:
+          description: Refused connection attempts combined in this minute.
+          minimum: 1
+          type: integer
+        bytesFromClient:
+          minimum: 0
+          type: integer
+        bytesToClient:
+          minimum: 0
+          type: integer
+        deviceId:
+          anyOf:
+          - $ref: '#/components/schemas/Id'
+          - type: 'null'
+        endReason:
+          type:
+          - string
+          - 'null'
+        endedAt:
+          minimum: 0
+          type:
+          - integer
+          - 'null'
+        id:
+          $ref: '#/components/schemas/Id'
+        port:
+          type: string
+        principal:
+          additionalProperties: false
+          properties:
+            id:
+              $ref: '#/components/schemas/Id'
+            kind:
+              enum:
+              - account
+              - project_key
+          required:
+          - kind
+          - id
+          type: object
+        project:
+          $ref: '#/components/schemas/ProjectScope'
+        serviceId:
+          $ref: '#/components/schemas/Id'
+        startedAt:
+          minimum: 0
+          type: integer
+      required:
+      - id
+      - project
+      - principal
+      - deviceId
+      - serviceId
+      - port
+      - startedAt
+      - endedAt
+      - bytesFromClient
+      - bytesToClient
+      - endReason
       type: object
     CommandId:
       additionalProperties: false
@@ -3295,6 +3461,11 @@ components:
       - hostname_wrapping_key_unavailable
       - priority_level_not_allowed
       - client_port_closed
+      - client_history_unavailable
+      - client_device_limit
+      - client_device_required
+      - client_device_sign_in
+      - client_device_revoked
       - client_no_healthy_copy
       - client_host_unreachable
       - client_copy_lost
@@ -10499,6 +10670,51 @@ info:
   version: 1.0.0
 openapi: 3.1.0
 paths:
+  /accounts/{accountId}/devices/{deviceId}:
+    delete:
+      operationId: removeAccountClientDevice
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      responses:
+        '204':
+          description: The removed device can no longer reach service ports.
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Remove another person's device as an operator
+      x-authorization:
+      - action: manage_cluster
+        actors:
+        - operator
+        scope: visible
+      x-domain-binding: Mutation::RemoveClientDevice
+    parameters:
+    - in: path
+      name: accountId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    - in: path
+      name: deviceId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
   /auth/sessions/current:
     delete:
       operationId: signOut
@@ -11853,6 +12069,140 @@ paths:
         - foreign_organisation_owner
         scope: visible
       x-domain-binding: Mutation::EditMe
+  /me/devices:
+    get:
+      operationId: listClientDevices
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClientDeviceList'
+          description: The account's devices
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: List the devices of the signed-in person
+      x-authorization:
+      - action: read_me
+        actors:
+        - operator
+        - organisation_owner
+        - project_admin
+        - member
+        - foreign_organisation_owner
+        scope: visible
+      x-domain-binding: QueryKind::ClientDevices
+  /me/devices/{deviceId}:
+    delete:
+      operationId: removeClientDevice
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      responses:
+        '204':
+          description: The removed device can no longer reach service ports.
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Remove one of the signed-in person's devices
+      x-authorization:
+      - action: edit_me
+        actors:
+        - operator
+        - organisation_owner
+        - project_admin
+        - member
+        - foreign_organisation_owner
+        scope: visible
+      x-domain-binding: Mutation::RemoveClientDevice
+    parameters:
+    - in: path
+      name: deviceId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    put:
+      description: Register a new device only after a recent sign-in, or prove possession of a device's existing credential. A sign-in binds to one device.
+      operationId: bindClientDevice
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ClientDeviceRegistration'
+        required: true
+      responses:
+        '204':
+          description: This sign-in is bound to the device.
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Bind this sign-in to a device
+      x-authorization:
+      - action: edit_me
+        actors:
+        - operator
+        - organisation_owner
+        - project_admin
+        - member
+        - foreign_organisation_owner
+        scope: visible
+      x-domain-binding: Mutation::BindClientDevice
   /me/password:
     put:
       description: Needs the current password, under the same limits as signing in. Every other session of the account ends. The calling session stays.
@@ -15245,6 +15595,120 @@ paths:
         - permanent_key
         scope: project
       x-domain-binding: Mutation::PlaceCanvasBlocks
+  /organisations/{organisationId}/projects/{projectId}/client-connections:
+    get:
+      description: Older rows are discarded after 90 days or when the project exceeds 10,000 rows. Use both fields of nextBefore for the next page. A personal page reports the retention limit without disclosing any other person's traffic.
+      operationId: listProjectClientHistory
+      parameters:
+      - in: query
+        name: beforeTime
+        schema:
+          minimum: 0
+          type: integer
+      - in: query
+        name: beforeId
+        schema:
+          $ref: '#/components/schemas/Id'
+      - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClientHistoryPage'
+          description: The requested page of connections
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: List private service connections in the project as an admin
+      x-authorization:
+      - action: read_client_history
+        actors:
+        - project_admin
+        scope: project
+      x-domain-binding: QueryKind::ClientHistory
+    parameters:
+    - $ref: '#/components/parameters/organisationId'
+    - in: path
+      name: projectId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+  /organisations/{organisationId}/projects/{projectId}/client-connections/mine:
+    get:
+      description: Older rows are discarded after 90 days or when the project exceeds 10,000 rows. Use both fields of nextBefore for the next page. A personal page reports the retention limit without disclosing any other person's traffic.
+      operationId: listOwnClientHistory
+      parameters:
+      - in: query
+        name: beforeTime
+        schema:
+          minimum: 0
+          type: integer
+      - in: query
+        name: beforeId
+        schema:
+          $ref: '#/components/schemas/Id'
+      - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClientHistoryPage'
+          description: The requested page of connections
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: List your private service connections in this project
+      x-authorization:
+      - action: read_me
+        actors:
+        - operator
+        - organisation_owner
+        - project_admin
+        - member
+        - foreign_organisation_owner
+        scope: visible
+      x-domain-binding: QueryKind::ClientHistory
+    parameters:
+    - $ref: '#/components/parameters/organisationId'
+    - in: path
+      name: projectId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
   /organisations/{organisationId}/projects/{projectId}/databases:
     get:
       operationId: listDatabases
@@ -19665,7 +20129,10 @@ paths:
   /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/ports/{portName}/connect:
     get:
       description: |
-        Negotiate canaveral.connect.v1. Each WebSocket carries one TCP connection to one
+        For a signed-in person, negotiate canaveral.connect.device.v1 and send the bound
+        device ID and token separated by one space in Canaveral-Client-Device. A project
+        key uses canaveral.connect.v1 and does not send a device credential.
+        Each WebSocket carries one TCP connection to one
         healthy copy of exactly this service, on a port whose clients field is true. The API
         checks access, picks a copy and connects to it before it accepts the upgrade, so
         every refusal is a plain HTTP problem: client_port_closed, client_no_healthy_copy,
@@ -19685,11 +20152,18 @@ paths:
         resumed. The server sends pings and closes a connection that stops answering them.
       operationId: connectService
       parameters:
-      - description: Must offer canaveral.connect.v1.
+      - description: Offer canaveral.connect.device.v1 for a person or canaveral.connect.v1 for a project key.
         in: header
         name: Sec-WebSocket-Protocol
         required: true
         schema:
+          type: string
+      - description: The device ID and token, required with a signed-in person’s session.
+        in: header
+        name: Canaveral-Client-Device
+        required: false
+        schema:
+          format: password
           type: string
       responses:
         '101':
@@ -19740,11 +20214,21 @@ paths:
         '4401':
         - unauthenticated
         - invalid_credentials
+        - client_device_sign_in
+        - client_device_revoked
         '4403':
         - forbidden
         - client_port_closed
         '4404': not_found
       x-websocket-subprotocols:
+        canaveral.connect.device.v1:
+          binary: true
+          control:
+            $ref: '#/components/schemas/NetworkControl'
+          event:
+            $ref: '#/components/schemas/NetworkEvent'
+          problem:
+            $ref: '#/components/schemas/CapabilityFrame'
         canaveral.connect.v1:
           binary: true
           control:

@@ -257,8 +257,23 @@ impl CanvasView {
         cx.notify();
     }
 
-    pub(super) fn on_release(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn on_release(
+        &mut self,
+        event: &MouseUpEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let clicked = match self.gesture {
+            Gesture::Press {
+                block: Item::Block(block),
+                ..
+            } if self.report_clicks && !event.modifiers.modified() => Some(block),
+            _ => None,
+        };
         self.release(cx);
+        if let Some(block) = clicked {
+            cx.emit(CanvasEvent::Clicked(block));
+        }
     }
 
     fn release(&mut self, cx: &mut Context<Self>) {

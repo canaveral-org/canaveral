@@ -40,6 +40,9 @@ struct Api {
     refusal: Arc<Mutex<Option<(u16, &'static str)>>>,
     /// The Authorization header and port name of each connection.
     seen: Arc<Mutex<Vec<(String, String)>>>,
+    reject_existing_device: Arc<Mutex<bool>>,
+    device_limit_reached: Arc<Mutex<bool>>,
+    device_binds: Arc<Mutex<Vec<(String, bool)>>>,
 }
 
 /// A service with these ports, as the API describes it.
@@ -61,7 +64,12 @@ fn service(name: &str, ports: Value) -> Value {
 }
 
 fn problem(status: u16, code: &str) -> Response {
-    let body = json!({"type": "about:blank", "title": code, "status": status, "code": code});
+    let title = if code == "client_device_limit" {
+        "Remove a device first"
+    } else {
+        code
+    };
+    let body = json!({"type": "about:blank", "title": title, "status": status, "code": code});
     let kind = [(header::CONTENT_TYPE, "application/problem+json")];
     (
         StatusCode::from_u16(status).unwrap(),
@@ -78,11 +86,18 @@ async fn connect(
     upgrade: WebSocketUpgrade,
 ) -> Response {
     let authorization = headers[header::AUTHORIZATION].to_str().unwrap().to_owned();
+    let protocol = if authorization.starts_with("Bearer ") {
+        assert!(headers.contains_key("canaveral-client-device"));
+        "canaveral.connect.device.v1"
+    } else {
+        assert!(!headers.contains_key("canaveral-client-device"));
+        "canaveral.connect.v1"
+    };
     api.seen.lock().unwrap().push((authorization, path.3));
     if let Some((status, code)) = *api.refusal.lock().unwrap() {
         return problem(status, code);
     }
-    upgrade.protocols(["canaveral.connect.v1"]).on_upgrade(echo)
+    upgrade.protocols([protocol]).on_upgrade(echo)
 }
 
 /// The service sends back what it gets.
@@ -128,6 +143,24 @@ impl Fixture {
             get(move || async move { axum::Json(json!({"id": id, "name": name})) })
         };
         let routes = Router::new()
+            .route("/api/v1/me", get(|| async { axum::Json(json!({
+                "account": {"id": SERVICE, "displayName": "Member", "createdAt": 1, "operator": false, "version": 1},
+                "memberships": []
+            })) }))
+            .route("/api/v1/me/devices/{device}", axum::routing::put(
+                |State(api): State<Api>, axum::Json(body): axum::Json<Value>| async move {
+                    let name = body["name"].as_str().unwrap().to_owned();
+                    let new = body["newRegistration"].as_bool().unwrap();
+                    api.device_binds.lock().unwrap().push((name, new));
+                    if new && *api.device_limit_reached.lock().unwrap() {
+                        return problem(409, "client_device_limit");
+                    }
+                    if !new && *api.reject_existing_device.lock().unwrap() {
+                        return problem(401, "client_device_revoked");
+                    }
+                    StatusCode::NO_CONTENT.into_response()
+                },
+            ))
             .route("/api/v1/organisations", named(ORGANISATION, "acme"))
             .route(
                 &format!("/api/v1/organisations/{ORGANISATION}/projects"),
@@ -431,4 +464,37 @@ async fn connect_takes_the_names_of_the_organisation_and_the_project() {
     assert_eq!(code, 2, "{title}");
     assert!(title.contains("needs the IDs"), "{title}");
     echoes(&address(&mut fixture.run(&with_key)).await).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn connect_reenrols_once_when_a_saved_device_was_removed() {
+    let ports = json!([{"name": "http", "port": 80, "clients": true}]);
+    let fixture = Fixture::start(vec![service("web", ports)]).await;
+    let mut first = fixture.run(&["web", "--device-name", "First computer"]);
+    let _ = address(&mut first).await;
+    first.kill().await.unwrap();
+
+    *fixture.api.reject_existing_device.lock().unwrap() = true;
+    let mut second = fixture.run(&["web", "--device-name", "Renamed computer"]);
+    let port = address(&mut second).await;
+    echoes(&port).await;
+    assert_eq!(
+        *fixture.api.device_binds.lock().unwrap(),
+        [
+            ("First computer".into(), true),
+            ("Renamed computer".into(), false),
+            ("Renamed computer".into(), true),
+        ]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn connect_explains_the_client_device_limit() {
+    let ports = json!([{"name": "http", "port": 80, "clients": true}]);
+    let fixture = Fixture::start(vec![service("web", ports)]).await;
+    *fixture.api.device_limit_reached.lock().unwrap() = true;
+    let (exit, problem) = fixture.failure(&["web"]).await;
+    assert_eq!(exit, 5);
+    assert_eq!(problem["code"], "client_device_limit");
+    assert_eq!(problem["title"], "Remove a device first");
 }

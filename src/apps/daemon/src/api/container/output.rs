@@ -507,6 +507,7 @@ mod tests {
                 membership: None,
                 output: Some(relay.clone()),
                 clients: None,
+                client_history: None,
                 secrets: None,
                 metrics: Arc::default(),
                 systems: Arc::default(),

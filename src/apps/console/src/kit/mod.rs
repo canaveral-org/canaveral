@@ -5,11 +5,12 @@
 pub mod app_menu;
 mod app_tile;
 mod arrows;
-mod bars;
+pub(crate) mod bars;
 pub mod card;
 mod cards;
 mod charts;
 mod colors;
+pub(crate) mod find;
 pub mod gauge;
 pub mod hue;
 mod look;
@@ -19,6 +20,7 @@ pub mod menu;
 pub mod meter;
 mod miniature;
 mod paint;
+pub mod panel_navigation;
 pub mod ring;
 mod said;
 pub mod screen;
@@ -33,7 +35,7 @@ pub mod timeline;
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use gpui_kit::{
-    base::{actions::Cancel, A11yDisabledExt as _},
+    base::{actions::Cancel, A11yDisabledExt as _, InteractiveElementExt as _, ScrollBounce},
     component::{
         button::{Button, ButtonVariants as _},
         checkbox::Checkbox,
@@ -43,7 +45,7 @@ use gpui_kit::{
         },
         label::Label,
         radio::{Radio, RadioGroup},
-        scroll::{ScrollableElement as _, Scrollbar, ScrollbarHandle, ScrollbarMode},
+        scroll::{ScrollableElement, Scrollbar, ScrollbarHandle, ScrollbarMode},
         ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _, WindowExt as _,
     },
     div,
@@ -64,7 +66,7 @@ use crate::model::{
 
 pub use app_tile::{open_button, star, AppTile};
 pub use arrows::between_cards;
-pub use bars::{side_bar, tabs, top_bar, MainAction, Place};
+pub use bars::{tabs, MainAction, Place};
 pub use cards::{
     card, card_head, card_text, card_title, cards, columns, details, empty, facts, large_cards,
     most_beside, named_technical, overview, person, person_head, quiet, quiet_name, side_panel,
@@ -83,6 +85,7 @@ pub use colors::colors;
 /// Prepares the component library and its theme.
 pub fn init(cx: &mut App) {
     gpui_kit::init(cx);
+    menu::init(cx);
     // Tab would leave a menu open behind it, where Escape no longer closes it.
     cx.bind_keys(["tab", "shift-tab"].map(|key| KeyBinding::new(key, Cancel, Some("PopupMenu"))));
     theme::init(cx);
@@ -140,7 +143,12 @@ pub fn is_narrow(window: &Window, cx: &App) -> bool {
 
 /// Whether what is around a screen has to scroll with it.
 pub fn is_low(window: &Window, cx: &App) -> bool {
-    in_points(window.viewport_size().height, cx) < ROOM_FOR_BARS
+    in_points(height(window, cx), cx) < ROOM_FOR_BARS
+}
+
+/// The height of the window below the menus, which are in it on Linux.
+pub fn height(window: &Window, cx: &App) -> Pixels {
+    window.viewport_size().height - app_menu::AppMenus::height(window, cx)
 }
 
 /// A button for the bar above a screen, beside the main one. In a small window
@@ -173,16 +181,104 @@ impl RenderOnce for Tool {
 /// control that the keyboard moves to into view. `id` keeps the place in one
 /// screen apart from the place in another.
 pub fn scrolling(id: impl Into<ElementId>, area: Div) -> impl IntoElement {
-    let area = area.flex_1().min_h_0().overflow_y_scrollbar().id(id);
-    div()
-        .id("scroll-area")
-        // The tests compare the place of the focus with this.
-        .test_support()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_h_0()
-        .child(area)
+    Scrolling {
+        id: id.into(),
+        children: vec![area.flex_none().min_h_full().into_any_element()],
+        header: None,
+    }
+}
+
+/// A bar that scrolls away to make room for a full page.
+pub fn scrolling_page(
+    id: impl Into<ElementId>,
+    bar: Option<AnyElement>,
+    page: impl IntoElement,
+    page_has_focus: bool,
+) -> impl IntoElement {
+    let header = PageHeader {
+        present: bar.is_some(),
+        page_has_focus,
+    };
+    Scrolling {
+        id: id.into(),
+        children: vec![
+            div().flex_none().children(bar).into_any_element(),
+            div().flex_none().h_full().child(page).into_any_element(),
+        ],
+        header: Some(header),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, gpui_kit::Action)]
+#[action(namespace = console, no_json)]
+pub(crate) struct RevealBounds(pub(crate) Bounds<Pixels>);
+
+#[derive(IntoElement)]
+struct Scrolling {
+    id: ElementId,
+    children: Vec<AnyElement>,
+    header: Option<PageHeader>,
+}
+
+struct PageHeader {
+    present: bool,
+    page_has_focus: bool,
+}
+
+impl RenderOnce for Scrolling {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let handle = window
+            .use_keyed_state(self.id.clone(), cx, |_, _| ScrollHandle::new())
+            .read(cx)
+            .clone();
+        let scroll = handle.clone();
+        if let Some(header) = self.header {
+            let previous = window.use_keyed_state("page-has-header", cx, |_, _| header.present);
+            if *previous.read(cx) != header.present {
+                previous.update(cx, |present, _| *present = header.present);
+                if header.present && header.page_has_focus {
+                    // A new bar leaves room for the control the keyboard is on.
+                    handle.scroll_to_top_of_item(1);
+                }
+            }
+        }
+        let area = div()
+            .id(self.id.clone())
+            .flex()
+            .flex_col()
+            .size_full()
+            .overflow_y_scroll()
+            .lock_scroll_axis()
+            .track_scroll(&handle)
+            .children(self.children);
+        div()
+            .id("scroll-area")
+            // The tests compare the place of the focus with this.
+            .test_support()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .on_action(move |reveal: &RevealBounds, window, cx| {
+                let viewport = scroll.bounds();
+                let mut offset = scroll.offset();
+                let shift = if reveal.0.top() < viewport.top() {
+                    viewport.top() - reveal.0.top()
+                } else {
+                    (viewport.bottom() - reveal.0.bottom()).min(px(0.))
+                };
+                offset.y = (offset.y + shift).clamp(-scroll.max_offset().y, px(0.));
+                scroll.set_offset(offset);
+                window.refresh();
+                cx.stop_propagation();
+            })
+            .child(gpui_kit::base::ScrollBounce::new(
+                (self.id, "bounce"),
+                &handle,
+                area,
+            ))
+            .vertical_scrollbar(&handle)
+    }
 }
 
 /// Gives a scrollable surface with its own offset a visible vertical thumb.
@@ -208,7 +304,11 @@ pub fn focus_frame(
     } else {
         gpui_kit::transparent_black()
     };
-    div().size_full().border_1().border_color(edge).child(view)
+    div()
+        .relative()
+        .size_full()
+        .child(view)
+        .child(div().absolute().inset_0().border_1().border_color(edge))
 }
 
 /// The title of a screen.
@@ -1078,13 +1178,11 @@ fn heading(title: impl Into<SharedString>, cx: &App) -> impl IntoElement {
 }
 
 /// The work, with its details at the right of it when there are any.
-pub fn beside(work: impl IntoElement, details: Option<AnyElement>, cx: &App) -> impl IntoElement {
+pub fn beside(work: impl IntoElement, details: Option<AnyElement>, _: &App) -> impl IntoElement {
     div()
         .flex_1()
         .min_h_0()
         .flex()
-        .border_t_1()
-        .border_color(cx.theme().border)
         .child(div().flex_1().min_w_0().h_full().child(work))
         .children(details)
 }
@@ -1348,7 +1446,7 @@ pub fn open_dialog_with_footer(
                     let scroll = scroll.clone();
                     let view = content.clone();
                     dialog.content(move |body, _, _| {
-                        body.min_h_0().child(
+                        body.min_h_0().child(indexed_scroll(
                             div()
                                 .id("scroll-area")
                                 .test_support()
@@ -1360,9 +1458,9 @@ pub fn open_dialog_with_footer(
                                 // dialog padding so the form keeps its usual right edge.
                                 .mr(-px(12.))
                                 .track_scroll(&scroll)
-                                .vertical_scrollbar(&scroll)
                                 .child(div().pr(px(12.)).child(view.clone())),
-                        )
+                            &scroll,
+                        ))
                     })
                 }
                 None => dialog.child(content.clone()),
@@ -1393,6 +1491,66 @@ pub fn copy_button(
     name: impl Into<SharedString>,
 ) -> impl IntoElement {
     Clipboard::new(id).value(value).accessibility_label(name)
+}
+
+/// A short piece of program output that can be selected with the mouse
+/// or keyboard, with the original line breaks.
+#[derive(IntoElement)]
+pub struct SelectableCode {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub text: String,
+}
+
+impl RenderOnce for SelectableCode {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let state = window.use_keyed_state(self.id, cx, |window, cx| {
+            TextareaState::new(window, cx)
+                .rows(self.text.lines().count().clamp(1, 6))
+                .default_value(self.text.clone())
+        });
+        if state.read(cx).value().as_ref() != self.text {
+            state.update(cx, |state, cx| {
+                state.set_rows(self.text.lines().count().clamp(1, 6), cx);
+                state.set_value(self.text, window, cx);
+            });
+        }
+        div()
+            .id(self.id)
+            .capture_action(|_: &IndentInline, window, cx| {
+                window.focus_next(cx);
+                cx.stop_propagation();
+            })
+            .capture_action(|_: &OutdentInline, window, cx| {
+                window.focus_prev(cx);
+                cx.stop_propagation();
+            })
+            .child(
+                Textarea::new(&state)
+                    .readonly(true)
+                    .appearance(false)
+                    .bordered(false)
+                    .font_family(theme::mono(cx))
+                    .aria_label(self.name),
+            )
+    }
+}
+
+/// Routes an entire trackpad gesture to the indexed viewport where it starts.
+pub fn indexed_scroll(area: impl ScrollableElement, handle: &ScrollHandle) -> ScrollBounce {
+    scrolling_gestures(
+        "indexed-scroll-gestures",
+        handle,
+        area.vertical_scrollbar(handle),
+    )
+}
+
+pub(crate) fn scrolling_gestures(
+    id: impl Into<ElementId>,
+    handle: &ScrollHandle,
+    area: impl IntoElement,
+) -> ScrollBounce {
+    ScrollBounce::new(id, handle, area)
 }
 
 /// Paragraphs of text set apart, such as a warning in a dialog.

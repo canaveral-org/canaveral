@@ -48,13 +48,19 @@ fn route(cx: &mut TestAppContext, shell: &Entity<Shell>) -> Route {
 fn highlighted(cx: &mut TestAppContext, window: AnyWindowHandle, route: Route) -> bool {
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        window
-            .find_all_by_role(Role::Tab)
-            .into_iter()
-            .find(|place| place.label() == Some(route.area().title))
-            .unwrap()
-            .selected()
-            == Some(true)
+        // The account is not among the places. It has a button of its own.
+        let title = route.area().title;
+        let place = match title == Route::Account.title() {
+            true => window.find("person-menu"),
+            false => {
+                let places = window.find_all_by_role(Role::Tab).into_iter();
+                places
+                    .into_iter()
+                    .find(|place| place.label() == Some(title))
+                    .unwrap()
+            }
+        };
+        place.selected() == Some(true)
     })
     .unwrap()
 }

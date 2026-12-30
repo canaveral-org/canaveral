@@ -1944,6 +1944,184 @@ impl Fits for ClaimHostname {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClientDevice {
+    #[serde(rename = "createdAt")]
+    pub created_at: u64,
+    #[serde(rename = "expiresAt")]
+    pub expires_at: u64,
+    #[serde(rename = "id")]
+    pub id: Id,
+    #[serde(rename = "lastUsedAt")]
+    pub last_used_at: u64,
+    #[serde(rename = "name")]
+    pub name: String,
+    #[serde(rename = "platform")]
+    pub platform: String,
+}
+
+impl Fits for ClientDevice {
+    fn fits(&self) -> bool {
+        true
+            && self.created_at.fits()
+            && self.expires_at.fits()
+            && self.id.fits()
+            && self.last_used_at.fits()
+            && self.name.fits()
+            && self.platform.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClientDeviceList {
+    #[serde(rename = "items")]
+    pub items: Vec<ClientDevice>,
+}
+
+impl Fits for ClientDeviceList {
+    fn fits(&self) -> bool {
+        true
+            && self.items.fits()
+    }
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct ClientDeviceRegistration {
+    #[serde(rename = "name")]
+    pub name: String,
+    #[serde(rename = "newRegistration")]
+    pub new_registration: bool,
+    #[serde(rename = "platform")]
+    pub platform: String,
+    #[serde(rename = "token")]
+    pub token: String,
+}
+
+impl std::fmt::Debug for ClientDeviceRegistration {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ClientDeviceRegistration")
+            .field("name", &self.name)
+            .field("new_registration", &self.new_registration)
+            .field("platform", &self.platform)
+            .field("token", &"[redacted]")
+            .finish()
+    }
+}
+
+impl Fits for ClientDeviceRegistration {
+    fn fits(&self) -> bool {
+        true
+            && self.name.fits()
+            && self.new_registration.fits()
+            && self.platform.fits()
+            && self.token.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClientHistoryPage {
+    #[serde(rename = "historyTruncated")]
+    pub history_truncated: bool,
+    #[serde(rename = "items")]
+    pub items: Vec<ClientHistoryRow>,
+    #[serde(rename = "nextBefore")]
+    pub next_before: Option<ClientHistoryPosition>,
+}
+
+impl Fits for ClientHistoryPage {
+    fn fits(&self) -> bool {
+        true
+            && self.history_truncated.fits()
+            && self.items.fits()
+            && self.next_before.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClientHistoryPosition {
+    #[serde(rename = "at")]
+    pub at: u64,
+    #[serde(rename = "id")]
+    pub id: Id,
+}
+
+impl Fits for ClientHistoryPosition {
+    fn fits(&self) -> bool {
+        true
+            && self.at.fits()
+            && self.id.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClientHistoryRow {
+    #[serde(rename = "attempts", default, skip_serializing_if = "Option::is_none")]
+    pub attempts: Option<u64>,
+    #[serde(rename = "bytesFromClient")]
+    pub bytes_from_client: u64,
+    #[serde(rename = "bytesToClient")]
+    pub bytes_to_client: u64,
+    #[serde(rename = "deviceId")]
+    pub device_id: Option<Id>,
+    #[serde(rename = "endReason")]
+    pub end_reason: Option<String>,
+    #[serde(rename = "endedAt")]
+    pub ended_at: Option<u64>,
+    #[serde(rename = "id")]
+    pub id: Id,
+    #[serde(rename = "port")]
+    pub port: String,
+    #[serde(rename = "principal")]
+    pub principal: ClientHistoryRowPrincipal,
+    #[serde(rename = "project")]
+    pub project: ProjectScope,
+    #[serde(rename = "serviceId")]
+    pub service_id: Id,
+    #[serde(rename = "startedAt")]
+    pub started_at: u64,
+}
+
+impl Fits for ClientHistoryRow {
+    fn fits(&self) -> bool {
+        true
+            && self.attempts.fits()
+            && self.bytes_from_client.fits()
+            && self.bytes_to_client.fits()
+            && self.device_id.fits()
+            && self.end_reason.fits()
+            && self.ended_at.fits()
+            && self.id.fits()
+            && self.port.fits()
+            && self.principal.fits()
+            && self.project.fits()
+            && self.service_id.fits()
+            && self.started_at.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClientHistoryRowPrincipal {
+    #[serde(rename = "id")]
+    pub id: Id,
+    #[serde(rename = "kind")]
+    pub kind: ClientHistoryRowPrincipalKind,
+}
+
+impl Fits for ClientHistoryRowPrincipal {
+    fn fits(&self) -> bool {
+        true
+            && self.id.fits()
+            && self.kind.fits()
+    }
+}
+
+string_enum! {
+    ClientHistoryRowPrincipalKind {
+        Account => "account",
+        ProjectKey => "project_key",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CommandId {
     #[serde(rename = "command")]
     pub command: CapabilityHandle,
@@ -12334,6 +12512,14 @@ pub fn round_trip(
         "CapabilityUnnumberedRequestTerminalAttach" => again::<CapabilityUnnumberedRequestTerminalAttach>(value),
         "CapabilityWritten" => again::<CapabilityWritten>(value),
         "ClaimHostname" => again::<ClaimHostname>(value),
+        "ClientDevice" => again::<ClientDevice>(value),
+        "ClientDeviceList" => again::<ClientDeviceList>(value),
+        "ClientDeviceRegistration" => again::<ClientDeviceRegistration>(value),
+        "ClientHistoryPage" => again::<ClientHistoryPage>(value),
+        "ClientHistoryPosition" => again::<ClientHistoryPosition>(value),
+        "ClientHistoryRow" => again::<ClientHistoryRow>(value),
+        "ClientHistoryRowPrincipal" => again::<ClientHistoryRowPrincipal>(value),
+        "ClientHistoryRowPrincipalKind" => again::<ClientHistoryRowPrincipalKind>(value),
         "CommandId" => again::<CommandId>(value),
         "CommandInspect" => again::<CommandInspect>(value),
         "CommandProcess" => again::<CommandProcess>(value),

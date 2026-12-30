@@ -12,6 +12,7 @@ pub mod databases;
 pub mod errors;
 #[path = "../cluster/model/fills.rs"]
 pub mod fills;
+pub(crate) mod find;
 pub mod format;
 pub mod forms;
 pub mod history;
