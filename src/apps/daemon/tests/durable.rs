@@ -2972,9 +2972,7 @@ async fn grow_three_daemons(mixed: bool) {
         use std::{cell::Cell, rc::Rc};
 
         const WRITE_INTERVAL: Duration = Duration::from_millis(100);
-        const MAX_WRITE_REFUSAL: Duration = Duration::from_secs(2);
-        // Allow five sample intervals for timing noise on shared runners.
-        const BASELINE_NOISE: Duration = Duration::from_millis(500);
+        const MAX_WRITE_REFUSAL: Duration = Duration::from_secs(1);
         let write = |address: SocketAddr, settled: Rc<Cell<bool>>| {
             let client = &client;
             async move {
@@ -3149,36 +3147,36 @@ async fn grow_three_daemons(mixed: bool) {
                         .iter()
                         .position(|voter| voter == &before["nodeId"])
                         .unwrap();
-                    // A second probe on the leader distinguishes a follower's
-                    // forwarding delay from a cluster-wide refusal.
-                    let leader_write = async {
-                        if leader == 0 {
-                            None
-                        } else {
-                            Some(write(live[leader], settled.clone()).await.0)
-                        }
-                    };
-                    let ((), (unavailable, refusals), direct) =
-                        tokio::join!(transition, write(live[0], settled.clone()), leader_write);
+                    let follower = voters
+                        .iter()
+                        .position(|voter| voter != &before["nodeId"] && voter != departing)
+                        .unwrap();
+                    // Sample both voters that stay, including when the first node leads.
+                    let ((), (forwarded, follower_refusals), (direct, leader_refusals)) = tokio::join!(
+                        transition,
+                        write(live[follower], settled.clone()),
+                        write(live[leader], settled.clone())
+                    );
                     let after = control_set(live[0]).await;
                     assert!(after["pending"].is_null(), "{after}");
                     eprintln!(
-                        "seed {seed} {phase} {action}: longest write refusal {unavailable:?}, \
-                         direct leader refusal {:?}, Raft leader {} term {} before, \
-                         final entry leader {} term {}, \
-                         refusals (after finalization, leader hint, problem): {refusals:?}",
-                        direct.unwrap_or(unavailable),
+                        "seed {seed} {phase} {action}: forwarded write refusal {forwarded:?}, \
+                         direct leader refusal {direct:?}, follower {}, Raft leader {} term {} \
+                         before, final entry leader {} term {}, refusals \
+                         (after finalization, leader hint, problem): follower {follower_refusals:?}, \
+                         leader {leader_refusals:?}",
+                        voters[follower],
                         before["nodeId"],
                         before["term"],
                         after["current"]["leader"],
                         after["current"]["term"]
                     );
+                    *longest = forwarded.max(direct);
                     assert!(
-                        unavailable.max(direct.unwrap_or(unavailable)) <= MAX_WRITE_REFUSAL,
-                        "{phase} {action} refused writes for {unavailable:?} on the entry node \
+                        *longest <= MAX_WRITE_REFUSAL,
+                        "{phase} {action} refused writes for {forwarded:?} on the follower \
                          and {direct:?} on the leader"
                     );
-                    *longest = unavailable;
                 }
                 windows
             }
@@ -3223,9 +3221,6 @@ async fn grow_three_daemons(mixed: bool) {
                     join,
                 ))
                 .await;
-                control_set(live[0]).await;
-                write(live[0], Rc::new(Cell::new(true))).await;
-
                 timeout(TIMEOUT, async {
                     loop {
                         let current = control.local_status().await;
@@ -3254,6 +3249,18 @@ async fn grow_three_daemons(mixed: bool) {
                 })
                 .await
                 .expect("the leader did not report its renewal readiness");
+                // Elections on restart are tested separately. Once every voter
+                // can read the roster, an ordinary write must succeed immediately.
+                for address in live.iter().copied() {
+                    control_set(address).await;
+                    let (refused, problems) = write(address, Rc::new(Cell::new(true))).await;
+                    assert_eq!(
+                        refused,
+                        Duration::ZERO,
+                        "steady write at {address}: {problems:?}"
+                    );
+                }
+
                 if phase != "set up explicit off"
                     && ((target.is_none() && step == 1) || target == Some(false))
                 {
@@ -3262,7 +3269,7 @@ async fn grow_three_daemons(mixed: bool) {
                     for (step, (trial, reference)) in windows.into_iter().zip(baseline).enumerate()
                     {
                         assert!(
-                            trial <= reference + BASELINE_NOISE,
+                            trial <= reference + MAX_WRITE_REFUSAL,
                             "{phase} voter change {step} refused writes for {trial:?}; \
                              the all-off control was {reference:?}"
                         );
