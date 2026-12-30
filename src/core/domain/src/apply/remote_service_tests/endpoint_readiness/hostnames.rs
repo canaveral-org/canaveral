@@ -592,3 +592,174 @@ fn a_name_without_its_dns_record_has_no_failed_certificate() {
     );
     assert_eq!(status.certificate.failure_reason, None);
 }
+
+#[test]
+fn tunnel_origin_uses_the_same_healthy_replica_grants_and_withdrawal() {
+    use crate::tunnel::*;
+
+    let mut name = named(None);
+    let intent = Uuid::from_u128(10_820);
+    let route = name.route;
+    let generation = name.generation;
+    let now = name.published.now();
+    let host = name.published.owner;
+    name.published
+        .tx
+        .put(
+            RecordKey::TunnelState,
+            Record::TunnelState(Box::new(TunnelState {
+                tunnel: Some(TunnelHandle {
+                    token_revision: 1,
+                    intent,
+                    id: Some("ee74bb5d-d5a8-4573-b9a0-81d819709132".into()),
+                    token: Some(WrappedHostnameKey {
+                        version: 1,
+                        nonce: [1; 12],
+                        ciphertext: vec![2; 20],
+                    }),
+                    empty_since: None,
+                    checked_absent: false,
+                }),
+                publications: vec![TunnelPublication {
+                    route,
+                    hostname: "app.example.com".into(),
+                    generation,
+                    intent,
+                    dns_id: None,
+                    dns_target: None,
+                    issue: None,
+                    retry_at: 0,
+                    withdrawing_since: None,
+                    checked_absent: false,
+                    dns_conflict: false,
+                }],
+                connectors: vec![TunnelConnector {
+                    node: HOST,
+                    until: now + 20,
+                    ready: true,
+                    stopping: false,
+                }],
+                ..TunnelState::default()
+            })),
+        )
+        .unwrap();
+
+    let identity_revision = fixture_node(&name.published.tx, HOST)
+        .cluster
+        .identity
+        .revision;
+    let refresh = |published: &mut Published, state: Option<IngressRuntimeState>| {
+        let Applied::IngressProjection(projection) = propose(
+            published,
+            Actor::Node(HOST),
+            None,
+            Mutation::IssueIngressProjection {
+                node: HOST,
+                identity_revision,
+                observations: IngressObservations(
+                    state
+                        .into_iter()
+                        .map(|state| (state, vec![generation]))
+                        .collect(),
+                ),
+                challenge_ack: None,
+                serves_https: true,
+                connector_ready: Some(true),
+            },
+        ) else {
+            panic!("no projection for the assigned connector")
+        };
+        projection
+    };
+    refresh(&mut name.published, None);
+    let projection = refresh(&mut name.published, None);
+    assert!(projection.hostname_http.is_empty());
+    assert!(projection.hostname_https.is_empty());
+    let tunnel = projection.tunnel.as_ref().unwrap();
+    let [origin] = tunnel.origins.as_slice() else {
+        panic!("one private origin")
+    };
+    assert_eq!(origin.origin, intent);
+    assert_eq!(origin.upstream.route, route);
+    assert!(origin.upstream.addresses.is_empty());
+    assert_eq!(
+        origin
+            .upstream
+            .backends
+            .iter()
+            .map(|backend| (backend.permit, backend.port))
+            .collect::<Vec<_>>(),
+        name.published
+            .permits()
+            .map(|permit| (permit, SERVICE_PORT))
+    );
+    assert!(projection
+        .backend_routes()
+        .any(|grant| grant.route == route));
+    let no_replica = refresh(&mut name.published, Some(NoReadyReplica));
+    assert!(no_replica.tunnel.unwrap().connect);
+    let Some(Record::TunnelState(row)) = name.published.tx.get(&RecordKey::TunnelState).unwrap()
+    else {
+        panic!("no tunnel state");
+    };
+    assert!(row.origins_listening(HOST, now));
+    assert!(!row.origin_ready(HOST, intent, now));
+
+    let listening = refresh(&mut name.published, Some(Listening));
+    assert!(listening.tunnel.unwrap().connect);
+    let Some(Record::TunnelState(row)) = name.published.tx.get(&RecordKey::TunnelState).unwrap()
+    else {
+        panic!("no tunnel state");
+    };
+    assert!(row.origin_ready(HOST, intent, now));
+
+    assert_eq!(
+        propose(
+            &mut name.published,
+            host,
+            Some(generation),
+            Mutation::Tunnel {
+                command: TunnelMutation::Withdraw { route }
+            }
+        ),
+        Applied::Empty
+    );
+    let projection = refresh(&mut name.published, Some(NoReadyReplica));
+    assert!(projection
+        .tunnel
+        .as_ref()
+        .is_none_or(|tunnel| tunnel.origins.is_empty()));
+    assert!(projection
+        .withdrawals
+        .contains(&IngressRetirement { route, generation }));
+}
+
+#[test]
+fn tunnel_observations_cannot_report_replicas_missing_for_direct_ingress() {
+    let mut published = published();
+    let generation = published.generation;
+    let projection = published.projection();
+    assert!(projection
+        .publications
+        .iter()
+        .any(|route| { route.generation == generation && !route.backends.is_empty() }));
+    let identity_revision = fixture_node(&published.tx, HOST).cluster.identity.revision;
+    let outcome = propose(
+        &mut published,
+        Actor::Node(HOST),
+        None,
+        Mutation::IssueIngressProjection {
+            node: HOST,
+            identity_revision,
+            observations: IngressObservations([(NoReadyReplica, vec![generation])].into()),
+            challenge_ack: None,
+            serves_https: true,
+            connector_ready: Some(false),
+        },
+    );
+    assert!(matches!(outcome, Applied::IngressProjection(_)));
+    assert!(matches!(
+        published.tx.get(&RecordKey::IngressReportedStates(HOST)).unwrap(),
+        Some(Record::IngressReportedStates(states)) if states.is_empty()
+    ));
+}

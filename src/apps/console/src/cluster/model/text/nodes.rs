@@ -446,10 +446,17 @@ pub const EMPTY_NEEDS_UPDATE: Wording = Wording {
 };
 pub const REMOVE: &str = "Remove";
 pub const REMOVE_TITLE: &str = "Remove the machine";
-pub const REMOVE_INTRO: &str = "The machine leaves the installation and must join again to come back. While something runs on it, it cannot be removed: empty it first.";
+pub const REMOVE_INTRO: &str = "Empty the machine before removing it.";
+pub const REMOVE_LOST: &str =
+    "The machine leaves the installation and must join again to come back.";
+pub const REMOVE_KEPT: &str = "The other machines and their work stay.";
 pub const FORCE_REMOVE: &str = "Remove with reservations";
 pub const FORCE_REMOVE_TITLE: &str = "Remove the machine with its reservations";
-pub const FORCE_REMOVE_INTRO: &str = "The machine leaves the installation even though work is reserved on it. Its apps lose their permission to run and stop within minutes, but nothing here confirms that they did. What they have reserved stays recorded until it is released, and the copies of volumes on it count as outdated. The machine can join again only when neither is left.";
+pub const FORCE_REMOVE_INTRO: &str =
+    "The machine can join again once its reservations and outdated volume copies are cleared.";
+pub const FORCE_REMOVE_LOST: &str = "The machine leaves. Its apps lose permission to run and stop within minutes. The installation cannot confirm they stopped.";
+pub const FORCE_REMOVE_KEPT: &str =
+    "Reservations stay recorded until released. Volume copies on the machine count as outdated.";
 
 // The defaults for joining nodes.
 pub const DEFAULTS_SECTION: &str = "Defaults for joining machines";
@@ -461,12 +468,64 @@ pub const DEFAULTS_TITLE: &str = "Change the defaults for joining machines";
 pub const DEFAULTS_DIALOG_INTRO: &str =
     "Machines that join from now on get these. Machines that have joined keep their own.";
 
-/// Every field of the defaults, with a plain label.
+/// The defaults that describe the machine as a whole.
 pub fn defaults(defaults: &NodeDefaults) -> Vec<(&'static str, String)> {
-    let mut fields = vec![("Roles", roles(&defaults.roles))];
-    fields.extend(budgets(&defaults.budgets));
-    fields.push(("Version", defaults.version.to_string()));
+    let mut fields = vec![
+        ("Roles", roles(&defaults.roles)),
+        ("Version", defaults.version.to_string()),
+    ];
+    fields.extend(budget_totals(&defaults.budgets));
     fields
+}
+
+pub fn budget_totals(budgets: &NodeBudgets) -> Vec<(&'static str, String)> {
+    let mut fields = vec![(
+        "Volume budget",
+        budgets.volume_bytes.map_or_else(
+            || NONE.into(),
+            |amount| budget_amount(amount, format::bytes),
+        ),
+    )];
+    if !matches!(budgets.failover_reserve, Some(Some(_))) {
+        fields.push(("Failover reserve", NONE.into()));
+    }
+    fields
+}
+
+fn budget_amount(amount: u64, display: fn(u64) -> String) -> String {
+    match amount {
+        0 => NONE.into(),
+        format::MAX_AMOUNT => NO_LIMIT.into(),
+        amount => display(amount),
+    }
+}
+
+fn budget_rows(amounts: &ResourceAmounts) -> [(&'static str, String); 4] {
+    [
+        (
+            "Processor",
+            budget_amount(amounts.cpu_millicores, format::cpu),
+        ),
+        ("Memory", budget_amount(amounts.memory_bytes, format::bytes)),
+        ("Disk", budget_amount(amounts.disk_bytes, format::bytes)),
+        (
+            "GPU memory",
+            budget_amount(amounts.gpu_memory_bytes, format::bytes),
+        ),
+    ]
+}
+
+/// Each kind of room a machine keeps, with one row per amount.
+pub fn default_budgets(budgets: &NodeBudgets) -> Vec<(&'static str, [(&'static str, String); 4])> {
+    let mut groups = vec![
+        ("Permanent budget", budget_rows(&budgets.permanent)),
+        ("Ephemeral budget", budget_rows(&budgets.ephemeral)),
+        ("Headroom", budget_rows(&budgets.headroom)),
+    ];
+    if let Some(Some(reserve)) = &budgets.failover_reserve {
+        groups.push(("Failover reserve", budget_rows(reserve)));
+    }
+    groups
 }
 
 #[cfg(test)]

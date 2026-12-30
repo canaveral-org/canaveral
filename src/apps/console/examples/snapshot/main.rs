@@ -8,13 +8,17 @@ use canaveral_console::model::{
     palette::{Appearance, Contrast},
     route::Route,
 };
-use render::{render, render_pieces, FakeApp, FakeService, FakeSession, Snapshot, Step};
+use render::{
+    render, render_parts, render_pieces, DetailRead, FakeApp, FakeService, FakeSession, Snapshot,
+    Step,
+};
 
 const USAGE: &str = "\
 Usage: cargo run --example snapshot -- <file.png> [options]
 
   --route <name>         The screen, such as cluster or virtual-machines, or
-                         pieces for every shared piece on one sheet, or
+                         parts for the shared-kit catalogue, pieces for the
+                         original sample sheet, or
                          placement, organisation, canvas, project, service,
                          new-service, vm, request, simulator or route for one
                          of the fake
@@ -22,9 +26,10 @@ Usage: cargo run --example snapshot -- <file.png> [options]
                          on for a real one
                          [connection]
   --appearance <name>    light or dark [light]
+  --theme <name>         neutral-light, neutral-dark, clay, harbour or moss
   --private-app <state>  Show one dashboard app, closed, connecting, open or failed
   --contrast <name>      usual or more [usual]
-  --session <name>       signed-out, signed-in, member, project-admin,
+  --session <name>       first-use, signed-out, signed-in, member, project-admin,
                          connecting, expired or unreachable, from a fake API, or saved for the
                          sign-in that the application would use [signed-out]
   --service <name>       How the service does: mixed, healthy, single (one
@@ -35,6 +40,8 @@ Usage: cargo run --example snapshot -- <file.png> [options]
   --panel <service>      Draw only the panel of the service, in that state
   --view <name>          logs or logs-offline on the service screen or panel
   --text-size <percent>  Text size from 100 to 200 [100]
+  --detail-read <case>  loading, missing, refused, failed, ready, trouble, long or many on
+                         a supported screen with a fake signed-in session
   --size <w>x<h>         The size of the content, in points [1280x800]
   --scale <number>       Pixels for each point [1]
   --blocks <number>      The blocks on the canvas of a project, besides
@@ -44,11 +51,17 @@ Usage: cargo run --example snapshot -- <file.png> [options]
   --vms <number>         The virtual machines beside those blocks [0]
   --lone <true|false>    A service and a volume that nothing uses as well [false]
   --canvas-databases     A canvas with two databases and a managed service
+  --canvas-reference     The design's four blocks beside web's panel
+  --canvas-reference-long  The reference with a long address and image
+  --canvas-drafts <n>    Restore this many local volume drafts in the project
+  --canvas-saved-places  Open the project with overlapping saved places
+  --refuse-edit         The fake API refuses a service edit
   --machines <number>    So many made-up machines on the Cluster screen
   --projects <number>    So many made-up projects on the Projects screen
 
 Before the screen is drawn, in the order given:
   --keys <key,key>       Press keys, such as tab,down
+  --focus <name>        Tab until the named control has focus
   --click <name>         Click the control with this name
   --right-click <x>,<y>  Open the menu of what is there, in points
   --create               Apply the changes in the review, which make one service
@@ -69,6 +82,7 @@ fn main() -> ExitCode {
 fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>> {
     let mut file = None;
     let mut pieces = false;
+    let mut parts = false;
     let mut snapshot = Snapshot {
         route: Route::Connection,
         appearance: Appearance::Light,
@@ -89,6 +103,7 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
         vms: 0,
         lone: false,
         canvas_databases: false,
+        refuse_edit: false,
     };
     while let Some(argument) = arguments.next() {
         if !argument.starts_with("--") {
@@ -107,12 +122,32 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
             snapshot.canvas_databases = true;
             continue;
         }
+        if matches!(
+            argument.as_str(),
+            "--canvas-reference" | "--canvas-reference-long"
+        ) {
+            snapshot.steps.push(Step::CanvasReference);
+            if argument == "--canvas-reference-long" {
+                snapshot.steps.push(Step::LongPanelWords);
+            }
+            continue;
+        }
+        if argument == "--canvas-saved-places" {
+            snapshot.steps.push(Step::CanvasSavedPlaces);
+            continue;
+        }
+        if argument == "--refuse-edit" {
+            snapshot.refuse_edit = true;
+            continue;
+        }
         let value = arguments
             .next()
             .ok_or_else(|| format!("{argument} needs a value."))?;
         let unknown = || format!("{argument} does not accept {value}.");
         match argument.as_str() {
+            "--canvas-drafts" => snapshot.steps.push(Step::CanvasDrafts(value.parse()?)),
             "--route" if value == "pieces" => pieces = true,
+            "--route" if value == "parts" => parts = true,
             "--route" => {
                 snapshot.route = Route::all()
                     .find(|route| route.title().to_lowercase().replace(' ', "-") == value)
@@ -126,6 +161,15 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
                     _ => return Err(unknown().into()),
                 }
             }
+            "--theme" => {
+                use canaveral_console::model::themes::BuiltIn;
+                let theme = BuiltIn::ALL
+                    .into_iter()
+                    .find(|theme| theme.key() == value)
+                    .ok_or_else(unknown)?;
+                snapshot.appearance = theme.theme().appearance();
+                snapshot.steps.push(Step::Theme(theme));
+            }
             "--contrast" => {
                 snapshot.contrast = match value.as_str() {
                     "usual" => Contrast::Usual,
@@ -133,8 +177,20 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
                     _ => return Err(unknown().into()),
                 }
             }
+            "--detail-read" => snapshot.steps.push(Step::DetailRead(match value.as_str() {
+                "loading" => DetailRead::Loading,
+                "missing" => DetailRead::Missing,
+                "refused" => DetailRead::Refused,
+                "failed" => DetailRead::Failed,
+                "ready" => DetailRead::Ready,
+                "trouble" => DetailRead::Trouble,
+                "long" => DetailRead::Long,
+                "many" => DetailRead::Many,
+                _ => return Err(unknown().into()),
+            })),
             "--session" => {
                 snapshot.session = match value.as_str() {
+                    "first-use" => FakeSession::FirstUse,
                     "signed-out" => FakeSession::SignedOut,
                     "signed-in" => FakeSession::SignedIn,
                     "member" => FakeSession::Member,
@@ -201,6 +257,7 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
             "--keys" => snapshot
                 .steps
                 .extend(value.split(',').map(|key| Step::Press(key.into()))),
+            "--focus" => snapshot.steps.push(Step::Focus(value)),
             "--right-click" => {
                 let (x, y) = value.split_once(',').ok_or_else(unknown)?;
                 snapshot.steps.push(Step::RightClick(
@@ -214,7 +271,9 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
         }
     }
     let file = file.ok_or("Name the file to write.")?;
-    let image = if pieces {
+    let image = if parts {
+        render_parts(&snapshot)?
+    } else if pieces {
         render_pieces(&snapshot)?
     } else {
         render(&snapshot)?

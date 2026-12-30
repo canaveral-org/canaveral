@@ -140,13 +140,6 @@ pub fn deleting(database: &DatabaseResource) -> bool {
         .is_some_and(|runtime| runtime.state == DatabaseRuntimeState::Deleting)
 }
 
-/// The confirmation of a deletion: the name of the database, typed out.
-pub fn confirmed(typed: &str, name: &str) -> Result<(), Wording> {
-    (typed.trim() == name)
-        .then_some(())
-        .ok_or(errors::DATABASE_NAME_DIFFERS)
-}
-
 /// The service chosen in the connect form, from the services it offered. A
 /// choice of the service the database is already connected to changes
 /// nothing, and is refused before sending.
@@ -209,18 +202,6 @@ mod tests {
         );
         assert_eq!(database("orders", None), Err(errors::ENGINE_MISSING));
         assert_eq!(database("orders", Some(2)), Err(errors::ENGINE_MISSING));
-    }
-
-    #[test]
-    fn a_deletion_needs_the_name_typed_out() {
-        assert_eq!(confirmed(" orders ", "orders"), Ok(()));
-        for typed in ["", "order", "Orders", "orders-2"] {
-            assert_eq!(
-                confirmed(typed, "orders"),
-                Err(errors::DATABASE_NAME_DIFFERS),
-                "{typed}"
-            );
-        }
     }
 
     #[test]

@@ -25,7 +25,10 @@ pub(in crate::apply::network) fn attached(
     Ok(claims)
 }
 
-fn binding(claim: &HostnameClaim, node: NodeActor) -> Option<&HostnameNode> {
+pub(in crate::apply::network) fn binding(
+    claim: &HostnameClaim,
+    node: NodeActor,
+) -> Option<&HostnameNode> {
     claim
         .nodes
         .iter()
@@ -63,12 +66,33 @@ pub(in crate::apply::network) fn needs_slice(
             && binding(&claim, host.actor)
                 .and_then(|binding| binding.grant_deadline)
                 .is_some_and(|deadline| clock < deadline)
-            && challenge::addresses_for(reader, &claim, host, &[443])?.is_some()
+            && can_serve(reader, &claim, host, clock)?
         {
             return Ok(true);
         }
     }
     Ok(false)
+}
+
+fn can_serve(
+    reader: &impl Reader,
+    claim: &HostnameClaim,
+    host: &IngressHost,
+    clock: Timestamp,
+) -> Decision<bool> {
+    let tunnel = super::super::tunnel::state(reader)?;
+    if tunnel.publication(claim.route).is_some() {
+        let project = ingress::route_project(claim.route)?;
+        return Ok(
+            matches!(claim.state, HostnameState::Verified | HostnameState::Active)
+                && host.eligible(project)
+                && binding(claim, host.actor).is_some()
+                && count(reader, &RecordKey::IngressFence(host.actor))? < claim.generation
+                && ports::organisation_active(reader, project.organisation_id)?
+                && super::super::tunnel::serves(&tunnel, claim.route, host.actor, clock),
+        );
+    }
+    Ok(challenge::addresses_for(reader, claim, host, &[443])?.is_some())
 }
 
 /// Give this node's servable hostnames a source address. One project per
@@ -90,7 +114,7 @@ pub(in crate::apply::network) fn reserve(
         else {
             return Err(StoreError::Corrupt.into());
         };
-        if challenge::addresses_for(reader, &claim, host, &[443])?.is_none()
+        if !can_serve(reader, &claim, host, clock)?
             || binding(&claim, node).is_none_or(|binding| binding.attachment.is_some())
         {
             continue;
@@ -179,7 +203,7 @@ pub(in crate::apply::network) fn preparations(
     let node = host.actor;
     let mut preparations = Vec::new();
     for (claim, attachment) in attached(reader, node)? {
-        if challenge::addresses_for(reader, &claim, host, &[443])?.is_none() {
+        if !can_serve(reader, &claim, host, clock)? {
             continue;
         }
         let project = ingress::route_project(claim.route)?;
@@ -215,7 +239,24 @@ pub(in crate::apply::network) fn publication(
     node: NodeActor,
     clock: Timestamp,
 ) -> Decision<Option<IngressPublication>> {
-    let IngressRetirement { route, generation } = grant.listener;
+    publication_for(
+        reader,
+        grants,
+        grant.listener,
+        grant.project_connections,
+        node,
+        clock,
+    )
+}
+
+pub(in crate::apply::network) fn publication_for(
+    reader: &impl Reader,
+    grants: &impl EndpointGrants,
+    IngressRetirement { route, generation }: IngressRetirement,
+    project_connections: u16,
+    node: NodeActor,
+    clock: Timestamp,
+) -> Decision<Option<IngressPublication>> {
     let project = ingress::route_project(route)?;
     let claim = claim(reader, route)?.ok_or(StoreError::Corrupt)?;
     let Some(attachment) = binding(&claim, node).and_then(|binding| binding.attachment) else {
@@ -249,7 +290,7 @@ pub(in crate::apply::network) fn publication(
         assignment_id: attachment.assignment_id,
         source: attachment.address,
         source_slice_generation: attachment.slice_generation,
-        project_connections: grant.project_connections,
+        project_connections,
         backends,
     }))
 }

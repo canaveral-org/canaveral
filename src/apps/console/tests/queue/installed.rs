@@ -47,7 +47,7 @@ async fn the_queue_explains_a_request_refused_without_an_executor(cx: &mut TestA
     next_poll(cx);
     shows(cx, window, &words::waiting(queue.waiting));
     common::click(cx, window, format!("open-{id}"));
-    shows(cx, window, words::NO_LEASE);
+    shows(cx, window, "Refused");
     shows(
         cx,
         window,

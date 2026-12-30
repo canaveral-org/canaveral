@@ -93,6 +93,10 @@ pub const LOADING: &str = "Loading…";
 
 pub const ACCOUNT_SECTION: &str = "Details";
 pub const NAME: &str = "Name";
+
+pub fn row_actions(name: &str) -> String {
+    format!("More for {name}")
+}
 pub const ACCOUNT_ID: &str = "Account ID";
 pub const CREATED: &str = "Created";
 pub const OPERATOR: &str = "Operator";
@@ -356,6 +360,12 @@ pub fn no_window(error: &str) -> &'static str {
         "Canaveral Console could not open its window."
     }
 }
+
+pub const FOLLOW_LOGS: &str = "Follow";
+pub const PAUSE_FOLLOWING_LOGS: &str = "Pause following";
+pub const PAUSE_LOGS: &str = "Pause";
+pub const COPY_LOGS_COMPACT: &str = "Copy";
+pub const LOG_TIME_UNAVAILABLE: &str = "Time unavailable";
 
 #[cfg(test)]
 mod tests {

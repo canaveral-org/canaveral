@@ -16,6 +16,7 @@ use canaveral_console::{
 };
 use common::{settle, Fixture};
 use gpui_kit::{
+    px,
     test::{ElementSnapshot, TestQueryExt as _, TestWindowExt as _},
     AnyWindowHandle, App, AppContext as _, Decorations, Entity, Modifiers, Role, TestAppContext,
     Tiling, VisualTestContext, Window,
@@ -142,11 +143,16 @@ async fn a_click_goes_to_every_screen(cx: &mut TestAppContext) {
         cx.simulate_click(centre, Modifiers::none());
         cx.update(|window, cx| {
             window.render_frame(cx);
+            let route = shell.read(cx).route();
             for other in AREAS.iter().filter(|area| area.main() != Route::Account) {
-                let current = other == shell.read(cx).route().area();
-                assert_eq!(place(window, other).selected(), Some(current));
+                let current = other == route.area() && !route.is_personal();
+                assert_eq!(place(window, other).selected(), Some(current), "{route:?}");
             }
-            shell.read(cx).route()
+            assert_eq!(
+                window.find("person-menu").selected(),
+                Some(route.is_personal())
+            );
+            route
         })
     };
     for area in AREAS {
@@ -174,8 +180,8 @@ async fn the_side_bar_works_from_the_keyboard(cx: &mut TestAppContext) {
     in_shell(cx, |shell, window, cx| {
         // From the screen, walk past its tabs and the person menu to the rail.
         press(window, cx, &["shift-tab", "shift-tab", "shift-tab"]);
-        assert_eq!(focus(window), "Home");
-        press(window, cx, &["down", "down"]);
+        assert_eq!(focus(window), "Settings");
+        press(window, cx, &["home", "down", "down"]);
         assert_eq!(focus(window), "Cluster");
         assert_eq!(
             shell.read(cx).route(),
@@ -187,10 +193,10 @@ async fn the_side_bar_works_from_the_keyboard(cx: &mut TestAppContext) {
         press(window, cx, &["down", "space"]);
         assert_eq!(shell.read(cx).route(), Route::Databases);
         press(window, cx, &["home", "up", "enter"]);
-        assert_eq!(shell.read(cx).route(), Route::Home);
-        assert_eq!(focus(window), "Home", "the focus stays in place");
+        assert_eq!(shell.read(cx).route(), Route::Projects);
+        assert_eq!(focus(window), "Projects", "the focus stays in place");
         press(window, cx, &["end"]);
-        assert_eq!(focus(window), "Apps");
+        assert_eq!(focus(window), "Settings");
     })
     .await;
 }
@@ -206,7 +212,7 @@ async fn the_tabs_work_from_the_keyboard(cx: &mut TestAppContext) {
         press(window, cx, &["enter"]);
         assert_eq!(shell.read(cx).route(), Route::Appearance);
         press(window, cx, &["home", "space"]);
-        assert_eq!(shell.read(cx).route(), Route::Account);
+        assert_eq!(shell.read(cx).route(), Route::Settings);
         assert_eq!(focus(window), "Overview");
     })
     .await;
@@ -254,10 +260,10 @@ async fn tab_follows_the_reading_order(cx: &mut TestAppContext) {
         ];
         let cluster = window.find("cluster-menu").label().unwrap().to_owned();
         for expected in screen.iter().chain(MENUS).chain(&[
-            "Home",
+            text::frame::ALL_PROJECTS,
             text::frame::FIND,
             &cluster,
-            "Home",
+            "Settings",
             "Account",
             "Connection",
             text::ACCOUNT_ID,
@@ -272,7 +278,7 @@ async fn tab_follows_the_reading_order(cx: &mut TestAppContext) {
         press(window, cx, &["secondary-4", "secondary-3", "secondary-["]);
         let bar = [text::GO_TO_SIGN_IN];
         for expected in bar.iter().chain(MENUS).chain(&[
-            "Home",
+            text::frame::ALL_PROJECTS,
             text::BACK,
             text::FORWARD,
             text::frame::FIND,
@@ -289,7 +295,7 @@ async fn tab_follows_the_reading_order(cx: &mut TestAppContext) {
             text::frame::FIND,
             text::FORWARD,
             text::BACK,
-            "Home",
+            text::frame::ALL_PROJECTS,
         ]
         .into_iter()
         .chain(MENUS.iter().rev().copied())
@@ -353,7 +359,7 @@ async fn keys_still_work_when_what_had_the_focus_is_gone(cx: &mut TestAppContext
         assert_eq!(shell.read(cx).route(), Route::Nodes);
         assert_eq!(focus(window), "content");
         press(window, cx, &["secondary-6"]);
-        assert_eq!(shell.read(cx).route(), Route::Account);
+        assert_eq!(shell.read(cx).route(), Route::Settings);
     })
     .await;
 }
@@ -447,7 +453,7 @@ async fn a_screen_reader_gets_every_screen(cx: &mut TestAppContext) {
             assert!(cluster.label().unwrap().contains(text::frame::SIGNED_OUT));
             let heading = window.find("screen-title");
             assert_eq!(heading.role(), Some(Role::Heading));
-            assert_eq!(heading.label(), Some(route.area().title));
+            assert_eq!(heading.label(), Some(route.title()));
         });
     }
 }
@@ -466,7 +472,7 @@ async fn the_profile_and_setup_forms_work_from_the_keyboard(cx: &mut TestAppCont
             text::SAVE_PROFILE,
             text::CANCEL,
         ];
-        for expected in form.iter().chain(MENUS).chain(&["Home"]) {
+        for expected in form.iter().chain(MENUS).chain(&[text::frame::ALL_PROJECTS]) {
             press(window, cx, &["tab"]);
             assert_eq!(focus(window), *expected);
         }
@@ -540,7 +546,7 @@ async fn the_frame_shares_its_grid_in_a_window_at_both_text_sizes(cx: &mut TestA
     use gpui_kit::{px, size, Bounds, Pixels};
 
     let fixture = Fixture::signed_in();
-    fixture.answer_every_read(12);
+    fixture.answer_every_read(36);
     let (window, shell) = common::open(cx, fixture.connection()).await;
     settle(cx);
     let project = Route::ProjectCanvas(
@@ -590,7 +596,7 @@ async fn the_frame_shares_its_grid_in_a_window_at_both_text_sizes(cx: &mut TestA
                             == Some(&gpui_kit::ElementId::Name("navigation-icon".into()))
                     })
                     .collect();
-                assert_eq!(icons.len(), if route == project { 2 } else { 5 });
+                assert_eq!(icons.len(), if route == project { 4 } else { 7 });
                 for icon in icons {
                     close(icon.bounds().center().x, centre, "rail icon centre line");
                     close(icon.bounds().size.width, px(16. * scale), "rail icon width");
@@ -627,13 +633,7 @@ async fn the_frame_shares_its_grid_in_a_window_at_both_text_sizes(cx: &mut TestA
                 );
                 if route == project {
                     let canvas_button = bounds(text::frame::CANVAS);
-                    let settings_button = bounds(
-                        Route::Project(
-                            common::LAB.parse().unwrap(),
-                            common::PROJECT.parse().unwrap(),
-                        )
-                        .title(),
-                    );
+                    let charts_button = bounds(text::frame::CHARTS);
                     close(
                         frame.left(),
                         bounds("project-divider").left(),
@@ -660,9 +660,19 @@ async fn the_frame_shares_its_grid_in_a_window_at_both_text_sizes(cx: &mut TestA
                         "first rail button top",
                     );
                     close(
-                        canvas_button.top(),
                         bounds("canvas").top(),
-                        "rail and canvas content top",
+                        frame.top(),
+                        "canvas and work frame top",
+                    );
+                    close(
+                        bounds("canvas").bottom(),
+                        frame.bottom(),
+                        "canvas and work frame bottom",
+                    );
+                    close(
+                        bounds("canvas-actions").top(),
+                        canvas_button.top(),
+                        "rail and canvas actions top",
                     );
                     close(
                         canvas_button.size.width,
@@ -670,7 +680,7 @@ async fn the_frame_shares_its_grid_in_a_window_at_both_text_sizes(cx: &mut TestA
                         "rail button width",
                     );
                     close(
-                        settings_button.top() - canvas_button.bottom(),
+                        charts_button.top() - canvas_button.bottom(),
                         px(8. * scale),
                         "rail button gap",
                     );
@@ -702,7 +712,7 @@ async fn the_frame_shares_its_grid_in_a_window_at_both_text_sizes(cx: &mut TestA
                         .into_iter()
                         .filter(|element| element.path().last() == Some(&"navigation-label".into()))
                         .collect();
-                    assert_eq!(labels.len(), 5);
+                    assert_eq!(labels.len(), 7);
                     for label in labels {
                         close(
                             label.bounds().left(),
@@ -741,6 +751,77 @@ async fn find_works_from_the_keyboard_and_restores_focus(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
+async fn find_opens_storage_by_its_side_bar_name_or_its_contents(cx: &mut TestAppContext) {
+    use canaveral_sdk::testing::FakeResponse;
+    let fixture = Fixture::signed_in();
+    fixture.answer_every_read(12);
+    fixture
+        .api
+        .reply_by("listVolumes", |_| FakeResponse::new(200, common::volumes()));
+    let (window, shell) = common::open(cx, fixture.connection()).await;
+    settle(cx);
+
+    for query in ["Storage", "volumes", "storage volumes"] {
+        common::press(cx, window, &["secondary-k"]);
+        settle(cx);
+        type_find(cx, window, query);
+        let results = labels(cx, window, Role::ListBoxOption);
+        assert!(
+            results.iter().any(|label| label.starts_with("Databases, ")),
+            "{query}: {results:?}"
+        );
+        common::press(cx, window, &["enter"]);
+        assert_eq!(cx.update(|cx| shell.read(cx).route()), Route::Databases);
+        common::visit(cx, window, &shell, Route::Projects);
+    }
+}
+
+#[gpui_kit::test]
+async fn the_settings_tabs_turn_into_one_menu_in_a_short_narrow_window(cx: &mut TestAppContext) {
+    use gpui_kit::{px, size};
+
+    let fixture = Fixture::signed_in();
+    fixture.answer_operator();
+    fixture.answer_every_read(12);
+    let (window, shell) = common::open(cx, fixture.connection()).await;
+    cx.update(|cx| kit::text_size::set(200, cx));
+    VisualTestContext::from_window(window, cx).simulate_resize(size(px(720.), px(480.)));
+    common::visit(cx, window, &shell, Route::Settings);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("screen-views").is_some());
+    })
+    .unwrap();
+    assert!(!labels(cx, window, Role::Tab).contains(&Route::Appearance.tab().to_owned()));
+    assert!(common::spoken(cx, window).contains(&format!("Settings, {}", Route::Settings.tab())));
+    common::choose(cx, window, "screen-views", Route::Appearance.tab());
+    assert_eq!(cx.update(|cx| shell.read(cx).route()), Route::Appearance);
+
+    cx.update(|cx| kit::text_size::set(100, cx));
+    VisualTestContext::from_window(window, cx).simulate_resize(size(px(1280.), px(800.)));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("screen-views").is_none());
+    })
+    .unwrap();
+    assert!(labels(cx, window, Role::Tab).contains(&Route::Appearance.tab().to_owned()));
+
+    let lab = common::LAB.parse().unwrap();
+    let project = common::PROJECT.parse().unwrap();
+    common::visit(cx, window, &shell, Route::Project(lab, project));
+    cx.update(|cx| kit::text_size::set(200, cx));
+    VisualTestContext::from_window(window, cx).simulate_resize(size(px(720.), px(480.)));
+    common::choose(cx, window, "settings-index", "People");
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let access = window.find("grant-access");
+        assert!(access.visible());
+        assert!(access.bounds().top() <= window.viewport_size().height);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 async fn the_cluster_menu_switches_and_opens_the_existing_connection_form(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_out();
     fixture.save_profile("workshop", "https://workshop.example");
@@ -758,7 +839,32 @@ async fn the_cluster_menu_switches_and_opens_the_existing_connection_form(cx: &m
     );
     common::choose(cx, window, "cluster-menu", text::frame::CONNECT_ANOTHER);
     assert_eq!(cx.update(|cx| shell.read(cx).route()), Route::Connection);
-    assert_eq!(common::focused(cx, window), text::PROFILE_NAME);
+    assert_eq!(common::focused(cx, window), text::start::LINK);
+}
+
+#[gpui_kit::test]
+async fn connecting_to_another_cluster_shows_the_focused_field_at_large_text(
+    cx: &mut TestAppContext,
+) {
+    use gpui_kit::{px, size};
+
+    let fixture = Fixture::signed_in();
+    fixture.answer_every_read(12);
+    let (window, shell) = common::open(cx, fixture.connection()).await;
+    cx.update(|cx| kit::text_size::set(200, cx));
+    VisualTestContext::from_window(window, cx).simulate_resize(size(px(720.), px(480.)));
+    common::visit(cx, window, &shell, Route::Projects);
+    common::choose(cx, window, "cluster-menu", text::frame::CONNECT_ANOTHER);
+    assert_eq!(cx.update(|cx| shell.read(cx).route()), Route::Connection);
+    assert_eq!(common::focused(cx, window), text::start::LINK);
+    settle(cx);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let field = window.find_by_label(text::start::LINK);
+        assert!(field.visible());
+        assert!(field.bounds().bottom() <= window.viewport_size().height);
+    })
+    .unwrap();
 }
 
 #[gpui_kit::test]
@@ -786,7 +892,9 @@ async fn the_project_name_opens_another_project_or_all_projects(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
-async fn find_uses_the_signed_in_projects_and_says_when_a_list_is_refused(cx: &mut TestAppContext) {
+async fn find_uses_the_signed_in_projects_and_takes_a_refusal_as_an_answer(
+    cx: &mut TestAppContext,
+) {
     use canaveral_sdk::testing::FakeResponse;
     let fixture = Fixture::signed_in();
     fixture
@@ -797,9 +905,12 @@ async fn find_uses_the_signed_in_projects_and_says_when_a_list_is_refused(cx: &m
     settle(cx);
     common::press(cx, window, &["secondary-k"]);
     settle(cx);
-    assert!(common::spoken(cx, window).contains(text::frame::INCOMPLETE));
+    // Someone who may not see the databases gets everything that is theirs.
+    assert!(common::operations(&fixture).contains(&"listDatabases".to_owned()));
+    assert!(!common::spoken(cx, window).contains(text::frame::INCOMPLETE));
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
+        assert!(window.try_find("retry-find").is_none());
         window.input("éxample do", cx);
     })
     .unwrap();
@@ -959,7 +1070,7 @@ async fn the_frame_menus_anchor_to_the_button_and_escape_restores_focus(cx: &mut
     settle(cx);
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(window.find("person-menu").selected(), Some(true));
+        assert_eq!(window.find("person-menu").selected(), Some(false));
     })
     .unwrap();
 
@@ -1155,7 +1266,7 @@ async fn a_late_project_list_cannot_reopen_a_closed_menu(cx: &mut TestAppContext
 async fn the_rail_tooltip_starts_clear_of_the_icon_and_focus_ring(cx: &mut TestAppContext) {
     use gpui_kit::{px, size};
     let fixture = Fixture::signed_in();
-    fixture.answer_every_read(6);
+    fixture.answer_every_read(18);
     let (window, shell) = common::open(cx, fixture.connection()).await;
     settle(cx);
     common::visit(
@@ -1215,6 +1326,42 @@ async fn the_fifth_shortcut_opens_apps(cx: &mut TestAppContext) {
     let (window, shell) = open(cx).await;
     common::press(cx, window, &["secondary-5"]);
     assert_eq!(cx.update(|cx| shell.read(cx).route()), Route::Dashboard);
+}
+
+#[gpui_kit::test]
+async fn the_settings_use_and_people_shortcuts_follow_the_sidebar(cx: &mut TestAppContext) {
+    for operator in [true, false] {
+        let fixture = Fixture::signed_in();
+        if !operator {
+            fixture.answer_me();
+        }
+        fixture.answer_every_read(12);
+        let (window, shell) = common::open(cx, fixture.connection()).await;
+        settle(cx);
+        let settings = if operator {
+            Route::Settings
+        } else {
+            Route::Account
+        };
+        let usage = if operator {
+            Route::Placement
+        } else {
+            Route::Limits
+        };
+        for (key, route) in [
+            ("secondary-6", settings),
+            ("secondary-7", usage),
+            ("secondary-8", Route::Organisations),
+        ] {
+            common::press(cx, window, &[key]);
+            assert_eq!(cx.update(|cx| shell.read(cx).route()), route);
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                assert_eq!(place(window, route.area()).selected(), Some(true));
+            })
+            .unwrap();
+        }
+    }
 }
 
 #[gpui_kit::test]
@@ -1430,9 +1577,12 @@ async fn a_late_find_answer_from_an_old_profile_is_ignored(cx: &mut TestAppConte
     type_find(cx, window, "example website");
     pause(cx, 300);
     assert!(labels(cx, window, Role::ListBoxOption).is_empty());
-    assert!(common::spoken(cx, window).contains(text::frame::NO_RESULTS));
+    assert!(common::spoken(cx, window).contains(&text::frame::no_results("example website")));
     let now = times(&fixture, "listProjects");
     assert_eq!(now, read, "the lists of this profile are new");
+    common::click(cx, window, "clear-find");
+    assert_eq!(common::focused(cx, window), text::frame::FIND);
+    assert!(!labels(cx, window, Role::ListBoxOption).is_empty());
 }
 
 #[gpui_kit::test]
@@ -1592,7 +1742,10 @@ async fn find_reads_again_before_it_says_that_nothing_is_there(cx: &mut TestAppC
     type_find(cx, window, "just-made");
     let tree = common::spoken(cx, window);
     assert!(tree.contains(text::frame::READING), "{tree}");
-    assert!(!tree.contains(text::frame::NO_RESULTS), "{tree}");
+    assert!(
+        !tree.contains(&text::frame::no_results("just-made")),
+        "{tree}"
+    );
     pause(cx, 300);
     let again = count();
     assert!(again > first, "it looks again");
@@ -1602,12 +1755,15 @@ async fn find_reads_again_before_it_says_that_nothing_is_there(cx: &mut TestAppC
     common::press(cx, window, &["secondary-a"]);
     type_find(cx, window, "no-such-thing");
     pause(cx, 300);
-    assert!(common::spoken(cx, window).contains(text::frame::NO_RESULTS));
+    assert!(common::spoken(cx, window).contains(&text::frame::no_results("no-such-thing")));
     assert_eq!(count(), again);
     // What was said stays said, also when the lists grow old.
     pause(cx, 6_000);
     let tree = common::spoken(cx, window);
-    assert!(tree.contains(text::frame::NO_RESULTS), "{tree}");
+    assert!(
+        tree.contains(&text::frame::no_results("no-such-thing")),
+        "{tree}"
+    );
     assert!(!tree.contains(text::frame::READING), "{tree}");
 }
 
@@ -1643,7 +1799,10 @@ async fn find_looks_again_after_a_late_answer_and_asks_for_nothing_twice(cx: &mu
     wait(cx, 6_000);
     let tree = common::spoken(cx, window);
     assert!(tree.contains(text::frame::READING), "{tree}");
-    assert!(!tree.contains(text::frame::NO_RESULTS), "{tree}");
+    assert!(
+        !tree.contains(&text::frame::no_results("just-made")),
+        "{tree}"
+    );
     let asked = times(&fixture, "listNodes");
     assert_eq!(asked, nodes + 1, "its answer is on its way");
     assert_eq!(times(&fixture, "listServices"), first);
@@ -1660,7 +1819,9 @@ async fn find_looks_again_after_a_late_answer_and_asks_for_nothing_twice(cx: &mu
 }
 
 #[gpui_kit::test]
-async fn service_logs_keep_the_service_heading_at_both_heights(cx: &mut TestAppContext) {
+async fn a_service_keeps_its_heading_in_place_on_every_tab_and_at_both_heights(
+    cx: &mut TestAppContext,
+) {
     use canaveral_sdk::testing::FakeResponse;
     use gpui_kit::{px, size};
     let fixture = Fixture::signed_in();
@@ -1690,7 +1851,28 @@ async fn service_logs_keep_the_service_heading_at_both_heights(cx: &mut TestAppC
         );
     })
     .unwrap();
-    common::click(cx, window, "Logs");
+    // The heading keeps its place in the frame on every tab: a mark at the
+    // left line of the tabs, and the name after it.
+    let mut places = Vec::new();
+    for tab in ["Variables", "Metrics", "Settings", "Deployments", "Logs"] {
+        common::click(cx, window, tab);
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let panel = window.find("service-panel").bounds();
+            let mark = window.find("panel-kind").bounds();
+            assert_eq!(panel.left(), window.find("main").bounds().left(), "{tab}");
+            assert_eq!(panel.right(), window.find("main").bounds().right(), "{tab}");
+            assert_eq!(mark.left(), panel.left() + px(24.), "{tab}");
+            assert_eq!(
+                mark.left(),
+                window.find("Deployments").bounds().left(),
+                "{tab}"
+            );
+            places.push(window.find("screen-title").bounds());
+        })
+        .unwrap();
+    }
+    assert!(places.iter().all(|place| *place == places[0]), "{places:?}");
     for height in [688., 280.] {
         VisualTestContext::from_window(window, cx).simulate_resize(size(px(1056.), px(height)));
         cx.update_window(window, |_, window, cx| {
@@ -1698,8 +1880,12 @@ async fn service_logs_keep_the_service_heading_at_both_heights(cx: &mut TestAppC
             let heading = window.find("screen-title");
             assert_eq!(heading.label(), Some(name.as_str()));
             assert_eq!(heading.role(), Some(Role::Heading));
-            let project = window.find("project-name");
-            assert_eq!(heading.bounds().left(), project.bounds().left());
+            // The mark stays on the line of the tabs, also where it is smaller.
+            let mark = window.find("panel-kind").bounds();
+            let main = window.find("main").bounds();
+            assert_eq!(mark.left(), main.left() + px(24.), "{height}");
+            assert_eq!(mark.left(), window.find("Deployments").bounds().left());
+            assert!(heading.bounds().left() > mark.right(), "{height}");
             if height == 280. {
                 assert!(heading.bounds().size.height <= px(24.));
             }
@@ -2334,7 +2520,7 @@ async fn reopening_find_reuses_a_refused_project_read(cx: &mut TestAppContext) {
             .count()
     };
     common::press(cx, window, &["secondary-k"]);
-    assert!(common::spoken(cx, window).contains(text::frame::INCOMPLETE));
+    assert!(!common::spoken(cx, window).contains(text::frame::INCOMPLETE));
     let first = reads();
     assert!(first >= 2);
     common::press(cx, window, &["escape", "secondary-k"]);
@@ -2360,4 +2546,124 @@ async fn a_heading_action_stays_on_the_right_when_controls_wrap(cx: &mut TestApp
         assert_eq!(action.right(), main.right() - px(48.));
     })
     .unwrap();
+}
+
+#[gpui_kit::test]
+async fn resource_lists_share_their_columns_and_the_title_at_both_text_sizes(
+    cx: &mut TestAppContext,
+) {
+    use gpui_kit::{px, size};
+
+    let fixture = Fixture::signed_in();
+    fixture.answer_every_read(20);
+    let (window, shell) = common::open(cx, fixture.connection()).await;
+    for percent in [100, 200] {
+        let scale = f32::from(percent) / 100.;
+        cx.update(|cx| kit::text_size::set(percent, cx));
+        VisualTestContext::from_window(window, cx)
+            .simulate_resize(size(px(1058. * scale), px(690. * scale)));
+        for (route, list, action) in [
+            (Route::Projects, "concerns", Some("new-project")),
+            (Route::Services, "services", Some("new-service")),
+            (Route::VirtualMachines, "vms", Some("new-vm")),
+            (Route::Routes, "routes", Some("new-route")),
+            (Route::Databases, "databases", Some("new-database")),
+            (Route::Queue, "requests", None),
+            (
+                Route::Organisations,
+                "organisations",
+                Some("new-organisation"),
+            ),
+        ] {
+            common::visit(cx, window, &shell, route);
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                let left = window.find("screen-title").bounds().left();
+                let bounds = window.find(list).bounds();
+                assert_eq!(bounds.left(), left, "{route:?} at {percent}%");
+                let scope = gpui_kit::ElementId::from(list);
+                let elements = window.elements();
+                let column_bounds = |column| {
+                    let column = gpui_kit::ElementId::from(column);
+                    elements
+                        .iter()
+                        .filter(|element| {
+                            element.path().last() == Some(&column)
+                                && element.path().contains(&scope)
+                        })
+                        .map(|element| element.bounds())
+                        .collect::<Vec<_>>()
+                };
+                let icons = column_bounds("row-icon");
+                assert!(!icons.is_empty(), "{route:?} at {percent}%");
+                assert!(
+                    icons.iter().all(|icon| icon.left() == left),
+                    "{route:?} at {percent}%"
+                );
+                for column in ["row-state-column", "row-actions-column"] {
+                    let rows = column_bounds(column);
+                    assert!(!rows.is_empty(), "{route:?} at {percent}%");
+                    assert!(
+                        rows.windows(2)
+                            .all(|pair| pair[0].right() == pair[1].right()),
+                        "{route:?} at {percent}%: {rows:?}"
+                    );
+                }
+                assert!(
+                    column_bounds("row-actions-column")
+                        .iter()
+                        .all(|row| row.right() == bounds.right()),
+                    "{route:?} at {percent}%"
+                );
+                if let Some(action) = action {
+                    assert_eq!(
+                        window.find(action).bounds().right(),
+                        bounds.right(),
+                        "{route:?} at {percent}%"
+                    );
+                }
+            })
+            .unwrap();
+        }
+    }
+}
+
+#[gpui_kit::test]
+async fn page_titles_and_primary_actions_fit_at_the_largest_text(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_every_read(12);
+    let (window, shell) = common::open(cx, fixture.connection()).await;
+    cx.update(|cx| kit::text_size::set(200, cx));
+    let smallest = window_options().window_min_size.unwrap();
+    VisualTestContext::from_window(window, cx).simulate_resize(smallest);
+    for (route, action) in [
+        (Route::Projects, "new-project"),
+        (Route::VirtualMachines, "new-vm"),
+        (Route::Routes, "new-route"),
+        (Route::Databases, "new-database"),
+        (Route::Organisations, "new-organisation"),
+    ] {
+        common::visit(cx, window, &shell, route);
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let heading = window.find("screen-title");
+            let title = heading.bounds();
+            let row = window.find("page-heading").bounds();
+            let control = window.find(action).bounds();
+            assert!(heading.label().is_some_and(|label| !label.is_empty()));
+            assert!(title.size.width > title.size.height, "{route:?}: {title:?}");
+            assert!(control.right() <= smallest.width, "{route:?}: {control:?}");
+            assert!(
+                control.bottom() <= smallest.height,
+                "{route:?}: {control:?}"
+            );
+            assert!((control.right() - row.right()).abs() <= px(1.), "{route:?}");
+            if control.top() >= title.bottom() {
+                assert!((control.left() - row.left()).abs() <= px(1.), "{route:?}");
+            } else {
+                assert!(control.left() > title.left(), "{route:?}");
+            }
+        })
+        .unwrap();
+    }
 }

@@ -24,7 +24,7 @@ pub enum Where {
     Unsaid,
 }
 
-fn place(copy: &Copy) -> Where {
+pub(in crate::service_panel) fn place(copy: &Copy) -> Where {
     match (copy.node, &copy.state) {
         (Some(node), _) => Where::Node(node),
         (

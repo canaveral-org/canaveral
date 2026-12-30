@@ -1,6 +1,7 @@
 //! The mark of how something does. Each tone has a shape of its own, so that it
 //! does not depend on its colour.
 
+use super::measure;
 use gpui_kit::{
     canvas, point, px, App, Hsla, IntoElement, PathBuilder, Pixels, Point, Styled as _, Window,
 };
@@ -23,7 +24,7 @@ pub fn mark(tone: Tone, size: f32) -> impl IntoElement {
 }
 
 /// The same mark in the colour of another palette, such as in a preview.
-pub fn mark_in(tone: Tone, size: f32, color: Hsla) -> impl IntoElement {
+pub(crate) fn mark_in(tone: Tone, size: f32, color: Hsla) -> impl IntoElement {
     drawn(size, move |center, radius, window, _| {
         draw(tone, center, radius, color, window);
     })
@@ -57,7 +58,7 @@ pub fn draw(tone: Tone, center: Point<Pixels>, radius: f32, color: Hsla, window:
             paint::ring(center, radius, line(radius), color, window);
             let round = point(px(radius), px(radius));
             path.move_to(at(0., -1.));
-            path.arc_to(round, px(0.), false, false, at(0., 1.));
+            path.arc_to(round, measure::ORIGIN, false, false, at(0., 1.));
             path.close();
         }
         Tone::Warning => path.add_polygon(&[at(0., -1.1), at(1.2, 1.), at(-1.2, 1.)], true),

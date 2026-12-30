@@ -1,5 +1,7 @@
 //! Coupled persistent and replication formats.
 //!
+//! Schema 99 gates provider-managed hostname state and its leader commands.
+//!
 //! Schema 98 gates replacing the copies of a service one by one. Earlier readers
 //! do not know which copies still run earlier settings and would stop them at once.
 //! A move records whether it uses rollout rules. A move without that flag keeps
@@ -142,13 +144,21 @@
 //! entry alone decides, so voters that applied different prefixes before the
 //! upgrade still agree. Older entries are read as they are, so the log keeps
 //! its format number.
-pub(crate) const SCHEMA_VERSION: u32 = 98;
+pub(crate) const SCHEMA_VERSION: u32 = 99;
 pub(crate) const RAFT_FORMAT: u32 = 47;
-pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP86";
+pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP87";
 pub(crate) const FRAME_MAGIC: &[u8; 4] = b"CNVV";
-pub(crate) const ALPN: &[u8] = b"canaveral-store/74";
+pub(crate) const ALPN: &[u8] = b"canaveral-store/75";
 /// The same protocol, offered by a peer that supports protected VM dispatch.
-pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/74-vm-dispatch";
+pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/75-vm-dispatch";
+
+#[cfg(test)]
+pub(crate) mod before_tunnels {
+    pub(crate) const SCHEMA_VERSION: u32 = 98;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP86";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/74";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/74-vm-dispatch";
+}
 
 #[cfg(test)]
 pub(crate) mod before_service_rollouts {

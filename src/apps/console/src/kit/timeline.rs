@@ -1,7 +1,8 @@
 //! What something used over time, against the most that it may use.
 
+use super::measure;
 use gpui_kit::{
-    canvas, component::ActiveTheme as _, div, point, px, App, Bounds, ElementId, Hsla,
+    canvas, component::ActiveTheme as _, div, point, App, Bounds, ElementId, Hsla,
     InteractiveElement as _, IntoElement, ParentElement as _, PathBuilder, Pixels, Role,
     SharedString, StatefulInteractiveElement as _, Styled as _, Window,
 };
@@ -14,35 +15,74 @@ pub struct Line {
     pub first: bool,
 }
 
-const LIMIT: [f32; 2] = [4., 3.];
-
 /// Lines over time. `limit` is the height of the most that may be used, drawn
 /// as a dashed line. `name` says in words what the chart shows.
 pub fn timeline(
     id: impl Into<ElementId>,
     name: impl Into<SharedString>,
+    lines: Vec<Line>,
+    limit: Option<f32>,
+    color: Hsla,
+    cx: &App,
+) -> impl IntoElement {
+    plot(id, name, lines, limit, color, false, cx)
+}
+
+/// A timeline that needs a full plot only when its values vary above zero.
+pub(crate) fn compact_timeline(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    lines: Vec<Line>,
+    limit: Option<f32>,
+    color: Hsla,
+    cx: &App,
+) -> impl IntoElement {
+    plot(id, name, lines, limit, color, true, cx)
+}
+
+fn plot(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
     mut lines: Vec<Line>,
     limit: Option<f32>,
     color: Hsla,
+    compact_flat: bool,
     cx: &App,
 ) -> impl IntoElement {
     // The line that matters is painted last, over the others.
     lines.sort_by_key(|line| line.first);
     let quiet = cx.theme().muted_foreground;
     let pale = super::system::contrast(cx).line(0.4);
+    let name = name.into();
+    let label = if limit.is_some() {
+        format!("{name}. Dashed line: limit").into()
+    } else {
+        name
+    };
+    let flat = compact_flat
+        && limit.is_none()
+        && lines
+            .iter()
+            .flat_map(|line| line.parts.iter().flatten())
+            .all(|(_, value)| *value == 0.);
     div()
         .id(id)
+        .relative()
         .role(Role::Image)
-        .aria_label(name)
+        .aria_label(label)
         .w_full()
-        .h(super::points(56.))
+        .h(if flat {
+            measure::SM
+        } else {
+            measure::PLOT_HEIGHT
+        })
         .child(
             canvas(
                 |_, _, _| (),
                 move |bounds, (), window, _| {
                     across(bounds, 0., quiet.opacity(pale), &[], window);
                     if let Some(limit) = limit {
-                        across(bounds, limit, quiet, &LIMIT, window);
+                        across(bounds, limit, quiet, &measure::LIMIT_DASHES, window);
                     }
                     for line in &lines {
                         let color = if line.first {
@@ -56,33 +96,32 @@ pub fn timeline(
             )
             .size_full(),
         )
-}
-
-/// A short piece of the line that shows a limit, for beside its name.
-pub fn limit_mark(cx: &App) -> impl IntoElement {
-    let quiet = cx.theme().muted_foreground;
-    let mark = move |bounds, (), window: &mut Window, _: &mut App| {
-        across(bounds, 0.5, quiet, &LIMIT, window);
-    };
-    div()
-        .flex_none()
-        .w(super::points(18.))
-        .h(super::points(8.))
-        .child(canvas(|_, _, _| (), mark).size_full())
+        .children(limit.map(|limit| {
+            div()
+                .id("chart-limit")
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom(gpui_kit::relative(limit.clamp(0., 1.)))
+                .h(measure::SM)
+                .tooltip(move |window, cx| {
+                    gpui_kit::component::tooltip::Tooltip::new("Limit").build(window, cx)
+                })
+        }))
 }
 
 /// Half of the thickest line, which stays inside the chart at both ends.
-const EDGE: Pixels = px(1.);
+const EDGE: Pixels = measure::EDGE;
 
 fn height(bounds: Bounds<Pixels>, share: f32) -> Pixels {
     let room = bounds.size.height - EDGE * 2.;
     bounds.bottom() - EDGE - room * share.clamp(0., 1.)
 }
 
-fn across(bounds: Bounds<Pixels>, share: f32, color: Hsla, dashes: &[f32], window: &mut Window) {
-    let mut path = PathBuilder::stroke(px(1.));
+fn across(bounds: Bounds<Pixels>, share: f32, color: Hsla, dashes: &[Pixels], window: &mut Window) {
+    let mut path = PathBuilder::stroke(measure::EDGE);
     if !dashes.is_empty() {
-        path = path.dash_array(&dashes.iter().map(|dash| px(*dash)).collect::<Vec<_>>());
+        path = path.dash_array(dashes);
     }
     let y = height(bounds, share);
     path.move_to(point(bounds.left(), y));
@@ -93,7 +132,7 @@ fn across(bounds: Bounds<Pixels>, share: f32, color: Hsla, dashes: &[f32], windo
 }
 
 fn paint(bounds: Bounds<Pixels>, line: &Line, color: Hsla, window: &mut Window) {
-    let mut stroke = PathBuilder::stroke(px(1.5));
+    let mut stroke = PathBuilder::stroke(measure::STROKE);
     let mut area = PathBuilder::fill();
     for part in &line.parts {
         let mut places: Vec<_> = part
@@ -105,8 +144,11 @@ fn paint(bounds: Bounds<Pixels>, line: &Line, color: Hsla, window: &mut Window) 
             .collect();
         // One value alone is a short dash, so that it is seen.
         if let [alone] = places[..] {
-            let left = (alone.x - px(2.)).max(bounds.left());
-            places = vec![point(left, alone.y), point(left + px(2.), alone.y)];
+            let left = (alone.x - measure::DOUBLE_EDGE).max(bounds.left());
+            places = vec![
+                point(left, alone.y),
+                point(left + measure::DOUBLE_EDGE, alone.y),
+            ];
         }
         let [start, rest @ ..] = &places[..] else {
             continue;
@@ -124,7 +166,7 @@ fn paint(bounds: Bounds<Pixels>, line: &Line, color: Hsla, window: &mut Window) 
     }
     if line.first {
         if let Ok(area) = area.build() {
-            window.paint_path(area, color.opacity(0.16));
+            window.paint_path(area, color.opacity(measure::TIMELINE_FILL));
         }
     }
     if let Ok(stroke) = stroke.build() {

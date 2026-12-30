@@ -59,7 +59,7 @@ async fn the_map_says_how_full_each_machine_is_and_what_runs_there(cx: &mut Test
             "render, 2 copies. No machine has enough room left.",
             // A virtual machine is on its machine too.
             "Runs api, has a problem; example-builder, virtual machine, healthy",
-            "1 machine is away · 1 app needs attention · 1 app waits for a machine",
+            "1 machine is away · 1 app needs attention · render: no machine has enough room left",
         ],
     );
     // A machine opens with the keyboard as well as with a click.

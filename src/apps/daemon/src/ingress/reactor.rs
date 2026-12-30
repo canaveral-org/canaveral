@@ -80,6 +80,7 @@ pub(super) async fn run(
             update = updates.recv() => {
                 let Some(update) = update else { break };
                 match update {
+                    Update::EnableTunnel { directory } => current.tunnel.enable(directory),
                     Update::HttpsStatus { result } => {
                         let _ = result.send(current.https.status());
                     }
@@ -262,6 +263,23 @@ impl Working {
             self.listeners.insert(key, task);
         }
         let mut report = self.report(withdrawals);
+        for (listener, state) in &mut report.hostnames {
+            let ready = policy.publications.get(&listener.route).is_some_and(|row| {
+                row.backends.iter().any(|&backend| {
+                    policy.accepts(
+                        self.clock.as_ref(),
+                        StreamKey {
+                            route: listener.route,
+                            generation: listener.generation,
+                            backend,
+                        },
+                    )
+                })
+            });
+            if !ready {
+                *state = IngressRuntimeState::NoReadyReplica;
+            }
+        }
         report.hostnames.extend(self.https.states());
         let shown: BTreeSet<_> = report
             .hostnames

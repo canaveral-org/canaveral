@@ -80,6 +80,8 @@ pub use nodes::{
     set_draining, set_node_defaults, Membership,
 };
 pub use outlines::{project_lists, Look, ProjectLists};
+pub(crate) use permanent::change_canvas_service;
+pub(crate) use permanent::link_canvas_address;
 pub use permanent::{
     change_volumes, create_from_json, create_route, create_service, create_vm, delete,
     edit_container, edit_from_json, edit_route, edit_secrets, edit_size, edit_vm, edit_volumes,

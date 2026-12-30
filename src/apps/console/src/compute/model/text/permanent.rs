@@ -9,6 +9,7 @@ use canaveral_sdk::types::{
 };
 
 use super::nodes;
+use crate::model::format;
 
 pub const ORGANISATION: &str = "Organisation";
 pub const PROJECT: &str = "Project";
@@ -29,6 +30,9 @@ pub const CREATE: &str = "Create";
 pub const NEW_JSON: &str = "New from JSON";
 pub const EDIT: &str = "Edit";
 pub const EDIT_JSON: &str = "Edit as JSON";
+pub const EDIT_TEXT: &str = "Edit as text";
+pub const WHO_MANAGES: &str = "Who manages it";
+pub const REMOVE: &str = "Remove";
 pub const SAVE: &str = "Save";
 pub const SPEC_JSON: &str = "Description, as JSON";
 pub const NEW_JSON_INTRO: &str =
@@ -66,6 +70,20 @@ pub fn state(state: &PermanentState) -> String {
         PermanentState::Deleting => "Being deleted".into(),
         PermanentState::Unknown(other) => format!("Other state ({other})"),
     }
+}
+
+pub(crate) fn size_summary(size: &ResourceAmounts) -> String {
+    [
+        (size.cpu_millicores != 0).then(|| format::cpu(size.cpu_millicores)),
+        (size.memory_bytes != 0).then(|| format!("{} memory", format::bytes(size.memory_bytes))),
+        (size.disk_bytes != 0).then(|| format!("{} disk", format::bytes(size.disk_bytes))),
+        (size.gpu_memory_bytes != 0)
+            .then(|| format!("{} GPU memory", format::bytes(size.gpu_memory_bytes))),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" · ")
 }
 
 /// What manages a resource and, only when it happened, what else changed it.
@@ -257,12 +275,16 @@ pub fn placement(conditions: &[PermanentCondition], observed: &[PermanentReplica
 
 /// Amounts of CPU, memory, disk and GPU memory.
 pub fn amounts(amounts: &PermanentResourceAmounts) -> String {
-    nodes::amounts(&ResourceAmounts {
+    nodes::amounts(&resources(amounts))
+}
+
+pub(crate) fn resources(amounts: &PermanentResourceAmounts) -> ResourceAmounts {
+    ResourceAmounts {
         cpu_millicores: amounts.cpu_millicores,
         memory_bytes: amounts.memory_bytes,
         disk_bytes: amounts.disk_bytes,
         gpu_memory_bytes: amounts.gpu_memory_bytes,
-    })
+    }
 }
 
 pub fn edit_name(name: &str) -> String {

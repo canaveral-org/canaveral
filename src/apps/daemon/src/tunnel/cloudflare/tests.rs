@@ -11,11 +11,11 @@ use std::sync::{Arc, Mutex};
 use tokio::{net::TcpListener, task::JoinHandle};
 use transport::Client;
 
-const ACCOUNT: &str = "11111111111111111111111111111111";
-const ZONE: &str = "22222222222222222222222222222222";
+pub(crate) const ACCOUNT: &str = "11111111111111111111111111111111";
+pub(crate) const ZONE: &str = "22222222222222222222222222222222";
 const RECORD: &str = "33333333333333333333333333333333";
 const HOST: &str = "app.example.com";
-const KEY: &str = "fixture-provider-key";
+pub(crate) const KEY: &str = "fixture-provider-key";
 const TOKEN: &str = "fixture-connector-token";
 
 #[derive(Default)]
@@ -27,21 +27,24 @@ struct StandIn {
     null_connections: bool,
     routes: Option<Value>,
     connections: usize,
+    rotation: Option<[u8; 32]>,
+    rotations: usize,
     lose: Option<Method>,
-    limited: bool,
+    retry_after: Option<u64>,
     readonly: bool,
     created: usize,
     calls: Vec<String>,
 }
 
-struct Fixture {
+pub(crate) struct Fixture {
     state: Arc<Mutex<StandIn>>,
     provider: Cloudflare,
     server: JoinHandle<()>,
+    base: String,
 }
 
 impl Fixture {
-    async fn up() -> Self {
+    pub(crate) async fn up() -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}/client/v4", listener.local_addr().unwrap());
         let state = Arc::new(Mutex::new(StandIn::default()));
@@ -53,12 +56,34 @@ impl Fixture {
             state,
             server,
             provider: Cloudflare {
-                api: Client::fixture(base, Zeroizing::new(KEY.into())),
+                api: Client::fixture(base.clone(), Zeroizing::new(KEY.into())),
                 account: ACCOUNT.into(),
                 zone: ZONE.into(),
                 key_kind: KeyKind::Account,
             },
+            base,
         }
+    }
+
+    pub(crate) fn client(
+        &self,
+        account: &canaveral_domain::tunnel::TunnelAccount,
+        key: Zeroizing<String>,
+    ) -> Result<Cloudflare, Error> {
+        Ok(Cloudflare {
+            api: Client::fixture(self.base.clone(), key),
+            account: account.account_id.clone(),
+            zone: account.zone_id.clone(),
+            key_kind: KeyKind::Account,
+        })
+    }
+
+    pub(crate) fn names_at_provider(&self) -> (Value, Value) {
+        let state = self.state.lock().unwrap();
+        (
+            state.routes.clone().unwrap_or_default(),
+            state.record.clone().unwrap_or_default(),
+        )
     }
 
     fn change(&self, f: impl FnOnce(&mut StandIn)) {
@@ -101,11 +126,11 @@ async fn simulate(
     if parts.headers["authorization"].as_bytes() != format!("Bearer {KEY}").as_bytes() {
         return reject(StatusCode::UNAUTHORIZED);
     }
-    if std::mem::take(&mut state.limited) {
+    if let Some(seconds) = state.retry_after.take() {
         let mut response = reject(StatusCode::TOO_MANY_REQUESTS);
         response
             .headers_mut()
-            .insert("retry-after", "19".parse().unwrap());
+            .insert("retry-after", seconds.to_string().parse().unwrap());
         return response;
     }
     if state.readonly && method != Method::GET {
@@ -119,7 +144,7 @@ async fn simulate(
         if path == format!("/accounts/{ACCOUNT}/tokens/verify") || path == "/user/tokens/verify" {
             json!({ "status": "active" })
         } else if path == format!("/zones/{ZONE}") {
-            json!({ "name": "example.com" })
+            json!({ "name": "example.com", "account": { "id": ACCOUNT } })
         } else if path == tunnels && method == Method::GET {
             json!(state
                 .tunnel
@@ -139,6 +164,28 @@ async fn simulate(
                 return reject(StatusCode::NOT_FOUND);
             };
             tunnel.clone()
+        } else if path == managed && method == Method::PATCH {
+            let Some(tunnel) = &state.tunnel else {
+                return reject(StatusCode::NOT_FOUND);
+            };
+            let tunnel = tunnel.clone();
+            let Some(secret) = body["tunnel_secret"]
+                .as_str()
+                .and_then(|value| STANDARD.decode(value).ok())
+            else {
+                return reject(StatusCode::BAD_REQUEST);
+            };
+            if secret.len() != 32 {
+                return reject(StatusCode::BAD_REQUEST);
+            }
+            let fingerprint: [u8; 32] = ring::digest::digest(&ring::digest::SHA256, &secret)
+                .as_ref()
+                .try_into()
+                .unwrap();
+            if state.rotation.replace(fingerprint) != Some(fingerprint) {
+                state.rotations += 1;
+            }
+            tunnel
         } else if path == managed && method == Method::DELETE {
             if state.connections != 0 {
                 return reject(StatusCode::BAD_REQUEST);
@@ -300,15 +347,17 @@ async fn reports_retry_and_key_actions_and_waits_for_connections() {
     let provider = &fixture.provider;
     provider.check_key().await.unwrap();
     let mut tunnel = intent();
-    fixture.change(|state| state.limited = true);
-    assert_eq!(
-        provider
-            .ensure_tunnel(&tunnel)
-            .await
-            .unwrap_err()
-            .retry_after(),
-        Some(std::time::Duration::from_secs(19))
-    );
+    for (header, expected) in [(19, 19), (u64::MAX, 600)] {
+        fixture.change(|state| state.retry_after = Some(header));
+        assert_eq!(
+            provider
+                .ensure_tunnel(&tunnel)
+                .await
+                .unwrap_err()
+                .retry_after(),
+            Some(std::time::Duration::from_secs(expected))
+        );
+    }
     fixture.change(|state| state.readonly = true);
     let error = provider.ensure_tunnel(&tunnel).await.unwrap_err();
     assert_eq!(error, Error::KeyDenied);
@@ -449,4 +498,30 @@ async fn null_connections_allow_tunnel_removal() {
     fixture.change(|state| state.null_connections = true);
     assert!(!provider.has_connections(&tunnel).await.unwrap());
     provider.remove_tunnel(&tunnel).await.unwrap();
+}
+
+#[tokio::test]
+async fn rotation_retries_the_same_secret_and_disconnects_earlier_replicas() {
+    let fixture = Fixture::up().await;
+    let provider = &fixture.provider;
+    let mut tunnel = intent();
+    tunnel.id = Some(provider.ensure_tunnel(&tunnel).await.unwrap());
+    fixture.change(|state| {
+        state.connections = 2;
+        state.lose = Some(Method::PATCH);
+    });
+    let secret = Zeroizing::new([7; 32]);
+    assert!(matches!(
+        provider.rotate_token(&tunnel, &secret).await,
+        Err(Error::Unavailable)
+    ));
+    fixture.change(|state| {
+        assert_eq!(state.rotations, 1);
+        assert_eq!(state.connections, 2);
+    });
+    assert!(provider.rotate_token(&tunnel, &secret).await.is_ok());
+    fixture.change(|state| {
+        assert_eq!(state.rotations, 1);
+        assert_eq!(state.connections, 0);
+    });
 }

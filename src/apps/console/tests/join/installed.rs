@@ -57,7 +57,8 @@ async fn an_operator_issues_and_withdraws_a_real_join_token(cx: &mut TestAppCont
     assert_eq!(common::walk::hidden_focus(cx, window), None);
     click(cx, window, "saved");
     shows(cx, window, token.name.as_deref().unwrap());
-    click_far(cx, window, format!("revoke-{}", token.id));
+    click_far(cx, window, format!("actions-token-{}", token.id));
+    click(cx, window, format!("revoke-{}", token.id));
     click(cx, window, "submit");
     let revoked = tokens();
     assert_eq!(revoked[0].id, token.id);

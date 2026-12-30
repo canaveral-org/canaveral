@@ -118,7 +118,7 @@ fn project_routes(reader: &impl Reader, project: ProjectScope) -> StorageResult<
     )
 }
 
-fn claim(reader: &impl Reader, route: Object) -> StorageResult<Option<HostnameClaim>> {
+pub(super) fn claim(reader: &impl Reader, route: Object) -> StorageResult<Option<HostnameClaim>> {
     match reader.get(&RecordKey::HostnameClaim(route))? {
         None => Ok(None),
         Some(Record::HostnameClaim(claim)) if claim.route == route => Ok(Some(*claim)),
@@ -141,7 +141,7 @@ fn owner(reader: &impl Reader, name: &str) -> StorageResult<Option<Object>> {
     }
 }
 
-fn limits(reader: &impl Reader) -> StorageResult<HostnameLimits> {
+pub(super) fn limits(reader: &impl Reader) -> StorageResult<HostnameLimits> {
     match reader.get(&RecordKey::HostnameLimits)? {
         None => Ok(HostnameLimits::default()),
         Some(Record::HostnameLimits(limits)) => Ok(limits),
@@ -495,7 +495,7 @@ fn create(
     {
         return Err(ErrorCode::HostnameInvalid.into());
     }
-    if holds_route(reader, route)? {
+    if holds_route(reader, route)? || super::tunnel::exists_for_route(reader, route)? {
         return Err(ErrorCode::HostnameAlreadyClaimed.into());
     }
     if owner(reader, &hostname)?.is_some() {
@@ -572,6 +572,102 @@ fn create(
     );
     save(&mut plan, claim);
     Ok(plan)
+}
+
+/// Tunnel publications use the same source reservation, retirement and
+/// project hostname counters as direct HTTPS.
+pub(super) fn create_tunnel(
+    reader: &impl Reader,
+    plan: &mut Plan,
+    route: Object,
+    route_generation: Version,
+    hostname: String,
+    generation: Version,
+) -> Decision<()> {
+    let project = ingress::route_project(route)?;
+    let mut routes = project_routes(reader, project)?;
+    if routes.len() >= usize::from(limits(reader)?.project_hostnames) {
+        return Err(ErrorCode::HostnameLimit.into());
+    }
+    let tcp = ingress::routes(
+        reader,
+        &RecordKey::IngressProject(project),
+        MAX_INGRESS_ROUTES_PER_PROJECT,
+    )?;
+    if routes.len() + tcp.len() >= usize::from(ingress::limits(reader)?.project_routes) {
+        return Err(ErrorCode::IngressRouteLimit.into());
+    }
+    routes.push(route);
+    plan.put(
+        RecordKey::ProjectHostnames(project),
+        Record::IngressRoutes(routes),
+    );
+    save(
+        plan,
+        HostnameClaim {
+            route,
+            route_generation,
+            hostname,
+            generation,
+            nodes: Vec::new(),
+            state: HostnameState::Verified,
+            verification: None,
+            last_failed_proof_at: None,
+            proof_revision: 0,
+            ordered_proof_revision: 0,
+            order_attempt: None,
+        },
+    );
+    Ok(())
+}
+
+pub(super) fn sync_tunnel(
+    reader: &impl Reader,
+    plan: &mut Plan,
+    route: Object,
+    active: bool,
+    nodes: &[NodeActor],
+) -> Decision<()> {
+    let Some(Record::HostnameClaim(mut claim)) =
+        plan.get(reader, &RecordKey::HostnameClaim(route))?
+    else {
+        return Err(StoreError::Corrupt.into());
+    };
+    if claim.state == HostnameState::Released {
+        return Ok(());
+    }
+    if !active {
+        claim.state = HostnameState::Withdrawing;
+        for binding in &mut claim.nodes {
+            if binding.grant_deadline.is_none() {
+                retire_node(reader, binding, plan)?;
+                http::index(reader, plan, binding.node, route, false)?;
+            }
+        }
+        maybe_release(reader, &mut claim, plan)?;
+    } else {
+        claim.nodes.retain(|binding| !binding.withdrawn);
+        for &node in nodes {
+            if claim.nodes.iter().any(|binding| binding.node == node) {
+                continue;
+            }
+            if claim.nodes.len() >= MAX_INGRESS_NODES_PER_ROUTE {
+                break;
+            }
+            let _ = http::routes(reader, plan, node)?;
+            http::index(reader, plan, node, route, true)?;
+            claim.nodes.push(HostnameNode {
+                node,
+                ready: false,
+                withdrawn: false,
+                grant_deadline: None,
+                attachment: None,
+                attachment_issue: None,
+            });
+        }
+    }
+    save(plan, *claim);
+    Ok(())
 }
 
 fn failed_proof_cooling_down(claim: &HostnameClaim, at: Timestamp) -> bool {
@@ -746,7 +842,9 @@ fn maybe_release(reader: &impl Reader, claim: &mut HostnameClaim, plan: &mut Pla
     {
         return Ok(());
     }
-    if owner(reader, &claim.hostname)? == Some(claim.route) {
+    if !super::tunnel::exists_for_route(reader, claim.route)?
+        && owner(reader, &claim.hostname)? == Some(claim.route)
+    {
         plan.put(
             RecordKey::HostnameOwner(claim.hostname.clone()),
             Record::Pruned,
@@ -757,7 +855,12 @@ fn maybe_release(reader: &impl Reader, claim: &mut HostnameClaim, plan: &mut Pla
         );
     }
     let project = ingress::route_project(claim.route)?;
-    let mut routes = project_routes(reader, project)?;
+    let key = RecordKey::ProjectHostnames(project);
+    let mut routes = match plan.get(reader, &key)? {
+        Some(Record::IngressRoutes(routes)) => routes,
+        None => Vec::new(),
+        _ => return Err(StoreError::Corrupt.into()),
+    };
     routes.retain(|other| *other != claim.route);
     plan.put(
         RecordKey::ProjectHostnames(project),
@@ -914,6 +1017,7 @@ pub(in crate::apply::network) fn confirm(
     };
     plan.outcome = Applied::Empty;
     let lost = matches!(identity, Identity::Internal)
+        && fenced
         && attachment.is_some()
         && claim.state != HostnameState::Withdrawing;
     if lost {
@@ -939,6 +1043,18 @@ pub(in crate::apply::network) fn confirm(
         if claim.state == HostnameState::Active {
             claim.state = HostnameState::Verified;
         }
+    } else if super::tunnel::binding_ended(reader, route, node, at)? {
+        let binding = claim
+            .nodes
+            .iter_mut()
+            .find(|binding| binding.node == node)
+            .ok_or(ErrorCode::IngressClaimStale)?;
+        if matches!(identity, Identity::Internal)
+            && binding.grant_deadline.is_some_and(|until| at < until)
+        {
+            return Err(ErrorCode::IngressWithdrawalPending.into());
+        }
+        retire_node(reader, binding, &mut plan)?;
     } else {
         observe(reader, identity, &mut claim, node, true, &mut plan)?;
     }
@@ -954,7 +1070,9 @@ pub(in crate::apply::network) fn confirm(
     }
     http::index(reader, &mut plan, node, route, false)?;
     maybe_release(reader, &mut claim, &mut plan)?;
-    index_order_work(&mut plan, &claim);
+    if !super::tunnel::exists_for_route(reader, route)? {
+        index_order_work(&mut plan, &claim);
+    }
     save(&mut plan, claim);
     Ok(plan)
 }
@@ -1029,6 +1147,9 @@ pub(in crate::apply::network) fn prepare(
     };
     ingress::route_project(route)?;
     let mut claim = claim(reader, route)?.ok_or(ErrorCode::NotFound)?;
+    if super::tunnel::exists_for_route(reader, route)? {
+        return Err(ErrorCode::InvalidRequest.into());
+    }
     if generation.is_some_and(|generation| generation != claim.generation) {
         return Err(ErrorCode::IngressClaimStale.into());
     }

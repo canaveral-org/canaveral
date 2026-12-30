@@ -13,7 +13,7 @@ use canaveral_sdk::types::{
 
 use super::text;
 use crate::{
-    canvas::{BlockRow, BlockState, BlockVisual, Tone},
+    canvas::{BlockChange, BlockRow, BlockState, BlockVisual, Tone},
     model::{
         secrets,
         services::{self, Rest},
@@ -98,6 +98,8 @@ pub struct Map {
     pub lines: BTreeSet<Line>,
     /// What there is to copy of each public address.
     pub addresses: BTreeMap<Thing, Address>,
+    /// An address still belongs to its destination if that port is missing.
+    pub addresses_without_ports: BTreeMap<Thing, Thing>,
     /// Whether a new line between a service and a volume may come to each of
     /// them, or why not.
     pub joins: BTreeMap<Thing, Result<(), String>>,
@@ -112,7 +114,7 @@ pub struct Map {
 /// The block of a service that is not made yet: what it will be called, the
 /// image once one is known, and how many copies it will have.
 pub fn service_draft(name: &str, image: Option<String>, copies: usize) -> BlockVisual {
-    BlockVisual {
+    let mut block = BlockVisual {
         label: name.into(),
         detail: Some(image.unwrap_or_else(|| text::SERVICE.into())),
         state: Some(text::not_made(copies)),
@@ -120,7 +122,12 @@ pub fn service_draft(name: &str, image: Option<String>, copies: usize) -> BlockV
         indicators: vec![Tone::Idle; copies],
         draft: true,
         ..Default::default()
-    }
+    };
+    block.decorate().change = Some(BlockChange {
+        label: text::DRAFT_NEW.into(),
+        icon: "icons/plus.svg",
+    });
+    block
 }
 
 impl Map {
@@ -129,8 +136,10 @@ impl Map {
         if !self.blocks.keys().any(|thing| saved.contains(thing)) {
             return;
         }
+        let parts = super::presentation::parents(self);
         for (thing, block) in &mut self.blocks {
-            if !saved.contains(thing) && !self.planned.contains(thing) {
+            if !saved.contains(thing) && !self.planned.contains(thing) && !parts.contains_key(thing)
+            {
                 block.rows.push(row(text::NEW_BLOCK, text::NO_PLACE.into()));
             }
         }
@@ -170,25 +179,28 @@ impl Map {
         block
             .rows
             .push(row(text::REPORTED, text::NOT_WORKING.into()));
-        if let Some(state) = &mut block.state {
-            if state.tone == Tone::Active {
-                state.tone = Tone::Warning;
-            }
+        if block
+            .state
+            .as_ref()
+            .is_none_or(|state| state.tone < Tone::Danger)
+        {
+            block.state = Some(BlockState {
+                tone: Tone::Warning,
+                text: text::NOT_WORKING.into(),
+            });
         }
     }
 
     fn service(&mut self, service: &ServiceResource, answers: &Answers) {
         let thing = Thing::Service(service.id);
+        self.lines
+            .extend(super::service_links::saved_lines(service, answers.services));
         let copies = services::copies(service);
-        let nodes: BTreeSet<_> = copies.iter().filter_map(|copy| copy.node).collect();
-        let nodes = text::nodes(&nodes, answers.nodes);
         let containers = &service.spec.workload.config.containers;
         let image = containers
             .first()
-            .and_then(|first| text::image(&first.image, containers.len() - 1));
-        let detail = image
-            .or(nodes.map(text::on))
-            .unwrap_or_else(|| text::what(thing).into());
+            .map(|first| text::image(&first.image, containers.len() - 1));
+        let detail = image.unwrap_or_else(|| text::what(thing).into());
         for container in containers {
             for used in &container.secrets {
                 // One that is not here is not known, which says nothing of it.
@@ -466,16 +478,18 @@ impl Map {
                 let service = services.find(|known| known.id == backend.service_id);
                 match service {
                     Some(service) if has_port(service, &backend.port) => {
-                        facts.push((text::PORT, backend.port.clone()));
                         self.lines.insert(Line {
                             from: thing,
                             to: Thing::Service(service.id),
                         });
+                        facts.push((text::PORT, backend.port.clone()));
                         stopped = matches!(services::rest(service), Some(Rest::Stopped(_)));
                         // A service without published ports answers without a list.
                         published = Some(service.ingress_routes.as_deref().unwrap_or_default());
                     }
                     Some(service) => {
+                        self.addresses_without_ports
+                            .insert(thing, Thing::Service(service.id));
                         gone = Some(text::port_gone(&service.spec.name, &backend.port));
                     }
                     None => gone = Some(text::SERVICE_GONE.into()),
