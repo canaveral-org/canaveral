@@ -446,36 +446,42 @@ pub(super) async fn poll_with_startup<T>(
     retry: &mut StartupRetry,
     mut send: impl AsyncFnMut(Poll) -> Result<T, Failure>,
 ) -> Result<(T, bool), Failure> {
-    let has_measurements = !measurements.is_empty()
-        || poll
-            .reports
-            .iter()
-            .any(|report| report.startup_millis.is_some());
-    if !has_measurements {
-        return send(poll).await.map(|answer| (answer, true));
-    }
-
-    let try_measurements = retry.due();
-    if try_measurements {
-        let mut measured = poll.clone();
-        measured.reports.extend_from_slice(measurements);
-        if let Ok(answer) = send(measured).await {
-            *retry = StartupRetry::default();
-            return Ok((answer, true));
+    // Queueing behind an earlier poll and retrying an older control share
+    // one turn. On timeout, the worker keeps every unacknowledged report.
+    tokio::time::timeout(DEADLINE, async {
+        let has_measurements = !measurements.is_empty()
+            || poll
+                .reports
+                .iter()
+                .any(|report| report.startup_millis.is_some());
+        if !has_measurements {
+            return send(poll).await.map(|answer| (answer, true));
         }
-    }
 
-    // Earlier control rejects reports with fields it cannot read.
-    let mut plain = poll;
-    for report in &mut plain.reports {
-        report.startup_millis = None;
-        report.admitted_at = None;
-    }
-    let answer = send(plain).await?;
-    if try_measurements {
-        retry.later();
-    }
-    Ok((answer, false))
+        let try_measurements = retry.due();
+        if try_measurements {
+            let mut measured = poll.clone();
+            measured.reports.extend_from_slice(measurements);
+            if let Ok(answer) = send(measured).await {
+                *retry = StartupRetry::default();
+                return Ok((answer, true));
+            }
+        }
+
+        // Earlier control rejects reports with fields it cannot read.
+        let mut plain = poll;
+        for report in &mut plain.reports {
+            report.startup_millis = None;
+            report.admitted_at = None;
+        }
+        let answer = send(plain).await?;
+        if try_measurements {
+            retry.later();
+        }
+        Ok((answer, false))
+    })
+    .await
+    .unwrap_or(Err(Failure::Network))
 }
 
 /// Runs microVMs on this enrolled Linux worker.
@@ -499,6 +505,164 @@ impl Host {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_hung_controls_queued_report_uses_one_turn_deadline() {
+        use crate::node_enrolment::control::renewal_tests::heartbeat_tls;
+        use std::{cell::Cell, future::pending};
+        use tokio::{net::TcpListener, sync::Notify, time::timeout};
+
+        let fixture = heartbeat_tls().await;
+        let successor = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let follower = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let subject = fixture.issued.subject;
+        let directory = private_scratch();
+        let state = MemberState::enrolled_fixture(
+            directory.path(),
+            &fixture.key,
+            fixture.issued,
+            &fixture.checkpoint,
+            vec![
+                fixture.listener.local_addr().unwrap(),
+                successor.local_addr().unwrap(),
+                follower.local_addr().unwrap(),
+            ],
+        );
+        let acceptor = fixture.acceptor;
+        let read = async |listener: &TcpListener| {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut stream = acceptor.accept(stream).await.unwrap();
+            let Request::MicroVmV1 { poll } = read_frame(&mut stream, REQUEST_LIMIT).await.unwrap()
+            else {
+                panic!("expected a worker poll");
+            };
+            assert!(poll.capacity.is_some());
+            (stream, poll)
+        };
+        let report = Report {
+            project: ProjectScope {
+                organisation_id: Uuid::new_v4(),
+                project_id: Uuid::new_v4(),
+            },
+            request_id: Uuid::new_v4(),
+            generation: 1,
+            lease_id: Uuid::new_v4(),
+            outcome: LeaseOutcome::Ready,
+            report_id: Some(Uuid::new_v4()),
+            startup_millis: Some(412),
+            admitted_at: Some(1),
+        };
+        let entered = Notify::new();
+        let old_leader = async {
+            let (first, poll) = read(&fixture.listener).await;
+            assert!(poll.reports.is_empty());
+            entered.notify_one();
+            // Both exchanges can finish TLS and send their polls. Neither gets a reply.
+            let (second, poll) = read(&fixture.listener).await;
+            assert_eq!(poll.reports, [report]);
+            pending::<()>().await;
+            drop((first, second));
+        };
+        let elected = Cell::new(false);
+        let committed = Cell::new(0);
+        let (offered, mut offers) = tokio::sync::mpsc::unbounded_channel();
+        let serve = async |socket: &TcpListener, id| loop {
+            let (mut stream, poll) = read(socket).await;
+            let at = if poll.reports.is_empty() {
+                offered.send(id).unwrap();
+                2
+            } else {
+                assert_eq!(poll.reports, [report]);
+                if id != 0 || !elected.get() {
+                    write_frame(
+                        &mut stream,
+                        &Reply::Rejected {
+                            code: ErrorCode::Unavailable,
+                        },
+                        REPLY_BYTES,
+                    )
+                    .await
+                    .unwrap();
+                    continue;
+                }
+                committed.set(committed.get() + 1);
+                3
+            };
+            let reply = Reply::MicroVmV1 {
+                leases: Leases {
+                    at,
+                    leases: vec![],
+                    agents: vec![],
+                },
+            };
+            write_frame(&mut stream, &reply, REPLY_BYTES).await.unwrap();
+        };
+        let worker = async {
+            let mut polls = Polls::default();
+            let capacity = Capacity {
+                vcpus: 1,
+                memory_mib: 128,
+                images: BTreeSet::new(),
+            };
+            let poll = |reports| Poll {
+                capacity: Some(capacity.clone()),
+                reports,
+            };
+            let mut send = async |poll| {
+                polls
+                    .exchange(
+                        state.clone(),
+                        subject,
+                        Request::MicroVmV1 { poll },
+                        || Ok(()),
+                        |_, _| {},
+                    )
+                    .await
+            };
+            send(poll(vec![])).await.unwrap();
+            entered.notified().await;
+            let mut both = async || {
+                let mut seen = BTreeSet::new();
+                while seen.len() < 2 {
+                    seen.insert(offers.recv().await.unwrap());
+                }
+            };
+            both().await;
+
+            let pending = poll(vec![report]);
+            let mut retry = StartupRetry::default();
+            let (outcome, advertised) = tokio::join!(
+                timeout(
+                    DEADLINE + Duration::from_secs(2),
+                    poll_with_startup(pending.clone(), &[], &mut retry, &mut send),
+                ),
+                timeout(Duration::from_secs(2), both()),
+            );
+            let outcome = outcome.expect("the queued report exceeded one turn deadline");
+            assert!(matches!(outcome, Err(Failure::Network)));
+            assert_eq!(committed.get(), 0);
+            advertised.expect("the healthy controls were kept waiting for the offer");
+
+            elected.set(true);
+            let ((leases, ()), measured) = poll_with_startup(pending, &[], &mut retry, send)
+                .await
+                .unwrap();
+            assert_eq!(leases.at, 3);
+            assert!(measured);
+            assert_eq!(committed.get(), 1);
+        };
+
+        timeout(DEADLINE + Duration::from_secs(6), async {
+            tokio::select! {
+                () = worker => {},
+                () = old_leader => unreachable!(),
+                () = serve(&successor, 0) => unreachable!(),
+                () = serve(&follower, 1) => unreachable!(),
+            }
+        })
+        .await
+        .unwrap();
+    }
 
     #[tokio::test]
     async fn a_report_waits_for_the_leaders_previous_poll() {

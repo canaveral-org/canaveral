@@ -20405,6 +20405,7 @@ coverage:
           - canaverald-bin::node_enrolment::control::renewal_replication_tests::sandbox_polls::a_sandbox_worker_with_a_follower_first_offers_to_every_control
           - canaverald-bin::node_enrolment::control::renewal_replication_tests::sandbox_polls::a_healthy_follower_cannot_schedule_sandboxes
           - canaverald-bin::node_enrolment::microvm::tests::a_report_waits_for_the_leaders_previous_poll
+          - canaverald-bin::node_enrolment::microvm::tests::a_hung_controls_queued_report_uses_one_turn_deadline
           - canaverald-bin::node_enrolment::simulators::tests::simulator_lines_follow_voters_across_address_failure_and_removal
       - job: core/microvm-native
         tests: [durable::microvm_host::a_person_runs_one_command_in_a_microvm]
