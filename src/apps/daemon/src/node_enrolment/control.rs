@@ -680,15 +680,21 @@ impl Listener {
     /// A default-enabled listener can start before its bind or its roster is
     /// ready. Each grant still verifies leadership, the roster and its clock.
     pub(crate) async fn prepare_automatic_renewal(&mut self, store: &SqliteStore) {
-        let feature = OrdinaryRenewal::LeaseAware;
+        let feature = OrdinaryRenewal::Automatic;
         let lane = match renewal::Lane::for_applied_roster(store, feature).await {
             Ok(lane) => lane,
-            Err(_) => match renewal::Lane::for_joining_replica(feature) {
-                Ok(lane) => lane,
+            Err(error) => match renewal::Lane::for_joining_replica(feature) {
+                Ok(lane) => {
+                    tracing::debug!(
+                        condition = error.condition(),
+                        "ordinary renewal awaits its applied roster"
+                    );
+                    lane
+                }
                 Err(error) => {
                     tracing::warn!(
                         condition = error.condition(),
-                        "ordinary renewal is waiting for its clock"
+                        "ordinary renewal has no boot clock"
                     );
                     renewal::Lane::new(feature)
                 }
@@ -2191,6 +2197,16 @@ async fn require_leader_placement_renewal(services: Services<'_>) -> Result<(), 
         {
             return Err(Failure::Api(ErrorCode::Unavailable));
         }
+    }
+    if services.renewal == OrdinaryRenewal::Automatic {
+        use canaveral_store::replication::OrdinaryRenewalStatus;
+        return match services.store.leader_ordinary_renewal().await {
+            Ok(Some(OrdinaryRenewalStatus::Enabled)) => Ok(()),
+            Ok(Some(OrdinaryRenewalStatus::Disabled)) => {
+                Err(local(canaverald::CONTAINER_RENEWAL_DISABLED))
+            }
+            _ => Err(Failure::Api(ErrorCode::Unavailable)),
+        };
     }
     require_placement_renewal(services.replicated, services.renewal.enabled())
 }

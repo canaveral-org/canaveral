@@ -2449,14 +2449,30 @@ async fn grow_three_daemons(mixed: bool) {
     eprintln!("three-daemon scenario seed {seed}");
     let control = WorkingDirectory::new();
     let hosts = [WorkingDirectory::new(), WorkingDirectory::new()];
-    let leader_off = std::cell::Cell::new(mixed);
+    let modes = std::cell::Cell::new([mixed.then_some(false), None, None]);
+    let legacy_probe = std::cell::Cell::new(mixed);
     let start = |phase: &str, work: &WorkingDirectory, api: u16, raft: u16, join: u16| {
         eprintln!("{phase}: API {api}, Raft {raft}, enrolment {join}");
         let mut command = Daemon::command(work, api);
-        if leader_off.get() && work.path() == control.path() {
-            command.env("CANAVERAL_CORE_ORDINARY_RENEWAL", "false");
+        let index = if work.path() == control.path() {
+            0
+        } else if work.path() == hosts[0].path() {
+            1
         } else {
-            command.env_remove("CANAVERAL_CORE_ORDINARY_RENEWAL");
+            2
+        };
+        if index == 0 && legacy_probe.get() {
+            command.env("CANAVERAL_TEST_LEGACY_RENEWAL_PROBE", "1");
+        } else {
+            command.env_remove("CANAVERAL_TEST_LEGACY_RENEWAL_PROBE");
+        }
+        match modes.get()[index] {
+            Some(mode) => {
+                command.env("CANAVERAL_CORE_ORDINARY_RENEWAL", mode.to_string());
+            }
+            None => {
+                command.env_remove("CANAVERAL_CORE_ORDINARY_RENEWAL");
+            }
         }
         command
             .args([
@@ -2951,22 +2967,33 @@ async fn grow_three_daemons(mixed: bool) {
     )
     .await;
     assert_eq!(prepared.status(), 200, "{}", prepared.text().await.unwrap());
+    finalize(live.clone(), op, expected.clone(), !mixed).await;
     if mixed {
-        let blocked = submit(
-            leader.address,
-            op,
-            json!({"action":"apply","expectedRevision":expected}),
-        )
-        .await
-        .unwrap();
-        assert_eq!(blocked.status(), 503, "{}", blocked.text().await.unwrap());
-        let unchanged = control_set(leader.address).await;
-        assert_eq!(revision(unchanged.clone()), expected);
-        assert!(unchanged["pending"]["jointRevision"].is_null());
+        let write = |address: SocketAddr| {
+            let (organisation, member) = (Uuid::new_v4(), Uuid::new_v4());
+            client
+                .put(format!(
+                    "http://{address}/api/v1/organisations/{organisation}"
+                ))
+                .bearer_auth(token)
+                .header("Operation-Id", Uuid::new_v4().to_string())
+                .json(
+                    &json!({"name":"During a renewal rollout","firstOwnerId":member,"setup":null}),
+                )
+                .send()
+        };
+        let committed = write(leader.address).await.unwrap();
+        assert_eq!(
+            committed.status(),
+            201,
+            "{}",
+            committed.text().await.unwrap()
+        );
         timeout(TIMEOUT, async {
             loop {
-                let status = control.local_status().await;
-                if status["containerPlacement"]["reason"] == "ordinary_renewal_disabled" {
+                if control.local_status().await["containerPlacement"]["reason"]
+                    == "ordinary_renewal_disabled"
+                {
                     break;
                 }
                 tokio::time::sleep(Duration::from_millis(100)).await;
@@ -2974,32 +3001,238 @@ async fn grow_three_daemons(mixed: bool) {
         })
         .await
         .expect("the disabled leader did not report its mode");
-        let (organisation, member) = (Uuid::new_v4(), Uuid::new_v4());
-        let write = client
-            .put(format!(
-                "{}/api/v1/organisations/{organisation}",
-                leader.origin()
-            ))
-            .bearer_auth(token)
-            .header("Operation-Id", Uuid::new_v4().to_string())
-            .json(&json!({"name":"While a promotion waits","firstOwnerId":member,"setup":null}))
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(write.status(), 201, "{}", write.text().await.unwrap());
-        let ports = (leader.address.port(), leader.enrolment.unwrap().port());
-        leader.kill().await;
-        leader_off.set(false);
-        leader = Daemon::from_child(start(
-            "enable renewal while promotion waits",
-            &control,
-            ports.0,
+
+        timeout(TIMEOUT, async {
+            loop {
+                if hosts[0].local_status().await["containerPlacement"]["reason"]
+                    == "ordinary_renewal_waiting_for_voters"
+                {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .expect("an automatic follower must remain passive under the legacy leader");
+
+        // Install the current probe before the configuration-only matrix.
+        legacy_probe.set(false);
+        let first = (
+            leader.address.port(),
             raft,
-            ports.1,
+            leader.enrolment.unwrap().port(),
+        );
+        leader.kill().await;
+        leader = Daemon::from_child(start(
+            "upgrade the legacy control probe",
+            &control,
+            first.0,
+            first.1,
+            first.2,
         ))
         .await;
+        // Leave the same three daemons and their databases in place throughout.
+        // Each run takes one of the six possible update orders.
+        let orders = [
+            [0, 1, 2],
+            [0, 2, 1],
+            [1, 0, 2],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
+        ];
+        let order = orders[(seed % orders.len() as u64) as usize];
+        let next = replicas
+            .iter()
+            .map(|(daemon, raft, join)| (daemon.address.port(), *raft, *join))
+            .collect::<Vec<_>>();
+        let ports = [first, next[0], next[1]];
+        let works = [&control, &hosts[0], &hosts[1]];
+        for (target, indices) in [
+            (Some(false), [1, 2, 0]),
+            (None, order),
+            (Some(false), order),
+            (None, order),
+        ] {
+            for (step, index) in indices.into_iter().enumerate() {
+                let mut configured = modes.get();
+                if configured[index] == target {
+                    continue;
+                }
+                configured[index] = target;
+                modes.set(configured);
+                let before_restart =
+                    wait_for_raft_leader(&control, |leader| leader["term"].is_u64()).await;
+                let daemon = if index == 0 {
+                    &mut leader
+                } else {
+                    &mut replicas[index - 1].0
+                };
+                daemon.kill().await;
+                if before_restart["nodeId"] == voters[index] {
+                    let term = before_restart["term"].as_u64().unwrap();
+                    wait_for_raft_leader(works[(index + 1) % 3], |leader| {
+                        leader["nodeId"] != voters[index]
+                            && leader["term"].as_u64().is_some_and(|next| next > term)
+                    })
+                    .await;
+                }
+                let (api, raft, join) = ports[index];
+                *daemon = Daemon::from_child(start(
+                    "roll renewal configuration",
+                    works[index],
+                    api,
+                    raft,
+                    join,
+                ))
+                .await;
+                let status = control_set(live[0]).await;
+                let committed = write(live[0]).await.unwrap();
+                assert_eq!(
+                    committed.status(),
+                    201,
+                    "{}",
+                    committed.text().await.unwrap()
+                );
+
+                timeout(TIMEOUT, async {
+                    loop {
+                        let current = control.local_status().await;
+                        let current = &current["raftLeader"]["nodeId"];
+                        if let Some(selected) = voters.iter().position(|voter| voter == current) {
+                            let expected = if configured[selected] == Some(false) {
+                                "disabled"
+                            } else if configured.iter().all(Option::is_none) {
+                                "enabled"
+                            } else {
+                                "waiting_for_voters"
+                            };
+                            let report =
+                                std::fs::read(works[selected].path().join("run/status.json"))
+                                    .ok()
+                                    .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+                            if let Some(report) = report {
+                                if report["leaderRenewal"] == expected {
+                                    assert!(report["renewalRosterPin"].is_null());
+                                    break;
+                                }
+                            }
+                        }
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                    }
+                })
+                .await
+                .expect("the leader did not report its renewal readiness");
+                // Keep the first daemon a voter so it can observe each change.
+                // Keep the demoted voter's CA so it can rejoin as a learner.
+                if (target.is_none() && step == 1) || target == Some(false) {
+                    let current_leader =
+                        wait_for_raft_leader(&control, |leader| leader["nodeId"].is_string()).await;
+                    let departing = voters[1..]
+                        .iter()
+                        .find(|voter| **voter != current_leader["nodeId"])
+                        .unwrap();
+                    let without: Vec<_> = voters
+                        .iter()
+                        .filter(|voter| *voter != departing)
+                        .cloned()
+                        .collect();
+                    let changes = [
+                        (
+                            revision(status),
+                            json!({"Transition":{"voters":without,
+                            "departing":{(departing.as_str().unwrap()):{"RetainLearner":{"keep_ca":true}}}}}),
+                        ),
+                        (
+                            Value::Null,
+                            json!({"Transition":{"voters":voters,"departing":{}}}),
+                        ),
+                    ];
+                    for (expected, change) in changes {
+                        let expected = if expected.is_null() {
+                            revision(control_set(live[0]).await)
+                        } else {
+                            expected
+                        };
+                        let op = Uuid::new_v4();
+                        let prepared = follow(
+                            live.clone(),
+                            op,
+                            json!({"action":"prepare","expectedRevision":expected,"change":change}),
+                        )
+                        .await;
+                        assert_eq!(prepared.status(), 200, "{}", prepared.text().await.unwrap());
+                        finalize(live.clone(), op, expected, false).await;
+                        let committed = write(live[0]).await.unwrap();
+                        assert_eq!(
+                            committed.status(),
+                            201,
+                            "{}",
+                            committed.text().await.unwrap()
+                        );
+                    }
+                }
+            }
+        }
+        let current_leader = wait_for_raft_leader(&control, |leader| leader["term"].is_u64()).await;
+        if current_leader["nodeId"] == voters[0] {
+            leader.kill().await;
+            wait_for_raft_leader(&hosts[0], |leader| voters[1..].contains(&leader["nodeId"])).await;
+            let (api, raft, join) = ports[0];
+            leader = Daemon::from_child(start(
+                "follow first voter demotion",
+                &control,
+                api,
+                raft,
+                join,
+            ))
+            .await;
+        }
+        let survivors = [replicas[0].0.address, replicas[1].0.address];
+        let before = revision(control_set(survivors[0]).await);
+        let retire = Uuid::new_v4();
+        let departed = voters[0].as_str().unwrap();
+        // Keep the CA because a demoted first voter with a revoked CA
+        // cannot reopen its original provisioning as a learner.
+        let change = json!({"Transition":{"voters":&voters[1..],
+            "departing":{(departed):{"RetainLearner":{"keep_ca":true}}}}});
+        let prepared = follow(
+            survivors.to_vec(),
+            retire,
+            json!({
+                "action":"prepare","expectedRevision":before,"change":change
+            }),
+        )
+        .await;
+        assert_eq!(prepared.status(), 200, "{}", prepared.text().await.unwrap());
+        finalize(survivors.to_vec(), retire, before, false).await;
+        let final_config = control_set(survivors[0]).await;
+        let final_index = final_config["current"]["index"].as_u64().unwrap();
+        timeout(TIMEOUT, async {
+            loop {
+                let status = control.local_status().await;
+                if status["controlJoinRole"] == "learner"
+                    && status["lastApplied"]
+                        .as_u64()
+                        .is_some_and(|index| index >= final_index)
+                {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .expect("the first voter did not apply its demotion");
+        leader.kill().await;
+        let (api, raft, join) = ports[0];
+        let demoted =
+            Daemon::from_child(start("restart retained learner", &control, api, raft, join)).await;
+        demoted.stop("-TERM").await;
+        for (daemon, _, _) in replicas {
+            daemon.stop("-TERM").await;
+        }
+        return;
     }
-    finalize(live.clone(), op, expected.clone(), !mixed).await;
     timeout(TIMEOUT, async {
         loop {
             if hosts[0].local_status().await["controlJoinRole"] == "voter" {
@@ -3241,18 +3474,12 @@ async fn grow_three_daemons(mixed: bool) {
             .bearer_auth(token)
             .send()
     };
-    // The mixed case also checks restart as a learner with retained credentials.
-    let demoted_ports = mixed.then(|| (leader.address.port(), leader.enrolment.unwrap().port()));
-    if let Some((api, enrolment)) = demoted_ports {
-        leader = Daemon::from_child(start("follow demotion", &control, api, raft, enrolment)).await;
-        wait_for_raft_leader(&control, |leader| voters[1..].contains(&leader["nodeId"])).await;
-    }
     let retired = voters[0].as_str().unwrap();
     let before = revision(control_set(active).await);
     let live = vec![active, survivor.address, second.address];
     let demotion = Uuid::new_v4();
     let departure = json!({"Transition":{"voters":&voters[1..],
-        "departing":{(retired):{"RetainLearner":{"keep_ca":mixed}}}}});
+        "departing":{(retired):{"RetainLearner":{"keep_ca":false}}}}});
     let prepared = follow(
         live.clone(),
         demotion,
@@ -3261,42 +3488,6 @@ async fn grow_three_daemons(mixed: bool) {
     .await;
     assert_eq!(prepared.status(), 200, "{}", prepared.text().await.unwrap());
     finalize(live, demotion, before, false).await;
-    if let Some((api, enrolment)) = demoted_ports {
-        let current = control_set(active).await;
-        let applied = current["current"]["index"].as_u64().unwrap();
-        let mut retained = voters[1..]
-            .iter()
-            .map(|voter| voter.as_str().unwrap())
-            .collect::<Vec<_>>();
-        retained.sort_unstable();
-        assert_eq!(current["current"]["voterSets"], json!([retained]));
-        timeout(TIMEOUT, async {
-            loop {
-                if control.local_status().await["lastApplied"]
-                    .as_u64()
-                    .is_some_and(|index| index >= applied)
-                {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(50)).await;
-            }
-        })
-        .await
-        .expect("the retained learner did not apply its demotion");
-        leader.kill().await;
-        let demoted = Daemon::from_child(start(
-            "restart after applied demotion",
-            &control,
-            api,
-            raft,
-            enrolment,
-        ))
-        .await;
-        demoted.stop("-TERM").await;
-        second.stop("-TERM").await;
-        survivor.stop("-TERM").await;
-        return;
-    }
     let node: Value = get(&format!("/nodes/{retired}"))
         .await
         .unwrap()

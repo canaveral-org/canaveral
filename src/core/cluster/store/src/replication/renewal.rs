@@ -992,6 +992,16 @@ pub(crate) async fn startup(db: &Database) -> StorageResult<()> {
             if state.pinned.is_some() && database.gate().is_none() {
                 return Err(canaveral_domain::StoreError::Unavailable);
             }
+            let migrated = database
+                .gate()
+                .is_some_and(|(_, gate)| gate.automatic_ordinary_renewal());
+            if migrated || (!lease_aware(&database) && allows_unpinned_membership(&database)) {
+                // Older binaries refuse membership entries whenever this pin
+                // is present. The disabled lane does not need a pin or the
+                // associated fixed-roster refusal. Promises have their own journal.
+                state.pinned = None;
+                state.membership_changed = false;
+            }
             observe(
                 &database,
                 &mut state,
@@ -1043,8 +1053,13 @@ pub(super) fn roster_pinned(tx: &Connection) -> StorageResult<bool> {
     Ok(read(tx)?.pinned.is_some())
 }
 
+pub(super) fn allows_unpinned_membership(db: &Database) -> bool {
+    db.gate()
+        .is_some_and(|(_, gate)| gate.allows_unpinned_membership())
+}
+
 pub(super) async fn membership_fenced(db: &Database) -> std::io::Result<bool> {
-    if lease_aware(db) {
+    if allows_unpinned_membership(db) {
         return Ok(false);
     }
     db.run(|handle| roster_pinned(&handle.connection))
@@ -1691,6 +1706,17 @@ impl SqliteStore {
             })
             .await
             .map_err(unavailable)?
+    }
+
+    /// Recheck automatic renewal on the same roster and term as this grant.
+    pub async fn automatic_ordinary_renewal_ready(
+        &self,
+        authority: LeaderCommandAuthority,
+    ) -> StorageResult<bool> {
+        let Some(cluster) = self.replication.as_ref() else {
+            return Ok(false);
+        };
+        super::timeout(cluster, cluster.qualify_automatic_renewal(authority)).await
     }
 
     /// Read this replica's durable pin without Raft traffic or a clock sample.

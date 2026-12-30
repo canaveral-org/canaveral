@@ -334,6 +334,27 @@ coverage:
           - canaveral-bin::cli::permanent::tests::text_status_shows_the_container_renewal_setting_to_change
           - canaverald-bin::local_status::tests::local_status_reports_loss_timing_only_from_a_live_report
   - capabilities:
+      - trait:ConsensusGate.automatic_ordinary_renewal
+      - trait:ConsensusGate.requires_membership_seal
+      - trait:ConsensusGate.allows_unpinned_membership
+      - renewal-op:automatic_ordinary_renewal_ready
+      - membership-error:RenewalLeaderOff
+      - membership-error:RenewalVoterModeUnknown
+      - membership-error:RenewalPromisesDraining
+      - feature:automatic-renewal-waits-for-the-current-voters
+      - feature:disabled-renewal-finishes-a-sealed-transition
+      - feature:disabled-renewal-drains-existing-promises
+    checks:
+      - job: core/foundation
+        tests:
+          - durable::mixed_renewal_modes_leave_writes_available_until_the_leader_enables_renewal
+          - canaverald::api::container::output::tests::service_show_explains_standalone_control_and_the_automatic_rollout
+      - job: core/foundation-store
+        tests:
+          - canaveral_store::replication::tests::membership_seals::renewal_off_nodes_finish_an_already_committed_sealed_transition
+          - canaveral_store::replication::tests::membership_seals::unsealed_promotion_refusals_do_not_append_a_membership_intent
+          - canaveral_store::replication::tests::loss_inventory::promises::restarted_voter_requires_a_seal_until_its_bound_hold_drains
+  - capabilities:
       - feature:ordinary-renewal-on-by-default
     checks:
       - job: core/foundation

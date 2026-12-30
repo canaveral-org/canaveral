@@ -141,6 +141,9 @@ pub enum MembershipError {
     EvidenceUnavailable,
     CheckpointRequired(LogPosition),
     LeafKeyInactive,
+    RenewalLeaderOff,
+    RenewalVoterModeUnknown,
+    RenewalPromisesDraining,
 }
 
 /// The joint configuration a transition left pending, if any, and whether
@@ -513,7 +516,18 @@ impl Replication {
         step: MembershipStep,
         intent: Option<(&super::PendingMembership, Revision)>,
     ) -> Result<Revision, MembershipError> {
-        let seal = if step == MembershipStep::Final && self.options.gate.lease_aware_membership() {
+        let sealing = match step {
+            MembershipStep::Joint => self.options.gate.requires_membership_seal(),
+            MembershipStep::Final => {
+                self.database
+                    .run(|handle| control::control_state(&handle.connection))
+                    .await
+                    .map_err(|_| MembershipError::Unavailable)?
+                    .seal_required
+            }
+            _ => false,
+        };
+        let seal = if step == MembershipStep::Final && sealing {
             if intent.is_none() {
                 return Err(MembershipError::PolicyRefused);
             }
@@ -554,8 +568,7 @@ impl Replication {
                     .membership_domain_effect()
                     .map(|effect| effect.version().to_owned()),
                 lease_seal: seal.map(Box::new),
-                seal_required: step == MembershipStep::Joint
-                    && self.options.gate.lease_aware_membership(),
+                seal_required: step == MembershipStep::Joint && sealing,
             })
         });
         let entries = [GateEntry {
@@ -1232,6 +1245,10 @@ impl SqliteStore {
         }
         control::check_pin_change(&old, &state, &intent.change)?;
         let (_, proposed) = control::next_config(&old, &intent.change, cluster.local)?;
+        if old.voter_ids().collect::<BTreeSet<_>>() != proposed.voter_ids().collect::<BTreeSet<_>>()
+        {
+            cluster.check_renewal_promotions(&old, &proposed).await?;
+        }
         cluster.check_membership_policy(
             MembershipStep::Prepare,
             Some(&old),
@@ -1420,22 +1437,31 @@ impl SqliteStore {
         })
     }
 
-    /// Read the configured renewal mode of a quorum-qualified leader. An old
-    /// peer may refuse this diagnostic read, in which case the mode is unknown.
-    pub async fn leader_ordinary_renewal(&self) -> StorageResult<Option<bool>> {
+    /// Read renewal readiness from a quorum-qualified leader.
+    pub async fn leader_ordinary_renewal(
+        &self,
+    ) -> StorageResult<Option<super::OrdinaryRenewalStatus>> {
         let Some(cluster) = self.replication.as_ref() else {
-            return Ok(None);
+            return Ok(Some(super::OrdinaryRenewalStatus::RequiresReplication));
         };
         let barrier = self
             .leader_barrier()
             .await
             .map_err(|_| StoreError::Unavailable)?;
         if barrier.leader == cluster.local {
-            return Ok(Some(cluster.options.gate.ordinary_renewal_enabled()));
+            return super::timeout(cluster, cluster.local_ordinary_renewal())
+                .await
+                .map(Some);
         }
-        super::timeout(cluster, cluster.forward_renewal_status(barrier.leader))
-            .await
-            .map(Some)
+        match super::timeout(cluster, cluster.forward_renewal_status(barrier.leader)).await {
+            Ok(status) => Ok(Some(status)),
+            // A quorum confirmed the leader, but the older leader did not
+            // report readiness. Remain passive and show that renewal waits.
+            Err(_) if cluster.options.gate.automatic_ordinary_renewal() => {
+                Ok(Some(super::OrdinaryRenewalStatus::WaitingForVoters))
+            }
+            Err(error) => Err(error),
+        }
     }
 
     /// Returns local durable evidence for this exact applied membership entry.

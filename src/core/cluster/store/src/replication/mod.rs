@@ -303,15 +303,52 @@ pub enum GateDecision {
     Refuse,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OrdinaryRenewalStatus {
+    Enabled,
+    Disabled,
+    RequiresReplication,
+    WaitingForVoters,
+}
+
+impl OrdinaryRenewalStatus {
+    pub fn enabled(self) -> bool {
+        self == Self::Enabled
+    }
+}
+
+#[derive(Clone, Copy, Debug, serde::Deserialize, serde::Serialize)]
+pub(super) struct RenewalMode {
+    enabled: bool,
+    strict: bool,
+    applied: Option<Revision>,
+    draining_promises: bool,
+}
+
 pub trait ConsensusGate: Send + Sync {
     /// Whether this voter is configured to provide ordinary execution renewal.
     fn ordinary_renewal_enabled(&self) -> bool {
         false
     }
 
-    /// Require activation-scoped seals for managed final configurations.
+    fn automatic_ordinary_renewal(&self) -> bool {
+        false
+    }
+
+    /// Follow the applied roster for renewal instead of pinning one fixed set.
     fn lease_aware_membership(&self) -> bool {
         false
+    }
+
+    /// Require activation-scoped seals before changing the voter set.
+    fn requires_membership_seal(&self) -> bool {
+        self.lease_aware_membership()
+    }
+
+    /// A fixed-roster installation keeps the original durable pin fence.
+    fn allows_unpinned_membership(&self) -> bool {
+        self.lease_aware_membership()
     }
 
     /// Sign a seal with this voter's checkpoint authority. The store supplies
@@ -1508,6 +1545,14 @@ impl Replication {
         let node = self.node()?;
         // Vote and append take the guard before evaluating membership. Snapshot
         // finish rechecks under that guard after validating the received data.
+        #[cfg(feature = "test-bootstrap-crash")]
+        if matches!(request, Request::RenewalMode | Request::RenewalStatus)
+            && std::env::var_os("CANAVERAL_TEST_LEGACY_RENEWAL_PROBE").is_some()
+        {
+            // The older wire decoder returns Failed for an unknown request
+            // and keeps the authenticated Raft session open.
+            return Ok(Response::Failed);
+        }
         let (sender, _, serialize) = request_policy(&request);
         let guard = if serialize {
             Some(self.authority.clone().lock_owned().await)
@@ -1753,9 +1798,7 @@ impl Replication {
                     .map(Response::Progress)
                     .map_err(|_| unavailable())
             }
-            Request::RenewalMode => Ok(Response::RenewalMode(
-                self.options.gate.lease_aware_membership(),
-            )),
+            Request::RenewalMode => self.renewal_mode().await.map(Response::RenewalMode),
             Request::Barrier | Request::RenewalStatus => {
                 self.require_voter().await?;
                 self.allow_local(&[]).await?;
@@ -1767,10 +1810,8 @@ impl Replication {
                 self.authorize_role(from, PeerRole::Control).await?;
                 let boundary = *boundary.log_id();
                 if matches!(request, Request::RenewalStatus) {
-                    Ok(Response::RenewalStatus {
-                        boundary,
-                        enabled: self.options.gate.ordinary_renewal_enabled(),
-                    })
+                    let status = self.local_ordinary_renewal().await?;
+                    Ok(Response::RenewalStatus { boundary, status })
                 } else {
                     Ok(Response::Boundary(boundary))
                 }
@@ -2036,39 +2077,156 @@ impl Replication {
         .map_err(|_| StoreError::Unavailable)
     }
 
-    // An enabled learner would refuse the unsealed joint entry. Check before
-    // appending it so that the old voter set can continue to commit writes.
+    async fn renewal_mode(&self) -> io::Result<RenewalMode> {
+        let database = self.database.clone();
+        let gate = self.options.gate.clone();
+        let (applied, draining_promises) = self
+            .database
+            .run(move |handle| {
+                promises::refresh(&mut handle.connection, &database, gate.as_ref())?;
+                let membership = crate::database::raft_state::<crate::raft::Membership>(
+                    &handle.connection,
+                    crate::raft::MEMBERSHIP,
+                )?;
+                Ok((
+                    membership.and_then(|m| m.log_id().map(Revision::from_log_id)),
+                    promises::activation_hold(&handle.connection)?.is_some(),
+                ))
+            })
+            .await
+            .map_err(crate::raft::io_error)?;
+        Ok(RenewalMode {
+            enabled: self.options.gate.ordinary_renewal_enabled(),
+            strict: self.options.gate.requires_membership_seal(),
+            applied,
+            draining_promises,
+        })
+    }
+
+    async fn peer_renewal_mode(self: &Arc<Self>, peer: Peer) -> io::Result<RenewalMode> {
+        match self
+            .rpc(&self.routed_peer(&peer), Request::RenewalMode, RPC_TIMEOUT)
+            .await?
+        {
+            Response::RenewalMode(mode) => Ok(mode),
+            _ => Err(invalid()),
+        }
+    }
+
+    /// Check every voter against the same applied roster. Another term or
+    /// configuration needs a new check, including after a retry.
+    pub(super) async fn qualify_automatic_renewal(
+        self: &Arc<Self>,
+        authority: LeaderCommandAuthority,
+    ) -> io::Result<bool> {
+        if authority.leader != self.local || !self.options.gate.ordinary_renewal_enabled() {
+            return Ok(false);
+        }
+        let voters = self
+            .node()?
+            .with_raft_state(move |state| {
+                let effective = state.membership_state.effective();
+                let committed = state.membership_state.committed();
+                (effective.get_joint_config().len() == 1
+                    && effective.log_id() == committed.log_id()
+                    && effective.log_id().map(Revision::from_log_id) == Some(authority.membership))
+                .then(|| {
+                    effective
+                        .voter_ids()
+                        .filter_map(|id| effective.get_node(&id).cloned())
+                        .collect::<Vec<_>>()
+                })
+            })
+            .await
+            .map_err(|_| unavailable())?;
+        let Some(voters) = voters else {
+            return Ok(false);
+        };
+        let local = self.renewal_mode().await?;
+        if local.applied != Some(authority.membership) {
+            return Ok(false);
+        }
+        let checks = voters
+            .into_iter()
+            .map(|member| member.peer(self.local))
+            .filter(|peer| peer.identity != self.local)
+            .map(|peer| self.peer_renewal_mode(peer));
+        let modes = futures_util::future::join_all(checks).await;
+        Ok(modes.into_iter().all(|mode| {
+            mode.is_ok_and(|mode| mode.enabled && mode.applied == Some(authority.membership))
+        }) && self.command_authority().await? == authority)
+    }
+
+    pub(super) async fn local_ordinary_renewal(
+        self: &Arc<Self>,
+    ) -> io::Result<OrdinaryRenewalStatus> {
+        if self.options.gate.automatic_ordinary_renewal() {
+            let authority = self.command_authority().await?;
+            return Ok(if self.qualify_automatic_renewal(authority).await? {
+                OrdinaryRenewalStatus::Enabled
+            } else {
+                OrdinaryRenewalStatus::WaitingForVoters
+            });
+        }
+        Ok(if self.options.gate.ordinary_renewal_enabled() {
+            OrdinaryRenewalStatus::Enabled
+        } else {
+            OrdinaryRenewalStatus::Disabled
+        })
+    }
+
+    // An unsealed entry must be acceptable to both electorates. A newly
+    // promoted voter must also be known to accept it: finalization waits for
+    // every incoming voter to store the joint entry.
     pub(super) async fn check_renewal_promotions(
         self: &Arc<Self>,
         old: &crate::raft::Membership,
         proposed: &crate::raft::Voters,
     ) -> Result<(), MembershipError> {
-        if self.options.gate.lease_aware_membership() {
+        if self.options.gate.requires_membership_seal() {
             return Ok(());
         }
-        let checks = proposed
-            .voter_ids()
-            .filter_map(|id| {
-                old.get_node(&id)
-                    .filter(|_| !old.voter_ids().any(|voter| voter == id))
-            })
-            .map(|member| async move {
-                let peer = self.routed_peer(&member.peer(self.local));
-                self.rpc(&peer, Request::RenewalMode, RPC_TIMEOUT).await
+        if self
+            .renewal_mode()
+            .await
+            .map_err(|_| MembershipError::Unavailable)?
+            .draining_promises
+        {
+            return Err(MembershipError::RenewalPromisesDraining);
+        }
+        let before: BTreeSet<_> = old.voter_ids().collect();
+        let after: BTreeSet<_> = proposed.voter_ids().collect();
+        let checks = before
+            .union(&after)
+            .copied()
+            .filter(|id| *id != self.local.node_id)
+            .map(|id| async move {
+                let mode = match old.get_node(&id) {
+                    Some(member) => self.peer_renewal_mode(member.peer(self.local)).await.ok(),
+                    None => None,
+                };
+                (id, mode)
             });
-        for reply in futures_util::future::join_all(checks).await {
-            match reply {
-                Ok(Response::RenewalMode(false)) => {}
-                Ok(Response::RenewalMode(true)) => {
-                    tracing::warn!(
-                        condition = "renewal_mode_mismatch",
-                        "enable ordinary renewal on the leader before promoting control voters that use it"
-                    );
-                    return Err(MembershipError::EvidenceUnavailable);
+        let mut passive = BTreeSet::from([self.local.node_id]);
+        for (id, mode) in futures_util::future::join_all(checks).await {
+            match mode {
+                Some(mode) if mode.strict => return Err(MembershipError::RenewalLeaderOff),
+                Some(mode) if mode.draining_promises => {
+                    return Err(MembershipError::RenewalPromisesDraining)
                 }
-                // A disconnected or older peer could also require a sealed joint entry.
-                _ => return Err(MembershipError::EvidenceUnavailable),
+                Some(_) => {
+                    passive.insert(id);
+                }
+                None if !before.contains(&id) => {
+                    return Err(MembershipError::RenewalVoterModeUnknown)
+                }
+                None => {}
             }
+        }
+        if before.intersection(&passive).count() <= before.len() / 2
+            || after.intersection(&passive).count() <= after.len() / 2
+        {
+            return Err(MembershipError::RenewalVoterModeUnknown);
         }
         Ok(())
     }
@@ -2076,7 +2234,7 @@ impl Replication {
     pub(super) async fn forward_renewal_status(
         self: &Arc<Self>,
         expected: PeerIdentity,
-    ) -> io::Result<bool> {
+    ) -> io::Result<OrdinaryRenewalStatus> {
         let leader = self.known_leader().await?;
         if leader.identity != expected {
             return Err(unavailable());
@@ -2084,13 +2242,13 @@ impl Replication {
         let response = self
             .rpc(&leader, Request::RenewalStatus, RPC_TIMEOUT)
             .await?;
-        let Response::RenewalStatus { boundary, enabled } = response else {
+        let Response::RenewalStatus { boundary, status } = response else {
             return Err(unavailable());
         };
         if LogPosition::from_log_id(&boundary).leader != leader.identity.node_id {
             return Err(unavailable());
         }
-        Ok(enabled)
+        Ok(status)
     }
 
     pub(super) fn routed_peer(&self, peer: &Peer) -> Peer {

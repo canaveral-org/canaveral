@@ -115,6 +115,9 @@ fn membership_error(error: MembershipError) -> MembershipRefusal {
         | MembershipError::StaleLearner => ErrorCode::OperationConflict,
         MembershipError::CheckpointRequired(_) => ErrorCode::ControlCheckpointRequired,
         MembershipError::LeafKeyInactive => ErrorCode::ControlLeafKeyInactive,
+        MembershipError::RenewalLeaderOff => ErrorCode::RenewalLeaderOff,
+        MembershipError::RenewalVoterModeUnknown => ErrorCode::RenewalVoterModeUnknown,
+        MembershipError::RenewalPromisesDraining => ErrorCode::RenewalPromisesDraining,
         MembershipError::InvalidConfiguration => ErrorCode::InvalidRequest,
         MembershipError::PolicyRefused => ErrorCode::Forbidden,
     }

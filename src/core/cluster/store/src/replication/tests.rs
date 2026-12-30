@@ -297,6 +297,7 @@ impl ConsensusGate for ObserveAllow {}
 #[derive(Default)]
 struct TestGate {
     seal_key: StateLock<Option<Vec<u8>>>,
+    renewal_off: AtomicBool,
     postpone_uniform: AtomicBool,
     postpone_joint: AtomicBool,
     postpone_campaign: AtomicBool,
@@ -336,7 +337,11 @@ struct TestGate {
 
 impl ConsensusGate for TestGate {
     fn lease_aware_membership(&self) -> bool {
-        self.seal_key.lock().unwrap().is_some()
+        !self.renewal_off.load(Ordering::Acquire) && self.seal_key.lock().unwrap().is_some()
+    }
+
+    fn allows_unpinned_membership(&self) -> bool {
+        self.renewal_off.load(Ordering::Acquire) || self.lease_aware_membership()
     }
 
     fn sign_membership_seal(&self, message: &[u8]) -> Option<Vec<u8>> {

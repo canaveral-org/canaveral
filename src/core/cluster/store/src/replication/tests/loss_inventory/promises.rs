@@ -461,7 +461,7 @@ async fn restarted_voter_requires_a_seal_until_its_bound_hold_drains() {
         );
         group.stop(holder).await;
         for gate in &group.gates {
-            *gate.seal_key.lock().unwrap() = None;
+            gate.renewal_off.store(true, Ordering::Release);
         }
         group.restart(holder).await;
         assert_eq!(group.leader(usize::MAX).await, 0);
@@ -474,20 +474,28 @@ async fn restarted_voter_requires_a_seal_until_its_bound_hold_drains() {
                 departing: [(group.id(1), DepartingVoter::Remove)].into(),
             },
         };
-        let prepared = leader.prepare_membership(intent.clone()).await.unwrap();
-        group.applied(holder, prepared.index).await;
-
         let origin = 100 + holder as u128;
         let first = 20 + LEASE_DURATION_NS;
         loss_clock(&group.gates[holder], origin, first);
-        let result = leader
-            .apply_membership(intent.operation_id, authority.membership)
-            .await;
-        if holder == 0 {
-            assert_eq!(result, Err(MembershipError::InProgress));
-        } else {
-            assert_eq!(result, Err(MembershipError::Unavailable));
-        }
+        assert_eq!(
+            leader.prepare_membership(intent.clone()).await,
+            Err(MembershipError::RenewalPromisesDraining),
+        );
+        let write = crate::tests::command(
+            crate::tests::operator(),
+            55_545,
+            None,
+            canaveral_domain::Mutation::CreateOrganisation {
+                organisation_id: Uuid::from_u128(55_546),
+                name: "Writes while a promise drains".into(),
+                first_owner_id: Uuid::from_u128(55_547),
+                setup: None,
+            },
+        );
+        assert!(matches!(
+            leader.propose(write).await.unwrap(),
+            canaveral_domain::Outcome::V1(canaveral_domain::Applied::Resource(_))
+        ));
         assert_eq!(
             leader.view().await.unwrap().committed.voter_sets,
             vec![[group.id(0), group.id(1)].into()]
@@ -497,6 +505,8 @@ async fn restarted_voter_requires_a_seal_until_its_bound_hold_drains() {
         // The first preflight after restart rebases the original hold.
         // Advancing the clock is enough for Raft to drain it on the next append.
         loss_clock(&group.gates[holder], origin, first + LEASE_DURATION_NS + 1);
+        let prepared = leader.prepare_membership(intent.clone()).await.unwrap();
+        group.applied(holder, prepared.index).await;
         let receipt = tokio::time::timeout(TEST_TIMEOUT, async {
             loop {
                 let revision = leader.view().await.unwrap().committed.revision.unwrap();

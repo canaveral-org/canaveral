@@ -152,10 +152,23 @@ impl ControlRenewalGate {
 impl ConsensusGate for ControlRenewalGate {
     fn ordinary_renewal_enabled(&self) -> bool {
         self.feature.enabled()
+            && (self.feature != OrdinaryRenewal::Automatic || self.renewal_clock().is_some())
+    }
+
+    fn automatic_ordinary_renewal(&self) -> bool {
+        self.feature == OrdinaryRenewal::Automatic
     }
 
     fn lease_aware_membership(&self) -> bool {
+        self.feature.follows_roster()
+    }
+
+    fn requires_membership_seal(&self) -> bool {
         self.feature == OrdinaryRenewal::LeaseAware
+    }
+
+    fn allows_unpinned_membership(&self) -> bool {
+        self.feature != OrdinaryRenewal::FixedEpoch
     }
 
     fn sign_membership_seal(&self, message: &[u8]) -> Option<Vec<u8>> {
@@ -303,7 +316,7 @@ impl ConsensusGate for ControlRenewalGate {
         rows: &dyn Reader,
     ) -> io::Result<Option<LossTiming>> {
         let Some(execution) = request.execution.filter(|execution| {
-            self.lease_aware_membership() && self.epoch.admits(execution.epoch)
+            self.requires_membership_seal() && self.epoch.admits(execution.epoch)
         }) else {
             return Ok(None);
         };

@@ -101,8 +101,8 @@ pub use api::{
 };
 
 pub use diagnostics::{
-    ControlSetReport, Diagnostics, UnconfirmedMember, CONTAINER_RENEWAL_DISABLED,
-    CONTAINER_RENEWAL_REQUIRES_REPLICATION,
+    container_renewal_problem, ControlSetReport, Diagnostics, UnconfirmedMember,
+    CONTAINER_RENEWAL_DISABLED, CONTAINER_RENEWAL_REQUIRES_REPLICATION,
 };
 pub use host::{
     executor_features_beside, host_inventory, initialise, initialise_durable,

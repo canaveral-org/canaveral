@@ -60,12 +60,10 @@ async fn explain_renewal<S: Store>(state: &State<S>, service: &mut PermanentReso
     if !waiting_for_renewal(service) {
         return;
     }
-    if let Some(probe) = state
-        .diagnostics
-        .as_ref()
-        .and_then(|d| d.container_renewal_enabled)
-    {
-        mark_renewal_disabled(service, probe(&state.store).await.ok().flatten());
+    if let Some(probe) = state.diagnostics.as_ref().and_then(|d| d.container_renewal) {
+        if let Some(status) = probe(&state.store).await.ok().flatten() {
+            mark_renewal_block(service, status);
+        }
     }
 }
 
@@ -92,14 +90,19 @@ fn waiting_for_renewal(service: &PermanentResource) -> bool {
             < usize::from(config.replicas)
 }
 
-fn mark_renewal_disabled(service: &mut PermanentResource, enabled: Option<bool>) {
-    if enabled != Some(false) || !waiting_for_renewal(service) {
+fn mark_renewal_block(
+    service: &mut PermanentResource,
+    status: canaveral_store::replication::OrdinaryRenewalStatus,
+) {
+    let Some((reason, message)) = crate::container_renewal_problem(status) else {
         return;
+    };
+    if waiting_for_renewal(service) {
+        let mut condition = PermanentConditionType::PlacementBlocked.condition();
+        condition.reason = reason.into();
+        condition.message = Some(message.into());
+        service.conditions.insert(0, condition);
     }
-    let mut condition = PermanentConditionType::PlacementBlocked.condition();
-    condition.reason = "ordinary_renewal_disabled".into();
-    condition.message = Some(crate::CONTAINER_RENEWAL_DISABLED.into());
-    service.conditions.insert(0, condition);
 }
 
 /// What the nodes of `service` answer to the reads that `request` makes for
@@ -475,10 +478,15 @@ mod tests {
         let fixture = placed(None).await;
         let mut service = fixture.state.store.service.clone();
         let original = service.conditions.clone();
-        mark_renewal_disabled(&mut service, None);
-        mark_renewal_disabled(&mut service, Some(true));
+        mark_renewal_block(
+            &mut service,
+            canaveral_store::replication::OrdinaryRenewalStatus::Enabled,
+        );
         assert_eq!(service.conditions, original);
-        mark_renewal_disabled(&mut service, Some(false));
+        mark_renewal_block(
+            &mut service,
+            canaveral_store::replication::OrdinaryRenewalStatus::Disabled,
+        );
         assert_eq!(service.conditions[0].reason, "ordinary_renewal_disabled");
         assert_eq!(
             service.conditions[0].message.as_deref(),
@@ -487,15 +495,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn service_show_explains_standalone_control_and_the_automatic_rollout() {
+        use canaveral_store::replication::OrdinaryRenewalStatus;
+        for (status, reason) in [
+            (
+                OrdinaryRenewalStatus::RequiresReplication,
+                "ordinary_renewal_requires_replication",
+            ),
+            (
+                OrdinaryRenewalStatus::WaitingForVoters,
+                "ordinary_renewal_waiting_for_voters",
+            ),
+        ] {
+            let fixture = placed(None).await;
+            let mut shown = fixture.state.store.service.clone();
+            mark_renewal_block(&mut shown, status);
+            assert_eq!(shown.conditions[0].reason, reason);
+            assert!(shown.conditions[0].message.is_some());
+        }
+    }
+
+    #[tokio::test]
     async fn service_show_uses_the_leader_mode_without_hiding_capacity() {
         for existing_reason in [None, Some("no_eligible_host")] {
             let mut fixture = placed(existing_reason).await;
             let state = Arc::get_mut(&mut fixture.state).unwrap();
-            state
-                .diagnostics
-                .as_mut()
-                .unwrap()
-                .container_renewal_enabled = Some(|_| Box::pin(async { Ok(Some(false)) }));
+            state.diagnostics.as_mut().unwrap().container_renewal = Some(|_| {
+                Box::pin(async {
+                    Ok(Some(
+                        canaveral_store::replication::OrdinaryRenewalStatus::Disabled,
+                    ))
+                })
+            });
             let response = get(state, state.store.reader, state.store.object, None)
                 .await
                 .unwrap();
@@ -586,7 +617,7 @@ mod tests {
             },
             None,
             Some(Diagnostics {
-                container_renewal_enabled: None,
+                container_renewal: None,
                 incarnation: controller.incarnation,
                 hostname_resolver: Arc::new(crate::api::hostname::SystemResolver),
                 acme_directory: crate::acme::Directory::default(),

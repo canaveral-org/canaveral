@@ -105,9 +105,9 @@ pub(super) enum Response {
     Boundary(LogId),
     RenewalStatus {
         boundary: LogId,
-        enabled: bool,
+        status: super::OrdinaryRenewalStatus,
     },
-    RenewalMode(bool),
+    RenewalMode(super::RenewalMode),
     Progress(Option<LogId>),
     ActiveLeafPin(Option<Vec<u8>>),
     Outcome(Outcome),

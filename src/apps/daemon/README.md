@@ -108,7 +108,7 @@ Each field below has the flag `--field-with-dashes` and the variable
 | `max_watches_per_principal` | 8 |
 | `watch_ping_seconds`, `watch_missed_pongs` | 30, 2 |
 | `snapshot_total_bytes`, `snapshot_frame_bytes` | Snapshot size limits |
-| `ordinary_renewal` | Execution lease renewal. Defaults to enabled on replicated control with an enrolment listener configured. |
+| `ordinary_renewal` | Execution lease renewal. Automatically renews when every replicated control voter is ready, with an enrolment listener configured. |
 | `protected_host_failover` | Chosen when a replicated installation is created |
 | `renewal_freshness_seconds` | 5, below the 90-second lease |
 | `loss_timing_profile` | JSON loss timing profile path |

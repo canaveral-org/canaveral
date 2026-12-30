@@ -1626,7 +1626,7 @@ async fn disabled_voter_applies_renewal_and_refuses_heartbeat_authority() {
     );
     assert_eq!(
         stores[disabled].leader_ordinary_renewal().await.unwrap(),
-        Some(true)
+        Some(canaveral_store::replication::OrdinaryRenewalStatus::Enabled)
     );
 
     stop_disabled.send(()).unwrap();

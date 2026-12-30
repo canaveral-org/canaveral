@@ -44,9 +44,22 @@ pub const CONTAINER_RENEWAL_REQUIRES_REPLICATION: &str =
     "Container placement requires replicated control.";
 pub const CONTAINER_RENEWAL_DISABLED: &str = "Ordinary renewal is disabled on the control leader. Enable ordinary_renewal on the control voters.";
 
+pub fn container_renewal_problem(
+    status: canaveral_store::replication::OrdinaryRenewalStatus,
+) -> Option<(&'static str, &'static str)> {
+    use canaveral_store::replication::OrdinaryRenewalStatus::*;
+    match status {
+        Enabled => None,
+        Disabled => Some(("ordinary_renewal_disabled", CONTAINER_RENEWAL_DISABLED)),
+        RequiresReplication => Some(("ordinary_renewal_requires_replication", CONTAINER_RENEWAL_REQUIRES_REPLICATION)),
+        WaitingForVoters => Some(("ordinary_renewal_waiting_for_voters", "Ordinary renewal is waiting for all control voters to enable it and apply the current voter set.")),
+    }
+}
+
 /// Local context supplied by the control process, separate from replicated state.
 pub struct Diagnostics<S> {
-    pub container_renewal_enabled: Option<Probe<S, Option<bool>>>,
+    pub container_renewal:
+        Option<Probe<S, Option<canaveral_store::replication::OrdinaryRenewalStatus>>>,
     pub node_id: Uuid,
     pub incarnation: u64,
     pub acme_directory: crate::acme::Directory,
@@ -80,7 +93,7 @@ impl Diagnostics<SqliteStore> {
         incarnation: u64,
     ) -> Self {
         Self {
-            container_renewal_enabled: None,
+            container_renewal: Some(|store| Box::pin(store.leader_ordinary_renewal())),
             node_id: store.identity().node_id,
             incarnation,
             acme_directory: crate::acme::Directory::default(),
@@ -105,7 +118,6 @@ impl Diagnostics<SqliteStore> {
 
     pub fn with_replication(mut self, membership: Membership<SqliteStore>) -> Self {
         self.join_material = Some(|store| Box::pin(replicated_join_material(store)));
-        self.container_renewal_enabled = Some(|store| Box::pin(store.leader_ordinary_renewal()));
         self.control_set = Some(|store| Box::pin(replicated_control_set(store)));
         self.membership = Some(membership);
         self

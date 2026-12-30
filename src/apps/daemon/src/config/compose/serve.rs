@@ -35,10 +35,10 @@ fn renewal_mode(
     replicated: bool,
     enrolment_configured: bool,
 ) -> OrdinaryRenewal {
-    if setting.unwrap_or(replicated && enrolment_configured) {
-        OrdinaryRenewal::LeaseAware
-    } else {
-        OrdinaryRenewal::Disabled
+    match setting {
+        Some(true) => OrdinaryRenewal::LeaseAware,
+        None if replicated && enrolment_configured => OrdinaryRenewal::Automatic,
+        _ => OrdinaryRenewal::Disabled,
     }
 }
 

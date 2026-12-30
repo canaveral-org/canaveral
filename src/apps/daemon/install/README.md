@@ -96,6 +96,23 @@ A release that changes a state format needs
 `--allow-state-format-change`. The installer then copies the stopped state
 first, which needs free space equal to the state's size.
 
+### Renewal on replicated control
+
+Upgrade one control voter at a time. Wait for it to rejoin and catch up
+before restarting the next one. With `ordinary_renewal` unset, renewal
+starts when the leader confirms that every voter supports it and has applied
+the current voter set. While the group is mixed, existing membership and
+control writes can continue. A protected execution still needs renewable
+leases to start or keep running.
+
+Setting `ordinary_renewal` to `false` makes that voter stop offering
+renewal when it restarts. Automatic renewal pauses while any voter is off
+or its mode is unknown. A promise already given still has its original
+time to run, and a sealed voter transition already committed can still
+finish. `ordinary_renewal: true` explicitly requires sealed membership
+changes and enables protected-host promises when that installation uses
+protected host failover.
+
 ## Roll back
 
 If an upgrade of a **running service** fails, it rolls back by itself. With a

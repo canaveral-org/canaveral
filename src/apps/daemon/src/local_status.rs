@@ -4,7 +4,8 @@ use canaveral_domain::{
 };
 use canaveral_store::{
     replication::{
-        ControlSnapshot, LossPinSummary, PeerIdentity, RenewalRosterPin, LOSS_PIN_SUMMARY_LIMIT,
+        ControlSnapshot, LossPinSummary, OrdinaryRenewalStatus, PeerIdentity, RenewalRosterPin,
+        LOSS_PIN_SUMMARY_LIMIT,
     },
     SqliteStore,
 };
@@ -39,6 +40,7 @@ fn executor_renewal_refused(directory: &Path, now: u64) -> bool {
         .is_some_and(|age| age < 15)
 }
 
+#[cfg(target_os = "linux")]
 fn container_renewal_disabled_status() -> serde_json::Value {
     json!({
         "reason": "ordinary_renewal_disabled",
@@ -64,7 +66,7 @@ struct Report {
     #[serde(skip_serializing_if = "Option::is_none")]
     renewal_roster_pin: Option<RenewalRosterPin>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    leader_renewal_enabled: Option<bool>,
+    leader_renewal: Option<OrdinaryRenewalStatus>,
     #[serde(skip_serializing_if = "Option::is_none")]
     bootstrap_options: Option<BootstrapOptions>,
     #[serde(default)]
@@ -368,7 +370,7 @@ impl Monitor {
                 raft_leader,
                 renewal_roster_pin,
                 loss_pins,
-                leader_renewal_enabled,
+                leader_renewal,
             ) = tokio::join!(
                 async {
                     if running == Some(true) {
@@ -411,8 +413,15 @@ impl Monitor {
                     }
                 },
                 async {
-                    if replicated && running == Some(true) {
-                        store.leader_ordinary_renewal().await.ok().flatten()
+                    if !replicated || running == Some(true) {
+                        tokio::time::timeout(
+                            Duration::from_secs(3),
+                            store.leader_ordinary_renewal(),
+                        )
+                        .await
+                        .ok()
+                        .and_then(Result::ok)
+                        .flatten()
                     } else {
                         None
                     }
@@ -453,7 +462,7 @@ impl Monitor {
                 raft_running: running,
                 raft_leader: Some(raft_leader),
                 renewal_roster_pin,
-                leader_renewal_enabled,
+                leader_renewal,
                 bootstrap_options,
                 member: false,
                 control_join_role,
@@ -484,7 +493,7 @@ impl Monitor {
                 reason: LeaderUnknown::NotReplicated,
             }),
             renewal_roster_pin: None,
-            leader_renewal_enabled: None,
+            leader_renewal: None,
             bootstrap_options: None,
             member: true,
             control_join_role: None,
@@ -637,13 +646,13 @@ pub(crate) fn inspect(state: &Path, runtime: &Path) -> Result<Value, Failure> {
     {
         status["bootstrapOptions"] = json!(options);
     }
-    if report
+    if let Some((reason, message)) = report
         .as_ref()
         .filter(|_| live)
-        .and_then(|report| report.leader_renewal_enabled)
-        == Some(false)
+        .and_then(|report| report.leader_renewal)
+        .and_then(canaverald::container_renewal_problem)
     {
-        status["containerPlacement"] = container_renewal_disabled_status();
+        status["containerPlacement"] = json!({ "reason": reason, "message": message });
     }
     if let Some(loss_timing) = report
         .as_ref()
@@ -859,7 +868,7 @@ mod tests {
                 raft_running: Some(true),
                 raft_leader: None,
                 renewal_roster_pin: None,
-                leader_renewal_enabled: Some(false),
+                leader_renewal: Some(OrdinaryRenewalStatus::Disabled),
                 bootstrap_options: Some(BootstrapOptions {
                     ordinary_renewal: true,
                     protected_host_failover: false,
@@ -1048,7 +1057,7 @@ mod tests {
                 raft_running: Some(true),
                 raft_leader: Some(leader),
                 renewal_roster_pin: None,
-                leader_renewal_enabled: None,
+                leader_renewal: None,
                 bootstrap_options: None,
                 member: false,
                 control_join_role: None,
