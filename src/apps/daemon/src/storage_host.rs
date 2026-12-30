@@ -27,6 +27,7 @@ use canaveral_domain::{
     VolumeOperation, VolumeRefusal, VolumeReport, VolumeState,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use uuid::Uuid;
 
 /// Floors read per page; the domain allows up to 200.
@@ -245,6 +246,7 @@ pub struct StorageHost<D> {
     open: bool,
     after: Option<Uuid>,
     allocation: Option<LocalVolumeCursor>,
+    allocation_conflicts: BTreeSet<Object>,
 }
 
 impl<D: VolumeDriver> StorageHost<D> {
@@ -255,6 +257,7 @@ impl<D: VolumeDriver> StorageHost<D> {
             open: false,
             after: None,
             allocation: None,
+            allocation_conflicts: BTreeSet::new(),
         }
     }
 
@@ -288,6 +291,20 @@ impl<D: VolumeDriver> StorageHost<D> {
         };
         let (object, next) = match self.read(store, query).await? {
             Ok(View::LocalVolumeCandidate { object, next }) => (object, next),
+            Ok(View::LocalVolumeConflict { object, next }) => {
+                self.allocation = next;
+                // This is a local diagnostic. Bound its memory and avoid
+                // repeating it each time the discovery cursor comes around.
+                if self.allocation_conflicts.len() < 128 && self.allocation_conflicts.insert(object)
+                {
+                    tracing::warn!(volume_id = %object.id, reason = "conflicting_copy_hosts",
+                        "scheduled volume allocation is waiting");
+                }
+                return Ok(StorageScan::Visited {
+                    object,
+                    step: StorageStep::Rejected(ErrorCode::VolumeNotReady),
+                });
+            }
             Ok(_) => return Err(StoreError::Corrupt.into()),
             Err(code) => return Ok(StorageScan::Rejected(code)),
         };
@@ -300,10 +317,13 @@ impl<D: VolumeDriver> StorageHost<D> {
                     project,
                     after: Some(id),
                 }),
-            ) if object == volume_object(project, id) => StorageScan::Visited {
-                object,
-                step: self.allocate(store, object).await?,
-            },
+            ) if object == volume_object(project, id) => {
+                self.allocation_conflicts.remove(&object);
+                StorageScan::Visited {
+                    object,
+                    step: self.allocate(store, object).await?,
+                }
+            }
             _ => return Err(StoreError::Corrupt.into()),
         };
         self.allocation = next;
@@ -507,6 +527,15 @@ impl VolumeAuthority {
         };
         if plan.node != target {
             return Ok(StorageStep::Elsewhere);
+        }
+        // Discovery and allocation are separate reads. Recheck the plan
+        // at the last opportunity before competing for the ledger revision.
+        match self.read(store, QueryKind::PlanVolume { object }).await? {
+            Ok(View::VolumeAllocation(Some(latest))) if latest == plan => {}
+            Ok(View::VolumeAllocation(_)) => return Ok(StorageStep::Unallocated),
+            Ok(_) => return Err(StoreError::Corrupt.into()),
+            Err(ErrorCode::NotFound) => return Ok(StorageStep::Gone),
+            Err(code) => return Ok(StorageStep::Rejected(code)),
         }
         let copy = Uuid::new_v4();
         let mutation = Mutation::AllocateVolume {
