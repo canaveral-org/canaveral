@@ -15,6 +15,10 @@ pub(super) fn prepare(
         return Err(ErrorCode::InvalidRequest.into());
     }
     let project = ingress::route_project(route)?;
+    let source = ports::ingress_host(reader, source_id)?;
+    if !source.excluded {
+        return Err(ErrorCode::HostnameAddressSourceUnconfirmed.into());
+    }
     let mut claim = claim(reader, route)?.ok_or(ErrorCode::NotFound)?;
     mutation::expect_version(claim.generation, expected)?;
     if !matches!(claim.state, HostnameState::Verified | HostnameState::Active)
@@ -23,7 +27,6 @@ pub(super) fn prepare(
         return Err(ErrorCode::HostnameProofStale.into());
     }
 
-    let source = ports::ingress_host(reader, source_id)?;
     let target = ports::find_ingress_host(reader, target_id)?
         .filter(|host| host.eligible(project))
         .ok_or(ErrorCode::HostnameAddressTargetUnavailable)?;
@@ -56,9 +59,6 @@ pub(super) fn prepare(
     };
     if !listens(&source_listener, source.actor) || !source_addresses.contains(&address) {
         return Err(ErrorCode::HostnameAddressSourceMismatch.into());
-    }
-    if !source.excluded {
-        return Err(ErrorCode::HostnameAddressSourceUnconfirmed.into());
     }
     let old = &claim.nodes[index];
     let clock = maintenance::clock(reader)?.at;

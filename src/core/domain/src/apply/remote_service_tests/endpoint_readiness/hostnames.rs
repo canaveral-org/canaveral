@@ -245,15 +245,15 @@ fn hostname_address_moves_only_after_confirmation_and_the_last_grant() {
         propose(
             &mut named.published,
             operator,
-            expected,
+            Some(named.generation + 1),
             Mutation::MoveHostnameAddress {
                 route,
                 source_node_id: HOST.node_id,
-                target_node_id: SECOND.node_id,
-                address: ADDRESS.parse().unwrap(),
+                target_node_id: id(3_001),
+                address,
             }
         ),
-        Applied::Rejected(ErrorCode::HostnameAddressSourceMismatch)
+        Applied::Rejected(ErrorCode::HostnameAddressSourceUnconfirmed)
     );
 
     let old = fixture_node(&named.published.tx, HOST);
@@ -268,6 +268,20 @@ fn hostname_address_moves_only_after_confirmation_and_the_last_grant() {
             },
         ),
         Applied::Empty
+    );
+    assert_eq!(
+        propose(
+            &mut named.published,
+            operator,
+            expected,
+            Mutation::MoveHostnameAddress {
+                route,
+                source_node_id: HOST.node_id,
+                target_node_id: SECOND.node_id,
+                address: ADDRESS.parse().unwrap(),
+            }
+        ),
+        Applied::Rejected(ErrorCode::HostnameAddressSourceMismatch)
     );
     assert_eq!(
         propose(&mut named.published, operator, expected, moving.clone()),

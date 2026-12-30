@@ -3031,8 +3031,8 @@ async fn tenant_matrix() {
                         )
                         .await;
                     if is_allowed(actor) {
-                        // The caller can ask, but this fixture's claim is still pending.
-                        reply.code(ErrorCode::HostnameProofStale);
+                        // The caller can ask, but the live source cannot yield its address.
+                        reply.code(ErrorCode::HostnameAddressSourceUnconfirmed);
                         answers.check(operation, policy, actor, 200);
                     } else {
                         answers.check(operation, policy, actor, reply.status);

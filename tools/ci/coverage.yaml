@@ -20197,12 +20197,14 @@ coverage:
         tests:
           - http::tenant_matrix
           - http::hostname_cases::hostname_claim_verifies_replays_hides_and_withdraws_via_http
+          - http::hostname_cases::cli_moves_a_hostname_address_only_after_confirmation_and_expiry
   - capabilities:
       - cli:ingress operator move-hostname-address
     checks:
       - job: core/foundation
         tests:
           - canaveral-bin::cli::ingress_client::tests::operator_moves_a_hostname_address_through_the_public_api
+          - http::hostname_cases::cli_moves_a_hostname_address_only_after_confirmation_and_expiry
   - capabilities:
       - cli:ingress operator hostname-limits
       - cli:ingress operator set-hostname-limits

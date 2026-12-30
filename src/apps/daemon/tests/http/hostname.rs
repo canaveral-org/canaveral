@@ -21,6 +21,217 @@ impl canaverald::HostnameTxtResolver for TxtFixture {
 }
 
 #[tokio::test]
+async fn cli_moves_a_hostname_address_only_after_confirmation_and_expiry() {
+    let f = Fixture::build_with_ingress(true).await;
+    ingress_cases::seed_hostnames(&f, false).await;
+    let control = volume_matrix_node(&f, f.node).await;
+    let source = seed_host(&f, id(1860), HostRole::Ingress, control.inventory.clone()).await;
+    let target = seed_host(&f, id(1861), HostRole::Ingress, control.inventory.clone()).await;
+    let actor = |node: &Node| NodeActor {
+        node_id: node.id,
+        incarnation: node.cluster.incarnation,
+    };
+    let public_address = "192.0.2.27";
+    let address = public_address.parse().unwrap();
+    for mutation in [
+        Mutation::SetIngressAddresses {
+            node_id: source.id,
+            addresses: vec![address],
+        },
+        Mutation::SetSharedWebListeners {
+            node_id: source.id,
+            listeners: SharedWebListeners {
+                addresses: vec![address],
+                ports: vec![80, 443],
+            },
+        },
+    ] {
+        proposal(&f.s, f.operator, mutation, None, time()).await;
+    }
+
+    let route = Object {
+        collection: Collection::Permanent {
+            project: f.project,
+            resource_kind: PermanentKind::Route,
+        },
+        id: id(995),
+    };
+    let owner = session_actor(f.auth("project_admin"));
+    let Applied::HostnameStatus(claim) = proposal(
+        &f.s,
+        owner,
+        Mutation::ClaimHostname {
+            route,
+            route_generation: 1,
+            nodes: vec![source.id],
+        },
+        None,
+        time(),
+    )
+    .await
+    else {
+        panic!("missing hostname claim")
+    };
+    let now = time();
+    canaveral_domain::testing::advance_memory_fixture_clock(&f.s, now);
+    proposal(
+        &f.s,
+        owner,
+        Mutation::VerifyHostname {
+            route,
+            verification: Some(HostnameVerification {
+                generation: claim.generation,
+                result: HostnameProofResult::Matched,
+                observed_at: now,
+                verifier: actor(&control),
+            }),
+            ownership_epoch: 0,
+        },
+        Some(claim.generation),
+        now,
+    )
+    .await;
+    let deadline = now + INGRESS_GRANT_SECONDS;
+    proposal(
+        &f.s,
+        Actor::Internal,
+        Mutation::AuthorizeHostnameServing {
+            route,
+            generation: claim.generation,
+            node: actor(&source),
+            deadline,
+        },
+        None,
+        now,
+    )
+    .await;
+
+    let server = f.serve().await;
+    let directory = tempfile::tempdir().unwrap();
+    let session = directory.path().join("operator.json");
+    let bearer = f.auth("operator").0.as_deref().unwrap();
+    private_test_file(
+        &session,
+        &json!({
+            "token": bearer.strip_prefix("Bearer ").unwrap(),
+            "origin": server.base
+        })
+        .to_string(),
+    );
+    let scope = f.project;
+    let source_id = source.id;
+    let move_address = |destination: Uuid, generation: Version| {
+        let server = &server;
+        let session = &session;
+        async move {
+            cli_output(
+                server,
+                session,
+                &[
+                    "ingress",
+                    "operator",
+                    "move-hostname-address",
+                    &route.id.to_string(),
+                    "--organisation",
+                    &scope.organisation_id.to_string(),
+                    "--project",
+                    &scope.project_id.to_string(),
+                    "--generation",
+                    &generation.to_string(),
+                    "--from",
+                    &source_id.to_string(),
+                    "--to",
+                    &destination.to_string(),
+                    "--address",
+                    public_address,
+                    "--operation-id",
+                    &Uuid::new_v4().to_string(),
+                ],
+            )
+            .await
+        }
+    };
+    let assert_refused = |output: std::process::Output, expected: ErrorCode| {
+        assert_eq!(output.status.code(), Some(5));
+        let problem: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(problem["code"], expected.code());
+    };
+    assert_refused(
+        move_address(id(999), claim.generation + 1).await,
+        ErrorCode::HostnameAddressSourceUnconfirmed,
+    );
+    assert_refused(
+        move_address(target.id, claim.generation).await,
+        ErrorCode::HostnameAddressSourceUnconfirmed,
+    );
+    let removal = cli_output(
+        &server,
+        &session,
+        &[
+            "node",
+            "remove",
+            &source.id.to_string(),
+            "--version",
+            &source.version.to_string(),
+            "--force",
+            "--operation-id",
+            &Uuid::new_v4().to_string(),
+        ],
+    )
+    .await;
+    assert!(removal.status.success());
+    assert_refused(
+        move_address(target.id, claim.generation).await,
+        ErrorCode::IngressWithdrawalPending,
+    );
+    canaveral_domain::testing::tick_to(&*f.s, deadline).await;
+    proposal(
+        &f.s,
+        Actor::Node(actor(&target)),
+        Mutation::IssueIngressProjection {
+            node: actor(&target),
+            identity_revision: target.cluster.identity.revision,
+            observations: IngressObservations::default(),
+            challenge_ack: None,
+            serves_https: true,
+        },
+        None,
+        deadline,
+    )
+    .await;
+    for _ in 0..2 {
+        let output = move_address(target.id, claim.generation).await;
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    let operator = f.auth("operator");
+    for (node, addresses) in [(source.id, json!([])), (target.id, json!([public_address]))] {
+        let path = format!("/nodes/{node}/ingress-addresses");
+        let reply = server.send(Method::GET, &path, operator, None, None).await;
+        reply.assert_status(200);
+        assert_eq!(reply.json()["addresses"], addresses);
+    }
+    let status_path = format!("{}/routes/{}/hostname", f.project_path(), route.id);
+    let status = server
+        .send(
+            Method::GET,
+            &status_path,
+            f.auth("project_admin"),
+            None,
+            None,
+        )
+        .await;
+    status.assert_status(200);
+    assert_eq!(status.json()["generation"], claim.generation);
+    assert_eq!(status.json()["nodes"], json!([target.id]));
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn hostname_claim_verifies_replays_hides_and_withdraws_via_http() {
     let f = Fixture::build_with_ingress(true).await;
     ingress_cases::seed_hostnames(&f, false).await;
@@ -206,7 +417,7 @@ async fn hostname_claim_verifies_replays_hides_and_withdraws_via_http() {
             Some(generation),
         )
         .await
-        .code(ErrorCode::HostnameAddressTargetUnavailable);
+        .code(ErrorCode::HostnameAddressSourceUnconfirmed);
     for (check, issue) in [
         (
             HostnameWrappingKeyCheck::Unavailable(HostnameWrappingKeyIssue::Missing),
