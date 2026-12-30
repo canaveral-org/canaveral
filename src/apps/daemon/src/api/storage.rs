@@ -269,6 +269,7 @@ pub(super) async fn mutation(
         | (VolumeMoveCopy, &Method::DELETE)
         | (VolumeSnapshot | VolumeSnapshotSchedule, &Method::PUT | &Method::DELETE)
         | (Volume | Model, &Method::PUT | &Method::PATCH | &Method::DELETE)
+        | (SecretsKey, &Method::POST)
         | (Secret, &Method::DELETE) => Ok(decode(endpoint, method, ids, request).await),
         _ => Err(Box::new(request)),
     }
