@@ -389,6 +389,24 @@ coverage:
           - canaveral_store::database::writer_hold_tests::sqlite_writer_profiling_counts_commits_and_excludes_rollbacks
           - canaveral_store::replication::tests::loss_inventory::promises::restarted_voter_requires_a_seal_until_its_bound_hold_drains
   - capabilities:
+      - feature:concurrent-ordinary-renewal-readiness
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::control::renewal_replication_tests::load::sixty_four_concurrent_heartbeats_receive_grants_with_delayed_voters
+          - canaverald-bin::node_enrolment::control::renewal_replication_tests::load::two_hundred_running_executions_keep_their_leases_under_renewal_load
+      - job: core/foundation-store
+        tests:
+          - canaveral_store::replication::activation::tests::a_probe_only_shares_with_current_callers_until_its_first_reply
+          - canaveral_store::replication::tests::automatic_renewal::shared_readiness_is_refused_when_the_leader_changes_during_the_probe
+          - canaveral_store::replication::tests::automatic_renewal::concurrent_readiness_keeps_the_enabled_majority_with_one_voter_off
+  - capabilities:
+      - feature:renewal-repair-checks-a-contended-witness
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_store::replication::tests::automatic_renewal::a_contended_local_witness_is_checked_before_the_repair_syncs
+  - capabilities:
       - feature:ordinary-renewal-on-by-default
     checks:
       - job: core/foundation
@@ -1251,9 +1269,18 @@ coverage:
           - "lab::three-node summary distinguishes observed checks from checks never reached"
           - "lab::a missing matrix result marks the selected group and its checks as missing"
           - "lab::guest diagnostics redact secrets and prefix guest output"
+          - "lab::guest diagnostics include group J failures"
           - "lab::HTTPS settling uses three fresh and agreeing daemon reports"
           - "lab::management reads retry temporary errors and leave permanent errors visible"
           - "lab::continuous requests fail on a long gap, many failures or no answer at the end"
+          - "lab::the installed renewal branch selects group J by itself"
+          - "lab::installed renewal requires automatic mode without an explicit setting or pin"
+          - "lab::installed renewal requires the same task and the same page marker"
+          - "lab::installed renewal retries unreadable tasks but fails immediately on a replacement"
+          - "lab::installed renewal samples the app in its task network and records tunnel failures"
+          - "lab::installed renewal projects the survivor journal without request data"
+          - "lab::installed renewal rechecks the cut target when leadership changes"
+          - "lab::installed renewal measures HTTP through recovery and rechecks the voters"
           - "lab::a renewal passes only after the new certificate has answered for a while"
           - "lab::HTTPS host loss requires four visits per second to each survivor and automatic fallback"
           - "lab::the summary names the groups that were not selected"
@@ -1267,9 +1294,18 @@ coverage:
           - "lab::three-node summary distinguishes observed checks from checks never reached"
           - "lab::a missing matrix result marks the selected group and its checks as missing"
           - "lab::guest diagnostics redact secrets and prefix guest output"
+          - "lab::guest diagnostics include group J failures"
           - "lab::HTTPS settling uses three fresh and agreeing daemon reports"
           - "lab::management reads retry temporary errors and leave permanent errors visible"
           - "lab::continuous requests fail on a long gap, many failures or no answer at the end"
+          - "lab::the installed renewal branch selects group J by itself"
+          - "lab::installed renewal requires automatic mode without an explicit setting or pin"
+          - "lab::installed renewal requires the same task and the same page marker"
+          - "lab::installed renewal retries unreadable tasks but fails immediately on a replacement"
+          - "lab::installed renewal samples the app in its task network and records tunnel failures"
+          - "lab::installed renewal projects the survivor journal without request data"
+          - "lab::installed renewal rechecks the cut target when leadership changes"
+          - "lab::installed renewal measures HTTP through recovery and rechecks the voters"
           - "lab::a renewal passes only after the new certificate has answered for a while"
           - "lab::HTTPS host loss requires four visits per second to each survivor and automatic fallback"
           - "lab::the summary names the groups that were not selected"
@@ -2827,6 +2863,7 @@ coverage:
           - canaveral_store::tests::old_readers::the_formats_change_together_at_the_old_reader_gate
           - canaveral_store::tests::old_readers::an_earlier_binary_refuses_a_store_and_snapshot_of_a_new_epoch
           - canaveral_store::tests::replay::schema_upgrade_reseals_the_first_release_snapshot
+          - canaveral_store::tests::replay::tunnel_upgrade_reseals_both_predecessor_databases
           - canaveral_store::replication::tests::tls_processes::obsolete_alpn_is_refused_as_a_version_mismatch
           - canaveral_store::snapshot::format_version_is_checked_independently_of_checksum
   - capabilities:
@@ -14359,7 +14396,8 @@ coverage:
           - canaveral_image_cache::models::hub::tests::a_lookup_shows_the_licence_and_only_checked_gguf_files
           - canaveral_image_cache::models::hub::tests::a_redirect_is_refused_and_its_target_is_never_contacted
           - canaveral_image_cache::models::hub::tests::unknown_models_and_unusable_answers_are_told_apart
-          - canaveral_image_cache::models::hub::tests::a_listing_for_other_files_or_unsafe_names_is_refused
+          - canaveral_image_cache::models::hub::tests::a_listing_for_another_commit_or_with_unusable_files_is_refused
+          - canaveral_image_cache::models::hub::tests::files_that_cannot_be_offered_are_counted_and_hide_nothing_else
           - canaveral_image_cache::models::hub::tests::account_terms_and_the_publishers_own_licence_are_shown
   - capabilities:
       - cli:database
@@ -16752,7 +16790,9 @@ coverage:
       - api:listServiceVersions
       - api:rollBackService
       - cli:permanent versions
+      - cli:service versions
       - cli:permanent rollback
+      - cli:service rollback
       - command:RollBackService
       - query:ServiceVersions
       - error:service_version_not_kept
@@ -16953,6 +16993,9 @@ coverage:
       - api:bindClientDevice
       - api:removeClientDevice
       - api:removeAccountClientDevice
+      - cli:device
+      - cli:device list
+      - cli:device remove
       - error:client_device_limit
       - error:client_device_required
       - error:client_device_sign_in
@@ -16969,6 +17012,7 @@ coverage:
         tests:
           - canaverald::api::container::connect::tests::a_real_stream_refreshes_its_device_and_replicates_its_receipt
           - canaverald::api::container::connect::tests::an_old_service_client_gets_device_upgrade_and_remote_revocation_closes_a_stream
+          - canaveral-bin::cli::tests::subcommand_inventory
       - job: core/sdk
         tests:
           - transport::a_bound_device_never_falls_back_to_an_older_control_nodes_protocol
@@ -17765,7 +17809,7 @@ coverage:
           - canaveral_domain_container::visit::tests::a_withdrawn_slot_cleans_up_its_permit_then_releases
           - canaveral_domain_container::visit::tests::an_older_generation_permit_is_cleaned_up_before_a_start
           - canaveral_domain_container::visit::tests::an_unused_reservation_is_released
-          - canaveral_domain_container::visit::tests::unpinned_images_are_resolved_by_replica_zero_only
+          - canaveral_domain_container::visit::tests::unpinned_images_are_resolved_by_the_chosen_slot_only
           - canaveral_domain_container::visit::tests::pinned_images_reserve_a_host_then_offer_it
           - canaveral_domain_container::visit::tests::a_scaled_down_slot_cleans_up_its_permit_then_releases
           - canaveral_domain_container::visit::tests::a_blocked_restart_without_a_reservation_waits
@@ -20294,9 +20338,9 @@ coverage:
   - capabilities:
       - feature:ingress-hostname-status-in-words
     checks:
-      - job: core/foundation
+      - job: core/sdk
         tests:
-          - canaveral-bin::cli::ingress_client::hostname::tests::hostname_status_says_what_it_waits_for_and_what_to_do
+          - canaveral_sdk::hostname::tests::hostname_status_says_what_it_waits_for_and_what_to_do
       - job: core/foundation-store
         tests:
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::hostnames::a_name_without_its_dns_record_has_no_failed_certificate
@@ -20382,6 +20426,53 @@ coverage:
           - canaveral_domain::apply::network::hostname::order::tests::challenge_requires_current_acknowledgements_from_every_advertised_node
           - canaveral_store::tests::sealed_hostname_keys_survive_snapshot_without_plaintext
   - capabilities:
+      - command:Tunnel
+      - query:Tunnel
+      - error:tunnel_provider_key_denied
+      - error:tunnel_provider_configuration_invalid
+      - error:tunnel_provider_missing
+      - error:tunnel_provider_in_use
+      - error:tunnel_scope_changed
+      - error:tunnel_hostname_not_delegated
+      - error:tunnel_delegation_conflict
+      - error:tunnel_organisation_inactive
+      - error:tunnel_no_eligible_node
+      - error:tunnel_connector_conflict
+      - api:getTunnel
+      - api:configureTunnel
+      - api:removeTunnelProvider
+      - api:setTunnelDelegation
+      - api:getTunneledHostname
+      - api:publishTunneledHostname
+      - api:withdrawTunneledHostname
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::network::tunnel::tests::tunnel_replays_every_effect_after_a_lost_reply_and_rechecks_before_forgetting
+          - canaveral_domain::apply::network::tunnel::tests::failed_dns_cleanup_does_not_delay_another_publication
+          - canaveral_domain::apply::network::tunnel::tests::abandoning_a_provider_releases_the_hostname_and_discloses_possible_records
+          - canaveral_domain::apply::network::tunnel::tests::a_missing_tunnel_is_recreated_and_its_dns_target_is_retained_for_cleanup
+          - canaveral_domain::apply::network::tunnel::tests::tunnel_claim_admission_distinguishes_inactive_ineligible_and_conflicting
+          - canaveral_domain::apply::network::tunnel::tests::one_listening_node_cannot_cover_for_a_second_connector
+          - canaveral_domain::apply::network::tunnel::tests::a_removed_token_holder_schedules_rotation
+          - canaveral_domain::apply::network::tunnel::tests::a_fenced_connector_leaves_the_survivor_serving_until_its_lease_ends
+          - canaveral_domain::apply::network::tunnel::tests::an_inactive_organisation_releases_the_connector_from_serving_its_names
+          - canaveral_domain::apply::network::tunnel::tests::a_dns_conflict_drops_only_that_origin_and_retries_slowly
+          - canaveral_domain::apply::network::tunnel::tests::tunnel_delegation_has_a_label_boundary_and_provider_scope_cannot_change
+          - canaveral_domain::apply::network::tunnel::tests::an_exact_delegation_reserves_the_hostname_for_its_project
+          - canaveral_domain::apply::network::tunnel::tests::an_ineligible_connector_cannot_receive_attached_origins
+          - canaveral_domain::apply::network::tunnel::tests::one_unhealthy_hostname_does_not_stop_its_connectors_other_origin
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::hostnames::tunnel_origin_uses_the_same_healthy_replica_grants_and_withdrawal
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::hostnames::tunnel_observations_cannot_report_replicas_missing_for_direct_ingress
+          - canaveral_store::replication::tests::tunnel_effect_commands_require_the_current_consensus_leader
+      - job: core/foundation
+        tests:
+          - canaverald::acme::worker::tests::tunnel_integration::leader_worker_opens_custody_and_configures_a_live_unix_origin
+          - canaverald::acme::worker::tests::tunnel_integration::configure_tunnel_through_http_seals_the_provider_key
+          - http::ingress_cases::tunnel_endpoints_enforce_installation_and_project_permissions
+          - http::tunnel_tenant_matrix
+          - canaveral-bin::cli::ingress_client::tunnel::tests::tunnel_status_names_the_dns_collision_and_keeps_its_code
+  - capabilities:
       - feature:ingress-tunnel-provider
     checks:
       - job: core/foundation
@@ -20394,14 +20485,30 @@ coverage:
           - canaverald::tunnel::cloudflare::tests::dns_refuses_foreign_types_but_finds_its_own_cname_on_the_next_page
           - canaverald::tunnel::cloudflare::tests::zone_owns_the_apex_and_its_subdomains_only
           - canaverald::tunnel::cloudflare::tests::null_connections_allow_tunnel_removal
+          - canaverald::tunnel::cloudflare::tests::rotation_retries_the_same_secret_and_disconnects_earlier_replicas
   - capabilities:
       - feature:ingress-tunnel-connector
     checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain_network::ingress::tunnel::lease_tests::connector_renewal_remains_usable_through_each_poll_and_refresh
       - job: core/foundation
         tests:
           - canaverald::tunnel::connector::tests::connector_recovers_stale_files_retries_and_replaces_the_token
+          - canaverald-bin::node_enrolment::ingress::tests::an_assigned_tunnel_keeps_the_normal_ingress_refresh_cadence
+          - canaverald-bin::node_enrolment::ingress::tunnel_node::tests::one_missed_executor_reply_preserves_only_a_recent_observation
+          - canaverald-bin::node_enrolment::ingress::tunnel_node::tests::tunnel_capability_survives_slow_and_unanswered_voters
+          - canaverald-bin::node_enrolment::executor::tunnel::tests::a_connector_restarts_for_a_new_token_on_the_same_tunnel
+          - canaverald-bin::node_enrolment::executor::tunnel::tests::connector_initialization_retries_until_the_executor_can_open_it
+          - canaverald-bin::node_enrolment::executor::tunnel::tests::renewed_connector_restarts_only_after_pending_cleanup_succeeds
+          - canaverald-bin::node_enrolment::executor::tunnel::tests::a_withdrawal_received_during_cleanup_prevents_the_queued_restart
+          - canaverald-bin::node_enrolment::executor::tunnel::tests::withdrawing_a_grant_bypasses_the_cleanup_retry_delay
+          - canaverald-bin::node_enrolment::executor::socket::tests::unavailable_tunnel_startup_keeps_the_executor_socket_serving
           - canaverald::tunnel::connector::tests::occupied_metrics_port_is_reported_and_triggers_unit_cleanup
           - canaverald::tunnel::connector::tests::install_finishes_a_private_directory_left_by_an_interruption
+      - job: core/installer
+        tests:
+          - canaveral_install::layout::tests::container_core_starts_after_volatile_tunnel_directories_are_created
   - capabilities:
       - feature:ingress-tunnel-private-origin
     checks:
@@ -20410,8 +20517,10 @@ coverage:
           - canaverald::ingress::tests::tunnel_cases::unix_origin_checks_host_streams_and_closes_upgrades_before_withdrawal_ack
           - canaverald::ingress::tests::tunnel_cases::broken_and_reserved_origins_preserve_direct_routes_and_retry_only_the_socket
           - canaverald::ingress::tests::tunnel_cases::tunnel_waits_for_the_next_snapshot_while_the_node_lease_lives
+          - canaverald::ingress::tests::tunnel_cases::an_unready_origin_does_not_interrupt_an_existing_origin
           - canaverald::ingress::tests::tunnel_cases::origin_rejects_a_socket_peer_with_the_wrong_user_id
           - canaverald::ingress::tests::tunnel_cases::idle_origins_do_not_take_accept_queue_slots
+          - canaverald::ingress::tests::tunnel_cases::withdrawing_one_origin_preserves_other_waiting_visitors
           - canaverald::ingress::tests::tunnel_cases::conflicting_tunnel_share_preserves_direct_https_without_an_upstream
           - canaverald::ingress::https::worker::tests::direct_https_and_tunnel_hostnames_share_the_project_connection_limit
   - capabilities:

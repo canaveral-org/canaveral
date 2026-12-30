@@ -45,7 +45,8 @@ pub(super) fn addresses_for(
 ) -> Decision<Option<Vec<IpAddr>>> {
     let actor = host.actor;
     let project = ingress::route_project(claim.route)?;
-    if !matches!(claim.state, HostnameState::Verified | HostnameState::Active)
+    if super::super::tunnel::exists_for_route(reader, claim.route)?
+        || !matches!(claim.state, HostnameState::Verified | HostnameState::Active)
         || !claim
             .nodes
             .iter()

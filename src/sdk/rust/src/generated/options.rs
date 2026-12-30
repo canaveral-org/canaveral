@@ -20,6 +20,12 @@ crate::operations::options! {
         /// The API defaults to `50`.
         limit: Option<u16> => "limit",
     }
+    /// The query parameters of [`CanaveralClient::remove_tunnel_provider`](crate::CanaveralClient::remove_tunnel_provider).
+    #[derive(Default)]
+    RemoveTunnelProviderOptions {
+        /// Stop publishing locally and give up ownership of provider resources without deleting them.
+        leave_provider_records: Option<bool> => "leaveProviderRecords",
+    }
     /// The query parameters of [`CanaveralClient::look_up_model`](crate::CanaveralClient::look_up_model).
     #[derive(Default)]
     LookUpModelOptions {

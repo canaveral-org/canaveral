@@ -20,6 +20,8 @@ pub mod hostname_keys;
 pub mod hostname_order;
 pub mod ingress;
 pub mod project;
+#[path = "ingress/tunnel.rs"]
+pub mod tunnel;
 
 pub use hostname::*;
 pub use hostname_keys::*;

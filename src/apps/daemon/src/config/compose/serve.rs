@@ -985,6 +985,13 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                 diagnostics.images = Some(image_registry);
                 diagnostics.acme_directory = acme_directory;
                 diagnostics.secrets = Some(custody);
+                if replication.is_some() {
+                    let file = acme_wrapping_key_file.clone();
+                    diagnostics.tunnel_credentials = Some(Arc::new(canaverald::tunnel::credentials::Installation {
+                        store: Arc::clone(&store),
+                        key: move || private_file::hostname_wrapping_key(&file),
+                    }));
+                }
                 diagnostics.client_history = canaverald::client_history::Journal::open(state.join("client-history"))
                     .inspect_err(|error| tracing::error!(%error, "client history journal unavailable"))
                     .ok();
@@ -1140,6 +1147,9 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                 () = secrets_key => Err(local("sharing the secrets key stopped")),
                 error = fence.stopped() => Err(error),
                 () = fence.watch(&store), if control && replication.is_some() => Err(local("replacement check stopped")),
+                () = canaverald::tunnel::reconcile::run(&store,
+                    || private_file::hostname_wrapping_key(&acme_wrapping_key_file)),
+                    if control && replication.is_some() => Err(local("tunnel reconciliation stopped")),
                 () = canaverald::acme::run_hostname_orders(&store, acme_directory,
                     || private_file::hostname_wrapping_key(&acme_wrapping_key_file)),
                     if control && replication.is_some() && acme_enabled => Err(local("hostname order worker stopped")),

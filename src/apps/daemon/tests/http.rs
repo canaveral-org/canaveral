@@ -383,6 +383,7 @@ impl Server {
             incarnation: node.cluster.incarnation,
             acme_directory: canaverald::acme::Directory::default(),
             hostname_resolver,
+            tunnel_credentials: None,
             started: Instant::now(),
             host_enabled: node.inventory.health.is_some(),
             join_material: None,
@@ -1921,6 +1922,12 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
     };
     let name = || json!({"name": "Changed"});
     let body = match operation {
+        "configureTunnel" => Some(ingress_cases::tunnel_config(0)),
+        "setTunnelDelegation" => Some(ingress_cases::tunnel_delegation(f)),
+        "publishTunneledHostname" => {
+            ids.insert("resourceId", ingress_cases::actor_route(actor));
+            Some(json!({"routeGeneration": 1}))
+        }
         "setHostnameLimits" => Some(json!(HostnameLimits::default())),
         "setSharedWebListeners" => {
             Some(json!({"addresses": [ingress_cases::ADDRESS], "ports": [80, 443]}))
@@ -2679,6 +2686,27 @@ async fn first_owner_setup_receipt_replays_after_redemption() {
 
 #[tokio::test]
 async fn tenant_matrix() {
+    tenant_operations(|_| true).await;
+}
+
+#[tokio::test]
+async fn tunnel_tenant_matrix() {
+    tenant_operations(|name| {
+        matches!(
+            name,
+            "configureTunnel"
+                | "getTunnel"
+                | "removeTunnelProvider"
+                | "setTunnelDelegation"
+                | "publishTunneledHostname"
+                | "getTunneledHostname"
+                | "withdrawTunneledHostname"
+        )
+    })
+    .await;
+}
+
+async fn tenant_operations(included: impl Fn(&str) -> bool) {
     let mut answers = access_table::Answers::new();
     for (method, template, operation) in operations() {
         let name = operation["operationId"].as_str().unwrap();
@@ -2687,7 +2715,8 @@ async fn tenant_matrix() {
         // the current key, so recovery_key_routes checks those operations.
         // The access table checks who may use either. A volume moves between two
         // nodes, which volume_move sets up and checks against the table.
-        if access_table::SEPARATE.contains(&name)
+        if !included(name)
+            || access_table::SEPARATE.contains(&name)
             || volume_move::OPERATIONS.contains(&name)
             || uncovered_operations().contains(name)
         {
@@ -2703,7 +2732,11 @@ async fn tenant_matrix() {
                 | "verifyHostname"
                 | "withdrawHostname"
         );
-        let mut f = Fixture::build_with_ingress(ingress || hostname).await;
+        let tunnel = matches!(
+            name,
+            "getTunneledHostname" | "publishTunneledHostname" | "withdrawTunneledHostname"
+        );
+        let mut f = Fixture::build_with_ingress(ingress || hostname || tunnel).await;
         let kind = permanent_kind(template);
         if ingress {
             ingress_cases::seed(&f, name == "withdrawIngress").await;
@@ -2713,8 +2746,14 @@ async fn tenant_matrix() {
                 matches!(name, "getHostname" | "verifyHostname" | "withdrawHostname"),
             )
             .await;
+        } else if tunnel {
+            ingress_cases::seed_hostnames(&f, false).await;
+            ingress_cases::seed_tunnel(&f, name != "publishTunneledHostname").await;
         } else if let Some(kind) = kind {
             seed_permanent_matrix(&mut f, kind).await;
+        }
+        if name == "setTunnelDelegation" {
+            ingress_cases::seed_tunnel_provider(&f).await;
         }
         if name == "rollBackService" {
             seed_service_versions(&f).await;
@@ -2934,7 +2973,23 @@ async fn tenant_matrix() {
         }
         seed_ephemeral_matrix(&f, name).await;
         access_table::add_callers(&mut f).await;
-        let server = f.serve().await;
+        let server = if name == "configureTunnel" {
+            let listener = BoundListener::bind(ListenConfig {
+                bind: ([127, 0, 0, 1], 0).into(),
+                ..ListenConfig::default()
+            })
+            .await
+            .unwrap();
+            let mut diagnostics = Server::fixture_diagnostics::<_, false>(
+                f.s.as_ref(),
+                Arc::new(hostname_cases::TxtFixture::default()),
+            )
+            .await;
+            diagnostics.tunnel_credentials = Some(Arc::new(ingress_cases::FixtureTunnelCustody));
+            Server::launch(listener, Arc::clone(&f.s), Some(diagnostics))
+        } else {
+            f.serve().await
+        };
         let method = Method::from_bytes(method.to_ascii_uppercase().as_bytes()).unwrap();
         let signup = if name == "redeemSetup" {
             let org = id(12);
@@ -3053,6 +3108,21 @@ async fn tenant_matrix() {
                     }
                     continue;
                 }
+                if name == "configureTunnel" && is_allowed(actor) {
+                    let current = server
+                        .send(Method::GET, &case.path, f.auth(actor), None, None)
+                        .await;
+                    case.body = Some(ingress_cases::tunnel_config(
+                        current.json()["keyRevision"].as_u64().unwrap(),
+                    ));
+                }
+                if name == "removeTunnelProvider" {
+                    if is_allowed(actor) {
+                        // Each authorized session removes its own fresh setup.
+                        ingress_cases::seed_tunnel_provider(&f).await;
+                    }
+                    case.version = Some(1);
+                }
                 if name == "verifyHostname" {
                     case.version = Some(1);
                     if is_allowed(actor) {
@@ -3072,7 +3142,10 @@ async fn tenant_matrix() {
                 if (matches!(method, Method::PATCH | Method::DELETE)
                     && !matches!(
                         name,
-                        "signOut" | "removeClientDevice" | "removeAccountClientDevice"
+                        "signOut"
+                            | "removeClientDevice"
+                            | "removeAccountClientDevice"
+                            | "removeTunnelProvider"
                     )
                     && !shown)
                     || matches!(
