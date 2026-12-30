@@ -63,6 +63,22 @@ continuous_requests() { # FILE START END
   } END {if (up-last > max) max=up-last; printf "requests=%d failed=%d longest_gap_ms=%d",samples,failed,max
     exit !(samples && max < 10000 && failed*5 < samples)}' "$1"
 }
+# When control first gave a machine to SERVICE after SINCE, in milliseconds since
+# 1970. The leader logs it; after a change of leader it can be another node.
+first_reserved() { # SERVICE SINCE
+  local address index=0 seen='' found
+  for address in $CVL_NODES; do
+    found=$("$CVL_SSH" "$address" sudo -n journalctl --unit canaveral-core.service --since "@$(($2 / 1000))" \
+      --output cat --no-pager </dev/null) || return 1
+    seen+=$(jq -Rr --arg id "$1" --argjson since "$2" 'fromjson? | objects |
+      select(.fields.condition == "control_replacement_reserved" and .fields.service == $id) | .timestamp |
+      capture("^(?<second>[^.]+)[.](?<part>[0-9]{3})[0-9]*Z$") |
+      (.second + "Z" | fromdateiso8601) * 1000 + (.part | tonumber) | select(. >= $since)' <<<"$found")$'\n'
+    index=$((index + 1))
+    ((index < 3)) || break
+  done
+  ((index == 3)) && sort -n <<<"$seen" | awk 'NF {print; found=1; exit} END {exit !found}'
+}
 # Retry management reads while the API catches up after a control change.
 retry_read() {
   local attempt result=1 error output

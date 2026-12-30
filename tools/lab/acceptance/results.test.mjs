@@ -253,3 +253,25 @@ test('the summary names the groups that were not selected', async () => {
   assert.match(summarize([], ['B']), /nothing is known of: A, C, D, E, F, G, H\./);
   assert.doesNotMatch(summarize([], ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H']), /nothing is known/);
 });
+
+test('the first reservation of a service comes from any control node, after the loss', t => {
+  const tmp = mkdtempSync(join(tmpdir(), 'cvl-reserved-'));
+  t.after(() => rmSync(tmp, {recursive: true, force: true}));
+  const ssh = join(tmp, 'ssh');
+  writeFileSync(ssh, '#!/usr/bin/env bash\ncat "$CVL_JOURNALS/$1"\n', {mode: 0o700});
+  const line = (service, timestamp, condition = 'control_replacement_reserved') =>
+    JSON.stringify({timestamp, level: 'INFO', fields: {condition, service, replica: 1}}) + '\n';
+  writeFileSync(join(tmp, 'one'), 'plain text\n"a string"\n' + line('high', '2026-12-30T01:00:00.900000Z')
+    + line('high', '2026-12-30T01:00:05.250999Z', 'control_replacement_offered'));
+  writeFileSync(join(tmp, 'two'), line('low', '2026-12-30T01:00:09.100000Z') + line('high', '2026-12-30T01:00:08.500000Z'));
+  writeFileSync(join(tmp, 'three'), line('high', '2026-12-30T01:00:09.000000Z'));
+  const since = Date.parse('2026-12-30T01:00:01Z');
+  const first = (service, nodes = 'one two three') => spawnSync('bash', ['-uc',
+    'set -o pipefail; source "$1"; first_reserved "$2" "$3"', 'bash',
+    fileURLToPath(new URL('./control.sh', import.meta.url)), service, String(since)], {encoding: 'utf8',
+    env: {...process.env, CVL_SSH: ssh, CVL_JOURNALS: tmp, CVL_NODES: nodes}});
+  assert.equal(first('high').stdout, `${since + 7500}\n`, first('high').stderr);
+  assert.equal(first('low').stdout, `${since + 8100}\n`);
+  assert.equal(first('other').status, 1);
+  assert.equal(first('high', 'one two').status, 1);
+});

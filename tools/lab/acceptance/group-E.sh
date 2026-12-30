@@ -5,6 +5,7 @@ keyfile() {
   shift
   cli key create "acceptance-${file##*/}" --project-read "$@" | jq -er .token >"$file" && bash "${CVL_MASK:?}" <"$file"
 }
+page_gone() { ! page_answer; }
 page_answer() { [[ $(visit /) == acceptance ]]; }
 connect_refused() {
   local service=$1 port=$2 expected=$3 result=0 problem
@@ -52,8 +53,10 @@ shown_app_visibility() {
   printf 'member_shown_marked=1 member_shown_unmarked="%s"\n' "$refused"
 
   cli app hide "$service" >/dev/null || return
+  # The connection of the member that is still open has to end as well.
+  wait_for 10 page_gone || return
   refused=$(CVL_SESSION="$session" connect_refused "$service" http not_found) || return
-  printf 'member_hidden_after="%s"\n' "$refused"
+  printf 'member_open_connection_ended=1 member_hidden_after="%s"\n' "$refused"
   connect "$service" http && wait_for 80 page_answer || return
   printf 'admin_after_hide_marked=1\n'
 }

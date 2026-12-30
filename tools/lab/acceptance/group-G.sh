@@ -117,10 +117,19 @@ scenario() {
       printf 'high_ready=%d low_ready=%d' "$((seen_high > 0))" "$((seen_low > 0))"
       return 1
     fi
-    printf 'high_ready_ms=%d low_ready_ms=%d' "$((seen_high-remove_at))" "$((seen_low-remove_at))"
-    ((seen_high > 0 && seen_low > seen_high))
+    # The level decides who gets a machine first. Which copy is ready first also
+    # depends on how fast each one starts.
+    local high_reserved low_reserved
+    high_reserved=$(first_reserved "$high" "$power_at") && low_reserved=$(first_reserved "$low" "$power_at") || return 1
+    printf 'high_ahead_ms=%d high_ready_ms=%d low_ready_ms=%d' "$((low_reserved-high_reserved))" \
+      "$((seen_high-remove_at))" "$((seen_low-remove_at))"
+    ((high_reserved < low_reserved))
   }
   # The executor is the program that could start an old copy again.
+  executor_pid() {
+    "$CVL_SSH" "$lost_address" sudo -n systemctl is-active --quiet canaveral-executor.service </dev/null &&
+      "$CVL_SSH" "$lost_address" sudo -n systemctl show --property MainPID --value canaveral-executor.service </dev/null
+  }
   boots_again() {
     local service
     bash "$CVL_POWER" on "$lost_slot" && wait_for 150 "$CVL_SSH" "$lost_address" true || return 1
@@ -131,14 +140,15 @@ scenario() {
   }
   no_duplicates() {
     # Longer than the lease of a start, which is 90 seconds.
-    local samples=0 until=$((SECONDS + 100))
+    local samples=0 until=$((SECONDS + 100)) pid
+    pid=$(executor_pid) && ((pid > 0)) || return 1
     while ((SECONDS < until)); do
       recovered && tasks_match_placement || return 1
       samples=$((samples + 1))
       sleep 2
     done
-    ((samples >= 10)) || return 1
-    printf 'watched_seconds=100 samples=%d tasks_before_loss=%d copies_on_removed_node=0 ready_replicas=6' "$samples" "$initial_tasks"
+    ((samples >= 10)) && [[ $(executor_pid) == "$pid" ]] || return 1
+    printf 'executor_running=1 watched_seconds=100 samples=%d tasks_before_loss=%d copies_on_removed_node=0 ready_replicas=6' "$samples" "$initial_tasks"
   }
   check 'abrupt loss with continuous requests' continuous_requests "$scratch/requests" "$power_at" "$end_at" || true
   if ((restored > 0)); then

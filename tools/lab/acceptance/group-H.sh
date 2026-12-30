@@ -144,11 +144,10 @@ registry_defaults() {
   printf 'new_defaults=3 chosen_values_kept=3'
 }
 record_rollout() {
-  local count start
+  local count
   count=$(nodes_on_new) || return
-  start=$(awk 'NR == 1 {print $1; exit}' "$scratch/requests")
   printf 'updated_nodes=%d ' "$count"
-  continuous_requests "$scratch/requests" "${start:-0}" "$(date +%s%3N)" && ((count == 6))
+  continuous_requests "$scratch/requests" "$rollout_at" "$(date +%s%3N)" && ((count == 6))
 }
 resume_upgrade() {
   kill -0 "$updater" 2>/dev/null && upgrade_stop || return 1
@@ -157,7 +156,7 @@ resume_upgrade() {
   printf 'stops=1 resumes=1'
 }
 scenario() {
-  local build=$RUNNER_TEMP/cvl-upgrade-build binary slot old installed_count maintenance id address
+  local build=$RUNNER_TEMP/cvl-upgrade-build binary slot old installed_count maintenance id address rollout_at
   step='read the upgrade build and prepare the traffic service'
   binary=$build/canaverald-next
   [[ -f $binary ]]
@@ -208,6 +207,8 @@ scenario() {
   check 'first installation fails and rolls back' rollback "$old" || true
   step='limit spare capacity before the first host upgrade'
   capacity_block
+  # The minutes before this would hide failures of the update itself.
+  rollout_at=$(date +%s%3N)
   start_upgrade
   for slot in 0 1 2; do
     step="upgrade control node $((slot+1))"
