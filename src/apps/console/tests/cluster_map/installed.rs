@@ -1,4 +1,4 @@
-use canaveral_sdk::{types::NodePatch, ListOptions};
+use canaveral_sdk::{types::NodePatch, ErrorCode, ListOptions};
 
 use super::{click, common, visit, Route, TestAppContext};
 use common::daemon::{next_poll, shows, Installation};
@@ -30,19 +30,21 @@ async fn the_map_keeps_the_control_node_current_while_its_panel_is_open(cx: &mut
             .unwrap()
             .value
     };
-    installation
-        .read(client.edit_node(
-            node.id,
-            // Its reports have changed it since the list was read.
-            read().version,
-            NodePatch {
-                name: Some("New name on the map".into()),
-                roles: None,
-                budgets: None,
-                tenancy: None,
-            },
-        ))
-        .unwrap();
+    // A report of the machine can change it between the read and the edit.
+    let renamed = (0..5).any(|_| {
+        let patch = NodePatch {
+            name: Some("New name on the map".into()),
+            roles: None,
+            budgets: None,
+            tenancy: None,
+        };
+        match installation.read(client.edit_node(node.id, read().version, patch)) {
+            Ok(_) => true,
+            Err(error) if error.code() == Some(&ErrorCode::VersionConflict) => false,
+            Err(error) => panic!("rename through the SDK: {error}"),
+        }
+    });
+    assert!(renamed, "the machine kept changing");
     let changed = read();
     assert_eq!(changed.name, "New name on the map");
     next_poll(cx);
