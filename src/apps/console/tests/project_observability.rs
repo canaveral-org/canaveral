@@ -123,7 +123,20 @@ async fn project_logs_put_the_service_first_and_merge_by_time(cx: &mut TestAppCo
         .find("worker-0  Message from the first service")
         .expect(&tree);
     assert!(first < last, "{tree}");
-    click(cx, window, "log-service-choices");
+    let controls = common::walk::Tree::read(cx, window);
+    let trigger = common::walk::buttons(&controls)
+        .into_iter()
+        .find(|button| button.element.contains("log-service-choices"))
+        .expect("a service chooser button");
+    assert!(common::walk::go_to(cx, window, &trigger));
+    press(cx, window, &["enter"]);
+    let problems = common::walk::problems(cx, window);
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+    press(cx, window, &["escape"]);
+    let tree = common::walk::Tree::read(cx, window);
+    assert!(tree.dialog().is_none());
+    assert_eq!(tree.focused().map(|node| &node.name), Some(&trigger.name));
+    press(cx, window, &["enter"]);
     click(cx, window, format!("read-logs-{}", ids[1]));
     press(cx, window, &["escape"]);
     let filtered = spoken(cx, window);
@@ -149,7 +162,19 @@ async fn more_than_eight_services_requires_a_choice_before_reading(cx: &mut Test
     VisualTestContext::from_window(window, cx).simulate_resize(size(px(720.), px(480.)));
     visit(cx, window, &shell, logs());
     assert_eq!(count(&fixture, "getServiceLogs"), 0);
-    click(cx, window, "log-service-choices");
+    let tree = common::walk::Tree::read(cx, window);
+    let trigger = common::walk::buttons(&tree)
+        .into_iter()
+        .find(|button| button.element.contains("log-service-choices"))
+        .expect("a service chooser button");
+    assert!(common::walk::go_to(cx, window, &trigger));
+    press(cx, window, &["enter"]);
+    let popup = common::walk::Tree::read(cx, window);
+    assert!(popup.menu().is_none());
+    assert_eq!(
+        popup.dialog().map(|dialog| dialog.name.as_str()),
+        Some("Choose services")
+    );
     click_within(cx, window, "checklist-contents", "search");
     press(cx, window, &["tab"; 15]);
     cx.update_window(window, |_, window, cx| {
@@ -178,6 +203,11 @@ async fn more_than_eight_services_requires_a_choice_before_reading(cx: &mut Test
     .unwrap();
     click(cx, window, format!("read-logs-{}", ids[23]));
     press(cx, window, &["escape", "escape"]);
+    let tree = common::walk::Tree::read(cx, window);
+    assert!(tree.dialog().is_none());
+    assert!(tree
+        .focused()
+        .is_some_and(|node| node.element.contains("log-service-choices")));
     assert_eq!(count(&fixture, "getServiceLogs"), 8);
     cx.update_window(window, |_, window, _| {
         assert!(window.find("project-log-lines").bounds().size.height >= px(100.));

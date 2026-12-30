@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use gpui_kit::{
     anchored,
-    base::ElementExt as _,
+    base::{ElementExt as _, FocusTrapElement as _, PopoverState, Popup, Selectable as _},
     component::{
         button::{Button, ButtonVariants as _},
         label::Label,
@@ -703,62 +703,113 @@ pub fn checklist(
     choices: Vec<gpui_kit::AnyElement>,
     compact: bool,
 ) -> impl IntoElement {
-    let trigger = Button::new("log-service-choices")
-        .label(title)
-        .accessibility_label(name)
-        .outline();
-    let trigger = if compact { trigger.small() } else { trigger };
-    gpui_kit::base::Popover::new("checklist")
-        .trigger(trigger)
-        .offset(px(4.))
-        .content(move |_, window, cx| {
-            let maximum = window.viewport_size().height * 0.44;
-            let width = super::points(280.)
-                .to_pixels(window.rem_size())
-                .min(window.viewport_size().width - px(16.));
-            let scroll = window
-                .use_keyed_state("checklist-scroll", cx, |_, _| gpui_kit::ScrollHandle::new())
+    Checklist {
+        title,
+        name,
+        heading,
+        search,
+        choices,
+        compact,
+    }
+}
+
+#[derive(gpui_kit::IntoElement)]
+struct Checklist {
+    title: String,
+    name: String,
+    heading: &'static str,
+    search: Option<gpui_kit::AnyElement>,
+    choices: Vec<gpui_kit::AnyElement>,
+    compact: bool,
+}
+
+impl gpui_kit::RenderOnce for Checklist {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let state =
+            window.use_keyed_state("checklist-popup", cx, |_, cx| PopoverState::new(false, cx));
+        let open = state.read(cx).is_open();
+        let toggle = state.clone();
+        let trigger = Button::new("log-service-choices")
+            .label(self.title)
+            .accessibility_label(self.name)
+            .outline()
+            .open(open)
+            .on_click(move |_, window, cx| {
+                toggle.update(cx, |state, cx| state.toggle_open(window, cx));
+                window.refresh();
+            });
+        let trigger = if self.compact {
+            trigger.small()
+        } else {
+            trigger
+        };
+        let popup = Popup::new("checklist", trigger).offset(px(4.));
+        if !open {
+            return popup;
+        }
+        let focus = state.read(cx).focus_handle(cx);
+        let cancel = state.clone();
+        let maximum = window.viewport_size().height * 0.44;
+        let width = super::points(280.)
+            .to_pixels(window.rem_size())
+            .min(window.viewport_size().width - px(16.));
+        let scroll = window
+            .use_keyed_state("checklist-scroll", cx, |_, _| gpui_kit::ScrollHandle::new())
+            .read(cx)
+            .clone();
+        let rows = self.choices.into_iter().enumerate().map(|(index, choice)| {
+            let focus = window
+                .use_keyed_state(("checklist-row", index), cx, |_, cx| {
+                    cx.focus_handle().tab_stop(false)
+                })
                 .read(cx)
                 .clone();
-            let rows = choices.into_iter().enumerate().map(|(index, choice)| {
-                let focus = window
-                    .use_keyed_state(("checklist-row", index), cx, |_, cx| {
-                        cx.focus_handle().tab_stop(false)
-                    })
-                    .read(cx)
-                    .clone();
-                let scroll = scroll.clone();
-                div()
-                    .id(("checklist-row", index))
-                    .relative()
-                    .flex_none()
-                    .track_focus(&focus)
-                    .child(choice)
-                    .on_prepaint(move |bounds, window, cx| {
-                        let viewport = scroll.bounds();
-                        if focus.contains_focused(window, cx)
-                            && window.last_input_was_keyboard()
-                            && (bounds.top() < viewport.top()
-                                || bounds.bottom() > viewport.bottom())
-                        {
-                            window.defer(cx, move |window, _| {
-                                scroll.scroll_to_item(index);
-                                window.refresh();
-                            });
-                        }
-                    })
-            });
-            let list = div()
-                .id("checklist-options")
-                .test_support()
-                .role(Role::List)
-                .gap(super::points(4.))
-                .children(rows);
+            let scroll = scroll.clone();
+            div()
+                .id(("checklist-row", index))
+                .relative()
+                .flex_none()
+                .track_focus(&focus)
+                .child(choice)
+                .on_prepaint(move |bounds, window, cx| {
+                    let viewport = scroll.bounds();
+                    if focus.contains_focused(window, cx)
+                        && window.last_input_was_keyboard()
+                        && (bounds.top() < viewport.top() || bounds.bottom() > viewport.bottom())
+                    {
+                        window.defer(cx, move |window, _| {
+                            scroll.scroll_to_item(index);
+                            window.refresh();
+                        });
+                    }
+                })
+        });
+        let list = div()
+            .id("checklist-options")
+            .test_support()
+            .role(Role::List)
+            .gap(super::points(4.))
+            .children(rows);
+        popup.content(
             div()
                 .id("checklist-contents")
                 .test_support()
-                .role(Role::Menu)
-                .aria_label(heading)
+                .role(Role::Dialog)
+                .aria_label(self.heading)
+                .occlude()
+                .tab_group()
+                .track_focus(&focus)
+                .on_key_down(move |event, window, cx| {
+                    if event.keystroke.key == "escape" {
+                        cancel.update(cx, |state, cx| state.dismiss(window, cx));
+                        cx.stop_propagation();
+                        window.refresh();
+                    }
+                })
+                .on_mouse_down_out(move |_, window, cx| {
+                    state.update(cx, |state, cx| state.dismiss(window, cx));
+                    window.refresh();
+                })
                 .w(width)
                 .flex()
                 .flex_col()
@@ -768,7 +819,9 @@ pub fn checklist(
                 .border_1()
                 .border_color(cx.theme().border)
                 .bg(cx.theme().popover)
-                .children(search)
+                .children(self.search)
                 .child(scroll_rows(list, maximum, &scroll))
-        })
+                .focus_trap("checklist-contents", &focus),
+        )
+    }
 }
