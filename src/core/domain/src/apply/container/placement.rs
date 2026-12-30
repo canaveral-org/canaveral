@@ -1201,7 +1201,7 @@ fn due_move(
                     Ok(serving_copy(slot)?.is_some())
                 }
             };
-            for slot in (0..value.spec.replica_count()).filter(|slot| *slot != replica) {
+            for slot in (0..value.spec.replica_count()).filter(|slot| Some(*slot) != replica) {
                 if finished(slot)? {
                     continue;
                 }
@@ -1456,7 +1456,7 @@ fn due_move(
                         && !retained
                         && !(covering && (serves || covered) && reservation(home)?.is_some())
                         && takes_over(reader, holds, value, home, clock, gate, secret_files)?
-                        && (!serves || others_stay(home, None, true, &mut settle_room)?) =>
+                        && (!serves || others_stay(Some(home), None, true, &mut settle_room)?) =>
                     {
                         Some(ServiceMove::Replace { replica: home })
                     }
@@ -1468,7 +1468,7 @@ fn due_move(
                 // Other homes need their own proven copy first.
                 let retiring = extra.map(|copy| copy.slot);
                 (serving_copy(slot)?.is_none()
-                    || others_stay(slot, retiring, true, &mut settle_room)?)
+                    || others_stay(Some(slot), retiring, true, &mut settle_room)?)
                 .then_some(ServiceMove::Replace { replica: slot })
             }
             // The room for the extra copy went to something else before it was
@@ -1678,14 +1678,20 @@ fn due_move(
             }
             // The new copy can use only this cover's room. Only one desired
             // copy may be unavailable while a cover lets go.
-            let redundant = copy.reason == MoveReason::Drain
-                && extra.is_some_and(|extra| extra.new && extra.healthy && !extra.leaving);
             if !returning_room
                 && !starting_home
-                && (!proven(slot) || redundant)
                 && rollout.home_trial.is_none()
                 && ready(reader, quota, object, value)?
             {
+                let redundant = match copy.reason {
+                    MoveReason::Drain => extra.is_some_and(|extra| extra.healthy && !extra.leaving),
+                    // A change extra can give its room back only if each
+                    // desired home already has an independent serving copy.
+                    MoveReason::Change => {
+                        copy.generation != value.generation
+                            && others_stay(None, Some(slot), true, &mut settle_room)?
+                    }
+                };
                 for home in copies.iter().filter(|home| {
                     !home.old
                         && !home.healthy
@@ -1693,7 +1699,9 @@ fn due_move(
                         && (copy.reason == MoveReason::Change || copy.home == home.slot)
                 }) {
                     let replica = home.slot;
-                    if (copy.reason == MoveReason::Drain && copy.generation == generation(replica))
+                    if (proven(slot) && !redundant)
+                        || (copy.reason == MoveReason::Drain
+                            && copy.generation == generation(replica))
                         || (copy.generation != value.generation
                             && copy.yielded
                                 == Some(YieldedCopy {
@@ -1719,7 +1727,7 @@ fn due_move(
                         clock,
                         gate,
                         secret_files,
-                    )? && others_stay(replica, Some(slot), true, &mut settle_room)?
+                    )? && others_stay(Some(replica), Some(slot), true, &mut settle_room)?
                     {
                         let step = if !redundant && rollout.settings.contains_key(&copy.generation)
                         {
@@ -1860,7 +1868,7 @@ fn due_move(
                 // covering and one copy moves at a time.
                 None => {
                     value.spec.replica_count() == MAX_SERVICE_REPLICAS
-                        && others_stay(replica, None, false, &mut settle_room)?
+                        && others_stay(Some(replica), None, false, &mut settle_room)?
                         && fits(replica)?
                 }
             }

@@ -1495,6 +1495,13 @@ fn a_removed_hosts_ready_report_does_not_replace_a_live_cover() {
 }
 
 #[test]
+fn redundant_proven_covers_give_room_to_superseding_settings() {
+    for seed in [65, 96, 146, 153, 184, 246, 274, 320, 321, 1395] {
+        shuffled_rollout(seed);
+    }
+}
+
+#[test]
 fn a_home_trial_keeps_its_room_and_settings_through_restoration() {
     use crate::remote_service::{HomeTrial, HomeTrialPhase};
 
