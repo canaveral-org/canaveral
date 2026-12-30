@@ -109,6 +109,7 @@ struct Known {
     parents: RefCell<BTreeMap<BlockId, BlockId>>,
     /// The connection to Canaveral is lost, so what shows may be old.
     stale: Cell<Option<&'static str>>,
+    details_in_canvas: Cell<bool>,
     /// The lines that were handed over to be made or removed, until it is known
     /// what came of it.
     sent: RefCell<BTreeMap<ConnectionId, SubmissionId>>,
@@ -192,6 +193,7 @@ impl Provider for Things {
         }
         Some(match action {
             Action::Look => Ok(()),
+            Action::Open if self.0.details_in_canvas.get() => Ok(()),
             Action::Open => match thing {
                 Thing::Volume(_) if !map.managed.contains_key(&thing) => {
                     Err(Refusal::new(text::VOLUME_NOT_OPENED))
@@ -363,6 +365,11 @@ impl ProjectBlocks {
     /// Whether what shows may be old. Refresh the view after a change.
     pub fn set_stale_reason(&self, stale: Option<&'static str>) -> bool {
         self.known.stale.replace(stale) != stale
+    }
+
+    /// A narrow window opens a part's details in place of its drawing.
+    pub(super) fn set_details_in_canvas(&self, show: bool) {
+        self.known.details_in_canvas.set(show);
     }
 
     /// Makes the canvas show `map`: what is gone disappears with its lines,

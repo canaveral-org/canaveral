@@ -948,6 +948,9 @@ impl ProjectCanvas {
             }
         }
         let drawn = self.drawn.as_mut().expect("an empty canvas shows any map");
+        drawn
+            .blocks
+            .set_details_in_canvas(kit::is_narrow(window, cx));
         let shown = kit::theme::shown(cx);
         if drawn.appearance.replace(shown) != Some(shown) {
             let view = &drawn.view;
