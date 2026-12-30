@@ -972,6 +972,82 @@ fn hostname_address_loss_retires_an_http_grant_without_an_attachment() {
         .is_some());
     let deadline = claim.nodes[0].grant_deadline.unwrap();
 
+    let mut previous_fence = named.published.fork();
+    let revision =
+        mutation::cluster_view::ledger(&OwnerView::reader(&previous_fence.tx), HOST.node_id)
+            .unwrap()
+            .revision;
+    let mut fence = command(
+        Actor::Node(CONTROL),
+        previous_fence.next(),
+        None,
+        Mutation::SetPlacementHold {
+            node: HOST,
+            expected_revision: revision,
+            hold: PlacementHold {
+                fenced: true,
+                draining: false,
+            },
+        },
+    );
+    fence.at = previous_fence.now();
+    assert!(matches!(
+        apply_under(
+            &mut previous_fence.tx,
+            Command::V2(fence),
+            CommandRules::PausedSettings
+        )
+        .unwrap(),
+        Outcome::V1(Applied::Recorded { .. })
+    ));
+    previous_fence.tick(deadline - previous_fence.now());
+    assert_eq!(
+        hostname_claim(&previous_fence, other_route).nodes[0].grant_deadline,
+        Some(deadline)
+    );
+    let withdrawal = Mutation::WithdrawHostname { route: other_route };
+    let mut previous_withdrawal = command(
+        other_owner,
+        previous_fence.next(),
+        Some(generation),
+        withdrawal.clone(),
+    );
+    previous_withdrawal.at = previous_fence.now();
+    assert_eq!(
+        apply_under(
+            &mut previous_fence.tx,
+            Command::V2(previous_withdrawal),
+            CommandRules::PausedSettings
+        )
+        .unwrap(),
+        Outcome::V1(Applied::Empty)
+    );
+    assert_eq!(
+        hostname_claim(&previous_fence, other_route).state,
+        HostnameState::Withdrawing
+    );
+    assert_eq!(
+        propose(
+            &mut previous_fence,
+            other_owner,
+            Some(generation),
+            withdrawal
+        ),
+        Applied::Empty
+    );
+    assert_eq!(
+        hostname_claim(&previous_fence, other_route).state,
+        HostnameState::Released
+    );
+
+    let mut still_claimed = named.published.fork();
+    remove_ingress_node(&mut still_claimed, operator, HOST);
+    still_claimed.tick(deadline - still_claimed.now());
+    let expired = hostname_claim(&still_claimed, other_route);
+    assert_eq!(expired.state, HostnameState::Verified);
+    assert!(!expired.nodes[0].withdrawn);
+    assert_eq!(expired.nodes[0].grant_deadline, None);
+
     for (fence_only, previous_rules) in [(false, false), (true, false), (false, true)] {
         let mut lost = named.published.fork();
         if fence_only {
@@ -1039,6 +1115,105 @@ fn hostname_address_loss_retires_an_http_grant_without_an_attachment() {
             ),
             Applied::Empty
         );
+    }
+}
+
+#[test]
+fn hostname_address_withdrawal_queues_an_attachment_after_an_old_removal() {
+    let (_, operator) = fixture();
+    let mut named = named(None);
+    named.refresh(None);
+    let original = hostname_claim(&named.published, named.route);
+    let attachment = original.nodes[0].attachment.unwrap();
+    let deadline = original.nodes[0].grant_deadline.unwrap();
+    let owner = named.published.owner;
+    let route = named.route;
+    let generation = named.generation;
+    for (expired, previous_withdrawal) in
+        [(false, false), (true, false), (false, true), (true, true)]
+    {
+        let mut lost = named.published.fork();
+        let mut removal = command(
+            operator,
+            lost.next(),
+            Some(fixture_node(&lost.tx, HOST).version),
+            Mutation::RemoveNode {
+                node: HOST,
+                force: true,
+            },
+        );
+        removal.at = lost.now();
+        assert_eq!(
+            apply_under(
+                &mut lost.tx,
+                Command::V2(removal),
+                CommandRules::PausedSettings
+            )
+            .unwrap(),
+            Outcome::V1(Applied::Empty)
+        );
+        if expired {
+            lost.tick(deadline - lost.now());
+        }
+        if previous_withdrawal {
+            let mut withdrawal = command(
+                owner,
+                lost.next(),
+                Some(generation),
+                Mutation::WithdrawHostname { route },
+            );
+            withdrawal.at = lost.now();
+            assert_eq!(
+                apply_under(
+                    &mut lost.tx,
+                    Command::V2(withdrawal),
+                    CommandRules::PausedSettings
+                )
+                .unwrap(),
+                Outcome::V1(Applied::Empty)
+            );
+            lost.tick(3);
+            let old = hostname_claim(&lost, route);
+            assert_eq!(old.state, HostnameState::Withdrawing);
+            assert_eq!(old.nodes[0].attachment, Some(attachment));
+            assert_eq!(lost.tx.get(&RecordKey::IngressFence(HOST)).unwrap(), None);
+        }
+
+        assert_eq!(
+            propose(
+                &mut lost,
+                owner,
+                Some(generation),
+                Mutation::WithdrawHostname { route }
+            ),
+            Applied::Empty
+        );
+        assert_eq!(
+            hostname_claim(&lost, route).nodes[0].attachment,
+            Some(attachment)
+        );
+        if !expired {
+            lost.tick(deadline - lost.now() - 1);
+            assert_eq!(
+                hostname_claim(&lost, route).state,
+                HostnameState::Withdrawing
+            );
+        }
+        lost.tick(1);
+        let released = hostname_claim(&lost, route);
+        assert_eq!(released.state, HostnameState::Released);
+        assert_eq!(released.nodes[0].attachment, None);
+        assert_eq!(
+            lost.tx
+                .get(&RecordKey::HostnameOwner(original.hostname.clone()))
+                .unwrap(),
+            None
+        );
+        let project = route.collection.project().unwrap();
+        let network = committed_project_network(&lost.tx, project)
+            .unwrap()
+            .unwrap();
+        assert_eq!(network.address(HOST, attachment.assignment_id), None);
     }
 }
 
@@ -1135,6 +1310,51 @@ fn hostname_address_moves_from_an_earlier_enrolment_after_its_lease() {
     );
     published.tick(projection.grant_deadline - published.now());
     ready_ingress(published, SECOND);
+
+    let mut reconfigured = published.fork();
+    ready_ingress(&mut reconfigured, returned);
+    let new_address = "198.51.100.28".parse().unwrap();
+    for mutation in [
+        Mutation::SetIngressAddresses {
+            node_id: returned.node_id,
+            addresses: vec![new_address],
+        },
+        Mutation::SetSharedWebListeners {
+            node_id: returned.node_id,
+            listeners: SharedWebListeners {
+                addresses: vec![new_address],
+                ports: vec![80, 443],
+            },
+        },
+    ] {
+        assert_eq!(
+            propose(&mut reconfigured, operator, None, mutation),
+            Applied::Empty
+        );
+    }
+    assert_eq!(
+        propose(
+            &mut reconfigured,
+            operator,
+            Some(generation),
+            moving.clone()
+        ),
+        Applied::Rejected(ErrorCode::HostnameAddressSourceMismatch)
+    );
+    assert_eq!(
+        propose(
+            &mut reconfigured,
+            owner,
+            Some(generation),
+            Mutation::WithdrawHostname { route },
+        ),
+        Applied::Empty
+    );
+    assert_eq!(
+        hostname_claim(&reconfigured, route).state,
+        HostnameState::Released
+    );
+
     assert_eq!(
         propose(published, operator, Some(generation), moving.clone()),
         Applied::Empty

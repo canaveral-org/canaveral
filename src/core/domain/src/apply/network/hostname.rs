@@ -1155,7 +1155,6 @@ pub(in crate::apply::network) fn prepare(
         Mutation::WithdrawHostname { .. } => {
             mutation::expect_version(claim.generation, command.if_match)?;
             if claim.state != HostnameState::Released {
-                let first_withdrawal = claim.state != HostnameState::Withdrawing;
                 claim.state = HostnameState::Withdrawing;
                 let clock = maintenance::clock(reader)?.at;
                 let listener = IngressRetirement {
@@ -1165,14 +1164,7 @@ pub(in crate::apply::network) fn prepare(
                 for binding in &mut claim.nodes {
                     if binding.grant_deadline.is_none()
                         || (rules.fence_removed_ingress()
-                            && withdraw_unattached(
-                                reader,
-                                &mut plan,
-                                listener,
-                                binding,
-                                clock,
-                                first_withdrawal,
-                            )?)
+                            && withdraw_excluded(reader, &mut plan, listener, binding, clock)?)
                     {
                         retire_node(reader, binding, &mut plan)?;
                         http::index(reader, &mut plan, binding.node, route, false)?;
@@ -1221,30 +1213,33 @@ pub(in crate::apply::network) fn prepare(
     Ok(plan)
 }
 
-fn withdraw_unattached(
+fn withdraw_excluded(
     reader: &impl Reader,
     plan: &mut Plan,
     listener: IngressRetirement,
     binding: &HostnameNode,
     at: Timestamp,
-    first_withdrawal: bool,
 ) -> Decision<bool> {
     let Some(deadline) = binding.grant_deadline else {
         return Ok(false);
     };
     if binding.withdrawn
-        || binding.attachment.is_some()
         || !ports::find_ingress_host(reader, binding.node.node_id)?
             .is_some_and(|host| host.excludes(binding.node))
     {
         return Ok(false);
     }
-    if at >= deadline {
+    if binding.attachment.is_none() && at >= deadline {
         return Ok(true);
     }
-    if first_withdrawal {
-        ingress::queue_hostname_withdrawal(plan, reader, binding.node, listener, deadline)?;
+    // A pre-upgrade removal left its attachment for the queue to release.
+    // A fence at this generation already queued it.
+    if binding.attachment.is_some()
+        && count(reader, &RecordKey::IngressFence(binding.node))? >= listener.generation
+    {
+        return Ok(false);
     }
+    ingress::queue_hostname_withdrawal(plan, reader, binding.node, listener, deadline)?;
     Ok(false)
 }
 

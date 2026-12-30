@@ -53,8 +53,10 @@ pub(super) enum Operator {
     ///
     /// Give the address to the replacement through your network and keep it
     /// out of the source's boot configuration. Wait for the old grants to expire
-    /// if listener withdrawal is pending. Run the command for each hostname
-    /// that shares the address, using the same replacement.
+    /// if listener withdrawal is pending. Move all hostnames sharing the
+    /// address to the same replacement before changing the source listeners.
+    /// If the original reservation changed, withdraw the remaining names and
+    /// claim them on the replacement.
     MoveHostnameAddress {
         #[command(flatten)]
         scope: Place,

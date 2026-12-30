@@ -1884,7 +1884,7 @@ fn known(code: &ErrorCode) -> Option<Wording> {
         ),
         HostnameAddressSourceMismatch => w(
             "The source needs the hostname and a reservation for this single address on ports 80 and 443.",
-            "Check the hostname and shared web listener on the source node.",
+            "If the reservation changed, withdraw the hostname, then claim it on the replacement.",
         ),
         HostnameAddressTargetUnavailable => w(
             "The replacement cannot serve this address for this organisation.",

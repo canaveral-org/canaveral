@@ -416,7 +416,7 @@ errors! {
     SharedWebListenerRequired => ("shared_web_listener_required", 409, "The node needs a shared HTTPS listener reservation"),
     SharedWebListenerInUse => ("shared_web_listener_in_use", 409, "The shared web listener reservation is in use"),
     HostnameAddressSourceUnconfirmed => ("hostname_address_source_unconfirmed", 409, "Remove the source node before moving its HTTPS address"),
-    HostnameAddressSourceMismatch => ("hostname_address_source_mismatch", 409, "The source must have the hostname and a reservation for this single address on ports 80 and 443"),
+    HostnameAddressSourceMismatch => ("hostname_address_source_mismatch", 409, "The move needs the hostname and its original reservation for this single address on ports 80 and 443. If the reservation changed, withdraw the hostname, then claim it on the replacement"),
     HostnameAddressTargetUnavailable => ("hostname_address_target_unavailable", 409, "The replacement must be an active Linux ingress node that accepts this organisation and can reserve ports 80 and 443 for this address"),
     HostnameAddressInUse => ("hostname_address_in_use", 409, "A third node already holds or uses this address"),
     IngressClaimStale => ("ingress_claim_stale", 409, "Publication generation changed"),

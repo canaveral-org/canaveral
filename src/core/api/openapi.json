@@ -28299,7 +28299,7 @@
         }
       ],
       "put": {
-        "description": "Remove the source node to confirm it is gone. Canaveral transfers the\naddress and shared ports 80 and 443 after the source's listener grants\nfor the address expire. The hostname and certificate are retained.\nThe source reservation must cover a single address. The replacement\ncan already allow the address and can have the same reservation.\nRepeat the move for each hostname that shares the address, using the\nsame replacement. TCP routes can be published on the replacement\nafter their old grants expire.\nAssign and announce the address through your network and keep it out\nof the source's boot configuration.\n",
+        "description": "Remove the source node to confirm it is gone. Canaveral transfers the\naddress and shared ports 80 and 443 after the source's listener grants\nfor the address expire. The hostname and certificate are retained.\nThe source reservation must cover a single address. The replacement\ncan already allow the address and can have the same reservation.\nMove all hostnames sharing the address to the same replacement before\nchanging the source listeners. If the original reservation changed,\nwithdraw the remaining hostnames and claim them on the replacement.\nTCP routes can be published on the replacement after their old grants\nexpire.\nAssign and announce the address through your network and keep it out\nof the source's boot configuration.\n",
         "operationId": "moveHostnameAddress",
         "parameters": [
           {

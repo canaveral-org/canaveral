@@ -135,7 +135,8 @@ impl IngressHost {
                 .permits(Some(project.organisation_id), WorkloadKind::General)
     }
 
-    /// Enrolment advances an existing node's incarnation only after removal.
+    /// Removal and control recovery can both supersede an incarnation.
+    /// Its outstanding grants still have to expire before an address moves.
     pub(in crate::apply::network) fn excludes(&self, actor: NodeActor) -> bool {
         self.actor.node_id == actor.node_id
             && (actor.incarnation < self.actor.incarnation

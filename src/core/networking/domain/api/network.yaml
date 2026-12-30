@@ -394,9 +394,11 @@ paths:
         for the address expire. The hostname and certificate are retained.
         The source reservation must cover a single address. The replacement
         can already allow the address and can have the same reservation.
-        Repeat the move for each hostname that shares the address, using the
-        same replacement. TCP routes can be published on the replacement
-        after their old grants expire.
+        Move all hostnames sharing the address to the same replacement before
+        changing the source listeners. If the original reservation changed,
+        withdraw the remaining hostnames and claim them on the replacement.
+        TCP routes can be published on the replacement after their old grants
+        expire.
         Assign and announce the address through your network and keep it out
         of the source's boot configuration.
       x-authorization:
