@@ -1,5 +1,5 @@
 //! The local socket between the unprivileged daemon and the host executor.
-//! It carries the three placement calls and nothing else. The executor
+//! It carries placement calls and optional tunnel control. The executor
 //! keeps its queue to itself, so the daemon can ask for a launch but never
 //! edit one, and names no path, account or command. The executor treats a
 //! call as a request from a stranger: control still has to authorise the
@@ -182,7 +182,13 @@ impl Served {
                 "executor socket could not open");
             local("host_executor_socket_unavailable")
         })?;
-        Ok(Door(io.spawn(serve(listener, self.daemon.account, queue))))
+        Ok(Door(io.spawn(serve(
+            listener,
+            self.daemon.account,
+            queue,
+            #[cfg(target_os = "linux")]
+            super::tunnel::Local::open(self.daemon.account),
+        ))))
     }
 }
 
@@ -209,11 +215,33 @@ impl Drop for Door {
 
 /// One call at a time and in order: a later call sees every earlier launch,
 /// and a slow or silent caller delays only the daemon itself.
-async fn serve(listener: UnixListener, account: u32, queue: Queue) {
+async fn serve(
+    listener: UnixListener,
+    account: u32,
+    queue: Queue,
+    #[cfg(target_os = "linux")] open_tunnel: impl Future<Output = Option<super::tunnel::Local>>
+        + Send
+        + 'static,
+) {
+    // Probing the optional connector must not hold up placement calls.
     #[cfg(target_os = "linux")]
-    let tunnel = super::tunnel::Local::open(account).await;
+    let mut startup = tokio::task::JoinSet::new();
+    #[cfg(target_os = "linux")]
+    startup.spawn(open_tunnel);
+    #[cfg(target_os = "linux")]
+    let mut tunnel = None;
     loop {
-        match listener.accept().await {
+        #[cfg(target_os = "linux")]
+        let accepted = tokio::select! {
+            result = startup.join_next(), if !startup.is_empty() => {
+                tunnel = result.and_then(Result::ok).flatten();
+                continue;
+            }
+            accepted = listener.accept() => accepted,
+        };
+        #[cfg(not(target_os = "linux"))]
+        let accepted = listener.accept().await;
+        match accepted {
             Ok((connection, _)) => {
                 // A task of its own, so a panic ends one call only.
                 let call = tokio::spawn(answer(
