@@ -3998,7 +3998,8 @@ async fn a_request_that_names_an_account_is_only_for_its_session() {
     assert_eq!(response.headers()["sec-websocket-protocol"], PROTOCOL);
     assert_eq!(frame(&mut own_watch).await["type"], "checkpoint");
     let (mut other_watch, _) = watch(&other).await.unwrap();
-    assert_eq!(frame(&mut other_watch).await["code"], "unauthenticated");
+    let refused = frame(&mut other_watch).await;
+    assert_eq!(refused["problem"]["code"], "unauthenticated");
     assert!(watch("someone").await.is_err());
 
     // A project key belongs to no account.
