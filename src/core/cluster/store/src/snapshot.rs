@@ -3702,7 +3702,8 @@ async fn a_sealed_secret_its_key_and_receipt_survive_restart_and_snapshot() {
             stored.unwrap(),
             Some(Record::SecretValue {
                 revision: 2,
-                sealed: sealed(2)
+                sealed: sealed(2),
+                unreadable: false,
             })
         );
         let stored = database
