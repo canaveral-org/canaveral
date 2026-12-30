@@ -106,6 +106,9 @@ impl ConnectionScreen {
                 if page != now {
                     // What a form refused says nothing about the next page.
                     this.refused = None;
+                    // The form for an address by hand is done. What was typed there
+                    // stays for when it opens again.
+                    this.adding &= !matches!(now, Page::Create | Page::Link);
                     this.to_sign_in |= now == Page::ThisComputer;
                     page = now;
                 }
@@ -761,7 +764,7 @@ impl Render for ConnectionScreen {
         }
         let step = matches!(page, Page::Create | Page::Link);
         let adding = uses_profiles && self.adding;
-        if (first || step) && !adding {
+        if step || (first && !adding) {
             return screen
                 .child(self.start.clone())
                 .when(!step, |this| this.child(self.this_app.clone()));
