@@ -205,6 +205,9 @@ pub(in crate::apply) fn begin(
                 .is_some_and(|permit| permit.generation == generation)
             {
                 next.kept.insert(slot, generation);
+                if let Some(seen) = before.settling.get(&slot) {
+                    next.settling.insert(slot, *seen);
+                }
             }
         }
         let mut needed: BTreeSet<_> = next.kept.values().copied().collect();

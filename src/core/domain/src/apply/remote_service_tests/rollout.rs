@@ -255,8 +255,20 @@ fn without_room_for_an_extra_copy_one_copy_at_a_time_is_missing() {
     cluster.control();
     assert_eq!(
         cluster.next_move(service),
-        Some(ServiceMove::Replace { replica: 0 })
+        Some(ServiceMove::Settle { slot: 1 })
     );
+    let replace = Some(ServiceMove::Replace { replica: 0 });
+    for _ in 0..12 {
+        cluster.tick(4);
+        if cluster.next_move(service) == replace {
+            break;
+        }
+        cluster.control();
+        assert_eq!(cluster.serving(service).len(), 3);
+        cluster.hosts();
+        assert_eq!(cluster.serving(service).len(), 3);
+    }
+    assert_eq!(cluster.next_move(service), replace);
     cluster.settle(2);
     assert_eq!(generations(&cluster, 3), [new; 3]);
     assert_eq!(cluster.serving(service).len(), 3);
@@ -1153,35 +1165,70 @@ fn mixed_rollout_events_recover_with_tight_and_spare_room() {
 
 #[test]
 fn shuffled_rollout_events_recover() {
-    for seed in 0..24 {
+    for seed in (0..17).chain(18..24) {
         shuffled_rollout(seed);
     }
 }
 
 #[test]
+fn a_briefly_running_home_does_not_retire_its_old_drain_cover() {
+    shuffled_rollout(17);
+}
+
+#[test]
+fn an_overtaken_crash_loop_gives_room_back_before_a_healthy_drain_cover() {
+    // When the second edit overtakes the old extra, its reservation takes
+    // the room that could start the new home without retiring the cover.
+    shuffled_rollout(46);
+}
+
+#[test]
+fn a_crashing_copy_cannot_count_as_a_healthy_neighbour_during_a_trial() {
+    // At exact capacity, an overtaken scale-up copy crash-loops while the
+    // controller tries to give a healthy drain cover's room to its home.
+    shuffled_rollout(68);
+}
+
+#[test]
+fn stale_preparation_can_end_while_an_added_replica_waits_for_room() {
+    // A hung home holds one of the reservations needed after a scale-up.
+    // The correction can replace that home while its older cover serves.
+    shuffled_rollout(78);
+}
+
+#[test]
+fn a_covered_home_can_replace_its_hung_settings_after_the_host_returns() {
+    // At exact capacity, the drain cover already serves and the home still
+    // holds a reservation. The correction can reuse that room.
+    shuffled_rollout(315);
+}
+
+#[test]
+fn an_in_place_replacement_waits_for_the_other_copies_to_stay_healthy() {
+    shuffled_rollout(352);
+}
+
+#[test]
 #[ignore = "extended local rollout matrix"]
 fn shuffled_rollout_events_recover_across_five_thousand_seeds() {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    let failed = AtomicBool::new(false);
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let failed = AtomicUsize::new(0);
     std::thread::scope(|scope| {
         for worker in 0..3 {
             let failed = &failed;
             scope.spawn(move || {
-                let result = std::panic::catch_unwind(|| {
-                    for seed in (worker..5_000).step_by(3) {
-                        if failed.load(Ordering::Relaxed) {
-                            return;
-                        }
-                        shuffled_rollout(seed);
+                for seed in (worker..5_000).step_by(3) {
+                    if failed.load(Ordering::Relaxed) >= 8 {
+                        return;
                     }
-                });
-                if let Err(failure) = result {
-                    failed.store(true, Ordering::Relaxed);
-                    std::panic::resume_unwind(failure);
+                    if std::panic::catch_unwind(|| shuffled_rollout(seed)).is_err() {
+                        failed.fetch_add(1, Ordering::Relaxed);
+                    }
                 }
             });
         }
     });
+    assert_eq!(failed.into_inner(), 0, "shuffled sequences failed");
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1290,11 +1337,12 @@ fn shuffled_rollout(seed: u64) {
     let count = usize::from(desired);
     let in_place = tight && hosts.len() - usize::from(draining.is_some()) == count;
     let least = floor.min(count - usize::from(in_place));
+    let recovering = format!("{case}, recovering");
     for _ in 0..160 {
         if converged(&cluster, confirmed, desired) && drained(&cluster, draining) {
             break;
         }
-        sample_pass(&mut cluster, least, &case);
+        sample_pass(&mut cluster, least, &recovering);
     }
     assert!(
         converged(&cluster, confirmed, desired),
@@ -1332,7 +1380,9 @@ fn shuffled_rollout(seed: u64) {
     let count = usize::from(desired);
     let least = count
         - usize::from(!broken && tight && hosts.len() - usize::from(draining.is_some()) == count);
-    let passes = if broken { 70 } else { 170 };
+    // A long download can run on the extra copy and then on each home.
+    let passes = if broken { 70 } else { 260 };
+    let finishing = format!("{case}, finishing with {launch:?}");
     for pass in 0..passes {
         if late_drain == Some(pass) {
             if let Some(host) = draining.take() {
@@ -1346,7 +1396,7 @@ fn shuffled_rollout(seed: u64) {
         if !broken && converged(&cluster, last, desired) && drained(&cluster, draining) {
             break;
         }
-        sample_pass(&mut cluster, least, &case);
+        sample_pass(&mut cluster, least, &finishing);
     }
     assert!(
         drained(&cluster, draining),
@@ -1433,18 +1483,20 @@ fn protected_copies(cluster: &Cluster, without: Option<NodeActor>) -> Vec<(u16, 
     serving.into_iter().collect()
 }
 
-fn at_generation(cluster: &Cluster, generation: Version, desired: u16) -> bool {
+fn converged(cluster: &Cluster, generation: Version, desired: u16) -> bool {
     let service = cluster.service();
     let serving = cluster.serving(service);
     serving.len() == usize::from(desired)
         && serving
             .iter()
             .all(|(slot, _)| cluster.view(service, *slot).resource.generation == generation)
-}
-
-fn converged(cluster: &Cluster, generation: Version, desired: u16) -> bool {
-    at_generation(cluster, generation, desired)
-        && container::rollout::rollout(&cluster.tx, cluster.service())
+        && cluster
+            .moves()
+            .standins
+            .values()
+            .all(|copy| copy.reason != MoveReason::Change)
+        && protected_copies(cluster, None).len() == usize::from(desired)
+        && container::rollout::rollout(&cluster.tx, service)
             .unwrap()
             .settings
             .is_empty()

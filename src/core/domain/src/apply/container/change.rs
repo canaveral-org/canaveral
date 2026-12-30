@@ -56,6 +56,11 @@ pub(in crate::apply) fn due(copies: &[Copy], extra: Option<Extra>) -> Due {
     if let Some(copy) = old().find(|copy| copy.ended && !copy.healthy) {
         return Due::Replace { slot: copy.slot };
     }
+    // An overtaken extra that never proved its settings can give its room
+    // back even while a desired copy is waiting to start in it.
+    if let Some(extra) = extra.filter(|extra| !extra.new && !extra.healthy && !extra.leaving) {
+        return Due::GiveUp { slot: extra.slot };
+    }
     // An old copy that serves nobody goes first, so it costs no capacity.
     let next = old().find(|copy| !copy.healthy).or_else(|| old().next());
     if let Some(copy) = copies
@@ -73,8 +78,7 @@ pub(in crate::apply) fn due(copies: &[Copy], extra: Option<Extra>) -> Due {
         // An extra copy with settings that were overtaken serves as well. The
         // first copy that is replaced then shows whether the new ones work.
         Some(extra) if extra.healthy => Due::Replace { slot: next.slot },
-        Some(extra) if extra.new => Due::AwaitHealthy { slot: extra.slot },
-        Some(extra) => Due::GiveUp { slot: extra.slot },
+        Some(extra) => Due::AwaitHealthy { slot: extra.slot },
     }
 }
 
