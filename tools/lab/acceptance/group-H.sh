@@ -19,14 +19,18 @@ version_is() {
   api --output json node maintenance | jq -e --arg id "$1" --arg v "$2" '
     any(.items[]; .nodeId==$id and .software.daemon.version==$v and ((.host|not) or .software.executor.version==$v))' >/dev/null
 }
+cluster_answers() { api --output json node maintenance >/dev/null 2>&1; }
 paused_then_back() {
   local slot=$1 reason=$2
   "$CVL_SSH" "${addresses[slot]}" sudo -n systemctl stop canaveral-core.service >/dev/null || return 1
   if ((slot >= 3)); then
     "$CVL_SSH" "${addresses[slot]}" sudo -n systemctl stop canaveral-executor.service </dev/null || return
   fi
-  start_upgrade
+  # Without its leader the cluster answers nothing for a moment, and the command
+  # then ends at once with that error. Start it when there is an answer.
   local outcome=0
+  wait_for 30 cluster_answers || outcome=1
+  start_upgrade
   wait_for 80 upgrade_line "$reason" || outcome=1
   "$CVL_SSH" "${addresses[slot]}" sudo -n systemctl start canaveral-core.service >/dev/null || outcome=1
   if ((slot >= 3)); then
@@ -34,7 +38,9 @@ paused_then_back() {
   fi
   wait_for_control 60 || outcome=1
   wait_for 90 install_ready 0 || outcome=1
+  kill -0 "$updater" 2>/dev/null || printf 'the update command had already ended\n' >&2
   upgrade_stop
+  ((outcome == 0)) || cat "$scratch/upgrade.log" >&2
   ((outcome == 0)) && printf 'pause_observed=1 resumed=1'
 }
 installer() { "$CVL_SSH" "${addresses[$1]}" sudo -n /opt/cvl-acceptance/canaverald-next install; }
