@@ -193,7 +193,7 @@ impl<T: Clone + Send + 'static> Read<T> {
         let subscription = cx.observe(&live, move |find, live, cx| {
             let live = live.read(cx);
             Self::remember(live, &mut latest.borrow_mut(), cx);
-            find.failed |= matches!(live.state(), LiveState::Failed(_));
+            find.failed |= matches!(live.state(), LiveState::Failed(_)) && !live.refused();
             find.refresh(cx);
         });
         Self::remember(live.read(cx), &mut known.borrow_mut(), cx);

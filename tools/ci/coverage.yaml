@@ -8782,6 +8782,12 @@ coverage:
           - window::the_members_project_rocket_opens_apps
           - window::a_heading_has_room_to_wrap_at_the_largest_text_size
           - window::find_reserves_the_scrollbar_strip_beside_results
+          - window::highlights_in_a_short_menu_have_equal_insets
+          - window::releasing_outside_a_pressed_menu_button_keeps_menu_focus
+          - window::tab_leaves_a_frame_menu_in_the_trigger_buttons_reading_order
+          - window::resizing_closes_an_open_frame_menu
+          - window::reopening_find_reuses_a_refused_project_read
+          - window::a_heading_action_stays_on_the_right_when_controls_wrap
           - window::a_canvas_message_aligns_with_the_project_name
           - window::an_expired_find_cache_does_not_read_in_the_background
           - window::reopening_find_retries_a_failed_directory

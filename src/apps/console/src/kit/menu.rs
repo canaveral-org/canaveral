@@ -19,6 +19,18 @@ use gpui_kit::{
 
 use super::OnSelect;
 
+gpui_kit::actions!(frame_menu, [Next, Previous]);
+
+pub(super) fn init(cx: &mut App) {
+    cx.bind_keys([
+        gpui_kit::KeyBinding::new("tab", Next, Some("FrameMenu")),
+        gpui_kit::KeyBinding::new("shift-tab", Previous, Some("FrameMenu")),
+    ]);
+}
+
+/// The track lies over the row, alongside its contents.
+pub(super) const ROW_SCROLLBAR_WIDTH: Pixels = px(16.);
+
 /// An entry of a [`Menu`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MenuEntry {
@@ -175,6 +187,7 @@ pub struct FrameMenu {
     selected: Option<usize>,
     choose: ChooseRow,
     close: MenuAction,
+    _resize: Subscription,
 }
 
 impl FrameMenu {
@@ -191,7 +204,13 @@ impl FrameMenu {
         cx: &mut App,
     ) -> Entity<Self> {
         let (rows, breaks) = Self::entries(sections);
-        let menu = cx.new(|cx| Self {
+        let viewport = window.viewport_size();
+        let menu = cx.new(|cx: &mut Context<Self>| Self {
+            _resize: cx.observe_window_bounds(window, move |menu, window, cx| {
+                if window.viewport_size() != viewport {
+                    (menu.close)(window, cx);
+                }
+            }),
             name,
             pinned: pinned.then(|| rows.len().saturating_sub(1)),
             rows,
@@ -260,7 +279,7 @@ impl FrameMenu {
                 }
                 None
             }
-            "escape" | "tab" => {
+            "escape" => {
                 (self.close)(window, cx);
                 None
             }
@@ -299,7 +318,8 @@ impl FrameMenu {
             .flex_col()
             .justify_center()
             .min_h(super::points(32.))
-            .px(super::points(8.))
+            .pl(super::points(8.))
+            .pr(ROW_SCROLLBAR_WIDTH)
             .py(super::points(4.))
             .rounded(px(5.))
             .text_size(super::points(13.))
@@ -308,16 +328,22 @@ impl FrameMenu {
             } else {
                 quiet
             })
-            .child(div().truncate().child(row.title.clone()))
-            .children(row.status.map(|state| {
+            .child(
                 div()
-                    .id("profile-state")
+                    .id(("frame-menu-row-text", index))
                     .test_support()
-                    .truncate()
-                    .text_size(super::points(11.))
-                    .text_color(quiet)
-                    .child(state)
-            }))
+                    .mr(super::points(8.))
+                    .child(div().truncate().child(row.title.clone()))
+                    .children(row.status.map(|state| {
+                        div()
+                            .id("profile-state")
+                            .test_support()
+                            .truncate()
+                            .text_size(super::points(11.))
+                            .text_color(quiet)
+                            .child(state)
+                    })),
+            )
             .tooltip(move |window, cx| {
                 gpui_kit::component::tooltip::Tooltip::new(name.clone()).build(window, cx)
             })
@@ -360,7 +386,6 @@ pub(super) fn scroll_rows(
                 .flex_col()
                 .min_h_0()
                 .max_h(height)
-                .pr(px(16.))
                 .track_scroll(scroll)
                 .overflow_y_scroll(),
         )
@@ -396,6 +421,15 @@ impl gpui_kit::Render for FrameMenu {
             .role(Role::Menu)
             .aria_label(self.name)
             .track_focus(&self.focus)
+            .key_context("FrameMenu")
+            .on_action(cx.listener(|menu, _: &Next, window, cx| {
+                (menu.close)(window, cx);
+                window.focus_next(cx);
+            }))
+            .on_action(cx.listener(|menu, _: &Previous, window, cx| {
+                (menu.close)(window, cx);
+                window.focus_prev(cx);
+            }))
             .on_key_down(cx.listener(Self::key))
             .on_mouse_down_out({
                 let (close, button) = (self.close.clone(), self.button);

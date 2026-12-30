@@ -1059,6 +1059,19 @@ async fn the_project_menu_scrolls_at_720_by_480_with_a_fixed_footer(cx: &mut Tes
                 .unwrap()
                 .bounds()
         };
+        let menu = window.find("popup-menu").bounds();
+        let list = window.find("frame-menu-list").bounds();
+        let pinned = footer(window);
+        for (index, row) in window.find_all_by_role(Role::MenuItem).iter().enumerate() {
+            let bounds = row.bounds();
+            assert_eq!(bounds.left(), pinned.left());
+            assert_eq!(bounds.right(), pinned.right());
+            assert_eq!(bounds.left() - menu.left(), menu.right() - bounds.right());
+            if bounds.top() >= list.top() && bounds.bottom() <= list.bottom() {
+                let content = window.find(("frame-menu-row-text", index)).bounds();
+                assert!(list.right() - content.right() >= px(16.));
+            }
+        }
         let initial = footer(window);
         assert!(initial.bottom() <= px(480.));
         assert_eq!(window.find_all_by_role(Role::MenuItem).len(), 20);
@@ -1893,13 +1906,17 @@ async fn find_reserves_the_scrollbar_strip_beside_results(cx: &mut TestAppContex
         let results = window.find_all_by_role(Role::ListBoxOption);
         let visible: Vec<_> = results
             .iter()
-            .filter(|row| {
+            .enumerate()
+            .filter(|(_, row)| {
                 row.bounds().top() >= list.top() && row.bounds().bottom() <= list.bottom()
             })
             .collect();
         assert!(!visible.is_empty() && visible.len() < results.len());
-        for row in visible {
-            assert!(list.right() - row.bounds().right() >= px(16.));
+        for (index, row) in visible {
+            assert_eq!(row.bounds().left(), list.left());
+            assert_eq!(row.bounds().right(), list.right());
+            let kind = window.find(("find-kind", index)).bounds();
+            assert!(list.right() - kind.right() >= px(16.));
         }
     })
     .unwrap();
@@ -1961,7 +1978,7 @@ async fn reopening_find_retries_a_failed_directory(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     fixture
         .api
-        .reply("listServices", FakeResponse::problem(403, "forbidden"));
+        .reply("listServices", FakeResponse::problem(503, "unavailable"));
     fixture.answer_every_read(20);
     let (window, _) = common::open(cx, fixture.connection()).await;
     settle(cx);
@@ -2043,4 +2060,167 @@ async fn typing_in_find_replaces_an_explicit_choice_with_the_best_match(cx: &mut
     assert_ne!(selected_label(cx, window, Role::ListBoxOption), best);
     type_find(cx, window, " ");
     assert_eq!(selected_label(cx, window, Role::ListBoxOption), best);
+}
+
+#[gpui_kit::test]
+async fn highlights_in_a_short_menu_have_equal_insets(cx: &mut TestAppContext) {
+    let (window, _) = open(cx).await;
+    common::click(cx, window, "person-menu");
+    common::press(cx, window, &["home"]);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let menu = window.find("popup-menu").bounds();
+        let rows = window.find_all_by_role(Role::MenuItem);
+        assert!(rows.iter().any(|row| row.selected() == Some(true)));
+        for row in rows {
+            let row = row.bounds();
+            assert_eq!(row.left() - menu.left(), menu.right() - row.right());
+        }
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn releasing_outside_a_pressed_menu_button_keeps_menu_focus(cx: &mut TestAppContext) {
+    use gpui_kit::{point, px, Modifiers, MouseButton};
+    let (window, shell) = open(cx).await;
+    for id in ["cluster-menu", "person-menu", "project-menu"] {
+        if id == "project-menu" {
+            common::visit(cx, window, &shell, frame_project());
+        }
+        common::click(cx, window, id);
+        let at = cx
+            .update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                window.find(id).bounds().center()
+            })
+            .unwrap();
+        let mut visual = VisualTestContext::from_window(window, cx);
+        visual.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        visual.simulate_mouse_up(
+            point(px(700.), px(300.)),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        settle(cx);
+        common::press(cx, window, &["down"]);
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("popup-menu").focused(), Some(true), "{id}");
+            assert!(
+                window
+                    .find_all_by_role(Role::MenuItem)
+                    .iter()
+                    .any(|item| item.selected() == Some(true)),
+                "{id}"
+            );
+        })
+        .unwrap();
+        common::press(cx, window, &["escape"]);
+    }
+}
+
+#[gpui_kit::test]
+async fn tab_leaves_a_frame_menu_in_the_trigger_buttons_reading_order(cx: &mut TestAppContext) {
+    let (window, shell) = open(cx).await;
+    for id in ["cluster-menu", "person-menu", "project-menu"] {
+        if id == "project-menu" {
+            common::visit(cx, window, &shell, frame_project());
+        }
+        for key in ["tab", "shift-tab"] {
+            common::click(cx, window, id);
+            common::press(cx, window, &["escape", key]);
+            let expected = common::focused(cx, window);
+            common::click(cx, window, id);
+            common::press(cx, window, &[key]);
+            assert!(labels(cx, window, Role::Menu).is_empty(), "{id} {key}");
+            assert_eq!(common::focused(cx, window), expected, "{id} {key}");
+        }
+    }
+}
+
+#[gpui_kit::test]
+async fn resizing_closes_an_open_frame_menu(cx: &mut TestAppContext) {
+    use gpui_kit::{px, size};
+    let (window, _) = open(cx).await;
+    let id = "person-menu";
+    common::click(cx, window, id);
+    let visual = VisualTestContext::from_window(window, cx);
+    visual.simulate_resize(size(px(720.), px(480.)));
+    assert!(labels(cx, window, Role::Menu).is_empty());
+    common::click(cx, window, id);
+    assert_eq!(labels(cx, window, Role::Menu).len(), 1);
+    common::click(cx, window, id);
+    assert!(labels(cx, window, Role::Menu).is_empty());
+}
+
+#[gpui_kit::test]
+async fn reopening_find_reuses_a_refused_project_read(cx: &mut TestAppContext) {
+    use canaveral_sdk::testing::FakeResponse;
+    use serde_json::json;
+    let fixture = Fixture::signed_in();
+    fixture.answer_operator();
+    fixture.api.reply_by("listOrganisations", |_| {
+        FakeResponse::new(200, common::organisations())
+    });
+    let lab = format!("/organisations/{}/", common::LAB);
+    fixture.api.reply_by("listProjects", move |request| {
+        let projects = if request.path.contains(&lab) {
+            common::projects()
+        } else {
+            json!({"items": [], "nextCursor": null})
+        };
+        FakeResponse::new(200, projects)
+    });
+    let allowed = format!("/projects/{}/", common::PROJECT);
+    fixture.api.reply_by("listServices", move |request| {
+        if request.path.contains(&allowed) {
+            FakeResponse::new(200, json!({"items": [], "nextCursor": null}))
+        } else {
+            FakeResponse::problem(403, "forbidden")
+        }
+    });
+    for operation in ["listNodes", "listDatabases", "listVms", "listVolumes"] {
+        fixture.api.reply_by(operation, |_| {
+            FakeResponse::new(200, json!({"items": [], "nextCursor": null}))
+        });
+    }
+    fixture.api.reply_by("listShownApps", |_| {
+        FakeResponse::new(200, common::no_apps(&[]))
+    });
+    let (window, _) = common::open(cx, fixture.connection()).await;
+    settle(cx);
+    let reads = || {
+        common::operations(&fixture)
+            .iter()
+            .filter(|op| *op == "listServices")
+            .count()
+    };
+    common::press(cx, window, &["secondary-k"]);
+    assert!(common::spoken(cx, window).contains(text::frame::INCOMPLETE));
+    let first = reads();
+    assert!(first >= 2);
+    common::press(cx, window, &["escape", "secondary-k"]);
+    assert_eq!(reads(), first);
+}
+
+#[gpui_kit::test]
+async fn a_heading_action_stays_on_the_right_when_controls_wrap(cx: &mut TestAppContext) {
+    use gpui_kit::{px, size};
+    let fixture = Fixture::signed_in();
+    fixture.answer_every_read(20);
+    let (window, shell) = common::open(cx, fixture.connection()).await;
+    settle(cx);
+    cx.update(|cx| kit::text_size::set(200, cx));
+    VisualTestContext::from_window(window, cx).simulate_resize(size(px(1058.), px(690.)));
+    common::visit(cx, window, &shell, Route::Services);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let action = window.find("new-service").bounds();
+        let main = window.find("main").bounds();
+        let title = window.find("screen-title").bounds();
+        assert!(action.top() >= title.bottom());
+        assert_eq!(action.right(), main.right() - px(48.));
+    })
+    .unwrap();
 }

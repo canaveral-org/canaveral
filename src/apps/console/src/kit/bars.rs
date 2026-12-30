@@ -229,6 +229,7 @@ fn anchored_menu_button(
     id: &'static str,
     name: SharedString,
     focus: &FocusHandle,
+    expanded: bool,
     on_click: impl Fn(&Bounds<Pixels>, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> (FrameControl, impl FnOnce(FrameControl) -> Div) {
@@ -248,7 +249,10 @@ fn anchored_menu_button(
             .on_children_prepainted(move |children, _, _| bounds.set(children.first().copied()))
             .child(reveal_control(button))
     };
-    (frame_button(id, name, focus, on_click, cx), wrap)
+    let button = frame_button(id, name, focus, on_click, cx).when(expanded, |button| {
+        button.capture_any_mouse_down(|_, window, _| window.prevent_default())
+    });
+    (button, wrap)
 }
 
 pub struct ClusterControl<'a> {
@@ -289,7 +293,8 @@ pub fn cluster_button(
         .justify_center()
         .size(points(16.))
         .child(super::mark::mark(tone, 10.));
-    let (button, wrap) = anchored_menu_button("cluster-menu", name.clone(), focus, on_click, cx);
+    let (button, wrap) =
+        anchored_menu_button("cluster-menu", name.clone(), focus, expanded, on_click, cx);
     let button = frame_outline(button, edge(false, cx), focus, window, cx).aria_expanded(expanded);
     let button = if narrow {
         button
@@ -386,7 +391,8 @@ pub fn account_button(
     } else {
         name.into()
     });
-    let (button, wrap) = anchored_menu_button("person-menu", label.clone(), focus, on_click, cx);
+    let (button, wrap) =
+        anchored_menu_button("person-menu", label.clone(), focus, expanded, on_click, cx);
     let button = frame_outline(button, edge(selected, cx), focus, window, cx)
         .aria_selected(selected)
         .aria_expanded(expanded)
@@ -439,6 +445,7 @@ pub fn project_button(
         "project-menu",
         frame::project(&name).into(),
         focus,
+        expanded,
         on_click,
         cx,
     );
@@ -995,7 +1002,7 @@ pub fn heading(
         )
         .children(place)
         .children(tools)
-        .children(action.map(MainAction::render))
+        .children(action.map(|action| div().ml_auto().flex_none().child(action.render())))
 }
 
 pub fn find_button(

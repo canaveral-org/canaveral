@@ -45,7 +45,8 @@ pub fn result(
         .justify_between()
         .gap_2()
         .min_h(points(32.))
-        .px_2()
+        .pl_2()
+        .pr(super::menu::ROW_SCROLLBAR_WIDTH)
         .rounded(gpui_kit::px(7.))
         .cursor_pointer()
         .bg(if chosen {
@@ -60,6 +61,9 @@ pub fn result(
         .child(div().flex_1().min_w_0().truncate().child(name))
         .child(
             div()
+                .id(("find-kind", index))
+                .test_support()
+                .mr_2()
                 .min_w_0()
                 .truncate()
                 .text_xs()

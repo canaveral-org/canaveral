@@ -85,6 +85,7 @@ pub use colors::colors;
 /// Prepares the component library and its theme.
 pub fn init(cx: &mut App) {
     gpui_kit::init(cx);
+    menu::init(cx);
     // Tab would leave a menu open behind it, where Escape no longer closes it.
     cx.bind_keys(["tab", "shift-tab"].map(|key| KeyBinding::new(key, Cancel, Some("PopupMenu"))));
     theme::init(cx);
