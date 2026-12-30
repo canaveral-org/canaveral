@@ -187,10 +187,15 @@ export CVL_REGISTRY=$scratch/registry
 export CVL_IMAGE
 CVL_IMAGE=$(bash "$here/registry.sh" "$CVL_REGISTRY")
 for key in ca authority registry; do bash "$CVL_MASK" <"$CVL_REGISTRY/$key.key"; done
+# The first certificate is short, so group F also sees a forced renewal. An
+# order needs every host of the hostname, and group I switches one of them off,
+# so its certificate has to outlast the outage.
+leaf_seconds=150
+[[ $choice != I ]] || leaf_seconds=3600
 # The fixture also binds DNS on port 53. Keep its process unprivileged.
 cp -- "$(command -v node)" "$scratch/fixture-node"
 sudo -n setcap cap_net_bind_service=ep "$scratch/fixture-node"
-"$scratch/fixture-node" "$here/../https/outside.mjs" "$CVL_REGISTRY" "$subnet.1" "$registry" >"$scratch/registry.log" 2>&1 &
+"$scratch/fixture-node" "$here/../https/outside.mjs" "$CVL_REGISTRY" "$subnet.1" "$registry" "$leaf_seconds" >"$scratch/registry.log" 2>&1 &
 pids+=("$!")
 for attempt in {1..20}; do
   if curl --silent --fail --max-time 2 --cacert "$CVL_REGISTRY/ca.pem" \
