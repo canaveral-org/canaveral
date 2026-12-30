@@ -102,6 +102,7 @@ coverage:
           - canaveral-bin::cli::permanent::tests::service_rows_count_only_copies_that_are_known_to_be_ready
           - canaveral-bin::cli::permanent::tests::a_person_sees_why_a_service_waits_and_where_a_route_is_served
           - canaveral-bin::cli::volume::tests::a_list_of_volumes_shows_names_use_and_a_full_machine
+          - canaveral-bin::cli::volume::tests::volume_show_explains_pending_work_only_in_the_human_view
   - capabilities:
       - feature:openapi-probe
     checks:
