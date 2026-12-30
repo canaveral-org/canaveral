@@ -2163,8 +2163,9 @@ impl Fixture {
 
     pub fn answer_no_choice(&self) {
         self.answer_empty_history();
+        // A refusal is asked for again each time that its part opens.
         self.api
-            .reply("listShownApps", FakeResponse::problem(403, "forbidden"));
+            .reply_by("listShownApps", |_| FakeResponse::problem(403, "forbidden"));
     }
 
     /// One read of the dashboard by Ben Example.

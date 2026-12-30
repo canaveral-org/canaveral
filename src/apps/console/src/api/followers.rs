@@ -97,6 +97,9 @@ impl Filter {
 pub(super) enum Follow {
     Screen(Option<Scope>),
     Overview(Option<Scope>),
+    /// The map of the machines starts as an overview does, and shows what is
+    /// in use now. Nobody reports that, so it keeps its own pace.
+    Map(Option<Scope>),
     Directory,
 }
 
@@ -106,7 +109,7 @@ impl Follow {
             filter.scope
         } else {
             match self {
-                Self::Screen(scope) | Self::Overview(scope) => scope?,
+                Self::Screen(scope) | Self::Overview(scope) | Self::Map(scope) => scope?,
                 // A directory can use one organisation stream for all the projects it shows.
                 Self::Directory => match filter.scope {
                     Scope::Project(organisation, _) => Scope::Organisation(organisation),
@@ -139,7 +142,7 @@ impl Follow {
     }
 
     fn uses_checkpoint(self) -> bool {
-        matches!(self, Self::Overview(_) | Self::Directory)
+        matches!(self, Self::Overview(_) | Self::Map(_) | Self::Directory)
     }
 }
 

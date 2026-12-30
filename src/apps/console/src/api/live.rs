@@ -429,6 +429,12 @@ impl<T: Send + 'static> Live<T> {
         self.reading.is_some() || self.state.is_loading()
     }
 
+    /// Whether a screen that opened again still shows what it said before.
+    pub(crate) fn catching_up(&self) -> bool {
+        self.displayed();
+        self.pacing.catching_up()
+    }
+
     /// Whether what is shown was asked for after the last [`Live::reload`].
     pub(crate) fn answers_last_request(&self) -> bool {
         self.pacing.answers_last_request()
@@ -667,6 +673,8 @@ impl<T: Send + 'static> Live<T> {
         self.timer = None;
         if round.foreground {
             self.keep_answer(LiveState::Loading);
+        }
+        if round.foreground || self.pacing.catching_up() {
             cx.notify();
         }
         // A shared read finishes before its follow-up can start.

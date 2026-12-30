@@ -49,6 +49,14 @@ pub(crate) fn overview(
     collect(owner, Follow::Overview(scope), render)
 }
 
+pub(crate) fn map(
+    owner: EntityId,
+    scope: Option<Scope>,
+    render: impl FnOnce() -> AnyElement,
+) -> AnyElement {
+    collect(owner, Follow::Map(scope), render)
+}
+
 fn collect(owner: EntityId, follow: Follow, render: impl FnOnce() -> AnyElement) -> AnyElement {
     let reads = Reads::default();
     let child = drawing(&reads, render);

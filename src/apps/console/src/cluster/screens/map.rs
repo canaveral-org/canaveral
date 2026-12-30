@@ -466,7 +466,13 @@ impl MapView {
             }
             _ => None,
         };
-        usage.into_iter().chain(metrics).chain(work).collect()
+        let before = self.work.read(cx).catching_up()
+            || self.metrics.read(cx).catching_up()
+            || (self.usage.as_ref()).is_some_and(|usage| usage.live.read(cx).catching_up());
+        let before = before.then(|| {
+            machine_map::note("map-before", words::CATCHING_UP.into(), cx).into_any_element()
+        });
+        (before.into_iter().chain(usage).chain(metrics).chain(work)).collect()
     }
 }
 

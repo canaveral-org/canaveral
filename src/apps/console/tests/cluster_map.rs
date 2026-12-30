@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use canaveral_console::{
     api::Session,
+    bridge,
     model::{
         route::Route,
         text::{map as words, nodes as nodes_words},
@@ -523,6 +524,19 @@ fn answer_without_apps(fixture: &Fixture, count: usize) {
     fixture.answer_cluster(count);
 }
 
+/// Waits until all but one of the answers were taken in.
+fn until_only_one_is_out(cx: &mut TestAppContext) {
+    for _ in 0..5_000 {
+        cx.run_until_parked();
+        if cx.update(|cx| bridge::pending(cx)) == 1 {
+            cx.run_until_parked();
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    panic!("not one answer is still out");
+}
+
 fn next_look(cx: &mut TestAppContext, window: AnyWindowHandle) -> String {
     cx.executor().advance_clock(Duration::from_secs(15));
     settle(cx);
@@ -859,28 +873,34 @@ async fn the_map_rests_while_another_screen_is_open(cx: &mut TestAppContext) {
     // Both reads stop as soon as the map leaves the screen.
     visit(cx, window, &shell, Route::Connection);
     for _ in 0..4 {
-        wait(cx);
+        fixture
+            .api
+            .reply("getMe", FakeResponse::new(200, common::operator()));
+        cx.executor().advance_clock(Duration::from_secs(15));
+        settle(cx);
         assert_eq!(reads(), (2, 2));
     }
-    // It catches up at once. What it said before may be hours old, so that is
-    // gone before the new answer is there. One step, so that no answer can land
-    // before the first frame.
-    let tree = cx
-        .update_window(window, |_, window, cx| {
-            shell.update(cx, |shell, cx| shell.go_to(Route::Nodes, window, cx));
-            window.render_frame(cx);
-            window.debug_a11y_tree_json().unwrap()
-        })
-        .unwrap();
-    assert_spoken(&tree, &["Every machine is healthy", words::WORK_LOADING]);
-    for old in ["Everything is healthy", "% reserved", "orders"] {
-        assert!(!tree.contains(old), "{old}: {tree}");
-    }
+    // It catches up at once. What it said before may be hours old, so the map
+    // says that it looks again until the new answer is there.
+    let old = ["Everything is healthy", "% reserved", "orders"];
+    let work = fixture.api.reply_later("listServices");
+    fixture.answer_cluster(1);
+    cx.update_window(window, |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.go_to(Route::Nodes, window, cx));
+        window.render_frame(cx);
+    })
+    .unwrap();
+    until_only_one_is_out(cx);
+    let tree = spoken(cx, window);
+    assert_spoken(&tree, &old);
+    assert_spoken(&tree, &[words::CATCHING_UP]);
+    let none = json!({ "items": [], "nextCursor": null });
+    work.send(FakeResponse::new(200, none));
     settle(cx);
-    assert_spoken(
-        &spoken(cx, window),
-        &["Everything is healthy", "% reserved", "orders"],
-    );
+    let tree = spoken(cx, window);
+    for gone in ["orders", words::CATCHING_UP] {
+        assert!(!tree.contains(gone), "{gone}: {tree}");
+    }
     assert_eq!(reads(), (3, 3));
     wait(cx);
     assert_eq!(reads(), (4, 4));
@@ -910,7 +930,7 @@ async fn a_ring_on_its_way_already_says_the_new_number(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
-async fn a_machine_that_was_out_of_sight_does_not_show_old_numbers(cx: &mut TestAppContext) {
+async fn a_machine_that_was_out_of_sight_says_that_its_numbers_are_old(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     fixture.answer_cluster(2);
     let (window, shell) = on_map(cx, &fixture).await;
@@ -923,26 +943,38 @@ async fn a_machine_that_was_out_of_sight_does_not_show_old_numbers(cx: &mut Test
 
     visit(cx, window, &shell, Route::Connection);
     for _ in 0..4 {
-        fixture.answer_cluster(2);
-        answer();
+        fixture
+            .api
+            .reply("getMe", FakeResponse::new(200, common::operator()));
         cx.executor().advance_clock(Duration::from_secs(15));
         settle(cx);
     }
-    // One step, so that no answer can land before the first frame.
-    let tree = cx
-        .update_window(window, |_, window, cx| {
-            shell.update(cx, |shell, cx| shell.go_to(machine, window, cx));
-            window.render_frame(cx);
-            window.debug_a11y_tree_json().unwrap()
-        })
-        .unwrap();
-    assert_spoken(&tree, &[r#""role": "Complementary""#]);
-    // Neither on the bars of its apps nor on its rings.
-    for old in ["% in use", "CPUs in use"] {
-        assert!(!tree.contains(old), "{old}: {tree}");
-    }
+    let measured = fixture.api.reply_later("listNodeMetrics");
+    fixture.answer_cluster(2);
+    answer();
+    cx.update_window(window, |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.go_to(machine, window, cx));
+        window.render_frame(cx);
+    })
+    .unwrap();
+    until_only_one_is_out(cx);
+    assert_spoken(
+        &spoken(cx, window),
+        &[r#""role": "Complementary""#, used, words::CATCHING_UP],
+    );
+    let now = 1_765_756_800;
+    let newer = json!({ "nodes": [{
+        "nodeId": machine_id(1), "now": now, "state": "current",
+        "capacity": { "cpuMillicores": 100, "memoryBytes": 100 },
+        "latest": { "at": now, "cpuMillicores": 75, "memoryBytes": 50 },
+    }] });
+    measured.send(FakeResponse::new(200, newer));
     settle(cx);
-    assert_spoken(&spoken(cx, window), &[used]);
+    let tree = spoken(cx, window);
+    assert_spoken(&tree, &["Processor 75% in use"]);
+    for gone in [used, words::CATCHING_UP] {
+        assert!(!tree.contains(gone), "{gone}: {tree}");
+    }
 }
 
 #[gpui_kit::test]

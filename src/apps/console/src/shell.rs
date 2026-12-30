@@ -945,15 +945,14 @@ impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let owner = cx.entity_id();
         let scope = self.watch_scope(cx);
-        let overview = matches!(
-            self.route(),
-            Route::Home | Route::Projects | Route::Nodes | Route::ClusterSummary
-        );
+        let route = self.route();
         let draw = || self.render_shell(window, cx).into_any_element();
-        if overview {
-            displayed::overview(owner, scope, draw)
-        } else {
-            displayed::surface(owner, scope, draw)
+        match route {
+            Route::Home | Route::Projects | Route::ClusterSummary => {
+                displayed::overview(owner, scope, draw)
+            }
+            Route::Nodes => displayed::map(owner, scope, draw),
+            _ => displayed::surface(owner, scope, draw),
         }
     }
 }

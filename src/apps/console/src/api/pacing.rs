@@ -76,6 +76,8 @@ struct Sight {
     seen: bool,
     /// The next read is held back until a screen draws the data.
     held: bool,
+    /// The screen opened again and shows what was read before it closed.
+    returned: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -234,6 +236,12 @@ impl Pacing {
         self.status.is_some_and(|status| status.live)
     }
 
+    /// Whether a screen that opened again shows what was read before, until the
+    /// read behind it answers.
+    pub(super) fn catching_up(&self) -> bool {
+        self.sight.as_ref().is_some_and(|sight| sight.returned)
+    }
+
     /// Whether what is shown was asked for after the last own change.
     pub(super) fn answers_last_request(&self) -> bool {
         self.after == 0
@@ -289,6 +297,9 @@ impl Pacing {
         }
         let interval = self.cadence();
         if reopened && self.due_after_absence(due, age, interval) {
+            if let Some(sight) = &mut self.sight {
+                sight.returned = age.is_some();
+            }
             return self.when_seen(Next::QUIET);
         }
         if self.dirty {
@@ -518,6 +529,7 @@ impl Pacing {
         }
         if let Some(sight) = &mut self.sight {
             sight.seen = false;
+            sight.returned = false;
         }
         let succeeded = answer.is_ok();
         self.failed = !succeeded;
