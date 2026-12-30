@@ -1085,7 +1085,7 @@ async fn filling_the_missing_named_variable_replaces_the_incomplete_draft(cx: &m
     common::click_far_in_panel(cx, window, "edit-variables");
     let mut spec = shop.services[0]["spec"].clone();
     spec["workload"]["config"]["containers"][0]["environment"][1]["value"] = json!("north");
-    press(cx, window, &["cmd-a"]);
+    press(cx, window, &["secondary-a"]);
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         window.input(&spec.to_string(), cx);
