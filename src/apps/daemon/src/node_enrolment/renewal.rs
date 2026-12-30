@@ -365,6 +365,15 @@ impl Lane {
             return Err(StartupRefusal::ClockUnavailable);
         }
         lane.epoch = Some(epoch);
+        if feature == OrdinaryRenewal::LeaseAware {
+            store
+                .pin_renewal_roster(revision)
+                .await
+                .map_err(|error| match error {
+                    RenewalError::RenewalMembershipChanged => StartupRefusal::MembershipChanged,
+                    _ => StartupRefusal::RosterUnsettled,
+                })?;
+        }
         lane.serial = Arc::new(tokio::sync::Mutex::new(Some(revision)));
         Ok(lane)
     }
@@ -988,7 +997,7 @@ pub(super) async fn grant(
     }
     // Pinning is durable. Proposal and signing revalidate the pin against
     // live and applied membership, including any refusal since we pinned it.
-    if !lane.feature.follows_roster() && *pinned != Some(authority.membership) {
+    if lane.feature != OrdinaryRenewal::Automatic && *pinned != Some(authority.membership) {
         store
             .pin_renewal_roster(authority.membership)
             .await
