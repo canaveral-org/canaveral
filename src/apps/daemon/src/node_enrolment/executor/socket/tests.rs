@@ -546,6 +546,7 @@ async fn only_the_daemons_account_gets_through() {
         served.bind(false, false).unwrap(),
         DAEMON,
         host.queue.clone(),
+        async { None },
     ));
     let start = |account, group| {
         let client = host.client();
