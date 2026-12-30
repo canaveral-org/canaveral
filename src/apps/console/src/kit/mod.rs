@@ -44,6 +44,7 @@ pub mod screen;
 mod scroll;
 pub mod search;
 mod section;
+mod setting_row;
 pub mod system;
 mod tab;
 pub mod text_size;
@@ -101,6 +102,7 @@ pub use menu::{more, pick, Pick};
 pub(crate) use menu::{pick_compact, pick_field};
 pub use miniature::Picture;
 pub use said::{announce, announced, announcement, problem, Announced};
+pub use setting_row::{setting_rows, SettingRow};
 pub use tab::TabSpace;
 pub use text_size::{in_points, points};
 

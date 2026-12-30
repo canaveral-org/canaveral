@@ -165,3 +165,4 @@ kit/tile.rs::tile	Icon
 kit/timeline.rs::limit_mark	- The Service Charts screen shows this dashed limit beside its label.
 kit/timeline.rs::timeline	Chart
 src/kit/detail_panel.rs	version_action	The Deployments tab draws this shared panel part in the panel reference snapshots.
+kit/setting_row.rs::setting_rows	Setting rows
