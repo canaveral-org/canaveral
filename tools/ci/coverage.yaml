@@ -9801,6 +9801,11 @@ coverage:
           - routes::installed::a_route_record_can_be_changed_without_publishing_it
           - routes::the_routes_of_a_project_are_listed
           - routes::a_route_whose_service_is_gone_says_so_and_one_unread_too
+          - routes::an_address_without_a_ready_machine_is_not_said_to_work
+          - routes::an_address_of_a_stopped_service_is_not_said_to_work
+          - routes::an_address_whose_claim_cannot_be_read_says_so
+          - routes::a_route_does_the_same_on_its_card_and_on_its_page
+          - canaveral_console::screens::routes::tests::a_port_with_trouble_does_not_look_like_one_in_order
           - routes::a_route_to_a_port_that_its_service_lacks_says_so
           - routes::an_answer_that_cannot_be_read_leaves_the_other_routes_alone
           - routes::an_overloaded_server_is_asked_for_routes_less_often

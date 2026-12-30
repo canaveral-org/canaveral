@@ -4,11 +4,11 @@
 use canaveral_sdk::types::{
     HostnameCertificateStatusState, HostnameState, HostnameStatus, HostnameVerificationResult, Id,
     IngressStatus, IngressStatusReason, IngressStatusState, PermanentRouteConfigAudience,
-    PermanentRouteConfigBackend, PermanentRouteConfigListener, PermanentState, RouteResource,
+    PermanentRouteConfigBackend, PermanentRouteConfigListener, RouteResource,
 };
 
 use super::{nodes::Names, permanent};
-use crate::model::{databases::ServiceName, format, ingress::Open, look::Tone, specs};
+use crate::model::{databases::ServiceName, format, ingress::Open, specs};
 
 pub const LIST: &str = "Routes";
 pub const LOADING: &str = "Loading routes…";
@@ -235,39 +235,6 @@ pub fn detail_title(route: &RouteResource) -> String {
     }
 }
 
-pub fn standing(
-    route: &RouteResource,
-    hostname: Option<&HostnameStatus>,
-    publication: Option<&IngressStatus>,
-) -> (Tone, String) {
-    if route.state == PermanentState::Deleting {
-        return (Tone::Busy, permanent::state(&route.state));
-    }
-    if let Some(hostname) = hostname {
-        return match (&hostname.state, &hostname.certificate.state) {
-            (HostnameState::Pending, _) => (Tone::Busy, "Waiting for the DNS record".into()),
-            (
-                _,
-                HostnameCertificateStatusState::Failed | HostnameCertificateStatusState::Expired,
-            ) => (Tone::Warning, "The certificate needs attention".into()),
-            (HostnameState::Active, _) => (Tone::Active, "Works".into()),
-            (HostnameState::Verified, _) => (Tone::Busy, "DNS record checked".into()),
-            (state, _) => (Tone::Idle, hostname_state(state)),
-        };
-    }
-    if let Some(publication) = publication {
-        let tone = if Open::of(publication) == Some(Open::Full) {
-            Tone::Warning
-        } else if publication.state == IngressStatusState::Serving {
-            Tone::Active
-        } else {
-            Tone::Idle
-        };
-        return (tone, capitalized_publication(publication));
-    }
-    (Tone::Idle, permanent::state(&route.state))
-}
-
 pub fn technical(route: &RouteResource, services: &Names) -> Vec<(&'static str, String)> {
     let mut fields = vec![
         ("Name", route.spec.name.clone()),
@@ -360,11 +327,16 @@ pub fn last_check(status: &HostnameStatus) -> Option<String> {
     ))
 }
 
-pub fn hostname_notice(status: &HostnameStatus) -> Vec<String> {
+/// What there is to say below a claim that does not wait for its proof.
+/// `works` says that the address takes traffic.
+pub fn hostname_notice(status: &HostnameStatus, works: bool) -> Vec<String> {
     use HostnameCertificateStatusState::*;
     let certificate = &status.certificate.state;
     let summary = match (&status.state, certificate) {
-        (HostnameState::Active, Ready) => return vec!["The certificate renews itself.".into()],
+        (HostnameState::Active, Ready) if works => {
+            return vec!["The certificate renews itself.".into()]
+        }
+        (HostnameState::Active, Ready) => return Vec::new(),
         (_, NotRequested) => None,
         (_, Failed | Expired) => Some(format!(
             "Certificate {}. Check the hostname's DNS record and contact the operator if it is correct.",

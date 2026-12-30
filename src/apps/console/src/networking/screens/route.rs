@@ -11,16 +11,16 @@ use canaveral_sdk::types::{
     RouteResource,
 };
 use gpui_kit::{
-    AnyElement, Context, Entity, IntoElement, ParentElement as _, Render, Subscription, WeakEntity,
-    Window,
+    AnyElement, App, Context, Entity, IntoElement, ParentElement as _, Render, Subscription,
+    WeakEntity, Window,
 };
 
 use crate::{
-    api::{self, live, Kind, Live, Session, WithSpec},
+    api::{self, live, Kind, Live, Published, Session, WithSpec},
     kit::{self, ButtonKind, ButtonState, Gap, OnSelect},
     model::{
         live::LiveState,
-        look::Kind as LookKind,
+        look::{Kind as LookKind, Tone},
         route::Route,
         specs,
         text::{permanent as shared, routes as words},
@@ -30,7 +30,10 @@ use crate::{
 use super::{
     change_dialog::{self, Change, ChangeDialog, Done, Form},
     permanent::{self, field, Reload},
-    routes::{route_choices, route_fields, route_form, service_names, target_id, Services, Shown},
+    routes::{
+        known_services, route_choices, route_fields, route_form, service_names, standing,
+        target_id, Services, Shown,
+    },
     Navigate,
 };
 
@@ -38,6 +41,20 @@ use super::{
 enum Ingress {
     Hostname(Entity<Live<Option<HostnameStatus>>>),
     Publication(Entity<Live<IngressStatus>>),
+}
+
+/// What was read, as `published` makes it, none in it where that failed and
+/// nothing while it is on its way.
+fn answer<T>(
+    state: &LiveState<T>,
+    published: impl Fn(Option<&T>) -> Published,
+) -> Option<Option<Published>> {
+    match state {
+        LiveState::Loaded(read) => Some(Some(published(Some(read)))),
+        LiveState::Empty => Some(Some(published(None))),
+        LiveState::Failed(_) => Some(None),
+        LiveState::SignedOut | LiveState::Loading => None,
+    }
 }
 
 pub struct RouteScreen {
@@ -447,6 +464,21 @@ impl RouteScreen {
         change_dialog::destructive(&self.dialog, cx);
     }
 
+    /// How the route does, by the same rule as on its card.
+    fn standing(&self, route: &RouteResource, cx: &App) -> Option<(Tone, String)> {
+        let read = match self.ingress.as_ref() {
+            None => None,
+            Some(Ingress::Hostname(live)) => answer(live.read(cx).state(), |claim| {
+                Published::Hostname(claim.cloned().flatten().map(Box::new))
+            }),
+            Some(Ingress::Publication(live)) => answer(live.read(cx).state(), |status| {
+                Published::Port(status.cloned())
+            }),
+        };
+        let services = known_services(&self.services, cx);
+        standing(route, read.as_ref().map(Option::as_ref), services)
+    }
+
     pub(crate) fn heading(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let route = &self.route.read(cx).state().loaded()?.resource;
         let name = words::detail_title(route);
@@ -504,7 +536,7 @@ impl RouteScreen {
             kit::detail_heading(
                 LookKind::Address,
                 name,
-                Some(words::standing(route, claim, publication)),
+                self.standing(route, cx),
                 vec![edit.into_any_element(), more.into_any_element()],
                 cx,
             )
@@ -558,12 +590,27 @@ impl RouteScreen {
         kit::setting_card("dns-proof", instruction, content).into_any_element()
     }
 
+    /// What there is to say of the claim that was read, below its state.
+    fn hostname_notes(&self, status: &HostnameStatus, cx: &Context<Self>) -> Vec<String> {
+        let route = self.route.read(cx).state().loaded();
+        let standing = route.and_then(|read| self.standing(&read.resource, cx));
+        let works = standing.is_some_and(|(tone, _)| tone == Tone::Active);
+        words::hostname_notice(status, works)
+    }
+
     fn hostname_section(
         &self,
         hostname: &Entity<Live<Option<HostnameStatus>>>,
         cx: &Context<Self>,
-    ) -> AnyElement {
+    ) -> Option<AnyElement> {
         let state = hostname.read(cx).state();
+        let read = state.loaded().and_then(Option::as_ref);
+        let read = read.filter(|status| status.state != HostnameState::Pending);
+        let notes = read.map(|status| self.hostname_notes(status, cx));
+        if notes.as_ref().is_some_and(Vec::is_empty) {
+            return None;
+        }
+        let notes = notes.unwrap_or_default();
         let claim = matches!(state, LiveState::Empty | LiveState::Loaded(None)).then(|| {
             kit::button_of(
                 "claim",
@@ -586,19 +633,16 @@ impl RouteScreen {
                 Some(status) if status.state == HostnameState::Pending => {
                     self.dns_record(status, cx)
                 }
-                Some(status) => {
-                    let notes = words::hostname_notice(status);
-                    kit::paragraphs("hostname-notice", notes, cx).into_any_element()
-                }
+                Some(_) => kit::paragraphs("hostname-notice", notes, cx).into_any_element(),
                 None => kit::paragraphs("no-hostname", vec![words::NO_HOSTNAME.into()], cx)
                     .into_any_element(),
             },
             cx,
         );
-        kit::column("hostname", Gap::Related)
+        let section = kit::column("hostname", Gap::Related)
             .child(content)
-            .children(claim)
-            .into_any_element()
+            .children(claim);
+        Some(section.into_any_element())
     }
 
     fn publication_section(
@@ -690,7 +734,7 @@ impl Render for RouteScreen {
         }
         let loaded = self.loaded(cx);
         let ingress = loaded.as_ref().and_then(|_| match &self.ingress {
-            Some(Ingress::Hostname(hostname)) => Some(self.hostname_section(&hostname.clone(), cx)),
+            Some(Ingress::Hostname(hostname)) => self.hostname_section(&hostname.clone(), cx),
             Some(Ingress::Publication(publication)) => {
                 Some(self.publication_section(&publication.clone(), cx))
             }
