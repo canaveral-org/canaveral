@@ -102,6 +102,7 @@ coverage:
           - canaveral-bin::cli::permanent::tests::service_rows_count_only_copies_that_are_known_to_be_ready
           - canaveral-bin::cli::permanent::tests::a_person_sees_why_a_service_waits_and_where_a_route_is_served
           - canaveral-bin::cli::volume::tests::a_list_of_volumes_shows_names_use_and_a_full_machine
+          - canaveral-bin::cli::volume::tests::volume_show_explains_pending_work_only_in_the_human_view
   - capabilities:
       - feature:openapi-probe
     checks:
@@ -14253,6 +14254,19 @@ coverage:
         tests:
           - canaveral_domain::apply::cluster_tests::storage_tests::local_volume_discovery_requires_current_control_and_skips_assigned_copies
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::the_controller_must_find_a_local_pin_to_a_member
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::enrolled_hosts_discover_scheduled_volumes
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::scheduled_volumes::scheduled_volume_waits_for_a_consumer
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::scheduled_volumes::scheduled_volume_skips_a_host_without_live_mesh_admission
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::scheduled_volumes::scheduled_volume_skips_the_wrong_architecture
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::scheduled_volumes::scheduled_volume_needs_room_for_the_workload
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::scheduled_volumes::scheduled_volumes_fit_together_before_either_is_allocated
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::scheduled_volumes::scheduled_volume_added_later_follows_the_existing_copy
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::scheduled_volumes::a_new_plan_changes_target_if_the_first_host_stops_answering
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::scheduled_volumes::scheduled_volume_discovery_preserves_control_local_work
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::scheduled_volumes::independent_scheduled_volumes_spread_across_hosts
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::scheduled_volumes::shared_volume_follows_the_other_consumers_copy_in_either_index_order
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::scheduled_volumes::shared_volume_orders_new_consumers_and_skips_one_that_cannot_run
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::scheduled_volumes::shared_volume_diagnoses_conflicting_committed_hosts
           - canaveral_domain::apply::cluster_tests::storage_tests::volume_plans_reserve_against_revisions_and_keep_fenced_copy_bytes
           - canaveral_domain::apply::cluster_tests::storage_tests::a_stale_expected_ledger_changes_nothing
   - capabilities:
@@ -20774,6 +20788,10 @@ coverage:
           - canaverald::storage_host::member::disk::tests::recovery_restarts_at_the_first_page_when_the_floor_revision_changes
           - canaverald::storage_host::member::writer::tests::held_writer_advances_only_the_read_cursor
           - canaverald-bin::node_enrolment::control::tests::enrolled_host_provisions_its_pin_over_mtls_and_replays_a_lost_report
+          - canaverald-bin::node_enrolment::control::tests::enrolled_host_provisions_and_attaches_its_scheduled_copy_over_mtls
+          - canaverald-bin::node_enrolment::control::tests::three_voters_serve_a_scheduled_volume_to_its_enrolled_writer
+          - canaverald::storage_host::member::tests::only_the_current_committed_copy_host_can_serve_a_scheduled_volume
+          - canaverald::storage_host::member::tests::a_healthy_attachment_has_no_disk_warning
           - canaverald-bin::node_enrolment::control::tests::enrolled_writer_blocks_launch_until_attachment_and_release_until_stop
           - canaverald-bin::node_enrolment::control::tests::enrolled_host_without_a_budget_and_draining_still_detaches_its_volume
           - canaverald-bin::node_enrolment::control::tests::enrolled_host_without_a_budget_and_draining_still_deletes_its_volume

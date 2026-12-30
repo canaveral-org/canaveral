@@ -189,12 +189,12 @@ async fn commit(
 
 impl Fixture {
     async fn new() -> Self {
-        Self::with_store(MemoryStore::default()).await
+        Self::with_store(MemoryStore::default(), true).await
     }
 }
 
 impl<S: Store> Fixture<S> {
-    async fn with_store(store: S) -> Self {
+    async fn with_store(store: S, pinned: bool) -> Self {
         let setup = CredentialKind::Setup
             .verifier(&CredentialKind::Setup.generate().unwrap())
             .unwrap();
@@ -330,7 +330,13 @@ impl<S: Store> Fixture<S> {
                 spec: VolumeSpec {
                     name: String::new(),
                     size_bytes: 2 * BLOCK,
-                    placement: VolumePlacement::Scheduled,
+                    placement: if pinned {
+                        VolumePlacement::Local {
+                            node_id: node.node_id,
+                        }
+                    } else {
+                        VolumePlacement::Scheduled
+                    },
                 },
             },
             None,
@@ -610,7 +616,7 @@ async fn drive_until<S: Store + 'static>(
 }
 
 async fn pinned_fixture<S: Store>(store: S) -> (Fixture<S>, Object) {
-    let mut f = Fixture::with_store(store).await;
+    let mut f = Fixture::with_store(store, false).await;
     let scheduled = f.object;
     f.object = volume_object(f.volume().await.0.project, Uuid::from_u128(21));
     commit(
@@ -740,7 +746,7 @@ async fn control_host_requires_its_current_role_and_a_private_root_before_alloca
 }
 
 async fn discover_local_intent_then_provision_after_restart(root: impl Root) {
-    let f = Fixture::new().await;
+    let f = Fixture::with_store(MemoryStore::default(), false).await;
     let project = f.volume().await.0.project;
     let other = ProjectScope {
         project_id: Uuid::from_u128(30),
@@ -783,7 +789,11 @@ async fn discover_local_intent_then_provision_after_restart(root: impl Root) {
         lose: |mutation| matches!(mutation, Mutation::AllocateVolume { .. }),
         lost: AtomicUsize::new(0),
     };
-    // The first project's scheduled volume is not a local pin.
+    // The first project's unused scheduled volume has no allocation plan.
+    assert_eq!(
+        host.allocate(&f.store, f.object).await.unwrap(),
+        StorageStep::Unallocated
+    );
     for _ in 0..5 {
         assert_eq!(
             host.allocate_next_local(&unavailable).await.unwrap(),
@@ -913,7 +923,9 @@ async fn provision_grow_restart_and_delete(root: impl Root) {
             spec: VolumeSpec {
                 name: String::new(),
                 size_bytes: 2 * BLOCK,
-                placement: VolumePlacement::Scheduled,
+                placement: VolumePlacement::Local {
+                    node_id: next.node.node_id,
+                },
             },
         },
         None,
@@ -1111,7 +1123,9 @@ async fn a_delete_waits_for_its_node_and_never_reaches_a_newer_volume(root: impl
             spec: VolumeSpec {
                 name: String::new(),
                 size_bytes: 2 * BLOCK,
-                placement: VolumePlacement::Scheduled,
+                placement: VolumePlacement::Local {
+                    node_id: f.node.node_id,
+                },
             },
         },
         None,
