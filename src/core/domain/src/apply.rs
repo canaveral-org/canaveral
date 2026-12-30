@@ -190,6 +190,7 @@ pub enum RecordKey {
     EphemeralTrigger(Object),
     PriorityPlacement(Uuid),
     PriorityStop(Object, u16),
+    PrioritySearchLimit(Object),
     /// Join defaults chosen before settings existed, until the next change.
     NodeDefaults,
     PriorityLevels,
@@ -451,6 +452,7 @@ pub enum Record {
     PermanentUsage(EphemeralCapacity),
     PermanentObject(Object),
     PermanentReservation(PermanentReservation),
+    PrioritySearchLimit,
     PriorityStop {
         revision: Version,
         since: Timestamp,

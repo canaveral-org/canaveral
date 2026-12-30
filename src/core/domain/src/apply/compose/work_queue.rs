@@ -231,7 +231,10 @@ pub(in crate::apply) fn unnoted(
         };
         let slot = (permanent::resource_object(value), replica);
         let waits = match reason {
-            WaitReason::Room | WaitReason::TooLarge | WaitReason::Machine => true,
+            WaitReason::Room
+            | WaitReason::InterruptionSearchLimit
+            | WaitReason::TooLarge
+            | WaitReason::Machine => true,
             WaitReason::Turn => noted.contains(&slot),
             WaitReason::NotReady | WaitReason::Limit => false,
         };
@@ -577,6 +580,20 @@ fn borrowed_waiting<R: Reader>(
             })?;
             judge.room(&hosts, true, sight)?
         };
+        let reason = if matches!(reason, WaitReason::Room | WaitReason::Machine)
+            && environment::priority_preemption::search_limited(
+                judge.reader,
+                obj(
+                    Collection::Ephemeral {
+                        project: value.project,
+                    },
+                    value.id,
+                ),
+            )? {
+            WaitReason::InterruptionSearchLimit
+        } else {
+            reason
+        };
         queue.waiting.push(WaitingWork {
             work: sight.shown(&borrowed_work(&value, ranks.shown(entry.rank)))?,
             position: Some(index as u32 + 1),
@@ -852,9 +869,10 @@ pub(in crate::apply) fn priority_preemption(
     let mut ranks = Ranks::new(reader)?;
     let rank = ranks.permanent(&slot)?;
     let mut best: Option<environment::priority_preemption::Scheduled> = None;
-    let mut trials = 0;
+    let mut search =
+        environment::priority_preemption::Search::new(environment::priority_preemption::MAX_TRIALS);
     for (node, ledger, request) in hosts {
-        if trials >= environment::priority_preemption::MAX_TRIALS {
+        if search.exhausted {
             return Ok(None);
         }
         if environment::priority_preemption::node_held(reader, node.id)? {
@@ -867,7 +885,7 @@ pub(in crate::apply) fn priority_preemption(
             rank,
             PlacementNode { node, ledger },
             &request,
-            &mut trials,
+            &mut search,
         )?
         else {
             continue;
@@ -887,7 +905,32 @@ pub(in crate::apply) fn priority_preemption(
             ));
         }
     }
-    Ok(best.filter(|_| trials <= environment::priority_preemption::MAX_TRIALS))
+    Ok(best.filter(|_| !search.exhausted))
+}
+
+pub(in crate::apply) fn permanent_fits_elsewhere(
+    reader: &impl Reader,
+    value: &PermanentResource,
+    replica: u16,
+    at: Timestamp,
+    held: Uuid,
+) -> Decision<bool> {
+    let machines = machines(reader)?;
+    let judge = Judge {
+        reader,
+        hosts: &machines,
+        known: &BTreeMap::new(),
+        clock: at,
+        gate: Gate::Committed,
+        observed_at: at,
+        project: None,
+    };
+    let Ok(hosts) = permanent_hosts(&judge, value, replica)? else {
+        return Ok(false);
+    };
+    Ok(hosts.iter().any(|(node, ledger, request)| {
+        node.id != held && allocation(request, PlacementNode { node, ledger }).is_ok()
+    }))
 }
 
 /// Why one copy without a machine waits. `None` when it is not meant to run

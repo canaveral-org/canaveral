@@ -525,6 +525,35 @@ pub(in crate::apply) fn choose_offered(
     plan(reader, at, Order::Levels, Offers(Some(offers)))
 }
 
+/// Can this still-waiting request run on an unheld offered machine?
+pub(super) fn choose_offered_for(
+    reader: &impl Reader,
+    at: Timestamp,
+    value: &EphemeralRequest,
+    offers: &[EphemeralOffer],
+) -> Decision<bool> {
+    if offers.is_empty() {
+        return Ok(false);
+    }
+    let request = value.spec.placement(value.project);
+    for (node, ledger) in nodes(reader)? {
+        if Offers(Some(offers)).include(&node, value)
+            && active_hold(reader, node.id, at)?.is_none()
+            && crate::cluster::allocation(
+                &request,
+                PlacementNode {
+                    node: &node,
+                    ledger: &ledger,
+                },
+            )
+            .is_ok()
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Whether a plan from offers may still be committed: the request waits, its
 /// scopes have room, and the node and the holds on it are as planned.
 pub(super) fn still_admissible(
@@ -553,7 +582,9 @@ pub(super) fn still_admissible(
     for (node, _) in &nodes {
         if let Some(hold) = active_hold(reader, node.id, at)? {
             if triggered_by(&hold.trigger, &value) {
-                held = Some(node.id);
+                if hold.priority_node.is_none() {
+                    held = Some(node.id);
+                }
             } else if node.id == expected.node.node_id {
                 return Ok(false);
             }
@@ -749,7 +780,7 @@ fn machine_for(
     at: Timestamp,
     queue: &Queue,
     nodes: &Nodes,
-    holds: &BTreeMap<Uuid, EphemeralPreemption>,
+    holds: &BTreeMap<Uuid, Hold>,
     value: &EphemeralRequest,
     offers: Offers<'_>,
 ) -> Decision<Option<Uuid>> {
@@ -787,11 +818,11 @@ fn holds(
     reader: &impl Reader,
     nodes: &Nodes,
     at: Timestamp,
-) -> StorageResult<BTreeMap<Uuid, EphemeralPreemption>> {
+) -> StorageResult<BTreeMap<Uuid, Hold>> {
     let mut holds = BTreeMap::new();
     for (node, _) in nodes {
         if let Some(hold) = active_hold(reader, node.id, at)? {
-            holds.insert(node.id, hold.trigger);
+            holds.insert(node.id, hold);
         }
     }
     Ok(holds)
@@ -802,7 +833,7 @@ fn pick(
     at: Timestamp,
     queue: &Queue,
     nodes: &Nodes,
-    holds: &BTreeMap<Uuid, EphemeralPreemption>,
+    holds: &BTreeMap<Uuid, Hold>,
     pass: Option<&Pass<'_>>,
     offers: Offers<'_>,
 ) -> Decision<Option<EphemeralAdmission>> {
@@ -858,15 +889,20 @@ fn pick(
                     && admission_fits(&org, value)
                     && admission_fits(&child, value)
                 {
-                    let reserved = holds
-                        .iter()
-                        .find_map(|(&node, trigger)| triggered_by(trigger, value).then_some(node));
+                    let reserved = holds.iter().find_map(|(&node, hold)| {
+                        (hold.priority_node.is_none() && triggered_by(&hold.trigger, value))
+                            .then_some(node)
+                    });
                     let placements = nodes
                         .iter()
                         .filter(|(node, _)| {
                             offers.include(node, value)
                                 && reserved.map_or_else(
-                                    || !holds.contains_key(&node.id),
+                                    || {
+                                        holds
+                                            .get(&node.id)
+                                            .is_none_or(|hold| triggered_by(&hold.trigger, value))
+                                    },
                                     |held| node.id == held,
                                 )
                                 && !turn.kept_from(node.id, value)
@@ -913,7 +949,7 @@ fn fit_indexed_project(
     org: &ScopeState,
     child: &ScopeState,
     nodes: &Nodes,
-    holds: &BTreeMap<Uuid, EphemeralPreemption>,
+    holds: &BTreeMap<Uuid, Hold>,
     turn: &Turn<'_>,
     offers: Offers<'_>,
 ) -> Decision<Option<EphemeralAdmission>> {
@@ -943,9 +979,13 @@ fn fit_indexed_project(
             }),
             _ => None,
         };
-    let reserved =
-        |value: &EphemeralRequest| holds.values().any(|trigger| triggered_by(trigger, value));
-    for (node_id, trigger) in holds {
+    let reserved = |value: &EphemeralRequest| {
+        holds
+            .values()
+            .any(|hold| triggered_by(&hold.trigger, value))
+    };
+    for (node_id, hold) in holds {
+        let trigger = &hold.trigger;
         if let EphemeralPreemption::HigherPriority {
             project: scope,
             request_id,
@@ -965,15 +1005,21 @@ fn fit_indexed_project(
             {
                 continue;
             }
-            if let Some((node, ledger)) = nodes
+            let hosts = nodes
                 .iter()
-                .find(|(node, _)| node.id == *node_id && offers.include(node, &value))
-            {
-                if let Some(candidate) = placement(&value, &[PlacementNode { node, ledger }]) {
-                    let rank = order(&value);
-                    if best.as_ref().is_none_or(|(current, _)| rank < *current) {
-                        best = Some((rank, candidate));
-                    }
+                .filter(|(node, _)| {
+                    offers.include(node, &value)
+                        && (node.id == *node_id
+                            || (hold.priority_node.is_some()
+                                && !holds.contains_key(&node.id)
+                                && !turn.kept_from(node.id, &value)))
+                })
+                .map(|(node, ledger)| PlacementNode { node, ledger })
+                .collect::<Vec<_>>();
+            if let Some(candidate) = placement(&value, &hosts) {
+                let rank = order(&value);
+                if best.as_ref().is_none_or(|(current, _)| rank < *current) {
+                    best = Some((rank, candidate));
                 }
             }
         }
@@ -1454,6 +1500,10 @@ pub(super) fn remove_waiting(
         records::stage(plan, UsageKey::new(key), usage);
     }
     records::stage(plan, QueueKey, queue);
+    let object = request_object(value.project, value.id);
+    if priority_preemption::search_limited(reader, object)? {
+        priority_preemption::mark_search_limit(plan, object, false);
+    }
     index_shape(plan, reader, value, false)?;
     plan.put(waiting_key(value.sequence), Record::Pruned);
     plan.put(

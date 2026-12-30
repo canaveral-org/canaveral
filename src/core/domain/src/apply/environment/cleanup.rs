@@ -176,12 +176,16 @@ fn sweep(
         };
         // The deadline row and its hold are written and cleared together.
         let Some(hold) =
-            resolve_stored_hold(tx, reference)?.filter(|hold| hold.deadline_key == entry)
+            resolve_stored_hold(tx, reference)?.filter(|hold| hold.expiry_key() == entry)
         else {
             return Err(StoreError::Corrupt);
         };
         let mut plan = Plan::new(Applied::Empty);
-        withdraw_hold(&mut plan, tx, reference.node, hold).map_err(projection_failure)?;
+        if !extend_releasing_hold(&mut plan, tx, reference.node, hold.clone(), at)
+            .map_err(projection_failure)?
+        {
+            withdraw_hold(&mut plan, tx, reference.node, hold).map_err(projection_failure)?;
+        }
         commit_maintenance(tx, plan, at, ended)?;
     }
     for (entry, row) in tx.objects(Collection::EphemeralTerminal, None, SWEEP_BATCH)? {

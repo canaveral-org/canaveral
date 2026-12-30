@@ -202,6 +202,7 @@ fn bind_live(tx: &impl Reader, mutation: &mut Mutation) {
             project,
             request_id,
             generation,
+            ..
         }
         | Mutation::PausedEphemeral {
             project,
@@ -6630,6 +6631,8 @@ fn a_sandbox_explains_that_no_node_has_kvm() {
     report(&mut tx, &[HOST], Some(true));
     assert_eq!(explained(&tx, None), (true, None));
 }
+#[path = "ephemeral_tests/priority.rs"]
+mod priority;
 #[path = "ephemeral_tests/work_queue.rs"]
 mod work_queue;
 

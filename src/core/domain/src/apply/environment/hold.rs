@@ -11,11 +11,23 @@ pub struct Hold {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) notice_at: Option<Timestamp>,
     pub(super) victims: Vec<Victim>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) priority_node: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) offers: Vec<EphemeralOffer>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) stopping: Vec<(Object, u16)>,
 }
 
 impl Hold {
     pub(in crate::apply) fn id(&self) -> Uuid {
         self.deadline_key.id
+    }
+
+    pub(super) fn expiry_key(&self) -> Object {
+        let sequence = self.id().as_u128() as u64;
+        let position = (u128::from(self.expires_at) << 64) | u128::from(sequence);
+        obj(Collection::EphemeralHoldDeadline, Uuid::from_u128(position))
     }
 
     pub(super) fn notice_key(&self) -> Option<Object> {
@@ -222,12 +234,92 @@ pub(super) fn withdraw_hold(
     Ok(())
 }
 
+/// Keep the same reservation while a committed interruption is still
+/// returning capacity. Its notice and trigger continue to name the same ID.
+pub(super) fn extend_releasing_hold(
+    plan: &mut Plan,
+    reader: &impl Reader,
+    node: Uuid,
+    mut hold: Hold,
+    at: Timestamp,
+) -> Decision<bool> {
+    if hold.priority_node.is_none() {
+        return Ok(false);
+    }
+    let Some(mut expires_at) = issuer_deadline(at, lifecycle::HOLD_SECONDS) else {
+        return Ok(false);
+    };
+    match hold.trigger {
+        EphemeralPreemption::HigherPriority {
+            project,
+            request_id,
+            generation,
+        } => {
+            let Some(Resource::Ephemeral(request)) =
+                object_resource(reader, request_object(project, request_id))?
+            else {
+                return Ok(false);
+            };
+            if request.generation != generation || request.state != EphemeralState::Waiting {
+                return Ok(false);
+            }
+            expires_at = expires_at.min(request.spec.queue_deadline);
+        }
+        EphemeralPreemption::PermanentPriority {
+            object,
+            replica,
+            generation,
+            ..
+        } => {
+            let Some(Resource::Permanent(value)) = object_resource(reader, object)? else {
+                return Ok(false);
+            };
+            if value.generation != generation
+                || value.state != PermanentState::Desired
+                || value.spec.stopped()
+                || !container::moves::wanted(reader, object, &value, replica)?
+            {
+                return Ok(false);
+            }
+        }
+        EphemeralPreemption::Failover { .. } => return Ok(false),
+    }
+    if at >= expires_at {
+        return Ok(false);
+    }
+    let mut releasing = false;
+    for victim in &hold.victims {
+        releasing |= lifecycle::assigned(reader, victim.lease_id)?.is_some_and(|value| {
+            value.generation == victim.generation
+                && value.state == EphemeralState::Pausing
+                && value.lease.is_some_and(|lease| lease.priority_interrupted)
+        });
+    }
+    for &(object, replica) in &hold.stopping {
+        releasing |= priority_preemption::stopped(reader, object, replica)?.is_some();
+    }
+    if !releasing {
+        return Ok(false);
+    }
+    plan.put(
+        RecordKey::Subject(Subject::Object(hold.expiry_key())),
+        Record::Pruned,
+    );
+    hold.expires_at = expires_at;
+    plan.put(
+        RecordKey::Subject(Subject::Object(hold.expiry_key())),
+        Record::EphemeralHoldRef(HoldRef::of(node, &hold)),
+    );
+    records::stage(plan, HoldKey::new(node), hold);
+    Ok(true)
+}
+
 /// Removes a hold and the index entries that name it. The trigger index is
 /// keyed by client ID and may already name a replacement hold for the same
 /// request, which stays.
 fn clear_hold(plan: &mut Plan, reader: &impl Reader, node: Uuid, hold: &Hold) -> StorageResult<()> {
     plan.put(
-        RecordKey::Subject(Subject::Object(hold.deadline_key)),
+        RecordKey::Subject(Subject::Object(hold.expiry_key())),
         Record::Pruned,
     );
     if let Some(key) = hold.notice_key() {
@@ -275,9 +367,6 @@ fn placement_allowed(
     workload: Uuid,
     request: &PlacementRequest,
 ) -> StorageResult<bool> {
-    if permanent_hold_node(reader, workload, at)?.is_some_and(|target| target != node) {
-        return Ok(false);
-    }
     Ok(
         active_hold(reader, node, at)?.is_none_or(|hold| match hold.trigger {
             EphemeralPreemption::Failover {
@@ -302,17 +391,32 @@ fn assignment_hold(
     at: Timestamp,
     command: &Mutation,
 ) -> Decision<Option<Hold>> {
-    if let Mutation::AssignPermanent {
-        object, replica, ..
-    } = command
-    {
-        if permanent_hold_node(reader, permanent_assignment(*object, *replica), at)?
-            .is_some_and(|target| target != node)
-        {
-            return Err(ErrorCode::Unavailable.into());
+    let hold = match active_hold(reader, node, at)? {
+        Some(hold) => Some(hold),
+        None => {
+            let reference = match command {
+                Mutation::AssignPermanent {
+                    object, replica, ..
+                } => {
+                    let workload = permanent_assignment(*object, *replica);
+                    records::get(reader, &PlacementKey::new(workload))?
+                }
+                Mutation::AdmitEphemeral { expected, .. }
+                | Mutation::AdmitOfferedEphemeral { expected, .. } => {
+                    let object = request_object(expected.project, expected.request_id);
+                    records::get(reader, &TriggerKey::new(object))?
+                }
+                _ => None,
+            };
+            match reference {
+                Some(reference) => {
+                    resolve_hold(reader, reference, at)?.filter(|hold| hold.priority_node.is_some())
+                }
+                None => None,
+            }
         }
-    }
-    let Some(hold) = active_hold(reader, node, at)? else {
+    };
+    let Some(hold) = hold else {
         return Ok(None);
     };
     let allowed = match (&hold.trigger, command) {
@@ -366,7 +470,7 @@ fn assignment_hold(
 
 fn consume_hold(plan: &mut Plan, reader: &impl Reader, node: Uuid, hold: Hold) -> Decision<()> {
     let outcome = plan.outcome.clone();
-    withdraw_hold(plan, reader, node, hold)?;
+    withdraw_hold(plan, reader, hold.priority_node.unwrap_or(node), hold)?;
     plan.outcome = outcome;
     Ok(())
 }

@@ -66,6 +66,9 @@ fn reason(entry: &Value) -> Cell {
         Some("paused") => "paused for higher priority work",
         Some("stopping") => "stopping for higher priority work",
         Some("stopped") => "stopped for higher priority work",
+        _ if entry["reason"] == "interruption_search_limit" => {
+            "no safe interruption set found within the search limit"
+        }
         _ => "-",
     };
     Cell::toned(text, Tone::Waiting)
@@ -82,11 +85,12 @@ mod tests {
             "running": [{"work": {"name": "database"}, "priorityInterruption": "notice"}],
             "waiting": [
                 {"work": {"name": "first sandbox"}, "position": 1, "reason": "resuming", "priorityInterruption": "paused"},
-                {"work": {"name": "second sandbox"}, "position": 2, "reason": "room"},
+                {"work": {"name": "second sandbox"}, "position": 2, "reason": "interruption_search_limit"},
                 {"work": {"name": "web"}, "reason": "room", "priorityInterruption": "stopped"}
             ],
         });
         let shown = show(&queue, Style::default());
+        assert!(shown.contains("no safe interruption set found within the search limit"));
         assert!(shown.contains("notice for higher priority work"), "{shown}");
         assert!(shown.contains("paused for higher priority work"), "{shown}");
         assert!(

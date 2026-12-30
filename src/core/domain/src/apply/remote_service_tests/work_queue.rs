@@ -587,6 +587,25 @@ fn priority_stop_frees_only_the_needed_copy_and_keeps_its_reason() {
     let [stopped] = stopping.as_slice() else {
         panic!("expected exactly one stop: {queue:?}");
     };
+    let mut delayed = tx.clone();
+    maintenance::advance(&mut delayed, hold.expires_at + 1).unwrap();
+    assert_eq!(
+        environment::permanent_hold_node(
+            &delayed,
+            permanent_assignment(second, 0),
+            hold.expires_at + 1,
+        )
+        .unwrap(),
+        Some(HOST.node_id)
+    );
+    assert_eq!(
+        work(&delayed, owner, project)
+            .running
+            .iter()
+            .filter(|row| row.priority_interruption == Some(PriorityInterruption::Stopping))
+            .count(),
+        1
+    );
     let replica = stopped.work.replica;
     assert_eq!(stopped.work.id, Some(first.id));
     assert!(matches!(

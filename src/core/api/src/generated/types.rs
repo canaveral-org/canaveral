@@ -17236,6 +17236,8 @@ pub enum WaitingWorkReason {
     Limit,
     #[serde(rename = "room")]
     Room,
+    #[serde(rename = "interruption_search_limit")]
+    InterruptionSearchLimit,
     #[serde(rename = "too_large")]
     TooLarge,
     #[serde(rename = "machine")]
@@ -17243,7 +17245,7 @@ pub enum WaitingWorkReason {
 }
 
 impl WaitingWorkReason {
-    pub const ALL: &'static [Self] = &[Self::Turn, Self::NotReady, Self::Limit, Self::Room, Self::TooLarge, Self::Machine];
+    pub const ALL: &'static [Self] = &[Self::Turn, Self::NotReady, Self::Limit, Self::Room, Self::InterruptionSearchLimit, Self::TooLarge, Self::Machine];
 
     /// The value on the wire.
     pub fn as_str(self) -> &'static str {
@@ -17252,6 +17254,7 @@ impl WaitingWorkReason {
             Self::NotReady => "not_ready",
             Self::Limit => "limit",
             Self::Room => "room",
+            Self::InterruptionSearchLimit => "interruption_search_limit",
             Self::TooLarge => "too_large",
             Self::Machine => "machine",
         }

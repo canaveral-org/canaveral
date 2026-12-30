@@ -17,17 +17,19 @@ pub(super) fn schedule(
     reader: &impl Reader,
     at: Timestamp,
     offers: &[EphemeralOffer],
-) -> Decision<Option<Scheduled>> {
+) -> Decision<(Option<Scheduled>, Vec<(Object, bool)>)> {
     if offers.is_empty() || waiting(reader)? == 0 {
-        return Ok(None);
+        return Ok((None, Vec::new()));
     }
     let direct = choose_offered(reader, at, offers)?;
     let levels = mutation::levels::levels(reader)?;
     let nodes = queue::nodes(reader)?;
     let (line, _) = line(reader, None, at, MAX_REQUESTS)?;
     let notice_by = notice_deadline(at)?;
-    let mut trials = 0;
-    for entry in line {
+    let mut notes = Vec::new();
+    let mut remaining = MAX_TRIALS;
+    let requests = line.len();
+    for (index, entry) in line.into_iter().enumerate() {
         let value = entry.request;
         if direct.is_some_and(|direct| {
             (direct.project, direct.request_id, direct.generation)
@@ -52,10 +54,11 @@ pub(super) fn schedule(
             }
         }
         let placement = value.spec.placement(value.project);
+        let mut search = Search::new(remaining / (requests - index));
         let mut best: Option<Scheduled> = None;
         for (node, ledger) in &nodes {
-            if trials >= MAX_TRIALS {
-                return Ok(None);
+            if search.exhausted {
+                break;
             }
             if stored_hold(reader, node.id)?.is_some()
                 || !offers.iter().any(|offer| {
@@ -74,7 +77,7 @@ pub(super) fn schedule(
                 entry.rank,
                 host,
                 &placement,
-                &mut trials,
+                &mut search,
             )?
             else {
                 continue;
@@ -86,14 +89,19 @@ pub(super) fn schedule(
                 best = Some(Scheduled::new(trigger.clone(), node.id, victims));
             }
         }
-        if trials > MAX_TRIALS {
-            return Ok(None);
+        remaining -= search.trials;
+        let object = request_object(value.project, value.id);
+        if search_limited(reader, object)? != search.exhausted {
+            notes.push((object, search.exhausted));
+        }
+        if search.exhausted {
+            continue;
         }
         if best.is_some() {
-            return Ok(best);
+            return Ok((best, notes));
         }
     }
-    Ok(None)
+    Ok((None, notes))
 }
 
 pub(in crate::apply) fn offered(
@@ -101,7 +109,57 @@ pub(in crate::apply) fn offered(
     at: Timestamp,
     offers: &[EphemeralOffer],
 ) -> Decision<bool> {
-    Ok(schedule(reader, at, offers)?.is_some())
+    let (scheduled, notes) = schedule(reader, at, offers)?;
+    Ok(scheduled.is_some() || !notes.is_empty())
+}
+
+pub(in crate::apply) fn search_limited(
+    reader: &impl Reader,
+    request: Object,
+) -> StorageResult<bool> {
+    match reader.get(&RecordKey::PrioritySearchLimit(request))? {
+        Some(Record::PrioritySearchLimit) => Ok(true),
+        None => Ok(false),
+        _ => Err(StoreError::Corrupt),
+    }
+}
+
+pub(super) fn mark_search_limit(plan: &mut Plan, request: Object, limited: bool) {
+    let record = if limited {
+        Record::PrioritySearchLimit
+    } else {
+        Record::Pruned
+    };
+    plan.put(RecordKey::PrioritySearchLimit(request), record);
+}
+
+/// A system-paused sandbox stays paused while its node can start higher
+/// waiting work. Recheck from the offers carried by the admission command.
+pub(super) fn offered_before_resume(
+    reader: &impl Reader,
+    resumed: &EphemeralRequest,
+    at: Timestamp,
+    offers: &[EphemeralOffer],
+) -> Decision<bool> {
+    let node = resumed.lease.ok_or(StoreError::Corrupt)?.node;
+    let offers = offers
+        .iter()
+        .filter(|offer| offer.node == node)
+        .cloned()
+        .collect::<Vec<_>>();
+    if offers.is_empty() {
+        return Ok(false);
+    }
+    let Some(next) = choose_offered(reader, at, &offers)? else {
+        return Ok(false);
+    };
+    let next = lifecycle::live(reader, next.project, next.request_id, next.generation)?;
+    let levels = mutation::levels::levels(reader)?;
+    let rank = |value: &EphemeralRequest| {
+        let maximum = mutation::levels::project_maximum(reader, value.project)?;
+        Ok::<_, Failure>(level_rank(&levels, &value.spec, maximum))
+    };
+    Ok(rank(&next)? < rank(resumed)?)
 }
 
 fn notice_deadline(at: Timestamp) -> Decision<Timestamp> {
@@ -139,6 +197,15 @@ pub(super) fn still_needed(
             {
                 return Ok(false);
             }
+            let elsewhere = hold
+                .offers
+                .iter()
+                .filter(|offer| offer.node.node_id != node)
+                .cloned()
+                .collect::<Vec<_>>();
+            if queue::choose_offered_for(reader, at, &target, &elsewhere)? {
+                return Ok(false);
+            }
             let maximum = mutation::levels::project_maximum(reader, *project)?;
             (
                 target.spec.placement(*project),
@@ -162,6 +229,9 @@ pub(super) fn still_needed(
                 || !container::moves::wanted(reader, *object, &value, *replica)?
                 || mutation::assignment_reserved(reader, permanent_assignment(*object, *replica))?
             {
+                return Ok(false);
+            }
+            if compose::work_queue::permanent_fits_elsewhere(reader, &value, *replica, at, node)? {
                 return Ok(false);
             }
             let rank = crate::apply::compose::work_queue::Ranks::new(reader)?.permanent(&value)?;
@@ -368,6 +438,95 @@ fn replace_reservation(ledger: &mut CapacityLedger, id: Uuid, action: Action) ->
     }
 }
 
+pub(in crate::apply) struct Search {
+    limit: usize,
+    trials: usize,
+    pub(in crate::apply) exhausted: bool,
+}
+
+impl Search {
+    pub(in crate::apply) fn new(limit: usize) -> Self {
+        Self {
+            limit,
+            trials: 0,
+            exhausted: false,
+        }
+    }
+
+    fn try_combination(&mut self) -> bool {
+        if self.trials == self.limit {
+            self.exhausted = true;
+            return false;
+        }
+        self.trials += 1;
+        true
+    }
+}
+
+struct Group {
+    reservation: crate::cluster::ReservationRequest,
+    candidates: Vec<Candidate>,
+}
+
+fn equivalent_groups(candidates: Vec<Candidate>, ledger: &CapacityLedger) -> Vec<Group> {
+    let mut groups: Vec<Group> = Vec::new();
+    for candidate in candidates {
+        let mut reservation = ledger.reservations[&candidate.id].clone();
+        // Allocation considers the reservation's shape and its charges. It
+        // does not distinguish the owner or ID of two equal reservations.
+        reservation.workload_id = Uuid::nil();
+        reservation.organisation_id = None;
+        let equivalent = groups.iter_mut().find(|group| {
+            group.reservation == reservation
+                && group.candidates[0].rank == candidate.rank
+                && group.candidates[0].action == candidate.action
+        });
+        if let Some(group) = equivalent {
+            group.candidates.push(candidate);
+        } else {
+            groups.push(Group {
+                reservation,
+                candidates: vec![candidate],
+            });
+        }
+    }
+    groups
+}
+
+fn combinations<'a>(
+    groups: &'a [Group],
+    remaining: usize,
+    capacity: usize,
+    chosen: &mut Vec<&'a Candidate>,
+    accept: &mut impl FnMut(&[&Candidate], &mut Search) -> bool,
+    search: &mut Search,
+) -> bool {
+    if search.exhausted || remaining > capacity {
+        return false;
+    }
+    if remaining == 0 {
+        return accept(chosen, search);
+    }
+    let Some((group, rest)) = groups.split_first() else {
+        return false;
+    };
+    let following = capacity - group.candidates.len();
+    let first = remaining.saturating_sub(following);
+    let last = remaining.min(group.candidates.len());
+    let prefix = chosen.len();
+    for count in (first..=last).rev() {
+        chosen.extend(group.candidates.iter().take(count));
+        if combinations(rest, remaining - count, following, chosen, accept, search) {
+            return true;
+        }
+        chosen.truncate(prefix);
+        if search.exhausted {
+            break;
+        }
+    }
+    false
+}
+
 /// Keep disk reservations and row counts while simulating a pause. A stop
 /// releases its reservation only when its host confirms it has finished.
 pub(in crate::apply) fn on_host(
@@ -377,7 +536,7 @@ pub(in crate::apply) fn on_host(
     rank: usize,
     host: PlacementNode<'_>,
     request: &PlacementRequest,
-    trials: &mut usize,
+    search: &mut Search,
 ) -> Decision<Option<Vec<Displaced>>> {
     let fits = |ledger: &CapacityLedger| {
         crate::cluster::allocation(
@@ -394,6 +553,7 @@ pub(in crate::apply) fn on_host(
     }
     let notice_by = notice_deadline(at)?;
     let mut candidates = Vec::new();
+    let mut arriving = host.ledger.clone();
     let mut ranks = crate::apply::compose::work_queue::Ranks::new(reader)?;
     for &id in host.ledger.reservations.keys() {
         let candidate = if let Some(value) = assigned(reader, id)? {
@@ -401,6 +561,10 @@ pub(in crate::apply) fn on_host(
                 continue;
             };
             let lease = value.lease.ok_or(StoreError::Corrupt)?;
+            if value.state == EphemeralState::Pausing && lease.priority_interrupted {
+                replace_reservation(&mut arriving, id, action);
+                continue;
+            }
             if value.state != EphemeralState::Ready || lease.fenced || lease.deadline <= notice_by {
                 continue;
             }
@@ -416,6 +580,10 @@ pub(in crate::apply) fn on_host(
                 },
             )
         } else if let Some(slot) = mutation::replacement_reservation(reader, id)? {
+            if stopped(reader, slot.object, slot.replica)?.is_some() {
+                arriving.reservations.remove(&id);
+                continue;
+            }
             let value = match permanent::row(reader, slot.object) {
                 Ok(value) => value,
                 Err(Failure::Rejected(ErrorCode::NotFound)) => continue,
@@ -455,7 +623,10 @@ pub(in crate::apply) fn on_host(
         }
     }
     candidates.sort_unstable_by_key(|candidate| (Reverse(candidate.rank), candidate.id));
-    let mut cleared = host.ledger.clone();
+    if fits(&arriving) {
+        return Ok(None);
+    }
+    let mut cleared = arriving.clone();
     for candidate in &candidates {
         candidate.replace(&mut cleared);
     }
@@ -463,37 +634,31 @@ pub(in crate::apply) fn on_host(
         return Ok(None);
     }
     let remaining_disk = pause_disk_remaining(reader, host.node, CommandRules::PriorityPreemption)?;
-    for count in 1..=candidates.len() {
-        let mut indices = (0..count).collect::<Vec<_>>();
-        loop {
-            *trials += 1;
-            // Do not interrupt anyone if finding the smallest set would
-            // exceed the work a scheduling command may do.
-            if *trials > MAX_TRIALS {
-                return Ok(None);
-            }
-            let mut ledger = host.ledger.clone();
-            let disk = indices
-                .iter()
-                .map(|&index| candidates[index].replace(&mut ledger))
-                .sum::<u128>();
-            if disk <= remaining_disk && fits(&ledger) {
-                return Ok(Some(
-                    indices
-                        .into_iter()
-                        .map(|index| candidates[index].value.clone())
-                        .collect(),
-                ));
-            }
-            let Some(i) = (0..count)
-                .rev()
-                .find(|&i| indices[i] < candidates.len() - count + i)
-            else {
-                break;
-            };
-            for j in (i..count).rev() {
-                indices[j] = indices[i] + 1 + j - i;
-            }
+    let count = candidates.len();
+    let groups = equivalent_groups(candidates, host.ledger);
+    let mut chosen = Vec::new();
+    let mut accept = |set: &[&Candidate], search: &mut Search| {
+        if !search.try_combination() {
+            return false;
+        }
+        let mut ledger = arriving.clone();
+        let disk = set
+            .iter()
+            .map(|candidate| candidate.replace(&mut ledger))
+            .sum::<u128>();
+        disk <= remaining_disk && fits(&ledger)
+    };
+    for needed in 1..=count {
+        if combinations(&groups, needed, count, &mut chosen, &mut accept, search) {
+            return Ok(Some(
+                chosen
+                    .into_iter()
+                    .map(|candidate| candidate.value.clone())
+                    .collect(),
+            ));
+        }
+        if search.exhausted {
+            break;
         }
     }
     Ok(None)

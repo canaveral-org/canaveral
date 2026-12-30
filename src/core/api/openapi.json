@@ -14520,12 +14520,13 @@
             ]
           },
           "reason": {
-            "description": "turn: it fits and starts when its turn comes. not_ready: an image, a volume or another need is not ready. limit: the project or organisation uses all it may. room: the machines that could run it are full. too_large: no suitable machine could hold it, even when empty. machine: no machine is available that can run it. A virtual machine that needs a volume, a secret, a GPU, macOS or Windows keeps this reason, because a cluster cannot run it yet.",
+            "description": "turn: it fits and starts when its turn comes. not_ready: an image, a volume or another need is not ready. limit: the project or organisation uses all it may. room: the machines that could run it are full. interruption_search_limit: the scheduler could not prove the smallest safe interruption set within its search limit. too_large: no suitable machine could hold it, even when empty. machine: no machine is available that can run it. A virtual machine that needs a volume, a secret, a GPU, macOS or Windows keeps this reason, because a cluster cannot run it yet.",
             "enum": [
               "turn",
               "not_ready",
               "limit",
               "room",
+              "interruption_search_limit",
               "too_large",
               "machine"
             ]

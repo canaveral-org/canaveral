@@ -1158,6 +1158,28 @@ async fn priority_pause_keeps_the_lease_and_resumes_it_after_the_waiter() {
         Admission::Admitted
     );
     let id = fixture.request(low).await.1.unwrap().id;
+    let high_spec = EphemeralSpec {
+        resources: SLOT,
+        level: Some(high_level),
+        ..borrowed.clone()
+    };
+    let high = fixture.enqueue_spec(project, 52, high_spec.clone()).await;
+    assert_eq!(
+        scheduler.step(&fixture).await.unwrap().admission,
+        Admission::NoCandidate
+    );
+    assert_eq!(fixture.request(low).await.0, EphemeralState::Admitted);
+    fixture
+        .write(
+            operator_session(),
+            None,
+            Mutation::CancelEphemeral {
+                project,
+                request_id: high.request_id,
+                generation: high.generation,
+            },
+        )
+        .await;
     fixture
         .write(
             Actor::Node(NODE),
@@ -1206,17 +1228,8 @@ async fn priority_pause_keeps_the_lease_and_resumes_it_after_the_waiter() {
         )
         .await;
 
-    let high = fixture
-        .enqueue_spec(
-            project,
-            52,
-            EphemeralSpec {
-                resources: SLOT,
-                level: Some(high_level),
-                ..borrowed
-            },
-        )
-        .await;
+    let high = fixture.enqueue_spec(project, 53, high_spec.clone()).await;
+    let next = fixture.enqueue_spec(project, 54, high_spec).await;
     let step = scheduler.step(&fixture).await.unwrap();
     assert_eq!(step.admission, Admission::Noticed);
     let signal = crate::ChangeSignal::default();
@@ -1239,6 +1252,13 @@ async fn priority_pause_keeps_the_lease_and_resumes_it_after_the_waiter() {
     assert_eq!(fixture.request(low).await.0, EphemeralState::Pausing);
     assert_eq!(scheduler.step(&fixture).await.unwrap().expired, 0);
     assert_eq!(fixture.request(high).await.0, EphemeralState::Waiting);
+    // The host acknowledges the pause after the original hold expires.
+    tick_to(&fixture.store, notice + 50).await;
+    assert_eq!(fixture.request(low).await.0, EphemeralState::Pausing);
+    assert_eq!(
+        scheduler.step(&fixture).await.unwrap().admission,
+        Admission::NoCandidate
+    );
     fixture
         .write(
             Actor::Node(NODE),
@@ -1264,29 +1284,37 @@ async fn priority_pause_keeps_the_lease_and_resumes_it_after_the_waiter() {
     assert_eq!(fixture.request(high).await.0, EphemeralState::Admitted);
     assert_eq!(fixture.request(low).await.0, EphemeralState::Resuming);
 
-    let new_lease = fixture.request(high).await.1.unwrap();
-    let result = fixture
-        .store
-        .propose(command(
-            Actor::Node(NODE),
-            None,
-            Mutation::FailEphemeral {
-                project,
-                request_id: high.request_id,
-                generation: high.generation,
-                lease_id: new_lease.id,
-            },
-        ))
-        .await
-        .unwrap();
-    assert!(matches!(
-        result,
-        Outcome::V1(Applied::Resource(_) | Applied::Recorded { .. })
-    ));
-    assert_eq!(
-        scheduler.step(&fixture).await.unwrap().admission,
-        Admission::Resumed
-    );
+    for target in [high, next] {
+        assert_eq!(fixture.request(target).await.0, EphemeralState::Admitted);
+        assert_eq!(fixture.request(low).await.0, EphemeralState::Resuming);
+        let id = fixture.request(target).await.1.unwrap().id;
+        let result = fixture
+            .store
+            .propose(command(
+                Actor::Node(NODE),
+                None,
+                Mutation::FailEphemeral {
+                    project,
+                    request_id: target.request_id,
+                    generation: target.generation,
+                    lease_id: id,
+                },
+            ))
+            .await
+            .unwrap();
+        assert!(matches!(
+            result,
+            Outcome::V1(Applied::Resource(_) | Applied::Recorded { .. })
+        ));
+        assert_eq!(
+            scheduler.step(&fixture).await.unwrap().admission,
+            if target == high {
+                Admission::Admitted
+            } else {
+                Admission::Resumed
+            }
+        );
+    }
     let (state, lease) = fixture.request(low).await;
     assert_eq!(state, EphemeralState::Admitted);
     let lease = lease.unwrap();

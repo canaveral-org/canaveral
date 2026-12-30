@@ -1289,6 +1289,7 @@ fn samples() -> Golden {
                 project,
                 request_id: id,
                 generation: 7,
+                offers: Vec::new(),
             },
         ),
         (

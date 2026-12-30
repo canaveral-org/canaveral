@@ -5317,6 +5317,10 @@ coverage:
           - canaveral-bin::cli::run::tests::a_request_whose_answer_was_lost_is_withdrawn
       - job: core/foundation-store
         tests:
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::priority::priority_notice_keeps_one_hold_and_waits_for_a_slow_pause
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::priority::priority_notice_respects_the_paused_disk_budget
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::priority::another_free_machine_averts_a_priority_pause
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::priority::identical_victims_are_grouped_and_a_limited_search_does_not_block_the_next_request
           - canaveral_store::replication::tests::kept_machine::the_replicated_scheduler_applies_priority_holds_under_the_new_rule
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::work_queue::priority_stop_frees_only_the_needed_copy_and_keeps_its_reason
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::work_queue::the_scheduler_keeps_default_app_database_and_vm_reservations

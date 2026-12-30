@@ -11656,6 +11656,7 @@ string_enum! {
         NotReady => "not_ready",
         Limit => "limit",
         Room => "room",
+        InterruptionSearchLimit => "interruption_search_limit",
         TooLarge => "too_large",
         Machine => "machine",
     }

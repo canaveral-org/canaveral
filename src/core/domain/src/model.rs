@@ -906,6 +906,9 @@ pub enum Mutation {
         project: ProjectScope,
         request_id: Uuid,
         generation: u64,
+        /// The other work its node can admit during a priority resumption.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        offers: Vec<EphemeralOffer>,
     },
     /// Claims the lease key of `scope`. Like the other client lifecycle
     /// commands it names the request generation it acts on.

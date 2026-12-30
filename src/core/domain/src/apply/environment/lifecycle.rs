@@ -2,7 +2,7 @@ use super::*;
 use crate::settings::{SettingsPlace, PAUSED_MICROVM_DISK_BUDGET, PAUSED_MICROVM_RETENTION};
 use std::collections::BTreeMap;
 
-const HOLD_SECONDS: u64 = 60;
+pub(super) const HOLD_SECONDS: u64 = 60;
 const REFUSALS_PER_MINUTE: u16 = 128;
 const DAY: u64 = 86_400;
 // These numbers are part of the pre-settings rule and must replay unchanged.
@@ -753,11 +753,18 @@ pub(in crate::apply) fn prepare(
             project,
             request_id,
             generation,
+            offers,
         } => {
             let mut value = live(reader, *project, *request_id, *generation)?;
             extend_pause(reader, &mut value, rules)?;
             if value.state != EphemeralState::Resuming || lease_lapsed(&value, at)? {
                 return Err(ErrorCode::EphemeralTransition.into());
+            }
+            if rules.priority_preemption()
+                && value.lease.is_some_and(|lease| lease.priority_interrupted)
+                && priority_preemption::offered_before_resume(reader, &value, at, offers)?
+            {
+                return Err(ErrorCode::EphemeralAdmissionChanged.into());
             }
             plan = match resumption(reader, at, &value)? {
                 Ok(plan) => plan,
@@ -881,7 +888,11 @@ pub(in crate::apply) fn prepare(
         | Mutation::SchedulePermanentPreemption { .. } => {
             let scheduled = match &command.mutation {
                 Mutation::SchedulePriorityPreemption { offers } if rules.priority_preemption() => {
-                    priority_preemption::schedule(reader, at, offers)?
+                    let (scheduled, notes) = priority_preemption::schedule(reader, at, offers)?;
+                    for (request, limited) in notes {
+                        priority_preemption::mark_search_limit(&mut plan, request, limited);
+                    }
+                    scheduled
                 }
                 Mutation::SchedulePermanentPreemption {
                     object,
@@ -923,7 +934,8 @@ pub(in crate::apply) fn prepare(
                 stops,
             }) = scheduled
             else {
-                return Ok(Plan::new(Applied::EphemeralHold(None)));
+                plan.outcome = Applied::EphemeralHold(None);
+                return Ok(plan);
             };
             let priority = !matches!(command.mutation, Mutation::NoticeEphemeralPreemption { .. });
             let trigger = &trigger;
@@ -954,6 +966,15 @@ pub(in crate::apply) fn prepare(
                     expires_at,
                     deadline_key: obj(Collection::EphemeralHoldDeadline, Uuid::from_u128(position)),
                     notice_at: (priority && !selected.is_empty()).then_some(notice_at),
+                    priority_node: priority.then_some(node),
+                    offers: match &command.mutation {
+                        Mutation::SchedulePriorityPreemption { offers } => offers.clone(),
+                        _ => Vec::new(),
+                    },
+                    stopping: stops
+                        .iter()
+                        .map(|slot| (slot.object, slot.replica))
+                        .collect(),
                     victims: selected
                         .iter()
                         .map(|value| {
@@ -992,7 +1013,7 @@ pub(in crate::apply) fn prepare(
                     );
                 }
                 plan.put(
-                    RecordKey::Subject(Subject::Object(hold.deadline_key)),
+                    RecordKey::Subject(Subject::Object(hold.expiry_key())),
                     Record::EphemeralHoldRef(reference),
                 );
                 if let Some(key) = hold.notice_key() {

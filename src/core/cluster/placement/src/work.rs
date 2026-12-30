@@ -83,6 +83,8 @@ pub enum WaitReason {
     Limit,
     /// The machines that could run it are full.
     Room,
+    /// Finding the smallest safe interruption set exceeded the search budget.
+    InterruptionSearchLimit,
     /// It is larger than any suitable machine, even an empty one.
     TooLarge,
     /// No machine is available that can run it. For a virtual machine that the

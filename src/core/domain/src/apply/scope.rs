@@ -339,7 +339,8 @@ pub(crate) fn key_owner(key: &RecordKey) -> Owner {
         | K::EphemeralHold(_)
         | K::EphemeralTrigger(_)
         | K::PriorityPlacement(_)
-        | K::PriorityStop(..) => Owner::Environment,
+        | K::PriorityStop(..)
+        | K::PrioritySearchLimit(_) => Owner::Environment,
         K::PermanentRuns(object)
         | K::PermanentRestart(object, _)
         | K::PermanentProtection(object)

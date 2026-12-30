@@ -92,8 +92,7 @@ pub(in crate::apply) fn check_invariants(
     for (node, hold) in &holds {
         let reference = Record::EphemeralHoldRef(HoldRef::of(*node, hold));
         if hold.deadline_key.collection != Collection::EphemeralHoldDeadline
-            || get(&RecordKey::Subject(Subject::Object(hold.deadline_key)))? != Some(reference)
-            || (hold.id().as_u128() >> 64) as u64 != hold.expires_at
+            || get(&RecordKey::Subject(Subject::Object(hold.expiry_key())))? != Some(reference)
         {
             return fail(format!("hold on {node} has no matching deadline row"));
         }
@@ -156,7 +155,7 @@ pub(in crate::apply) fn check_invariants(
             return fail(format!("deadline row {row:?} holds {record:?}"));
         };
         let hold = resolve_stored_hold(tx, *reference).map_err(|e| format!("{e:?}"))?;
-        if reference.hold != row.id || hold.is_none() {
+        if !hold.is_some_and(|hold| hold.expiry_key() == *row) {
             return fail(format!("deadline row {row:?} names no recorded hold"));
         }
     }
