@@ -550,14 +550,14 @@ async fn refuse_unknown_address(
 /// back to one voter without it. The container keeps running through all of it
 /// on leases from the current voters. The cut-off and removed voters can
 /// neither renew it nor stop it, and it ends with its last lease.
-#[tokio::test]
-async fn container_lease_follows_one_voter_to_three_and_back() {
-    container_lease_through_voter_changes(OrdinaryRenewal::LeaseAware).await;
+#[test]
+fn container_lease_follows_one_voter_to_three_and_back() {
+    tests::run_large_fixture(|| container_lease_through_voter_changes(OrdinaryRenewal::LeaseAware));
 }
 
-#[tokio::test]
-async fn automatic_container_lease_survives_follower_and_leader_outages() {
-    container_lease_through_voter_changes(OrdinaryRenewal::Automatic).await;
+#[test]
+fn automatic_container_lease_survives_follower_and_leader_outages() {
+    tests::run_large_fixture(|| container_lease_through_voter_changes(OrdinaryRenewal::Automatic));
 }
 
 async fn container_lease_through_voter_changes(feature: OrdinaryRenewal) {

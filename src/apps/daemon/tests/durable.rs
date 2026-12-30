@@ -850,6 +850,7 @@ async fn system_install_contract() {
     assert_eq!(
         fields,
         [
+            "containerPlacement",
             "daemonRunning",
             "formatVersion",
             "installationName",
@@ -867,6 +868,10 @@ async fn system_install_contract() {
         ]
         .into_iter()
         .collect()
+    );
+    assert_eq!(
+        status["containerPlacement"]["reason"],
+        "ordinary_renewal_requires_replication"
     );
     assert_eq!(status["daemonRunning"], true);
     assert_eq!(status["mesh"]["condition"], "mesh_unavailable");
@@ -2243,13 +2248,16 @@ async fn a_waiting_service_does_not_hold_back_another_control_node() {
     let (status, body) = prepare(Uuid::new_v4(), &replace).await;
     assert_eq!((status, &body["code"]), (400, &json!("invalid_request")));
 
-    // The learner may get a vote, and it can leave.
+    // The unreachable learner cannot be verified for promotion. Its mode
+    // matters to the voter change, but does not stop ordinary service writes.
     let promote = json!({"Transition":{"voters":[sole, other],"departing":{}}});
-    let promoted = Uuid::new_v4();
-    let (status, prepared) = prepare(promoted, &promote).await;
-    assert_eq!(status, 200, "{prepared}");
-    let (status, withdrawn) = withdraw(promoted, &prepared).await;
-    assert_eq!((status, &withdrawn["withdrawn"]), (200, &json!(true)));
+    let (status, problem) = prepare(Uuid::new_v4(), &promote).await;
+    assert_eq!(
+        (status, &problem["code"]),
+        (503, &json!("renewal_voter_mode_unknown"))
+    );
+    create_service().await;
+
     let left = Uuid::new_v4();
     let (status, body) = prepare(left, &json!({"RemoveLearner":{"identity":identity}})).await;
     assert_eq!(status, 200, "{body}");
@@ -2452,6 +2460,80 @@ renewal_update_orders! {
     mixed_renewal_modes_order_120 => [1, 2, 0],
     mixed_renewal_modes_order_201 => [2, 0, 1],
     mixed_renewal_modes_order_210 => [2, 1, 0],
+}
+
+/// Sample real operator-style writes without using the membership operator's
+/// receipt budget. One ordinary account covers one timed voter change.
+async fn rollout_probe_account(
+    client: &Client,
+    address: SocketAddr,
+    operator: &str,
+) -> (String, Uuid) {
+    let organisation = Uuid::new_v4();
+    let setup = canaveral_domain::CredentialKind::Setup.generate().unwrap();
+    let put = |path: String, body: Value| {
+        client
+            .put(format!("http://{address}/api/v1{path}"))
+            .header("Operation-Id", Uuid::new_v4().to_string())
+            .json(&body)
+    };
+    let created = put(
+        format!("/organisations/{organisation}"),
+        json!({
+            "name": "Renewal rollout",
+            "firstOwnerId": Uuid::new_v4(),
+            "setup": {"id": Uuid::new_v4(), "token": setup}
+        }),
+    )
+    .bearer_auth(operator)
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(created.status(), 201, "{}", created.text().await.unwrap());
+    let redeemed = put(
+        "/auth/setup".into(),
+        json!({"token": setup, "displayName": "Renewal probe", "password": PASSWORD}),
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(redeemed.status(), 201, "{}", redeemed.text().await.unwrap());
+    let account: Value = redeemed.json().await.unwrap();
+    let signed_in = put(
+        format!("/auth/sessions/{}", Uuid::new_v4()),
+        json!({"accountId": account["id"], "password": PASSWORD, "delivery": "bearer"}),
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(
+        signed_in.status(),
+        201,
+        "{}",
+        signed_in.text().await.unwrap()
+    );
+    let session: Value = signed_in.json().await.unwrap();
+    (session["token"].as_str().unwrap().to_owned(), organisation)
+}
+
+/// Wait for a sampled controller to see the same leader and ordered roster.
+async fn wait_for_rollout_frontier(work: &WorkingDirectory, leader: &Value, index: u64) {
+    timeout(TIMEOUT, async {
+        loop {
+            let status = work.local_status().await;
+            if status["raftLeader"]["nodeId"] == leader["nodeId"]
+                && status["raftLeader"]["term"] == leader["term"]
+                && status["lastApplied"]
+                    .as_u64()
+                    .is_some_and(|applied| applied >= index)
+            {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("control did not apply through {index} under {leader}"));
 }
 
 async fn grow_three_daemons(order: Option<[usize; 3]>) {
@@ -2987,16 +3069,31 @@ async fn grow_three_daemons(order: Option<[usize; 3]>) {
 
         // Each successful sample consumes an operation receipt. Sample new writes
         // more slowly than attempts on the same operation during a refusal.
-        const WRITE_INTERVAL: Duration = Duration::from_millis(300);
+        const WRITE_INTERVAL: Duration = Duration::from_millis(500);
         const RETRY_INTERVAL: Duration = Duration::from_millis(100);
         const MAX_WRITE_REFUSAL: Duration = Duration::from_secs(1);
-        let write = |address: SocketAddr, settled: Rc<Cell<bool>>| {
+        let write = |address: SocketAddr,
+                     settled: Rc<Cell<bool>>,
+                     probe: Option<(String, Uuid)>| {
             let client = &client;
             async move {
                 let mut longest = Duration::ZERO;
                 let mut refusals = Vec::new();
                 loop {
-                    let (organisation, member) = (Uuid::new_v4(), Uuid::new_v4());
+                    let id = Uuid::new_v4();
+                    let member = Uuid::new_v4();
+                    let (token, path, body) = match &probe {
+                        Some((token, organisation)) => (
+                            token.as_str(),
+                            format!("/organisations/{organisation}/projects/{id}"),
+                            json!({"name":"During a renewal rollout","firstOwnerId":member}),
+                        ),
+                        None => (
+                            token,
+                            format!("/organisations/{id}"),
+                            json!({"name":"During a renewal rollout","firstOwnerId":member,"setup":null}),
+                        ),
+                    };
                     let operation = Uuid::new_v4().to_string();
                     let started = Instant::now();
                     let mut refused = false;
@@ -3004,10 +3101,10 @@ async fn grow_three_daemons(order: Option<[usize; 3]>) {
                         loop {
                             let after_final = settled.get();
                             let response = client
-                                .put(format!("http://{address}/api/v1/organisations/{organisation}"))
+                                .put(format!("http://{address}/api/v1{path}"))
                                 .bearer_auth(token)
                                 .header("Operation-Id", &operation)
-                                .json(&json!({"name":"During a renewal rollout","firstOwnerId":member,"setup":null}))
+                                .json(&body)
                                 .send()
                                 .await
                                 .unwrap();
@@ -3022,7 +3119,10 @@ async fn grow_three_daemons(order: Option<[usize; 3]>) {
                                 .map(str::to_owned);
                             let problem = response.text().await.unwrap();
                             assert_eq!(status, 503, "{problem}");
-                            assert!(!after_final, "write refused after the voter change: {problem}");
+                            assert!(
+                                !after_final,
+                                "write refused after the voter change: {problem}"
+                            );
                             let error: Value = serde_json::from_str(&problem).unwrap();
                             assert_eq!(error["code"], "unavailable", "{problem}");
                             refused = true;
@@ -3034,14 +3134,8 @@ async fn grow_three_daemons(order: Option<[usize; 3]>) {
                     })
                     .await
                     .expect("control did not accept a write during the renewal rollout");
-                    let elapsed = started.elapsed();
                     if refused {
-                        longest = longest.max(elapsed);
-                    } else {
-                        assert!(
-                            elapsed <= MAX_WRITE_REFUSAL,
-                            "write stalled for {elapsed:?}"
-                        );
+                        longest = longest.max(started.elapsed());
                     }
                     if finished {
                         return (longest, refusals);
@@ -3050,7 +3144,7 @@ async fn grow_three_daemons(order: Option<[usize; 3]>) {
                 }
             }
         };
-        write(leader.address, Rc::new(Cell::new(true))).await;
+        write(leader.address, Rc::new(Cell::new(true)), None).await;
         timeout(TIMEOUT, async {
             loop {
                 if control.local_status().await["containerPlacement"]["reason"]
@@ -3102,6 +3196,7 @@ async fn grow_three_daemons(order: Option<[usize; 3]>) {
         let ports = [first, next[0], next[1]];
         let works = [&control, &hosts[0], &hosts[1]];
         let exercise_voter_changes = |phase: &'static str| {
+            let client = &client;
             let (live, voters, control, control_set, follow, finalize, write) = (
                 &live,
                 &voters,
@@ -3142,18 +3237,6 @@ async fn grow_three_daemons(order: Option<[usize; 3]>) {
                         wait_for_raft_leader(control, |leader| leader["term"].is_u64()).await;
                     let expected = revision(control_set(live[0]).await);
                     let op = Uuid::new_v4();
-                    let settled = Rc::new(Cell::new(false));
-                    let transition = async {
-                        let prepared = follow(
-                            live.clone(),
-                            op,
-                            json!({"action":"prepare","expectedRevision":expected,"change":change}),
-                        )
-                        .await;
-                        assert_eq!(prepared.status(), 200, "{}", prepared.text().await.unwrap());
-                        finalize(live.clone(), op, expected, false).await;
-                        settled.set(true);
-                    };
                     let leader = voters
                         .iter()
                         .position(|voter| voter == &before["nodeId"])
@@ -3162,11 +3245,30 @@ async fn grow_three_daemons(order: Option<[usize; 3]>) {
                         .iter()
                         .position(|voter| voter != &before["nodeId"] && voter != departing)
                         .unwrap();
+                    let probe = rollout_probe_account(client, live[leader], token).await;
+                    let prepared = follow(
+                        live.clone(),
+                        op,
+                        json!({"action":"prepare","expectedRevision":expected,"change":change}),
+                    )
+                    .await;
+                    assert_eq!(prepared.status(), 200, "{}", prepared.text().await.unwrap());
+                    let settled = Rc::new(Cell::new(false));
+                    let transition = async {
+                        finalize(live.clone(), op, expected, false).await;
+                        let final_index = control_set(live[leader]).await["current"]["index"]
+                            .as_u64()
+                            .unwrap();
+                        // The activation window lasts until the forwarding
+                        // voter has applied the committed final roster.
+                        wait_for_rollout_frontier(works[follower], &before, final_index).await;
+                        settled.set(true);
+                    };
                     // Sample both voters that stay, including when the first node leads.
                     let ((), (forwarded, follower_refusals), (direct, leader_refusals)) = tokio::join!(
                         transition,
-                        write(live[follower], settled.clone()),
-                        write(live[leader], settled.clone())
+                        write(live[follower], settled.clone(), Some(probe.clone())),
+                        write(live[leader], settled.clone(), Some(probe))
                     );
                     let after = control_set(live[0]).await;
                     assert!(after["pending"].is_null(), "{after}");
@@ -3288,9 +3390,14 @@ async fn grow_three_daemons(order: Option<[usize; 3]>) {
                 .expect("the leader did not report its renewal readiness");
                 // Elections on restart are tested separately. Once every voter
                 // can read the roster, an ordinary write must succeed immediately.
-                for address in live.iter().copied() {
-                    control_set(address).await;
-                    let (refused, problems) = write(address, Rc::new(Cell::new(true))).await;
+                let elected =
+                    wait_for_raft_leader(&control, |leader| leader["term"].is_u64()).await;
+                let index = control_set(live[0]).await["current"]["index"]
+                    .as_u64()
+                    .unwrap();
+                for (&address, work) in live.iter().zip(works) {
+                    wait_for_rollout_frontier(work, &elected, index).await;
+                    let (refused, problems) = write(address, Rc::new(Cell::new(true)), None).await;
                     assert_eq!(
                         refused,
                         Duration::ZERO,

@@ -5099,14 +5099,22 @@ pub(super) mod tests {
         placement_case(PlacementCase::Drain);
     }
 
-    /// The shared fixture's debug poll frame and nested calls exceed 2 MiB.
     fn placement_case(case: PlacementCase) {
-        let run = || {
+        run_large_fixture(move || remote_placement_fixture(case));
+    }
+
+    /// The integration fixtures' debug poll frames and nested calls exceed 2 MiB.
+    pub(super) fn run_large_fixture<F, T>(fixture: F)
+    where
+        F: FnOnce() -> T + Send + 'static,
+        T: std::future::Future<Output = ()>,
+    {
+        let run = move || {
             tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
                 .unwrap()
-                .block_on(remote_placement_fixture(case));
+                .block_on(fixture());
         };
         std::thread::Builder::new()
             .stack_size(4 << 20)
