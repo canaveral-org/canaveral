@@ -1166,19 +1166,23 @@ pub(super) fn prepare(
                         *deadline = deadline.saturating_add(target.at.saturating_sub(last));
                     }
                 } else {
-                    // These steps record progress, not the last observation.
-                    // Start a bounded window at the new leader's first advance.
-                    progress.deadline = None;
-                    progress.progress_at = None;
+                    // Ready copies must prove a fresh interval, so their readiness
+                    // window restarts. The overall progress limit keeps running:
+                    // the cluster clock barely moves without a leader, and without
+                    // that limit repeated elections could keep a stuck release alive.
+                    if [&progress.waiting, &progress.donor_wait]
+                        .into_iter()
+                        .flatten()
+                        .any(|wait| wait.installed)
+                    {
+                        progress.deadline = None;
+                    }
                 }
                 for wait in [&mut progress.waiting, &mut progress.donor_wait]
                     .into_iter()
                     .flatten()
                 {
                     wait.settling.clear();
-                    if !finishing {
-                        wait.idle_since = None;
-                    }
                 }
             }
             let release = book.releases.last_mut().ok_or(StoreError::Corrupt)?;

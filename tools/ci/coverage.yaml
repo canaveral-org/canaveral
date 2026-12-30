@@ -8483,8 +8483,8 @@ coverage:
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::recovery::leader_change::an_election_gives_recovery_time_to_prove_a_restored_copy_again
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::recovery::leader_change::an_election_gives_the_old_volume_writer_time_to_prove_readiness_again
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::recovery::leader_change::an_unhealthy_release_stops_within_one_health_window_after_an_election
-          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::recovery::leader_change::an_election_does_not_spend_the_room_wait
-          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::recovery::leader_change::an_election_does_not_spend_the_wait_before_a_runtime_attempt
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::recovery::leader_change::repeated_elections_do_not_extend_the_room_wait
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::recovery::leader_change::repeated_elections_do_not_keep_a_release_that_never_starts_alive
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::recovery::matrix::readiness_replacement_and_recovery_across_service_states
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::recovery::matrix::stopping_and_restoring_a_kept_writer_preserves_the_saved_volume
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::recovery::matrix::the_owner_can_keep_a_service_stopped_before_its_queued_restart

@@ -263,70 +263,63 @@ fn an_unhealthy_release_stops_within_one_health_window_after_an_election() {
     assert!(now(&cluster) <= elected_at + window + 2);
 }
 
-fn pause_progress(cluster: &mut Cluster) {
-    for _ in 0..121 {
-        cluster.tick(5);
-        cluster.hosts();
+/// Lead the release with a new leader every nine minutes until it ends.
+fn end_with_repeated_elections(
+    cluster: &mut Cluster,
+    mut current: StackRelease,
+    seconds: Timestamp,
+) -> StackRelease {
+    let started = now(cluster);
+    while matches!(current.result, StackReleaseResult::Installing { .. }) {
+        let elapsed = now(cluster) - started;
+        assert!(elapsed < seconds, "elections kept it alive: {current:?}");
+        current = advance(cluster, &current, 1 + elapsed / 540);
+        flush(cluster, 4);
     }
+    current
 }
 
 #[test]
-fn an_election_does_not_spend_the_room_wait() {
-    let (mut cluster, _, next, images) = without_spare_room();
-    let waiting = request_room(&mut cluster, next, images);
-    assert!(active_release(&cluster)
-        .unwrap()
-        .progress
-        .room_since
-        .is_some());
-    pause_progress(&mut cluster);
-    let waiting = advance(&mut cluster, &waiting, 2);
-    assert!(
-        matches!(waiting.result, StackReleaseResult::Installing { .. }),
-        "{waiting:?}"
-    );
-    for host in HOSTS {
-        cluster.resize(host, 1_000);
-    }
-    let installed = finish_after_election(&mut cluster, waiting, false);
-    assert_eq!(
-        installed.result,
-        StackReleaseResult::Installed,
-        "{installed:?}"
-    );
-}
-
-#[test]
-fn an_election_does_not_spend_the_wait_before_a_runtime_attempt() {
-    let (mut cluster, base) = fixture(1);
-    let object = Object {
-        id: id(41041),
-        ..cluster.service()
-    };
-    let (mut next, _) = release_spec(base, "waiting-to-start", false);
-    next.name = "new-service".into();
-    let began = with_services(&mut cluster, vec![(object, next)], 41042);
+fn repeated_elections_do_not_keep_a_release_that_never_starts_alive() {
+    let (mut cluster, base) = fixture(2);
+    let good = install_good(&mut cluster, &base, "good", 41051);
+    let (stuck, _) = release_spec(base, "stuck", false);
+    let began = apply(&mut cluster, stuck, 41052);
     let waiting = advance(&mut cluster, &began, 1);
     cluster
         .launches
-        .insert(live(&cluster, object).generation, Launch::Hang);
-    let waiting = until(&mut cluster, waiting, 1, false, |progress| {
-        progress
-            .waiting
-            .as_ref()
-            .is_some_and(|wait| wait.installed && wait.idle_since.is_some())
-    });
-    pause_progress(&mut cluster);
-    let waiting = advance(&mut cluster, &waiting, 2);
+        .insert(live(&cluster, cluster.service()).generation, Launch::Hang);
+    let ended = end_with_repeated_elections(&mut cluster, waiting, 700);
     assert!(
-        matches!(waiting.result, StackReleaseResult::Installing { .. }),
-        "{waiting:?}"
+        matches!(
+            ended.result,
+            StackReleaseResult::Stopped {
+                reason: ErrorCode::ReleaseNoProgress,
+                recovery_error: None,
+                ..
+            }
+        ),
+        "{ended:?}"
     );
-    cluster.launches.clear();
-    let installed = finish_after_election(&mut cluster, waiting, false);
-    assert_eq!(
-        installed.result,
-        StackReleaseResult::Installed,
-        "{installed:?}"
+    assert_eq!(live(&cluster, cluster.service()).spec, good);
+    assert_eq!(cluster.serving(cluster.service()).len(), 2);
+}
+
+#[test]
+fn repeated_elections_do_not_extend_the_room_wait() {
+    let (mut cluster, _, next, images) = without_spare_room();
+    let waiting = request_room(&mut cluster, next, images);
+    let ended = end_with_repeated_elections(&mut cluster, waiting, 700);
+    assert!(
+        matches!(
+            ended.result,
+            StackReleaseResult::Stopped {
+                reason: ErrorCode::ReleaseNoRoom,
+                recovery_error: None,
+                ..
+            }
+        ),
+        "{ended:?}"
     );
+    assert_eq!(cluster.serving(cluster.service()).len(), 3);
 }
