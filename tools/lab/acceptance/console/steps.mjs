@@ -22,6 +22,24 @@ export function operationIds(contract) {
     .map(operation => operation.operationId).filter(Boolean));
 }
 
+export function horizontalOverflow(bounds, width) {
+  if (!bounds) return false;
+  const [left, , span, height] = bounds;
+  return span > 0 && height > 0 && left > -10000 && (left < -2 || left + span > width + 2);
+}
+
+export function contrastRatio(first, second) {
+  const luminance = color => {
+    const channel = offset => {
+      const v = Number.parseInt(color.slice(offset, offset + 2), 16) / 255;
+      return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+    };
+    return 0.2126 * channel(0) + 0.7152 * channel(2) + 0.0722 * channel(4);
+  };
+  const [a, b] = [luminance(first) + 0.05, luminance(second) + 0.05];
+  return Math.max(a, b) / Math.min(a, b);
+}
+
 export async function until(description, check, { seconds = 22, ErrorType = ConsoleError } = {}) {
   const end = performance.now() + seconds * 1000;
   do {

@@ -80,7 +80,8 @@ export class Desktop {
   }
 
   async setup() {
-    this.start('Xvfb', [displayName, '-ac', '-screen', '0', '1440x960x24', '-nolisten', 'tcp'], this.xenv);
+    const framebuffer = process.env.CVL_CHOICE === 'looks' ? '2688x1536x24' : '1440x960x24';
+    this.start('Xvfb', [displayName, '-ac', '-screen', '0', framebuffer, '-nolisten', 'tcp'], this.xenv);
     await until('Xvfb did not become ready', () => {
       try { return this.xdo('getdisplaygeometry'); } catch { return false; }
     }, { ErrorType: TrialError });
@@ -214,15 +215,33 @@ export class Desktop {
     const node = await this.waitFor(name, role);
     // Relative to the window. The toolkit takes its place on the screen from
     // an event that counts from the frame of the window manager.
-    const data = await call(this.bus, ...node.address, 'org.a11y.atspi.Component', 'GetExtents', 'u', [1])
-      .catch(() => null);
+    const data = await this.bounds(node);
     if (!data || data[2] <= 0 || data[3] <= 0) throw new TrialError('AT-SPI did not locate the control for a mouse click');
     const [x, y, width, height] = data;
-    const at = Object.fromEntries(this.xdo('search', '--onlyvisible', '--name', 'Canaveral Console', 'getwindowgeometry', '--shell')
+    const { WINDOW } = this.windowGeometry();
+    if (!WINDOW) throw new TrialError('The window manager did not identify the Console window');
+    // Let X translate client coordinates across the window manager's frame.
+    const place = [x + width / 2, y + height / 2].map(value => String(Math.round(value)));
+    this.xdo('mousemove', '--window', WINDOW, ...place, 'click', '1');
+  }
+
+  bounds(node) {
+    return call(this.bus, ...node.address, 'org.a11y.atspi.Component', 'GetExtents', 'u', [1])
+      .catch(() => null);
+  }
+
+  windowGeometry() {
+    return Object.fromEntries(this.xdo('search', '--onlyvisible', '--name', 'Canaveral Console', 'getwindowgeometry', '--shell')
       .split('\n').map(line => line.split('=')));
-    const place = [Number(at.X) + x + width / 2, Number(at.Y) + y + height / 2].map(Math.round);
-    if (place.some(Number.isNaN)) throw new TrialError('The window manager did not say where the Console is');
-    this.xdo('mousemove', String(place[0]), String(place[1]), 'click', '1');
+  }
+
+  async resize(width, height) {
+    const { WINDOW } = this.windowGeometry();
+    this.xdo('windowmove', WINDOW, '32', '32', 'windowsize', '--sync', WINDOW, String(width), String(height));
+    await until('The X11 window did not take the requested size', () => {
+      const { WIDTH, HEIGHT } = this.windowGeometry();
+      return Number(WIDTH) === width && Number(HEIGHT) === height;
+    }, { seconds: 4, ErrorType: TrialError });
   }
 
   async fill(name, text, { secret = false } = {}) {
@@ -238,9 +257,11 @@ export class Desktop {
       type: async pace => {
         await this.focus(name, /entry/);
         this.xdo('key', '--clearmodifiers', '--delay', String(pace), 'ctrl+a', 'BackSpace');
-        command('xdotool', ['type', '--clearmodifiers', '--delay', String(pace), '--file', '-'], {
-          env: this.xenv, input: text, stdio: ['pipe', 'ignore', 'pipe'], timeout: 90_000,
-        });
+        if (text) {
+          command('xdotool', ['type', '--clearmodifiers', '--delay', String(pace), '--file', '-'], {
+            env: this.xenv, input: text, stdio: ['pipe', 'ignore', 'pipe'], timeout: 90_000,
+          });
+        }
       },
       // Compare only in this process. AT-SPI is read-only and the observed
       // value never enters a diagnostic. Password fields can omit Text.
@@ -258,7 +279,7 @@ export class Desktop {
 
   // `expected` names what the picture must show. Without it, any window that
   // passes the privacy check is kept.
-  async capture(name, expected) {
+  async capture(name, expected, { directory = this.artifacts, windowOnly = false } = {}) {
     const safe = async () => {
       const root = await this.tree();
       return root?.complete && canCapture(root, { exposed: this.exposed, expected, secrets: [...this.secrets] });
@@ -268,12 +289,12 @@ export class Desktop {
     // Keep an unapproved capture in the private work directory. Check again
     // in case the view changed between reading the tree and taking the image.
     const candidate = join(this.work, file);
-    command('import', ['-window', 'root', candidate], { env: this.xenv });
+    command('import', ['-window', windowOnly ? this.windowGeometry().WINDOW : 'root', candidate], { env: this.xenv });
     if (!await safe()) {
       fs.rmSync(candidate);
       return null;
     }
-    fs.renameSync(candidate, join(this.artifacts, file));
+    fs.renameSync(candidate, join(directory, file));
     return file;
   }
 

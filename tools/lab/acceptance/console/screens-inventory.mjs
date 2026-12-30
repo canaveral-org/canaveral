@@ -8,6 +8,44 @@ export const shellActions = [
 
 export const serviceTabs = ['Deployments', 'Variables', 'Metrics', 'Logs', 'Settings'];
 
+export const screenControls = {
+  rename: /^Rename$/,
+  installationName: /^Installation name$/,
+  save: /^Save$/,
+  stale: /^Someone changed this while you were editing it/,
+  openOrganisation: /^Open organisation Trial Workshop\b/,
+  projectSettings: /^Settings$/,
+  newService: /^New service$/,
+  vm: /^Open virtual machine trial-vm\b/,
+  request: /^Open request .*trial\/sandbox\b/i,
+  route: /^Open route trial-address\b/,
+  database: /^(?:Open database )?trial-data\b/,
+  noLease: /request has no lease/i,
+  name: /^Name$/,
+  changeName: /^Change name$/,
+  invalidName: /(?:enter|give|needs?) (?:it )?a name|a name is needed|name (?:cannot|must|is too)/i,
+  removeDatabase: /^Delete$/,
+  bindDatabase: /^Connect$/,
+  changeBinding: /^Change service$/,
+  unbindDatabase: /^Disconnect$/,
+  sameBinding: /(?:already connected|already uses that service)/i,
+  databaseName: /^Type the name of the database\b/,
+  deleteData: /^Delete database and data$/,
+  wrongDatabaseName: /(?:name.*does not match|not the name of this database)/i,
+  changeSetting: name => `Change: ${name}`,
+  resetSetting: name => `Use our default: ${name}`,
+  reset: /^Use our default$/,
+  days: /^Days$/,
+  invalidNumber: /not a whole number/i,
+  empty: {
+    Services: /project has no service\b/i,
+    VirtualMachines: /project has no virtual machine\b/i,
+    Queue: /project has no requests\b/i,
+    Routes: /project has no route\b/i,
+    Databases: /nothing is stored here yet/i,
+  },
+};
+
 const TECHNICAL = /^(?:Technical details|Hide details)\b/;
 // A machine on the map of the cluster says what it does and how large it is.
 const MACHINE = /^[^.]+\. (?:Runs|Takes) .*\bCPUs?\b/;
@@ -46,11 +84,11 @@ export const screens = {
   Placement: { title: 'Placement', actions: [
     'Explain', 'Try again', 'Permanent', 'Ephemeral', /^(?:What it is|Processor|How long it runs|Organisation|Project|Machine), /,
   ] },
-  Settings: { title: 'Settings', actions: ['Edit', 'Save', 'Restore default', 'Try again', /^Change:? /] },
+  Settings: { title: 'Settings', actions: ['Edit', 'Save', 'Restore default', 'Try again', /^(?:Change|Use our default): /] },
   Projects: { title: 'Projects', actions: ['New project', 'All projects', /^Open project /, 'Try again'] },
   ProjectCanvas: { title: 'Project', actions: [
     'Add', 'New service', 'Canvas', 'List', /^(?:Canvas|List), shown now$/, 'Settings', 'Deploy', 'Details', 'Undo', 'Redo', 'Arrange', 'Search', 'Fit all', 'Zoom in', 'Zoom out',
-    /^Apply \d+ changes?$/, /^(?:Open|Select|Show|Zoom|Arrange) /,
+    /^Apply \d+ changes?$/, /^(?:Open|Select) (?:service|database|volume|virtual machine|address) /i,
   ] },
   Project: { title: 'Project settings', actions: [
     'Rename', 'Delete', 'Grant access', 'New key', 'Change role', 'Remove', 'Revoke', 'Role history', 'Try again',
@@ -63,15 +101,20 @@ export const screens = {
   ] },
   NewService: { title: 'New service', actions: ['Look up', 'Create service', 'Cancel', 'Try again'] },
   VirtualMachines: { title: 'Virtual machines', actions: ['New virtual machine', 'New from JSON', 'Try again', /^Open virtual machine /] },
-  Vm: { title: 'Virtual machine', actions: ['Start', 'Stop', 'Restart', 'Remove', 'Edit', 'Open screen', 'Try again'] },
+  Vm: { title: 'Virtual machine', actions: [
+    'Start', 'Stop', 'Restart', 'Remove', 'Delete', 'Edit', 'Edit as JSON', 'Open screen', 'Try again',
+  ] },
   Queue: { title: 'Queue', actions: ['Try again', TECHNICAL, /^Open request /] },
   Ephemeral: { title: 'Ephemeral request', actions: [
     'Cancel request', 'Renew lease', 'Release lease', 'Open screen', 'Close screen', 'Try again',
   ] },
   Routes: { title: 'Routes', actions: ['New route', 'New from JSON', 'Try again', /^Open route /] },
-  RouteDetail: { title: 'Route', actions: ['Edit', 'Delete', 'Remove', 'Try again', 'Check again'] },
+  RouteDetail: { title: 'Route', actions: [
+    'Edit', 'Edit as JSON', 'Delete', 'Remove', 'Try again', 'Check again',
+    'Claim hostname', 'Verify', 'Withdraw hostname', 'Publish', 'Withdraw publication',
+  ] },
   Databases: { title: 'Databases', actions: [
-    'New database', 'Read the databases, volumes and services again', 'Try again', /^Open database /,
+    'New database', 'Read the databases, volumes and services again', 'Try again', /^Open (?:database|volume) /,
   ] },
   Database: { title: 'Database', actions: ['Connect', 'Change service', 'Disconnect', 'Start', 'Stop', 'Delete', 'Try again'] },
   Dashboard: { title: 'Apps', actions: ['View as member', 'Try again', /^(?:Open|Favorite|Unfavorite|Report) /] },
@@ -79,7 +122,8 @@ export const screens = {
 
 export function unexpectedActions(nodes, route) {
   const known = [...shellActions, ...screens[route].actions];
-  return nodes.filter(node => node.name && /^(?:button|button with a menu|link|menu item)$/.test(node.role))
+  return nodes.filter(node => (node.name || node.focusable) &&
+      /^(?:button|button with a menu|link|menu item|check box|radio button|toggle button)$/.test(node.role))
     .filter(node => !known.some(pattern => typeof pattern === 'string' ? node.name === pattern : pattern.test(node.name)));
 }
 

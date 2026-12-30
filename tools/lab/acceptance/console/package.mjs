@@ -6,6 +6,7 @@ import { command, ConsoleError, TrialError, until } from './desktop.mjs';
 const packageName = 'canaveral-console';
 const startScreen = 'Connect to a cluster';
 const upgradePlace = 'Projects';
+const previousProjectsShortcut = 'ctrl+2';
 const upgradeProject = 'Trial Project';
 const packageIn = directory => {
   const files = readdirSync(directory).filter(name => /^canaveral-console_.*\.deb$/.test(name));
@@ -80,7 +81,9 @@ export async function upgrade(desk, check) {
     const profile = sharedSession(desk);
     const whoami = () => cli(desk, '--profile', profile, 'whoami')?.account?.id;
     requireConsole(whoami() === account, 'The previous Console sign-in was not usable from the CLI');
-    await desk.press(upgradePlace, /button|tab/);
+    await desk.close();
+    await desk.launch();
+    await desk.key(previousProjectsShortcut);
     await desk.waitFor(upgradePlace, /landmark/);
     await desk.waitFor(new RegExp(upgradeProject));
 

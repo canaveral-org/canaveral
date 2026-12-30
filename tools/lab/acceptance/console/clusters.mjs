@@ -11,6 +11,7 @@ const ui = {
   add: /^Connect to another\b/,
   connection: 'Connection',
   accountArea: 'Account',
+  previousAccountShortcut: 'ctrl+6',
   installation: 'Installation',
   projects: 'Projects',
   project: /^Open project Trial Project\b/,
@@ -72,6 +73,9 @@ export async function clusters(desk, check) {
     await login(desk, current);
     await visit(desk, places[0]);
     await desk.waitFor(ui.project, /button/);
+    await desk.close();
+    await desk.launch();
+    await desk.waitFor(places[0], /landmark/);
 
     await switcher(desk, ui.add);
     await connect(desk, previous, { title: names[1], alreadyOpen: true });
@@ -169,8 +173,9 @@ export async function clusters(desk, check) {
         await desk.launch();
         if (revision === 'current') await visit(desk, ui.connection);
         else {
-          await desk.press(ui.accountArea, /button|tab/);
-          await desk.press(ui.connection, /button|tab/);
+          await desk.key(ui.previousAccountShortcut);
+          await desk.waitFor(ui.accountArea, /landmark/);
+          await desk.click(ui.connection, /button|tab/);
           await desk.waitFor(ui.connection, /landmark/);
         }
         const notice = index === 0 ? ui.older : ui.newer;

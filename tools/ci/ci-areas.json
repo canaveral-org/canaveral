@@ -86,6 +86,8 @@
       "src/core/cluster/models/lease/"
     ],
     "lab": [
+      ".github/workflows/console-acceptance.yaml",
+      "tools/lab/acceptance/console/",
       "tools/lab/*"
     ],
     "release-cli": [

@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { accounts } from './accounts.mjs';
 import { clusters } from './clusters.mjs';
+import { looks } from './looks.mjs';
 import { ConsoleError, Desktop, NotRun, TrialError } from './desktop.mjs';
 import { packageTrial, upgrade } from './package.mjs';
 import { evidence, groups } from './results.mjs';
@@ -10,14 +11,15 @@ import { screens } from './screens.mjs';
 import { services } from './services.mjs';
 import { trouble } from './trouble.mjs';
 
-const runners = { accounts, clusters, screens, services, trouble, upgrade, package: packageTrial };
+const runners = { accounts, clusters, looks, screens, services, trouble, upgrade, package: packageTrial };
 const [group, display] = process.argv.slice(2);
 if (!Object.hasOwn(runners, group) || !groups[group].displays.includes(display)) {
   throw new Error('Unsupported Console group or display');
 }
 
 const work = mkdtempSync(join(process.env.CVL_TEST_TMP ?? process.env.RUNNER_TEMP ?? tmpdir(), 'console-desk-'));
-const desk = new Desktop(display, work, process.env.CVL_DESK_ARTIFACTS);
+const [protocol, setting] = display.split('-');
+const desk = new Desktop(protocol, work, process.env.CVL_DESK_ARTIFACTS);
 const recorded = new Set();
 
 async function check(box, run) {
@@ -47,7 +49,7 @@ async function check(box, run) {
 try {
   await desk.setup();
   if (group !== 'package' && group !== 'upgrade') await desk.launch();
-  await runners[group](desk, check);
+  await runners[group](desk, check, setting);
 } catch (error) {
   const remaining = groups[group].boxes.filter(box => !recorded.has(box));
   if (remaining.length) await check(remaining.shift(), () => { throw error; });

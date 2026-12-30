@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { canCapture, sayNames, sayOpen } from './privacy.mjs';
-import { groups, matrix, table } from './results.mjs';
-import { chooseResult, command, ConsoleError, exact, expiredLink, isResult, openServiceTab, operationIds, tabTo, TrialError, typeVerified } from './steps.mjs';
+import { groups, looksThemes, matrix, table } from './results.mjs';
+import { chooseResult, command, ConsoleError, contrastRatio, exact, expiredLink, horizontalOverflow, isResult, openServiceTab, operationIds, tabTo, TrialError, typeVerified } from './steps.mjs';
 import { routeVariants, screens, serviceTabs, unexpectedActions } from './screens-inventory.mjs';
 
 const result = (display, status, extra = {}) => ({
@@ -21,11 +21,12 @@ test('Console trial schedules only the groups that are written with its guest an
     { group: 'upgrade', display: 'x11', controls: 1, hosts: 0, ready: true },
     { group: 'clusters', display: 'x11', controls: 2, hosts: 0, ready: true },
     { group: 'trouble', display: 'x11', controls: 1, hosts: 0, ready: true },
+    ...looksThemes.map(theme => ({ group: 'looks', display: `x11-${theme}`, controls: 1, hosts: 0, ready: true })),
     { group: 'services', display: 'x11', controls: 1, hosts: 1, ready: true },
   ]);
   assert.equal(matrix('clusters')[0].controls, 2);
   assert.equal(matrix('services')[0].hosts, 1);
-  assert.equal(matrix('looks')[0].ready, false);
+  assert.equal(matrix('looks')[0].ready, true);
   assert.deepEqual(matrix('screens,upgrade').map(entry => entry.group), ['screens', 'screens', 'upgrade']);
   assert.throws(() => matrix('constructor'), /Unknown Console trial group/);
   const all = table('all', [], 'success').text;
@@ -35,6 +36,15 @@ test('Console trial schedules only the groups that are written with its guest an
   const start = readFileSync(new URL('./hosted.sh', import.meta.url), 'utf8');
   const started = [...start.matchAll(/^  ([a-z|]+)\)$/gm)].flatMap(match => match[1].split('|'));
   assert.deepEqual([...new Set(matrix('all').map(one => one.group))].filter(group => !started.includes(group)), []);
+});
+
+test('Console visual probes use WCAG luminance and recognize horizontal overflow', () => {
+  assert.equal(contrastRatio('ffffff', '000000'), 21);
+  assert.equal(contrastRatio('123456', '123456'), 1);
+  assert.ok(contrastRatio('ffffff', '777777') < 4.5);
+  assert.equal(horizontalOverflow([400, 40, 350, 30], 720), true);
+  assert.equal(horizontalOverflow([400, 40, 320, 30], 720), false);
+  assert.equal(horizontalOverflow([-2147483648, -2147483648, 320, 30], 720), false);
 });
 
 test('Console cluster trial keeps the link shape and compares operations by ID', () => {
