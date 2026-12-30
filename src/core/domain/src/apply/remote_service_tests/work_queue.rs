@@ -365,6 +365,33 @@ fn deleting_a_waiting_service_withdraws_its_fenced_hold() {
 }
 
 #[test]
+fn restoring_a_waiting_service_withdraws_its_old_generation_hold() {
+    let (mut tx, service, owner) = status_fixture(&[HOST], 1);
+    let project = service.collection.project().unwrap();
+    let offer = sandbox_offer(&mut tx, HOST, 1);
+    let victim = start_sandbox(&mut tx, owner, project, 100, NORMAL, &offer);
+    assert!(schedule_permanent(&mut tx, service, 120).is_some());
+
+    let generation = permanent::row(&tx, service).ok().unwrap().generation;
+    crate::persistence::supersede_predecessor(
+        &mut tx,
+        vec![RecordKey::Subject(Subject::Object(service))],
+        100,
+    )
+    .unwrap();
+    assert_eq!(
+        permanent::row(&tx, service).ok().unwrap().generation,
+        generation + 100
+    );
+    assert!(tx
+        .get(&RecordKey::EphemeralHold(HOST.node_id))
+        .unwrap()
+        .is_none());
+    assert_eq!(sandbox_row(&tx, &victim).state, EphemeralState::Ready);
+    environment::check_invariants(&tx).unwrap();
+}
+
+#[test]
 fn automatic_resume_yields_to_a_higher_service_or_vm_that_can_make_room() {
     for (vm, possible) in [(false, true), (true, true), (false, false), (true, false)] {
         let (mut tx, first, owner) = status_fixture(&[HOST], 1);

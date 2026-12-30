@@ -664,6 +664,38 @@ fn each_level_gets_a_search_past_a_full_higher_window() {
 }
 
 #[test]
+fn direct_higher_work_beyond_its_search_window_goes_before_a_lower_notice() {
+    let (mut tx, owner, first) = varied_sandboxes_from(16, LOW, 0);
+    second_host(&mut tx);
+    let mut second = fixture_node(&tx, SECOND);
+    second.inventory = fixture_node(&tx, HOST).inventory;
+    put_node(&mut tx, second);
+    let direct_image = "direct:1";
+    let second = offer(SECOND, &[direct_image]);
+    for request in 17..=81 {
+        submit_spec(
+            &mut tx,
+            owner,
+            request,
+            EphemeralSpec {
+                image: if request == 81 {
+                    direct_image
+                } else {
+                    "unoffered:1"
+                }
+                .into(),
+                ..priority_spec(LevelKind::App, amounts(SANDBOX))
+            },
+        );
+    }
+    submit_priority(&mut tx, owner, 82, LevelKind::Sandbox, amounts(SANDBOX));
+    let offers = vec![first, second];
+    let expected = choose_offered(&tx, &offers).unwrap();
+    assert_eq!((expected.request_id, expected.node), (id(81), SECOND));
+    assert!(schedule(&mut tx, 200, offers).is_none());
+}
+
+#[test]
 fn lowest_and_quota_limited_requests_spend_no_search_trials() {
     for over_quota in [false, true] {
         let (mut tx, owner, mut offer) = varied_sandboxes_from(16, LOW, 0);

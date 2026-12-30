@@ -3693,7 +3693,7 @@ pub(super) fn replace_execution(
     publish(plan, object, value)
 }
 
-fn withdraw_placement_holds(
+pub(in crate::apply) fn withdraw_placement_holds(
     plan: &mut Plan,
     reader: &impl Reader,
     object: Object,
