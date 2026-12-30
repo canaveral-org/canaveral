@@ -77,6 +77,8 @@ mod secret_custody;
 #[doc(hidden)]
 pub mod software;
 mod transport;
+pub mod tunnel;
+
 mod unknown_callers;
 mod watch;
 #[cfg(feature = "testing")]

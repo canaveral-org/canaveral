@@ -1918,6 +1918,12 @@ async fn connection(
         };
         let (subject, organisation_id) = dedicated_host(services, leaf, intermediates).await?;
         let node = subject.actor();
+        // A relay sends small TLS frames before carrying interactive traffic.
+        stream
+            .get_ref()
+            .0
+            .set_nodelay(true)
+            .map_err(|_| Failure::Network)?;
         return super::client_stream::serve(stream, services.clients, node, organisation_id).await;
     }
     if let Request::IngressV1 { request } = request {
@@ -2620,6 +2626,17 @@ async fn placement_reply(
                 Err(error) => return Err(error),
             }
         }
+        placement::Request::PublicDnsResolvers { nonce } => {
+            if nonce.is_nil() {
+                return Err(Failure::Api(ErrorCode::InvalidRequest));
+            }
+            placement::Reply::PublicDnsResolvers {
+                nonce,
+                controller,
+                recipient: subject,
+                resolvers: public_dns_resolvers(store, controller, services.replicated).await?,
+            }
+        }
         placement::Request::NetworkSync {
             nonce,
             change,
@@ -2888,6 +2905,39 @@ async fn placement_reply(
         }
     };
     Ok(result)
+}
+
+async fn public_dns_resolvers(
+    store: &SqliteStore,
+    controller: NodeActor,
+    replicated: bool,
+) -> Result<Vec<std::net::Ipv4Addr>, Failure> {
+    use canaveral_domain::settings::{SettingsPlace, PUBLIC_DNS_RESOLVERS};
+    let kind = QueryKind::Settings(SettingsPlace::Cluster);
+    let view = if replicated {
+        leader_view(store, controller, kind).await?
+    } else {
+        store
+            .read(Query {
+                actor: Actor::Internal,
+                at: 0,
+                kind,
+            })
+            .await
+            .map_err(|_| Failure::Api(ErrorCode::Unavailable))?
+            .map_err(Failure::Api)?
+            .value
+    };
+    let View::Settings(list) = view else {
+        return Err(crypto_error());
+    };
+    let value = list
+        .items
+        .into_iter()
+        .find(|item| item.key == PUBLIC_DNS_RESOLVERS.key)
+        .ok_or_else(crypto_error)?
+        .value;
+    serde_json::from_value(value).map_err(|_| crypto_error())
 }
 
 /// Reads one committed state this controller holds as the leader, after

@@ -232,6 +232,7 @@ impl Fixture {
                     fenced: false,
                     startup_millis: None,
                     kept_until: None,
+                    paused_since: None,
                     resumed_until: None,
                     pause_problem: None,
                 }),

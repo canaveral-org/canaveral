@@ -12215,9 +12215,10 @@
             "type": "string"
           },
           "takesEffect": {
-            "description": "new_joins works for machines that join after the change. not_used_yet means that the part of Canaveral that uses the setting is not there yet.",
+            "description": "new_joins works for machines that join after the change. live works without a restart, at the time described by the setting. not_used_yet means that the part of Canaveral that uses the setting is not there yet.",
             "enum": [
               "new_joins",
+              "live",
               "not_used_yet"
             ],
             "type": "string"

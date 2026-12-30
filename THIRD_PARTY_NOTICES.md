@@ -11,6 +11,8 @@ Both projects are licensed under the Apache License, Version 2.0. See the
 [containerd notices](https://github.com/containerd/containerd/blob/v2.4.2/NOTICE)
 and [runc notices](https://github.com/opencontainers/runc/blob/v1.5.3/NOTICE).
 
+The tunnel connector downloads [cloudflared 2026.12.2](https://github.com/cloudflare/cloudflared/blob/2026.12.2/LICENSE) under the Apache License, Version 2.0.
+
 ## Rust standard library in canaverald and canaveral
 
 Both binaries also contain the Rust standard library, which `cargo metadata`

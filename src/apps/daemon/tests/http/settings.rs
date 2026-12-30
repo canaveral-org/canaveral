@@ -31,6 +31,17 @@ async fn settings_are_listed_changed_reset_and_recorded() {
     let resolvers = item(&list, "internet_access.dns_resolvers");
     assert_eq!(resolvers["value"], json!(["1.1.1.1", "9.9.9.9"]));
     assert_eq!(resolvers["source"], "default");
+    for key in [
+        "internet_access.dns_resolvers",
+        RETENTION,
+        "paused_microvm.disk_budget",
+    ] {
+        assert_eq!(item(&list, key)["takesEffect"], "live");
+    }
+    assert_eq!(
+        item(&list, "machine_join.roles")["takesEffect"],
+        "new_joins"
+    );
     for setting in list["items"].as_array().unwrap() {
         for text in ["name", "explanation", "allowed"] {
             assert!(!setting[text].as_str().unwrap().is_empty(), "{setting}");

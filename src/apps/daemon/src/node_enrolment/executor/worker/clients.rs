@@ -8,6 +8,7 @@
 
 use super::*;
 use canaverald::client_stream::{Answer, Duplex, Offer, Tunnel, DIAL_WAIT};
+use futures_util::StreamExt;
 use rustix::thread::{move_into_link_name_space, LinkNameSpaceType};
 use std::{
     net::{SocketAddr, TcpStream as StdStream},
@@ -24,10 +25,8 @@ use tokio::{
 const CONNECTIONS: usize = 256;
 /// How soon a connection to a withdrawn copy ends.
 const RECHECK: Duration = Duration::from_millis(250);
-/// The wait after a request that control did not answer, doubled up to
-/// `RETRY_LIMIT`. An older control does not know the request.
+/// The wait before re-reading missing or changed member trust.
 const RETRY: Duration = Duration::from_secs(1);
-const RETRY_LIMIT: Duration = Duration::from_secs(8);
 
 type Publications = Arc<Mutex<BTreeMap<Uuid, Publication>>>;
 
@@ -89,20 +88,32 @@ pub(super) async fn serve(
 ) {
     let slots = Arc::new(Semaphore::new(CONNECTIONS));
     let mut connections = JoinSet::new();
-    let mut retry = RETRY;
     loop {
         while connections.try_join_next().is_some() {}
-        let polled = async {
-            let state = identity.member()?;
+        let trust = identity.member().and_then(|state| {
             let (current, key) = state.local_identity()?;
-            if current != subject {
+            if current != subject || state.endpoints().is_empty() {
                 return Err(crypto_error());
             }
-            member::poll_client(&state, subject, &key).await
+            Ok((state, key))
+        });
+        let Ok((state, key)) = trust else {
+            tokio::time::sleep(RETRY).await;
+            continue;
         };
-        match tokio::time::timeout(DEADLINE, polled).await {
-            Ok(Ok(Some((offer, stream)))) => {
-                retry = RETRY;
+        let mut polls = std::pin::pin!(member::poll_clients(&state, subject, &key));
+        while let Some(response) = polls.next().await {
+            use member::ClientPollTrust::{Changed, Current};
+            let trust = identity.member().map_or(Changed, |current| {
+                member::client_poll_trust(&state, &current)
+            });
+            if trust == Changed {
+                // Close before polling again so control releases this offer.
+                drop(response);
+                break;
+            }
+            while connections.try_join_next().is_some() {}
+            if let Ok(Some((offer, stream))) = response {
                 let slot = Arc::clone(&slots).try_acquire_owned();
                 let publications = Arc::clone(&publications);
                 let queue = queue.clone();
@@ -111,14 +122,8 @@ pub(super) async fn serve(
                     drop(slot);
                 });
             }
-            Ok(Ok(None)) => {
-                retry = RETRY;
-                // Control already waited for work before it answered.
-                tokio::time::sleep(Duration::from_millis(50)).await;
-            }
-            _ => {
-                tokio::time::sleep(retry).await;
-                retry = (retry * 2).min(RETRY_LIMIT);
+            if trust != Current {
+                break;
             }
         }
     }
