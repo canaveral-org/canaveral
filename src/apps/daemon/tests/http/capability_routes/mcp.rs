@@ -972,7 +972,8 @@ async fn mcp_types_into_a_terminal_and_reads_it() {
     let mut late = String::new();
     let mut first = None;
     timeout(RPC_WAIT, async {
-        // Let it all go by. A terminal of macOS hands out 1 KiB at a time.
+        // Let it all go by. The agent reads a terminal once per 20 ms, and
+        // macOS gives at most 1 KiB per read.
         let pause = if cfg!(target_os = "macos") { 12 } else { 3 };
         tokio::time::sleep(Duration::from_secs(pause)).await;
         loop {
