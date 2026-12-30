@@ -20,9 +20,8 @@ pub(crate) fn waiting_for_chart(count: usize, details: AnyElement) -> Div {
     div()
         .relative()
         .child(
-            super::line("chart-space", Gap::Group).children(
-                (0..count).map(|_| chart_cell("chart-space-cell").h(measure::CHART_HEIGHT)),
-            ),
+            super::line("chart-space", Gap::Group)
+                .children((0..count).map(|_| chart_cell("chart-space-cell"))),
         )
         .child(div().absolute().top_0().left_0().right_0().child(details))
 }
@@ -31,6 +30,7 @@ fn chart_cell(id: &'static str) -> gpui_kit::Stateful<Div> {
     super::column(id, Gap::Small)
         .flex_1()
         .flex_basis(measure::CHART_WIDTH)
+        .h(measure::CHART_HEIGHT)
 }
 
 /// A chart and its scale. Every chart reserves the same room above the plot,
@@ -57,6 +57,7 @@ pub fn chart(
                         .min_w_0()
                         .truncate()
                         .text_size(measure::BODY)
+                        .h(measure::CHART_VALUE_LINE)
                         .line_height(measure::CHART_VALUE_LINE)
                         .child(value),
                 ),
@@ -64,7 +65,7 @@ pub fn chart(
         .child(plot)
         .child(
             super::line("chart-scale", Gap::Small)
-                .min_h(measure::CHART_SCALE_LINE)
+                .h(measure::CHART_SCALE_LINE)
                 .justify_between()
                 .child(scale.0)
                 .child(scale.1),
