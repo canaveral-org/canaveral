@@ -289,9 +289,17 @@ pub(super) fn extend_releasing_hold(
     }
     let mut releasing = false;
     for victim in &hold.victims {
+        if noticed(reader, hold.id(), victim)?.is_some() {
+            // A clock advance past the notice and hold still withdraws a
+            // notice that never became a committed interruption.
+            return Ok(false);
+        }
         releasing |= lifecycle::assigned(reader, victim.lease_id)?.is_some_and(|value| {
             value.generation == victim.generation
-                && value.state == EphemeralState::Pausing
+                && matches!(
+                    value.state,
+                    EphemeralState::Pausing | EphemeralState::Preempted
+                )
                 && value.lease.is_some_and(|lease| lease.priority_interrupted)
         });
     }

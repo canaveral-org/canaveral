@@ -561,7 +561,11 @@ pub(in crate::apply) fn on_host(
                 continue;
             };
             let lease = value.lease.ok_or(StoreError::Corrupt)?;
-            if value.state == EphemeralState::Pausing && lease.priority_interrupted {
+            if matches!(
+                value.state,
+                EphemeralState::Pausing | EphemeralState::Preempted
+            ) && lease.priority_interrupted
+            {
                 replace_reservation(&mut arriving, id, action);
                 continue;
             }
