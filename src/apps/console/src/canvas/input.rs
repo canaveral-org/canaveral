@@ -318,13 +318,19 @@ impl CanvasView {
 
     fn hover(&mut self, at: Place, cx: &mut Context<Self>) {
         // The map covers what is below it.
-        let open = self.map_at(at).is_none();
+        let viewport = self.viewport();
+        let open = (0. ..=viewport.x).contains(&at.x)
+            && (0. ..=viewport.y).contains(&at.y)
+            && self.map_at(at).is_none();
         let port = self.port_at(at).filter(|_| open);
         let block = self
             .block_at(self.camera.to_canvas(at))
             .filter(|_| open)
             .map(|index| self.scene.nodes[index].id);
-        if port == self.hovered_port && block == self.hovered {
+        let line = (open && block.is_none() && port.is_none())
+            .then(|| self.line_at(self.camera.to_canvas(at)))
+            .flatten();
+        if port == self.hovered_port && block == self.hovered && line == self.hovered_line {
             return;
         }
         if port != self.hovered_port {
@@ -332,6 +338,7 @@ impl CanvasView {
         }
         self.hovered_port = port;
         self.hovered = block;
+        self.hovered_line = line;
         cx.notify();
     }
 

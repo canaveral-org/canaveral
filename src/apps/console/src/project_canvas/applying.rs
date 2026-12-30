@@ -145,6 +145,19 @@ impl ProjectCanvas {
 
     pub(super) fn mark_waiting(&self, map: &mut Map) {
         for id in self.waiting.changes.services() {
+            let waiting = self
+                .waiting
+                .changes
+                .of(id)
+                .into_iter()
+                .filter(|(volume, change)| {
+                    let attached = map.lines.contains(&provider::line((id, *volume)));
+                    attached != matches!(change, Change::Attach(_))
+                })
+                .count();
+            if waiting == 0 {
+                continue;
+            }
             let Some(block) = map.blocks.get_mut(&Thing::Service(id)) else {
                 continue;
             };
@@ -155,7 +168,7 @@ impl ProjectCanvas {
                 });
             } else {
                 block.decorate().change = Some(crate::canvas::BlockChange {
-                    label: words::draft_changes(self.waiting.changes.lines(id).len()),
+                    label: words::draft_changes(waiting),
                     icon: "icons/pencil.svg",
                 });
             }
@@ -421,7 +434,7 @@ impl ProjectCanvas {
                 }
             }
         }
-        self.draw(cx);
+        cx.notify();
     }
 
     fn send_service(&mut self, service: Id, cx: &mut Context<Self>) -> Result<MutationId, Wording> {

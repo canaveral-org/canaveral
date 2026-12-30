@@ -214,10 +214,15 @@ impl Scene {
             .iter()
             .map(|node| (node.id, node.area))
             .eq(old_areas);
-        for ([start, end], line) in lines {
-            let (Some(start), Some(end)) = (scene.tip(start), scene.tip(end)) else {
-                continue;
-            };
+        let lines: Vec<_> = lines
+            .into_iter()
+            .filter_map(|([start, end], line)| Some((scene.tip(start)?, scene.tip(end)?, line)))
+            .collect();
+        let mut aligned = HashSet::new();
+        for &(start, end, _) in &lines {
+            scene.align_ports(start, end, &mut aligned);
+        }
+        for (start, end, line) in lines {
             for tip in [start, end] {
                 scene.nodes[tip.node].dots[tip.dot].connected = true;
             }
@@ -244,6 +249,51 @@ impl Scene {
             });
         }
         scene
+    }
+
+    fn align_ports(&mut self, start: Tip, end: Tip, aligned: &mut HashSet<Tip>) {
+        let a = self.dot(start);
+        let b = self.dot(end);
+        if !matches!(
+            (a.port.side, b.port.side),
+            (Side::Right, Side::Left) | (Side::Left, Side::Right)
+        ) {
+            return;
+        }
+        let first = &self.nodes[start.node].area;
+        let second = &self.nodes[end.node].area;
+        if first.y != second.y && (a.at.y - b.at.y).abs() >= GRID {
+            return;
+        }
+        let clear = |tip: Tip, y: f32| {
+            let node = &self.nodes[tip.node];
+            let port = &node.dots[tip.dot];
+            y >= node.area.y + GRID
+                && y <= node.area.bottom() - GRID
+                && (!aligned.contains(&tip) || port.at.y == y)
+                && node.dots.iter().enumerate().all(|(index, other)| {
+                    index == tip.dot
+                        || other.port.side != port.port.side
+                        || (other.at.y - y).abs() >= GRID
+                })
+        };
+        let top = first.y.max(second.y);
+        let rows = ((first.bottom().min(second.bottom()) - top) / GRID) as usize;
+        let middle = (first.y == second.y).then_some(top + HEAD);
+        let usual = [a.at.y.max(b.at.y), a.at.y.min(b.at.y)];
+        let candidates = middle
+            .into_iter()
+            .chain(usual)
+            .chain((1..rows).map(|row| top + row as f32 * GRID));
+        if let Some(y) = candidates
+            .into_iter()
+            .find(|&y| clear(start, y) && clear(end, y))
+        {
+            for tip in [start, end] {
+                self.nodes[tip.node].dots[tip.dot].at.y = y;
+                aligned.insert(tip);
+            }
+        }
     }
 
     pub fn node(&self, id: impl Into<Item>) -> Option<&Node> {
@@ -595,7 +645,11 @@ fn dots(
             let count = on(side).count();
             on(side).enumerate().map(move |(index, &(block, port))| {
                 let share = (index + 1) as f32 / (count + 1) as f32;
-                let across = (area.width * share / GRID).round() * GRID;
+                let across = if count == 1 {
+                    area.width / 2.
+                } else {
+                    (area.width * share / GRID).round() * GRID
+                };
                 let first = 2. * GRID;
                 let down = if first + (count - 1) as f32 * PORT_GAP <= area.height - PAD {
                     first + index as f32 * PORT_GAP

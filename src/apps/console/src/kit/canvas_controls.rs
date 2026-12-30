@@ -5,11 +5,11 @@ use gpui_kit::{
     base::StyledExt as _,
     component::{
         button::{Button, ButtonVariants as _},
-        Disableable as _, Sizable as _,
+        Disableable as _, Selectable as _, Sizable as _,
     },
     div,
     prelude::FluentBuilder as _,
-    px, AnyElement, App, Bounds, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
+    AnyElement, App, Bounds, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
     Role, SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
 };
 
@@ -26,15 +26,7 @@ pub(crate) fn over_panel(changes: Option<AnyElement>) -> Option<impl IntoElement
     })
 }
 
-pub(crate) fn map_height(window: &Window) -> f32 {
-    if window.viewport_size().height >= px(measure::CANVAS_GRID * 20.) {
-        measure::CANVAS_MAP_HEIGHT
-    } else {
-        0.
-    }
-}
-
-pub(crate) fn actions_below_bar(window: &Window, beside_panel: bool, cx: &App) -> bool {
+fn actions_room(window: &Window, beside_panel: bool, cx: &App) -> f32 {
     let panel = if beside_panel {
         measure::PANEL
     } else {
@@ -42,7 +34,85 @@ pub(crate) fn actions_below_bar(window: &Window, beside_panel: bool, cx: &App) -
     };
     let pixels = |size: gpui_kit::Rems| size.to_pixels(window.rem_size());
     let occupied = pixels(measure::BAR) + pixels(panel) + measure::WINDOW_MARGIN;
-    super::in_points(window.viewport_size().width - occupied, cx) < 720.
+    super::in_points(window.viewport_size().width - occupied, cx)
+}
+
+pub(crate) struct Actions {
+    pub views: &'static str,
+    pub canvas: &'static str,
+    pub list: &'static str,
+    pub new: &'static str,
+    pub new_name: &'static str,
+    pub enabled: bool,
+    pub primary: bool,
+    pub show_list: OnSelect,
+    pub add: OnSelect,
+}
+
+impl Actions {
+    fn render(self, icons: bool) -> impl IntoElement {
+        let show = self.show_list;
+        let add = self.add;
+        let view = |label: &'static str, icon, chosen| {
+            super::button::button_kind(label, ButtonKind::Quiet)
+                .small()
+                .h(measure::BAR_BUTTON)
+                .text_size(measure::DETAIL)
+                .selected(chosen)
+                .accessibility_label(if chosen {
+                    format!("{label}, shown now")
+                } else {
+                    label.to_owned()
+                })
+                .when(icons, |button| {
+                    button.w(measure::BAR_BUTTON).icon(icon).tooltip(label)
+                })
+                .when(!icons, |button| button.label(label))
+        };
+        let new = if self.primary {
+            ButtonKind::Main
+        } else {
+            ButtonKind::Usual
+        };
+        div()
+            .id("views")
+            .role(Role::Group)
+            .aria_label(self.views)
+            .flex()
+            .gap(measure::XS)
+            .child(view(self.canvas, IconName::Network, true))
+            .child(
+                view(self.list, IconName::List, false)
+                    .on_click(move |_, window, cx| show(window, cx)),
+            )
+            .child(
+                super::button::button_kind("add-service", new)
+                    .small()
+                    .h(measure::BAR_BUTTON)
+                    .text_size(measure::DETAIL)
+                    .when(icons, |button| {
+                        button
+                            .w(measure::BAR_BUTTON)
+                            .icon(IconName::Plus)
+                            .tooltip(self.new_name)
+                    })
+                    .when(!icons, |button| button.label(self.new))
+                    .accessibility_label(self.new_name)
+                    .disabled(!self.enabled)
+                    .on_click(move |_, window, cx| add(window, cx)),
+            )
+    }
+}
+
+pub(crate) fn focus_outline(cx: &App) -> impl IntoElement {
+    div()
+        .id("canvas-focus")
+        .test_support()
+        .absolute()
+        .inset(measure::WINDOW_MARGIN / 4.)
+        .rounded(measure::FRAME_CORNER)
+        .border_1()
+        .border_color(hsla(palette(cx).focus))
 }
 
 /// A command in a small group of icon controls.
@@ -54,15 +124,19 @@ pub(crate) struct Tool {
 }
 
 impl Tool {
-    fn render(self) -> impl IntoElement {
+    fn render(self, compact: bool) -> impl IntoElement {
         let on_press = self.on_press;
         Button::new(self.id)
             .ghost()
             .small()
             .icon(self.icon)
             .tooltip(self.name)
-            .w(px(2. * measure::CANVAS_GRID))
-            .h(px(2. * measure::CANVAS_GRID))
+            .w_full()
+            .h(if compact {
+                measure::scaled(22.)
+            } else {
+                measure::BAR_BUTTON
+            })
             .on_click(move |_, window, cx| on_press(window, cx))
     }
 }
@@ -70,61 +144,83 @@ impl Tool {
 /// The viewport keeps its whole area. Controls take up space only where drawn.
 pub(crate) fn viewport(
     work: impl IntoElement,
-    (actions, below): (AnyElement, bool),
+    actions: Actions,
     changes: Option<AnyElement>,
-    (tools, map_height): (Vec<Vec<Tool>>, f32),
+    tools: Vec<Vec<Tool>>,
     measured_changes: impl Fn(Bounds<Pixels>, &mut App) + 'static,
+    (beside_panel, window): (bool, &Window),
     cx: &App,
 ) -> impl IntoElement {
+    let compact = changes.is_some() && super::is_low(window, cx);
     let groups = tools.into_iter().map(|group| {
         card::surface(cx)
+            .w(measure::BAR_BUTTON)
             .flex()
             .flex_col()
-            .children(group.into_iter().map(Tool::render))
+            .children(group.into_iter().map(|tool| tool.render(compact)))
     });
     let tools = div()
         .id("canvas-tools")
         .test_support()
         .occlude()
         .absolute()
-        .left(px(measure::CANVAS_GRID))
-        .bottom(px(measure::CANVAS_GRID
-            + map_height
-            + if map_height > 0. { 8. } else { 0. }))
+        .left(measure::LG)
+        .bottom(measure::LG)
         .flex()
         .flex_col()
         .gap(measure::SM)
         .children(groups);
+    let room = actions_room(window, beside_panel, cx);
+    let icons = room < if changes.is_some() { 720. } else { 200. };
+    let below = changes.is_some() && room < 560.;
     let actions = div()
         .id("canvas-actions")
         .test_support()
         .occlude()
-        .absolute()
-        .when(below, |actions| actions.bottom(px(measure::CANVAS_GRID)))
-        .when(!below, |actions| actions.top_0())
-        .right(px(measure::CANVAS_GRID))
-        .child(actions);
+        .when(!below, |actions| {
+            actions.absolute().top_0().right(measure::LG)
+        })
+        .when(below, |actions| actions.mr(measure::LG))
+        .child(actions.render(icons));
+    let measured_changes = std::rc::Rc::new(measured_changes);
+    let measure_bar = measured_changes.clone();
     let changes = changes.map(|changes| {
         div()
-            .absolute()
-            .top_0()
-            .left_0()
-            .right_0()
+            .when(!below, |bar| bar.absolute().top_0().left_0().right_0())
+            .when(below, |bar| bar.w_full())
             .flex()
             .justify_center()
             .on_children_prepainted(move |children, _, cx| {
-                if let Some(bounds) = children.first() {
-                    measured_changes(*bounds, cx);
+                if !below {
+                    if let Some(bounds) = children.first() {
+                        measure_bar(*bounds, cx);
+                    }
                 }
             })
             .child(changes)
     });
+    let top = div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .when(below, |bar| {
+            bar.flex().flex_col().items_end().gap(measure::SM)
+        })
+        .on_children_prepainted(move |children, _, cx| {
+            if below {
+                if let [bar, actions] = children.as_slice() {
+                    measured_changes(bar.union(actions), cx);
+                }
+            }
+        })
+        .children(changes)
+        .child(actions);
     div()
         .relative()
         .size_full()
         .child(work)
-        .children(changes)
-        .child(actions)
+        .child(top)
         .child(tools)
 }
 
@@ -159,6 +255,7 @@ pub(crate) fn changes(
                 .min_w_0()
                 .items_center()
                 .gap(measure::XS)
+                .text_size(measure::BODY)
                 .font_semibold()
                 .child(
                     gpui_kit::svg()

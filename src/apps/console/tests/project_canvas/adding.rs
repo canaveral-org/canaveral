@@ -146,17 +146,41 @@ fn apart(one: BlockPosition, other: BlockPosition) -> f32 {
 
 #[gpui_kit::test]
 async fn canvas_blocks_controls_and_changes_share_the_window_grid(cx: &mut TestAppContext) {
+    canvas_grid(cx, 5).await;
+}
+
+#[gpui_kit::test]
+async fn thirty_blocks_fit_around_canvas_controls(cx: &mut TestAppContext) {
+    canvas_grid(cx, 30).await;
+}
+
+#[gpui_kit::test]
+async fn a_hundred_blocks_fit_around_canvas_controls(cx: &mut TestAppContext) {
+    canvas_grid(cx, 100).await;
+}
+
+async fn canvas_grid(cx: &mut TestAppContext, count: usize) {
+    use canaveral_console::kit;
+
     let fixture = Fixture::signed_in();
-    let shop = Shop::new(3);
+    let mut shop = Shop::new(3);
+    for _ in 1..count {
+        shop.service("worker", 1);
+    }
     let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
-    VisualTestContext::from_window(window, cx).simulate_resize(size(px(1058.), px(690.)));
-    settle(cx);
+    let resize = |cx: &mut TestAppContext, scale: f32, width: f32| {
+        VisualTestContext::from_window(window, cx)
+            .simulate_resize(size(px(width * scale), px(690. * scale)));
+    };
+    resize(cx, 1., 1058.);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let saved = visible_positions(cx, &screen);
+    assert_eq!(saved.len(), count);
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         let canvas = window.find("canvas").bounds();
         let frame = window.find("work-frame").bounds();
         let tools = window.find("canvas-tools").bounds();
-        let map = window.find("overview").bounds();
         let first = screen
             .read(cx)
             .view()
@@ -164,33 +188,160 @@ async fn canvas_blocks_controls_and_changes_share_the_window_grid(cx: &mut TestA
             .read(cx)
             .block_bounds(BlockId(0))
             .unwrap();
-        assert_eq!(first.size.width, px(208.));
-        assert_eq!(first.left(), tools.left());
-        assert_eq!(first.left() - canvas.left(), px(16.));
-        assert_eq!(first.top() - canvas.top(), px(64.));
+        assert_eq!((first.left(), first.top()), (px(112.), px(112.)));
+        assert_eq!((tools.left(), tools.size.width), (px(64.), px(32.)));
+        assert_eq!(first.left() - tools.right(), px(16.));
         assert_eq!(canvas.top(), frame.top() + px(16.));
         assert_eq!(canvas.bottom(), frame.bottom());
-        assert_eq!(map.left(), tools.left());
-        assert_eq!(map.bottom(), frame.bottom() - px(16.));
+        window.focus(&screen.read(cx).view().unwrap().focus_handle(cx), cx);
     })
     .unwrap();
 
-    plan(cx, &fixture, window, &screen, "grid-check");
-    add(cx, window);
-    for beside in [false, true] {
-        if beside {
-            shop.answer_panel(&fixture, 0);
-            choose(cx, window, &screen, web());
+    press(cx, window, &["q"]);
+    for waiting in [false, true] {
+        if waiting {
+            resize(cx, 1., 1058.);
+            cx.update(|cx| kit::text_size::set(100, cx));
+            plan(cx, &fixture, window, &screen, "grid-check");
+            add(cx, window);
         }
-        cx.update_window(window, |_, window, cx| {
-            window.render_frame(cx);
-            let canvas = window.find("canvas").bounds();
-            let bar = window.find("canvas-changes").bounds();
-            assert_eq!(bar.top(), canvas.top());
-            assert_eq!(bar.top(), px(64.));
-            assert_eq!(bar.center().x, canvas.center().x);
-        })
-        .unwrap();
+        for beside in [false, true] {
+            if beside {
+                shop.answer_panel(&fixture, 0);
+                choose(cx, window, &screen, web());
+            }
+            for percent in [100, 150, 200] {
+                let context = (count, percent, waiting, beside);
+                let scale = f32::from(percent) / 100.;
+                cx.update(|cx| kit::text_size::set(percent, cx));
+                resize(cx, scale, 1058.);
+                cx.update_window(window, |_, window, cx| {
+                    window.render_frame(cx);
+                    let view = screen.read(cx).view().unwrap().clone();
+                    view.update(cx, |view, cx| view.fit(cx));
+                    window.render_frame(cx);
+                    let canvas = window.find("canvas").bounds();
+                    let tools = window.find("canvas-tools").bounds();
+                    assert_eq!(tools.left() - canvas.left(), px(16. * scale), "{context:?}");
+                    assert_eq!(tools.size.width, px(32. * scale), "{context:?}");
+                    assert_eq!(
+                        canvas.bottom() - tools.bottom(),
+                        px(16. * scale),
+                        "{context:?}"
+                    );
+                    let actions = window.find("canvas-actions").bounds();
+                    let bar = window.try_find("canvas-changes").map(|bar| bar.bounds());
+                    assert_eq!(waiting, bar.is_some(), "{context:?}");
+                    if let Some(bar) = bar {
+                        assert_eq!(bar.top(), canvas.top(), "{context:?}");
+                        assert_eq!(bar.center().x, canvas.center().x, "{context:?}");
+                        if actions.top() == bar.top() {
+                            assert!(actions.left() >= bar.right(), "{context:?}");
+                        } else {
+                            assert!(actions.top() >= bar.bottom(), "{context:?}");
+                        }
+                    }
+                    assert_eq!(
+                        canvas.right() - actions.right(),
+                        px(16. * scale),
+                        "{context:?}"
+                    );
+
+                    let fitted = view.read(cx);
+                    for shown in fitted.canvas().display_nodes(Zoom::Normal) {
+                        let canaveral_console::canvas::DisplayNode::Block { id, .. } = shown else {
+                            continue;
+                        };
+                        let block = fitted.block_bounds(id).unwrap();
+                        assert!(
+                            block.left() >= tools.right() - px(0.5),
+                            "{context:?}: {block:?}"
+                        );
+                        assert!(
+                            block.right() <= canvas.right() + px(0.5),
+                            "{context:?}: {block:?}"
+                        );
+                        assert!(
+                            block.top() >= actions.bottom() - px(0.5),
+                            "{context:?}: {block:?}"
+                        );
+                        assert!(
+                            block.bottom() <= canvas.bottom() + px(0.5),
+                            "{context:?}: {block:?}"
+                        );
+                    }
+                    assert!(window.try_find("overview").is_none(), "{context:?}");
+                    if beside {
+                        assert!(window.try_find("canvas-focus").is_none(), "{context:?}");
+                    } else if !waiting {
+                        let ring = window.find("canvas-focus").bounds();
+                        assert!(
+                            ring.left() > canvas.left() && ring.right() < canvas.right(),
+                            "{context:?}"
+                        );
+                        assert!(
+                            ring.top() > canvas.top() && ring.bottom() < canvas.bottom(),
+                            "{context:?}"
+                        );
+                    }
+                    view.update(cx, |view, cx| view.zoom_to(1., cx));
+                    window.render_frame(cx);
+                    let first = view.read(cx).block_bounds(BlockId(0)).unwrap();
+                    assert_eq!(first.size.width, px(208. * scale), "{context:?}");
+                    view.update(cx, |view, cx| view.zoom_to(2., cx));
+                    window.render_frame(cx);
+                    let map = window.find("overview").bounds();
+                    assert_eq!(canvas.right() - map.right(), px(16. * scale), "{context:?}");
+                    assert_eq!(
+                        canvas.bottom() - map.bottom(),
+                        px(16. * scale),
+                        "{context:?}"
+                    );
+                })
+                .unwrap();
+                let after = visible_positions(cx, &screen);
+                assert_eq!(&after[..count], &saved, "{context:?}");
+            }
+            if count == 5 && waiting && !beside {
+                for (width, second_row) in [(660., false), (580., true)] {
+                    resize(cx, 2., width);
+                    cx.update_window(window, |_, window, cx| {
+                        window.render_frame(cx);
+                        let canvas = window.find("canvas").bounds();
+                        let bar = window.find("canvas-changes").bounds();
+                        let actions = window.find("canvas-actions").bounds();
+                        assert_eq!(bar.center().x, canvas.center().x);
+                        assert_eq!(actions.size.width, px(208.));
+                        assert_eq!(canvas.right() - actions.right(), px(32.));
+                        if second_row {
+                            assert!(actions.top() >= bar.bottom());
+                        } else {
+                            assert_eq!(actions.top(), bar.top());
+                            assert!(actions.left() >= bar.right());
+                        }
+                    })
+                    .unwrap();
+                }
+                VisualTestContext::from_window(window, cx)
+                    .simulate_resize(size(px(720.), px(480.)));
+                cx.update_window(window, |_, window, cx| {
+                    window.render_frame(cx);
+                    let bar = window.find("canvas-changes").bounds();
+                    let tools = window.find("canvas-tools").bounds();
+                    let actions = window.find("canvas-actions").bounds();
+                    assert!(bar.bottom() <= tools.top());
+                    assert!(tools.right() <= actions.left());
+                })
+                .unwrap();
+                resize(cx, 2., 1058.);
+            }
+            if beside {
+                cx.update(|cx| {
+                    let view = screen.read(cx).view().unwrap().clone();
+                    view.update(cx, |view, cx| view.select(None, cx));
+                });
+            }
+        }
     }
 }
 

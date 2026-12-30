@@ -82,6 +82,7 @@ pub struct CanvasView {
     pub(super) current: Option<Item>,
     pub(super) selected_line: Option<ConnectionId>,
     pub(super) hovered: Option<Item>,
+    pub(super) hovered_line: Option<ConnectionId>,
     pub(super) hovered_port: Option<Tip>,
     /// Why no line may start at the port under the pointer.
     pub(super) port_refusal: Option<Refusal>,
@@ -224,6 +225,7 @@ impl CanvasView {
             current: None,
             selected_line: None,
             hovered: None,
+            hovered_line: None,
             hovered_port: None,
             port_refusal: None,
             gesture: Gesture::Idle,
@@ -332,6 +334,9 @@ impl CanvasView {
         });
         // The pointer may rest on a block while its data changes.
         self.hovered = self.hovered.filter(|&id| self.scene.node(id).is_some());
+        self.hovered_line = self
+            .hovered_line
+            .filter(|&id| self.scene.lines.iter().any(|line| line.id == id));
         self.hovered_port = hovered_port.and_then(|port| self.scene.tip(&port));
         self.port_refusal = self.hovered_port.and_then(|tip| self.refusal_from(tip));
 
@@ -369,7 +374,7 @@ impl CanvasView {
         let node = self.scene.node_for(id)?;
         let area = node.area.moved(self.moved(node.id));
         let origin = self.camera.to_view(point(area.x, area.y));
-        let long = |length: f32| px(length * self.camera.zoom);
+        let long = |length: f32| px(length * self.camera.magnification());
         Some(Bounds {
             origin: self.bounds.origin + point(px(origin.x), px(origin.y)),
             size: size(long(area.width), long(area.height)),
@@ -445,7 +450,35 @@ impl CanvasView {
     /// Shows the whole graph, no larger than 100%.
     pub fn fit(&mut self, cx: &mut Context<Self>) {
         if let Some(area) = self.scene.area() {
-            self.glide_to(Camera::fitting(area, self.viewport()), cx);
+            self.glide_to(self.fitted(area), cx);
+        }
+    }
+
+    pub(super) fn fitted(&self, area: Rect) -> Camera {
+        let viewport = self.viewport();
+        if self.start_inset.is_some() {
+            self.camera.fitting(area, self.free_area(viewport))
+        } else {
+            self.camera
+                .fitting(area.grown(48.), Rect::between(Place::default(), viewport))
+        }
+    }
+
+    fn free_area(&self, viewport: Place) -> Rect {
+        let scale = self.camera.text_scale;
+        let inset = self.start_inset.unwrap_or_default();
+        let left = (inset.x * scale).min(viewport.x * 0.4);
+        let mut top = (inset.y * scale).min(viewport.y * 0.4);
+        if let Some(overlay) = self.overlay {
+            let bottom = f32::from(overlay.bottom() - self.bounds.top());
+            top = top.max(bottom + 8. * scale).min(viewport.y * 0.55);
+        }
+        let edge = crate::kit::measure::CANVAS_GRID * scale;
+        Rect {
+            x: left,
+            y: top,
+            width: (viewport.x - left - edge).max(1.),
+            height: (viewport.y - top - edge).max(1.),
         }
     }
 
@@ -466,9 +499,9 @@ impl CanvasView {
     }
 
     pub(super) fn reveal_area(&mut self, area: Rect, cx: &mut Context<Self>) {
-        let camera = if let Some(inset) = self.start_inset {
+        let camera = if self.start_inset.is_some() {
             self.aimed()
-                .revealing_with_margin(area, self.viewport(), inset.x)
+                .revealing_with_margin(area, self.free_area(self.viewport()), 0.)
         } else {
             self.aimed().revealing(area, self.viewport())
         };
@@ -504,10 +537,25 @@ impl CanvasView {
         if self.overlay == overlay {
             return;
         }
+        let opened = self.overlay.is_none() && overlay.is_some();
         self.overlay = overlay;
         if overlay.is_some() {
             if let Some(Item::Block(block)) = self.only_selected() {
                 self.reveal(block, cx);
+            } else if opened && self.start_inset.is_some() {
+                if let Some(area) = self.scene.area() {
+                    let shown = self.camera.project(area);
+                    let viewport = self.viewport();
+                    let free = self.free_area(viewport);
+                    if shown.x >= 0.
+                        && shown.right() <= viewport.x
+                        && shown.y >= 0.
+                        && shown.bottom() <= viewport.y
+                        && shown.y < free.y
+                    {
+                        self.glide_to(self.fitted(area), cx);
+                    }
+                }
             }
         }
     }
@@ -549,7 +597,7 @@ impl CanvasView {
             self.scene.area()?,
             camera.shown(viewport),
             viewport,
-            self.start_inset.is_some(),
+            self.start_inset.map(|_| camera.text_scale),
         )
     }
 
@@ -679,7 +727,7 @@ impl CanvasView {
     /// Follows the pointer with the selected blocks.
     pub(super) fn drag(&mut self, to: Place, freely: bool) {
         let shown = self.camera.shown(self.viewport());
-        let reach = SNAP_REACH / self.camera.zoom;
+        let reach = SNAP_REACH / self.camera.magnification();
         let Gesture::Drag(drag) = &mut self.gesture else {
             return;
         };
@@ -934,7 +982,7 @@ impl CanvasView {
     /// The nearest port to a place in the viewport. The reach is for 100%, and
     /// smaller when the blocks are.
     fn port_near(&self, at: Place, reach: f32, wanted: impl Fn(Tip) -> bool) -> Option<Tip> {
-        let reach = reach * self.camera.zoom.min(1.);
+        let reach = reach * self.camera.magnification().min(1.5);
         let mut best = None;
         for (node, content) in self.scene.nodes.iter().enumerate() {
             for (dot, content) in content.dots.iter().enumerate() {
@@ -960,7 +1008,7 @@ impl CanvasView {
     }
 
     pub(super) fn line_at(&self, at: Place) -> Option<ConnectionId> {
-        let reach = 6. / self.camera.zoom;
+        let reach = 6. / self.camera.magnification();
         self.scene
             .lines
             .iter()
@@ -1015,6 +1063,13 @@ impl CanvasView {
         let before = self.viewport();
         let camera = self.camera;
         self.bounds = bounds;
+        if self.start_inset.is_some() {
+            let scale = f32::from(kit::text_size::percent(cx)) / 100.;
+            if self.camera.text_scale != scale {
+                self.camera.text_scale = scale;
+                self.glide = None;
+            }
+        }
         let revealing = self.revealing.take();
         if self.placed {
             self.keep_in_sight(before, window, cx);
@@ -1028,13 +1083,13 @@ impl CanvasView {
         } else {
             self.placed = true;
             if let Some(area) = self.scene.area() {
-                self.camera = self.start_inset.map_or_else(
-                    || Camera::fitting(area, self.viewport()),
-                    |inset| Camera {
-                        origin: point(area.x - inset.x, area.y - inset.y),
-                        zoom: 1.,
-                    },
-                );
+                let viewport = self.free_area(self.viewport());
+                let mut fitted = self.fitted(area);
+                if self.start_inset.is_some() {
+                    let scale = fitted.magnification();
+                    fitted.origin = point(area.x - viewport.x / scale, area.y - viewport.y / scale);
+                }
+                self.camera = fitted;
             }
         }
         // The items for a screen reader are where the blocks were before this.
@@ -1229,6 +1284,14 @@ impl Render for CanvasView {
                 )
                 .absolute()
                 .size_full(),
+            )
+            .children(
+                (self.start_inset.is_some()
+                    && self.focus.is_focused(window)
+                    && window.last_input_was_keyboard()
+                    && self.current.is_none()
+                    && self.selection.is_empty())
+                .then(|| kit::canvas_controls::focus_outline(cx)),
             )
             .children(self.outline(window, cx))
             // The map is painted. The keys go over the blocks, so for a screen

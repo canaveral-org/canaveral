@@ -187,15 +187,11 @@ impl Map {
     fn service(&mut self, service: &ServiceResource, answers: &Answers) {
         let thing = Thing::Service(service.id);
         let copies = services::copies(service);
-        let nodes: BTreeSet<_> = copies.iter().filter_map(|copy| copy.node).collect();
-        let nodes = text::nodes(&nodes, answers.nodes);
         let containers = &service.spec.workload.config.containers;
         let image = containers
             .first()
-            .and_then(|first| text::image(&first.image, containers.len() - 1));
-        let detail = image
-            .or(nodes.map(text::on))
-            .unwrap_or_else(|| text::what(thing).into());
+            .map(|first| text::image(&first.image, containers.len() - 1));
+        let detail = image.unwrap_or_else(|| text::what(thing).into());
         for container in containers {
             for used in &container.secrets {
                 // One that is not here is not known, which says nothing of it.

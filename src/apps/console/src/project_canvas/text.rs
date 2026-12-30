@@ -271,21 +271,26 @@ pub fn refused(why: &Refusal) -> Wording {
 }
 
 /// The image that a service runs, such as "nginx:1.29", with how many `others`
-/// run beside it. An imported image has only an ID, which would say nothing.
-pub fn image(image: &ServiceImage, others: usize) -> Option<String> {
-    let ServiceImage::RegistryImageRef(image) = image else {
-        return None;
+/// run beside it.
+pub fn image(image: &ServiceImage, others: usize) -> String {
+    let mut name = match image {
+        ServiceImage::RegistryImageRef(image) => {
+            let mut name = image.repository.trim_start_matches("library/").to_owned();
+            if let Some(tag) = &image.tag {
+                name.push(':');
+                name.push_str(tag);
+            }
+            name
+        }
+        ServiceImage::ImageRef(image) => {
+            let short: String = image.id.to_string().chars().take(8).collect();
+            format!("Image {short}")
+        }
     };
-    let name = image.repository.rsplit('/').next()?;
-    let tag = image.tag.iter().map(|tag| format!(":{tag}"));
-    let more = (others > 0).then(|| format!(" and {others} more"));
-    Some(
-        [name.to_owned()]
-            .into_iter()
-            .chain(tag)
-            .chain(more)
-            .collect(),
-    )
+    if others > 0 {
+        name.push_str(&format!(" and {others} more"));
+    }
+    name
 }
 
 /// A volume of this size, such as "Volume, 20 GB".
@@ -310,11 +315,6 @@ pub fn vm_facts(vm: &VmResource) -> Vec<(&'static str, String)> {
         (vms::RESOURCES_LABEL, permanent::amounts(&config.resources)),
         (PROCESSOR, vms::architecture(&config.architecture)),
     ]
-}
-
-/// Where a service runs.
-pub fn on(nodes: String) -> String {
-    format!("On {nodes}")
 }
 
 /// How full a volume is, for its block.

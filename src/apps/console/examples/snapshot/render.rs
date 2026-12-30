@@ -10,12 +10,13 @@ mod fixture;
 #[allow(dead_code)]
 mod shop;
 
+#[path = "canvas_reference.rs"]
+mod canvas_reference;
 #[path = "parts.rs"]
 mod parts;
 #[path = "pieces.rs"]
 mod pieces;
 
-#[cfg(test)]
 use canaveral_console::project_canvas::map::Thing;
 use canaveral_console::{
     api::Connection,
@@ -39,8 +40,8 @@ use gpui_kit::{
     test::{TestQueryExt as _, TestWindowExt as _},
     AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, Focusable as _,
     HeadlessAppContext, InputEvent as _, IntoElement, Modifiers, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, Result, Styled as _,
-    Window, WindowBounds,
+    MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, Result, ScrollDelta,
+    ScrollEvent, Styled as _, Window, WindowBounds,
 };
 use image::RgbaImage;
 
@@ -93,6 +94,7 @@ pub enum Step {
     #[cfg(test)]
     DamagedAppearance,
     Theme(canaveral_console::model::themes::BuiltIn),
+    CanvasReference,
     /// Opens the menu of what is at this point.
     RightClick(f32, f32),
     /// Applies the changes in the review, which make one service.
@@ -289,10 +291,34 @@ pub fn render_parts(snapshot: &Snapshot) -> Result<RgbaImage> {
 }
 
 pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
-    let mut shop = shop::Shop::new(snapshot.blocks);
-    if snapshot.blocks > 0 {
+    let reference = snapshot
+        .steps
+        .iter()
+        .any(|step| matches!(step, Step::CanvasReference));
+    if reference
+        && (snapshot.session != FakeSession::SignedIn
+            || snapshot.panel
+            || !matches!(snapshot.route, Route::ProjectCanvas(..)))
+    {
+        return Err(std::io::Error::other(
+            "The reference uses the canvas route with the signed-in test session.",
+        )
+        .into());
+    }
+    let mut shop = shop::Shop::new(if reference { 8 } else { snapshot.blocks });
+    if !reference && snapshot.blocks > 0 {
         shop = shop.with_secrets();
     }
+    let reference_drafts = reference.then(|| {
+        let volumes = shop.volumes.len();
+        let api = shop.services[1]["id"].as_str().unwrap().to_owned();
+        let first = shop.free_volume();
+        let second = shop.free_volume();
+        shop.services[1]["spec"]["workload"]["config"]["replicas"] = 1.into();
+        shop.keeps_on(volumes, fixture::NODE_ONE);
+        shop.keeps_on(volumes + 1, fixture::NODE_ONE);
+        format!("attach {api} {first} /first main\nattach {api} {second} /second main\n")
+    });
     if snapshot.canvas_databases {
         shop = shop.with_databases();
         let stack = shop::id(0x7c, 1);
@@ -667,6 +693,15 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
 
     let (mut cx, window, drawn) = open(connection, snapshot, Drawn::build)?;
     cx.update_window(window, |_, window, cx| {
+        if let Some(drafts) = &reference_drafts {
+            use canaveral_console::api::Session;
+            let account = fixture::ADA.parse().unwrap();
+            let project = fixture::PROJECT.parse().unwrap();
+            Session::global(cx).update(cx, |session, _| {
+                session.follow_places();
+                session.keep_drafts(account, project, Some(drafts));
+            });
+        }
         drawn.update(cx, |drawn, cx| {
             if snapshot.panel {
                 let place = (fixture::LAB, fixture::PROJECT, fixture::SERVICE);
@@ -741,6 +776,48 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
     #[cfg(test)]
     let mut access = None;
     for step in &snapshot.steps {
+        if matches!(step, Step::CanvasReference) {
+            let Route::ProjectCanvas(organisation, project) = snapshot.route else {
+                panic!("this step needs a project canvas");
+            };
+            let view = cx.update(|cx| {
+                let canvas = drawn
+                    .read(cx)
+                    .shell
+                    .read(cx)
+                    .screens()
+                    .project_canvas(organisation, project)
+                    .unwrap()
+                    .clone();
+                let web = Thing::Service(shop.services[0]["id"].as_str().unwrap().parse().unwrap());
+                canvas.update(cx, |canvas, cx| {
+                    canvas.select(web, cx);
+                    canvas.view().unwrap().clone()
+                })
+            });
+            settle(&mut cx);
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                assert!(window.try_find("canvas-changes").is_some());
+                let web = view.read(cx).selection().next().unwrap();
+                view.update(cx, |view, cx| {
+                    view.update(cx, |canvas| *canvas = canvas_reference::graph(web));
+                    view.zoom_to(1., cx);
+                });
+                window.render_frame(cx);
+                let first = view.read(cx).block_bounds(web).unwrap().origin;
+                let below_actions = window.find("canvas-actions").bounds().bottom() + px(8.);
+                let pan = ScrollEvent {
+                    position: point(px(216.), px(480.)),
+                    delta: ScrollDelta::Pixels(point(px(64.), px(144.).max(below_actions)) - first),
+                    modifiers: Modifiers::default(),
+                    ..Default::default()
+                };
+                window.dispatch_event(pan.to_platform_input(), cx);
+                window.render_frame(cx);
+            })?;
+            continue;
+        }
         #[cfg(test)]
         if matches!(
             step,
@@ -780,7 +857,7 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
                 });
             });
             cx.update_window(window, |_, window, cx| window.render_frame(cx))?;
-            if matches!(step, Step::SelectManagedService)
+            if matches!(step, Step::SelectManagedService | Step::SelectDatabase)
                 && snapshot.size.0 as f32 * 100. < 640. * f32::from(snapshot.text_size)
             {
                 act(&mut cx, window, &Step::Focus("Canvas".into()))?;
@@ -1134,6 +1211,7 @@ fn take(step: &Step, window: &mut Window, cx: &mut App) {
             click(MouseButton::Right, point(px(*x), px(*y)), window, cx);
         }
         Step::Create => take(&Step::Click("Apply".into()), window, cx),
+        Step::CanvasReference => unreachable!("the reference uses the project canvas"),
         #[cfg(test)]
         Step::Focus(name) => {
             for _ in 0..100 {

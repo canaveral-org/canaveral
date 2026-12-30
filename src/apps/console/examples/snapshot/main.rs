@@ -48,6 +48,7 @@ Usage: cargo run --example snapshot -- <file.png> [options]
   --vms <number>         The virtual machines beside those blocks [0]
   --lone <true|false>    A service and a volume that nothing uses as well [false]
   --canvas-databases     A canvas with two databases and a managed service
+  --canvas-reference     The design's four blocks beside web's panel
   --refuse-edit         The fake API refuses a service edit
   --machines <number>    So many made-up machines on the Cluster screen
   --projects <number>    So many made-up projects on the Projects screen
@@ -112,6 +113,10 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
         }
         if argument == "--canvas-databases" {
             snapshot.canvas_databases = true;
+            continue;
+        }
+        if argument == "--canvas-reference" {
+            snapshot.steps.push(Step::CanvasReference);
             continue;
         }
         if argument == "--refuse-edit" {

@@ -10,7 +10,6 @@ use gpui_kit::{
 };
 
 use super::{
-    geometry::Camera,
     outline::told_apart,
     paint::OVERVIEW,
     scene::{count, Item},
@@ -237,6 +236,15 @@ impl CanvasView {
         standing.is_none_or(|standing| standing.is_empty() || standing.contains(&item))
     }
 
+    pub(super) fn search_mark(&self) -> Option<Item> {
+        let search = self.search.as_ref()?;
+        let found = search.found.get(search.marked)?;
+        match found.item {
+            Item::Block(block) => self.scene.node_for(block).map(|node| node.id),
+            item => Some(item),
+        }
+    }
+
     pub(super) fn close_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.search.take().is_some() {
             window.focus(&self.focus, cx);
@@ -294,7 +302,7 @@ impl CanvasView {
         }
         // From far away it could be seen, but not read.
         if self.aimed().zoom < OVERVIEW {
-            self.glide_to(Camera::fitting(area, self.viewport()), cx);
+            self.glide_to(self.fitted(area), cx);
         }
     }
 

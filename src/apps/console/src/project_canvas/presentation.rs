@@ -37,6 +37,7 @@ pub(super) fn drawing(map: &Map) -> (Map, BTreeMap<Thing, Thing>) {
         .map(|(&thing, block)| {
             let mut shown = block.clone();
             shown.rows.clear();
+            shown.indicators.clear();
             for row in &block.rows {
                 if let BlockRow::Text { name, value } = row {
                     shown.decorate().notes.push(format!("{name}: {value}"));

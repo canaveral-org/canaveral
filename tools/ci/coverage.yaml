@@ -20985,6 +20985,7 @@ coverage:
           - canaveral_console::canvas::tests::groups::a_group_that_is_gone_leaves_its_blocks
           - canaveral_console::canvas::tests::geometry::lines_leave_both_ports_straight_and_turn_square
           - canaveral_console::canvas::tests::geometry::a_line_bends_around_obstacles_and_follows_a_moved_end
+          - canaveral_console::canvas::tests::geometry::adjacent_blocks_share_their_wire_height_even_with_different_ports
           - canaveral_console::canvas::tests::geometry::zooming_keeps_the_place_under_the_pointer_within_the_limits
           - canaveral_console::canvas::tests::geometry::a_value_that_was_not_measured_leaves_a_gap
           - canaveral_console::canvas::tests::geometry::a_moved_block_settles_in_line_with_others_before_the_grid
@@ -21156,6 +21157,8 @@ coverage:
           - project_canvas::an_empty_project_says_so
           - project_canvas::adding::a_new_service_goes_to_the_spot_that_was_chosen
           - project_canvas::adding::canvas_blocks_controls_and_changes_share_the_window_grid
+          - project_canvas::adding::thirty_blocks_fit_around_canvas_controls
+          - project_canvas::adding::a_hundred_blocks_fit_around_canvas_controls
           - project_canvas::adding::closing_the_form_keeps_what_was_typed_and_the_canvas
           - project_canvas::adding::the_coming_block_can_be_moved_before_its_service_is_made
           - project_canvas::adding::the_place_of_a_made_service_is_saved_with_the_others

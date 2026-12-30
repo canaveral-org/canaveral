@@ -260,10 +260,15 @@ fn main() {
             refuse_edit: false,
         })
         .unwrap();
-        *image.get_pixel(500, 64)
+        (*image.get_pixel(500, 64), *image.get_pixel(500, 66))
     };
-    let focused = edge(vec![Step::Focus("Canvas".into())]);
-    assert_ne!(edge(Vec::new()), focused, "the canvas hides the focus");
+    let (outer, inner) = edge(Vec::new());
+    let (focused_outer, focused_inner) = edge(vec![Step::Focus("Canvas".into())]);
+    assert_eq!(
+        outer, focused_outer,
+        "the outline extends to the outside edge"
+    );
+    assert_ne!(inner, focused_inner, "the canvas hides the focus");
     let service = |logs| {
         render(&Snapshot {
             route: render::detail("service").unwrap(),
@@ -850,7 +855,7 @@ fn canvas_pictures() {
     let file = folder.path().join("canvas.png");
     for (appearance, scale) in [(Appearance::Light, 1.), (Appearance::Dark, 2.)] {
         let palette = Palette::of(appearance, Contrast::Usual);
-        let card = colour(palette.raised);
+        let card = colour(palette.chrome);
         let readout = match appearance {
             Appearance::Light => Rgb(0x99500f),
             Appearance::Dark => Rgb(0xeda06a),
@@ -1044,12 +1049,12 @@ fn waiting_pictures() {
     save(&queued, "waiting-neutral-dark.png");
     let matches = |x, y| queued.get_pixel(x, y).0 == change;
     assert!(
-        (780..848).any(|y| (64..90).any(|x| matches(x, y))),
+        (76..92).any(|y| (568..585).any(|x| matches(x, y))),
         "waiting bar mark lacks the change colour"
     );
     let points = queued
         .enumerate_pixels()
-        .filter(|(_, y, pixel)| *y < 776 && pixel.0 == change)
+        .filter(|(_, y, pixel)| *y >= 112 && pixel.0 == change)
         .map(|(x, y, _)| (x, y))
         .collect::<Vec<_>>();
     let (left, right) = (
@@ -1060,11 +1065,19 @@ fn waiting_pictures() {
         right.saturating_sub(left) > 40,
         "waiting block edge lacks the change colour"
     );
+    let bottom = points.iter().map(|(_, y)| *y).max().unwrap();
+    let (middle, mark) = (left + 26, bottom - 23);
+    let orange = |x, y| {
+        let [red, green, blue, _] = queued.get_pixel(x, y).0;
+        red > green.saturating_add(70) && green > blue.saturating_add(20)
+    };
     assert!(
-        points
-            .iter()
-            .any(|&(x, y)| (0..3).all(|dx| (0..3).all(|dy| matches(x + dx, y + dy)))),
-        "waiting block mark lacks the change colour"
+        (middle - 4..middle + 4).all(|x| orange(x, mark)),
+        "the plus has a horizontal stroke"
+    );
+    assert!(
+        (mark - 4..mark + 4).all(|y| orange(middle, y)),
+        "the plus has a vertical stroke"
     );
 
     if output.is_none() {

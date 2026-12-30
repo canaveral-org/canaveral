@@ -5,8 +5,8 @@
 //! zooming never shapes text again.
 
 use gpui_kit::{
-    fill, point, px, quad, rgb, size, App, BorderStyle, Bounds, ContentMask, FontWeight, Hsla,
-    PathBuilder, Pixels, Rgba, ShapedLine, SharedString, TransformationMatrix, Window,
+    fill, point, px, quad, rgb, size, App, BorderStyle, Bounds, ContentMask, Corners, FontWeight,
+    Hsla, PathBuilder, Pixels, Rgba, ShapedLine, SharedString, TransformationMatrix, Window,
 };
 
 use super::{
@@ -166,7 +166,7 @@ impl Texts {
         };
         Self {
             label: shape(&node.visual.label, 14., FontWeight::SEMIBOLD, beside),
-            small: shape(&node.overview, 22., FontWeight::SEMIBOLD, WIDTH - 68. - 12.),
+            small: shape(&node.overview, 22., FontWeight::SEMIBOLD, beside),
             detail: node.visual.detail.as_ref().map(|text| {
                 let tail = node
                     .visual
@@ -244,6 +244,7 @@ fn shape(text: &str, size: f32, weight: FontWeight, room: f32, window: &Window) 
 
 /// Draws the view into `bounds`.
 pub(super) fn paint(view: &CanvasView, bounds: Bounds<Pixels>, window: &mut Window, cx: &App) {
+    let keyboard = window.last_input_was_keyboard();
     let camera = view.camera;
     let appearance = view.appearance(cx);
     let viewport = point(f32::from(bounds.size.width), f32::from(bounds.size.height));
@@ -275,7 +276,8 @@ pub(super) fn paint(view: &CanvasView, bounds: Bounds<Pixels>, window: &mut Wind
         }
     });
 
-    // Lines of the selected blocks come last, over the others.
+    // The line being examined comes last, over the others.
+    let search_mark = view.search_mark();
     let mut routes = Vec::new();
     let mut marked = Vec::new();
     let moving: Vec<_> = if matches!(view.gesture, Gesture::Drag(_)) {
@@ -298,7 +300,10 @@ pub(super) fn paint(view: &CanvasView, bounds: Bounds<Pixels>, window: &mut Wind
         }
         let ends = [line.start, line.end].map(|tip| scene.nodes[tip.node].id);
         let selected = view.selected_line == Some(line.id);
-        if connecting.is_none() && (selected || ends.iter().any(|id| view.selection.contains(id))) {
+        let emphasized = selected
+            || view.hovered_line == Some(line.id)
+            || ends.into_iter().any(|id| Some(id) == search_mark);
+        if connecting.is_none() && emphasized {
             marked.push((route, line, selected));
         } else {
             routes.push((route, line));
@@ -323,6 +328,9 @@ pub(super) fn paint(view: &CanvasView, bounds: Bounds<Pixels>, window: &mut Wind
                 _ => color,
             };
             pen.line(&route.route, &line.drawn, color, 1.5, view.pulse);
+            if !matches!(line.drawn, ConnectionState::Failed(_)) {
+                pen.arrow(&route.route, color);
+            }
         }
     });
     pen.colors = &colors;
@@ -335,6 +343,9 @@ pub(super) fn paint(view: &CanvasView, bounds: Bounds<Pixels>, window: &mut Wind
                 _ => pen.colors.ink,
             };
             pen.line(&route.route, &line.drawn, color, width, view.pulse);
+            if !matches!(line.drawn, ConnectionState::Failed(_)) {
+                pen.arrow(&route.route, color);
+            }
         }
     });
 
@@ -363,16 +374,11 @@ pub(super) fn paint(view: &CanvasView, bounds: Bounds<Pixels>, window: &mut Wind
             focused: view.focused,
         };
         pen.layer(|pen| pen.node(touch, node, area));
-        // The ports sit on the edge, over it. One without a line only shows
-        // when it can be of use, which keeps a canvas at rest calm.
-        let wanted = connecting.is_some()
-            || view.hovered == Some(node.id)
-            || view.selection.contains(&node.id);
+        // The ports sit on the edge, over it, when they can be of use.
         pen.layer(|pen| {
-            for (dot, port) in node.dots.iter().enumerate() {
+            for dot in 0..node.dots.len() {
                 let tip = Tip { node: index, dot };
-                let useful = wanted && (port.starts || connecting.is_some());
-                if useful || port.connected || view.hovered_port == Some(tip) {
+                if shows_port(view, tip, keyboard) {
                     pen.port(view, tip, moved(node.id));
                 }
             }
@@ -424,13 +430,21 @@ pub(super) fn paint_alone(
         window,
         cx,
         bounds,
-        camera: Camera {
-            origin: Place::default(),
-            zoom: 1.,
-        },
+        camera: Camera::default(),
         colors: &colors,
     };
     pen.layer(|pen| pen.node(Touch::default(), node, node.area));
+}
+
+pub(super) fn shows_port(view: &CanvasView, tip: Tip, keyboard: bool) -> bool {
+    if let Gesture::Connect(connect) = &view.gesture {
+        return connect.from == tip || connect.fits(tip);
+    }
+    let node = view.scene.nodes[tip.node].id;
+    let wanted =
+        view.hovered == Some(node) || (keyboard && view.focused && view.current == Some(node));
+    let port = view.scene.dot(tip);
+    wanted && (port.starts || port.connected)
 }
 
 /// What a person does with a block right now.
@@ -530,10 +544,10 @@ impl Pen<'_> {
         self.window.paint_quad(fill(bounds, self.colors.canvas));
         let mut gap = GRID;
         let least = GRID * 0.75;
-        while gap * self.camera.zoom < least {
+        while gap * self.camera.magnification() < least {
             gap *= 2.;
         }
-        let apart = gap * self.camera.zoom;
+        let apart = gap * self.camera.magnification();
         let fine = self
             .colors
             .dot
@@ -542,17 +556,17 @@ impl Pen<'_> {
         let start = self.camera.to_canvas(Place::default());
         // Between the grid lines, where blocks have their edges.
         let first = |from: f32| (from / gap - 0.5).ceil() as i64;
-        let radius = self.camera.zoom.clamp(0.55, 1.);
+        let radius = self.camera.magnification().clamp(0.55, 1.);
         self.layer(|pen| {
             let mut row = first(start.y);
             loop {
-                let y = ((row as f32 + 0.5) * gap - start.y) * pen.camera.zoom;
+                let y = ((row as f32 + 0.5) * gap - start.y) * pen.camera.magnification();
                 if y > viewport.y {
                     break;
                 }
                 let mut column = first(start.x);
                 loop {
-                    let x = ((column as f32 + 0.5) * gap - start.x) * pen.camera.zoom;
+                    let x = ((column as f32 + 0.5) * gap - start.x) * pen.camera.magnification();
                     if x > viewport.x {
                         break;
                     }
@@ -577,7 +591,7 @@ impl Pen<'_> {
         width: f32,
         pulse: f32,
     ) {
-        let zoom = self.camera.zoom;
+        let zoom = self.camera.magnification();
         let width = width * zoom.clamp(0.5, 1.4);
         match state {
             ConnectionState::Real => self.solid(route, color, width),
@@ -589,6 +603,27 @@ impl Pen<'_> {
                 }
             }
             ConnectionState::Failed(_) => {}
+        }
+    }
+
+    fn arrow(&mut self, route: &Route, color: Hsla) {
+        if self.camera.zoom < NAMELESS {
+            return;
+        }
+        let Some([at, side, other]) = route.arrow(measure::CANVAS_ARROW) else {
+            return;
+        };
+        let on = |place| {
+            let place = self.camera.to_view(place);
+            self.bounds.origin + point(px(place.x), px(place.y))
+        };
+        let mut path = PathBuilder::fill();
+        path.move_to(on(at));
+        path.line_to(on(side));
+        path.line_to(on(other));
+        path.close();
+        if let Ok(path) = path.build() {
+            self.window.paint_path(path, color);
         }
     }
 
@@ -609,7 +644,7 @@ impl Pen<'_> {
     fn bend(&self, before: Place, at: Place, after: Place) -> f32 {
         let length = |a: Place, b: Place| (a.x - b.x).abs() + (a.y - b.y).abs();
         self.snap(
-            (BEND * self.camera.zoom)
+            (BEND * self.camera.magnification())
                 .min(length(before, at) / 2.)
                 .min(length(at, after) / 2.),
         )
@@ -704,7 +739,7 @@ impl Pen<'_> {
 
     /// Only for drafts and changes on their way, of which there are few.
     fn dashed(&mut self, route: &Route, color: Hsla, width: f32) {
-        let zoom = self.camera.zoom.max(0.4);
+        let zoom = self.camera.magnification().max(0.4);
         let corners = self.corners(route, width / 2.);
         let at = |place: Place| self.bounds.origin + point(px(place.x), px(place.y));
         let mut path = PathBuilder::stroke(px(width)).dash_array(&[px(5. * zoom), px(4. * zoom)]);
@@ -728,7 +763,7 @@ impl Pen<'_> {
 
     /// Text at a place of the viewport, centred on the height of its line.
     fn text(&mut self, line: &ShapedLine, x: f32, middle: f32, color: Hsla) {
-        let zoom = self.camera.zoom;
+        let zoom = self.camera.magnification();
         // Half points keep the number of glyph images small while zooming.
         let size = (f32::from(line.font_size) * zoom * 2.).round().max(2.) / 2.;
         let height = f32::from(line.ascent + line.descent) * zoom;
@@ -766,7 +801,7 @@ impl Pen<'_> {
 
     /// The ground of a group, with its label.
     fn frame(&mut self, label: &str, area: Rect) {
-        let zoom = self.camera.zoom;
+        let zoom = self.camera.magnification();
         let area = self.project(area);
         let (ink, edge) = (self.colors.ink, self.colors.edge);
         let bounds = self.area(area);
@@ -778,7 +813,7 @@ impl Pen<'_> {
             edge,
             BorderStyle::Solid,
         ));
-        if zoom < NAMELESS {
+        if self.camera.zoom < NAMELESS {
             return;
         }
         let room = area.width / zoom - 32.;
@@ -788,7 +823,7 @@ impl Pen<'_> {
     }
 
     fn node(&mut self, touch: Touch, node: &Node, area: Rect) {
-        let zoom = self.camera.zoom;
+        let zoom = self.camera.magnification();
         let colors = self.colors;
         let area = {
             // Whole pixels keep the edges sharp and the content still.
@@ -802,7 +837,7 @@ impl Pen<'_> {
         let radius = RADIUS * zoom;
         let selected = touch.selected;
         let state = node.visual.state.as_ref();
-        let small = zoom < OVERVIEW;
+        let small = self.camera.zoom < OVERVIEW;
 
         let current = touch.focused && touch.current;
         if selected || current {
@@ -942,7 +977,7 @@ impl Pen<'_> {
             self.icon(
                 change.icon,
                 at(ICON_CENTRE, middle),
-                14. * zoom,
+                measure::CANVAS_CHANGE_ICON * zoom,
                 colors.change,
             );
             let place = at(BESIDE_ICON, middle);
@@ -964,26 +999,48 @@ impl Pen<'_> {
         }
 
         top += FOOT;
-        for (part, (label, value)) in node.visual.footer().iter().zip(&texts.footer) {
-            let inset = (MARGIN * zoom).min(radius);
+        let rows = node.visual.footer();
+        for (index, (part, (label, value))) in rows.iter().zip(&texts.footer).enumerate() {
             if let Some(share) = part.fill.filter(|&share| share > 0.) {
                 let tint = part.tone.map_or(colors.quiet, |tone| colors.tone(tone));
-                self.fill(
-                    Rect {
-                        x: area.x + inset,
-                        y: at(0., top).y + 3. * zoom,
-                        width: (area.width - 2. * inset) * share.min(1.),
-                        height: (measure::CANVAS_PART_ROW - 6.) * zoom,
+                let row = Rect {
+                    x: area.x + width,
+                    y: at(0., top).y,
+                    width: area.width - 2. * width,
+                    height: measure::CANVAS_PART_ROW * zoom
+                        - if index + 1 == rows.len() { width } else { 0. },
+                };
+                let corner = if index + 1 == rows.len() {
+                    radius - width
+                } else {
+                    0.
+                };
+                let shape = quad(
+                    self.area(row),
+                    Corners {
+                        bottom_left: px(corner.max(0.)),
+                        bottom_right: px(corner.max(0.)),
+                        ..Default::default()
                     },
-                    4. * zoom,
                     tint.opacity(0.10),
+                    px(0.),
+                    colors.edge,
+                    BorderStyle::Solid,
                 );
+                let clip = self.area(Rect {
+                    width: row.width * share.min(1.),
+                    ..row
+                });
+                self.window
+                    .with_content_mask(Some(ContentMask { bounds: clip }), |window| {
+                        window.paint_quad(shape);
+                    });
             }
             self.fill(
                 Rect {
-                    x: area.x + inset,
+                    x: area.x + width,
                     y: at(0., top).y,
-                    width: area.width - 2. * inset,
+                    width: area.width - 2. * width,
                     height: 1.,
                 },
                 0.,
@@ -1004,7 +1061,7 @@ impl Pen<'_> {
 
     /// A square for each indicator, up to `end`. One that does not run is hollow.
     fn indicators(&mut self, node: &Node, end: Place) {
-        let zoom = self.camera.zoom;
+        let zoom = self.camera.magnification();
         let indicators = &node.visual.indicators;
         if indicators.len() > BlockVisual::MOST_INDICATORS {
             return;
@@ -1036,17 +1093,22 @@ impl Pen<'_> {
 
     /// A block from far away: what it is, and how it is.
     fn small(&mut self, node: &Node, area: Rect, texts: &Texts) {
-        let zoom = self.camera.zoom;
+        let zoom = self.camera.magnification();
         let colors = self.colors;
         let tone = node.visual.state.as_ref().map(|state| state.tone);
         let middle = area.center();
-        if zoom < NAMELESS {
+        if self.camera.zoom < NAMELESS {
             let side = 40. * zoom;
             self.icon(node.icon, middle, side, colors.kind(node));
         } else {
-            let tile = point(area.x + MARGIN * zoom, middle.y - 20. * zoom);
-            self.tile(node, tile, 40.);
-            self.text(&texts.small, area.x + 66. * zoom, middle.y, colors.ink);
+            let center = point(area.x + ICON_CENTRE * zoom, middle.y);
+            self.icon(node.icon, center, ICON * zoom, colors.kind(node));
+            self.text(
+                &texts.small,
+                area.x + BESIDE_ICON * zoom,
+                middle.y,
+                colors.ink,
+            );
         }
         if let Some(tone) = tone.filter(|tone| matches!(tone, Tone::Warning | Tone::Danger)) {
             let inset = 14. * zoom;
@@ -1059,30 +1121,13 @@ impl Pen<'_> {
         }
     }
 
-    fn tile(&mut self, node: &Node, at: Place, side: f32) {
-        let zoom = self.camera.zoom;
-        let area = Rect {
-            x: at.x,
-            y: at.y,
-            width: side * zoom,
-            height: side * zoom,
-        };
-        self.fill(area, 8. * zoom, self.colors.tile);
-        self.icon(
-            node.icon,
-            area.center(),
-            side * 0.5 * zoom,
-            self.colors.kind(node),
-        );
-    }
-
     fn mark(&mut self, at: Place, radius: f32, tone: Tone) {
         let center = self.bounds.origin + point(px(at.x), px(at.y));
         mark::draw(tone, center, radius, self.colors.tone(tone), self.window);
     }
 
     fn meter(&mut self, at: Place, share: f32, color: Hsla) {
-        let zoom = self.camera.zoom;
+        let zoom = self.camera.magnification();
         let bar = Rect {
             x: at.x,
             y: at.y,
@@ -1121,7 +1166,7 @@ impl Pen<'_> {
         let bottom = |at: Place| point(at.x, area.bottom());
         let origin = self.bounds.origin;
         let on = |at: Place| origin + point(px(at.x), px(at.y));
-        let width = 1.5 * self.camera.zoom;
+        let width = 1.5 * self.camera.magnification();
         let mut line = PathBuilder::stroke(px(width));
         let mut below = PathBuilder::fill();
         let mut lines = false;
@@ -1158,7 +1203,7 @@ impl Pen<'_> {
         let at = self
             .camera
             .to_view(point(dot.at.x + moved.x, dot.at.y + moved.y));
-        let zoom = self.camera.zoom;
+        let zoom = self.camera.magnification();
         let radius = (4.5 * zoom).clamp(1.25, 7.);
         let colors = self.colors;
         if let Gesture::Connect(connect) = &view.gesture {
@@ -1216,7 +1261,8 @@ impl Pen<'_> {
         let bounds = self.area(area);
         self.window
             .paint_quad(quad(bounds, px(5.), card, px(1.), edge, BorderStyle::Solid));
-        let zoom = std::mem::replace(&mut self.camera.zoom, 1.);
+        let zoom = self.camera.zoom;
+        self.camera.zoom = self.camera.text_scale.recip();
         self.text(&line, x + 6., y + height / 2., ink);
         self.camera.zoom = zoom;
     }

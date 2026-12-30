@@ -999,10 +999,14 @@ fn a_port_without_a_line_shows_when_its_block_is_in_use(cx: &mut TestAppContext)
             view.update(cx, |canvas| canvas.observe_connection(start, end))
                 .unwrap();
         });
-        assert!(drawn(window, cx) > rest, "the line and both its ports");
+        assert!(drawn(window, cx) > rest, "the line is visible");
         let connected = drawn(window, cx);
         window.simulate_mouse_move(stage.on(COUNTER, 60., 30., cx), cx);
-        assert_eq!((drawn(window, cx) - connected) * 2, both, "one is left");
+        assert_eq!(
+            drawn(window, cx) - connected,
+            both,
+            "both ports appear on hover"
+        );
     });
 }
 

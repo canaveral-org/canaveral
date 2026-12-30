@@ -109,8 +109,8 @@ pub struct ProjectCanvas {
     /// The panel of the service selected, which reads that service by itself.
     panel: Option<(Id, Entity<ServicePanel>)>,
     panel_tab: Tab,
-    narrow_service: Option<Id>,
-    narrow_details: FocusHandle,
+    narrow_details: Option<Thing>,
+    narrow_waiting_focus: FocusHandle,
     pub(super) adding: Adding,
     pub(super) waiting: Waiting,
     /// Where the keyboard is when the form of an empty project closes.
@@ -190,8 +190,8 @@ impl ProjectCanvas {
             drawn: None,
             panel: None,
             panel_tab: Tab::default(),
-            narrow_service: None,
-            narrow_details: cx.focus_handle(),
+            narrow_details: None,
+            narrow_waiting_focus: cx.focus_handle(),
             adding: Adding::default(),
             waiting: Waiting::default(),
             empty: cx.focus_handle(),
@@ -351,7 +351,7 @@ impl ProjectCanvas {
     }
 
     fn clear(&mut self, cx: &mut Context<Self>) {
-        self.narrow_service = None;
+        self.narrow_details = None;
         if let Some(drawn) = &self.drawn {
             drawn.view.update(cx, |view, cx| view.select(None, cx));
         }
@@ -516,7 +516,7 @@ impl ProjectCanvas {
     fn close_canvas(&mut self) {
         self.drawn = None;
         self.panel = None;
-        self.narrow_service = None;
+        self.narrow_details = None;
         self.database_details = None;
     }
 
@@ -925,7 +925,10 @@ impl ProjectCanvas {
             let view = cx.new(|cx| {
                 let mut view = CanvasView::new(canvas, window, cx);
                 view.report_clicks = true;
-                view.start_inset(kit::measure::CANVAS_GRID, kit::measure::CANVAS_START);
+                view.start_inset(
+                    kit::measure::CANVAS_START,
+                    kit::measure::CANVAS_START - kit::measure::CANVAS_GRID,
+                );
                 view
             });
             let events = cx.subscribe_in(&view, window, Self::on_canvas);
@@ -971,9 +974,9 @@ impl ProjectCanvas {
                 let clicked = matches!(event, CanvasEvent::Clicked(_));
                 let to = drawn.blocks.thing(*block);
                 if kit::is_narrow(window, cx) {
-                    if let Some(Thing::Service(id)) = to.filter(|thing| !self.is_planned(*thing)) {
-                        self.select(Thing::Service(id), cx);
-                        self.narrow_service = Some(id);
+                    if let Some(thing) = to.filter(|thing| !self.is_planned(*thing)) {
+                        self.select(thing, cx);
+                        self.narrow_details = Some(thing);
                         cx.notify();
                         return;
                     }
@@ -1023,8 +1026,8 @@ impl ProjectCanvas {
             }
             CanvasEvent::Removing(_) | CanvasEvent::Withdrawn => cx.notify(),
             CanvasEvent::Selected => {
-                if self.selected(cx) != self.narrow_service.map(Thing::Service) {
-                    self.narrow_service = None;
+                if self.selected(cx) != self.narrow_details {
+                    self.narrow_details = None;
                 }
                 self.follow_selection(cx);
                 cx.notify();
@@ -1107,31 +1110,27 @@ impl ProjectCanvas {
             .into_any_element()
     }
 
-    fn canvas_actions(&self, cx: &Context<Self>) -> AnyElement {
-        let add = cx.listener(|this, _, window, cx| this.add(None, window, cx));
-        let button = if self.has_waiting() {
-            kit::action(
-                ADD,
-                words::NEW,
-                Some(words::NEW_SERVICE.into()),
-                self.can_change(cx),
-                add,
-            )
-            .into_any_element()
-        } else {
-            kit::named_main_action(
-                ADD,
-                words::NEW,
-                words::NEW_SERVICE.into(),
-                self.can_change(cx),
-                add,
-            )
-            .into_any_element()
-        };
-        kit::line("drawing-views", kit::Gap::Small)
-            .child(self.views(cx))
-            .child(button)
-            .into_any_element()
+    fn canvas_actions(&self, cx: &Context<Self>) -> kit::canvas_controls::Actions {
+        let for_list = cx.weak_entity();
+        let for_add = for_list.clone();
+        kit::canvas_controls::Actions {
+            views: words::SHOW_AS,
+            canvas: words::CANVAS,
+            list: words::LIST,
+            new: words::NEW,
+            new_name: words::NEW_SERVICE,
+            enabled: self.can_change(cx),
+            primary: !self.has_waiting(),
+            show_list: Rc::new(move |_, cx| {
+                let _ = for_list.update(cx, |this, cx| {
+                    this.list = true;
+                    cx.notify();
+                });
+            }),
+            add: Rc::new(move |window, cx| {
+                let _ = for_add.update(cx, |this, cx| this.add(None, window, cx));
+            }),
+        }
     }
 
     fn canvas_tools(view: &Entity<CanvasView>, cx: &App) -> Vec<Vec<kit::canvas_controls::Tool>> {
@@ -1537,19 +1536,24 @@ impl ProjectCanvas {
             self.remember_panel_tab(cx);
             return Some(form);
         }
-        let selected = self.selected(cx);
-        if let Some(Thing::Service(id)) = selected {
-            self.database_details = None;
-            let narrow = kit::is_narrow(window, cx);
-            if !narrow || self.narrow_service == Some(id) {
-                self.narrow_service = Some(id);
-                return Some(self.service(id, narrow, first, window, cx));
-            }
+        let Some(selected) = self.selected(cx) else {
             self.remember_panel_tab(cx);
+            self.database_details = None;
+            return None;
+        };
+        let narrow = kit::is_narrow(window, cx);
+        if narrow && self.narrow_details != Some(selected) {
+            self.remember_panel_tab(cx);
+            self.database_details = None;
             return None;
         }
+        self.narrow_details = Some(selected);
+        if let Thing::Service(id) = selected {
+            self.database_details = None;
+            return Some(self.service(id, narrow, first, window, cx));
+        }
         self.remember_panel_tab(cx);
-        if matches!(selected, Some(Thing::Database(_))) {
+        if matches!(selected, Thing::Database(_)) {
             if self.database_details.is_none() {
                 let canvas = cx.weak_entity();
                 let may_change = Rc::new(move |cx: &App| {
@@ -1566,7 +1570,7 @@ impl ProjectCanvas {
         } else {
             self.database_details = None;
         }
-        self.known_details(selected?, cx)
+        self.known_details(selected, narrow, cx)
     }
 
     /// What can be done with a secret: it gets a new value, and one that no
@@ -1613,7 +1617,12 @@ impl ProjectCanvas {
     }
 
     /// What the canvas itself knows of anything but a service.
-    fn known_details(&self, thing: Thing, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn known_details(
+        &self,
+        thing: Thing,
+        narrow: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let map = self.map(cx);
         let shown = map.blocks.get(&thing)?;
         let rows = shown.rows.iter().filter_map(|row| match row {
@@ -1701,7 +1710,8 @@ impl ProjectCanvas {
             div()
                 .flex()
                 .flex_none()
-                .max_w(kit::most_beside())
+                .when(narrow, |panel| panel.w_full())
+                .when(!narrow, |panel| panel.max_w(kit::most_beside()))
                 .h_full()
                 .child(panel)
                 .into_any_element(),
@@ -2072,39 +2082,38 @@ impl Render for ProjectCanvas {
         let view = self.canvas(window, cx);
         let actions = self.canvas_actions(cx);
         let tools = Self::canvas_tools(&view, cx);
-        let map_height = kit::canvas_controls::map_height(window);
         let changes = self.floating_changes(cx);
         if changes.is_none() {
             view.update(cx, |view, cx| view.set_overlay(None, cx));
         }
         let overlay = view.downgrade();
-        let focus = view.focus_handle(cx);
-        let view = kit::focus_frame(view, &focus, window, cx);
         let view = div()
             .size_full()
             .when(!self.can_change(cx), |canvas| {
                 canvas.opacity(kit::system::faded(0.5, cx))
             })
             .child(view);
-        let panel_replaces_canvas = kit::is_narrow(window, cx)
-            && self.narrow_service.is_some()
-            && self.selected(cx) == self.narrow_service.map(Thing::Service);
-        let waiting = panel_replaces_canvas
+        let narrow = kit::is_narrow(window, cx);
+        let short_service = match self.narrow_details {
+            Some(Thing::Service(id)) if low && narrow && self.selected(cx) == self.narrow_details => Some(id),
+            _ => None,
+        };
+        let waiting = short_service.is_some()
             .then(|| kit::canvas_controls::over_panel(self.floating_changes(cx)))
             .flatten();
-        let first = (low && waiting.is_some()).then(|| self.narrow_details.clone());
+        let first = (low && waiting.is_some()).then(|| self.narrow_waiting_focus.clone());
         let details = self.details(low, first, window, cx);
-        if panel_replaces_canvas && low {
+        if let Some(id) = short_service {
             let canvas = cx.weak_entity();
             let bar = waiting.map(|bar| {
-                let name = self.service_name(self.narrow_service.expect("service in the panel"));
+                let name = self.service_name(id);
                 div()
                     .id("waiting-changes")
                     .test_support()
                     .role(Role::Group)
                     // The bar says by itself what waits, so only the service here.
                     .aria_label(name)
-                    .track_focus(&self.narrow_details)
+                    .track_focus(&self.narrow_waiting_focus)
                     .on_key_down(move |event: &KeyDownEvent, window, cx| {
                         if event.keystroke.key == "escape" {
                             Self::close(&canvas, window, cx);
@@ -2124,21 +2133,20 @@ impl Render for ProjectCanvas {
                 panel_has_focus,
             ));
         }
-        if panel_replaces_canvas {
+        if narrow && details.is_some() {
             return frame
-                .children(waiting)
+                .children(kit::canvas_controls::over_panel(changes))
                 .child(div().flex_1().min_h_0().flex().children(details));
         }
-        let below = changes.is_some()
-            && kit::canvas_controls::actions_below_bar(window, details.is_some(), cx);
         let drawing = kit::canvas_controls::viewport(
             view,
-            (actions, below),
+            actions,
             changes,
-            (tools, map_height),
+            tools,
             move |bounds, cx| {
                 let _ = overlay.update(cx, |view, cx| view.set_overlay(Some(bounds), cx));
             },
+            (details.is_some(), window),
             cx,
         );
         frame.child(kit::beside(drawing, details, cx))

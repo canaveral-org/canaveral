@@ -106,6 +106,7 @@ pub(super) struct Camera {
     /// The place on the canvas at the top left of the viewport.
     pub origin: Place,
     pub zoom: f32,
+    pub text_scale: f32,
 }
 
 impl Default for Camera {
@@ -113,6 +114,7 @@ impl Default for Camera {
         Self {
             origin: Place::default(),
             zoom: 1.,
+            text_scale: 1.,
         }
     }
 }
@@ -121,10 +123,14 @@ impl Camera {
     pub const CLOSEST: f32 = 2.;
     pub const FURTHEST: f32 = 0.1;
 
+    pub fn magnification(self) -> f32 {
+        self.zoom * self.text_scale
+    }
+
     pub fn to_view(self, at: Place) -> Place {
         point(
-            (at.x - self.origin.x) * self.zoom,
-            (at.y - self.origin.y) * self.zoom,
+            (at.x - self.origin.x) * self.magnification(),
+            (at.y - self.origin.y) * self.magnification(),
         )
     }
 
@@ -134,15 +140,15 @@ impl Camera {
         Rect {
             x: start.x,
             y: start.y,
-            width: area.width * self.zoom,
-            height: area.height * self.zoom,
+            width: area.width * self.magnification(),
+            height: area.height * self.magnification(),
         }
     }
 
     pub fn to_canvas(self, at: Place) -> Place {
         point(
-            at.x / self.zoom + self.origin.x,
-            at.y / self.zoom + self.origin.y,
+            at.x / self.magnification() + self.origin.x,
+            at.y / self.magnification() + self.origin.y,
         )
     }
 
@@ -150,8 +156,8 @@ impl Camera {
     pub fn panned(self, by: Place) -> Self {
         Self {
             origin: point(
-                self.origin.x - by.x / self.zoom,
-                self.origin.y - by.y / self.zoom,
+                self.origin.x - by.x / self.magnification(),
+                self.origin.y - by.y / self.magnification(),
             ),
             ..self
         }
@@ -161,9 +167,14 @@ impl Camera {
     pub fn zoomed(self, zoom: f32, around: Place) -> Self {
         let zoom = zoom.clamp(Self::FURTHEST, Self::CLOSEST);
         let fixed = self.to_canvas(around);
+        let magnification = zoom * self.text_scale;
         Self {
-            origin: point(fixed.x - around.x / zoom, fixed.y - around.y / zoom),
+            origin: point(
+                fixed.x - around.x / magnification,
+                fixed.y - around.y / magnification,
+            ),
             zoom,
+            ..self
         }
     }
 
@@ -171,30 +182,35 @@ impl Camera {
         Rect {
             x: self.origin.x,
             y: self.origin.y,
-            width: viewport.x / self.zoom,
-            height: viewport.y / self.zoom,
+            width: viewport.x / self.magnification(),
+            height: viewport.y / self.magnification(),
         }
     }
 
     /// Shows all of `area`, never larger than life.
-    pub fn fitting(area: Rect, viewport: Place) -> Self {
-        let area = area.grown(48.);
-        let zoom = (viewport.x / area.width)
-            .min(viewport.y / area.height)
+    pub fn fitting(self, area: Rect, viewport: Rect) -> Self {
+        let zoom = (viewport.width / area.width / self.text_scale)
+            .min(viewport.height / area.height / self.text_scale)
             .clamp(Self::FURTHEST, 1.);
-        let center = area.center();
+        let middle = area.center();
+        let display = viewport.center();
+        let magnification = zoom * self.text_scale;
         Self {
             origin: point(
-                center.x - viewport.x / zoom / 2.,
-                center.y - viewport.y / zoom / 2.,
+                middle.x - display.x / magnification,
+                middle.y - display.y / magnification,
             ),
             zoom,
+            ..self
         }
     }
 
     /// Shows this place in the middle.
     pub fn centered(self, at: Place, viewport: Place) -> Self {
-        let (x, y) = (viewport.x / self.zoom, viewport.y / self.zoom);
+        let (x, y) = (
+            viewport.x / self.magnification(),
+            viewport.y / self.magnification(),
+        );
         Self {
             origin: point(at.x - x / 2., at.y - y / 2.),
             ..self
@@ -203,12 +219,15 @@ impl Camera {
 
     /// Moves no further than needed to show `area`.
     pub fn revealing(self, area: Rect, viewport: Place) -> Self {
-        self.revealing_with_margin(area, viewport, 32.)
+        self.revealing_with_margin(area, Rect::between(Place::default(), viewport), 32.)
     }
 
-    pub fn revealing_with_margin(self, area: Rect, viewport: Place, margin: f32) -> Self {
+    pub fn revealing_with_margin(self, area: Rect, viewport: Rect, margin: f32) -> Self {
         let area = area.grown(margin);
-        let shown = self.shown(viewport);
+        let shown = Rect::between(
+            self.to_canvas(point(viewport.x, viewport.y)),
+            self.to_canvas(point(viewport.right(), viewport.bottom())),
+        );
         let shift = |start: f32, end: f32, from: f32, to: f32| {
             if start < from || end - start > to - from {
                 start - from
@@ -234,6 +253,7 @@ impl Camera {
                 mix(self.origin.y, other.origin.y),
             ),
             zoom: mix(self.zoom, other.zoom),
+            text_scale: mix(self.text_scale, other.text_scale),
         }
     }
 }
@@ -366,6 +386,26 @@ impl Route {
 
     pub fn places(&self) -> &[Place] {
         self.detour.as_deref().unwrap_or(&self.corners[..self.len])
+    }
+
+    /// The tip and two rear corners of the arrow at the destination.
+    pub fn arrow(&self, size: f32) -> Option<[Place; 3]> {
+        let [.., before, end] = self.places() else {
+            return None;
+        };
+        let (x, y) = (end.x - before.x, end.y - before.y);
+        let length = x.abs() + y.abs();
+        if length == 0. {
+            return None;
+        }
+        let scale = size.min(length) / length;
+        let (x, y) = (x * scale, y * scale);
+        let center = point(end.x - x, end.y - y);
+        Some([
+            *end,
+            point(center.x - y * 0.5, center.y + x * 0.5),
+            point(center.x + y * 0.5, center.y - x * 0.5),
+        ])
     }
 
     pub(super) fn with_detour(mut self, places: Vec<Place>) -> Self {

@@ -350,8 +350,7 @@ fn a_project_becomes_blocks_with_the_lines_that_exist() {
     );
     assert_eq!(map.blocks[&web].label, "web");
     assert_eq!(state(&map, web), (Tone::Active, "Healthy"));
-    // The nodes are read only for an operator, and an ID would say nothing.
-    assert_eq!(map.blocks[&web].detail.as_deref(), Some("Service"));
+    assert_eq!(map.blocks[&web].detail.as_deref(), Some("Image 09000000"));
     assert_eq!(map.blocks[&route].label, "shop.example");
     assert_eq!(value(&map, route, "Port"), Some("http"));
     assert_eq!(state(&map, volume), (Tone::Active, "In use"));
@@ -620,7 +619,7 @@ fn the_worst_copy_decides_how_a_service_does() {
         state(&map, thing),
         (Tone::Danger, "1 of 3 healthy. Keeps stopping")
     );
-    assert_eq!(map.blocks[&thing].detail.as_deref(), Some("On 2 machines"));
+    assert_eq!(map.blocks[&thing].detail.as_deref(), Some("Image 09000000"));
     assert_eq!(
         map.blocks[&thing].indicators,
         [Tone::Active, Tone::Danger, Tone::Warning]
@@ -1258,6 +1257,9 @@ fn a_service_names_the_public_image_that_it_runs() {
     let thing = Thing::Service(id(2, 1));
     let detail = |project: &Project| project.map().blocks[&thing].detail.clone().unwrap();
     assert_eq!(detail(&project), "nginx:1.29");
+    project.services[0].spec.workload.config.containers[0].image =
+        public("example/mailer", Some("4.1"));
+    assert_eq!(detail(&project), "example/mailer:4.1");
 
     let containers = &mut project.services[0].spec.workload.config.containers;
     containers[0].image = public("shop", None);

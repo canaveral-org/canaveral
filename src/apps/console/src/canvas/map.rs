@@ -25,27 +25,32 @@ pub(super) struct Map {
 
 impl Map {
     /// None while `all` of the canvas is in the part that is `shown`.
-    pub fn new(all: Rect, shown: Rect, viewport: Place, pinned_left: bool) -> Option<Self> {
+    pub fn new(all: Rect, shown: Rect, viewport: Place, overview: Option<f32>) -> Option<Self> {
         let in_sight = all.x >= shown.x
             && all.y >= shown.y
             && all.right() <= shown.right()
             && all.bottom() <= shown.bottom();
-        let least = if pinned_left { (200., 260.) } else { LEAST };
-        if (!pinned_left && in_sight) || viewport.x < least.0 || viewport.y < least.1 {
+        let least = if overview.is_some() {
+            (200., 260.)
+        } else {
+            LEAST
+        };
+        if in_sight || viewport.x < least.0 || viewport.y < least.1 {
             return None;
         }
-        let (width, height) = if pinned_left {
-            (measure::CANVAS_MAP_WIDTH, measure::CANVAS_MAP_HEIGHT)
-        } else {
-            (WIDTH, HEIGHT)
-        };
+        let (width, height, edge) = overview.map_or((WIDTH, HEIGHT, EDGE), |scale| {
+            (
+                measure::CANVAS_MAP_WIDTH,
+                measure::CANVAS_MAP_HEIGHT,
+                EDGE * scale,
+            )
+        });
+        if viewport.x < width + 2. * edge || viewport.y < height + 2. * edge {
+            return None;
+        }
         let place = Rect {
-            x: if pinned_left {
-                EDGE
-            } else {
-                viewport.x - width - EDGE
-            },
-            y: viewport.y - height - EDGE,
+            x: viewport.x - width - edge,
+            y: viewport.y - height - edge,
             width,
             height,
         };
