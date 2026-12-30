@@ -12,7 +12,7 @@ pub(super) mod line;
 
 use super::{
     member::MemberState,
-    microvm::{self, exchange, LeaseOutcome, Leases, Report, MAX_IMAGE_NAME, MAX_REPORTS},
+    microvm::{self, LeaseOutcome, Leases, Polls, Report, MAX_IMAGE_NAME, MAX_REPORTS},
     *,
 };
 use canaveral_domain::{
@@ -123,10 +123,19 @@ pub(super) async fn drive(state_dir: &Path, subject: SubjectId) {
         return std::future::pending().await;
     }
     let mut worker = Worker::new(state_dir, subject);
+    let mut polls = Polls::default();
     loop {
-        let control = |request| async move {
+        let control = async |request| {
             let state = MemberState::read(state_dir)?.ok_or_else(crypto_error)?;
-            exchange(Ok((state, subject)), request).await
+            polls
+                .exchange(
+                    state,
+                    subject,
+                    request,
+                    || Ok(host::continuous()),
+                    |_, _| {},
+                )
+                .await
         };
         if let Err(error) = worker.turn(control).await {
             worker.failing(&error.to_string());
@@ -203,10 +212,10 @@ impl<'a> Worker<'a> {
         }
     }
 
-    async fn turn<F>(&mut self, control: impl FnOnce(Request) -> F) -> Result<(), Failure>
-    where
-        F: std::future::Future<Output = Result<Leases, Failure>>,
-    {
+    async fn turn(
+        &mut self,
+        control: impl AsyncFnOnce(Request) -> Result<(Leases, Duration), Failure>,
+    ) -> Result<(), Failure> {
         // Read each time, so that turning simulators off works at once.
         let Some(settings) = Settings::read(self.state_dir)? else {
             tokio::time::sleep(IDLE).await;
@@ -229,10 +238,8 @@ impl<'a> Worker<'a> {
             memory_mib,
             reports: reports.clone(),
         };
-        // The deadlines in the answer count from this sample.
-        let sampled = host::continuous();
-        let answer = control(Request::SimulatorsV1 { poll });
-        let answer = tokio::time::timeout(DEADLINE, answer)
+        let exchange = control(Request::SimulatorsV1 { poll });
+        let (answer, sampled) = tokio::time::timeout(DEADLINE, exchange)
             .await
             .unwrap_or(Err(Failure::Network))?;
         if let Some(problem) = self.unlisted.clone() {
@@ -363,6 +370,7 @@ impl<'a> Worker<'a> {
                         generation: request.generation,
                         lease_id: lease.id,
                         outcome,
+                        report_id: Some(Uuid::new_v4()),
                         startup_millis: None,
                         admitted_at: None,
                     });
