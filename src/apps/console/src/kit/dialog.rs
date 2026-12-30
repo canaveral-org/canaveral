@@ -44,10 +44,40 @@ pub(crate) fn open_dialog_with_footer(
     window: &mut Window,
     cx: &mut App,
 ) {
+    open_positioned_dialog(
+        title,
+        content,
+        move |cx| (dismissable(cx), false),
+        footer,
+        scroll,
+        window,
+        cx,
+    );
+}
+
+pub(crate) fn open_centered_dialog(
+    title: &'static str,
+    content: gpui_kit::AnyView,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    open_positioned_dialog(title, content, |_| (true, true), |_| None, None, window, cx);
+}
+
+fn open_positioned_dialog(
+    title: impl Into<SharedString>,
+    content: gpui_kit::AnyView,
+    placement: impl Fn(&App) -> (bool, bool) + 'static,
+    footer: impl Fn(&App) -> Option<AnyElement> + 'static,
+    scroll: Option<ScrollHandle>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let title = title.into();
     window.open_dialog(cx, move |dialog, window, cx| {
-        let dismissable = dismissable(cx);
+        let (dismissable, centered) = placement(cx);
         dialog
+            .when(centered, |dialog| dialog.centered())
             // It is never wider than the window.
             .w(measure::DIALOG_WIDTH.to_pixels(window.rem_size()))
             .title(title.clone())

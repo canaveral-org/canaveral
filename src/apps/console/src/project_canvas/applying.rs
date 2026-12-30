@@ -613,7 +613,7 @@ impl ProjectCanvas {
         let detail_canvas = canvas.clone();
         let details = Rc::new(move |window: &mut Window, cx: &mut App| {
             let review = cx.new(|cx| Review::new(&detail_canvas, window, cx));
-            kit::open_dialog(words::REVIEW, review.into(), true, window, cx);
+            kit::open_centered_dialog(words::REVIEW, review.into(), window, cx);
         });
         let deploy = Rc::new(move |_: &mut Window, cx: &mut App| {
             canvas.update(cx, |canvas, cx| canvas.apply(cx));

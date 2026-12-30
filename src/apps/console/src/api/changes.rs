@@ -217,10 +217,15 @@ pub(super) fn send_reading<R>(
     reload: impl Fn(&mut App) + 'static,
     cx: &mut App,
 ) -> MutationId {
+    let from = Session::global(cx).read(cx).confirmed_sign_in();
     Mutations::global(cx).update(cx, |mutations, cx| {
         mutations.send_then(
             call,
             move |state, cx| {
+                let current = Session::global(cx).read(cx).confirmed_sign_in();
+                if from.is_none() || from != current {
+                    return;
+                }
                 if let MutationState::Failed(error) = state {
                     report(error, cx);
                 }

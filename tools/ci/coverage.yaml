@@ -21069,6 +21069,8 @@ coverage:
           - project_canvas::installed::the_canvas_follows_volume_records_and_explains_the_missing_machine
           - project_canvas::changing::a_line_can_start_at_the_service_too
           - project_canvas::changing::a_drawn_line_becomes_real_once_it_is_applied
+          - project_canvas::changing::an_expired_answer_to_an_old_canvas_edit_cannot_end_a_new_session
+          - project_canvas::changing::the_changes_are_reviewed_in_the_middle_of_the_window
           - project_canvas::changing::an_applied_edit_does_not_touch_the_next_draft
           - project_canvas::changing::a_line_without_a_folder_goes_away
           - project_canvas::changing::a_refused_edit_leaves_the_line_as_a_draft

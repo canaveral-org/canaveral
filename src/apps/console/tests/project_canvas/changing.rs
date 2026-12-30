@@ -453,6 +453,75 @@ async fn a_drawn_line_becomes_real_once_it_is_applied(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+async fn an_expired_answer_to_an_old_canvas_edit_cannot_end_a_new_session(cx: &mut TestAppContext) {
+    let drawing = Drawing::new(cx, |_, _| {}).await;
+    drawing.draw(cx);
+    press(cx, drawing.window, &["enter"]);
+    let answer = drawing.fixture.api.reply_later("editService");
+    drawing.send(cx, "canvas-deploy");
+
+    let new = drawing
+        .fixture
+        .save_profile("workshop", "https://workshop.example");
+    drawing.fixture.sign_in_profile("workshop", &new);
+    let mut me = common::me();
+    let account = parsed("ab000000-0000-4000-8000-000000000001");
+    me["account"]["id"] = json!(account);
+    me["account"]["displayName"] = json!("Second account");
+    for membership in me["memberships"].as_array_mut().unwrap() {
+        membership["accountId"] = json!(account);
+    }
+    let response = FakeResponse::new(200, me);
+    let api = &drawing.fixture.api;
+    api.reply_by("getMe", move |_| response.clone());
+    drawing.fixture.answer_organisations();
+    drawing.fixture.answer_projects();
+    api.reply("getProject", FakeResponse::new(200, project()));
+    api.reply("listProjectMembers", admin());
+    drawing.shop.answer(&drawing.fixture);
+    let account_of = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            Session::global(cx)
+                .read(cx)
+                .state()
+                .me()
+                .map(|me| me.account.id)
+        })
+    };
+    cx.update(|cx| {
+        Session::global(cx).update(cx, |session, cx| session.choose_profile("workshop", cx))
+    });
+    for _ in 0..5_000 {
+        cx.run_until_parked();
+        if account_of(cx) == Some(account) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(account_of(cx), Some(account));
+    answer.send(FakeResponse::problem(401, "unauthenticated"));
+    settle(cx);
+    assert_eq!(account_of(cx), Some(account));
+}
+
+#[gpui_kit::test]
+async fn the_changes_are_reviewed_in_the_middle_of_the_window(cx: &mut TestAppContext) {
+    let drawing = Drawing::new(cx, |_, _| {}).await;
+    drawing.draw(cx);
+    press(cx, drawing.window, &["enter"]);
+    click(cx, drawing.window, "review");
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.update_window(drawing.window, |_, window, cx| {
+        window.render_frame(cx);
+        let center = window.find("surface").bounds().center();
+        let size = window.viewport_size();
+        assert_eq!(center.x, size.width / 2.);
+        assert!((center.y - size.height / 2.).abs() <= gpui_kit::px(1.));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 async fn an_applied_edit_does_not_touch_the_next_draft(cx: &mut TestAppContext) {
     let mut drawing = Drawing::new(cx, |_, _| {}).await;
     let window = drawing.window;

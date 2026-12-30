@@ -17,6 +17,7 @@ mod clipboard;
 mod colors;
 mod description;
 mod dialog;
+pub(crate) use dialog::open_centered_dialog;
 mod field;
 pub(crate) mod find;
 pub mod gauge;
