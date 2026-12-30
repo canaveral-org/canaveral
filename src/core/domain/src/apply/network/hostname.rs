@@ -71,12 +71,71 @@ fn reservation(
 
 pub(in crate::apply::network) fn web_reserves_address(
     reader: &impl Reader,
-    node_id: Uuid,
+    host: &IngressHost,
+    moving: [NodeActor; 2],
     address: IpAddr,
+    at: Timestamp,
 ) -> StorageResult<bool> {
-    // A prior incarnation can still hold a reservation and a serving grant.
-    Ok(reservation(reader, node_id)?
-        .is_some_and(|(_, listeners)| listeners.addresses.contains(&address)))
+    let Some((actor, listeners)) = reservation(reader, host.actor.node_id)? else {
+        return Ok(false);
+    };
+    if moving.contains(&actor) || !listeners.addresses.contains(&address) {
+        return Ok(false);
+    }
+    // Parked reservations describe the address for names still to move.
+    // A third incarnation with authority to serve the address still blocks it.
+    if !host.excludes(actor)
+        || ingress::addresses(reader, actor)?.contains(&address)
+        || (actor != host.actor && ingress::tcp_uses_address(reader, actor, address, None)?)
+    {
+        return Ok(true);
+    }
+    let mut plan = Plan::new(Applied::Empty);
+    for route in http::routes(reader, &mut plan, actor)? {
+        let claim = claim(reader, route)?.ok_or(StoreError::Corrupt)?;
+        if has_live_grant(&claim, actor, at) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn has_live_grant(claim: &HostnameClaim, node: NodeActor, at: Timestamp) -> bool {
+    claim.nodes.iter().any(|binding| {
+        binding.node == node
+            && !binding.withdrawn
+            && binding.grant_deadline.is_some_and(|deadline| at < deadline)
+    })
+}
+
+pub(in crate::apply::network) fn unattached_grants(
+    reader: &impl Reader,
+    node: NodeActor,
+) -> StorageResult<Vec<(IngressRetirement, Timestamp)>> {
+    // Exclusion is also called by Cluster, so this lookup leaves the
+    // lazy hostname index for Network to populate during projection.
+    let mut plan = Plan::new(Applied::Empty);
+    let mut grants = Vec::new();
+    for route in http::routes(reader, &mut plan, node)? {
+        let claim = claim(reader, route)?.ok_or(StoreError::Corrupt)?;
+        let deadline = claim
+            .nodes
+            .iter()
+            .find(|binding| {
+                binding.node == node && !binding.withdrawn && binding.attachment.is_none()
+            })
+            .and_then(|binding| binding.grant_deadline);
+        if let Some(deadline) = deadline {
+            grants.push((
+                IngressRetirement {
+                    route,
+                    generation: claim.generation,
+                },
+                deadline,
+            ));
+        }
+    }
+    Ok(grants)
 }
 
 pub(in crate::apply::network) fn listener_count(
@@ -911,11 +970,11 @@ pub(in crate::apply::network) fn confirm(
     let mut claim = claim(reader, route)?
         .filter(|claim| claim.generation == generation)
         .ok_or(ErrorCode::IngressClaimStale)?;
-    let attachment = claim
+    let binding = claim
         .nodes
         .iter()
-        .find(|binding| binding.node == node && !binding.withdrawn)
-        .and_then(|binding| binding.attachment);
+        .find(|binding| binding.node == node && !binding.withdrawn);
+    let attachment = binding.and_then(|binding| binding.attachment);
     let fenced = count(reader, &RecordKey::IngressFence(node))? >= generation;
     let (mut plan, retirement) = if attachment.is_some() && !fenced {
         let (plan, revision) = ports::bump_node_ledger(reader, node, at)?;
@@ -925,7 +984,9 @@ pub(in crate::apply::network) fn confirm(
     };
     plan.outcome = Applied::Empty;
     let lost = matches!(identity, Identity::Internal)
-        && attachment.is_some()
+        && binding.is_some_and(|binding| {
+            binding.attachment.is_some() || binding.grant_deadline.is_some()
+        })
         && claim.state != HostnameState::Withdrawing;
     if lost {
         // The node was fenced while the name stays claimed. Once its last
@@ -975,6 +1036,7 @@ pub(in crate::apply::network) fn prepare(
     identity: Identity,
     command: &CommandV2,
     grants: &impl EndpointGrants,
+    rules: CommandRules,
 ) -> Decision<Plan> {
     let mut plan = Plan::new(Applied::Empty);
     let (route, generation) = match &command.mutation {
@@ -1093,9 +1155,25 @@ pub(in crate::apply::network) fn prepare(
         Mutation::WithdrawHostname { .. } => {
             mutation::expect_version(claim.generation, command.if_match)?;
             if claim.state != HostnameState::Released {
+                let first_withdrawal = claim.state != HostnameState::Withdrawing;
                 claim.state = HostnameState::Withdrawing;
+                let clock = maintenance::clock(reader)?.at;
+                let listener = IngressRetirement {
+                    route,
+                    generation: claim.generation,
+                };
                 for binding in &mut claim.nodes {
-                    if binding.grant_deadline.is_none() {
+                    if binding.grant_deadline.is_none()
+                        || (rules.fence_removed_ingress()
+                            && withdraw_unattached(
+                                reader,
+                                &mut plan,
+                                listener,
+                                binding,
+                                clock,
+                                first_withdrawal,
+                            )?)
+                    {
                         retire_node(reader, binding, &mut plan)?;
                         http::index(reader, &mut plan, binding.node, route, false)?;
                     }
@@ -1141,6 +1219,33 @@ pub(in crate::apply::network) fn prepare(
     index_order_work(&mut plan, &claim);
     save(&mut plan, claim);
     Ok(plan)
+}
+
+fn withdraw_unattached(
+    reader: &impl Reader,
+    plan: &mut Plan,
+    listener: IngressRetirement,
+    binding: &HostnameNode,
+    at: Timestamp,
+    first_withdrawal: bool,
+) -> Decision<bool> {
+    let Some(deadline) = binding.grant_deadline else {
+        return Ok(false);
+    };
+    if binding.withdrawn
+        || binding.attachment.is_some()
+        || !ports::find_ingress_host(reader, binding.node.node_id)?
+            .is_some_and(|host| host.excludes(binding.node))
+    {
+        return Ok(false);
+    }
+    if at >= deadline {
+        return Ok(true);
+    }
+    if first_withdrawal {
+        ingress::queue_hostname_withdrawal(plan, reader, binding.node, listener, deadline)?;
+    }
+    Ok(false)
 }
 
 fn index_order_work(plan: &mut Plan, claim: &HostnameClaim) {
@@ -1278,7 +1383,7 @@ mod tests {
             tx.put(key, value).unwrap();
         }
         let mut fence = Plan::new(Applied::Empty);
-        ingress::fence(&mut fence, &tx, node).unwrap();
+        ingress::fence(&mut fence, &tx, node, false).unwrap();
         for (key, value) in fence.writes {
             tx.put(key, value).unwrap();
         }

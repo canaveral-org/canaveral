@@ -818,6 +818,7 @@ pub(in crate::apply::network) fn fence(
     plan: &mut Plan,
     reader: &impl Reader,
     node: NodeActor,
+    include_unattached: bool,
 ) -> StorageResult<()> {
     let current = routes(
         reader,
@@ -835,7 +836,7 @@ pub(in crate::apply::network) fn fence(
         RecordKey::IngressFence(node),
         Record::ExecutionRevision(through),
     );
-    let mut queue = fence_queue(reader)?;
+    let mut queue = fence_queue(plan.get(reader, &RecordKey::IngressFenceQueue)?)?;
     for route in current {
         let claim = claim(reader, route)?.ok_or(StoreError::Corrupt)?;
         let attachment = claim
@@ -843,44 +844,83 @@ pub(in crate::apply::network) fn fence(
             .iter()
             .find(|attachment| attachment.node == node && !attachment.withdrawn)
             .ok_or(StoreError::Corrupt)?;
-        plan.put(
-            RecordKey::IngressFenceEntry(queue.tail),
-            Record::IngressFenceEntry {
-                listener: IngressRetirement {
-                    route,
-                    generation: claim.generation,
-                },
-                node,
-                deadline: attachment.grant_deadline.unwrap_or_default(),
+        queue_fenced_listener(
+            plan,
+            &mut queue,
+            node,
+            IngressRetirement {
+                route,
+                generation: claim.generation,
             },
-        );
-        queue.tail = queue.tail.checked_add(1).ok_or(StoreError::Corrupt)?;
+            attachment.grant_deadline.unwrap_or_default(),
+        )?;
     }
     for (claim, _) in hostname::upstream::attached(reader, node)? {
-        plan.put(
-            RecordKey::IngressFenceEntry(queue.tail),
-            Record::IngressFenceEntry {
-                listener: IngressRetirement {
-                    route: claim.route,
-                    generation: claim.generation,
-                },
-                node,
-                deadline: claim
-                    .nodes
-                    .iter()
-                    .find(|binding| binding.node == node)
-                    .and_then(|binding| binding.grant_deadline)
-                    .unwrap_or_default(),
+        queue_fenced_listener(
+            plan,
+            &mut queue,
+            node,
+            IngressRetirement {
+                route: claim.route,
+                generation: claim.generation,
             },
-        );
-        queue.tail = queue.tail.checked_add(1).ok_or(StoreError::Corrupt)?;
+            claim
+                .nodes
+                .iter()
+                .find(|binding| binding.node == node)
+                .and_then(|binding| binding.grant_deadline)
+                .unwrap_or_default(),
+        )?;
+    }
+    if include_unattached {
+        for (listener, deadline) in hostname::unattached_grants(reader, node)? {
+            queue_fenced_listener(plan, &mut queue, node, listener, deadline)?;
+        }
     }
     plan.put(RecordKey::IngressFenceQueue, Record::Maintenance(queue));
     Ok(())
 }
 
-fn fence_queue(reader: &impl Reader) -> StorageResult<Maintenance> {
-    match reader.get(&RecordKey::IngressFenceQueue)? {
+fn queue_fenced_listener(
+    plan: &mut Plan,
+    queue: &mut Maintenance,
+    node: NodeActor,
+    listener: IngressRetirement,
+    deadline: Timestamp,
+) -> StorageResult<()> {
+    plan.put(
+        RecordKey::IngressFenceEntry(queue.tail),
+        Record::IngressFenceEntry {
+            listener,
+            node,
+            deadline,
+        },
+    );
+    queue.tail = queue.tail.checked_add(1).ok_or(StoreError::Corrupt)?;
+    Ok(())
+}
+
+/// A withdrawal may first request cleanup after an older exclusion that
+/// never queued the hostname's grant.
+pub(in crate::apply::network) fn queue_hostname_withdrawal(
+    plan: &mut Plan,
+    reader: &impl Reader,
+    node: NodeActor,
+    listener: IngressRetirement,
+    deadline: Timestamp,
+) -> StorageResult<()> {
+    let key = RecordKey::IngressFence(node);
+    if projection::revision(reader, &key)? < listener.generation {
+        return fence(plan, reader, node, true);
+    }
+    let mut queue = fence_queue(plan.get(reader, &RecordKey::IngressFenceQueue)?)?;
+    queue_fenced_listener(plan, &mut queue, node, listener, deadline)?;
+    plan.put(RecordKey::IngressFenceQueue, Record::Maintenance(queue));
+    Ok(())
+}
+
+fn fence_queue(record: Option<Record>) -> StorageResult<Maintenance> {
+    match record {
         None => Ok(Maintenance::default()),
         Some(Record::Maintenance(queue)) if queue.head <= queue.tail => Ok(queue),
         _ => Err(StoreError::Corrupt),
@@ -893,7 +933,7 @@ pub(in crate::apply::network) fn maintain(
     tx: &mut impl Transaction,
     at: Timestamp,
 ) -> StorageResult<()> {
-    let mut queue = fence_queue(tx)?;
+    let mut queue = fence_queue(tx.get(&RecordKey::IngressFenceQueue)?)?;
     let before = queue.head;
     for _ in 0..maintenance::PRUNE_LIMIT {
         if queue.head == queue.tail {
@@ -1238,7 +1278,12 @@ mod tests {
         )
         .unwrap();
         maintain(&mut tx, clock).unwrap();
-        assert_eq!(fence_queue(&tx).unwrap().head, 1);
+        assert_eq!(
+            fence_queue(tx.get(&RecordKey::IngressFenceQueue).unwrap())
+                .unwrap()
+                .head,
+            1
+        );
         assert!(super::claim(&tx, route).unwrap().is_some());
         assert_eq!(
             tx.get(&RecordKey::IngressFenceMaintenanceIssue).unwrap(),

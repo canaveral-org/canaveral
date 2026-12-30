@@ -832,6 +832,7 @@ pub(super) fn prepare_under(
             identity,
             command,
             &super::endpoint_projection::ComposedEndpoints { reader },
+            rules,
         ),
         Mutation::RemotePlacement {
             controller,

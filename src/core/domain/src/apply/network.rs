@@ -82,9 +82,10 @@ pub(in crate::apply) fn prepare(
     identity: Identity,
     command: &CommandV2,
     grants: &impl EndpointGrants,
+    rules: CommandRules,
 ) -> Decision<Plan> {
     if hostname_mutation(&command.mutation) {
-        hostname::prepare(reader, identity, command, grants)
+        hostname::prepare(reader, identity, command, grants, rules)
     } else if ingress_mutation(&command.mutation) {
         ingress::prepare(reader, identity, command, grants)
     } else {
@@ -220,8 +221,9 @@ pub(in crate::apply) fn fence_node(
     plan: &mut Plan,
     reader: &impl Reader,
     node: NodeActor,
+    rules: CommandRules,
 ) -> StorageResult<()> {
-    ingress::fence(plan, reader, node)
+    ingress::fence(plan, reader, node, rules.fence_removed_ingress())
 }
 
 /// Whether `host` may activate its slice of `project` at `generation`.

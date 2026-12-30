@@ -20190,6 +20190,11 @@ coverage:
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::hostnames::hostname_address_moves_only_after_confirmation_and_the_last_grant
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::hostnames::hostname_address_moves_two_projects_and_retires_the_removed_sources_tcp_route
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::hostnames::hostname_address_waits_for_a_recent_renewal_and_preserves_a_stalled_attempt
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::hostnames::hostname_address_moves_again_with_a_reservation_left_on_the_first_source
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::hostnames::hostname_address_loss_retires_an_http_grant_without_an_attachment
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::hostnames::hostname_address_moves_from_an_earlier_enrolment_after_its_lease
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::hostnames::hostname_address_moves_a_published_challenge_to_the_replacement
+          - canaveral_store::replication::admission::tests::every_forwarded_mutation_has_a_rule_and_its_denials
           - canaveral_store::tests::replay::address_move_upgrade_reseals_a_compacted_schema_96_store
           - canaveral_store::replication::tests::tls_processes::obsolete_alpn_is_refused_as_a_version_mismatch
   - capabilities:

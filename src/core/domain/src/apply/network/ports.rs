@@ -134,6 +134,13 @@ impl IngressHost {
                 .tenancy
                 .permits(Some(project.organisation_id), WorkloadKind::General)
     }
+
+    /// Enrolment advances an existing node's incarnation only after removal.
+    pub(in crate::apply::network) fn excludes(&self, actor: NodeActor) -> bool {
+        self.actor.node_id == actor.node_id
+            && (actor.incarnation < self.actor.incarnation
+                || (self.actor == actor && self.excluded))
+    }
 }
 
 /// The node and incarnation of a node record.
@@ -185,6 +192,7 @@ pub(in crate::apply::network) fn another_host_uses_address(
     reader: &impl Reader,
     moving: [NodeActor; 2],
     address: std::net::IpAddr,
+    at: Timestamp,
 ) -> StorageResult<bool> {
     const PAGE: usize = 128;
     let mut after = None;
@@ -194,12 +202,15 @@ pub(in crate::apply::network) fn another_host_uses_address(
             let Record::Resource(Resource::Node(node)) = row else {
                 return Err(StoreError::Corrupt);
             };
-            let node = actor(node);
+            let host = IngressHost::from_node(node);
+            let node = host.actor;
             if !moving.contains(&node)
                 && (ingress::addresses(reader, node)?.contains(&address)
-                    || super::hostname::web_reserves_address(reader, node.node_id, address)?
                     || ingress::tcp_uses_address(reader, node, address, None)?)
             {
+                return Ok(true);
+            }
+            if super::hostname::web_reserves_address(reader, &host, moving, address, at)? {
                 return Ok(true);
             }
         }
