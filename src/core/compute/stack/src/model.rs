@@ -52,6 +52,7 @@ pub struct Container {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Health {
     pub port: String,
+    pub start_period_seconds: u16,
     pub interval_seconds: u16,
     pub timeout_seconds: u16,
     pub failures: u8,
@@ -269,12 +270,20 @@ impl Container {
         if let Some(health) = health {
             let Health {
                 port,
+                start_period_seconds,
                 interval_seconds,
                 timeout_seconds,
                 failures,
                 successes,
             } = health;
             rows.add(format!("{at}.health.port"), port, false);
+            if *start_period_seconds != 0 {
+                rows.add(
+                    format!("{at}.health.start-period"),
+                    format!("{start_period_seconds}s"),
+                    false,
+                );
+            }
             let interval = format!("{interval_seconds}s");
             rows.add(format!("{at}.health.interval"), interval, false);
             let timeout = format!("{timeout_seconds}s");

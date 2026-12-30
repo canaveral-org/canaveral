@@ -5,9 +5,9 @@ use super::{
 };
 use canaveral_sdk::stack::{
     export, read, stack_id, Action, ApplyError, ApplyFailure, Blocker, Choices, Consent, Done,
-    Exported, File, Finish, Item, Kind, Listener, Live, Plan, Reason, State, Step,
+    Exported, File, Finish, Item, Kind, Listener, Live, Plan, Reason, ReleaseEvent, State, Step,
 };
-use canaveral_sdk::Error;
+use canaveral_sdk::{Error, ErrorCode};
 use clap::{Args, Subcommand};
 use serde_json::{json, Value};
 use std::{
@@ -20,6 +20,8 @@ use uuid::Uuid;
 /// One more than the largest file that is read, so that a larger one is
 /// refused with its own message.
 const READ_LIMIT: u64 = 256 * 1024 + 1;
+const ROLLBACK_DATA: &str = "Saved volume and database data stays as it is.";
+const ROLLBACK_RUNTIME: &str = "Current copy counts, service stops and closed client ports are kept. Dropped routes stay gone.";
 
 #[derive(Subcommand)]
 pub(super) enum Command {
@@ -32,6 +34,23 @@ pub(super) enum Command {
         #[command(flatten)]
         options: Options,
         /// Do not ask. Needed for such a plan without a terminal.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Show the retained releases of a stack.
+    Releases { name: String },
+    /// Follow a release that control is installing.
+    Watch { name: String, number: u64 },
+    /// Restore the containers from a previous release of a stack.
+    Rollback {
+        name: String,
+        /// Restore this release instead of the previous installed release.
+        #[arg(long)]
+        to: Option<u64>,
+        /// Remove services added after the release.
+        #[arg(long)]
+        remove: bool,
+        /// Apply the rollback without prompting.
         #[arg(long)]
         yes: bool,
     },
@@ -84,6 +103,103 @@ impl Command {
         let (options, apply, yes) = match self {
             Self::Plan(options) => (options, false, false),
             Self::Apply { options, yes } => (options, true, yes),
+            Self::Releases { name } => {
+                let client = api.client.with_credentials(api.session()?);
+                let releases = client.stack_releases(organisation, project, &name).await?;
+                if matches!(format, Format::Person(_)) {
+                    if let Some(releases) =
+                        releases.as_array().filter(|releases| !releases.is_empty())
+                    {
+                        for release in releases {
+                            println!("{}", release_text(release));
+                        }
+                    } else {
+                        println!("Stack {} has no releases.", safe(&name));
+                    }
+                    return Ok(None);
+                }
+                return Ok(Some(releases));
+            }
+            Self::Watch { name, number } => {
+                let client = api.client.with_credentials(api.session()?);
+                let person = matches!(format, Format::Person(_));
+                let release = client
+                    .watch_stack_release(organisation, project, &name, number, |event| {
+                        if person {
+                            show_progress(event, |_| None);
+                        }
+                    })
+                    .await
+                    .map_err(Failure::from)?;
+                if person {
+                    println!("{}", release_text(&release));
+                    return Ok(None);
+                }
+                return Ok(Some(release));
+            }
+            Self::Rollback {
+                name,
+                to,
+                remove,
+                yes,
+            } => {
+                let client = api.client.with_credentials(api.session()?);
+                let person = matches!(format, Format::Person(_));
+                let terminal = person && std::io::stdin().is_terminal();
+                if remove && !yes && !terminal {
+                    return Err(Failure::StackNeedsYes);
+                }
+                let preview = client
+                    .preview_stack_rollback(organisation, project, &name, to, remove)
+                    .await
+                    .map_err(|error| rollback_failure(error, to))?;
+                let room_risks = named_list(&preview["roomRisks"]);
+                let room_unknown = named_list(&preview["roomUnknown"]);
+                show_release_capacity(&room_risks, &room_unknown);
+                let removed = named_list(&preview["removedServices"]);
+                let interrupted = named_list(&preview["interruptedServices"]);
+                if !yes && !terminal && (!interrupted.is_empty() || !removed.is_empty()) {
+                    return Err(Failure::StackNeedsYes);
+                }
+                if !yes && terminal {
+                    let mut prompt = format!("Restore container settings for stack {}. {ROLLBACK_DATA} {ROLLBACK_RUNTIME}", safe(&name));
+                    if !removed.is_empty() {
+                        let _ = write!(prompt, " Remove services {}.", removed.join(", "));
+                    }
+                    if !interrupted.is_empty() {
+                        let _ =
+                            write!(prompt, " Stop services {} briefly.", interrupted.join(", "));
+                    }
+                    if !agreed(&prompt) {
+                        return Err(Failure::StackBlocked);
+                    }
+                } else {
+                    eprintln!("{ROLLBACK_DATA} {ROLLBACK_RUNTIME}");
+                }
+                let mut release = client
+                    .rollback_stack_watching(
+                        organisation,
+                        project,
+                        &name,
+                        to,
+                        remove,
+                        yes || terminal,
+                        |event| {
+                            if person {
+                                show_progress(event, |_| None);
+                            }
+                        },
+                    )
+                    .await
+                    .map_err(|error| rollback_failure(error, to))?;
+                if person {
+                    println!("{}", release_text(&release));
+                    return Ok(None);
+                }
+                release["warning"] = json!(ROLLBACK_DATA);
+                release["runState"] = json!(ROLLBACK_RUNTIME);
+                return Ok(Some(release));
+            }
             Self::Export { name, items } => {
                 let client = api.client.with_credentials(api.session()?);
                 let live = client.stack_project(organisation, project).await?.live;
@@ -114,7 +230,28 @@ impl Command {
         };
         let client = api.client.with_credentials(api.session()?);
         let on = client.stack_project(organisation, project).await?;
-        let plan = on.plan(&file, &choices);
+        let plan = if apply {
+            on.plan_apply(&file, &choices).await?
+        } else {
+            on.plan(&file, &choices)
+        };
+        let capacity = match on.release_capacity(&file, &plan, &choices).await {
+            Ok(capacity) => capacity,
+            Err(error) => {
+                eprintln!(
+                    "Could not check room on Canaveral. {}",
+                    safe(&error.to_string())
+                );
+                Default::default()
+            }
+        };
+        let mut plan_json = plan.json();
+        if !capacity.room_risks.is_empty() {
+            plan_json["roomRisks"] = json!(capacity.room_risks);
+        }
+        if !capacity.room_unknown.is_empty() {
+            plan_json["roomUnknown"] = json!(capacity.room_unknown);
+        }
         // As everywhere: a person at a terminal reads text, a pipe gets JSON.
         let json = !matches!(format, Format::Person(_));
         let print = |value: Value| print!("{}", View::Document.render(&value, format));
@@ -129,21 +266,22 @@ impl Command {
                     file: &shown
                 }
             );
+            show_release_capacity(&capacity.room_risks, &capacity.room_unknown);
         }
         if !plan.ready() {
             if json {
-                print(plan.json());
+                print(plan_json.clone());
             }
             return Err(Failure::StackBlocked);
         }
         if !apply {
-            return Ok(json.then(|| plan.json()));
+            return Ok(json.then_some(plan_json));
         }
         if plan.interrupts() && !yes {
             // Standard input may have been the file.
             let ask = !json && options.file != Path::new("-") && std::io::stdin().is_terminal();
             if json {
-                print(plan.json());
+                print(plan_json.clone());
             }
             if !ask {
                 return Err(Failure::StackNeedsYes);
@@ -157,21 +295,211 @@ impl Command {
             println!();
         }
         let result = on
-            .apply(&file, &plan, |change| {
-                if !json {
-                    println!("{} {}", past(change.action), title(&change.item));
-                }
-                done.push(change.clone());
-            })
+            .apply_release_watching(
+                &file,
+                &plan,
+                &choices,
+                |change| {
+                    if !json && !on.supports_releases() {
+                        println!("{} {}", past(change.action), title(&change.item));
+                    }
+                    done.push(change.clone());
+                },
+                |event| {
+                    if !json {
+                        show_progress(event, |item| {
+                            plan.steps
+                                .iter()
+                                .find(|step| step.kind == item.kind && step.name == item.name)
+                                .map(|step| step.action)
+                        });
+                    }
+                },
+            )
             .await;
         if json {
-            print(report(&plan, &done, result.is_ok()));
+            let mut shown = report(&plan, &done, result.is_ok());
+            shown["plan"] = plan_json;
+            if let Ok(Some(release)) = &result {
+                shown["release"] = release.clone();
+            }
+            print(shown);
         } else if result.is_ok() {
+            if let Ok(Some(release)) = &result {
+                println!("{}", release_text(release));
+            }
             print!("{}", unpublished(&file, &done, organisation, project));
         }
         result.map_err(Failure::from)?;
         Ok(None)
     }
+}
+
+fn named_list(value: &Value) -> Vec<String> {
+    value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(safe)
+        .collect()
+}
+
+fn show_release_capacity(risks: &[String], unknown: &[String]) {
+    for name in risks {
+        eprintln!(
+            "Service {} may wait for room. Any existing copies keep serving while it waits.",
+            safe(name)
+        );
+    }
+    for name in unknown {
+        eprintln!(
+            "Canaveral has no host capacity report for service {}. Room is unknown.",
+            safe(name)
+        );
+    }
+}
+
+const REPLACE_RELEASE: &str =
+    "Use stack apply with a corrected file or stack rollback to replace this release.";
+
+fn pending_text(pending: &Value) -> Option<String> {
+    let name = pending["name"].as_str().map(safe);
+    let message = match pending["reason"].as_str()? {
+        "starting_step" => "Waiting for control to start the next step.",
+        "stopping_copies" => "Waiting for the previous copies to stop.",
+        "moving_volume" => "Waiting for the previous writer to release its volume.",
+        "pulling_images" => "Waiting for a node to download the container images.",
+        "starting_copy" => "Waiting for the next copy to start.",
+        "readiness" => "Waiting for copies to stay healthy.",
+        "extra_capacity" => "Waiting for room for the next copy.",
+        "removal" => "Waiting for removal to finish.",
+        "restoring" => "Waiting for the earlier settings to be restored.",
+        _ => return None,
+    };
+    Some(name.map_or_else(|| message.to_owned(), |name| format!("{name}: {message}")))
+}
+
+fn show_progress(event: ReleaseEvent<'_>, action: impl FnOnce(&Item) -> Option<Action>) {
+    match event {
+        ReleaseEvent::Reconnecting { number } => {
+            eprintln!("Waiting to reconnect to Canaveral. Control is tracking release {number}.");
+        }
+        ReleaseEvent::Waiting(pending) => {
+            if let Some(message) = pending_text(pending) {
+                println!("{message} {REPLACE_RELEASE}");
+            }
+        }
+        ReleaseEvent::Step(step) => {
+            let item = Item {
+                kind: match step["kind"].as_str() {
+                    Some("route") => Kind::Route,
+                    Some("volume") => Kind::Volume,
+                    _ => Kind::Service,
+                },
+                name: step["service"].as_str().unwrap_or_default().to_owned(),
+            };
+            let change = action(&item);
+            let noun = title(&item);
+            match step["action"].as_str() {
+                Some("started") => match change {
+                    Some(Action::Create) => println!("Created {noun}. Waiting for readiness."),
+                    Some(Action::Update) => println!("Updating {noun}. Waiting for readiness."),
+                    _ => println!("Started {noun}. Waiting for readiness."),
+                },
+                Some("installed") if item.kind == Kind::Service => println!("Ready {noun}"),
+                Some("installed") => println!("{} {noun}", past(change.unwrap_or(Action::Update))),
+                Some("removed") => println!("Removed {noun}"),
+                Some("deletion_pending") => println!("{noun} still has to be deleted"),
+                Some("parking") => println!("Stopping {noun} to hand over its volume"),
+                Some("waiting_for_room") => println!("{noun}: waiting for room for the next copy"),
+                Some("restoring") => println!("Restoring {noun}"),
+                Some("restored") => println!("Restored {noun}"),
+                _ => {}
+            }
+        }
+    }
+}
+
+fn release_text(release: &Value) -> String {
+    let number = release["number"].as_u64().unwrap_or_default();
+    let actor = &release["createdBy"];
+    let by = actor["displayName"]
+        .as_str()
+        .or_else(|| actor["accountId"].as_str())
+        .unwrap_or("unknown");
+    let at = release["createdAt"].as_u64().unwrap_or_default();
+    let result = &release["result"];
+    let state = match result["state"].as_str() {
+        Some("installed") if release["current"] == true => "current".to_owned(),
+        Some("installed") => "installed".to_owned(),
+        Some("replaced") => format!(
+            "replaced by {} with release {}",
+            safe(
+                result["by"]["displayName"]
+                    .as_str()
+                    .or_else(|| result["by"]["keyId"].as_str())
+                    .unwrap_or("another installer")
+            ),
+            result["number"],
+        ),
+        Some("stopped") => format!(
+            "stopped at {} ({})",
+            safe(result["service"].as_str().unwrap_or("unknown")),
+            safe(result["reason"].as_str().unwrap_or("unknown")),
+        ),
+        _ => "installing".to_owned(),
+    };
+    let when = super::render::moment(at);
+    let mut text = format!("Release {number} · {} · {when} · {state}", safe(by));
+    if let Some(message) = pending_text(&release["pending"]) {
+        if result["state"] == "installing" {
+            let _ = write!(text, "\n  {message} {REPLACE_RELEASE}");
+        } else {
+            let _ = write!(text, "\n  Last wait: {message}");
+        }
+    }
+    if number == 0 {
+        text.push_str("\n  Before the first release");
+    }
+    if let Some(source) = release["restoredFrom"].as_u64() {
+        let _ = write!(text, "\n  Restores release {source}");
+    }
+    let steps = release["steps"].as_array().into_iter().flatten();
+    for (action, label) in [("installed", "Installed"), ("removed", "Removed")] {
+        let names = steps
+            .clone()
+            .filter(|step| step["action"] == action)
+            .filter_map(|step| step["service"].as_str())
+            .map(safe)
+            .collect::<Vec<_>>();
+        if !names.is_empty() {
+            let _ = write!(text, "\n  {label} {}", names.join(", "));
+        }
+    }
+    for step in steps.filter(|step| step["action"] == "deletion_pending") {
+        if let Some(name) = step["service"].as_str() {
+            let _ = write!(text, "\n  Volume {} still has to be deleted.", safe(name));
+        }
+    }
+    let kept: Vec<_> = release["keptServices"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(safe)
+        .collect();
+    if !kept.is_empty() {
+        let _ = write!(text, "\n  Left running {}", kept.join(", "));
+    }
+    if let Some(error) = result["recoveryError"].as_str() {
+        let _ = write!(
+            text,
+            "\n  Restoring the earlier settings failed ({})",
+            safe(error)
+        );
+    }
+    text
 }
 
 /// What a person has to agree to before a plan is carried out.
@@ -291,30 +619,59 @@ fn unpublished(file: &File, done: &[Done], organisation: Uuid, project: Uuid) ->
     text
 }
 
+fn rollback_failure(error: ApplyError, to: Option<u64>) -> Failure {
+    let no_earlier_release = to.is_none()
+        && matches!(&error.cause, ApplyFailure::Api(error) if error.code() == Some(&ErrorCode::NotFound));
+    let mut failure = Failure::from(error);
+    if let Failure::StackStopped { retry, .. } = &mut failure {
+        *retry = !no_earlier_release;
+    }
+    failure
+}
+
 impl From<ApplyError> for Failure {
     fn from(error: ApplyError) -> Self {
         let (reason, cause) = match error.cause {
             ApplyFailure::Refused => ("the plan does not fit the file".into(), None),
             ApplyFailure::Changed => ("somebody changed it after the plan was made".into(), None),
             ApplyFailure::StillInUse => ("a machine still uses it".into(), None),
-            ApplyFailure::Api(error) => {
-                let reason = match &error {
+            ApplyFailure::ReleaseStopped { number, reason } => (
+                format!("release {number} stopped ({})", safe(&reason)),
+                None,
+            ),
+            ApplyFailure::Api(api_error) => {
+                let reason = match &api_error {
                     Error::Api(refused) => {
                         let problem = &refused.problem;
-                        let title = problem.title.as_deref().unwrap_or("it was refused");
+                        let title = problem
+                            .detail
+                            .as_deref()
+                            .or(problem.title.as_deref())
+                            .unwrap_or("it was refused");
                         format!("{} ({})", safe(title), problem.code)
                     }
-                    Error::UncertainMutation(_) | Error::Transport(_) => {
-                        "Canaveral did not confirm the change".into()
+                    Error::UncertainMutation(_) => {
+                        let hint = format!("Canaveral did not confirm the change. Use stack releases {} to find it and stack watch {} NUMBER to follow it", safe(&error.item.name), safe(&error.item.name));
+                        return Self::StackStopped {
+                            item: title(&error.item),
+                            reason: hint,
+                            retry: true,
+                            remove: None,
+                            delete: None,
+                            down: false,
+                            cause: None,
+                        };
                     }
+                    Error::Transport(_) => "Canaveral did not confirm the change".into(),
                     other => other.to_string(),
                 };
-                (reason, Some(Box::new(Self::from(error))))
+                (reason, Some(Box::new(Self::from(api_error))))
             }
         };
         Self::StackStopped {
             item: title(&error.item),
             reason,
+            retry: true,
             remove: (error.released == Some(Finish::ByName)).then(|| {
                 let Item { kind, name } = &error.item;
                 match kind {
@@ -376,7 +733,7 @@ impl fmt::Display for Text<'_> {
             if step.stops {
                 writeln!(
                     out,
-                    "    stops while it changes, because its size or architecture is different"
+                    "    stops while it changes, because its placement, ports or volume attachment changes"
                 )?;
             }
             for name in &step.lost_volumes {
@@ -491,6 +848,22 @@ mod tests {
 
     const PROJECT: Uuid = Uuid::from_u128(2);
     const DIGEST: &str = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn release_history_names_the_author_date_result_and_completed_changes() {
+        let release = json!({
+            "number": 2, "createdBy": {"displayName": "Project admin"},
+            "createdAt": 1735689600, "restoredFrom": 1,
+            "changedServices": ["api", "web", "worker"],
+            "keptServices": ["mailer"],
+            "result": {"state": "stopped", "service": "web", "reason": "unavailable"},
+            "steps": [{"service": "api", "action": "installed"}],
+        });
+        assert_eq!(
+            release_text(&release),
+            "Release 2 · Project admin · 2025-01-01 00:00:00 UTC · stopped at web (unavailable)\n  Restores release 1\n  Installed api\n  Left running mailer"
+        );
+    }
 
     fn shop() -> String {
         format!(

@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::testing::compute::vm_spec;
+use crate::{StackReleaseAction, StackReleaseResult};
 use canaveral_domain_cluster::{
     LevelId, LevelKind, WaitReason, WaitingWork, WorkKind, WorkQueue, CRITICAL, HIGH, LOW, NORMAL,
 };
@@ -1331,4 +1332,232 @@ fn extras_for_one_service_slot_use_its_priority_once() {
             }
         }
     }
+}
+
+#[test]
+fn a_stack_release_waits_for_a_priority_stopped_copy_to_have_room() {
+    use super::stack_releases as stack;
+    use canaveral_domain_cluster::{GivesWay, PriorityInterruption, PriorityLevels};
+
+    for rolling_back in [false, true] {
+        let mut cluster = moves::Cluster::new(&[HOST], 2);
+        let service = cluster.service();
+        let project = service.collection.project().unwrap();
+        let owner = cluster.owner;
+        report_features(&mut cluster.tx, HOST, &[SERVICE_IMAGE_FEATURE]);
+        budget(&mut cluster.tx, 96);
+        let base = permanent::row(&cluster.tx, service).ok().unwrap().spec;
+        let (first, _) = stack::release_spec(base.clone(), "first", false);
+        let (second, _) = stack::release_spec(base.clone(), "second", false);
+        let (third, _) = stack::release_spec(base, "third", false);
+        let install = |cluster: &mut moves::Cluster, spec, intent| {
+            stack::release(stack::send(
+                cluster,
+                stack::apply_target(service.id, spec, intent),
+            ))
+        };
+        for (spec, intent) in [(first.clone(), 32_000), (second, 32_001)] {
+            let started = install(&mut cluster, spec, intent);
+            assert_eq!(
+                stack::drive_pinned_release(&mut cluster, started).result,
+                StackReleaseResult::Installed
+            );
+        }
+
+        let mut levels = PriorityLevels::default();
+        let level = levels.rank(NORMAL).unwrap();
+        levels.levels[level].gives_way = GivesWay::Stop;
+        cluster
+            .tx
+            .put(
+                RecordKey::PriorityLevels,
+                Record::Resource(Resource::PriorityLevels(Box::new(levels))),
+            )
+            .unwrap();
+        assert_eq!(
+            cluster.command(
+                owner,
+                None,
+                choose(project, LevelKind::App, service.id, Some(NORMAL))
+            ),
+            Applied::Empty
+        );
+        let challenger = second_app(&mut cluster.tx, owner, service, 20);
+        pin(&mut cluster.tx, challenger);
+        budget(&mut cluster.tx, 74);
+        attest(&mut cluster.tx, HOST);
+        let hold = schedule_permanent(&mut cluster.tx, challenger, 32_002).unwrap();
+        assert_eq!(hold.node_id, HOST.node_id);
+        for _ in 0..6 {
+            cluster.tick(2);
+            cluster.control();
+            cluster.hosts();
+        }
+        assert_eq!(cluster.serving(service).len(), 1);
+        assert_eq!(cluster.serving(challenger).len(), 1);
+        assert!(work(&cluster.tx, owner, project)
+            .waiting
+            .iter()
+            .any(|copy| {
+                copy.work.id == Some(service.id)
+                    && copy.priority_interruption == Some(PriorityInterruption::Stopped)
+            }));
+
+        let wanted = if rolling_back { first } else { third };
+        let mut release = if rolling_back {
+            stack::release(stack::send(
+                &mut cluster,
+                StackReleaseAction::RollBack {
+                    to: None,
+                    remove: false,
+                    preview: false,
+                    confirm: true,
+                },
+            ))
+        } else {
+            install(&mut cluster, wanted.clone(), 32_003)
+        };
+        for _ in 0..12 {
+            release = stack::step(&mut cluster, &release);
+            assert!(
+                matches!(release.result, StackReleaseResult::Installing { .. }),
+                "{release:?}"
+            );
+            stack::resolve_fixture_images(&mut cluster);
+            cluster.tick(4);
+            cluster.control();
+            cluster.hosts();
+            assert_eq!(cluster.serving(service).len(), 1);
+            assert_eq!(cluster.serving(challenger).len(), 1);
+        }
+
+        budget(&mut cluster.tx, 136);
+        assert_eq!(
+            stack::drive_pinned_release(&mut cluster, release).result,
+            StackReleaseResult::Installed
+        );
+        assert_eq!(cluster.serving(service).len(), 2);
+        assert_eq!(cluster.serving(challenger).len(), 1);
+        assert_eq!(
+            permanent::row(&cluster.tx, service).ok().unwrap().spec,
+            wanted
+        );
+    }
+}
+
+#[test]
+fn a_stack_replacement_copy_only_pauses_the_sandbox_it_needs() {
+    use super::stack_releases as stack;
+
+    let hosts = [HOST, SECOND, THIRD];
+    let mut cluster = moves::Cluster::new(&hosts, 2);
+    let owner = cluster.owner;
+    let service = cluster.service();
+    let project = service.collection.project().unwrap();
+    for host in hosts {
+        report_features(&mut cluster.tx, host, &[SERVICE_IMAGE_FEATURE]);
+        cluster.resize(host, 96);
+    }
+    let base = permanent::row(&cluster.tx, service).ok().unwrap().spec;
+    let (first, _) = stack::release_spec(base.clone(), "first", false);
+    let began = stack::release(stack::send(
+        &mut cluster,
+        stack::apply_target(service.id, first, 32_010),
+    ));
+    assert_eq!(
+        stack::drive_pinned_release(&mut cluster, began).result,
+        StackReleaseResult::Installed
+    );
+
+    let placements = cluster.serving(service);
+    let spare = hosts
+        .into_iter()
+        .find(|host| placements.iter().all(|(_, used)| used != host))
+        .unwrap();
+    for host in hosts.into_iter().filter(|host| *host != spare) {
+        cluster.resize(host, 32 * cluster.reserved(host) as u64);
+    }
+    let offer = sandbox_offer(&mut cluster.tx, spare, 2);
+    report_features(&mut cluster.tx, spare, &[SERVICE_IMAGE_FEATURE]);
+    attest(&mut cluster.tx, spare);
+    let (target, _) = stack::release_spec(base, "next", false);
+    let began = stack::release(stack::send(
+        &mut cluster,
+        stack::apply_target(service.id, target, 32_018),
+    ));
+    let waiting = stack::step(&mut cluster, &began);
+    stack::resolve_fixture_images(&mut cluster);
+    let next = cluster.next_move(service).unwrap();
+    assert!(matches!(next, ServiceMove::StartNew { .. }));
+    cluster.step(RemotePlacement::Move {
+        object: service,
+        next,
+    });
+    // Both sandbox admissions take the spare room before the replacement is placed.
+    let first = start_sandbox(&mut cluster.tx, owner, project, 32_012, NORMAL, &offer);
+    let second = start_sandbox(&mut cluster.tx, owner, project, 32_015, NORMAL, &offer);
+    let replica = *cluster.moves().standins.keys().next().unwrap();
+    attest(&mut cluster.tx, spare);
+    let hold = schedule_permanent_slot(&mut cluster.tx, service, replica, 32_019).unwrap();
+    let [notice] = hold.notices.as_slice() else {
+        panic!("the replacement needs one returned slot: {hold:?}")
+    };
+    assert_eq!(hold.node_id, spare.node_id);
+    let (paused, untouched) = if notice.request_id == first.id {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    assert_eq!(notice.request_id, paused.id);
+    assert_eq!(
+        sandbox_row(&cluster.tx, &untouched).state,
+        EphemeralState::Ready
+    );
+    loop {
+        let clock = maintenance::clock(&cluster.tx).unwrap().at;
+        if clock >= notice.deadline {
+            break;
+        }
+        cluster.tick(u8::try_from((notice.deadline - clock).min(4)).unwrap());
+        cluster.hosts();
+    }
+    environment::maintain(&mut cluster.tx, notice.deadline).unwrap();
+    assert_eq!(
+        sandbox_row(&cluster.tx, &paused).state,
+        EphemeralState::Pausing
+    );
+    assert_eq!(
+        sandbox_row(&cluster.tx, &untouched).state,
+        EphemeralState::Ready
+    );
+    assert!(matches!(
+        waiting.result,
+        StackReleaseResult::Installing { .. }
+    ));
+    assert_eq!(cluster.serving(service).len(), 2);
+    let returned = at_committed_clock(
+        &mut cluster.tx,
+        command(
+            Actor::Node(spare),
+            32_020,
+            None,
+            Mutation::PausedEphemeral {
+                project,
+                request_id: notice.request_id,
+                generation: notice.generation,
+                lease_id: notice.lease_id,
+                files_missing: false,
+            },
+        ),
+    );
+    assert!(
+        matches!(returned, Applied::Resource(Resource::Ephemeral(value)) if value.state == EphemeralState::Resuming)
+    );
+    assert_eq!(
+        stack::drive_pinned_release(&mut cluster, waiting).result,
+        StackReleaseResult::Installed
+    );
+    let still_ready = sandbox_row(&cluster.tx, &untouched);
+    assert_eq!(still_ready.state, EphemeralState::Ready);
+    assert_eq!(still_ready.lease, untouched.lease);
 }

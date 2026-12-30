@@ -330,6 +330,12 @@ pub enum ErrorCode {
     RecoveryKeyNonceUsed,
     /// `recovery_key_signature_invalid`
     RecoveryKeySignatureInvalid,
+    /// `release_no_progress`
+    ReleaseNoProgress,
+    /// `release_no_room`
+    ReleaseNoRoom,
+    /// `release_service_unready`
+    ReleaseServiceUnready,
     /// `renewal_leader_off`
     RenewalLeaderOff,
     /// `renewal_promises_draining`
@@ -356,6 +362,8 @@ pub enum ErrorCode {
     SecretsSingleControl,
     /// `service_clock_unavailable`
     ServiceClockUnavailable,
+    /// `service_release_requires_stop`
+    ServiceReleaseRequiresStop,
     /// `service_version_not_kept`
     ServiceVersionNotKept,
     /// `service_version_volume_missing`
@@ -376,6 +384,8 @@ pub enum ErrorCode {
     SharedWebListenerRequired,
     /// `ssh_host_key_changed`
     SshHostKeyChanged,
+    /// `stack_history_full`
+    StackHistoryFull,
     /// `stale_incarnation`
     StaleIncarnation,
     /// `system_image_in_use`
@@ -448,6 +458,8 @@ pub enum ErrorCode {
     VolumeSnapshotNotReady,
     /// `volume_snapshot_unsupported`
     VolumeSnapshotUnsupported,
+    /// `volume_swap_unsupported`
+    VolumeSwapUnsupported,
     /// `volume_topology_unsupported`
     VolumeTopologyUnsupported,
     /// `volume_writer_busy`
@@ -621,6 +633,9 @@ impl ErrorCode {
         Self::ReceiptQuotaExceeded,
         Self::RecoveryKeyNonceUsed,
         Self::RecoveryKeySignatureInvalid,
+        Self::ReleaseNoProgress,
+        Self::ReleaseNoRoom,
+        Self::ReleaseServiceUnready,
         Self::RenewalLeaderOff,
         Self::RenewalPromisesDraining,
         Self::RenewalVoterModeUnknown,
@@ -634,6 +649,7 @@ impl ErrorCode {
         Self::SecretsKeyUnavailable,
         Self::SecretsSingleControl,
         Self::ServiceClockUnavailable,
+        Self::ServiceReleaseRequiresStop,
         Self::ServiceVersionNotKept,
         Self::ServiceVersionVolumeMissing,
         Self::SettingLevel,
@@ -644,6 +660,7 @@ impl ErrorCode {
         Self::SharedWebListenerInUse,
         Self::SharedWebListenerRequired,
         Self::SshHostKeyChanged,
+        Self::StackHistoryFull,
         Self::StaleIncarnation,
         Self::SystemImageInUse,
         Self::SystemImageQuota,
@@ -680,6 +697,7 @@ impl ErrorCode {
         Self::VolumeSnapshotInUse,
         Self::VolumeSnapshotNotReady,
         Self::VolumeSnapshotUnsupported,
+        Self::VolumeSwapUnsupported,
         Self::VolumeTopologyUnsupported,
         Self::VolumeWriterBusy,
         Self::VoterRequired,
@@ -848,6 +866,9 @@ impl ErrorCode {
             Self::ReceiptQuotaExceeded => "receipt_quota_exceeded",
             Self::RecoveryKeyNonceUsed => "recovery_key_nonce_used",
             Self::RecoveryKeySignatureInvalid => "recovery_key_signature_invalid",
+            Self::ReleaseNoProgress => "release_no_progress",
+            Self::ReleaseNoRoom => "release_no_room",
+            Self::ReleaseServiceUnready => "release_service_unready",
             Self::RenewalLeaderOff => "renewal_leader_off",
             Self::RenewalPromisesDraining => "renewal_promises_draining",
             Self::RenewalVoterModeUnknown => "renewal_voter_mode_unknown",
@@ -861,6 +882,7 @@ impl ErrorCode {
             Self::SecretsKeyUnavailable => "secrets_key_unavailable",
             Self::SecretsSingleControl => "secrets_single_control",
             Self::ServiceClockUnavailable => "service_clock_unavailable",
+            Self::ServiceReleaseRequiresStop => "service_release_requires_stop",
             Self::ServiceVersionNotKept => "service_version_not_kept",
             Self::ServiceVersionVolumeMissing => "service_version_volume_missing",
             Self::SettingLevel => "setting_level",
@@ -871,6 +893,7 @@ impl ErrorCode {
             Self::SharedWebListenerInUse => "shared_web_listener_in_use",
             Self::SharedWebListenerRequired => "shared_web_listener_required",
             Self::SshHostKeyChanged => "ssh_host_key_changed",
+            Self::StackHistoryFull => "stack_history_full",
             Self::StaleIncarnation => "stale_incarnation",
             Self::SystemImageInUse => "system_image_in_use",
             Self::SystemImageQuota => "system_image_quota",
@@ -907,6 +930,7 @@ impl ErrorCode {
             Self::VolumeSnapshotInUse => "volume_snapshot_in_use",
             Self::VolumeSnapshotNotReady => "volume_snapshot_not_ready",
             Self::VolumeSnapshotUnsupported => "volume_snapshot_unsupported",
+            Self::VolumeSwapUnsupported => "volume_swap_unsupported",
             Self::VolumeTopologyUnsupported => "volume_topology_unsupported",
             Self::VolumeWriterBusy => "volume_writer_busy",
             Self::VoterRequired => "voter_required",
@@ -1078,6 +1102,9 @@ impl From<&str> for ErrorCode {
             "receipt_quota_exceeded" => Self::ReceiptQuotaExceeded,
             "recovery_key_nonce_used" => Self::RecoveryKeyNonceUsed,
             "recovery_key_signature_invalid" => Self::RecoveryKeySignatureInvalid,
+            "release_no_progress" => Self::ReleaseNoProgress,
+            "release_no_room" => Self::ReleaseNoRoom,
+            "release_service_unready" => Self::ReleaseServiceUnready,
             "renewal_leader_off" => Self::RenewalLeaderOff,
             "renewal_promises_draining" => Self::RenewalPromisesDraining,
             "renewal_voter_mode_unknown" => Self::RenewalVoterModeUnknown,
@@ -1091,6 +1118,7 @@ impl From<&str> for ErrorCode {
             "secrets_key_unavailable" => Self::SecretsKeyUnavailable,
             "secrets_single_control" => Self::SecretsSingleControl,
             "service_clock_unavailable" => Self::ServiceClockUnavailable,
+            "service_release_requires_stop" => Self::ServiceReleaseRequiresStop,
             "service_version_not_kept" => Self::ServiceVersionNotKept,
             "service_version_volume_missing" => Self::ServiceVersionVolumeMissing,
             "setting_level" => Self::SettingLevel,
@@ -1101,6 +1129,7 @@ impl From<&str> for ErrorCode {
             "shared_web_listener_in_use" => Self::SharedWebListenerInUse,
             "shared_web_listener_required" => Self::SharedWebListenerRequired,
             "ssh_host_key_changed" => Self::SshHostKeyChanged,
+            "stack_history_full" => Self::StackHistoryFull,
             "stale_incarnation" => Self::StaleIncarnation,
             "system_image_in_use" => Self::SystemImageInUse,
             "system_image_quota" => Self::SystemImageQuota,
@@ -1137,6 +1166,7 @@ impl From<&str> for ErrorCode {
             "volume_snapshot_in_use" => Self::VolumeSnapshotInUse,
             "volume_snapshot_not_ready" => Self::VolumeSnapshotNotReady,
             "volume_snapshot_unsupported" => Self::VolumeSnapshotUnsupported,
+            "volume_swap_unsupported" => Self::VolumeSwapUnsupported,
             "volume_topology_unsupported" => Self::VolumeTopologyUnsupported,
             "volume_writer_busy" => Self::VolumeWriterBusy,
             "voter_required" => Self::VoterRequired,

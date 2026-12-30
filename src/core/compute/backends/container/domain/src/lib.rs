@@ -82,11 +82,18 @@ pub struct HealthCheck {
     /// Ask this path over HTTP and expect a 2xx answer. Absent only connects.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
+    /// Grace period before a release counts missed startup probes.
+    #[serde(default, skip_serializing_if = "zero_seconds")]
+    pub start_period_seconds: u16,
     pub interval_seconds: u16,
     pub timeout_seconds: u16,
     pub failure_threshold: u8,
     #[serde(default = "probe_success_threshold")]
     pub success_threshold: u8,
+}
+
+const fn zero_seconds(seconds: &u16) -> bool {
+    *seconds == 0
 }
 
 const fn probe_success_threshold() -> u8 {
@@ -588,6 +595,7 @@ impl ServiceSpec {
                 && container.health_check.as_ref().is_none_or(|check| {
                     (1..=3600).contains(&check.interval_seconds)
                         && (1..=check.interval_seconds).contains(&check.timeout_seconds)
+                        && check.start_period_seconds <= 3600
                         && (1..=20).contains(&check.failure_threshold)
                         && (1..=20).contains(&check.success_threshold)
                         && container.ports.iter().any(|port| port.name == check.port)

@@ -20,6 +20,7 @@ mod recovery_approval;
 mod recovery_key;
 mod remote_service;
 mod service_history;
+mod stack_release;
 mod store;
 mod wire;
 
@@ -189,6 +190,7 @@ pub use service_history::{
     KeptServiceVersion, ServiceChange, ServiceChangeActor, ServiceHistory, ServiceVersion,
     ServiceVersions, MAX_SERVICE_VERSIONS,
 };
+pub use stack_release::*;
 pub use store::LocalVolumeCursor;
 pub use store::MAX_OPEN_PERMITS;
 pub use store::{

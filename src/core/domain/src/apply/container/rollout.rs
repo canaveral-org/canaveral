@@ -145,6 +145,18 @@ fn one_by_one(
     earlier: &PermanentResource,
     value: &PermanentResource,
 ) -> StorageResult<bool> {
+    Ok(earlier.spec.replica_count() > 1
+        && value.spec.replica_count() > 1
+        && earlier.spec.volume_ids().is_empty()
+        && value.spec.volume_ids().is_empty()
+        && compatible_service_ports(&earlier.spec, &value.spec)
+        && permanent::protection(reader, object)? == PermanentProtection::Local)
+}
+
+pub(in crate::apply) fn compatible_service_ports(
+    earlier: &PermanentSpec,
+    next: &PermanentSpec,
+) -> bool {
     let ports = |spec: &PermanentSpec| match &spec.workload {
         PermanentConfig::Service(service) => service
             .containers
@@ -154,12 +166,7 @@ fn one_by_one(
             .collect::<Vec<_>>(),
         _ => Vec::new(),
     };
-    Ok(earlier.spec.replica_count() > 1
-        && value.spec.replica_count() > 1
-        && earlier.spec.volume_ids().is_empty()
-        && value.spec.volume_ids().is_empty()
-        && ports(&earlier.spec) == ports(&value.spec)
-        && permanent::protection(reader, object)? == PermanentProtection::Local)
+    ports(earlier) == ports(next)
 }
 
 fn first_copy_unproven(spec: &PermanentSpec) -> ServiceRollout {

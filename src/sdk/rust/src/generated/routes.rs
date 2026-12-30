@@ -1848,6 +1848,26 @@ pub(crate) const CHANGE_PROJECT_SETTING: Route = Route {
     body: true,
 };
 
+/// `listStackReleases`: `GET /organisations/{organisationId}/projects/{projectId}/stack-releases`
+pub(crate) const LIST_STACK_RELEASES: Route = Route {
+    operation_id: "listStackReleases",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/stack-releases",
+    query: &["name"],
+    versioned: false,
+    body: false,
+};
+
+/// `installStackRelease`: `POST /organisations/{organisationId}/projects/{projectId}/stack-releases`
+pub(crate) const INSTALL_STACK_RELEASE: Route = Route {
+    operation_id: "installStackRelease",
+    method: "POST",
+    path: "/organisations/{organisationId}/projects/{projectId}/stack-releases",
+    query: &[],
+    versioned: false,
+    body: true,
+};
+
 /// `listSystemImages`: `GET /organisations/{organisationId}/projects/{projectId}/system-images`
 pub(crate) const LIST_SYSTEM_IMAGES: Route = Route {
     operation_id: "listSystemImages",
@@ -2444,6 +2464,8 @@ pub(crate) const ROUTES: &[Route] = &[
     LIST_PROJECT_SETTING_CHANGES,
     LIST_PROJECT_SETTINGS,
     CHANGE_PROJECT_SETTING,
+    LIST_STACK_RELEASES,
+    INSTALL_STACK_RELEASE,
     LIST_SYSTEM_IMAGES,
     ADD_SYSTEM_IMAGE,
     REMOVE_SYSTEM_IMAGE,

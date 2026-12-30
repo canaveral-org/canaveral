@@ -10,6 +10,8 @@ mod apps;
 pub(crate) mod compose;
 pub(crate) mod compute;
 mod container;
+#[cfg(feature = "testing")]
+pub(crate) use container::write_fixture_health;
 use storage::{database, own_images, secrets};
 mod endpoint_projection;
 mod environment;
@@ -26,6 +28,7 @@ mod ports;
 mod project_endpoints;
 mod project_network;
 pub(crate) mod scope;
+mod stack_releases;
 use ports::{CapacityReservations as _, NodeFacts as _};
 pub(crate) use scope::{OwnedKey, Owner, OwnerView, Staged};
 mod storage;
@@ -174,6 +177,8 @@ pub enum RecordKey {
     ServiceRestartStreak(Object, u16),
     ServiceMoves(Object),
     ServiceRollout(Object),
+    StackReleaseHistory(ProjectScope, Uuid),
+    StackReleasePlan(ProjectScope, Uuid),
     PermanentProtection(Object),
     PermanentExecutionFence(Version),
     AssignmentRevision(Uuid),
@@ -491,6 +496,10 @@ pub enum Record {
     },
     ServiceMoves(ServiceMoves),
     ServiceRollout(ServiceRollout),
+    StackReleaseHistory(crate::StackReleaseHistory),
+    StackReleaseActive(Box<crate::StackReleaseActive>),
+    StackReleasePlan(crate::StackReleaseWork),
+    StackReleaseIndex,
     PermanentWork(PermanentWork),
     PermanentCleanupRun {
         run: PermanentRun,
@@ -742,6 +751,8 @@ impl CollectionAccess for Collection {
             Self::PermanentLive { .. }
             | Self::PermanentRuns { .. }
             | Self::PermanentReconcile
+            | Self::ActiveStackReleases
+            | Self::ProjectStackReleases { .. }
             | Self::HostnameReconcile => return Action::Internal,
             Self::Ephemeral { .. } => route(OperationId::GetEphemeral),
             Self::EphemeralWaiting
@@ -787,6 +798,8 @@ impl CollectionAccess for Collection {
             Self::PermanentLive { .. }
             | Self::PermanentRuns { .. }
             | Self::PermanentReconcile
+            | Self::ActiveStackReleases
+            | Self::ProjectStackReleases { .. }
             | Self::HostnameReconcile => return Action::Internal,
             Self::Ephemeral { .. } => route(OperationId::ListEphemeral),
             Self::EphemeralWaiting
@@ -1616,6 +1629,10 @@ fn settle(tx: &impl Reader, command: &CommandV2, rules: ProjectRules) -> Decisio
             update: PermanentRunUpdate::Observe(_),
             ..
         } | Mutation::ReportServiceProbe { .. }
+            | Mutation::StackRelease {
+                action: crate::StackReleaseAction::Advance { .. },
+                ..
+            }
     );
     if access.method.is_some() && operation.is_none() && !observation {
         return Err(ErrorCode::InvalidRequest.into());
@@ -1831,6 +1848,7 @@ fn apply_command(
     };
     hand_lease_generations(&mut plan, tx, identity)?;
     compose::apps::follow(&mut plan, tx, command.at)?;
+    stack_releases::follow_resources(&mut plan, tx, command.at)?;
     #[cfg(any(test, feature = "testing"))]
     scope::check_plan(&command.mutation, &plan.writes, &plan.ported);
     let changed = !plan.writes.is_empty() || !plan.events.is_empty();
@@ -2166,6 +2184,19 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
         QueryKind::ServiceVersions(object) => View::ServiceVersions(Box::new(
             container::history::versions(reader, identity, object)?,
         )),
+        QueryKind::ActiveStackReleases { after } => {
+            stack_releases::active(reader, identity, after)?
+        }
+        QueryKind::StackReleases { project, ref name } => View::StackReleases(Box::new(
+            stack_releases::list(reader, identity, project, name)?,
+        )),
+        QueryKind::StackReleasePreview {
+            project,
+            ref name,
+            ref action,
+        } => View::StackReleasePreview(Box::new(stack_releases::preview(
+            reader, identity, project, name, action, at,
+        )?)),
         QueryKind::ServicePlacement {
             object,
             replica,
@@ -2843,6 +2874,8 @@ fn list(
         | Collection::VolumeSnapshotWork { .. }
         | Collection::PermanentReconcile
         | Collection::HostnameReconcile
+        | Collection::ActiveStackReleases
+        | Collection::ProjectStackReleases { .. }
         | Collection::Secrets { .. }
         | Collection::OwnImages { .. }
         | Collection::PermanentRuns { .. } => None,

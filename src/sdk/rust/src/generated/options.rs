@@ -107,6 +107,11 @@ crate::operations::options! {
         /// With step, return only points that start at or after this moment.
         since: Option<u64> => "since",
     }
+    /// The query parameters of [`CanaveralClient::list_stack_releases`](crate::CanaveralClient::list_stack_releases).
+    #[derive(Default)]
+    ListStackReleasesOptions {
+        name: String => "name",
+    }
     /// The query parameters of [`CanaveralClient::preview_volume_move`](crate::CanaveralClient::preview_volume_move).
     #[derive(Default)]
     PreviewVolumeMoveOptions {

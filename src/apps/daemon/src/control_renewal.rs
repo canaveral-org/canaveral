@@ -240,6 +240,7 @@ impl ConsensusGate for ControlRenewalGate {
             || matches!(
                 body.mutation,
                 Mutation::RemotePlacement { .. }
+                    | Mutation::StackRelease { action: canaveral_domain::StackReleaseAction::Advance { .. }, .. }
                     // The voters that were asked to keep the key are the ones
                     // that this leader still has when it commits.
                     | Mutation::RegisterSecretsKey { .. }

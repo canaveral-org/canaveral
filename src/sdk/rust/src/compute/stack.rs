@@ -1,12 +1,11 @@
 //! Stack files against a project: read what runs, plan, and carry a plan out.
 //!
-//! Nothing about a run is stored. A run that stopped halfway is finished by
-//! the next one, because every resource names its stack and every ID follows
-//! from the stack and the name.
+//! A release keeps the service changes and their progress. Other changes
+//! resume from the resources and their stack managers.
 
 use crate::{
     collect_pages, ApiResponse, Body, Call, CanaveralClient, Error, ErrorCode,
-    InvalidResponseError, ListOptions,
+    InvalidResponseError, ListOptions, ListStackReleasesOptions,
 };
 pub use canaveral_stack::*;
 use serde_json::{json, Value};
@@ -26,6 +25,7 @@ pub struct StackProject {
     project: Uuid,
     pub live: Live,
     pub support: Support,
+    releases: bool,
 }
 
 /// One change that a run made.
@@ -34,8 +34,24 @@ pub struct Done {
     pub action: Action,
     pub item: Item,
     pub id: Uuid,
-    /// The resource as the API answered. Null after a removal.
+    /// The resource as the API answered, when available. Null after a removal.
     pub resource: Value,
+}
+
+/// A release step has committed, control is waiting, or the watch is reconnecting.
+#[derive(Clone, Copy, Debug)]
+pub enum ReleaseEvent<'a> {
+    Step(&'a Value),
+    Waiting(&'a Value),
+    Reconnecting { number: u64 },
+}
+
+/// Services whose placement is blocked or lacks a host capacity report.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ReleaseCapacity {
+    pub room_risks: Vec<String>,
+    pub room_unknown: Vec<String>,
 }
 
 /// Why a run stopped. Everything before `item` is done, and the next run
@@ -77,6 +93,11 @@ pub enum ApplyFailure {
     Changed,
     /// It could not change for two minutes, because hosts still use it.
     StillInUse,
+    /// The release stopped on this service.
+    ReleaseStopped {
+        number: u64,
+        reason: String,
+    },
     Api(Error),
 }
 
@@ -88,6 +109,9 @@ impl fmt::Display for ApplyError {
             ApplyFailure::Refused => out.write_str("the plan cannot be carried out"),
             ApplyFailure::Changed => out.write_str("it was changed after the plan was made"),
             ApplyFailure::StillInUse => out.write_str("a host still uses it"),
+            ApplyFailure::ReleaseStopped { number, reason } => {
+                write!(out, "release {number} stopped ({reason})")
+            }
             ApplyFailure::Api(error) => error.fmt(out),
         }
     }
@@ -117,6 +141,10 @@ impl CanaveralClient {
     ) -> Result<StackProject, Error> {
         let contract = self.get_open_api().untyped().send().await?;
         let support = Support::of(contract.json());
+        let releases = contract.json()["paths"]
+            ["/organisations/{organisationId}/projects/{projectId}/stack-releases"]["post"]
+            ["operationId"]
+            == "installStackRelease";
         let mut live = self.stack_live(organisation, project, support).await?;
         for route in &mut live.routes {
             route.published = self
@@ -129,6 +157,7 @@ impl CanaveralClient {
             project,
             live,
             support,
+            releases,
         })
     }
 
@@ -232,9 +261,43 @@ impl CanaveralClient {
 }
 
 impl StackProject {
+    /// Whether this installation supports recorded stack releases.
+    pub fn supports_releases(&self) -> bool {
+        self.releases
+    }
+
     /// What it takes to make the project match `file`.
     pub fn plan(&self, file: &File, choices: &Choices) -> Plan {
         canaveral_stack::plan(file, self.project, &self.live, self.support, choices)
+    }
+
+    /// A retry still uses the choices it originally made. A removal that
+    /// finished before the retry no longer has a row in the project.
+    pub async fn plan_apply(&self, file: &File, choices: &Choices) -> Result<Plan, Error> {
+        let mut plan = self.plan(file, choices);
+        if self.releases
+            && plan
+                .blockers
+                .iter()
+                .any(|blocker| blocker.reason == Reason::NothingToChoose)
+        {
+            let releases = self
+                .client
+                .stack_releases(self.organisation, self.project, &plan.stack)
+                .await?;
+            if same_intent(&releases[0], file, plan.stack_id, choices) {
+                plan.blockers
+                    .retain(|blocker| blocker.reason != Reason::NothingToChoose);
+                if plan.blockers.is_empty() {
+                    plan.state = if plan.steps.is_empty() {
+                        State::Matches
+                    } else {
+                        State::Ready
+                    };
+                }
+            }
+        }
+        Ok(plan)
     }
 
     /// Carry out a plan that [`StackProject::plan`] made for `file`. `done` is
@@ -245,7 +308,15 @@ impl StackProject {
         plan: &Plan,
         mut done: impl FnMut(&Done),
     ) -> Result<(), ApplyError> {
-        let mut run = Run {
+        let mut run = self.run(file, plan)?;
+        for step in &plan.steps {
+            done(&run.step(step).await?);
+        }
+        Ok(())
+    }
+
+    fn run<'a>(&'a self, file: &'a File, plan: &'a Plan) -> Result<Run<'a>, ApplyError> {
+        let run = Run {
             on: self,
             file,
             plan,
@@ -263,32 +334,379 @@ impl StackProject {
                 stopped: false,
             });
         }
-        for step in &plan.steps {
-            let mut left = Left::default();
-            let result = match step.action {
-                Action::Create => run.create(step).await,
-                Action::Update => run.update(step, &mut left).await,
-                Action::Remove => run.remove(step, &mut left.released).await,
-            };
-            let finish = || {
-                let id = step.id?;
-                let known = made_as(plan.stack_id, step.kind, &step.name, id);
-                Some(if known {
-                    Finish::ByName
-                } else {
-                    Finish::ById(id)
-                })
-            };
-            let change = result.map_err(|cause| ApplyError {
-                item: item(step),
-                cause,
-                released: left.released.then(finish).flatten(),
-                stopped: left.stopped,
-            })?;
-            done(&change);
-        }
-        Ok(())
+        Ok(run)
     }
+
+    /// Ask control whether a new or updated service would currently wait for room.
+    pub async fn release_capacity(
+        &self,
+        file: &File,
+        plan: &Plan,
+        choices: &Choices,
+    ) -> Result<ReleaseCapacity, ApplyError> {
+        if !self.releases
+            || !plan.ready()
+            || !plan.steps.iter().any(|step| {
+                step.kind == Kind::Service
+                    && (step.action == Action::Create
+                        || step.action == Action::Update
+                            && (step.stops || !step.changes.is_empty() || step.replaces.is_some()))
+            })
+        {
+            return Ok(ReleaseCapacity::default());
+        }
+        let mut run = self.run(file, plan)?;
+        let preview = run.submit_release(choices, true).await?;
+        serde_json::from_value(preview)
+            .map_err(|_| release_error(&plan.stack, invalid_release().into()))
+    }
+
+    /// Carry out a stack file using releases when the server supports them.
+    pub async fn apply_release(
+        &self,
+        file: &File,
+        plan: &Plan,
+        choices: &Choices,
+        done: impl FnMut(&Done),
+    ) -> Result<Option<Value>, ApplyError> {
+        self.apply_release_watching(file, plan, choices, done, |_| {})
+            .await
+    }
+
+    /// Submit the release once and report steps as control commits them.
+    pub async fn apply_release_watching(
+        &self,
+        file: &File,
+        plan: &Plan,
+        choices: &Choices,
+        mut done: impl FnMut(&Done),
+        progress: impl FnMut(ReleaseEvent<'_>),
+    ) -> Result<Option<Value>, ApplyError> {
+        if !self.releases {
+            return self.apply(file, plan, done).await.map(|()| None);
+        }
+        let mut run = self.run(file, plan)?;
+        let releases = self
+            .client
+            .stack_releases(self.organisation, self.project, &plan.stack)
+            .await
+            .map_err(|error| release_error(&plan.stack, error.into()))?;
+        let release = if same_intent(&releases[0], file, plan.stack_id, choices) {
+            releases[0].clone()
+        } else {
+            run.submit_release(choices, false).await?
+        };
+        if release.is_null() {
+            return Ok(None);
+        }
+        let release = self
+            .client
+            .follow_release(
+                self.organisation,
+                self.project,
+                &plan.stack,
+                release,
+                progress,
+            )
+            .await
+            .map_err(|error| release_error(&plan.stack, error.into()))?;
+        if let Some(error) = stopped_release(&release) {
+            return Err(error);
+        }
+        run.report_resources(&release, &mut done).await;
+        Ok(Some(release))
+    }
+}
+
+fn service_order(file: &File) -> Vec<&String> {
+    let mut names: Vec<_> = file.stack.services.keys().collect();
+    names.sort_by_key(|name| file.line(&format!("services.{name}")));
+    names
+}
+
+fn release_intent(file: &File, stack: Uuid, choices: &Choices) -> Uuid {
+    let names = service_order(file);
+    let wanted = format!("{:?}{names:?}{choices:?}", file.stack);
+    Uuid::new_v5(&stack, wanted.as_bytes())
+}
+
+fn same_intent(release: &Value, file: &File, stack: Uuid, choices: &Choices) -> bool {
+    release["result"]["state"] == "installing"
+        && release["intent"] == json!(release_intent(file, stack, choices))
+}
+
+fn release_error(name: &str, cause: ApplyFailure) -> ApplyError {
+    ApplyError {
+        item: Item {
+            kind: Kind::Service,
+            name: name.to_owned(),
+        },
+        cause,
+        released: None,
+        stopped: false,
+    }
+}
+
+fn stopped_release(release: &Value) -> Option<ApplyError> {
+    let result = &release["result"];
+    let number = release["number"].as_u64().unwrap_or_default();
+    let reason = match result["state"].as_str()? {
+        "replaced" => format!(
+            "replaced by {} with release {}",
+            result["by"]["displayName"]
+                .as_str()
+                .or_else(|| result["by"]["keyId"].as_str())
+                .unwrap_or("another installer"),
+            result["number"],
+        ),
+        "stopped" => {
+            let code = result["reason"].as_str().unwrap_or("unknown");
+            let mut reason = match code {
+                "permanent_management_conflict" => "the service changed after the plan was made; review it and use --overwrite to replace the change".to_owned(),
+                "release_no_progress" => "no progress for ten minutes".to_owned(),
+                "release_no_room" => "no room for the next copy after ten minutes".to_owned(),
+                _ => code.to_owned(),
+            };
+            if let Some(error) = result["recoveryError"].as_str() {
+                reason.push_str(&format!(
+                    ". Restoring the earlier settings failed ({error})"
+                ));
+            }
+            let steps = release["steps"].as_array().into_iter().flatten();
+            let services = release["services"].as_array().into_iter().flatten();
+            for member in services {
+                let Some(name) = member["name"].as_str() else {
+                    continue;
+                };
+                let action = steps
+                    .clone()
+                    .rev()
+                    .find(|step| {
+                        step["service"] == name
+                            && matches!(step["action"].as_str(), Some("installed" | "restored"))
+                    })
+                    .and_then(|step| step["action"].as_str());
+                let status = match action {
+                    Some("installed") => "updated",
+                    Some("restored") => "restored",
+                    _ if name == result["service"] => "stopped",
+                    _ => "untouched",
+                };
+                reason.push_str(&format!("; {name}: {status}"));
+            }
+            reason
+        }
+        _ => return None,
+    };
+    Some(release_error(
+        result["service"]
+            .as_str()
+            .or_else(|| release["stack"].as_str())
+            .unwrap_or_default(),
+        ApplyFailure::ReleaseStopped { number, reason },
+    ))
+}
+
+impl CanaveralClient {
+    pub async fn stack_releases(
+        &self,
+        organisation: Uuid,
+        project: Uuid,
+        name: &str,
+    ) -> Result<Value, Error> {
+        let response = self
+            .list_stack_releases(
+                organisation,
+                project,
+                ListStackReleasesOptions {
+                    name: name.to_owned(),
+                },
+            )
+            .untyped()
+            .send()
+            .await?
+            .data;
+        if response.is_array() {
+            Ok(response)
+        } else {
+            Err(invalid_release())
+        }
+    }
+
+    pub async fn rollback_stack(
+        &self,
+        organisation: Uuid,
+        project: Uuid,
+        name: &str,
+        to: Option<u64>,
+        remove: bool,
+    ) -> Result<Value, ApplyError> {
+        self.rollback_stack_watching(organisation, project, name, to, remove, false, |_| {})
+            .await
+    }
+
+    pub async fn preview_stack_rollback(
+        &self,
+        organisation: Uuid,
+        project: Uuid,
+        name: &str,
+        to: Option<u64>,
+        remove: bool,
+    ) -> Result<Value, ApplyError> {
+        self.release_step(
+            organisation,
+            project,
+            name,
+            json!({"kind": "roll_back", "remove": remove, "to": to, "preview": true}),
+        )
+        .await
+        .map_err(|error| release_error(name, error.into()))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn rollback_stack_watching(
+        &self,
+        organisation: Uuid,
+        project: Uuid,
+        name: &str,
+        to: Option<u64>,
+        remove: bool,
+        confirm: bool,
+        progress: impl FnMut(ReleaseEvent<'_>),
+    ) -> Result<Value, ApplyError> {
+        let mut action = json!({"kind": "roll_back", "remove": remove, "confirm": confirm});
+        if let Some(to) = to {
+            action["to"] = json!(to);
+        }
+        let release = self
+            .release_step(organisation, project, name, action)
+            .await
+            .map_err(|error| release_error(name, error.into()))?;
+        let release = self
+            .follow_release(organisation, project, name, release, progress)
+            .await
+            .map_err(|error| release_error(name, error.into()))?;
+        if let Some(error) = stopped_release(&release) {
+            return Err(error);
+        }
+        Ok(release)
+    }
+
+    async fn release_step(
+        &self,
+        organisation: Uuid,
+        project: Uuid,
+        name: &str,
+        action: Value,
+    ) -> Result<Value, Error> {
+        Ok(self
+            .install_stack_release(
+                organisation,
+                project,
+                Body::raw(json!({"name": name, "action": action})),
+            )
+            .untyped()
+            .send()
+            .await?
+            .data)
+    }
+
+    /// Continue watching a release by number, including after a client restart.
+    pub async fn watch_stack_release(
+        &self,
+        organisation: Uuid,
+        project: Uuid,
+        name: &str,
+        number: u64,
+        progress: impl FnMut(ReleaseEvent<'_>),
+    ) -> Result<Value, ApplyError> {
+        let start = json!({"number": number, "result": {"state": "installing"}});
+        let release = self
+            .follow_release(organisation, project, name, start, progress)
+            .await
+            .map_err(|error| release_error(name, error.into()))?;
+        if let Some(error) = stopped_release(&release) {
+            return Err(error);
+        }
+        Ok(release)
+    }
+
+    async fn follow_release(
+        &self,
+        organisation: Uuid,
+        project: Uuid,
+        name: &str,
+        mut release: Value,
+        mut progress: impl FnMut(ReleaseEvent<'_>),
+    ) -> Result<Value, Error> {
+        let number = release["number"].as_u64().ok_or_else(invalid_release)?;
+        let mut seen = 0;
+        let mut pending = Value::Null;
+        let mut pending_since = None;
+        let mut disconnected = None;
+        let mut announced = false;
+        loop {
+            let steps = release["steps"]
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            for step in steps.iter().skip(seen) {
+                progress(ReleaseEvent::Step(step));
+            }
+            seen = steps.len();
+            match release["result"]["state"].as_str() {
+                Some("installed" | "stopped" | "replaced") => return Ok(release),
+                Some("installing") => {}
+                _ => return Err(invalid_release()),
+            }
+            if pending != release["pending"] {
+                pending = release["pending"].clone();
+                pending_since = (!pending.is_null()).then(Instant::now);
+            }
+            if pending_since.is_some_and(|since| since.elapsed() >= Duration::from_secs(5)) {
+                progress(ReleaseEvent::Waiting(&pending));
+                pending_since = None;
+            }
+            loop {
+                match self.stack_releases(organisation, project, name).await {
+                    Ok(listed) => {
+                        let found = listed.as_array().and_then(|items| {
+                            items
+                                .iter()
+                                .find(|item| item["number"].as_u64() == Some(number))
+                        });
+                        release = found.cloned().ok_or(Error::InvalidRequest {
+                            reason: "the release is no longer in this stack's history",
+                        })?;
+                        disconnected = None;
+                        announced = false;
+                        break;
+                    }
+                    Err(error) if error.is_transient() && error.certificate_problem().is_none() => {
+                        let since = disconnected.get_or_insert_with(Instant::now);
+                        if !announced && since.elapsed() >= Duration::from_secs(5) {
+                            progress(ReleaseEvent::Reconnecting { number });
+                            announced = true;
+                        }
+                        sleep(error.retry_after().unwrap_or(PAUSE).max(PAUSE)).await;
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+            if release["result"]["state"] == "installing"
+                && release["steps"].as_array().map_or(0, Vec::len) == seen
+            {
+                sleep(PAUSE).await;
+            }
+        }
+    }
+}
+
+fn invalid_release() -> Error {
+    Error::InvalidResponse(InvalidResponseError {
+        status: 200,
+        retry_after: None,
+    })
 }
 
 /// Whether a change is known not to have been made.
@@ -335,6 +753,288 @@ struct Held {
 }
 
 impl Run<'_> {
+    async fn step(&mut self, step: &Step) -> Result<Done, ApplyError> {
+        let mut left = Left::default();
+        let result = match step.action {
+            Action::Create => self.create(step).await,
+            Action::Update => self.update(step, &mut left).await,
+            Action::Remove => self.remove(step, &mut left.released).await,
+        };
+        result.map_err(|cause| ApplyError {
+            item: item(step),
+            cause,
+            released: step.id.filter(|_| left.released).map(|id| {
+                if made_as(self.plan.stack_id, step.kind, &step.name, id) {
+                    Finish::ByName
+                } else {
+                    Finish::ById(id)
+                }
+            }),
+            stopped: left.stopped,
+        })
+    }
+
+    fn owns(&self, step: &Step) -> bool {
+        self.on
+            .live
+            .services
+            .iter()
+            .any(|row| Some(row.id) == step.id && row.manager == Manager::Stack(self.plan.stack_id))
+    }
+
+    async fn submit_release(
+        &mut self,
+        choices: &Choices,
+        preview: bool,
+    ) -> Result<Value, ApplyError> {
+        match self.begin_release(choices, false, preview).await {
+            Err(ApplyError {
+                cause: ApplyFailure::Api(ref error),
+                ..
+            }) if error.code() == Some(&ErrorCode::AlreadyExists) => {
+                self.begin_release(choices, true, preview).await
+            }
+            result => result,
+        }
+    }
+
+    async fn begin_release(
+        &mut self,
+        choices: &Choices,
+        retry_ids: bool,
+        preview: bool,
+    ) -> Result<Value, ApplyError> {
+        let names = service_order(self.file);
+        let intent = release_intent(self.file, self.plan.stack_id, choices);
+        let mut created = std::collections::BTreeMap::new();
+        for step in self
+            .plan
+            .steps
+            .iter()
+            .filter(|step| step.action == Action::Create)
+        {
+            let item = item(step);
+            let id = if retry_ids {
+                Uuid::new_v4()
+            } else {
+                resource_id(self.plan.stack_id, item.kind, &item.name, 0)
+            };
+            self.ids.add(&item, id);
+            created.insert(item, id);
+        }
+        let mut resources = Vec::new();
+        for step in self.plan.steps.iter().filter(|step| {
+            step.kind != Kind::Service || step.action == Action::Remove && !self.owns(step)
+        }) {
+            let item = item(step);
+            let id = step
+                .id
+                .or_else(|| created.get(&item).copied())
+                .ok_or_else(|| release_error(&step.name, ApplyFailure::Refused))?;
+            resources.push(self.resource_step(step, id)?);
+        }
+        let mut targets = Vec::new();
+        for name in names {
+            let item = Item {
+                kind: Kind::Service,
+                name: name.clone(),
+            };
+            let mut body = create_body(&self.file.stack, self.plan.stack_id, &item, &self.ids)
+                .ok_or_else(|| release_error(name, ApplyFailure::Refused))?;
+            let id = self
+                .ids
+                .services
+                .get(name)
+                .copied()
+                .unwrap_or_else(|| resource_id(self.plan.stack_id, Kind::Service, name, 0));
+            let changed = self.plan.steps.iter().any(|step| {
+                step.kind == Kind::Service
+                    && &step.name == name
+                    && (step.action == Action::Create
+                        || !step.changes.is_empty()
+                        || step.replaces.is_some())
+            });
+            let spec = if !changed && self.ids.services.contains_key(name) {
+                self.on
+                    .client
+                    .get_service(
+                        self.on.organisation,
+                        self.on.project,
+                        id,
+                        Default::default(),
+                    )
+                    .untyped()
+                    .send()
+                    .await
+                    .map_err(|error| release_error(name, error.into()))?
+                    .data["spec"]
+                    .take()
+            } else {
+                body["spec"].take()
+            };
+            targets.push(
+                json!({"service": id, "adopt": choices.take_over.contains(&item), "overwrite": choices.overwrite.contains(&item), "spec": spec}),
+            );
+        }
+        let removals: Vec<_> = self
+            .plan
+            .steps
+            .iter()
+            .filter(|step| {
+                step.kind == Kind::Service && step.action == Action::Remove && self.owns(step)
+            })
+            .map(|step| &step.name)
+            .collect();
+        self.on
+            .client
+            .release_step(
+                self.on.organisation,
+                self.on.project,
+                &self.plan.stack,
+                json!({
+                    "kind": "apply", "intent": intent, "services": targets, "removals": removals, "resources": resources, "confirm": self.plan.interrupts(), "preview": preview,
+                }),
+            )
+            .await
+            .map_err(|error| release_error(&self.plan.stack, error.into()))
+    }
+
+    fn resource_step(&self, step: &Step, id: Uuid) -> Result<Value, ApplyError> {
+        let project = json!({"organisationId": self.on.organisation, "projectId": self.on.project});
+        let permanent = step.kind != Kind::Volume;
+        let collection = if permanent {
+            json!({"kind": "permanent", "project": project, "resourceKind": step.kind})
+        } else {
+            json!({"kind": "volumes", "project": project})
+        };
+        let object = json!({"collection": collection, "id": id});
+        let item = item(step);
+        let manager = json!({"kind": "stack", "id": self.plan.stack_id});
+        let manage = if permanent {
+            "manage_permanent"
+        } else {
+            "manage_volume"
+        };
+        let mut operations = Vec::new();
+        match step.action {
+            Action::Create => {
+                let body = create_body(&self.file.stack, self.plan.stack_id, &item, &self.ids)
+                    .ok_or_else(|| release_error(&step.name, ApplyFailure::Refused))?;
+                let (kind, spec) = if permanent {
+                    ("create_permanent", body["spec"].clone())
+                } else {
+                    (
+                        "create_volume",
+                        json!({
+                            "name": body["name"], "sizeBytes": body["sizeBytes"], "placement": body["placement"],
+                        }),
+                    )
+                };
+                operations.push(
+                    json!({"kind": kind, "object": object, "spec": spec, "manager": manager}),
+                );
+            }
+            Action::Update => {
+                if step.take_over {
+                    operations.push(json!({"kind": manage, "object": object, "manager": manager}));
+                }
+                if !step.changes.is_empty() || step.replaces.is_some() {
+                    let body = change_body(&self.file.stack, self.plan.stack_id, &item, &self.ids)
+                        .ok_or_else(|| release_error(&step.name, ApplyFailure::Refused))?;
+                    operations.push(if permanent {
+                        json!({"kind": "edit_permanent", "object": object, "patch": body["spec"], "manager": manager})
+                    } else {
+                        json!({"kind": "edit_volume", "object": object, "sizeBytes": body["sizeBytes"], "manager": manager})
+                    });
+                } else if operations.is_empty() {
+                    operations.push(json!({"kind": manage, "object": object, "manager": manager}));
+                }
+            }
+            Action::Remove => {
+                if self
+                    .held(step)
+                    .map_err(|error| release_error(&step.name, error))?
+                    .manager
+                    != Manager::Direct
+                {
+                    operations.push(
+                        json!({"kind": manage, "object": object, "manager": {"kind": "direct"}}),
+                    );
+                }
+                let kind = if permanent {
+                    "delete_permanent"
+                } else {
+                    "delete_volume"
+                };
+                operations.push(json!({"kind": kind, "object": object}));
+            }
+        }
+        Ok(json!({"name": step.name, "object": object, "operations": operations}))
+    }
+
+    async fn report_resources(&self, release: &Value, mut done: impl FnMut(&Done)) {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let steps = release["steps"].as_array().into_iter().flatten();
+        for event in
+            steps.filter(|step| matches!(step["action"].as_str(), Some("installed" | "removed")))
+        {
+            let (Some(name), Some(action)) = (event["service"].as_str(), event["action"].as_str())
+            else {
+                continue;
+            };
+            let kind = match event["kind"].as_str() {
+                Some("route") => Kind::Route,
+                Some("volume") => Kind::Volume,
+                _ => Kind::Service,
+            };
+            if let Some(step) = self
+                .plan
+                .steps
+                .iter()
+                .find(|step| step.kind == kind && step.name == name)
+            {
+                let id = event["id"]
+                    .as_str()
+                    .and_then(|id| Uuid::parse_str(id).ok())
+                    .or(step.id)
+                    .unwrap_or_default();
+                let resource = if action == "removed" {
+                    Value::Null
+                } else {
+                    tokio::time::timeout_at(deadline, self.completed_resource(kind, id))
+                        .await
+                        .unwrap_or(Value::Null)
+                };
+                done(&Done {
+                    action: step.action,
+                    item: item(step),
+                    id,
+                    resource,
+                });
+            }
+        }
+    }
+
+    async fn completed_resource(&self, kind: Kind, id: Uuid) -> Value {
+        let StackProject {
+            client,
+            organisation,
+            project,
+            ..
+        } = self.on;
+        let call = match kind {
+            Kind::Volume => client.get_volume(*organisation, *project, id).untyped(),
+            Kind::Service => client
+                .get_service(*organisation, *project, id, Default::default())
+                .untyped(),
+            Kind::Route => client.get_route(*organisation, *project, id).untyped(),
+        };
+        // The committed release is still complete if this supplemental read fails.
+        call.send()
+            .await
+            .map_or(Value::Null, |response| response.data)
+    }
+
     async fn create(&mut self, step: &Step) -> Result<Done, ApplyFailure> {
         let item = item(step);
         let body = create_body(&self.file.stack, self.plan.stack_id, &item, &self.ids)
@@ -615,6 +1315,7 @@ impl Run<'_> {
             project,
             live,
             support,
+            ..
         } = self.on;
         let mut now = client.stack_live(*organisation, *project, *support).await?;
         if held.stopped {

@@ -190,6 +190,7 @@ pub fn create_route(
 /// The spec of a new service with one container, as its form describes it.
 fn service_spec(entry: &ServiceEntry) -> ServiceSpec {
     let check = |check: &CheckEntry| PermanentHealthCheck {
+        start_period_seconds: None,
         port: check.port.clone(),
         path: None,
         interval_seconds: check.interval_seconds,

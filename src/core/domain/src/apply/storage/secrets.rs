@@ -722,8 +722,37 @@ pub(in crate::apply) fn authorise_references(
         Action::UseSecret,
         Target::Project(project),
     )?;
-    for id in next.difference(&previous) {
-        match object_resource(reader, secret_object(project, *id))? {
+    require_references(reader, project, next.difference(&previous).copied())
+}
+
+pub(in crate::apply) fn require_release_references(
+    reader: &impl Reader,
+    identity: Identity,
+    project: ProjectScope,
+    previous: Option<&PermanentSpec>,
+    next: &PermanentSpec,
+) -> Decision<()> {
+    let next = references(next);
+    if !matches!(identity, Identity::Internal)
+        && (!next.is_empty() || previous.is_some_and(|spec| !references(spec).is_empty()))
+    {
+        check(
+            reader,
+            identity,
+            Action::UseSecret,
+            Target::Project(project),
+        )?;
+    }
+    require_references(reader, project, next)
+}
+
+fn require_references(
+    reader: &impl Reader,
+    project: ProjectScope,
+    ids: impl IntoIterator<Item = Uuid>,
+) -> Decision<()> {
+    for id in ids {
+        match object_resource(reader, secret_object(project, id))? {
             Some(Resource::Secret(_)) => {}
             None => return Err(ErrorCode::SecretUnresolved.into()),
             Some(_) => return Err(StoreError::Corrupt.into()),

@@ -100,7 +100,7 @@ pub(crate) fn voter(peer: PeerIdentity, membership: &Membership) -> bool {
 mod tests {
     use super::*;
     use crate::raft::Member;
-    use canaveral_domain::{Actor, Mutation};
+    use canaveral_domain::{Actor, Mutation, StackReleaseAction};
     use std::collections::{BTreeMap, BTreeSet};
     use uuid::Uuid;
 
@@ -248,6 +248,7 @@ mod tests {
             | "edit_organisation"
             | "edit_organisation_member"
             | "edit_permanent"
+            | "stack_release"
             | "edit_project"
             | "edit_project_member"
             | "enrol_node"
@@ -553,7 +554,15 @@ mod tests {
         let learner = peer(3, 1);
         let commands = fixtures();
         let kinds: BTreeSet<_> = commands.iter().map(|(kind, _)| kind.as_str()).collect();
-        assert_eq!(kinds.len(), 165, "the fixture names every mutation kind");
+        assert_eq!(kinds.len(), 166, "the fixture names every mutation kind");
+        assert_eq!(
+            commands
+                .iter()
+                .filter(|(kind, _)| kind == "stack_release")
+                .count(),
+            3,
+            "the fixture covers apply, rollback and leader-only advance",
+        );
         for (kind, command) in &commands {
             let Command::V2(envelope) = command;
             let control_only = matches!(
@@ -563,11 +572,18 @@ mod tests {
                     ..
                 }
             );
+            let leader_only = matches!(
+                envelope.mutation,
+                Mutation::StackRelease {
+                    action: StackReleaseAction::Advance { .. },
+                    ..
+                }
+            );
             let leader_only_tunnel = matches!(
                 &envelope.mutation,
                 Mutation::Tunnel { command } if command.internal()
             );
-            let rule = if control_only || leader_only_tunnel {
+            let rule = if control_only || leader_only || leader_only_tunnel {
                 None
             } else {
                 table(kind)

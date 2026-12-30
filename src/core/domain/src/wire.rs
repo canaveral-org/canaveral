@@ -288,6 +288,9 @@ impl From<Object> for WireSubject {
             Collection::ProjectMembers { .. } => "project_member",
             Collection::ProjectKeys { .. } => "project_key",
             Collection::SetupCredentials { .. } => "setup_audit",
+            Collection::ActiveStackReleases | Collection::ProjectStackReleases { .. } => {
+                "stack_release"
+            }
         };
         let project_id = match object.collection {
             Collection::Projects { .. } => Some(object.id),
