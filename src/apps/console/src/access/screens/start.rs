@@ -4,13 +4,13 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, AnyElement, App, Context, Div, Entity, IntoElement,
-    ParentElement as _, Render, Styled as _, Subscription, Window,
+    prelude::FluentBuilder as _, AnyElement, App, Context, Entity, IntoElement, ParentElement as _,
+    Render, Subscription, Window,
 };
 
 use crate::{
     api::Session,
-    kit::{self, ButtonKind, ButtonState, Field, Symbol},
+    kit::{self, ButtonKind, ButtonState, Field, Gap, Symbol},
     model::{
         look::Kind,
         session::{LinkKind, LinkReview},
@@ -99,11 +99,11 @@ impl StartView {
         [self.link.clone(), self.name.clone()]
     }
 
-    fn go(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn go(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
         self.page = page;
         self.session.update(cx, |session, cx| session.drop_link(cx));
         match page {
-            Page::Link => self.link.focus(window, cx),
+            Page::Link => self.link.focus_and_reveal(window, cx),
             Page::ThisComputer => self
                 .session
                 .update(cx, |session, cx| session.choose_this_computer(cx)),
@@ -198,24 +198,20 @@ impl StartView {
     }
 
     /// What someone sees who has no cluster yet.
-    fn choice(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn choice(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let [title, about] = text::INTRO;
-        div()
-            .flex()
-            .flex_col()
-            .gap_4()
-            .child(kit::empty(
-                "start-intro",
-                Symbol::Cluster,
-                title,
-                about,
-                None,
-                cx,
-            ))
-            .child(kit::cards(
+        let intro = if kit::is_low(window, cx) {
+            kit::paragraphs("start-intro", vec![title.into(), about.into()], cx).into_any_element()
+        } else {
+            kit::empty("start-intro", Symbol::Cluster, title, about, None, cx).into_any_element()
+        };
+        kit::column("getting-started", Gap::Group)
+            .child(intro)
+            .child(kit::grid(
                 "start-choices",
                 text::CHOICES,
                 self.ways(true, cx),
+                kit::GridSize::Standard,
             ))
             .into_any_element()
     }
@@ -226,17 +222,14 @@ impl StartView {
         id: &'static str,
         way: &text::Way,
         symbol: Symbol,
-        content: Div,
+        content: impl IntoElement,
         cx: &App,
     ) -> AnyElement {
         let content = vec![
             kit::card_head(symbol, way.title, way.detail, cx).into_any_element(),
             content.into_any_element(),
         ];
-        div()
-            .max_w_128()
-            .child(kit::card(id, way.title, None, content))
-            .into_any_element()
+        kit::form_width(kit::card(id, way.title, None, content)).into_any_element()
     }
 
     fn create(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -246,10 +239,7 @@ impl StartView {
         }
         actions.push(self.to("connect-cluster", text::CONNECT, Page::Link, cx));
         actions.push(self.to("start-back", text::BACK, Page::Choice, cx));
-        let content = div()
-            .flex()
-            .flex_col()
-            .gap_4()
+        let content = kit::column("create-cluster", Gap::Group)
             .child(kit::paragraphs("create-steps", text::create_steps(), cx))
             .child(kit::row("create-actions", actions));
         self.step("create", &text::TO_CREATE, Symbol::Cluster, content, cx)
@@ -259,10 +249,7 @@ impl StartView {
         let session = self.session.read(cx);
         let sending = session.attempt().is_sending();
         let content = match session.link_review().cloned() {
-            None => div()
-                .flex()
-                .flex_col()
-                .gap_3()
+            None => kit::column("connection-link", Gap::Related)
                 .child(kit::paragraphs("link-intro", text::link_intro(), cx))
                 .child(self.link.render(cx))
                 .child(kit::row(
@@ -286,23 +273,26 @@ impl StartView {
                         .into_any_element(),
                         self.to("start-back", text::BACK, Page::Choice, cx),
                     ],
-                )),
-            Some(review) => self.review(&review, sending, cx),
+                ))
+                .into_any_element(),
+            Some(review) => self.review(&review, sending, cx).into_any_element(),
         };
         let symbol = Symbol::Kind(Kind::Address);
         self.step("link", &text::TO_CONNECT, symbol, content, cx)
     }
 
-    fn review(&self, review: &LinkReview, sending: bool, cx: &mut Context<Self>) -> Div {
+    fn review(
+        &self,
+        review: &LinkReview,
+        sending: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let accept = match review.kind {
             LinkKind::New => text::SAVE,
             LinkKind::Saved { .. } => text::OPEN,
             LinkKind::Moved { .. } => text::REPLACE,
         };
-        div()
-            .flex()
-            .flex_col()
-            .gap_3()
+        kit::column("review-connection", Gap::Related)
             .child(kit::card_head(
                 Symbol::Cluster,
                 review.title().to_owned(),
@@ -339,9 +329,9 @@ impl StartView {
 }
 
 impl Render for StartView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         match self.page {
-            Page::Choice | Page::ThisComputer => self.choice(cx),
+            Page::Choice | Page::ThisComputer => self.choice(window, cx),
             Page::Create => self.create(cx),
             Page::Link => self.link_form(cx),
         }

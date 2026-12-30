@@ -20,9 +20,9 @@ use std::{
 
 use canaveral_sdk::{types::NodeBudgets, Error, ErrorCode, Secret};
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, AnyElement, AnyWindowHandle, App, AppContext as _,
-    ClickEvent, Context, Entity, FocusHandle, Global, IntoElement, ParentElement as _, Render,
-    ScrollHandle, Styled as _, Subscription, WeakEntity, Window,
+    prelude::FluentBuilder as _, AnyElement, AnyWindowHandle, App, AppContext as _, ClickEvent,
+    Context, Entity, FocusHandle, Global, IntoElement, ParentElement as _, Render, ScrollHandle,
+    Styled as _, Subscription, WeakEntity, Window,
 };
 use serde_json::Value;
 
@@ -128,6 +128,15 @@ pub struct Form {
     /// Drawn again each time the form changes.
     pub preview: Option<Preview>,
     pub content: Option<Content>,
+}
+
+impl Form {
+    /// States what is lost and kept when a change does not remove data.
+    pub(crate) fn with_consequences(mut self, lost: &str, kept: &str) -> Self {
+        self.note
+            .extend(kit::Removal::consequences(lost, Some(kept)));
+        self
+    }
 }
 
 /// What the form holds when it is sent: what the fields hold, in order, which
@@ -639,11 +648,7 @@ impl ChangeDialog {
         for group in self.field_kinds.chunk_by(|a, b| a == b) {
             let children = (index..index + group.len()).map(|field_index| {
                 let input = self.fields[field_index].render_in(true, cx);
-                div()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
+                kit::column_body(kit::Gap::Small)
                     .when(self.problem_field == Some(field_index), |field| {
                         field.col_span_full().children(
                             self.problem()
@@ -665,12 +670,7 @@ impl ChangeDialog {
                     .into_any_element()
             });
             if let FieldKind::Grouped(title) = group[0] {
-                let columns = div()
-                    .grid()
-                    .grid_cols(2)
-                    .items_end()
-                    .gap_4()
-                    .children(children);
+                let columns = kit::field_columns(children);
                 elements.push(
                     kit::group(title, title, vec![columns.into_any_element()], cx)
                         .into_any_element(),
@@ -1010,10 +1010,7 @@ impl ChangeDialog {
         )
         .focus(&self.cancel)
         .into_any_element();
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
+        kit::change_footer()
             .when(
                 self.problem_field
                     .is_none_or(|index| index >= self.fields.len()),
@@ -1066,16 +1063,16 @@ impl Render for ChangeDialog {
                 .into_any_element()
             })
             .collect();
-        div()
-            .flex()
-            .flex_col()
-            .gap_4()
-            .child(kit::paragraphs("intro", vec![self.intro.into()], cx))
+        kit::column("change-form", kit::Gap::Group)
+            .children(
+                (!self.intro.is_empty())
+                    .then(|| kit::paragraphs("intro", vec![self.intro.into()], cx)),
+            )
             .when(!self.note.is_empty(), |this| {
-                this.child(kit::note("note", self.note.clone(), cx))
+                this.child(kit::note_in_card("note", self.note.clone(), cx))
             })
             .children(self.blocked(cx).then(|| {
-                kit::note(
+                kit::note_in_card(
                     "project-access",
                     vec!["Project access must be confirmed before sending this change.".into()],
                     cx,

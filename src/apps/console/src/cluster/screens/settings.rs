@@ -5,7 +5,9 @@
 
 use std::rc::Rc;
 
-use canaveral_sdk::types::{Setting, SettingChange, SettingPatch, SettingTakesEffect};
+use canaveral_sdk::types::{
+    NodeBudgets, Setting, SettingChange, SettingPatch, SettingTakesEffect, SettingValue,
+};
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, ElementId, Entity, IntoElement, ParentElement as _,
     Render, ScrollHandle, Subscription, WeakEntity, Window,
@@ -16,7 +18,6 @@ use crate::{
     kit::{self, Symbol},
     model::{
         errors::Wording,
-        format,
         settings::{self, Settings, SettingsPlace},
         text::{installation, settings as words},
     },
@@ -218,7 +219,7 @@ impl SettingsScreen {
         );
     }
 
-    fn row(&self, setting: &Setting, can_change: bool, cx: &Context<Self>) -> kit::Item {
+    fn row(&self, setting: &Setting, can_change: bool, cx: &Context<Self>) -> kit::SettingRow {
         let id = |part: &str| ElementId::Name(format!("{part}-{}", setting.key).into());
         let action =
             |part: &str, label, call: fn(&mut Self, &Setting, &mut Window, &mut Context<Self>)| {
@@ -234,37 +235,56 @@ impl SettingsScreen {
                     }),
                 }
             };
-        let actions = [
-            (can_change && !settings::entries(setting, self.place).is_empty())
-                .then(|| action("change", words::CHANGE, Self::change)),
-            (can_change && settings::is_chosen(setting, self.place))
-                .then(|| action("reset", words::reset(self.place), Self::reset)),
-        ];
+        let budget = match &setting.value {
+            SettingValue::NodeBudgets(budgets) => Some(budgets),
+            _ => None,
+        };
+        let value = budget.map_or_else(
+            || words::value(&setting.value, &setting.unit),
+            |_| "Budget details".into(),
+        );
         let details = setting.clone();
         let screen = cx.weak_entity();
-        let row = kit::Item::described(
-            id("setting"),
-            kit::Description {
-                identity: kit::Identity::None,
-                name: setting.name.clone(),
-                detail: setting.explanation.clone(),
-                state: None,
-            },
-        )
-        .value(
-            words::value(&setting.value, &setting.unit),
+        let open = kit::detail_link(
+            id("details"),
+            value,
+            Rc::new(move |window, cx| {
+                let _ = screen.update(cx, |this, cx| this.details(&details, window, cx));
+            }),
+        );
+        let mut notes = vec![
+            setting.explanation.clone(),
             words::source(setting, self.place),
-        )
-        .wraps_detail()
-        .open(Rc::new(move |window, cx| {
-            let _ = screen.update(cx, |this, cx| this.details(&details, window, cx));
-        }))
-        .actions(actions.into_iter().flatten().collect());
+        ];
         if setting.takes_effect == SettingTakesEffect::NotUsedYet {
-            row.badge(words::NOT_USED_YET)
-        } else {
-            row
+            notes.push(words::NOT_USED_YET.into());
         }
+        let mut row = kit::SettingRow::with_value(id("setting"), setting.name.clone(), open)
+            .note(notes.join(" · "));
+        if can_change && !settings::entries(setting, self.place).is_empty() {
+            let change = action("change", words::CHANGE, Self::change);
+            row = row.action(change.id, change.label, change.invoke);
+        }
+        if can_change && settings::is_chosen(setting, self.place) {
+            row = row.other_actions(vec![action("reset", words::reset(self.place), Self::reset)]);
+        }
+        if let Some(budget) = budget {
+            let totals = crate::model::text::nodes::budget_totals(budget)
+                .into_iter()
+                .map(|(name, amount)| kit::SettingRow::new(name, name, amount))
+                .collect();
+            row = row.below(
+                kit::column("setting-budget", kit::Gap::Related)
+                    .children(budget_sections(budget, cx))
+                    .child(kit::setting_rows(
+                        "budget-totals",
+                        "Budget totals",
+                        totals,
+                        cx,
+                    )),
+            );
+        }
+        row
     }
 
     fn list(&self, reads: &Reads, cx: &mut Context<Self>) -> AnyElement {
@@ -273,7 +293,7 @@ impl SettingsScreen {
         // A copy, because drawing the rows needs the context too.
         let state = reads.settings.read(cx).state().clone();
         let loaded = state.loaded().map(|settings| {
-            let rows = settings
+            let rows: Vec<_> = settings
                 .items
                 .iter()
                 .map(|setting| self.row(setting, can_change, cx))
@@ -285,7 +305,7 @@ impl SettingsScreen {
             &state,
             kit::LiveText {
                 loading: words::LOADING,
-                empty: Vec::new(),
+                empty: vec![words::EMPTY.into()],
             },
             move |_, _, cx| live.update(cx, |live, cx| live.reload(cx)),
             |_| {
@@ -296,10 +316,14 @@ impl SettingsScreen {
                         vec![words::intro(self.place).into()],
                         cx,
                     ))
-                    .child(kit::items("settings", words::SECTION, rows, cx))
+                    .child(if rows.is_empty() && unknown == 0 {
+                        kit::quiet_line("settings-empty", words::EMPTY, cx).into_any_element()
+                    } else {
+                        kit::setting_rows("settings", words::SECTION, rows, cx).into_any_element()
+                    })
                     .children(
                         (unknown > 0)
-                            .then(|| kit::note("unknown", vec![words::unknown(unknown)], cx)),
+                            .then(|| kit::page_note("unknown", vec![words::unknown(unknown)], cx)),
                     )
                     .into_any_element()
             },
@@ -329,23 +353,42 @@ impl SettingsScreen {
                 let rows = changes
                     .iter()
                     .enumerate()
-                    .map(|(index, change)| {
-                        let (main, beside) = match change {
-                            Some(change) => (
-                                words::change(change, known),
-                                format::moment(change.changed_at),
-                            ),
-                            None => (words::UNREADABLE_CHANGE.into(), String::new()),
-                        };
-                        kit::Item::new(index, Symbol::Logs, main, beside)
+                    .map(|(index, change)| match change {
+                        Some(change) => kit::Item::new(
+                            index,
+                            Symbol::Logs,
+                            words::change(change, known),
+                            String::new(),
+                        )
+                        .at(change.changed_at),
+                        None => kit::Item::new(
+                            index,
+                            Symbol::Logs,
+                            words::UNREADABLE_CHANGE.into(),
+                            String::new(),
+                        ),
                     })
                     .collect();
                 kit::items("setting-changes", words::HISTORY, rows, cx).into_any_element()
             },
             cx,
         );
-        Some(kit::section("setting-history", words::HISTORY, list, cx).into_any_element())
+        Some(kit::wide_section("setting-history", words::HISTORY, list, cx).into_any_element())
     }
+}
+
+pub(super) fn budget_sections(budgets: &NodeBudgets, cx: &App) -> Vec<AnyElement> {
+    crate::model::text::nodes::default_budgets(budgets)
+        .into_iter()
+        .map(|(name, amounts)| {
+            let rows = amounts
+                .into_iter()
+                .map(|(name, amount)| kit::SettingRow::new(name, name, amount))
+                .collect();
+            kit::wide_section(name, name, kit::setting_rows("amounts", name, rows, cx), cx)
+                .into_any_element()
+        })
+        .collect()
 }
 
 struct Details {
@@ -361,7 +404,15 @@ impl Render for Details {
                 vec![self.explanation.clone()],
                 cx,
             ))
-            .child(kit::fields("values", self.fields.clone(), cx))
+            .child(kit::setting_rows(
+                "values",
+                "Setting limits",
+                self.fields
+                    .iter()
+                    .map(|(name, value)| kit::SettingRow::new(*name, *name, value.clone()))
+                    .collect(),
+                cx,
+            ))
     }
 }
 

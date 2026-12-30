@@ -55,9 +55,8 @@ pub const STOP_INTRO: &str = "Services cannot use the database until it is start
 
 pub const DELETE: &str = "Delete";
 pub const DELETE_TITLE: &str = "Delete the database";
-pub const DELETE_INTRO: &str =
-    "This deletes the database and all its data. It cannot be undone. Snapshots made of it stay.";
-pub const DELETE_NAME: &str = "Type the name of the database to delete it";
+pub const DELETE_INTRO: &str = "This deletes the database and all its data. It cannot be undone.";
+pub const DELETE_KEPT: &str = "Snapshots made of it stay.";
 pub const DELETE_SUBMIT: &str = "Delete database and data";
 
 /// What starting this database does.

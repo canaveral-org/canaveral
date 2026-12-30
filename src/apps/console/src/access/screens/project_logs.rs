@@ -7,9 +7,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use canaveral_sdk::types::{Id, ServiceReplicaLogsState, ServiceResource};
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, px, AnyElement, App, AppContext as _, Context, ElementId,
-    Entity, FocusHandle, FollowMode, IntoElement, ListAlignment, ListState, ParentElement as _,
-    Render, SharedString, Subscription, Window,
+    div, prelude::FluentBuilder as _, AnyElement, App, AppContext as _, Context, ElementId, Entity,
+    FocusHandle, FollowMode, IntoElement, ListState, ParentElement as _, Render, SharedString,
+    Styled as _, Subscription, Window,
 };
 
 use crate::{
@@ -21,6 +21,7 @@ use crate::{
     kit::{
         self, log_view,
         search::{SearchField, SearchKey},
+        Gap,
     },
     model::{live::LiveState, text::projects as words},
     service_panel::model::{
@@ -83,17 +84,18 @@ impl ProjectLogs {
             },
             window,
             cx,
-        );
+        )
+        .with_clear("clear-log-search", cx);
         let mut service_search = SearchField::new(
             words::SEARCH_SERVICES,
             words::SEARCH_SERVICES,
             |_, cx: &mut Context<Self>| cx.notify(),
             window,
             cx,
-        );
+        )
+        .with_clear("clear-log-service-search", cx);
         service_search.set_compact(true);
-        let list = ListState::new(0, ListAlignment::Top, px(280.));
-        list.set_follow_mode(FollowMode::Tail);
+        let list = log_view::list_state();
         let owner = cx.weak_entity();
         list.set_scroll_handler(move |event, _, cx| {
             let _ = owner.update(cx, |this, cx| {
@@ -260,9 +262,9 @@ impl ProjectLogs {
             .filter(|service| selected.contains(&service.id))
             .map(|service| service.spec.name.clone())
             .collect();
-        let search = self.service_search.value(cx);
-        let search = search.trim().to_lowercase();
-        let choices = services
+        let query = self.service_search.value(cx);
+        let search = query.trim().to_lowercase();
+        let choices: Vec<_> = services
             .iter()
             .filter(|service| service.spec.name.to_lowercase().contains(&search))
             .map(|service| {
@@ -298,17 +300,25 @@ impl ProjectLogs {
             })
             .collect();
         let search = (services.len() > MAX_READERS).then(|| {
-            self.service_search
-                .render(
-                    |this, key, window, cx| {
-                        if key == SearchKey::Close && this.service_search.has_text(cx) {
-                            this.service_search.clear(window, cx);
-                        } else {
-                            cx.propagate();
-                        }
-                    },
-                    cx,
-                )
+            let field = self.service_search.render(
+                |this, key, window, cx| {
+                    if key == SearchKey::Close && this.service_search.has_text(cx) {
+                        this.service_search.clear(window, cx);
+                    } else {
+                        cx.propagate();
+                    }
+                },
+                cx,
+            );
+            kit::column("log-service-search", Gap::Small)
+                .child(field)
+                .children(choices.is_empty().then(|| {
+                    kit::quiet_line(
+                        "no-log-services",
+                        words::no_services_match(query.trim()),
+                        cx,
+                    )
+                }))
                 .into_any_element()
         });
         let name = if names.is_empty() {
@@ -477,7 +487,7 @@ impl ProjectLogs {
                 cx,
             )
         });
-        log_view::frame(compact)
+        log_view::page_frame(compact)
             .children(warning)
             .child(log_view::toolbar(
                 compact,
@@ -518,6 +528,13 @@ impl ProjectLogs {
                 window,
                 cx,
             ))
+            .children(self.notes.latest_while_following(&self.list).map(|note| {
+                kit::spoken(
+                    "latest-project-log-notice",
+                    note.to_owned(),
+                    div().whitespace_normal().child(note.to_owned()),
+                )
+            }))
             .into_any_element()
     }
 

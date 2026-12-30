@@ -95,7 +95,7 @@ pub const ACCOUNT_SECTION: &str = "Details";
 pub const NAME: &str = "Name";
 
 pub fn row_actions(name: &str) -> String {
-    format!("Actions for {name}")
+    format!("More for {name}")
 }
 pub const ACCOUNT_ID: &str = "Account ID";
 pub const CREATED: &str = "Created";

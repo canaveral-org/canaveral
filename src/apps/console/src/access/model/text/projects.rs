@@ -62,8 +62,9 @@ pub const RENAME_INTRO: &str = "Programs and people find the project by its ID, 
 pub const SAVE: &str = "Save";
 pub const DELETE: &str = "Delete";
 pub const DELETE_TITLE: &str = "Delete project";
-pub const DELETE_INTRO: &str =
-    "Deleting a project cannot be undone. The installation refuses while the project still holds anything.";
+pub const DELETE_INTRO: &str = "The installation refuses while the project still holds anything.";
+pub const DELETE_LOST: &str = "The project, its settings and its access list are removed for good.";
+pub const DELETE_KEPT: &str = "The organisation and its other projects stay.";
 pub const DELETE_SUBMIT: &str = "Delete project";
 pub const SETTINGS_INDEX: &str = "Project settings sections";
 pub const LIMITS: &str = "Limits";
@@ -101,6 +102,10 @@ pub fn reading_services(names: &[String]) -> String {
 
 pub fn no_logs_match(query: &str) -> String {
     format!("No log lines match “{query}”.")
+}
+
+pub fn no_services_match(query: &str) -> String {
+    format!("No services match “{query}”.")
 }
 
 pub fn logs_delayed(at: u64) -> String {
@@ -176,8 +181,9 @@ pub const ADMIN_ALLOWS: &str = "As an admin they can build in this project, read
 pub const MEMBER_ALLOWS: &str = "As a member they can use the apps that this project shows them, and borrow environments within its limits. They cannot see what else runs in it, build, read its logs, or manage its people and keys. Project keys keep working until someone revokes them.";
 pub const REMOVE: &str = "Remove";
 pub const REMOVE_TITLE: &str = "Remove access";
-pub const REMOVE_INTRO: &str =
-    "They can no longer use this project. They stay a member of the organisation. Project keys keep working until someone revokes them.";
+pub const REMOVE_INTRO: &str = "They can no longer use this project.";
+pub const REMOVE_KEPT: &str =
+    "They stay a member of the organisation. Project keys keep working until someone revokes them.";
 pub const REMOVE_SUBMIT: &str = "Remove access";
 
 pub const KEYS_SECTION: &str = "Keys";
@@ -198,6 +204,7 @@ pub const KEY_ALLOWS_NOTHING: &str = "Nothing yet";
 pub const REVOKE: &str = "Revoke";
 pub const REVOKE_TITLE: &str = "Revoke key";
 pub const REVOKE_INTRO: &str = "Programs that use this key stop working. This cannot be undone.";
+pub const REVOKE_KEPT: &str = "Other keys and project data stay.";
 pub const REVOKE_SUBMIT: &str = "Revoke key";
 
 /// Roles that can be assigned from the Console, in picker order.

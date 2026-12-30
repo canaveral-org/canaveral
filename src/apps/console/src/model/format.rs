@@ -54,13 +54,13 @@ fn calendar_date(unix_seconds: u64) -> (i64, &'static str, i64) {
 /// A Unix time as a date and a time of day in UTC, such as
 /// "15 December 2026, 14:05 UTC".
 pub fn moment(unix_seconds: u64) -> String {
+    format!("{}, {} UTC", date(unix_seconds), clock(unix_seconds))
+}
+
+/// A Unix time as hours and minutes in UTC.
+pub(crate) fn clock(unix_seconds: u64) -> String {
     let minutes = unix_seconds / 60 % 1_440;
-    format!(
-        "{}, {:02}:{:02} UTC",
-        date(unix_seconds),
-        minutes / 60,
-        minutes % 60
-    )
+    format!("{:02}:{:02}", minutes / 60, minutes % 60)
 }
 
 /// A size in bytes, such as "512 MB" or "1.5 GB". The Console says KB, MB and
@@ -121,6 +121,26 @@ pub fn ago(unix_seconds: u64) -> String {
     let time = duration(seconds.max(1));
     let words: Vec<_> = time.split(' ').take(2).collect();
     format!("{} ago", words.join(" "))
+}
+
+/// A recent time at a glance. Its exact date and time can still be read.
+pub fn recent(unix_seconds: u64, now: u64) -> String {
+    let elapsed = now.saturating_sub(unix_seconds);
+    match elapsed {
+        0..=59 => "Just now".into(),
+        60..=3_599 => relative(elapsed / 60, "minute"),
+        _ => match now / 86_400 - unix_seconds / 86_400 {
+            0 => relative(elapsed / 3_600, "hour"),
+            1 => "Yesterday".into(),
+            days @ 2..=6 => relative(days, "day"),
+            _ => date(unix_seconds),
+        },
+    }
+}
+
+fn relative(count: u64, unit: &str) -> String {
+    let plural = if count == 1 { "" } else { "s" };
+    format!("{count} {unit}{plural} ago")
 }
 
 /// Processor capacity in millicores, as CPUs, such as "0.5 CPU" or "1.5 CPUs".
@@ -270,6 +290,17 @@ mod tests {
         assert_eq!(date(1_798_761_600), "1 January 2027");
         assert_eq!(moment(1_765_756_800), "15 December 2025, 00:00 UTC");
         assert_eq!(moment(1_765_843_199), "15 December 2025, 23:59 UTC");
+    }
+
+    #[test]
+    fn recent_times_change_from_minutes_to_dates() {
+        let now = 1_798_761_600 + 10 * 3_600;
+        assert_eq!(recent(now + 4, now), "Just now");
+        assert_eq!(recent(now - 12 * 60, now), "12 minutes ago");
+        assert_eq!(recent(now - 3_600, now), "1 hour ago");
+        assert_eq!(recent(now - 86_400, now), "Yesterday");
+        assert_eq!(recent(now - 3 * 86_400, now), "3 days ago");
+        assert_eq!(recent(now - 7 * 86_400, now), "25 December 2026");
     }
 
     #[test]

@@ -2,8 +2,8 @@
 //! project, one of them, and what the API cannot do with them yet.
 
 use canaveral_sdk::types::{
-    PermanentConditionType, PermanentReplicaReport, PermanentReplicaState, PermanentState,
-    PermanentVmConfigArchitecture, PlacementBlockReason, VmResource,
+    PermanentConditionType, PermanentManager, PermanentReplicaReport, PermanentReplicaState,
+    PermanentState, PermanentVmConfigArchitecture, PlacementBlockReason, VmResource,
 };
 
 use super::permanent;
@@ -38,13 +38,17 @@ pub const SECRETS: &str = "Secret IDs (optional), separated by commas";
 pub const VOLUMES: &str = "Volume IDs (optional), separated by commas";
 
 pub const DETAILS_SECTION: &str = "Details";
+pub const SETTINGS_SECTION: &str = "Settings";
 pub const VM_LOADING: &str = "Loading the virtual machine…";
-pub const BOOTS: &str = "Boots";
-pub const RESOURCES_LABEL: &str = "Resources";
+pub const VM_EMPTY: &str = "There is no virtual machine to show.";
+pub const BOOTS: &str = "Starts from";
+pub const RESOURCES_LABEL: &str = "Size";
 pub const SECRETS_LABEL: &str = "Secrets";
 pub const VOLUMES_LABEL: &str = "Volumes";
+pub const ADD_VOLUME: &str = "Add a volume";
 pub const NONE: &str = "None";
-pub const GAPS_SECTION: &str = "Not offered yet";
+pub const CAPABILITIES: &str =
+    "Starting, stopping, the screen, the terminal and the logs are not available here yet.";
 
 /// Said below those of a project while no machine reported any of them.
 pub const NONE_RUN: &str = "These are saved, but no machine runs any of them yet.";
@@ -54,17 +58,6 @@ pub const NOT_RUN: &str = "It is saved, but no machine runs it yet.";
 /// Whether any machine ever reported that it runs one of these.
 pub fn any_reported(vms: &[VmResource]) -> bool {
     vms.iter().any(|vm| !vm.observed.is_empty())
-}
-
-/// What a person may look for on the page of a virtual machine and not find,
-/// because the Console does not offer it yet.
-pub fn gaps(vm: &VmResource) -> Vec<String> {
-    let unrun = vm.observed.is_empty().then(|| NOT_RUN.into());
-    let missing = [
-        "It cannot be started or stopped from here yet.".into(),
-        "Its screen, terminal and logs are not available yet.".into(),
-    ];
-    unrun.into_iter().chain(missing).collect()
 }
 
 pub fn architecture(architecture: &PermanentVmConfigArchitecture) -> String {
@@ -111,10 +104,8 @@ pub fn platform_options() -> Vec<(String, String)> {
 /// What a virtual machine boots, such as "Linux from image 1a00…".
 pub fn boots(vm: &VmResource) -> String {
     let (platform, image) = Platform::of(&vm.spec.workload.config.boot);
-    match platform {
-        Platform::Windows => format!("Windows from install media {image}"),
-        platform => format!("{} from image {image}", self::platform(platform)),
-    }
+    let image = image.to_string();
+    format!("{} · Image {}", self::platform(platform), &image[..8])
 }
 
 /// How a virtual machine does, in the words that a service has for the same.
@@ -187,40 +178,144 @@ pub fn open(vm: &VmResource) -> String {
     format!("Open virtual machine {}", vm.spec.name)
 }
 
-fn ids(ids: impl Iterator<Item = canaveral_sdk::types::Id>) -> String {
-    let list = specs::id_list(ids);
-    if list.is_empty() {
-        NONE.into()
+fn items(count: usize, one: &str, many: &str) -> String {
+    if count == 1 {
+        format!("1 {one}")
     } else {
-        list
+        format!("{count} {many}")
     }
 }
 
-/// Every part of a virtual machine, under a plain label.
+/// What the installation reports about the virtual machine right now.
+pub fn summary(vm: &VmResource, placed: Option<&str>) -> Vec<String> {
+    let (tone, standing) = self::standing(vm);
+    if let Some(condition) = vm
+        .conditions
+        .iter()
+        .find(|condition| condition.r#type == PermanentConditionType::PlacementBlocked)
+    {
+        let advice = match PlacementBlockReason::from(condition.reason.as_str()) {
+            PlacementBlockReason::InsufficientBudget | PlacementBlockReason::CapacityHeld => {
+                "Edit its size or ask an operator to make room on a machine."
+            }
+            PlacementBlockReason::ArchitectureMismatch => {
+                "Edit its processor type or ask an operator for a compatible machine."
+            }
+            PlacementBlockReason::ImageSourceNotAllowed
+            | PlacementBlockReason::ImagesUnresolved => "Check its image in Settings.",
+            PlacementBlockReason::VolumeUnavailable | PlacementBlockReason::VolumeHostMismatch => {
+                "Check the volumes this virtual machine uses."
+            }
+            _ => "Ask an operator to check which machines can run it.",
+        };
+        return vec![advice.into()];
+    }
+    if !vm.conditions.is_empty() {
+        return vec![permanent::conditions(&vm.conditions)];
+    }
+    if tone != Tone::Active {
+        return match tone {
+            Tone::Warning | Tone::Danger => {
+                vec![format!("{standing}. Look at the machine that runs it.")]
+            }
+            _ if vm.observed.is_empty() => vec![NOT_RUN.into()],
+            _ => Vec::new(),
+        };
+    }
+
+    let where_it_runs = match placed {
+        Some(machine) => format!("Runs on {machine}."),
+        None => "The virtual machine is running.".into(),
+    };
+    let restarts = current_report(vm).map_or(0, |report| report.restarts);
+    let restarted = match restarts {
+        0 => String::new(),
+        1 => " It restarted once.".into(),
+        count => format!(" It restarted {count} times."),
+    };
+    vec![format!("{where_it_runs}{restarted}")]
+}
+
+fn current_report(vm: &VmResource) -> Option<&PermanentReplicaReport> {
+    vm.observed
+        .iter()
+        .filter(|report| report.generation == vm.generation)
+        .max_by_key(|report| (report.permit_id, report.sequence))
+}
+
+pub fn machine(vm: &VmResource) -> Option<canaveral_sdk::types::Id> {
+    let current = current_report(vm)?;
+    vm.replica_steps.as_ref()?.iter().find_map(|step| {
+        if step.replica != current.replica {
+            return None;
+        }
+        match &step.remote_placement {
+            canaveral_sdk::types::RemotePlacementStep::Placed(placed) => Some(placed.node_id),
+            _ => None,
+        }
+    })
+}
+
+/// The settings that apply to this virtual machine.
 pub fn details(vm: &VmResource) -> Vec<(&'static str, String)> {
     let config = &vm.spec.workload.config;
-    let mut details = vec![
-        (super::NAME, vm.spec.name.clone()),
-        (permanent::STATE, permanent::state(&vm.state)),
-        (ARCHITECTURE, architecture(&config.architecture)),
-        (BOOTS, boots(vm)),
-        (RESOURCES_LABEL, permanent::amounts(&config.resources)),
-        (
-            SECRETS_LABEL,
-            ids(config.secrets.iter().map(|item| item.id)),
-        ),
-        (
+    let size = permanent::size_summary(&permanent::resources(&config.resources));
+    let mut details = vec![(BOOTS, boots(vm))];
+    details.extend((!size.is_empty()).then_some((RESOURCES_LABEL, size)));
+    if config.architecture != PermanentVmConfigArchitecture::X8664 {
+        details.push((ARCHITECTURE, architecture(&config.architecture)));
+    }
+    if !config.volumes.is_empty() {
+        details.push((
             VOLUMES_LABEL,
-            ids(config.volumes.iter().map(|item| item.id)),
-        ),
-    ];
-    details.extend(permanent::management(&vm.managed_by, vm.drift.as_ref()));
-    details.extend([
-        (permanent::CONDITIONS, permanent::conditions(&vm.conditions)),
-        (permanent::REPLICAS, permanent::replicas(&vm.observed)),
+            items(config.volumes.len(), "volume", "volumes"),
+        ));
+    }
+    if !config.secrets.is_empty() {
+        details.push((
+            SECRETS_LABEL,
+            items(config.secrets.len(), "secret", "secrets"),
+        ));
+    }
+    let manager = match &vm.managed_by {
+        PermanentManager::Direct(_) => None,
+        PermanentManager::Stack(_) => Some("Stack file"),
+        PermanentManager::Gitops(_) => Some("GitOps source"),
+        PermanentManager::Terraform(_) => Some("Terraform"),
+    };
+    details.extend(manager.map(|manager| (permanent::MANAGED_BY, manager.into())));
+    details
+}
+
+pub fn technical(vm: &VmResource) -> Vec<(&'static str, String)> {
+    let config = &vm.spec.workload.config;
+    let (_, image) = Platform::of(&config.boot);
+    let mut rows = vec![
+        (permanent::STATE, permanent::state(&vm.state)),
         (permanent::VERSION, vm.version.to_string()),
         (permanent::GENERATION, vm.generation.to_string()),
         (permanent::ID, vm.id.to_string()),
-    ]);
-    details
+        (ARCHITECTURE, architecture(&config.architecture)),
+        (IMAGE, image.to_string()),
+    ];
+    rows.extend(permanent::management(&vm.managed_by, vm.drift.as_ref()));
+    if !config.volumes.is_empty() {
+        rows.push((
+            VOLUMES_LABEL,
+            specs::id_list(config.volumes.iter().map(|item| item.id)),
+        ));
+    }
+    if !config.secrets.is_empty() {
+        rows.push((
+            SECRETS_LABEL,
+            specs::id_list(config.secrets.iter().map(|item| item.id)),
+        ));
+    }
+    if !vm.conditions.is_empty() {
+        rows.push((permanent::CONDITIONS, permanent::conditions(&vm.conditions)));
+    }
+    if !vm.observed.is_empty() {
+        rows.push((permanent::REPLICAS, permanent::replicas(&vm.observed)));
+    }
+    rows
 }

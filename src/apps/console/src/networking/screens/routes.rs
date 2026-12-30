@@ -7,8 +7,8 @@ use std::{collections::BTreeMap, rc::Rc};
 
 use canaveral_sdk::types::{Id, PermanentRouteConfigBackend, PermanentState, RouteResource};
 use gpui_kit::{
-    div, AnyElement, App, Context, ElementId, Entity, IntoElement, ParentElement as _, Render,
-    Styled as _, Subscription, WeakEntity, Window,
+    AnyElement, App, Context, ElementId, Entity, IntoElement, ParentElement as _, Render,
+    Subscription, WeakEntity, Window,
 };
 
 use crate::{
@@ -490,10 +490,7 @@ impl Render for RoutesScreen {
             return super::signed_out(&self.session, cx);
         }
         let list = self.list(cx);
-        div()
-            .flex()
-            .flex_col()
-            .gap_6()
+        kit::page("routes")
             .children(ProjectChoice::instead(&self.choice, cx))
             .children(list)
             .into_any_element()

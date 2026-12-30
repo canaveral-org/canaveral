@@ -4,8 +4,8 @@
 
 use canaveral_sdk::types::{HostRoleV1, Id, Node, OrganisationListItem, PlacementExplanation};
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, AnyElement, Context, Entity, IntoElement, ParentElement as _,
-    Render, Styled as _, Subscription, Window,
+    prelude::FluentBuilder as _, AnyElement, Context, Entity, IntoElement, ParentElement as _,
+    Render, Subscription, Window,
 };
 
 use crate::{
@@ -284,11 +284,10 @@ impl PlacementScreen {
                 .map(|item| (item.id, item.name.clone()))
                 .collect();
         }
-        let row = |children: Vec<AnyElement>| div().flex().flex_wrap().gap_4().children(children);
-        div()
-            .flex()
-            .flex_col()
-            .gap_4()
+        let row = |children: Vec<AnyElement>| {
+            kit::line("placement-options", kit::Gap::Group).children(children)
+        };
+        kit::column("placement-choices", kit::Gap::Group)
             .child(row(vec![
                 fixed(
                     "role",
@@ -373,10 +372,7 @@ impl Render for PlacementScreen {
                             kit::Item::new(index, Symbol::Cluster, node, decision)
                         })
                         .collect();
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_4()
+                    kit::column("placement-results", kit::Gap::Group)
                         .child(kit::paragraphs(
                             "selected",
                             vec![cluster::selected(explanation, &names)],
@@ -393,10 +389,7 @@ impl Render for PlacementScreen {
                 cx,
             )
         });
-        div()
-            .flex()
-            .flex_col()
-            .gap_6()
+        kit::page("placement")
             .child(kit::paragraphs(
                 "placement-intro",
                 cluster::placement_intro(),

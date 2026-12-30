@@ -12,8 +12,8 @@ use canaveral_sdk::{
     Secret,
 };
 use gpui_kit::{
-    div, App, Context, ElementId, Entity, IntoElement, ParentElement as _, Render, Styled as _,
-    Subscription, WeakEntity, Window,
+    App, Context, ElementId, Entity, IntoElement, ParentElement as _, Render, Subscription,
+    WeakEntity, Window,
 };
 
 use crate::{
@@ -252,7 +252,7 @@ impl OrganisationScreen {
             describe: errors::describe_member_change,
             ..Change::new(
                 words::REMOVE_TITLE,
-                words::REMOVE_INTRO,
+                words::REMOVE_LAST_OWNER,
                 Vec::new(),
                 words::REMOVE_SUBMIT,
                 Box::new(move |_, cx| {
@@ -261,7 +261,8 @@ impl OrganisationScreen {
                 }),
             )
         };
-        self.open(change, Form::default(), None, window, cx);
+        let form = Form::default().with_consequences(words::REMOVE_INTRO, words::REMOVE_KEPT);
+        self.open(change, form, None, window, cx);
         change_dialog::takes_away(&self.dialog, words::name(member), cx);
     }
 
@@ -554,7 +555,7 @@ impl OrganisationScreen {
                         details.push((words::NOTE, note.clone()));
                     }
                     details.push((words::SETUP_ID, record.id.to_string()));
-                    kit::details("audit-record", details, cx).into_any_element()
+                    kit::fields("audit-record", details, cx).into_any_element()
                 },
                 cx,
             );
@@ -584,6 +585,7 @@ impl OrganisationScreen {
         .named(words::audit_row(record, known))
         .state(Some((tone, words::used(record, format::now()))))
         .actions(vec![action])
+        .action_subject(words::audit_action_subject(record, known))
         .below(parts)
     }
 }
@@ -656,10 +658,7 @@ impl Render for OrganisationScreen {
             )
             .into_any_element()],
         };
-        div()
-            .flex()
-            .flex_col()
-            .gap_8()
+        kit::page("organisation")
             .child(overview)
             .children(rest)
             .children(self.technical(window, cx))

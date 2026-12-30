@@ -47,6 +47,7 @@ pub const TAKE_LATER_INTRO: &str =
 pub const DELETE: &str = "Delete";
 pub const DELETE_TITLE: &str = "Delete a secret";
 pub const DELETE_INTRO: &str = "The value is gone for good, and nobody can bring it back.";
+pub const DELETE_KEPT: &str = "The project's services and volumes stay.";
 /// Why a secret that is in use has no button to delete it.
 pub const DELETE_LATER: &str =
     "Before you can delete it, take it away from every service that uses it.";

@@ -5,13 +5,13 @@ use std::rc::Rc;
 
 use canaveral_sdk::types::OrganisationListItem;
 use gpui_kit::{
-    div, App, Context, ElementId, Entity, IntoElement, ParentElement as _, Render, Styled as _,
+    App, Context, ElementId, Entity, IntoElement, ParentElement as _, Render, Styled as _,
     Subscription, WeakEntity, Window,
 };
 
 use crate::{
     api::{self, live, Live, Session},
-    kit::{self, ButtonKind, ButtonState, Symbol},
+    kit::{self, ButtonKind, ButtonState, Gap, Symbol},
     model::{
         account::{membership_rows, organisation_names},
         errors, format,
@@ -142,36 +142,25 @@ impl Render for AccountScreen {
             return super::signed_out_saying(texts, &self.session, cx);
         };
         if self.invitations {
-            return div()
-                .flex()
-                .flex_col()
+            return kit::column("accept-an-invitation", Gap::Group)
                 .items_start()
-                .gap_4()
                 .child(kit::quiet(text::account::ACCEPT_INVITATION_INTRO, cx))
                 .child(self.invitation_button(cx))
                 .into_any_element();
         }
         let account = &me.account;
         let about = text::account::about(account.operator, &format::date(account.created_at));
-        let details = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_4()
-            .child(kit::person(&account.display_name, cx))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_40()
-                    .child(kit::spoken(
-                        "name",
-                        account.display_name.clone(),
-                        kit::card_title(account.display_name.clone()),
-                    ))
-                    .child(kit::spoken("about", about.clone(), kit::quiet(about, cx))),
-            )
+        let details = kit::line("account-details", Gap::Group)
+            .child(kit::spoken(
+                "account-person",
+                format!("{}. {about}", account.display_name),
+                kit::person_head(
+                    Some(&account.display_name),
+                    account.display_name.clone(),
+                    about,
+                    cx,
+                ),
+            ))
             .child(kit::row(
                 "account-actions",
                 vec![
@@ -223,11 +212,7 @@ impl Render for AccountScreen {
         let words = text::connection(session.state(), session.address(), session.profile());
         let connected = words.into_iter().next().unwrap_or_default();
         let navigate = self.navigate.clone();
-        let connection = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_4()
+        let connection = kit::line("account-connection", Gap::Group)
             .child(kit::status("connection-state", Tone::Active, connected, cx))
             .child(kit::button_of(
                 "open-connection",
@@ -236,10 +221,7 @@ impl Render for AccountScreen {
                 ButtonState::Ready,
                 move |_, window, cx| navigate(Route::Connection, window, cx),
             ));
-        div()
-            .flex()
-            .flex_col()
-            .gap_8()
+        kit::page("account-settings")
             .child(kit::card(
                 "account",
                 text::ACCOUNT_SECTION,

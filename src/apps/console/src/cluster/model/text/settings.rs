@@ -20,6 +20,7 @@ pub const NOT_USED_YET: &str = "Does not work yet";
 pub const HISTORY: &str = "Changes to settings";
 pub const HISTORY_LOADING: &str = "Loading changes…";
 pub const HISTORY_EMPTY: &str = "Nobody has changed a setting yet.";
+pub const EMPTY: &str = "There are no settings to show.";
 pub const UNREADABLE_CHANGE: &str = "A change that this version of the Console cannot show.";
 
 pub const DAYS: &str = "Days";

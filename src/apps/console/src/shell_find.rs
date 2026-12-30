@@ -7,8 +7,8 @@ use canaveral_sdk::types::{
     VolumeResource,
 };
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, IntoElement, Render, ScrollHandle,
-    Subscription, Task, WeakEntity, Window,
+    AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
+    ScrollHandle, Subscription, Task, WeakEntity, Window,
 };
 
 use super::{api, apps, kit, step_text, Audience, Live, LiveState, Route, Shell, State};
@@ -138,6 +138,8 @@ struct ResultRow {
     name: String,
     detail: String,
     target: Target,
+    area: &'static str,
+    words: &'static str,
 }
 
 type ResultGroups = [(&'static str, Vec<ResultRow>); 2];
@@ -182,6 +184,26 @@ impl ResultRow {
             name: name.into(),
             detail: detail.into(),
             target,
+            area: "",
+            words: "",
+        }
+    }
+
+    fn screen(route: Route, audience: Audience) -> Self {
+        let area = route.area();
+        let mut row = Self::new(route.title(), "", Target::Route(route));
+        if area.in_side_bar(audience) && area.entrance(audience) == Some(route) {
+            row.area = area.title;
+        }
+        row.words = route.find_words();
+        row
+    }
+
+    fn rank(&self, query: &Query) -> Option<u8> {
+        if self.area.is_empty() && self.words.is_empty() {
+            query.rank(&self.name, &self.detail)
+        } else {
+            query.rank_with_words([&self.name, self.area], [&self.detail, self.words])
         }
     }
 }
@@ -245,7 +267,11 @@ impl<T: Clone + Send + 'static> Read<T> {
         let live = self.live.read(cx);
         match live.state() {
             LiveState::Loading => progress.reading = true,
-            LiveState::Failed(_) if !live.refused() => progress.failed = true,
+            // Something that this person may not see is left out, not missing.
+            LiveState::Failed(_) if !live.refused() => {
+                progress.failed = true;
+                progress.can_retry = true;
+            }
             _ => {}
         }
         let session = api::Session::global(cx);
@@ -256,12 +282,21 @@ impl<T: Clone + Send + 'static> Read<T> {
             .filter(|(kept, _)| Some(*kept) == epoch && !live.refused())
             .map_or_else(Rc::default, |(_, items)| items.clone())
     }
+
+    fn retry(&self, cx: &mut App) {
+        self.live.update(cx, |live, cx| {
+            if matches!(live.state(), LiveState::Failed(_)) && !live.refused() {
+                live.reload(cx);
+            }
+        });
+    }
 }
 
 #[derive(Default)]
 struct Progress {
     reading: bool,
     failed: bool,
+    can_retry: bool,
 }
 
 struct Workloads {
@@ -272,6 +307,13 @@ struct Workloads {
 }
 
 impl Workloads {
+    fn retry(&self, cx: &mut App) {
+        self.services.retry(cx);
+        self.databases.retry(cx);
+        self.volumes.retry(cx);
+        self.vms.retry(cx);
+    }
+
     fn read(
         reads: &FindReads,
         organisation: Id,
@@ -360,6 +402,22 @@ struct Directory {
 }
 
 impl Directory {
+    fn retry(&self, cx: &mut App) {
+        self.organisations.retry(cx);
+        if let Some(nodes) = &self.nodes {
+            nodes.retry(cx);
+        }
+        for read in self.projects.values() {
+            read.retry(cx);
+        }
+        for read in self.workloads.values() {
+            read.retry(cx);
+        }
+        for read in self.apps.values() {
+            read.retry(cx);
+        }
+    }
+
     fn read(audience: Audience, cx: &mut Context<SearchIndex>) -> Self {
         let reads = FindReads::default();
         Self {
@@ -656,7 +714,7 @@ impl Find {
         let index = self.index.read(cx);
         let mut actions: Vec<_> = Route::all()
             .filter(|route| route.is_offered(index.audience))
-            .map(|route| ResultRow::new(route.title(), "", Target::Route(route)))
+            .map(|route| ResultRow::screen(route, index.audience))
             .collect();
         let can_sign_out = {
             let session = api::Session::global(cx);
@@ -727,7 +785,7 @@ impl Find {
             progress.reading = false;
         }
         let query = Query::new(&self.field.value(cx));
-        let rank = |row: &ResultRow| query.rank(&row.name, &row.detail);
+        let rank = |row: &ResultRow| row.rank(&query);
         let mut actions = self.actions(cx);
         for rows in [&mut things, &mut actions] {
             rows.retain(|row| rank(row).is_some());
@@ -823,6 +881,7 @@ impl Render for Find {
                 name,
                 detail,
                 target,
+                ..
             } in items
             {
                 let kind = target.kind();
@@ -844,11 +903,42 @@ impl Render for Find {
             }
         }
         let notices = [
-            progress.reading.then_some(("find-reading", words::READING)),
-            progress
-                .failed
-                .then_some(("find-incomplete", words::INCOMPLETE)),
-            (count == 0 && !progress.reading).then_some(("find-empty", words::NO_RESULTS)),
+            progress.reading.then(|| {
+                kit::paragraphs("find-reading", vec![words::READING.into()], cx).into_any_element()
+            }),
+            progress.failed.then(|| {
+                let retry = self.index.clone();
+                kit::column("find-incomplete", kit::Gap::Small)
+                    .child(kit::paragraphs("why", vec![words::INCOMPLETE.into()], cx))
+                    .children(progress.can_retry.then(|| {
+                        kit::button("retry-find", text::TRY_AGAIN, move |_, _, cx| {
+                            retry.update(cx, |index, cx| {
+                                if let Some(directory) = &index.directory {
+                                    directory.retry(cx);
+                                }
+                            });
+                        })
+                    }))
+                    .into_any_element()
+            }),
+            (count == 0 && !progress.reading).then(|| {
+                let clear = kit::button(
+                    "clear-find",
+                    words::CLEAR_SEARCH,
+                    cx.listener(|find, _, window, cx| {
+                        find.field.clear(window, cx);
+                        find.field.focus(window, cx);
+                        find.changed(cx);
+                    }),
+                );
+                kit::nothing_found(
+                    "find-empty",
+                    words::no_results(self.field.value(cx).trim()),
+                    Some(clear.into_any_element()),
+                    cx,
+                )
+                .into_any_element()
+            }),
         ];
         kit::find::panel(
             self.field.render(Self::key, cx),
@@ -867,6 +957,7 @@ impl Render for Find {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::route::AREAS;
 
     #[test]
     fn find_forgets_a_previously_read_list_when_access_is_refused() {
@@ -879,5 +970,41 @@ mod tests {
         );
         Read::remember_answer(&mut known, Some(1), true, None);
         assert!(known.is_none());
+    }
+
+    #[test]
+    fn find_matches_each_side_bar_place_and_the_words_on_its_screens() {
+        for audience in [Audience::Operators, Audience::Builders, Audience::Members] {
+            for area in AREAS {
+                if let Some(entrance) = area
+                    .entrance(audience)
+                    .filter(|_| area.in_side_bar(audience))
+                {
+                    let row = ResultRow::screen(entrance, audience);
+                    assert_eq!(row.rank(&Query::new(area.title)), Some(0), "{area:?}");
+                }
+                for &route in area
+                    .routes
+                    .iter()
+                    .filter(|route| route.is_offered(audience))
+                {
+                    let row = ResultRow::screen(route, audience);
+                    for word in route.find_words().split_whitespace() {
+                        assert!(row.rank(&Query::new(word)).is_some(), "{route:?}, {word}");
+                    }
+                }
+            }
+        }
+        for (phrase, route) in [
+            ("storage volumes", Route::Databases),
+            ("use placement", Route::Placement),
+            ("people members", Route::Organisations),
+            ("limits", Route::Limits),
+        ] {
+            let row = ResultRow::screen(route, Audience::Operators);
+            assert!(row.rank(&Query::new(phrase)).is_some(), "{phrase}");
+        }
+        let account = ResultRow::screen(Route::Account, Audience::Members);
+        assert!(account.rank(&Query::new("Settings")).is_none());
     }
 }

@@ -8,8 +8,8 @@ use canaveral_sdk::types::{
     ProjectRoleChange,
 };
 use gpui_kit::{
-    div, AnyElement, App, AppContext as _, Context, ElementId, Entity, IntoElement,
-    ParentElement as _, Render, ScrollHandle, Styled as _, Subscription, WeakEntity, Window,
+    AnyElement, App, AppContext as _, Context, ElementId, Entity, IntoElement, ParentElement as _,
+    Render, ScrollHandle, Subscription, TestSupportExt as _, WeakEntity, Window,
 };
 
 use crate::{
@@ -218,6 +218,7 @@ impl ProjectScreen {
         };
         let (organisation, id, reload) = (self.organisation, self.id, self.reload_project());
         let navigate = self.navigate.clone();
+        let mut form = Form::default();
         let change = Change {
             describe: errors::describe_project_deletion,
             ..Change::new(
@@ -230,10 +231,17 @@ impl ProjectScreen {
                     api::delete_project(organisation, id, version, move |cx| reload(cx), cx)
                 }),
             )
+            .losing_data(
+                kit::Removal {
+                    name,
+                    lost: words::DELETE_LOST.into(),
+                    kept: Some(words::DELETE_KEPT),
+                },
+                &mut form,
+            )
         };
         let back: Done = Box::new(move |window, cx| navigate(Route::Projects, window, cx));
-        self.open(change, Form::default(), Some(back), window, cx);
-        change_dialog::takes_away(&self.dialog, name, cx);
+        self.open(change, form, Some(back), window, cx);
     }
 
     /// The members of the organisation who have no access yet, once they are
@@ -349,7 +357,7 @@ impl ProjectScreen {
             describe: errors::describe_project_access_change,
             ..Change::new(
                 words::REMOVE_TITLE,
-                words::REMOVE_INTRO,
+                "",
                 Vec::new(),
                 words::REMOVE_SUBMIT,
                 Box::new(move |_, cx| {
@@ -368,7 +376,8 @@ impl ProjectScreen {
         let form = Form {
             note: vec![member.display_name.clone()],
             ..Form::default()
-        };
+        }
+        .with_consequences(words::REMOVE_INTRO, words::REMOVE_KEPT);
         self.open(change, form, None, window, cx);
         change_dialog::destructive(&self.dialog, cx);
     }
@@ -445,7 +454,7 @@ impl ProjectScreen {
             .map(|(_, live, _)| live.clone());
         let change = Change::new(
             words::REVOKE_TITLE,
-            words::REVOKE_INTRO,
+            "",
             Vec::new(),
             words::REVOKE_SUBMIT,
             Box::new(move |_, cx| {
@@ -465,7 +474,8 @@ impl ProjectScreen {
                 )
             }),
         );
-        self.open(change, Form::default(), None, window, cx);
+        let form = Form::default().with_consequences(words::REVOKE_INTRO, words::REVOKE_KEPT);
+        self.open(change, form, None, window, cx);
         change_dialog::takes_away(&self.dialog, key.name.clone(), cx);
     }
 
@@ -588,9 +598,21 @@ impl ProjectScreen {
             },
             cx,
         );
+        let can_offer = self.without_access(cx).is_some_and(|left| !left.is_empty());
+        if can_offer {
+            let grant = kit::button_of(
+                "grant-access",
+                words::GRANT,
+                ButtonKind::Usual,
+                ButtonState::Ready,
+                cx.listener(|this, _, window, cx| this.grant(window, cx)),
+            );
+            return kit::section_with("access", words::GRANTS_SECTION, grant, list, cx)
+                .into_any_element();
+        }
+
         let candidates = self.candidates.clone();
-        let nobody = self.without_access(cx).is_some_and(|left| left.is_empty());
-        let grant = kit::live(
+        let notice = kit::live(
             "candidates-data",
             self.candidates.read(cx).state(),
             kit::LiveText {
@@ -599,22 +621,25 @@ impl ProjectScreen {
             },
             move |_, _, cx| candidates.update(cx, |live, cx| live.reload(cx)),
             |_| {
-                if nobody {
-                    let texts = vec![words::CANDIDATES_EMPTY.into()];
-                    return kit::paragraphs("nobody-left", texts, cx).into_any_element();
-                }
-                kit::button_of(
-                    "grant-access",
-                    words::GRANT,
-                    ButtonKind::Usual,
-                    ButtonState::Ready,
-                    cx.listener(|this, _, window, cx| this.grant(window, cx)),
-                )
-                .into_any_element()
+                kit::paragraphs("nobody-left", vec![words::CANDIDATES_EMPTY.into()], cx)
+                    .into_any_element()
             },
             cx,
         );
-        kit::section_with("access", words::GRANTS_SECTION, grant, list, cx).into_any_element()
+        kit::wide_section(
+            "access",
+            words::GRANTS_SECTION,
+            kit::column("access-content", kit::Gap::Related)
+                .child(
+                    kit::column("grant-candidates-notice", kit::Gap::None)
+                        .test_support()
+                        .child(notice),
+                )
+                .child(list),
+            cx,
+        )
+        .test_support()
+        .into_any_element()
     }
 
     fn role_history(&self, cx: &App) -> Option<gpui_kit::AnyElement> {
@@ -637,8 +662,8 @@ impl ProjectScreen {
                     .enumerate()
                     .map(|(index, change)| {
                         let main = words::role_change(change);
-                        let beside = format::moment(change.changed_at);
-                        kit::Item::new(index, Symbol::Logs, main, beside)
+                        kit::Item::new(index, Symbol::Logs, main, String::new())
+                            .at(change.changed_at)
                     })
                     .collect();
                 kit::items("role-changes", words::ROLE_HISTORY, rows, cx).into_any_element()
@@ -706,7 +731,7 @@ impl ProjectScreen {
                         (text::CREATED, format::moment(key.created_at)),
                         (words::KEY_ID, key.id.to_string()),
                     ];
-                    kit::details("key-details", details, cx).into_any_element()
+                    kit::fields("key-details", details, cx).into_any_element()
                 },
                 cx,
             );
@@ -810,16 +835,10 @@ impl Render for ProjectScreen {
         if self.session.read(cx).state().me().is_none() {
             return super::signed_out(&self.session, cx);
         }
-        let name = div()
-            .flex()
-            .flex_col()
-            .gap_3()
+        let name = kit::column("project-name-and-details", kit::Gap::Related)
             .child(self.overview(cx))
             .children(self.technical(window, cx));
-        let people = div()
-            .flex()
-            .flex_col()
-            .gap_4()
+        let people = kit::column("project-people", kit::Gap::Sections)
             .child(self.access(cx))
             .children(self.role_history(cx));
         let danger = kit::section(

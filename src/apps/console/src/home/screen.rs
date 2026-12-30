@@ -144,18 +144,29 @@ impl HealthScreen {
     ) -> AnyElement {
         let concerns = model::concerns(map, work);
         let (tone, says) = model::headline(map, work, &concerns);
-        let headline = kit::health_heading(tone, says, model::amounts(map, work), cx);
+        let counts = model::amounts(map, work);
+        if matches!(self.summary, Summary::Projects) && concerns.is_empty() {
+            let summary = if counts.is_empty() {
+                says
+            } else {
+                format!("{says}. {counts}")
+            };
+            return kit::quiet_line("project-health", summary, cx).into_any_element();
+        }
+        let headline = kit::health_heading(tone, says, counts, cx);
         match self.summary {
-            Summary::Projects if concerns.is_empty() => {
-                kit::disclosure("project-health", words::OVERVIEW, headline, window, cx)
-                    .into_any_element()
-            }
             Summary::Projects => kit::column("project-health", Gap::Group)
                 .child(headline)
                 .child(self.concerns(&concerns, window, cx))
                 .into_any_element(),
             Summary::Cluster => kit::column("cluster-health", Gap::Sections)
-                .child(headline)
+                .child(
+                    kit::column("cluster-attention", Gap::Group)
+                        .child(headline)
+                        .children(
+                            (!concerns.is_empty()).then(|| self.concerns(&concerns, window, cx)),
+                        ),
+                )
                 .children((!map.machines.is_empty()).then(|| self.cluster(map, cx)))
                 .into_any_element(),
         }
@@ -176,7 +187,7 @@ impl HealthScreen {
             words::CONCERNS,
             words::MORE_CONCERNS,
             rows,
-            2,
+            5,
             window,
             cx,
         )

@@ -6,7 +6,10 @@
 
 use std::rc::Rc;
 
-use canaveral_sdk::types::{HostnameState, HostnameStatus, Id, IngressStatus, RouteResource};
+use canaveral_sdk::types::{
+    HostnameState, HostnameStatus, Id, IngressStatus, Node, PermanentRouteConfigBackend,
+    RouteResource,
+};
 use gpui_kit::{
     AnyElement, Context, Entity, IntoElement, ParentElement as _, Render, Subscription, WeakEntity,
     Window,
@@ -14,8 +17,10 @@ use gpui_kit::{
 
 use crate::{
     api::{self, live, Kind, Live, Session, WithSpec},
-    kit::{self, ButtonKind, ButtonState, Gap},
+    kit::{self, ButtonKind, ButtonState, Gap, OnSelect},
     model::{
+        live::LiveState,
+        look::Kind as LookKind,
         route::Route,
         specs,
         text::{permanent as shared, routes as words},
@@ -44,6 +49,7 @@ pub struct RouteScreen {
     services: Services,
     ingress: Option<Ingress>,
     _ingress_observing: Option<Subscription>,
+    machines: Option<(Entity<Live<Vec<Node>>>, Subscription)>,
     navigate: Navigate,
     dialog: Option<WeakEntity<ChangeDialog>>,
     _observing: [Subscription; 3],
@@ -62,7 +68,7 @@ impl RouteScreen {
         let services = live::services(organisation, project, cx);
         let mut this = Self {
             _observing: [
-                cx.observe(&session, |_, _, cx| cx.notify()),
+                cx.observe(&session, |this, _, cx| this.follow_machines(cx)),
                 cx.observe(&route, |this, _, cx| {
                     this.follow(cx);
                     cx.notify();
@@ -77,6 +83,7 @@ impl RouteScreen {
             services,
             ingress: None,
             _ingress_observing: None,
+            machines: None,
             navigate,
             dialog: None,
         };
@@ -131,7 +138,7 @@ impl RouteScreen {
             (Some(Ingress::Hostname(_)), true) | (Some(Ingress::Publication(_)), false) => {}
             (_, true) => {
                 let hostname = live::hostname(place.0, place.1, place.2, cx);
-                let observing = cx.observe(&hostname, |_, _, cx| cx.notify());
+                let observing = cx.observe(&hostname, |this, _, cx| this.follow_machines(cx));
                 self.ingress = Some(Ingress::Hostname(hostname));
                 self._ingress_observing = Some(observing);
             }
@@ -142,6 +149,56 @@ impl RouteScreen {
                 self._ingress_observing = Some(observing);
             }
         }
+    }
+
+    fn follow_machines(&mut self, cx: &mut Context<Self>) {
+        let has_machines = self
+            .hostname()
+            .and_then(|hostname| hostname.read(cx).state().loaded())
+            .and_then(Option::as_ref)
+            .is_some_and(|claim| !claim.ready_nodes.is_empty());
+        let operator = self
+            .session
+            .read(cx)
+            .state()
+            .me()
+            .is_some_and(|me| me.account.operator);
+        if !has_machines || !operator {
+            self.machines = None;
+        } else if self.machines.is_none() {
+            let machines = live::nodes(cx);
+            let observing = cx.observe(&machines, |_, _, cx| cx.notify());
+            self.machines = Some((machines, observing));
+        }
+        cx.notify();
+    }
+
+    fn served_by(&self, cx: &Context<Self>) -> Option<String> {
+        let ready = &self
+            .hostname()?
+            .read(cx)
+            .state()
+            .loaded()?
+            .as_ref()?
+            .ready_nodes;
+        if ready.is_empty() {
+            return None;
+        }
+        let known = self
+            .machines
+            .as_ref()
+            .and_then(|(live, _)| live.read(cx).state().loaded());
+        let mut names: Vec<_> = ready
+            .iter()
+            .filter_map(|id| known?.iter().find(|machine| machine.id == *id))
+            .map(|machine| machine.name.clone())
+            .collect();
+        match ready.len() - names.len() {
+            0 => {}
+            1 => names.push("1 machine".into()),
+            count => names.push(format!("{count} machines")),
+        }
+        Some(names.join(", "))
     }
 
     fn open(
@@ -261,7 +318,8 @@ impl RouteScreen {
             self.reload(),
             (self.navigate.clone(), Route::Routes),
         );
-        self.open(change, Form::default(), Some(done), window, cx);
+        let form = Form::default().with_consequences(words::DELETE_LOST, words::DELETE_KEPT);
+        self.open(change, form, Some(done), window, cx);
         change_dialog::destructive(&self.dialog, cx);
     }
 
@@ -327,7 +385,7 @@ impl RouteScreen {
         let (place, reload) = (self.place(), self.reload());
         let change = Change::new(
             words::WITHDRAW_HOSTNAME_TITLE,
-            words::WITHDRAW_HOSTNAME_INTRO,
+            "",
             Vec::new(),
             words::WITHDRAW,
             Box::new(move |_, cx| {
@@ -335,7 +393,9 @@ impl RouteScreen {
                 api::withdraw_hostname(place, status.generation, move |cx| reload(cx), cx)
             }),
         );
-        self.open(change, Form::default(), None, window, cx);
+        let form =
+            Form::default().with_consequences(words::WITHDRAW_HOSTNAME_INTRO, words::WITHDRAW_KEPT);
+        self.open(change, form, None, window, cx);
         change_dialog::takes_away(&self.dialog, status.hostname, cx);
     }
 
@@ -373,7 +433,7 @@ impl RouteScreen {
         let (place, reload) = (self.place(), self.reload());
         let change = Change::new(
             words::WITHDRAW_PUBLICATION_TITLE,
-            words::WITHDRAW_PUBLICATION_INTRO,
+            "",
             Vec::new(),
             words::WITHDRAW,
             Box::new(move |_, cx| {
@@ -381,182 +441,242 @@ impl RouteScreen {
                 api::withdraw_publication(place, generation, move |cx| reload(cx), cx)
             }),
         );
-        self.open(change, Form::default(), None, window, cx);
+        let form = Form::default()
+            .with_consequences(words::WITHDRAW_PUBLICATION_INTRO, words::WITHDRAW_KEPT);
+        self.open(change, form, None, window, cx);
         change_dialog::destructive(&self.dialog, cx);
     }
 
-    fn actions(&self, name: &str, cx: &mut Context<Self>) -> AnyElement {
-        kit::row(
-            "route-changes",
-            vec![
-                kit::button_of(
-                    "edit",
-                    shared::EDIT,
-                    ButtonKind::Usual,
-                    ButtonState::Ready,
-                    cx.listener(|this, _, window, cx| this.edit(window, cx)),
-                )
-                .named(shared::edit_name(name))
-                .into_any_element(),
-                kit::button_of(
-                    "edit-json",
-                    shared::EDIT_JSON,
-                    ButtonKind::Usual,
-                    ButtonState::Ready,
-                    cx.listener(|this, _, window, cx| this.edit_as_json(window, cx)),
-                )
-                .into_any_element(),
-                kit::button_of(
-                    "manage",
-                    shared::MANAGE,
-                    ButtonKind::Usual,
-                    ButtonState::Ready,
-                    cx.listener(|this, _, window, cx| this.manage(window, cx)),
-                )
-                .into_any_element(),
-                kit::button_of(
-                    "delete",
-                    shared::DELETE,
-                    ButtonKind::Usual,
-                    ButtonState::Ready,
-                    cx.listener(|this, _, window, cx| this.delete(window, cx)),
-                )
-                .into_any_element(),
-            ],
+    pub(crate) fn heading(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let route = &self.route.read(cx).state().loaded()?.resource;
+        let name = words::detail_title(route);
+        let claim = self
+            .hostname()
+            .and_then(|live| live.read(cx).state().loaded())
+            .and_then(Option::as_ref);
+        let publication = self
+            .publication()
+            .and_then(|live| live.read(cx).state().loaded());
+        let edit = kit::button_of(
+            "edit",
+            shared::EDIT,
+            ButtonKind::Usual,
+            ButtonState::Ready,
+            cx.listener(|this, _, window, cx| this.edit(window, cx)),
         )
-        .into_any_element()
+        .named(shared::edit_name(&name));
+        let mut commands = vec![
+            (
+                shared::EDIT_TEXT,
+                Self::edit_as_json as fn(&mut Self, &mut Window, &mut Context<Self>),
+            ),
+            (shared::WHO_MANAGES, Self::manage),
+        ];
+        if let Some(claim) = claim {
+            if !matches!(
+                claim.state,
+                HostnameState::Withdrawing | HostnameState::Released
+            ) {
+                if claim.state != HostnameState::Pending {
+                    commands.push((words::VERIFY, Self::verify));
+                }
+                commands.push((words::WITHDRAW, Self::withdraw_hostname));
+            }
+        }
+        if publication.is_some_and(|publication| publication.claim_generation.is_some()) {
+            commands.push((words::WITHDRAW, Self::withdraw_publication));
+        }
+        commands.push((shared::REMOVE, Self::delete));
+        let entries = commands.into_iter().map(|(label, command)| {
+            let screen = cx.weak_entity();
+            let select: OnSelect = Rc::new(move |window, cx| {
+                let _ = screen.update(cx, |this, cx| command(this, window, cx));
+            });
+            (label.into(), select)
+        });
+        let more = kit::more(
+            "address-more",
+            crate::model::text::row_actions(&name),
+            true,
+            entries.collect(),
+        );
+        Some(
+            kit::detail_heading(
+                LookKind::Address,
+                name,
+                Some(words::standing(route, claim, publication)),
+                vec![edit.into_any_element(), more.into_any_element()],
+                cx,
+            )
+            .into_any_element(),
+        )
+    }
+
+    fn dns_record(&self, status: &HostnameStatus, cx: &Context<Self>) -> AnyElement {
+        let instruction = format!(
+            "Add this record where you manage DNS for {}",
+            status.hostname
+        );
+        let fields = [
+            ("type", "Type", "TXT"),
+            ("name", "Name", status.txt_name.as_str()),
+            ("value", "Value", status.txt_value.as_str()),
+        ];
+        let rows = fields
+            .into_iter()
+            .map(|(id, name, value)| {
+                let value = value.to_owned();
+                let copy = kit::copy_button(
+                    "copy-record",
+                    value.clone(),
+                    format!("Copy record {}", name.to_lowercase()),
+                );
+                let text = kit::spoken("record-text", value.clone(), value);
+                kit::SettingRow::with_value(id, name, kit::copy_line(text, copy))
+            })
+            .collect();
+        let record = kit::setting_rows("dns-record", "DNS record", rows, cx);
+        let mut content =
+            vec![
+                kit::wide_section("dns-instruction", instruction.clone(), record, cx)
+                    .into_any_element(),
+            ];
+        content.extend(
+            words::last_check(status)
+                .map(|check| kit::quiet_line("last-check", check, cx).into_any_element()),
+        );
+        content.push(
+            kit::button_of(
+                "verify",
+                words::VERIFY,
+                ButtonKind::Usual,
+                ButtonState::Ready,
+                cx.listener(|this, _, window, cx| this.verify(window, cx)),
+            )
+            .into_any_element(),
+        );
+        kit::setting_card("dns-proof", instruction, content).into_any_element()
     }
 
     fn hostname_section(
         &self,
         hostname: &Entity<Live<Option<HostnameStatus>>>,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> AnyElement {
-        let status = hostname.read(cx).state().loaded().cloned().flatten();
-        let answered = hostname.read(cx).state().has_answered();
-        let mut buttons = Vec::new();
-        match &status {
-            None if answered => buttons.push(
-                kit::button_of(
-                    "claim",
-                    words::CLAIM,
-                    ButtonKind::Usual,
-                    ButtonState::Ready,
-                    cx.listener(|this, _, window, cx| this.claim(window, cx)),
-                )
-                .into_any_element(),
-            ),
-            Some(status) => {
-                let open = !matches!(
-                    status.state,
-                    HostnameState::Withdrawing | HostnameState::Released
-                );
-                if open {
-                    buttons.push(
-                        kit::button_of(
-                            "verify",
-                            words::VERIFY,
-                            ButtonKind::Usual,
-                            ButtonState::Ready,
-                            cx.listener(|this, _, window, cx| this.verify(window, cx)),
-                        )
-                        .into_any_element(),
-                    );
-                    buttons.push(
-                        kit::button_of(
-                            "withdraw-hostname",
-                            words::WITHDRAW_HOSTNAME,
-                            ButtonKind::Usual,
-                            ButtonState::Ready,
-                            cx.listener(|this, _, window, cx| this.withdraw_hostname(window, cx)),
-                        )
-                        .into_any_element(),
-                    );
-                }
-            }
-            None => {}
-        }
+        let state = hostname.read(cx).state();
+        let claim = matches!(state, LiveState::Empty | LiveState::Loaded(None)).then(|| {
+            kit::button_of(
+                "claim",
+                words::CLAIM,
+                ButtonKind::Usual,
+                ButtonState::Ready,
+                cx.listener(|this, _, window, cx| this.claim(window, cx)),
+            )
+        });
         let reload = hostname.clone();
         let content = kit::live(
             "hostname-data",
-            hostname.read(cx).state(),
+            state,
             kit::LiveText {
                 loading: words::HOSTNAME_LOADING,
                 empty: vec![words::NO_HOSTNAME.into()],
             },
             move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
-            |status| {
-                let Some(status) = status else {
-                    return kit::column("no-hostname-details", Gap::None).into_any_element();
-                };
-                kit::column("hostname-details", Gap::Related)
-                    .children(
-                        (status.state == HostnameState::Pending)
-                            .then(|| kit::note("proof", words::proof(status), cx)),
-                    )
-                    .child(kit::table("hostname-fields", words::hostname(status), cx))
-                    .into_any_element()
+            |status| match status {
+                Some(status) if status.state == HostnameState::Pending => {
+                    self.dns_record(status, cx)
+                }
+                Some(status) => {
+                    let notes = words::hostname_notice(status);
+                    kit::paragraphs("hostname-notice", notes, cx).into_any_element()
+                }
+                None => kit::paragraphs("no-hostname", vec![words::NO_HOSTNAME.into()], cx)
+                    .into_any_element(),
             },
             cx,
         );
-        kit::section(
-            "hostname",
-            words::HOSTNAME_SECTION,
-            kit::column("hostname-content", Gap::Related)
-                .children((!buttons.is_empty()).then(|| kit::row("hostname-actions", buttons)))
-                .child(content),
-            cx,
-        )
-        .into_any_element()
+        kit::column("hostname", Gap::Related)
+            .child(content)
+            .children(claim)
+            .into_any_element()
     }
 
     fn publication_section(
         &self,
         publication: &Entity<Live<IngressStatus>>,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> AnyElement {
-        let status = publication.read(cx).state().loaded().cloned();
-        let mut buttons = Vec::new();
-        if let Some(status) = &status {
-            buttons.push(match status.claim_generation {
-                None => kit::button_of(
+        let state = publication.read(cx).state();
+        let publish = state
+            .loaded()
+            .is_some_and(|status| status.claim_generation.is_none())
+            .then(|| {
+                kit::button_of(
                     "publish",
                     words::PUBLISH,
                     ButtonKind::Usual,
                     ButtonState::Ready,
                     cx.listener(|this, _, window, cx| this.publish(window, cx)),
                 )
-                .into_any_element(),
-                Some(_) => kit::button_of(
-                    "withdraw-publication",
-                    words::WITHDRAW_PUBLICATION,
-                    ButtonKind::Usual,
-                    ButtonState::Ready,
-                    cx.listener(|this, _, window, cx| this.withdraw_publication(window, cx)),
-                )
-                .into_any_element(),
             });
-        }
         let reload = publication.clone();
         let content = kit::live(
             "publication-data",
-            publication.read(cx).state(),
+            state,
             kit::LiveText {
                 loading: words::PUBLICATION_LOADING,
-                empty: Vec::new(),
+                empty: vec![words::NO_PUBLICATION.into()],
             },
             move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
             |status| {
-                kit::table("publication-fields", words::publication(status), cx).into_any_element()
+                kit::paragraphs("publication-notice", words::publication_notice(status), cx)
+                    .into_any_element()
             },
             cx,
         );
-        kit::section(
-            "publication",
-            words::PUBLICATION_SECTION,
-            kit::column("publication-content", Gap::Related)
-                .children((!buttons.is_empty()).then(|| kit::row("publication-actions", buttons)))
-                .child(content),
+        kit::column("publication", Gap::Related)
+            .child(content)
+            .children(publish)
+            .into_any_element()
+    }
+
+    fn settings(&self, route: &RouteResource, cx: &Context<Self>) -> AnyElement {
+        let config = &route.spec.workload.config;
+        let services = service_names(&self.services, cx);
+        let (destination, name) = match &config.backend {
+            PermanentRouteConfigBackend::Service(service) => (
+                Route::Service(self.organisation, self.project, service.service_id),
+                words::backend(route, &services),
+            ),
+            PermanentRouteConfigBackend::Environment(environment) => (
+                Route::Ephemeral(self.organisation, self.project, environment.request_id),
+                format!("Borrowed environment, port {}", environment.port),
+            ),
+        };
+        let navigate = self.navigate.clone();
+        let send_to = kit::detail_link(
+            "open-backend",
+            name,
+            Rc::new(move |window, cx| {
+                navigate(destination, window, cx);
+            }),
+        );
+        let mut rows = vec![
+            kit::SettingRow::with_value("backend", words::BACKEND, send_to),
+            kit::SettingRow::new(
+                "audience",
+                words::AUDIENCE,
+                words::audience(&config.audience),
+            ),
+        ];
+        rows.extend(
+            self.served_by(cx)
+                .map(|machines| kit::SettingRow::new("served-by", "Served by", machines)),
+        );
+        kit::wide_section(
+            "route-settings",
+            words::SETTINGS_SECTION,
+            kit::setting_rows("route-fields", words::SETTINGS_SECTION, rows, cx),
             cx,
         )
         .into_any_element()
@@ -564,54 +684,54 @@ impl RouteScreen {
 }
 
 impl Render for RouteScreen {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.session.read(cx).state().me().is_none() {
             return super::signed_out(&self.session, cx);
         }
-        let name = self
-            .route
-            .read(cx)
-            .state()
-            .loaded()
-            .map(|read| read.resource.spec.name.clone());
-        let actions = name.map(|name| self.actions(&name, cx));
-        let ingress = match &self.ingress {
+        let loaded = self.loaded(cx);
+        let ingress = loaded.as_ref().and_then(|_| match &self.ingress {
             Some(Ingress::Hostname(hostname)) => Some(self.hostname_section(&hostname.clone(), cx)),
             Some(Ingress::Publication(publication)) => {
                 Some(self.publication_section(&publication.clone(), cx))
             }
             None => None,
-        };
+        });
         let route = self.route.clone();
         let services = service_names(&self.services, cx);
+        let technical = loaded.as_ref().map(|read| {
+            let mut fields = words::technical(&read.resource, &services);
+            let claim = self
+                .hostname()
+                .and_then(|live| live.read(cx).state().loaded())
+                .and_then(Option::as_ref);
+            if let Some(claim) = claim {
+                fields.extend(words::hostname_technical(claim));
+            }
+            let publication = self
+                .publication()
+                .and_then(|live| live.read(cx).state().loaded());
+            if let Some(publication) = publication {
+                fields.extend(words::publication(publication));
+                fields.push(words::publication_technical(publication));
+            }
+            let fields = kit::fields("route-technical-fields", fields, cx);
+            kit::technical("route-technical", fields, window, cx).into_any_element()
+        });
         let details = kit::live(
             "route-data",
             self.route.read(cx).state(),
             kit::LiveText {
                 loading: words::ROUTE_LOADING,
-                empty: Vec::new(),
+                empty: vec![words::ROUTE_MISSING.into()],
             },
             move |_, _, cx| route.update(cx, |live, cx| live.reload(cx)),
-            |read| {
-                kit::table(
-                    "route-fields",
-                    words::details(&read.resource, &services),
-                    cx,
-                )
-                .into_any_element()
-            },
+            |read| self.settings(&read.resource, cx),
             cx,
         );
         kit::page("route-page")
-            .child(kit::section(
-                "details",
-                words::DETAILS_SECTION,
-                kit::column("route-details", Gap::Related)
-                    .children(actions)
-                    .child(details),
-                cx,
-            ))
             .children(ingress)
+            .child(details)
+            .children(technical)
             .into_any_element()
     }
 }
