@@ -21213,6 +21213,8 @@ coverage:
           - project_canvas::deploy::generated::seeded_deploys_drive_the_canvas_and_leave_a_reason
           - project_canvas::deploy::each_removal_in_a_chain_gets_time_to_finish
           - project_canvas::deploy::our_slow_removal_cannot_be_retried_or_taken_back
+          - project_canvas::deploy::our_removal_of_a_database_stays_ours_when_its_list_comes_late
+          - project_canvas::deploy::our_removal_stays_ours_when_its_answer_comes_after_we_left
           - project_canvas::deploy::a_volume_report_does_not_invalidate_a_confirmed_removal
           - project_canvas::deploy::only_a_change_that_someone_made_questions_a_confirmed_removal
           - project_canvas::deploy::a_report_on_the_way_does_not_refuse_a_removal

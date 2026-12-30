@@ -454,6 +454,8 @@ impl ProjectCanvas {
                 .get(&thing)
                 .copied()
                 .or_else(|| super::progress::own_version(self.project_place(), thing, cx));
+            let ours = super::progress::own_removal(self.project_place(), thing, cx)
+                && self.removal_is_reported(thing);
             let draft = self.waiting.removals.get_mut(&thing).unwrap();
             let Some(current) = current else {
                 if !matches!(draft.state, State::Sent(_)) {
@@ -485,7 +487,12 @@ impl ProjectCanvas {
                     draft.state = State::Draft;
                 }
             } else if !draft.busy() {
-                draft.state = State::Conflict;
+                // The list can come after the draft, and our answer after we left.
+                draft.state = if ours {
+                    State::Removing
+                } else {
+                    State::Conflict
+                };
             }
         }
     }

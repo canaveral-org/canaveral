@@ -185,10 +185,7 @@ fn respond(w: &mut World, op: &str, r: &FakeRequest) -> FakeResponse {
     let Some(at) = list.iter().position(|i| i["id"] == id) else {
         return FakeResponse::problem(404, "not_found");
     };
-    assert_ne!(
-        list[at]["state"], "deleting",
-        "{op} was sent twice for {id}"
-    );
+    assert!(!is_leaving(&list[at]), "{op} was sent twice for {id}");
     if r.expected_version != list[at]["version"].as_u64() {
         return FakeResponse::problem(412, "version_conflict");
     }
@@ -199,10 +196,10 @@ fn respond(w: &mut World, op: &str, r: &FakeRequest) -> FakeResponse {
         if op == "deleteVolume" && list[at]["observed"]["attached"] == true {
             return FakeResponse::problem(409, "volume_writer_busy");
         }
-        if slow && matches!(op, "deleteService" | "deleteVolume" | "deleteDatabase") {
-            let one = &mut list[at];
-            one["version"] = json!(one["version"].as_u64().unwrap() + 1);
-            one["state"] = json!("deleting");
+        // Only a database with a server of its own takes time to go.
+        let server = op == "deleteDatabase" && list[at]["runtime"].is_object();
+        if slow && (server || matches!(op, "deleteService" | "deleteVolume")) {
+            leave(&mut list[at]);
         } else {
             list.remove(at);
         }
@@ -261,6 +258,20 @@ fn select(
     choose(cx, w, s, thing);
     focus(cx, w, s);
 }
+/// Marks what a machine still has to remove. The runtime of a database says so.
+fn leave(one: &mut Value) {
+    one["version"] = json!(one["version"].as_u64().unwrap() + 1);
+    let part = match one["runtime"].is_object() {
+        true => &mut one["runtime"],
+        false => one,
+    };
+    part["state"] = json!("deleting");
+}
+
+pub(crate) fn is_leaving(one: &Value) -> bool {
+    one["state"] == "deleting" || one["runtime"]["state"] == "deleting"
+}
+
 fn remove(
     cx: &mut TestAppContext,
     f: &Fixture,
@@ -1403,6 +1414,95 @@ async fn our_slow_removal_cannot_be_retried_or_taken_back(cx: &mut TestAppContex
         .retain(|one| one["state"] != "deleting");
     read_project(cx, &screen);
     assert!(!spoken(cx, window).contains("Still being removed"));
+    assert_eq!(operations(&fixture), ["deleteService"]);
+}
+
+/// Goes to another screen while an answer is still on its way.
+fn go_while_waiting(
+    cx: &mut TestAppContext,
+    fixture: &Fixture,
+    window: AnyWindowHandle,
+    shell: &Entity<Shell>,
+    route: Route,
+) {
+    fixture.answer_me();
+    fixture.answer_projects();
+    cx.update_window(window, |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.go_to(route, window, cx));
+        window.render_frame(cx);
+    })
+    .unwrap();
+    for _ in 0..50 {
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+fn other_canvas() -> Route {
+    Route::ProjectCanvas(parsed(LAB), parsed(&id(0x9b, 2)))
+}
+
+fn is_still_being_removed(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    let status = waiting_text(cx, window);
+    assert!(status.contains("Still being removed"), "{status}");
+    assert!(!status.contains("Someone else changed this"), "{status}");
+}
+
+#[gpui_kit::test]
+async fn our_removal_of_a_database_stays_ours_when_its_list_comes_late(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(3).with_databases();
+    shop.routes.clear();
+    shop.databases[0]["serviceId"] = Value::Null;
+    let world = serve(&fixture, &shop);
+    world.lock().unwrap().slow = true;
+    let (window, shell, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    cx.update(|cx| Session::global(cx).update(cx, |session, _| session.follow_places()));
+    let orders = Thing::Database(parsed(common::ORDERS));
+    remove(cx, &fixture, window, &screen, orders, "orders");
+    deploy_bar(cx, window);
+    settle(cx);
+    assert_eq!(operations(&fixture), ["deleteDatabase"]);
+    drop(screen);
+    go_while_waiting(cx, &fixture, window, &shell, other_canvas());
+    settle(cx);
+
+    let late = fixture.api.reply_later("listDatabases");
+    go_while_waiting(cx, &fixture, window, &shell, canvas_route());
+    let databases = world.lock().unwrap().shop.databases.clone();
+    assert!(databases.iter().any(is_leaving));
+    late.send(page(&databases));
+    settle(cx);
+    is_still_being_removed(cx, window);
+    assert_eq!(operations(&fixture), ["deleteDatabase"]);
+}
+
+#[gpui_kit::test]
+async fn our_removal_stays_ours_when_its_answer_comes_after_we_left(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let shop = linked(&["web", "api"]);
+    let world = serve(&fixture, &shop);
+    let (window, shell, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    cx.update(|cx| Session::global(cx).update(cx, |session, _| session.follow_places()));
+    remove(cx, &fixture, window, &screen, web(), "web");
+    let answer = fixture.api.reply_later("deleteService");
+    deploy_bar(cx, window);
+    wait_for_operation(cx, &fixture, "deleteService");
+    drop(screen);
+    go_while_waiting(cx, &fixture, window, &shell, other_canvas());
+
+    // Back before the answer, when the list knows of the removal already.
+    leave(&mut world.lock().unwrap().shop.services[0]);
+    go_while_waiting(cx, &fixture, window, &shell, canvas_route());
+    answer.send(FakeResponse::new(204, Value::Null));
+    settle(cx);
+    let screen = cx.update(|cx| {
+        let screens = shell.read(cx).screens();
+        let screen = screens.project_canvas(parsed(LAB), parsed(PROJECT));
+        screen.unwrap().clone()
+    });
+    read_project(cx, &screen);
+    is_still_being_removed(cx, window);
     assert_eq!(operations(&fixture), ["deleteService"]);
 }
 
