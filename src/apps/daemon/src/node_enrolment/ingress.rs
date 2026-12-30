@@ -327,14 +327,31 @@ async fn drive_platform<F, Fut, P, Probe>(
 /// replicated log, so a machine that publishes nothing asks less often. That
 /// still has to renew control's five-second note that this machine can serve.
 fn pace(projection: &IngressProjection) -> Duration {
-    let refresh = Duration::from_millis(projection.limits.refresh_interval_millis());
-    let idle = projection.publications.is_empty()
-        && projection.preparations.is_empty()
-        && projection.withdrawals.is_empty()
-        && projection.hostname_challenges.is_empty()
-        && projection.hostname_http.is_empty()
-        && projection.hostname_https.is_empty()
-        && projection.hostname_upstreams.is_empty();
+    // Every list by name, so that a new one has to be placed here too.
+    let IngressProjection {
+        limits,
+        publications,
+        preparations,
+        withdrawals,
+        hostname_challenges,
+        hostname_http,
+        hostname_https,
+        hostname_upstreams,
+        version: _,
+        node: _,
+        revision: _,
+        clock: _,
+        certificate_clock: _,
+        grant_deadline: _,
+    } = projection;
+    let refresh = Duration::from_millis(limits.refresh_interval_millis());
+    let idle = publications.is_empty()
+        && preparations.is_empty()
+        && withdrawals.is_empty()
+        && hostname_challenges.is_empty()
+        && hostname_http.is_empty()
+        && hostname_https.is_empty()
+        && hostname_upstreams.is_empty();
     if idle {
         refresh.max(IDLE_REFRESH)
     } else {
@@ -448,7 +465,11 @@ where
                 cadence = IDLE_REFRESH;
                 continue;
             }
-            Err(_) => continue,
+            Err(_) => {
+                // Ask again soon, before control stops counting on this machine.
+                cadence = Duration::from_millis(INGRESS_FASTEST_REFRESH_MILLIS);
+                continue;
+            }
         };
         let Some(mut projection) = reply.projection.map(|projection| *projection) else {
             continue;
@@ -1157,18 +1178,29 @@ mod tests {
     // Every answer to a refresh is a write to the replicated log.
     #[tokio::test]
     async fn ingress_asks_less_often_while_a_machine_publishes_nothing() {
-        let (idle, refused, busy) = tokio::join!(
+        let answers = std::sync::atomic::AtomicUsize::new(0);
+        let (idle, refused, busy, failed_once) = tokio::join!(
             refresh_gaps(Duration::ZERO, |_| Ok(publishes_nothing())),
             refresh_gaps(Duration::ZERO, |_| Err(Failure::Api(
                 ErrorCode::IngressNodeUnavailable
             ))),
             refresh_gaps(Duration::ZERO, |_| Ok(prepares_one())),
+            refresh_gaps(Duration::ZERO, |_| {
+                match answers.fetch_add(1, std::sync::atomic::Ordering::Relaxed) {
+                    1 => Err(local("no answer")),
+                    _ => Ok(publishes_nothing()),
+                }
+            }),
         );
         for gaps in [idle, refused] {
             assert_eq!(gaps.len(), 1, "{gaps:?}");
             assert!(gaps[0] >= IDLE_REFRESH, "{gaps:?}");
         }
         assert!(busy.len() >= 4, "{busy:?}");
+        // One request without an answer is made up for at once.
+        assert_eq!(failed_once.len(), 2, "{failed_once:?}");
+        assert!(failed_once[0] >= IDLE_REFRESH, "{failed_once:?}");
+        assert!(failed_once[1] < IDLE_REFRESH / 2, "{failed_once:?}");
         // The next answer has to come before control stops counting on this
         // machine, five seconds after the last one.
         assert!(IDLE_REFRESH * 2 <= Duration::from_secs(5));
