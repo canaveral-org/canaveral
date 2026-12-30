@@ -422,20 +422,25 @@ async fn send_poll<T>(
 /// at a second and doubles up to a minute.
 #[cfg(any(target_os = "linux", test))]
 #[derive(Default)]
-pub(super) struct StartupRetry(Option<(tokio::time::Instant, Duration)>);
+pub(super) struct StartupRetry {
+    backoff: Option<(tokio::time::Instant, Duration)>,
+    plain_pending: bool,
+}
 
 #[cfg(any(target_os = "linux", test))]
 impl StartupRetry {
     fn due(&self) -> bool {
-        self.0
-            .is_none_or(|(at, _)| tokio::time::Instant::now() >= at)
+        !self.plain_pending
+            && self
+                .backoff
+                .is_none_or(|(at, _)| tokio::time::Instant::now() >= at)
     }
 
     fn later(&mut self) {
-        let wait = self.0.map_or(Duration::from_secs(1), |(_, last)| {
+        let wait = self.backoff.map_or(Duration::from_secs(1), |(_, last)| {
             (last * 2).min(Duration::from_secs(60))
         });
-        self.0 = Some((tokio::time::Instant::now() + wait, wait));
+        self.backoff = Some((tokio::time::Instant::now() + wait, wait));
     }
 }
 
@@ -446,19 +451,19 @@ pub(super) async fn poll_with_startup<T>(
     retry: &mut StartupRetry,
     mut send: impl AsyncFnMut(Poll) -> Result<T, Failure>,
 ) -> Result<(T, bool), Failure> {
+    let has_measurements = !measurements.is_empty()
+        || poll
+            .reports
+            .iter()
+            .any(|report| report.startup_millis.is_some());
+    let try_measurements = has_measurements && retry.due();
     // Queueing behind an earlier poll and retrying an older control share
     // one turn. On timeout, the worker keeps every unacknowledged report.
-    tokio::time::timeout(DEADLINE, async {
-        let has_measurements = !measurements.is_empty()
-            || poll
-                .reports
-                .iter()
-                .any(|report| report.startup_millis.is_some());
+    let turn = tokio::time::timeout(DEADLINE, async {
         if !has_measurements {
             return send(poll).await.map(|answer| (answer, true));
         }
 
-        let try_measurements = retry.due();
         if try_measurements {
             let mut measured = poll.clone();
             measured.reports.extend_from_slice(measurements);
@@ -478,10 +483,17 @@ pub(super) async fn poll_with_startup<T>(
         if try_measurements {
             retry.later();
         }
+        retry.plain_pending = false;
         Ok((answer, false))
     })
-    .await
-    .unwrap_or(Err(Failure::Network))
+    .await;
+    if turn.is_err() && try_measurements {
+        retry.later();
+        // A slow peer can use up the budget before the plain poll.
+        // Send it next even if the worker has been busy past the backoff.
+        retry.plain_pending = true;
+    }
+    turn.unwrap_or(Err(Failure::Network))
 }
 
 /// Runs microVMs on this enrolled Linux worker.
@@ -508,6 +520,15 @@ mod tests {
 
     #[tokio::test]
     async fn a_hung_controls_queued_report_uses_one_turn_deadline() {
+        check_queued_report_with_a_hung_control(false).await;
+    }
+
+    #[tokio::test]
+    async fn a_hung_control_does_not_block_a_plain_report_to_an_older_leader() {
+        check_queued_report_with_a_hung_control(true).await;
+    }
+
+    async fn check_queued_report_with_a_hung_control(leader_refuses_measurements: bool) {
         use crate::node_enrolment::control::renewal_tests::heartbeat_tls;
         use std::{cell::Cell, future::pending};
         use tokio::{net::TcpListener, sync::Notify, time::timeout};
@@ -549,11 +570,16 @@ mod tests {
             lease_id: Uuid::new_v4(),
             outcome: LeaseOutcome::Ready,
             report_id: Some(Uuid::new_v4()),
-            startup_millis: Some(412),
-            admitted_at: Some(1),
+            startup_millis: leader_refuses_measurements.then_some(412),
+            admitted_at: leader_refuses_measurements.then_some(1),
+        };
+        let plain = Report {
+            startup_millis: None,
+            admitted_at: None,
+            ..report
         };
         let entered = Notify::new();
-        let old_leader = async {
+        let hung_control = async {
             let (first, poll) = read(&fixture.listener).await;
             assert!(poll.reports.is_empty());
             entered.notify_one();
@@ -563,7 +589,7 @@ mod tests {
             pending::<()>().await;
             drop((first, second));
         };
-        let elected = Cell::new(false);
+        let elected = Cell::new(leader_refuses_measurements);
         let committed = Cell::new(0);
         let (offered, mut offers) = tokio::sync::mpsc::unbounded_channel();
         let serve = async |socket: &TcpListener, id| loop {
@@ -572,7 +598,15 @@ mod tests {
                 offered.send(id).unwrap();
                 2
             } else {
-                assert_eq!(poll.reports, [report]);
+                if leader_refuses_measurements
+                    && id == 0
+                    && poll.reports[0].startup_millis.is_some()
+                {
+                    // The older leader closes the connection on an unknown field.
+                    drop(stream);
+                    continue;
+                }
+                assert!(poll.reports == [report] || poll.reports == [plain]);
                 if id != 0 || !elected.get() {
                     write_frame(
                         &mut stream,
@@ -585,6 +619,7 @@ mod tests {
                     .unwrap();
                     continue;
                 }
+                assert_eq!(poll.reports, [plain]);
                 committed.set(committed.get() + 1);
                 3
             };
@@ -644,18 +679,26 @@ mod tests {
             advertised.expect("the healthy controls were kept waiting for the offer");
 
             elected.set(true);
-            let ((leases, ()), measured) = poll_with_startup(pending, &[], &mut retry, send)
-                .await
-                .unwrap();
+            if leader_refuses_measurements {
+                // A worker can take longer than the initial backoff to start its next turn.
+                tokio::time::sleep(Duration::from_millis(1250)).await;
+            }
+            let ((leases, ()), measured) = timeout(
+                Duration::from_secs(2),
+                poll_with_startup(pending, &[], &mut retry, send),
+            )
+            .await
+            .expect("the leader never received the report on the second turn")
+            .unwrap();
             assert_eq!(leases.at, 3);
-            assert!(measured);
+            assert_ne!(measured, leader_refuses_measurements);
             assert_eq!(committed.get(), 1);
         };
 
         timeout(DEADLINE + Duration::from_secs(6), async {
             tokio::select! {
                 () = worker => {},
-                () = old_leader => unreachable!(),
+                () = hung_control => unreachable!(),
                 () = serve(&successor, 0) => unreachable!(),
                 () = serve(&follower, 1) => unreachable!(),
             }
