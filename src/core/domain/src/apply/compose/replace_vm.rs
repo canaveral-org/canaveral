@@ -203,7 +203,7 @@ fn destination(
                 node_id: node.id,
                 incarnation: node.cluster.incarnation,
             };
-            if node.inventory.platform != HostPlatform::Linux
+            if !node.provides(Ability::Assignments)
                 || !crate::cluster_records::host_contact::vm_host_recent(
                     &scope::OwnerView::reader(reader),
                     actor,

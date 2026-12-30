@@ -115,7 +115,7 @@ impl IngressHost {
         Self {
             actor: actor(node),
             identity_revision: node.cluster.identity.revision,
-            live: node.inventory.platform == HostPlatform::Linux
+            live: node.provides(Ability::PublicAddresses)
                 && node.cluster.state == NodeState::Active
                 && node.cluster.roles.host.contains(&HostRole::Ingress)
                 && !node.cluster.placement.fenced,

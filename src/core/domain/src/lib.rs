@@ -64,7 +64,7 @@ pub use backup_key::{
 };
 pub use canaveral_domain_cluster::{
     control_authority_lost, eligible_control_learner, member_write_needs_membership,
-    permanent_assignment, valid_mesh_endpoint, Bucket, CapacityLedger, ControlCaIssuer,
+    permanent_assignment, valid_mesh_endpoint, Ability, Bucket, CapacityLedger, ControlCaIssuer,
     ControlSetConfirmation, DiskInventory, GivesWay, HostPlatform, HostRole, Installation,
     JoinMaterial, JoinToken, JoinTokenState, LeaseAdmission, LeaseBinding, LeasePosition,
     LeaseRenewal, LevelEdit, LevelId, LevelKind, Node, NodeActor, NodeBudgets, NodeCluster,

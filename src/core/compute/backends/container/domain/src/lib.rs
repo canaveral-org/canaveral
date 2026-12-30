@@ -7,7 +7,7 @@
 //! publish.
 
 use canaveral_domain_cluster::{
-    HostPlatform, HostRole, Node, NodeState, NodeTenancy, PermanentWork, Resources,
+    Ability, HostRole, Node, NodeState, NodeTenancy, PermanentWork, Resources,
 };
 use canaveral_domain_foundation::{
     architecture, attachment_ids, label, Cursor, ErrorCode, Fingerprint, ProjectScope, SecretRef,
@@ -623,7 +623,7 @@ pub fn serves(node: &Node, project: ProjectScope) -> bool {
 
 /// The same for a workload that needs `role` on its host.
 pub fn serves_as(node: &Node, project: ProjectScope, role: HostRole) -> bool {
-    node.inventory.platform == HostPlatform::Linux
+    node.provides(Ability::Assignments)
         && node.cluster.tenancy
             == NodeTenancy::Dedicated {
                 organisation_id: project.organisation_id,

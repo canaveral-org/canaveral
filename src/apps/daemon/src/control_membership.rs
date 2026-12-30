@@ -1,8 +1,8 @@
 use crate::host::CONTROL_CHANGE_FEATURE;
 use canaveral_domain::persistence::Transaction;
 use canaveral_domain::{
-    control_relay_allows, eligible_control_learner, remove_control_authority, Actor, Collection,
-    Command, ErrorCode, HostPlatform, Node, NodeActor, PermanentKind, PermanentProtection,
+    control_relay_allows, eligible_control_learner, remove_control_authority, Ability, Actor,
+    Collection, Command, ErrorCode, Node, NodeActor, PermanentKind, PermanentProtection,
     PermanentReconcileItem, PublicControlCa, Query, QueryKind, StorageResult, Store, View,
     CONTROL_ROLE_EFFECT_VERSION, DEFAULT_PAGE_SIZE,
 };
@@ -394,7 +394,7 @@ async fn leased_work(
         .ok_or(ErrorCode::Unavailable)?;
     let linux = |id: &Uuid| {
         let node = nodes.iter().find(|node| node.id == *id);
-        node.is_some_and(|node| node.inventory.platform == HostPlatform::Linux)
+        node.is_some_and(|node| node.provides(Ability::Assignments))
     };
     let mut found = LeasedWork::default();
     let mut after = None;

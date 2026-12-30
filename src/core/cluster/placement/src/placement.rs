@@ -1,6 +1,5 @@
 use crate::{
-    Bucket, CapacityLedger, ErrorCode, HostPlatform, HostRole, Node, NodeActor, NodeState,
-    Resources, Version,
+    Bucket, CapacityLedger, ErrorCode, HostRole, Node, NodeActor, NodeState, Resources, Version,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -41,7 +40,7 @@ pub enum NodeTenancy {
 impl NodeTenancy {
     pub fn permits(self, organisation: Option<Uuid>, workload: WorkloadKind) -> bool {
         match self {
-            Self::Shared => workload != WorkloadKind::IosSimulator,
+            Self::Shared => !workload.needs().dedicated,
             Self::Dedicated { organisation_id } => organisation == Some(organisation_id),
         }
     }
@@ -53,7 +52,7 @@ impl NodeTenancy {
 /// Ephemeral placements never run direct containers, since every ephemeral
 /// kind maps to a VM, device or browser role.
 pub fn runs_direct(role: HostRole, workload: WorkloadKind) -> bool {
-    role == HostRole::Container && workload == WorkloadKind::General
+    role == HostRole::Container && !workload.needs().isolated
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -86,16 +85,7 @@ impl PlacementRequest {
             || self.resources != self.resources.min_wire_limit()
             || self.excluded_nodes.len() > 64
             || (self.preemptible && self.bucket != Bucket::Ephemeral)
-            || (self.workload_kind == WorkloadKind::MacosGuest && self.role != HostRole::Vm)
-            || (matches!(
-                self.workload_kind,
-                WorkloadKind::WindowsGuest | WorkloadKind::IsolatedService
-            ) && self.bucket != Bucket::Permanent)
-            || (self.workload_kind == WorkloadKind::WindowsGuest && self.role != HostRole::Vm)
-            || (self.workload_kind == WorkloadKind::IsolatedService
-                && self.role != HostRole::Container)
-            || (self.workload_kind == WorkloadKind::IosSimulator
-                && self.role != HostRole::MobileDevice)
+            || !self.workload_kind.needs().allows(self.role, self.bucket)
         {
             return Err(ErrorCode::InvalidRequest);
         }
@@ -242,36 +232,8 @@ pub fn allocation(
     if node.inventory.architecture != request.architecture {
         return Err(ErrorCode::ArchitectureMismatch.into());
     }
-    let kvm = node
-        .inventory
-        .virtualisation
-        .as_ref()
-        .is_some_and(|capability| capability.kvm == Some(true));
-    let platform_matches = match request.workload_kind {
-        WorkloadKind::General => true,
-        WorkloadKind::MacosGuest | WorkloadKind::IosSimulator => {
-            node.inventory.platform == HostPlatform::Macos
-        }
-        WorkloadKind::WindowsGuest => {
-            node.inventory.platform == HostPlatform::Linux
-                && kvm
-                && node.inventory.virtualisation.as_ref().is_some_and(|caps| {
-                    caps.windows_uefi == Some(true) && caps.windows_vtpm == Some(true)
-                })
-        }
-        WorkloadKind::IsolatedService => {
-            node.cluster.roles.host.contains(&HostRole::Vm)
-                && match node.inventory.platform {
-                    HostPlatform::Macos => node
-                        .inventory
-                        .virtualisation
-                        .as_ref()
-                        .is_some_and(|caps| caps.apple_virtualization == Some(true)),
-                    HostPlatform::Linux => kvm,
-                }
-        }
-    };
-    if !platform_matches {
+    let needs = request.workload_kind.needs();
+    if !needs.met_by(node) {
         return Err(ErrorCode::PlatformMismatch.into());
     }
     if !node
@@ -306,16 +268,14 @@ pub fn allocation(
     ledger
         .check_totals(budgets, capacity, permanent, ephemeral, borrowed)
         .map_err(|_| ErrorCode::NodeOverCommitted)?;
-    if request.workload_kind == WorkloadKind::MacosGuest
-        && ledger
+    if let Some((most, refusal)) = needs.most {
+        let same = ledger
             .reservations
             .values()
-            .filter(|item| item.workload_kind == WorkloadKind::MacosGuest)
-            .take(2)
-            .count()
-            == 2
-    {
-        return Err(ErrorCode::MacosGuestLimit.into());
+            .filter(|item| item.workload_kind == request.workload_kind);
+        if same.take(most).count() == most {
+            return Err(refusal.into());
+        }
     }
     let capacity = ledger.compute_capacity(capacity);
     let needed = request.resources;
@@ -524,6 +484,7 @@ fn ephemeral_admission_limit(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::HostPlatform;
 
     #[test]
     fn spread_count_orders_only_placeable_candidates() {

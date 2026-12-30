@@ -676,7 +676,7 @@ fn check_host_request(
         node_id: node.id,
         incarnation: cluster.incarnation,
     };
-    let refusal = if node.inventory.platform != HostPlatform::Linux {
+    let refusal = if !node.provides(Ability::Assignments) {
         Some(PlatformUnsupported)
     } else if !has_role {
         Some(RoleMissing)
@@ -831,7 +831,7 @@ pub(in crate::apply) fn release_room(
 }
 
 fn reports_release_room(node: &Node, value: &PermanentResource) -> bool {
-    node.inventory.platform == HostPlatform::Linux
+    node.provides(Ability::Assignments)
         && node.inventory.reported_at > 0
         && node.inventory.logical_cpus > 0
         && node.inventory.memory_bytes > 0
@@ -3059,7 +3059,7 @@ pub(in crate::apply) fn enrolled_volume_candidate(
         || !(cluster.roles.host.contains(&HostRole::Container)
             || cluster.roles.host.contains(&HostRole::Vm))
         || cluster.tenancy != (NodeTenancy::Dedicated { organisation_id })
-        || node.inventory.platform != HostPlatform::Linux
+        || !node.provides(Ability::Assignments)
         || !admitted(
             reader,
             &node,
