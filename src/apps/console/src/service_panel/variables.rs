@@ -108,6 +108,7 @@ impl ServicePanel {
                                 Some(VariableValue::Code(variable.value.clone())),
                                 Symbol::Json,
                                 Some(menu.into_any_element()),
+                                index > 0,
                                 cx,
                             )
                         })),
@@ -187,6 +188,7 @@ impl ServicePanel {
                     )),
                     Symbol::Kind(Kind::Database),
                     None,
+                    i > 0,
                     cx,
                 )
                 .into_any_element()

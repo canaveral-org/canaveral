@@ -795,7 +795,9 @@ async fn the_project_name_opens_another_project_or_all_projects(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
-async fn find_uses_the_signed_in_projects_and_says_when_a_list_is_refused(cx: &mut TestAppContext) {
+async fn find_uses_the_signed_in_projects_and_takes_a_refusal_as_an_answer(
+    cx: &mut TestAppContext,
+) {
     use canaveral_sdk::testing::FakeResponse;
     let fixture = Fixture::signed_in();
     fixture
@@ -806,7 +808,9 @@ async fn find_uses_the_signed_in_projects_and_says_when_a_list_is_refused(cx: &m
     settle(cx);
     common::press(cx, window, &["secondary-k"]);
     settle(cx);
-    assert!(common::spoken(cx, window).contains(text::frame::INCOMPLETE));
+    // Someone who may not see the databases gets everything that is theirs.
+    assert!(common::operations(&fixture).contains(&"listDatabases".to_owned()));
+    assert!(!common::spoken(cx, window).contains(text::frame::INCOMPLETE));
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         window.input("éxample do", cx);
@@ -1669,7 +1673,9 @@ async fn find_looks_again_after_a_late_answer_and_asks_for_nothing_twice(cx: &mu
 }
 
 #[gpui_kit::test]
-async fn service_logs_keep_the_service_heading_at_both_heights(cx: &mut TestAppContext) {
+async fn a_service_keeps_its_heading_in_place_on_every_tab_and_at_both_heights(
+    cx: &mut TestAppContext,
+) {
     use canaveral_sdk::testing::FakeResponse;
     use gpui_kit::{px, size};
     let fixture = Fixture::signed_in();
@@ -1699,7 +1705,28 @@ async fn service_logs_keep_the_service_heading_at_both_heights(cx: &mut TestAppC
         );
     })
     .unwrap();
-    common::click(cx, window, "Logs");
+    // The heading keeps its place in the frame on every tab: a mark at the
+    // left line of the tabs, and the name after it.
+    let mut places = Vec::new();
+    for tab in ["Variables", "Metrics", "Settings", "Deployments", "Logs"] {
+        common::click(cx, window, tab);
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let panel = window.find("service-panel").bounds();
+            let mark = window.find("panel-kind").bounds();
+            assert_eq!(panel.left(), window.find("main").bounds().left(), "{tab}");
+            assert_eq!(panel.right(), window.find("main").bounds().right(), "{tab}");
+            assert_eq!(mark.left(), panel.left() + px(24.), "{tab}");
+            assert_eq!(
+                mark.left(),
+                window.find("Deployments").bounds().left(),
+                "{tab}"
+            );
+            places.push(window.find("screen-title").bounds());
+        })
+        .unwrap();
+    }
+    assert!(places.iter().all(|place| *place == places[0]), "{places:?}");
     for height in [688., 280.] {
         VisualTestContext::from_window(window, cx).simulate_resize(size(px(1056.), px(height)));
         cx.update_window(window, |_, window, cx| {
@@ -1707,8 +1734,12 @@ async fn service_logs_keep_the_service_heading_at_both_heights(cx: &mut TestAppC
             let heading = window.find("screen-title");
             assert_eq!(heading.label(), Some(name.as_str()));
             assert_eq!(heading.role(), Some(Role::Heading));
-            let project = window.find("project-name");
-            assert_eq!(heading.bounds().left(), project.bounds().left());
+            // The mark stays on the line of the tabs, also where it is smaller.
+            let mark = window.find("panel-kind").bounds();
+            let main = window.find("main").bounds();
+            assert_eq!(mark.left(), main.left() + px(24.), "{height}");
+            assert_eq!(mark.left(), window.find("Deployments").bounds().left());
+            assert!(heading.bounds().left() > mark.right(), "{height}");
             if height == 280. {
                 assert!(heading.bounds().size.height <= px(24.));
             }
@@ -2343,7 +2374,7 @@ async fn reopening_find_reuses_a_refused_project_read(cx: &mut TestAppContext) {
             .count()
     };
     common::press(cx, window, &["secondary-k"]);
-    assert!(common::spoken(cx, window).contains(text::frame::INCOMPLETE));
+    assert!(!common::spoken(cx, window).contains(text::frame::INCOMPLETE));
     let first = reads();
     assert!(first >= 2);
     common::press(cx, window, &["escape", "secondary-k"]);

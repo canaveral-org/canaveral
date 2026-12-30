@@ -162,6 +162,7 @@ impl ServicePanel {
             words::shared(used).map(VariableValue::Text),
             Symbol::Secret,
             menu,
+            index > 0,
             cx,
         )
         .into_any_element()

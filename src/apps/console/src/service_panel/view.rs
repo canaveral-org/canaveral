@@ -864,7 +864,7 @@ impl ServicePanel {
         low: bool,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let compact = low && kit::text_size::percent(cx) > 100;
+        let compact = low;
         let title = known
             .map(|(service, _)| (Kind::Service, SharedString::from(service.spec.name.clone())));
         let standing = known.map(|(service, copies)| {
@@ -929,8 +929,7 @@ impl ServicePanel {
     ) -> impl ParentElement + IntoElement {
         detail_panel::detail_surface(
             self.beside.is_some() && !kit::is_narrow(window, cx),
-            self.beside.is_none() && !matches!(self.tab, Tab::Logs | Tab::Settings),
-            window,
+            self.scrolls_with_page(kit::is_low(window, cx)),
             cx,
         )
         .id("service-panel")
@@ -948,6 +947,12 @@ impl ServicePanel {
                 this.close(window, cx);
             }
         }))
+    }
+
+    /// Whether the service's own screen scrolls as a whole. The logs and the
+    /// settings keep their own scroll area, and so does every tab with room.
+    fn scrolls_with_page(&self, low: bool) -> bool {
+        low && self.beside.is_none() && !matches!(self.tab, Tab::Logs | Tab::Settings)
     }
 
     fn managed_deployment(&self, service: &ServiceResource) -> Option<AnyElement> {
@@ -1307,8 +1312,7 @@ impl Render for ServicePanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let narrow = kit::is_narrow(window, cx);
         let low = kit::is_low(window, cx);
-        let outer_scroll =
-            low && self.beside.is_none() && !matches!(self.tab, Tab::Logs | Tab::Settings);
+        let outer_scroll = self.scrolls_with_page(low);
         if self.tab == Tab::Deployments {
             self.versions.update(cx, |versions, cx| versions.seen(cx));
         }

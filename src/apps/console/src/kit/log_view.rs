@@ -278,8 +278,8 @@ impl Line {
             .id("log-time")
             .test_support()
             .flex_none()
-            .w(measure::LOG_TIME)
-            .truncate()
+            .min_w(measure::LOG_TIME)
+            .whitespace_nowrap()
             .text_color(quiet)
             .child(self.time);
         let can_stack = self.service.is_some();

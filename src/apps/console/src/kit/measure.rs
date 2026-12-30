@@ -28,8 +28,6 @@ pub const ICON_SMALL: Rems = scaled(12.);
 pub const ICON_LARGE: Rems = scaled(20.);
 pub const SIDEBAR: Rems = scaled(208.);
 pub const PANEL: Rems = scaled(520.);
-pub(super) const SERVICE_PAGE_BARS: Rems = scaled(120.);
-pub(super) const SERVICE_PAGE_SHARE: f32 = 0.72;
 pub(super) const PANEL_HEAD_TOP: Rems = scaled(20.);
 pub(super) const PANEL_HEAD_BOTTOM: Rems = scaled(14.);
 pub(super) fn rem_size(cx: &App) -> Pixels {
@@ -115,6 +113,7 @@ pub(super) const CHART_LABEL_LINES: usize = 2;
 pub(super) const CHART_LABEL_LINE: Rems = scaled(18.);
 pub(super) const CHART_LABEL: Rems = Rems(CHART_LABEL_LINE.0 * CHART_LABEL_LINES as f32);
 pub(super) const CHART_VALUE_LINE: Rems = scaled(20.);
+pub(super) const CHART_CAPTION: Rems = Rems(CHART_LABEL.0 + CHART_VALUE_LINE.0);
 pub(super) const CHART_SCALE_LINE: Rems = scaled(18.);
 
 pub(super) const WIDE_WINDOW: f32 = 900.;
@@ -144,7 +143,7 @@ pub(super) const TICK_HEIGHT: Rems = scaled(10.);
 pub(super) const AXIS_TICK: Rems = scaled(18.);
 pub(super) const PLOT_HEIGHT: Rems = scaled(56.);
 pub(super) const CHART_HEIGHT: Rems =
-    Rems(CHART_LABEL.0 + CHART_VALUE_LINE.0 + PLOT_HEIGHT.0 + CHART_SCALE_LINE.0 + 2. * SM.0);
+    Rems(CHART_CAPTION.0 + PLOT_HEIGHT.0 + CHART_SCALE_LINE.0 + 2. * SM.0);
 pub(super) const HISTORY_MARK_WIDTH: Rems = scaled(36.);
 pub(super) const OUTLINE_HEIGHT: Rems = scaled(88.);
 pub(super) const OUTLINE_WIDTH: Rems = scaled(232.);
@@ -177,7 +176,7 @@ pub(super) const VARIABLE_NAME: Rems = scaled(144.);
 pub(super) const NARROW_CONTENT: Rems = scaled(256.);
 pub(super) const EDIT_CONTENT: Rems = scaled(384.);
 pub(super) const FIND_HEIGHT: Rems = scaled(300.);
-pub(super) const LOG_TIME: Rems = scaled(78.);
+pub(super) const LOG_TIME: Rems = scaled(60.);
 pub(super) const LOG_FILTER: Rems = scaled(110.);
 pub(super) const LOG_BODY_MIN: Rems = scaled(170.);
 pub(super) const LOG_MESSAGE_INSET: Rems = scaled(14.);
@@ -192,6 +191,10 @@ pub(super) const LOG_LINE: Rems = scaled(17.);
 pub(super) const LOG_SPACE: Rems = Rems(DETAIL.0 * 0.6);
 pub(super) const LOG_SERVICE: Rems = scaled(80.);
 pub(super) const HEALTH_MARK: f32 = 14.;
+/// A diamond of this size is as wide as a small icon.
+pub(super) const FOLD_MARK: f32 = 9.6;
+/// What the text area of the toolkit keeps free beside its text.
+pub(super) const TEXT_AREA_INSET: Pixels = px(10.);
 pub(super) const MACHINE_DRAWING: f32 = 54.;
 pub(super) const MACHINE_DRAWING_HEIGHT: f32 = 38.;
 pub(super) const MACHINE_GRID: Rems = scaled(420.);

@@ -778,8 +778,12 @@ impl Shell {
         let content = self.content(route, window, cx);
         let service_logs = self.screens.showing_service_logs(route, cx);
         let service_settings = self.screens.showing_service_settings(route, cx);
-        let service_owns_scroll = service_logs || service_settings;
-        let low = kit::is_low(window, cx)
+        // A service has its own heading and fills the frame on every tab.
+        let service_page = matches!(route, Route::Service(..)) && !self.lacks(route, cx);
+        let small_height = kit::is_low(window, cx);
+        let service_owns_scroll =
+            service_logs || service_settings || (service_page && !small_height);
+        let low = small_height
             && !matches!(
                 route,
                 Route::Project(..) | Route::ProjectLogs(..) | Route::ProjectCharts(..)
@@ -799,8 +803,8 @@ impl Shell {
                     | Route::Node(_)
             );
         let is_canvas = matches!(route, Route::ProjectCanvas(..));
-        let compact_heading = matches!(route, Route::ProjectLogs(..)) && kit::is_low(window, cx);
-        let heading = (!is_canvas && !matches!(route, Route::Service(..))).then(|| {
+        let compact_heading = matches!(route, Route::ProjectLogs(..)) && small_height;
+        let heading = (!is_canvas && !service_page).then(|| {
             bars::screen_heading(
                 route
                     .project_view_title()
@@ -832,6 +836,8 @@ impl Shell {
         let inset = |content| {
             if matches!(route, Route::ProjectCharts(..)) {
                 bars::chart_inset(content)
+            } else if service_page {
+                div().child(content)
             } else {
                 bars::screen_inset(content, in_project)
             }
@@ -882,6 +888,14 @@ impl Shell {
 }
 
 impl Shell {
+    /// Whether the cluster is too old for this screen.
+    fn lacks(&self, route: Route, cx: &App) -> bool {
+        let session = self.session.read(cx);
+        session
+            .compatibility()
+            .is_some_and(|found| found.lacks(route))
+    }
+
     /// What the current screen shows below its title.
     fn content(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let session = self.session.read(cx);

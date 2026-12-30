@@ -8914,11 +8914,11 @@ coverage:
           - window::find_reads_again_before_it_says_that_nothing_is_there
           - window::find_looks_again_after_a_late_answer_and_asks_for_nothing_twice
           - window::find_holds_at_most_eight_reads_in_flight
-          - window::service_logs_keep_the_service_heading_at_both_heights
+          - window::a_service_keeps_its_heading_in_place_on_every_tab_and_at_both_heights
           - window::creating_resources_refreshes_open_lists_after_using_find
           - window::the_project_name_opens_another_project_or_all_projects
           - window::the_cluster_menu_switches_and_opens_the_existing_connection_form
-          - window::find_uses_the_signed_in_projects_and_says_when_a_list_is_refused
+          - window::find_uses_the_signed_in_projects_and_takes_a_refusal_as_an_answer
           - window::find_for_a_member_offers_their_apps_without_technical_reads
           - window::find_says_when_the_connection_is_lost_and_can_still_open_appearance
           - window::the_person_menu_signs_out_through_the_existing_session

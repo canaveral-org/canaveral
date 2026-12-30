@@ -1610,6 +1610,17 @@ async fn the_side_index_of_service_settings_scrolls_inside_the_panel(cx: &mut Te
                 .unwrap();
             }
 
+            // A name that is wider than the index goes on below itself.
+            cx.update_window(window, |_, window, _| {
+                let height = |index| {
+                    let link = window.find(ElementId::named_usize("setting-link", index));
+                    link.bounds().size.height
+                };
+                assert_eq!(SETTING_NAMES[7], "Start, stop and restart");
+                assert!(height(7) > height(0), "{case}: a name is cut off");
+            })
+            .unwrap();
+
             let index_area = cx
                 .update_window(window, |_, window, _| {
                     window.find("settings-index").bounds()

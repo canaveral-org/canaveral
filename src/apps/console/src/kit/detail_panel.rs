@@ -30,12 +30,7 @@ pub(crate) fn inset_panel(contents: impl IntoElement, full: bool) -> impl IntoEl
 }
 
 /// The frame colour and open corner of an inset panel.
-pub(crate) fn detail_surface(
-    inset: bool,
-    in_scrolling_page: bool,
-    window: &Window,
-    cx: &App,
-) -> Div {
+pub(crate) fn detail_surface(inset: bool, in_scrolling_page: bool, cx: &App) -> Div {
     let palette = palette(cx);
     div()
         .size_full()
@@ -46,15 +41,7 @@ pub(crate) fn detail_surface(
         .bg(hsla(palette.grouped))
         .text_color(hsla(palette.ink))
         .text_size(measure::BODY)
-        .when(in_scrolling_page, |panel| {
-            if super::is_low(window, cx) {
-                panel.h_auto()
-            } else {
-                let height = super::height(window, cx);
-                let bars = measure::SERVICE_PAGE_BARS.to_pixels(window.rem_size());
-                panel.h((height - bars).max(height * measure::SERVICE_PAGE_SHARE))
-            }
-        })
+        .when(in_scrolling_page, |panel| panel.h_auto())
         .when(inset, |panel| {
             panel.relative().rounded_tl(measure::FRAME_CORNER).child(
                 div()
@@ -360,12 +347,15 @@ pub(crate) fn detail_excerpt(
         header = header.child(super::copy_button("copy-error", message.clone(), labels.1));
     }
     inset_card(id, light, cx).child(header).child(if wrote {
-        super::SelectableCode {
-            id: "words",
-            name: labels.0,
-            text: message,
-        }
-        .into_any_element()
+        // The text starts under its heading, not one inset further.
+        div()
+            .mx(-measure::TEXT_AREA_INSET)
+            .child(super::SelectableCode {
+                id: "words",
+                name: labels.0,
+                text: message,
+            })
+            .into_any_element()
     } else {
         super::paragraphs("words", vec![message], cx).into_any_element()
     })
@@ -495,7 +485,14 @@ pub(crate) fn detail_fold(
                     .border_color(color)
                     .child(gpui_kit::component::Icon::new(Icon::Check).size(measure::ICON_SMALL))
                     .into_any_element(),
-                _ => super::mark::mark(tone, measure::HEALTH_MARK).into_any_element(),
+                _ => div()
+                    .size(measure::ICON_SMALL)
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(super::mark::mark(tone, measure::FOLD_MARK))
+                    .into_any_element(),
             };
             head.w_full()
                 .text_color(color)
@@ -527,13 +524,15 @@ pub(crate) enum VariableValue {
     Code(String),
 }
 
-/// The shared row for variables, secrets, and connections.
+/// The shared row for variables, secrets, and connections. A rule stands
+/// between two rows, so the first of a list is not `ruled`.
 pub(crate) fn detail_value(
     id: ElementId,
     name: String,
     value: Option<VariableValue>,
     mark: Symbol,
     action: Option<AnyElement>,
+    ruled: bool,
     cx: &App,
 ) -> impl IntoElement {
     let quiet = hsla(palette(cx).quiet);
@@ -555,7 +554,7 @@ pub(crate) fn detail_value(
         .items_center()
         .gap(measure::MD)
         .min_h(measure::BAR_BUTTON)
-        .border_b_1()
+        .when(ruled, |row| row.border_t_1())
         .border_color(card::edge(cx))
         .child(
             mark.icon()

@@ -112,6 +112,7 @@ pub fn index<const N: usize>(
             .flex()
             .items_center()
             .min_h(measure::BAR_BUTTON)
+            .py(measure::XS)
             .line_height(measure::SETTING_LINE)
             .text_color(hsla(if index == selected {
                 palette.ink
@@ -128,7 +129,15 @@ pub fn index<const N: usize>(
                     .bg(hsla(palette.ink))
             }))
             .hover(|item| item.text_color(hsla(palette.ink)))
-            .child(label);
+            // A long name goes on below itself instead of outside the index.
+            .child(
+                div()
+                    .id("setting-link-text")
+                    .test_support()
+                    .flex_1()
+                    .min_w_0()
+                    .child(label),
+            );
         super::pressable(
             ("setting-link", index),
             label,

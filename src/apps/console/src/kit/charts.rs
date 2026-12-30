@@ -58,8 +58,8 @@ pub(crate) fn chart_grid(
     super::column(id, Gap::Small).children(rows)
 }
 
-/// A chart and its scale. Every chart reserves the same room above the plot,
-/// so longer names leave the plots aligned.
+/// A chart and its scale. The value follows its name, and every chart reserves
+/// the same room above the plot, so longer names leave the plots aligned.
 pub fn chart(
     id: &'static str,
     title: String,
@@ -78,9 +78,9 @@ pub fn chart(
         .bg(hsla(palette(cx).raised))
         .child(
             super::column("chart-caption", Gap::None)
+                .h(measure::CHART_CAPTION)
                 .child(
                     super::quiet(title, cx)
-                        .h(measure::CHART_LABEL)
                         .line_height(measure::CHART_LABEL_LINE)
                         .line_clamp(measure::CHART_LABEL_LINES),
                 )
