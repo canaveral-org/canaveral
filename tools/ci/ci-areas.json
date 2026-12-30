@@ -434,6 +434,8 @@
     "src/apps/console/THIRD_PARTY_NOTICES.md",
     "src/apps/console/rust-toolchain.toml",
     "src/apps/console/src/shell.rs",
+    "src/apps/daemon/build.rs",
+    "src/apps/daemon/src/console.rs",
     "src/core/api/src/operation.rs",
     "src/core/api/src/server.rs",
     "src/core/api/tests/contract-probe/api.yaml",
