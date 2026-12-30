@@ -98,7 +98,7 @@ async fn poll(
     let View::Clock(now) = read(store, QueryKind::Clock).await? else {
         return None;
     };
-    let provider = row.provider.as_ref()?;
+    row.provider.as_ref()?;
     if row
         .tunnel
         .as_ref()
@@ -180,6 +180,18 @@ async fn poll(
     if authority(store).await? != leader {
         return None;
     }
+    let View::TunnelState(current) = read(store, QueryKind::Tunnel(TunnelQuery::Work)).await?
+    else {
+        return None;
+    };
+    if current.effect_number != row.effect_number
+        || current.dispatch != row.dispatch
+        || current.effect.as_ref() != Some(&effect)
+    {
+        return None;
+    }
+    let row = current;
+    let provider = row.provider.as_ref()?;
     let result = match key.open_tunnel_secret(provider.credential, false, &provider.key) {
         Ok(mut bytes) => match String::from_utf8(std::mem::take(&mut *bytes)) {
             Ok(raw) => match client(&provider.account, Zeroizing::new(raw)) {
@@ -219,6 +231,9 @@ fn secret_unavailable(now: Timestamp) -> TunnelEffectResult {
 
 fn effect_result(result: Result<TunnelEffectResult, Error>, now: Timestamp) -> TunnelEffectResult {
     result.unwrap_or_else(|error| {
+        if error == Error::MissingTunnel {
+            return TunnelEffectResult::MissingTunnel;
+        }
         let reason = match error {
             Error::KeyDenied => TunnelWait::ProviderKeyDenied,
             Error::HostnameOccupied => TunnelWait::DnsOccupied,
@@ -283,11 +298,18 @@ async fn perform(
                 id: row.dns_id.clone(),
             };
             if matches!(effect, EnsureDns { .. }) {
+                if row.withdrawing_since.is_some() {
+                    return Ok(Result::Done);
+                }
                 Result::Dns {
                     id: provider.ensure_dns(&tunnel, &record, &row.hostname).await?,
                 }
             } else {
-                provider.remove_dns(&tunnel, &record, &row.hostname).await?;
+                let target = Intent {
+                    nonce: tunnel.nonce,
+                    id: row.dns_target.clone().or_else(|| tunnel.id.clone()),
+                };
+                provider.remove_dns(&target, &record, &row.hostname).await?;
                 Result::Done
             }
         }

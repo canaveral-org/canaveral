@@ -191,6 +191,7 @@ pub(super) fn response(view: View) -> Result<Response, Box<View>> {
 pub(super) fn applied(outcome: Applied) -> Result<Response, Box<Applied>> {
     match outcome {
         Applied::HostnameStatus(status) => Ok(hostname_status(*status)),
+        Applied::AbandonedTunnel(report) => Ok(Json(report).into_response()),
         Applied::IngressStatus(status) => Ok(ingress_status(&status)),
         outcome => Err(Box::new(outcome)),
     }

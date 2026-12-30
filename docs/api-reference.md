@@ -6968,11 +6968,17 @@ Messages: to the API none, from the API none.
 
 ### `removeTunnelProvider`
 
-Remove an unused tunnel provider
+Remove a tunnel provider
 
 `DELETE /installation/tunnel`
 
 SDK: `CanaveralClient::remove_tunnel_provider`.
+
+Query parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `leaveProviderRecords` | boolean | no | Stop publishing locally and give up ownership of provider resources without deleting them. |
 
 Headers:
 
@@ -6980,9 +6986,9 @@ Headers:
 | --- | --- | --- | --- |
 | `Operation-Id` | `Id` | yes | Client-chosen operation UUID. Preserve it when retrying the same intent. |
 
-Success: `204`: no body.
+Success: `200`: `AbandonedTunnel`; `204`: no body.
 
-SDK response type: `()`.
+SDK response type: `serde_json::Value`.
 
 Errors:
 
@@ -9166,6 +9172,7 @@ Messages: to the API none, from the API none.
 
 | Schema | SDK type |
 | --- | --- |
+| `AbandonedTunnel` | `canaveral_sdk::types::AbandonedTunnel` |
 | `AccessibilityAct` | `canaveral_sdk::types::AccessibilityAct` |
 | `AccessibilityNode` | `canaveral_sdk::types::AccessibilityNode` |
 | `AccessibilityPage` | `canaveral_sdk::types::AccessibilityPage` |

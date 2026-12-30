@@ -95,6 +95,12 @@ pub(in crate::api) async fn configure_tunnel<S: Store + 'static>(
     Ok(axum::http::StatusCode::NO_CONTENT.into_response())
 }
 
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+struct Removal {
+    leave_provider_records: bool,
+}
+
 pub(super) async fn mutation(
     endpoint: Endpoint,
     method: &Method,
@@ -102,7 +108,16 @@ pub(super) async fn mutation(
     request: Request,
 ) -> ApiResult<Mutation> {
     let command = match (endpoint, method) {
-        (Endpoint::TunnelProvider, &Method::DELETE) => TunnelMutation::RemoveProvider,
+        (Endpoint::TunnelProvider, &Method::DELETE) => {
+            let input: Removal =
+                serde_urlencoded::from_str(request.uri().query().unwrap_or_default())
+                    .map_err(|_| ErrorCode::InvalidRequest)?;
+            if input.leave_provider_records {
+                TunnelMutation::AbandonProvider
+            } else {
+                TunnelMutation::RemoveProvider
+            }
+        }
         (Endpoint::TunnelDelegations, &Method::PUT) => {
             let input: Grant = body(request).await?;
             TunnelMutation::Delegate {

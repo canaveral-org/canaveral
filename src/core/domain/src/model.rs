@@ -1015,6 +1015,7 @@ pub enum Applied {
     IngressProjection(Box<crate::IngressProjection>),
     IngressStatus(crate::IngressStatus),
     HostnameStatus(Box<crate::HostnameStatus>),
+    AbandonedTunnel(Box<crate::tunnel::AbandonedTunnel>),
     Resource(Resource),
     Session(Session),
     /// The hold a preemption command took or found for its trigger, or none

@@ -45,7 +45,9 @@ pub(super) fn access(step: &TunnelMutation) -> Decision<mutation::Access> {
             })
         }
         Configure { .. } => (OperationId::ConfigureTunnel, Target::Installation),
-        RemoveProvider => (OperationId::RemoveTunnelProvider, Target::Installation),
+        RemoveProvider | AbandonProvider => {
+            (OperationId::RemoveTunnelProvider, Target::Installation)
+        }
         Delegate { .. } => (OperationId::SetTunnelDelegation, Target::Installation),
     };
     let endpoint = operation::route(operation);
@@ -83,7 +85,7 @@ fn route_status(
         TunnelWait::Withdrawing
     } else if publication.dns_conflict {
         TunnelWait::DnsOccupied
-    } else if let Some(reason) = row.issue {
+    } else if let Some(reason) = publication.issue.or(row.issue) {
         reason
     } else if row.tunnel.as_ref().is_none_or(|tunnel| tunnel.id.is_none()) {
         TunnelWait::TunnelPending
@@ -267,6 +269,12 @@ pub(super) fn prepare(
                 return Err(ErrorCode::TunnelScopeChanged.into());
             }
             row.provider = Some(provider.clone());
+            for publication in &mut row.publications {
+                if publication.issue == Some(TunnelWait::ProviderKeyDenied) {
+                    publication.issue = None;
+                    publication.retry_at = 0;
+                }
+            }
             row.issue = None;
             row.retry_at = 0;
         }
@@ -303,6 +311,7 @@ pub(super) fn prepare(
                     .any(|grant| grant.allows(project, &publication.hostname))
                 {
                     publication.withdrawing_since.get_or_insert(now);
+                    publication.retry_at = 0;
                 }
             }
         }
@@ -397,6 +406,9 @@ pub(super) fn prepare(
                 generation,
                 intent: *intent,
                 dns_id: None,
+                dns_target: None,
+                issue: None,
+                retry_at: 0,
                 withdrawing_since: None,
                 checked_absent: false,
                 dns_conflict: false,
@@ -412,6 +424,7 @@ pub(super) fn prepare(
                 .ok_or(ErrorCode::NotFound)?;
             mutation::expect_version(publication.generation, command.if_match)?;
             publication.withdrawing_since.get_or_insert(now);
+            publication.retry_at = 0;
         }
         RemoveProvider => {
             if row.tunnel.is_some() || !row.publications.is_empty() || row.effect.is_some() {
@@ -421,6 +434,35 @@ pub(super) fn prepare(
             row.delegations.clear();
             row.issue = None;
             row.retry_at = 0;
+        }
+        AbandonProvider => {
+            let abandoned = crate::tunnel::AbandonedTunnel {
+                tunnel_id: row.tunnel.as_ref().and_then(|handle| handle.id.clone()),
+                records: row
+                    .publications
+                    .iter()
+                    .map(|item| crate::tunnel::AbandonedTunnelRecord {
+                        hostname: item.hostname.clone(),
+                        id: item.dns_id.clone(),
+                        intent: item.intent,
+                    })
+                    .collect(),
+            };
+            plan = Plan::new(Applied::AbandonedTunnel(Box::new(abandoned)));
+            row.connectors.clear();
+            for item in &mut row.publications {
+                item.withdrawing_since = Some(now);
+                plan.put(
+                    RecordKey::HostnameOwner(item.hostname.clone()),
+                    Record::Pruned,
+                );
+            }
+            sync_claims(reader, &mut plan, &row, now)?;
+            row = TunnelState {
+                revision: row.revision,
+                effect_number: row.effect_number,
+                ..TunnelState::default()
+            };
         }
         Begin {
             expected_revision,
@@ -438,6 +480,14 @@ pub(super) fn prepare(
                 .effect_number
                 .checked_add(1)
                 .ok_or(StoreError::Corrupt)?;
+            if let TunnelEffect::EnsureDns { publication } = effect {
+                let item = row
+                    .publications
+                    .iter_mut()
+                    .find(|row| row.intent == *publication)
+                    .ok_or(StoreError::Corrupt)?;
+                item.dns_target = row.tunnel.as_ref().and_then(|tunnel| tunnel.id.clone());
+            }
             row.effect = Some(effect.clone());
             row.dispatch = Some(TunnelDispatch {
                 worker: *worker,
@@ -474,16 +524,19 @@ pub(super) fn prepare(
                 return Err(ErrorCode::IngressClaimStale.into());
             }
             let previous = row.dispatch.take();
-            complete(reader, &mut row, &mut plan, now, result)?;
+            let dispatch_end = previous.map_or(now, |dispatch| dispatch.until);
+            complete(reader, &mut row, &mut plan, now, dispatch_end, result)?;
             // A timeout can leave a provider write in flight. A later
             // worker waits for the dispatch window before replaying it.
-            if matches!(
-                result,
-                TunnelEffectResult::Failed {
-                    reason: TunnelWait::ProviderUnavailable,
-                    ..
-                }
-            ) {
+            if row.effect.is_some()
+                && matches!(
+                    result,
+                    TunnelEffectResult::Failed {
+                        reason: TunnelWait::ProviderUnavailable,
+                        ..
+                    }
+                )
+            {
                 if let Some(dispatch) = previous {
                     row.retry_at = row.retry_at.max(dispatch.until);
                     row.dispatch = Some(dispatch);
@@ -517,7 +570,10 @@ fn retire_uncreated(row: &mut TunnelState, plan: &mut Plan, now: Timestamp) {
             .is_some_and(|tunnel| tunnel.id.is_none())
     {
         row.publications.retain(|publication| {
-            if publication.withdrawing_since.is_some() {
+            if publication.withdrawing_since.is_some()
+                && publication.dns_id.is_none()
+                && publication.dns_target.is_none()
+            {
                 plan.put(
                     RecordKey::HostnameOwner(publication.hostname.clone()),
                     Record::Pruned,
@@ -551,27 +607,63 @@ fn complete(
     row: &mut TunnelState,
     plan: &mut Plan,
     now: Timestamp,
+    dispatch_end: Timestamp,
     result: &TunnelEffectResult,
 ) -> Decision<()> {
     use TunnelEffect as Effect;
     use TunnelEffectResult as Result;
     let effect = row.effect.clone().ok_or(ErrorCode::IngressClaimStale)?;
     let tunnel = row.tunnel.as_mut().ok_or(StoreError::Corrupt)?;
+    if matches!(result, Result::MissingTunnel) {
+        if !matches!(
+            effect,
+            Effect::SetRoutes { .. } | Effect::FetchToken | Effect::EnsureDns { .. }
+        ) {
+            return Err(ErrorCode::InvalidRequest.into());
+        }
+        let missing = tunnel.id.take().ok_or(ErrorCode::IngressClaimStale)?;
+        tunnel.token = None;
+        row.routes.clear();
+        for connector in &mut row.connectors {
+            connector.ready = false;
+        }
+        for item in &mut row.publications {
+            if item.dns_id.is_some() && item.dns_target.is_none() {
+                item.dns_target = Some(missing.clone());
+            }
+        }
+        row.effect = None;
+        row.issue = None;
+        row.retry_at = 0;
+        return Ok(());
+    }
     if let Result::Failed { reason, retry_at } = result {
-        if *reason == TunnelWait::DnsOccupied {
-            let Effect::EnsureDns { publication } = effect else {
-                return Err(ErrorCode::InvalidRequest.into());
-            };
-            let publication = row
-                .publications
-                .iter_mut()
-                .find(|row| row.intent == publication)
-                .ok_or(StoreError::Corrupt)?;
-            publication.dns_conflict = true;
-            row.effect = None;
-        } else {
-            row.issue = Some(*reason);
-            row.retry_at = (*retry_at).max(now.saturating_add(1));
+        let retry = (*retry_at).max(now.saturating_add(1));
+        match effect {
+            Effect::EnsureDns { publication } | Effect::RemoveDns { publication } => {
+                let item = row
+                    .publications
+                    .iter_mut()
+                    .find(|row| row.intent == publication)
+                    .ok_or(StoreError::Corrupt)?;
+                item.issue = Some(*reason);
+                item.retry_at = match reason {
+                    TunnelWait::DnsOccupied => {
+                        item.dns_conflict = true;
+                        retry.max(now.saturating_add(60))
+                    }
+                    TunnelWait::ProviderUnavailable => retry.max(dispatch_end),
+                    _ => retry,
+                };
+                row.effect = None;
+            }
+            _ => {
+                if *reason == TunnelWait::DnsOccupied {
+                    return Err(ErrorCode::InvalidRequest.into());
+                }
+                row.issue = Some(*reason);
+                row.retry_at = retry;
+            }
         }
         return Ok(());
     }
@@ -584,12 +676,21 @@ fn complete(
         }
         (Effect::SetRoutes { routes }, Result::Done) => row.routes = routes,
         (Effect::EnsureDns { publication }, Result::Dns { id }) if provider_id_valid(id) => {
-            row.publications
+            let item = row
+                .publications
                 .iter_mut()
                 .find(|row| row.intent == publication)
-                .ok_or(StoreError::Corrupt)?
-                .dns_id = Some(id.clone());
+                .ok_or(StoreError::Corrupt)?;
+            item.dns_id = Some(id.clone());
+            item.dns_conflict = false;
+            item.issue = None;
+            item.retry_at = 0;
         }
+        (Effect::EnsureDns { publication }, Result::Done)
+            if row
+                .publications
+                .iter()
+                .any(|item| item.intent == publication && item.withdrawing_since.is_some()) => {}
         (Effect::RemoveDns { publication }, Result::Done) => {
             let index = row
                 .publications
@@ -597,23 +698,28 @@ fn complete(
                 .position(|row| row.intent == publication)
                 .ok_or(StoreError::Corrupt)?;
             let item = &mut row.publications[index];
-            let since = item.withdrawing_since.ok_or(StoreError::Corrupt)?;
             item.dns_id = None;
-            let checked_absent = item.checked_absent;
-            if checked_absent
-                && now >= since.saturating_add(TUNNEL_CLEANUP_RECHECK)
-                && !hostname::holds_route(reader, item.route)?
-            {
-                plan.put(
-                    RecordKey::HostnameOwner(item.hostname.clone()),
-                    Record::Pruned,
-                );
-                row.publications.remove(index);
-            } else {
-                item.checked_absent = true;
-                if !checked_absent || now >= since.saturating_add(TUNNEL_CLEANUP_RECHECK) {
-                    item.withdrawing_since = Some(now);
+            item.issue = None;
+            item.retry_at = 0;
+            if let Some(since) = item.withdrawing_since {
+                let checked_absent = item.checked_absent;
+                if checked_absent
+                    && now >= since.saturating_add(TUNNEL_CLEANUP_RECHECK)
+                    && !hostname::holds_route(reader, item.route)?
+                {
+                    plan.put(
+                        RecordKey::HostnameOwner(item.hostname.clone()),
+                        Record::Pruned,
+                    );
+                    row.publications.remove(index);
+                } else {
+                    item.checked_absent = true;
+                    if !checked_absent || now >= since.saturating_add(TUNNEL_CLEANUP_RECHECK) {
+                        item.withdrawing_since = Some(now);
+                    }
                 }
+            } else {
+                item.dns_target = None;
             }
         }
         (Effect::RemoveTunnel, Result::Done) => {

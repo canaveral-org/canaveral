@@ -14,6 +14,40 @@ use crate::validate::{self, Check, Invalid, Num, Validate};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AbandonedTunnel {
+    pub records: Vec<AbandonedTunnelRecordsItem>,
+    #[serde(deserialize_with = "validate::present")]
+    pub tunnel_id: Option<String>,
+}
+
+impl Validate for AbandonedTunnel {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.records.validate().map_err(|e| e.within("records"))?;
+        self.tunnel_id.validate().map_err(|e| e.within("tunnelId"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AbandonedTunnelRecordsItem {
+    pub hostname: String,
+    #[serde(deserialize_with = "validate::present")]
+    pub id: Option<String>,
+    pub intent: Id,
+}
+
+impl Validate for AbandonedTunnelRecordsItem {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.hostname.validate().map_err(|e| e.within("hostname"))?;
+        self.id.validate().map_err(|e| e.within("id"))?;
+        self.intent.validate().map_err(|e| e.within("intent"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AccessibilityAct {
     pub action: String,
     pub node: String,

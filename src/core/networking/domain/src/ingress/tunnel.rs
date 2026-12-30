@@ -121,6 +121,13 @@ pub struct TunnelPublication {
     /// Also used as the name of the node's private origin socket.
     pub intent: Uuid,
     pub dns_id: Option<String>,
+    /// The target of our last DNS create, including an uncertain response.
+    #[serde(default)]
+    pub dns_target: Option<String>,
+    #[serde(default)]
+    pub issue: Option<TunnelWait>,
+    #[serde(default)]
+    pub retry_at: Timestamp,
     pub withdrawing_since: Option<Timestamp>,
     pub checked_absent: bool,
     pub dns_conflict: bool,
@@ -213,6 +220,7 @@ pub enum TunnelEffectResult {
         id: String,
     },
     Done,
+    MissingTunnel,
     Failed {
         reason: TunnelWait,
         retry_at: Timestamp,
@@ -274,13 +282,6 @@ impl TunnelState {
             if !desired.is_empty() {
                 return Some(TunnelEffect::EnsureTunnel);
             }
-            if self
-                .publications
-                .iter()
-                .any(|row| row.withdrawing_since.is_some())
-            {
-                return None;
-            }
         }
         if tunnel.id.is_some() && self.routes != desired {
             return Some(TunnelEffect::SetRoutes { routes: desired });
@@ -289,23 +290,30 @@ impl TunnelState {
             return Some(TunnelEffect::FetchToken);
         }
         for row in &self.publications {
-            if let Some(withdrawing) = row.withdrawing_since {
-                if tunnel.id.is_some()
+            if now < row.retry_at {
+                continue;
+            }
+            let old_target = row.dns_target.is_some() && row.dns_target != tunnel.id;
+            let remove = row.withdrawing_since.is_some_and(|since| {
+                (row.dns_target.is_some() || tunnel.id.is_some())
                     && (row.dns_id.is_some()
                         || !row.checked_absent
-                        || now >= withdrawing.saturating_add(TUNNEL_CLEANUP_RECHECK))
-                {
-                    return Some(TunnelEffect::RemoveDns {
-                        publication: row.intent,
-                    });
-                }
-            } else if !row.dns_conflict
+                        || now >= since.saturating_add(TUNNEL_CLEANUP_RECHECK))
+            });
+            if remove || (row.withdrawing_since.is_none() && old_target) {
+                return Some(TunnelEffect::RemoveDns {
+                    publication: row.intent,
+                });
+            }
+            if row.withdrawing_since.is_none()
+                && tunnel.id.is_some()
                 && row.dns_id.is_none()
-                && row.origin_ready_until.is_some_and(|until| now < until)
-                && self
-                    .connectors
-                    .iter()
-                    .any(|node| node.ready && !node.stopping && now < node.until)
+                && (row.dns_conflict
+                    || (row.origin_ready_until.is_some_and(|until| now < until)
+                        && self
+                            .connectors
+                            .iter()
+                            .any(|node| node.ready && !node.stopping && now < node.until)))
             {
                 return Some(TunnelEffect::EnsureDns {
                     publication: row.intent,
@@ -351,6 +359,7 @@ pub enum TunnelMutation {
         route: Object,
     },
     RemoveProvider,
+    AbandonProvider,
     Begin {
         expected_revision: Version,
         effect: TunnelEffect,
@@ -427,4 +436,20 @@ mod lease_tests {
         }
         assert_eq!(connector_span(until, until), 0);
     }
+}
+
+/// Acknowledges exactly what can remain at the provider after local removal.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AbandonedTunnel {
+    pub tunnel_id: Option<String>,
+    pub records: Vec<AbandonedTunnelRecord>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AbandonedTunnelRecord {
+    pub hostname: String,
+    pub id: Option<String>,
+    pub intent: Uuid,
 }

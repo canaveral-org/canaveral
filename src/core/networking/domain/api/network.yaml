@@ -958,7 +958,7 @@ paths:
     delete:
       operationId: removeTunnelProvider
       x-domain-binding: "Mutation::Tunnel"
-      summary: Remove an unused tunnel provider
+      summary: Remove a tunnel provider
       x-authorization:
         - action: configure_ingress
           actors: [operator]
@@ -968,7 +968,17 @@ paths:
         - sessionBearer: []
       parameters:
         - {$ref: "#/components/parameters/OperationId"}
+        - name: leaveProviderRecords
+          in: query
+          required: false
+          description: Stop publishing locally and give up ownership of provider resources without deleting them.
+          schema: {type: boolean}
       responses:
+        "200":
+          description: Provider resources that can remain
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AbandonedTunnel"}
         "204": {description: Accepted}
         "400": {$ref: "#/components/responses/Problem400"}
         "401": {$ref: "#/components/responses/Problem401"}
@@ -1167,6 +1177,22 @@ components:
       required: [routeGeneration]
       properties:
         routeGeneration: {type: integer, minimum: 1}
+    AbandonedTunnel:
+      type: object
+      additionalProperties: false
+      required: [tunnelId, records]
+      properties:
+        tunnelId: {type: [string, "null"]}
+        records:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [hostname, id, intent]
+            properties:
+              hostname: {type: string}
+              id: {type: [string, "null"]}
+              intent: {$ref: "#/components/schemas/Id"}
     ManagedTunnelStatus:
       type: object
       additionalProperties: false

@@ -893,6 +893,48 @@
       }
     },
     "schemas": {
+      "AbandonedTunnel": {
+        "additionalProperties": false,
+        "properties": {
+          "records": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "hostname": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "intent": {
+                  "$ref": "#/components/schemas/Id"
+                }
+              },
+              "required": [
+                "hostname",
+                "id",
+                "intent"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "tunnelId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "tunnelId",
+          "records"
+        ],
+        "type": "object"
+      },
       "AccessibilityAct": {
         "additionalProperties": false,
         "properties": {
@@ -16928,9 +16970,28 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/OperationId"
+          },
+          {
+            "description": "Stop publishing locally and give up ownership of provider resources without deleting them.",
+            "in": "query",
+            "name": "leaveProviderRecords",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AbandonedTunnel"
+                }
+              }
+            },
+            "description": "Provider resources that can remain"
+          },
           "204": {
             "description": "Accepted"
           },
@@ -16988,7 +17049,7 @@
             "sessionBearer": []
           }
         ],
-        "summary": "Remove an unused tunnel provider",
+        "summary": "Remove a tunnel provider",
         "x-authorization": [
           {
             "action": "configure_ingress",

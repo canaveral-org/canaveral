@@ -34,7 +34,11 @@ pub(in crate::cli) enum Operator {
         revoke: bool,
     },
     /// Remove the provider after its last hostname and tunnel are gone.
-    Remove,
+    Remove {
+        /// Stop publishing locally and list the records left at the provider.
+        #[arg(long)]
+        leave_provider_records: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -59,7 +63,13 @@ impl Operator {
     pub(super) fn call(self, client: &CanaveralClient, scope: Scope) -> Result<Call, Failure> {
         Ok(match self {
             Self::Status => client.get_tunnel().untyped(),
-            Self::Remove => client.remove_tunnel_provider().untyped(),
+            Self::Remove {
+                leave_provider_records,
+            } => client
+                .remove_tunnel_provider(canaveral_sdk::RemoveTunnelProviderOptions {
+                    leave_provider_records: leave_provider_records.then_some(true),
+                })
+                .untyped(),
             Self::Delegate {
                 hostname,
                 suffix,

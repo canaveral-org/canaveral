@@ -7,7 +7,7 @@
 
 #![cfg_attr(rustfmt, rustfmt::skip)]
 
-use crate::generated::options::{ListOptions};
+use crate::generated::options::{ListOptions, RemoveTunnelProviderOptions};
 
 crate::operations::operations! {
     /// Read hostname limits.
@@ -46,12 +46,12 @@ crate::operations::operations! {
     configure_tunnel: CONFIGURE_TUNNEL
         () json [body: crate::types::ConfigureTunnelInput]
         -> ();
-    /// Remove an unused tunnel provider.
+    /// Remove a tunnel provider.
     ///
     /// `removeTunnelProvider`: `DELETE /installation/tunnel`
     remove_tunnel_provider: REMOVE_TUNNEL_PROVIDER
-        ()
-        -> ();
+        () query [options: RemoveTunnelProviderOptions]
+        -> serde_json::Value;
     /// Grant or revoke a tunnel hostname or suffix for a project.
     ///
     /// `setTunnelDelegation`: `PUT /installation/tunnel/delegations`

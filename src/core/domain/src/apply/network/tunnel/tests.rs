@@ -63,6 +63,9 @@ fn stored(seed: u64) -> MemoryTransaction {
                 generation: seed,
                 intent: INTENT,
                 dns_id: None,
+                dns_target: None,
+                issue: None,
+                retry_at: 0,
                 withdrawing_since: None,
                 checked_absent: false,
                 dns_conflict: false,
@@ -336,4 +339,85 @@ fn tunnel_delegation_has_a_label_boundary_and_provider_scope_cannot_change() {
         step(&mut tx, 100, TunnelMutation::RemoveProvider, None),
         Err(Failure::Rejected(ErrorCode::TunnelProviderInUse))
     ));
+}
+
+#[test]
+fn failed_dns_cleanup_does_not_delay_another_publication() {
+    let tx = stored(41);
+    let mut row = state(&tx).unwrap();
+    let mut first = row.publications[0].clone();
+    first.withdrawing_since = Some(100);
+    first.dns_id = Some("previous".into());
+    first.dns_target = Some(TUNNEL.into());
+    let mut other = row.publications[0].clone();
+    other.route.id = Uuid::from_u128(999);
+    other.intent = Uuid::from_u128(998);
+    other.hostname = "other.example.com".into();
+    other.origin_ready_until = Some(140);
+    row.publications = vec![first.clone(), other.clone()];
+    let handle = row.tunnel.as_mut().unwrap();
+    handle.id = Some(TUNNEL.into());
+    handle.token = Some(key());
+    row.routes = row.desired_routes();
+    row.connectors.push(TunnelConnector {
+        node: NodeActor {
+            node_id: FIRST,
+            incarnation: 1,
+        },
+        until: 140,
+        ready: true,
+        stopping: false,
+    });
+    let cleanup = TunnelEffect::RemoveDns {
+        publication: first.intent,
+    };
+    assert_eq!(row.next_effect(101), Some(cleanup.clone()));
+    row.effect = Some(cleanup.clone());
+    complete(
+        &tx,
+        &mut row,
+        &mut Plan::new(Applied::Empty),
+        101,
+        125,
+        &TunnelEffectResult::Failed {
+            reason: TunnelWait::ProviderOwnershipChanged,
+            retry_at: 130,
+        },
+    )
+    .unwrap();
+    assert_eq!(row.publications[0].dns_id.as_deref(), Some("previous"));
+    assert_eq!(
+        row.next_effect(102),
+        Some(TunnelEffect::EnsureDns {
+            publication: other.intent
+        }),
+    );
+    assert_eq!(row.next_effect(130), Some(cleanup));
+}
+
+#[test]
+fn a_missing_tunnel_is_recreated_and_its_dns_target_is_retained_for_cleanup() {
+    let tx = stored(41);
+    let mut row = state(&tx).unwrap();
+    let handle = row.tunnel.as_mut().unwrap();
+    handle.id = Some(TUNNEL.into());
+    handle.token = Some(key());
+    let item = &mut row.publications[0];
+    item.dns_id = Some("old-record".into());
+    row.effect = Some(TunnelEffect::SetRoutes {
+        routes: row.desired_routes(),
+    });
+    complete(
+        &tx,
+        &mut row,
+        &mut Plan::new(Applied::Empty),
+        100,
+        110,
+        &TunnelEffectResult::MissingTunnel,
+    )
+    .unwrap();
+    assert_eq!(row.next_effect(101), Some(TunnelEffect::EnsureTunnel));
+    assert!(row.routes.is_empty());
+    assert_eq!(row.publications[0].dns_target.as_deref(), Some(TUNNEL));
+    assert_eq!(row.publications[0].dns_id.as_deref(), Some("old-record"));
 }

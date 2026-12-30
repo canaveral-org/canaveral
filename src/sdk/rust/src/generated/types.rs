@@ -14,6 +14,41 @@ use serde::{Deserialize, Serialize};
 use crate::generated_support::{string_enum, union, Fits};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AbandonedTunnel {
+    #[serde(rename = "records")]
+    pub records: Vec<AbandonedTunnelRecordsItem>,
+    #[serde(rename = "tunnelId")]
+    pub tunnel_id: Option<String>,
+}
+
+impl Fits for AbandonedTunnel {
+    fn fits(&self) -> bool {
+        true
+            && self.records.fits()
+            && self.tunnel_id.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AbandonedTunnelRecordsItem {
+    #[serde(rename = "hostname")]
+    pub hostname: String,
+    #[serde(rename = "id")]
+    pub id: Option<String>,
+    #[serde(rename = "intent")]
+    pub intent: Id,
+}
+
+impl Fits for AbandonedTunnelRecordsItem {
+    fn fits(&self) -> bool {
+        true
+            && self.hostname.fits()
+            && self.id.fits()
+            && self.intent.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AccessibilityAct {
     #[serde(rename = "action")]
     pub action: String,
@@ -12328,6 +12363,8 @@ pub fn round_trip(
         serde_json::to_value(&decoded).map(|encoded| (encoded, fits)).map_err(|e| e.to_string())
     }
     Some(match name {
+        "AbandonedTunnel" => again::<AbandonedTunnel>(value),
+        "AbandonedTunnelRecordsItem" => again::<AbandonedTunnelRecordsItem>(value),
         "AccessibilityAct" => again::<AccessibilityAct>(value),
         "AccessibilityNode" => again::<AccessibilityNode>(value),
         "AccessibilityPage" => again::<AccessibilityPage>(value),
