@@ -358,7 +358,11 @@ async fn schema_upgrade_reseals_the_first_release_snapshot() {
         (88, "", &sealed_schema_88),
         (89, "", &sealed_schema_89),
         (90, "", &sealed_schema_90),
-        (91, "", &sealed_schema_91),
+        (
+            crate::format::before_startup::SCHEMA_VERSION,
+            "",
+            &sealed_schema_91,
+        ),
         (
             crate::format::before_secrets_rotation::SCHEMA_VERSION,
             "",

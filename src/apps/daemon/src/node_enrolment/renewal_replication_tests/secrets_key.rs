@@ -412,3 +412,98 @@ async fn key_replacement_checks_keys_when_voters_join_or_leave() {
     assert!(custody.share_once().await.unwrap().is_empty());
     assert_ne!(seal(&custodies[learner]).await, Ok(latest));
 }
+
+#[tokio::test]
+async fn key_replacement_resumes_after_leader_loss_at_each_phase() {
+    let _cluster = CLUSTER.lock().await;
+    for steps in [0_u128, 1, 2, 3] {
+        let (voters, stores, network, _checkpoint, operator) = fixed_voters_with_clock(
+            VoterFixture::Membership,
+            Arc::new(TokioClock),
+            tempfile::tempdir,
+        )
+        .await;
+        let custodies: Vec<_> = voters
+            .iter()
+            .zip(&stores)
+            .map(|(voter, store)| Arc::new(Custody::new(store.clone(), key_file(voter))))
+            .collect();
+        for custody in &custodies {
+            custody.listen();
+        }
+        let leader = elected(&voters, &stores, None).await;
+        let old = seal(&custodies[leader]).await.unwrap();
+        let change = async |index: usize| {
+            let state = stores[index]
+                .read(Query {
+                    actor: Actor::Internal,
+                    at: 0,
+                    kind: QueryKind::SecretsKey,
+                })
+                .await
+                .unwrap()
+                .unwrap()
+                .value;
+            let View::SecretsKey(Some(state)) = state else {
+                panic!("no project secrets key");
+            };
+            state.change().unwrap()
+        };
+        assert_eq!(
+            tests::setup_write(
+                &stores[leader],
+                None,
+                operator,
+                Mutation::ReplaceSecretsKey,
+                operation(610 + steps)
+            )
+            .await,
+            Applied::Empty,
+        );
+        for _ in 0..steps {
+            custodies[leader].rotate_once().await.unwrap();
+        }
+        let phase = change(leader).await;
+        assert!(
+            matches!(
+                (steps, phase),
+                (0, SecretsKeyChange::Asked)
+                    | (1, SecretsKeyChange::Distributing { .. })
+                    | (2, SecretsKeyChange::Sealing { left: 0, .. })
+                    | (3, SecretsKeyChange::Retiring { .. })
+            ),
+            "rotation did not reach phase {steps}",
+        );
+
+        let id = |index: usize| voters[index].subject.node_id;
+        let peers = (0..3).filter(|index| *index != leader);
+        for index in peers.clone() {
+            network.cut(id(index), id(leader), true);
+            network.cut(id(leader), id(index), true);
+        }
+        let successor = elected(&voters, &stores, Some(leader)).await;
+        custodies[successor].rotate_once().await.unwrap();
+        assert_ne!(change(successor).await, SecretsKeyChange::Complete);
+        for index in peers {
+            network.cut(id(index), id(leader), false);
+            network.cut(id(leader), id(index), false);
+        }
+        tokio::time::timeout(Duration::from_secs(30), async {
+            loop {
+                // In the distribution phase the returned node can be the
+                // only holder of the candidate. A follower can pass it on.
+                for custody in &custodies {
+                    let _ = custody.share_once().await;
+                }
+                let current = elected(&voters, &stores, None).await;
+                let _ = custodies[current].rotate_once().await;
+                if change(current).await == SecretsKeyChange::Complete {
+                    assert!(seal(&custodies[current]).await.unwrap() != old);
+                    break;
+                }
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("rotation stalled after election in phase {steps}"));
+    }
+}
