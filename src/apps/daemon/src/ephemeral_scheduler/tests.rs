@@ -246,8 +246,7 @@ impl<S: Store> Fixture<S> {
         }
     }
 
-    /// Runs an admitted request, pauses it and asks for it back.
-    async fn pause_and_resume(&self, target: EphemeralExpiryTarget, lease_id: Uuid) {
+    async fn pause(&self, target: EphemeralExpiryTarget, lease_id: Uuid) {
         let EphemeralExpiryTarget {
             project,
             request_id,
@@ -283,17 +282,24 @@ impl<S: Store> Fixture<S> {
                     files_missing: false,
                 },
             ),
-            (
-                operator_session(),
-                Mutation::ResumeEphemeral {
-                    project,
-                    request_id,
-                    generation,
-                },
-            ),
         ] {
             self.write(actor, None, mutation).await;
         }
+    }
+
+    /// Runs an admitted request, pauses it and asks for it back.
+    async fn pause_and_resume(&self, target: EphemeralExpiryTarget, lease_id: Uuid) {
+        self.pause(target, lease_id).await;
+        self.write(
+            operator_session(),
+            None,
+            Mutation::ResumeEphemeral {
+                project: target.project,
+                request_id: target.request_id,
+                generation: target.generation,
+            },
+        )
+        .await;
     }
 
     async fn write(&self, actor: Actor, if_match: Option<u64>, mutation: Mutation) -> Resource {
@@ -601,6 +607,64 @@ async fn expiry_pages_resume_and_rescan_committed_leases_after_restart() {
     assert_eq!(scheduler.step(&fixture).await.unwrap().expired, 0);
     assert_eq!(fixture.proposals.lock().unwrap().len(), 8);
     fixture.store.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn extending_retention_counts_as_a_change_and_wakes_watchers() {
+    use canaveral_domain::settings::{edit, SettingsPlace, PAUSED_MICROVM_RETENTION};
+
+    let mut scheduler = Scheduler::default();
+    let mut fixture = Fixture::new(1).await;
+    let project = fixture.project(100).await;
+    let target = fixture.enqueue(project, 50).await;
+    fixture.offer_for(target).await;
+    assert!(scheduler.step(&fixture).await.unwrap().admitted());
+    let lease = fixture.committed_request(target).await.lease.unwrap();
+    fixture.pause(target, lease.id).await;
+    let before = fixture
+        .committed_request(target)
+        .await
+        .lease
+        .unwrap()
+        .kept_until
+        .unwrap();
+    let place = SettingsPlace::Project { project };
+    let key = PAUSED_MICROVM_RETENTION.key;
+    let edit = edit(place, key, false, Some(21_u64.into()), None).unwrap();
+    assert_eq!(
+        fixture
+            .store
+            .propose(command(
+                operator_session(),
+                Some(1),
+                Mutation::ChangeSetting {
+                    place,
+                    key: key.into(),
+                    edit,
+                }
+            ))
+            .await
+            .unwrap(),
+        Applied::Empty.into()
+    );
+
+    let signal = crate::ChangeSignal::default();
+    let mut watcher = signal.subscribe();
+    let step = scheduler.step(&fixture).await.unwrap();
+    assert_eq!(
+        (step.expired, step.retention_extended, step.admitted()),
+        (0, 1, false)
+    );
+    step.notify_changes(&signal);
+    assert!(watcher.has_changed().unwrap());
+    watcher.borrow_and_update();
+    let request = fixture.committed_request(target).await;
+    assert_eq!(request.state, EphemeralState::Paused);
+    assert_eq!(request.lease.unwrap().kept_until, Some(before + 7 * 86_400));
+    let idle = scheduler.step(&fixture).await.unwrap();
+    assert_eq!((idle.expired, idle.retention_extended), (0, 0));
+    idle.notify_changes(&signal);
+    assert!(!watcher.has_changed().unwrap());
 }
 
 #[tokio::test]

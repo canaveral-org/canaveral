@@ -4860,6 +4860,12 @@ coverage:
           - canaveral_domain_cluster::settings::tests::all_settings_have_valid_definitions
           - canaveral_domain_cluster::settings::tests::incomplete_definitions_are_refused
   - capabilities:
+      - feature:settings-defaults-follow-upgrades
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain_cluster::settings::tests::new_defaults_reach_unset_values_without_overwriting_choices
+  - capabilities:
       - feature:machine-join-registry-defaults
     checks:
       - job: core/foundation-store
@@ -16194,6 +16200,13 @@ coverage:
       - job: core/project-network-native
         tests: [project_network_native::internet_access_packets]
   - capabilities:
+      - feature:public-dns-resolvers-follow-live-settings
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::control::renewal_replication_tests::container_voters::public_dns_settings_reach_the_executor_and_survive_a_control_outage
+          - canaverald-bin::node_enrolment::executor::worker::internet::tests::a_new_public_dns_setting_rechecks_the_existing_link
+  - capabilities:
       - feature:host-executor-keeps-the-internet-link-only-beside-a-mesh-that-admits-it
     checks:
       - job: core/foundation
@@ -20126,6 +20139,17 @@ coverage:
     checks:
       - job: core/microvm-native
         tests: [durable::microvm_host::an_agent_edits_files_and_runs_commands_in_its_microvm]
+  - capabilities:
+      - feature:paused-microvm-settings-take-effect
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald::ephemeral_scheduler::tests::extending_retention_counts_as_a_change_and_wakes_watchers
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::pause::paused_settings_extend_existing_deadlines_and_apply_shorter_times_to_new_pauses
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::pause::a_machine_disk_setting_governs_new_pauses_without_dropping_existing_files
+          - canaveral_store::replication::tests::kept_machine::the_replicated_scheduler_extends_an_earlier_pause_using_the_chosen_setting
   - capabilities:
       - command:PauseEphemeral
       - command:PausedEphemeral

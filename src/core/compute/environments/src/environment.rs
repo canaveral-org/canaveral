@@ -320,6 +320,9 @@ pub struct EphemeralLease {
     /// lease holds only disk space on its node.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kept_until: Option<Timestamp>,
+    /// When the current pause began, kept across an unsuccessful resume.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paused_since: Option<Timestamp>,
     /// Admitted again after a pause, and not ready yet. If it cannot start,
     /// it is paused again until this time and not wiped.
     #[serde(default, skip_serializing_if = "Option::is_none")]

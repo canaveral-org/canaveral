@@ -1,5 +1,6 @@
 // Leader confirmations carry node, clock, hostname or placement work.
-// Their decisions do not depend on a person's project role.
+// The ephemeral scheduler uses ordinary proposals, which log their rule in
+// Prepared::Command. Confirmations keep their historical rules.
 const LEADER_COMMAND_RULES: CommandRules = CommandRules::OwnersBuild;
 
 use crate::{
@@ -1585,6 +1586,9 @@ struct RuleCommand {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 enum EncodedCommand {
+    PausedSettings {
+        paused_settings: RuleCommand,
+    },
     // Schema 88 recognizes an AI model and an HTTP health path in raw service
     // patches.
     ServiceModels {
@@ -1729,6 +1733,11 @@ impl From<EncodedCommand> for Prepared {
                 command: Box::new(service_clients.command),
                 forwarded_by: service_clients.forwarded_by,
                 rules: CommandRules::ServiceClients,
+            },
+            EncodedCommand::PausedSettings { paused_settings } => Self::Command {
+                command: Box::new(paused_settings.command),
+                forwarded_by: paused_settings.forwarded_by,
+                rules: CommandRules::PausedSettings,
             },
             EncodedCommand::FenceRemovedEphemerals {
                 fence_removed_ephemerals,
@@ -1896,6 +1905,16 @@ impl From<Prepared> for EncodedCommand {
                 rules: CommandRules::ServiceClients,
             } => Self::ServiceClients {
                 service_clients: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::PausedSettings,
+            } => Self::PausedSettings {
+                paused_settings: RuleCommand {
                     forwarded_by,
                     command: *command,
                 },
