@@ -1167,6 +1167,7 @@ coverage:
           - "lab::management reads retry temporary errors and leave permanent errors visible"
           - "lab::continuous requests fail on a long gap, many failures or no answer at the end"
           - "lab::a renewal passes only after the new certificate has answered for a while"
+          - "lab::HTTPS host loss requires four visits per second to each survivor and automatic fallback"
           - "lab::the summary names the groups that were not selected"
           - "lab::the first reservation of a service comes from any control node, after the loss"
       - job: core/lab-macos
@@ -1181,6 +1182,7 @@ coverage:
           - "lab::management reads retry temporary errors and leave permanent errors visible"
           - "lab::continuous requests fail on a long gap, many failures or no answer at the end"
           - "lab::a renewal passes only after the new certificate has answered for a while"
+          - "lab::HTTPS host loss requires four visits per second to each survivor and automatic fallback"
           - "lab::the summary names the groups that were not selected"
           - "lab::the first reservation of a service comes from any control node, after the loss"
 
