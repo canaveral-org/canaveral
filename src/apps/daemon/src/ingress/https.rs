@@ -9,6 +9,7 @@ mod turns;
 pub(super) use turns::MAX_WAITING;
 use turns::{Place, Turns};
 mod worker;
+pub(super) use worker::serve_tunnel;
 pub use worker::{Certificates, HttpWorker};
 
 #[cfg(test)]

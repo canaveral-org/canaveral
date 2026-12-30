@@ -97,15 +97,17 @@ export function coreDependencyViolations(metadata, sources = []) {
     if (name === daemon) {
       for (const dependency of pkg.dependencies) {
         if (dependency.kind === 'dev') continue;
-        // Hostname issuance needs an ACME transport. Confine the Hyper client
-        // to that adapter and its fixture, keeping API clients out of the daemon.
+        // Only these provider adapters open external HTTP connections.
+        const acme = 'src/apps/daemon/src/acme/transport.rs';
+        const tunnel = 'src/apps/daemon/src/tunnel/cloudflare/transport.rs';
+        const adapters = new Set([acme, 'src/apps/daemon/src/acme/tests.rs', tunnel]);
         if (dependency.name === 'hyper-util' && dependency.features.includes('client-legacy')
           && dependency.features.every(feature => ['client-legacy', 'service', 'tokio'].includes(feature))
-          && sources.some(([path]) => path === 'src/apps/daemon/src/acme/transport.rs')) {
+          && sources.some(([path]) => path === acme || path === tunnel)) {
           for (const [path, source] of sources) {
-            if (!/^src\/apps\/daemon\/src\/acme\/(?:transport|tests)\.rs$/.test(path)
+            if (!adapters.has(path)
               && /\b(?:hyper_rustls|HttpsConnectorBuilder|client\s*::\s*legacy)\b/.test(source)) {
-              violations.add(path + ' uses the ACME HTTP client outside its adapter');
+              violations.add(path + ' uses a provider HTTP client outside its adapter');
             }
           }
           continue;
