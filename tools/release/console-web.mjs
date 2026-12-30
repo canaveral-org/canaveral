@@ -3,16 +3,16 @@
  * Builds the Console for a browser: the page that canaverald carries and
  * serves. `CANAVERAL_CONSOLE_WEB=<output>` compiles it into the daemon.
  */
-import { execFile, execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { parseArgs, promisify } from 'node:util';
+import { parseArgs } from 'node:util';
 import { gzipSync, inflateSync } from 'node:zlib';
 import { ASSETS, CONSOLE, EXECUTABLE, notices } from './console-app.mjs';
 import { FILES } from './console-page.mjs';
@@ -157,7 +157,37 @@ async function freePort() {
   return port;
 }
 
-/** Starts a disposable daemon and opens its page in a browser that has no display or graphics card. */
+/**
+ * Opens `address` in a browser that has no display or graphics card, and returns the page once it shows the
+ * Console. The graphics start in their own time, so the clock of the page has to be the real one.
+ */
+async function openPage(browser, address, profile) {
+  const flags = ['--headless', '--no-first-run', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--remote-debugging-port=0', `--user-data-dir=${profile}`];
+  const child = spawn(browser, [...flags, address], { stdio: 'ignore' }), ended = once(child, 'exit');
+  let socket, page = '';
+  try {
+    for (const end = Date.now() + 60_000; Date.now() < end && !isOpen(page); await sleep(500)) {
+      if (child.exitCode !== null) throw new Error(`The browser ended with status ${child.exitCode}.`);
+      const opened = join(profile, 'DevToolsActivePort');
+      if (!socket && existsSync(opened)) {
+        const tabs = await fetch(`http://127.0.0.1:${readFileSync(opened, 'utf8').split('\n')[0]}/json/list`).then(response => response.json());
+        const tab = tabs.find(({ url }) => url === address);
+        if (!tab) continue;
+        socket = new WebSocket(tab.webSocketDebuggerUrl);
+        socket.addEventListener('message', ({ data }) => { page = JSON.parse(data).result?.result?.value ?? page; });
+        await once(socket, 'open');
+      }
+      socket?.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression: 'document.documentElement.outerHTML' } }));
+    }
+    return page;
+  } finally {
+    socket?.close();
+    child.kill();
+    await ended;
+  }
+}
+
+/** Starts a disposable daemon and opens its page. */
 async function check(args) {
   const { values: { daemon, browser } } = parseArgs({ args, options: { daemon: { type: 'string' }, browser: { type: 'string' } } });
   if (!daemon || !browser) throw new Error(USAGE);
@@ -173,9 +203,8 @@ async function check(args) {
       status = await fetch(address).then(response => response.status, () => status);
     }
     if (status !== 200) throw new Error(`${address} answered ${status}, not 200.`);
-    const flags = ['--headless', '--no-first-run', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--virtual-time-budget=30000', `--user-data-dir=${join(work, 'browser')}`];
-    const { stdout } = await promisify(execFile)(browser, [...flags, '--dump-dom', address], { timeout: 120_000, maxBuffer: 16 * 1024 ** 2 });
-    if (!isOpen(stdout)) throw new Error(`The Console did not open. The page was:\n${stdout}`);
+    const page = await openPage(browser, address, join(work, 'browser'));
+    if (!isOpen(page)) throw new Error(`The Console did not open. The page was:\n${page}`);
     console.log('The Console opens in the browser.');
   } finally {
     child.kill();

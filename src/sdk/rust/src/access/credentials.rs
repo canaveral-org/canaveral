@@ -178,10 +178,9 @@ impl Credentials {
     fn checked(kind: CredentialKind, token: String) -> Result<Self, CredentialError> {
         let token = Secret::new(token);
         kind.decode(token.expose())?;
-        Ok(Self {
-            token: Some((kind, token)),
-            ..Self::anonymous()
-        })
+        let mut credentials = Self::anonymous();
+        credentials.token = Some((kind, token));
+        Ok(credentials)
     }
 
     pub(crate) fn authorization(&self) -> Option<Zeroizing<String>> {
