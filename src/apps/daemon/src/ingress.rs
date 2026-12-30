@@ -543,7 +543,8 @@ impl Policy {
             || headroom > INGRESS_GRANT_SECONDS + 10
             || projection.withdrawals.len() > usize::from(MAX_INGRESS_LISTENERS_PER_NODE)
             || projection.preparations.len() > usize::from(MAX_INGRESS_LISTENERS_PER_NODE)
-            || projection.backend_routes().count() > usize::from(MAX_INGRESS_LISTENERS_PER_NODE)
+            || projection.direct_backend_routes().count()
+                > usize::from(MAX_INGRESS_LISTENERS_PER_NODE)
             || projection
                 .hostname_upstreams
                 .iter()
@@ -554,7 +555,7 @@ impl Policy {
         let mut publications = BTreeMap::new();
         let mut scopes = BTreeMap::new();
         let mut binds = BTreeSet::new();
-        for publication in projection.backend_routes() {
+        for publication in projection.direct_backend_routes() {
             let project = project(publication.route).ok_or_else(invalid)?;
             if !valid_publication(projection, publication)
                 || scopes

@@ -48,6 +48,24 @@ pub struct TunnelGrant {
 }
 
 impl TunnelGrant {
+    /// Convert the connector origins from the same revision as the direct
+    /// projection passed to the ingress engine.
+    pub fn from_projection(projection: &canaveral_domain::IngressProjection) -> Vec<Self> {
+        projection
+            .tunnel
+            .iter()
+            .flat_map(|grant| &grant.origins)
+            .filter_map(|origin| {
+                Some(Self {
+                    hostname: origin.hostname.clone(),
+                    origin: Origin::new(origin.origin)?,
+                    upstream: origin.upstream.clone(),
+                    hostname_connections: origin.hostname_connections,
+                })
+            })
+            .collect()
+    }
+
     pub(super) fn listener(&self) -> IngressRetirement {
         IngressRetirement {
             route: self.upstream.route,

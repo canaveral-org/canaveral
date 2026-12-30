@@ -24,19 +24,7 @@ pub(super) async fn stop() {
 }
 
 pub(super) fn origins(projection: &IngressProjection) -> Vec<TunnelGrant> {
-    projection
-        .tunnel
-        .iter()
-        .flat_map(|grant| &grant.origins)
-        .filter_map(|origin| {
-            Some(TunnelGrant {
-                hostname: origin.hostname.clone(),
-                origin: canaverald::tunnel::Origin::new(origin.origin)?,
-                upstream: origin.upstream.clone(),
-                hostname_connections: origin.hostname_connections,
-            })
-        })
-        .collect()
+    TunnelGrant::from_projection(projection)
 }
 
 pub(super) async fn renew(

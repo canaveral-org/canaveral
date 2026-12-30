@@ -236,16 +236,18 @@ pub struct IngressProjection {
 }
 
 impl IngressProjection {
-    /// Every route with backend access: TCP publications, then hostnames.
+    /// The backend routes admitted by the policy for direct listeners.
+    pub fn direct_backend_routes(&self) -> impl Iterator<Item = &IngressPublication> {
+        self.publications.iter().chain(&self.hostname_upstreams)
+    }
+
+    /// All backend routes, including the origins the connector admits separately.
     pub fn backend_routes(&self) -> impl Iterator<Item = &IngressPublication> {
-        self.publications
-            .iter()
-            .chain(&self.hostname_upstreams)
-            .chain(
-                self.tunnel
-                    .iter()
-                    .flat_map(|grant| grant.origins.iter().map(|origin| &origin.upstream)),
-            )
+        self.direct_backend_routes().chain(
+            self.tunnel
+                .iter()
+                .flat_map(|grant| grant.origins.iter().map(|origin| &origin.upstream)),
+        )
     }
 }
 

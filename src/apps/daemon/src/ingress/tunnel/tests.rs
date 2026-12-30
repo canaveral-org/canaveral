@@ -95,13 +95,22 @@ async fn unix_origin_checks_host_streams_and_closes_upgrades_before_withdrawal_a
         let mut upstream = projection.publications.pop().unwrap();
         upstream.backends[0].port = port;
         upstream.addresses.clear();
-        let origin = crate::tunnel::Origin::new(Uuid::new_v4()).unwrap();
+        let origin_id = Uuid::new_v4();
+        let origin = crate::tunnel::Origin::new(origin_id).unwrap();
         let path = dir.path().join(origin.filename());
+        projection.tunnel = Some(canaveral_domain::tunnel::TunnelNodeGrant {
+            intent: Uuid::new_v4(),
+            until: projection.grant_deadline,
+            origins: vec![canaveral_domain::tunnel::TunnelOriginGrant {
+                hostname: NAME.into(), origin: origin_id, upstream, hostname_connections: 1,
+            }],
+        });
+        let grants = TunnelGrant::from_projection(&projection);
         let engine = Engine::spawn_with_tunnel(node, clock, Arc::new(TestConnector), Box::new(HttpWorker::new(Arc::new(Certificates::default()))), directory).unwrap();
         let activated = engine.reconcile_with_tunnels(horizon, projection.clone(), PreparedPorts {
             ports: Vec::new(), address_in_use: BTreeSet::new(),
             gates: [((route, 1), GateWindow { accept_until: horizon.lease_deadline_nanos, flow_until: horizon.lease_deadline_nanos })].into(),
-        }, vec![TunnelGrant { hostname: NAME.into(), origin, upstream, hostname_connections: 1 }]).await.unwrap();
+        }, grants).await.unwrap();
         assert_eq!(activated.hostnames, [(IngressRetirement { route, generation: 1 }, IngressRuntimeState::Listening)]);
         assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o660);
 
@@ -131,6 +140,7 @@ async fn unix_origin_checks_host_streams_and_closes_upgrades_before_withdrawal_a
 
         let retired = IngressRetirement { route, generation: 1 };
         projection.revision += 1;
+        projection.tunnel.as_mut().unwrap().origins.clear();
         projection.withdrawals.push(retired);
         let report = engine.restrict(horizon.boot, horizon.sent_nanos, projection).await.unwrap();
         assert_eq!(report.closed, [retired]);
