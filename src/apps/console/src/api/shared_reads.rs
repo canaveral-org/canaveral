@@ -300,10 +300,6 @@ impl SharedReads {
         self.invalidate(|key| key.topic.is_some_and(|topic| topic.within(scope)));
     }
 
-    pub(super) fn reconnect(&self) {
-        self.invalidate(|_| true);
-    }
-
     pub(super) fn wrote(&self, path: &str, response: &ApiResponse) {
         let Some(topic) = Topic::path(path) else {
             return;

@@ -899,7 +899,8 @@ impl Session {
             self.client.is_some() && matches!(state, model::Session::ConnectionLost(_));
         if disconnected {
             if self.disconnected_me.is_none() {
-                self.shared_reads.reconnect();
+                // Each screen drops what it read, and reads again once the
+                // account is confirmed.
                 self.disconnected_me = self.state.me().cloned();
             }
         } else {

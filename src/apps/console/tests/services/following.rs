@@ -5,6 +5,7 @@ use canaveral_sdk::testing::FakeStream;
 
 use super::*;
 
+#[track_caller]
 fn until(cx: &mut TestAppContext, check: impl Fn() -> bool) {
     for _ in 0..2_000 {
         cx.run_until_parked();
@@ -12,6 +13,8 @@ fn until(cx: &mut TestAppContext, check: impl Fn() -> bool) {
             return;
         }
         thread::sleep(Duration::from_millis(1));
+        // An event that the SDK hands over late still waits for the next batch.
+        cx.executor().advance_clock(Duration::from_millis(1));
     }
     panic!("the follower did not reach the expected requests");
 }
