@@ -4,7 +4,7 @@ use canaveral_sdk::{
 };
 use serde_json::json;
 
-use super::{click, common, field, list_dialog, retype, visit, Route, TestAppContext};
+use super::{click, common, field, list_dialog, retype, shared, visit, Route, TestAppContext};
 use common::daemon::{leaves, next_poll, shows, Installation};
 
 #[gpui_kit::test]
@@ -77,7 +77,20 @@ async fn a_route_record_can_be_changed_without_publishing_it(cx: &mut TestAppCon
     };
     let changed = read();
     assert_eq!(changed.spec.name, "renamed-route");
-    assert_eq!(common::screen_title(cx, window), changed.spec.name);
+    // The address is the heading, and the name of the record a detail.
+    assert_eq!(
+        common::screen_title(cx, window),
+        "fixture-route.example.com"
+    );
+    let tree = common::walk::Tree::read(cx, window);
+    let technical = tree
+        .nodes
+        .iter()
+        .find(|node| node.name == "Technical details")
+        .expect("the address has a technical details control");
+    assert!(common::walk::go_to(cx, window, technical));
+    common::press(cx, window, &["enter"]);
+    shows(cx, window, "Name: renamed-route");
 
     let mut spec = serde_json::to_value(changed.spec).unwrap();
     spec["name"] = json!("sdk-route");
@@ -94,8 +107,9 @@ async fn a_route_record_can_be_changed_without_publishing_it(cx: &mut TestAppCon
         ))
         .unwrap();
     next_poll(cx);
-    assert_eq!(common::screen_title(cx, window), read().spec.name);
-    click(cx, window, "delete");
+    assert_eq!(read().spec.name, "sdk-route");
+    shows(cx, window, "Name: sdk-route");
+    common::choose(cx, window, "address-more", shared::REMOVE);
     click(cx, window, "submit");
     assert_eq!(cx.update(|cx| shell.read(cx).route()), Route::Routes);
     match installation.read(server.get_route(organisation, project, id)) {

@@ -8,6 +8,11 @@ use std::borrow::Cow;
 use canaveral_sdk::stored::StoreError;
 use canaveral_sdk::{CertificateProblem, ConfigError, Error, ErrorCode, LinkError};
 
+/// The server may have received this change, but its answer was lost.
+pub(crate) fn answer_was_lost(error: &Error) -> bool {
+    matches!(error, Error::UncertainMutation(_))
+}
+
 /// What happened, and what the person can do about it.
 #[derive(Clone, Debug)]
 pub struct Wording {
@@ -135,6 +140,35 @@ pub const NO_LOCAL_PORT: Wording = w(
     "This computer has no port free for the service.",
     "Close a program that you do not need, then try again.",
 );
+
+pub const NO_LOCAL_APP_CONNECTION: Wording =
+    w("This computer could not open the connection.", TRY_AGAIN);
+
+/// What a dashboard app says when it cannot connect.
+pub fn describe_app_connection(error: &Error) -> Wording {
+    match error.code() {
+        Some(ErrorCode::Unauthenticated) => NOT_SIGNED_IN,
+        Some(ErrorCode::Forbidden | ErrorCode::NotFound) => w(
+            "You can no longer open this app.",
+            "Ask a project admin if you still need it.",
+        ),
+        Some(ErrorCode::ClientPortClosed) => w(
+            "This app is closed to connections from your computer.",
+            "Ask a project admin to make it available.",
+        ),
+        Some(ErrorCode::ClientNoHealthyCopy) => {
+            w("The Console could not connect just now.", TRY_AGAIN)
+        }
+        Some(ErrorCode::ClientConnectionLimit) => {
+            w("This app has too many connections right now.", TRY_AGAIN)
+        }
+        Some(ErrorCode::ClientConnectionRefused) => {
+            w("This app did not accept the connection.", TRY_AGAIN)
+        }
+        Some(ErrorCode::ClientCopyLost) => w("The connection to this app was lost.", TRY_AGAIN),
+        _ => w("The Console could not reach this app.", TRY_AGAIN),
+    }
+}
 
 /// An edit was started before the thing it changes was read.
 pub const NOT_LOADED: Wording = w(
@@ -478,6 +512,17 @@ pub fn describe_service_change(error: &Error) -> Wording {
     }
 }
 
+/// Refusals of a rollback, including a newer service and an expired version.
+pub fn describe_service_rollback(error: &Error) -> Wording {
+    match error.code() {
+        Some(ErrorCode::PermanentManagementConflict) => w(
+            "Who manages this service is not settled.",
+            "Settle its management before going back.",
+        ),
+        _ => describe_service_change(error),
+    }
+}
+
 /// Someone who may not change the secrets of a project.
 pub const SECRETS_FOR_ADMINS: Wording = w(
     "Only admins of this project change its secrets.",
@@ -716,9 +761,9 @@ pub const DATABASE_NAME_LONG: Wording = w(
     "Enter a shorter name.",
 );
 
-/// A deletion of a database without its name typed out.
-pub const DATABASE_NAME_DIFFERS: Wording = w(
-    "That is not the name of this database.",
+/// An irreversible deletion without the name of the thing being deleted.
+pub const REMOVAL_NAME_DIFFERS: Wording = w(
+    "That name does not match.",
     "Type its name exactly as it is shown, or close the dialog to keep it.",
 );
 
@@ -933,6 +978,16 @@ pub fn describe_service_output(error: &Error) -> Wording {
     }
 }
 
+pub fn describe_service_history(error: &Error) -> Wording {
+    match error.code() {
+        Some(ErrorCode::Forbidden) => w(
+            "Only admins of this project can read earlier deployments.",
+            "Ask a project admin to read them.",
+        ),
+        _ => describe(error),
+    }
+}
+
 /// The text for the screen of a borrowed simulator that ended or did not open.
 pub fn describe_simulator_screen(error: &Error) -> Wording {
     match error.code() {
@@ -1029,6 +1084,9 @@ pub fn describe(error: &Error) -> Wording {
             TRY_AGAIN,
         ),
         // The SDK refused to send it, so the Console asked for something wrong.
+        Error::InvalidRequest {
+            reason: "This control node does not support devices yet. Finish updating the control nodes, then connect again.",
+        } => w("This control node does not support client devices yet.", "Finish updating the control nodes, then connect again."),
         Error::InvalidRequest { .. } => w(
             "The Console could not send this request.",
             "This is a fault in the Console. Report it with what you were doing.",
@@ -1301,6 +1359,18 @@ fn known(code: &ErrorCode) -> Option<Wording> {
         ControlLeaderRequired | VoterRequired | ControlLeaderAddressUnavailable => w(
             "This node cannot take the request: another control node leads the installation.",
             "Connect to the leading control node, or try again in a moment.",
+        ),
+        RenewalLeaderOff => w(
+            "The leading control node has ordinary renewal turned off.",
+            "Enable ordinary renewal on that node or transfer control to an enabled voter.",
+        ),
+        RenewalVoterModeUnknown => w(
+            "The installation could not check a control voter's renewal setting.",
+            "Upgrade that voter if it runs an older release. Make sure it is online, then retry the voter change.",
+        ),
+        RenewalPromisesDraining => w(
+            "Existing renewal promises still protect running work.",
+            "Wait for the promises to expire, then try the voter change again.",
         ),
         LossRetentionFull => w(
             "The installation is holding too much unconfirmed state to accept changes.",
@@ -1838,6 +1908,10 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "A control node does not have the key that protects secrets.",
             ASK_OPERATOR,
         ),
+        SecretsKeyChanging => w(
+            "The installation is replacing the key that protects project secrets.",
+            "Check the replacement status and try again.",
+        ),
         SharedWebListenerRequired => w(
             "The node needs a shared web listener for this.",
             "Reserve a shared web listener on the node first.",
@@ -1868,6 +1942,11 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "Choose a value within the limits, or ask the operator to change them.",
         ),
         // Connecting to a service from this computer.
+        ClientDeviceRequired => w("This connection requires a client device.", "Update the Console and try again."),
+        ClientDeviceLimit => w("This account has reached its client device limit.", "Remove a device first."),
+        ClientDeviceSignIn => w("This device needs a fresh sign-in.", "Sign in again before connecting."),
+        ClientDeviceRevoked => w("This device can no longer connect.", "Sign in again to enrol this device."),
+        ClientHistoryUnavailable => w("The control node cannot record this connection.", "Try again or ask an operator to check the connection journal."),
         ClientPortClosed => w(
             "This port is not open to computers outside the cluster.",
             "Ask an admin of the project to open it in the service's ports.",

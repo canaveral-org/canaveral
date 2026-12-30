@@ -1,17 +1,19 @@
 //! Where the person was last, so the next start opens there, and what they
 //! drew on a canvas and did not apply. It is kept in the folder of the profile:
-//! each installation has its own, and it goes when the profile goes. Losing it
+//! each installation has its own, and it goes when the profile goes. In a
+//! browser it is kept for the address, and goes when the person signs out. Losing it
 //! only means a start at home and lines to draw again, so a file that cannot be
 //! read or written is no failure to show.
 
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::path::PathBuf;
+#[cfg(not(target_arch = "wasm32"))]
+use std::{fs, path::Path};
 
 use canaveral_sdk::types::Id;
 
 use super::Session;
+#[cfg(target_arch = "wasm32")]
+use crate::browser::{read, remove, write as replace};
 use crate::model::route::Route;
 
 // Each file starts with the account it is of: another person can sign in with
@@ -37,6 +39,12 @@ impl Session {
         Some((self.in_profile(file)?, self.state.me()?.account.id))
     }
 
+    #[cfg(target_arch = "wasm32")]
+    fn in_profile(&self, file: &str) -> Option<PathBuf> {
+        self.keeps_places.then(|| file.into())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     fn in_profile(&self, file: &str) -> Option<PathBuf> {
         let name = self.profile.as_ref().filter(|_| self.keeps_places)?;
         let profiles = self.profiles.as_ref()?;
@@ -45,7 +53,7 @@ impl Session {
 
     fn read_kept(&self, file: &str) -> Option<String> {
         let (file, account) = self.kept(file)?;
-        let text = fs::read_to_string(file).ok()?;
+        let text = read(&file)?;
         let (of, kept) = text.trim().split_once(' ')?;
         of.parse::<Id>()
             .is_ok_and(|of| of == account)
@@ -54,7 +62,7 @@ impl Session {
 
     fn keep(&self, file: &str, what: &str) {
         if let Some((file, account)) = self.kept(file) {
-            let _ = fs::write(file, format!("{account} {what}"));
+            replace(&file, &format!("{account} {what}"));
         }
     }
 
@@ -89,7 +97,26 @@ impl Session {
 
     /// The changes of this account that waited on the canvas of this project.
     pub fn last_drafts(&self, account: Id, project: Id) -> Option<String> {
-        fs::read_to_string(self.drafts(account, project)?).ok()
+        read(&self.drafts(account, project)?)
+    }
+
+    fn moves_file(&self, account: Id, (organisation, project): (Id, Id)) -> Option<PathBuf> {
+        self.in_profile(&format!("console-moves-{account}-{organisation}-{project}"))
+    }
+
+    pub(crate) fn last_moves(&self, account: Id, place: (Id, Id)) -> Option<String> {
+        read(&self.moves_file(account, place)?)
+    }
+
+    pub(crate) fn keep_moves(&self, account: Id, place: (Id, Id), draft: Option<&str>) {
+        if let Some(file) = self.moves_file(account, place) {
+            match draft {
+                Some(draft) => {
+                    replace(&file, draft);
+                }
+                None => remove(&file),
+            }
+        }
     }
 
     /// Keeps the changes that wait on the canvas of this project, if any do.
@@ -97,16 +124,30 @@ impl Session {
         let Some(file) = self.drafts(account, project) else {
             return;
         };
-        let _ = match drafts {
-            Some(drafts) => replace(&file, drafts),
-            None => fs::remove_file(file),
-        };
+        match drafts {
+            Some(drafts) => {
+                replace(&file, drafts);
+            }
+            None => remove(&file),
+        }
     }
 }
 
-/// Writes a file as a whole, so that half a folder is never read.
-fn replace(file: &Path, text: &str) -> std::io::Result<()> {
+#[cfg(not(target_arch = "wasm32"))]
+fn read(file: &Path) -> Option<String> {
+    fs::read_to_string(file).ok()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn remove(file: &Path) {
+    let _ = fs::remove_file(file);
+}
+
+/// Writes a file as a whole, so that half of one is never read.
+#[cfg(not(target_arch = "wasm32"))]
+fn replace(file: &Path, text: &str) -> bool {
     let new = file.with_extension("new");
-    fs::write(&new, text)?;
-    fs::rename(new, file)
+    fs::write(&new, text)
+        .and_then(|()| fs::rename(new, file))
+        .is_ok()
 }

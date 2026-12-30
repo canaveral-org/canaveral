@@ -193,6 +193,10 @@ struct Fixture {
 
 impl Fixture {
     async fn new(ports: &[u16]) -> Self {
+        Self::with_origin(ports, None).await
+    }
+
+    async fn with_origin(ports: &[u16], origin: Option<TunnelDirectory>) -> Self {
         let mut params = rcgen::CertificateParams::new(Vec::new()).unwrap();
         params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
         let ca = rcgen::CertifiedIssuer::self_signed(params, rcgen::KeyPair::generate().unwrap())
@@ -284,6 +288,7 @@ impl Fixture {
                 }),
                 Box::new(HttpWorker::new(certificates.clone())),
             )),
+            origin,
             false,
         )
         .unwrap();
@@ -836,5 +841,75 @@ async fn https_serves_up_to_its_connection_limit_at_once() {
     assert_eq!(
         fixture.client().await.get("/").await.status(),
         StatusCode::OK
+    );
+}
+
+#[tokio::test]
+async fn direct_https_and_tunnel_hostnames_share_the_project_connection_limit() {
+    use std::{
+        fs,
+        os::unix::fs::{MetadataExt, PermissionsExt},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    fs::set_permissions(
+        dir.path(),
+        fs::Permissions::from_mode(crate::ingress::tunnel::DIRECTORY_MODE),
+    )
+    .unwrap();
+    let gid = fs::metadata(dir.path()).unwrap().gid();
+    let uid = rustix::process::geteuid().as_raw();
+    let directory = TunnelDirectory::open_at(dir.path().to_owned(), uid, gid).unwrap();
+    let replica = replica("shared").await;
+    let mut fixture = Fixture::with_origin(&[replica.port], Some(directory)).await;
+    fixture.projection.hostname_https[0].project_connections = 1;
+    fixture.projection.hostname_upstreams[0].project_connections = 1;
+    let (horizon, projection) = fixture.next();
+    let direct = &projection.hostname_upstreams[0];
+    let mut upstream = direct.clone();
+    upstream.route.id = Uuid::new_v4();
+    let gates = [direct.route, upstream.route]
+        .map(|route| {
+            (
+                (route, 1),
+                GateWindow {
+                    accept_until: u64::MAX,
+                    flow_until: u64::MAX,
+                },
+            )
+        })
+        .into();
+    let origin = crate::tunnel::Origin::new(Uuid::new_v4()).unwrap();
+    let path = dir.path().join(origin.filename());
+    let report = fixture
+        .engine
+        .reconcile_with_tunnels(
+            horizon,
+            projection,
+            PreparedPorts {
+                ports: Vec::new(),
+                address_in_use: BTreeSet::new(),
+                gates,
+            },
+            vec![TunnelGrant {
+                hostname: "second.example.com".into(),
+                origin,
+                upstream,
+                hostname_connections: 1,
+            }],
+        )
+        .await
+        .unwrap();
+    assert_eq!(report.hostnames.len(), 2);
+
+    let mut direct = fixture.socket().await;
+    let mut excess = tokio::net::UnixStream::connect(&path).await.unwrap();
+    assert!(tokio::time::timeout(LIMIT, excess.read_u8())
+        .await
+        .unwrap()
+        .is_err());
+    direct.send(Message::text("still open")).await.unwrap();
+    assert_eq!(
+        direct.next().await.unwrap().unwrap(),
+        Message::text("still open")
     );
 }

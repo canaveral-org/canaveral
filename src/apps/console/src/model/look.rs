@@ -12,15 +12,17 @@ pub enum Kind {
     Volume,
     Vm,
     Address,
+    Secret,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 5] = [
+    pub const ALL: [Kind; 6] = [
         Kind::Service,
         Kind::Database,
         Kind::Volume,
         Kind::Vm,
         Kind::Address,
+        Kind::Secret,
     ];
 
     pub fn word(self) -> &'static str {
@@ -30,6 +32,7 @@ impl Kind {
             Kind::Volume => "Volume",
             Kind::Vm => "Virtual machine",
             Kind::Address => "Address",
+            Kind::Secret => super::text::appearance::SECRET,
         }
     }
 
@@ -40,6 +43,7 @@ impl Kind {
             Kind::Volume => palette.volume,
             Kind::Vm => palette.vm,
             Kind::Address => palette.address,
+            Kind::Secret => palette.secret,
         }
     }
 }

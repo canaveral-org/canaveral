@@ -10,6 +10,18 @@
 use crate::generated::options::{ListOptions, LookUpModelOptions, PreviewVolumeMoveOptions, RemoveVolumeMoveCopyOptions};
 
 crate::operations::operations! {
+    /// Read the progress of a secrets key replacement.
+    ///
+    /// `getSecretsKey`: `GET /installation/secrets-key`
+    get_secrets_key: GET_SECRETS_KEY
+        ()
+        -> crate::types::SecretsRotationStatus;
+    /// Begin replacing the key that seals project secrets.
+    ///
+    /// `replaceSecretsKey`: `POST /installation/secrets-key`
+    replace_secrets_key: REPLACE_SECRETS_KEY
+        ()
+        -> ();
     /// Look up a published AI model before adding it.
     ///
     /// `lookUpModel`: `GET /model-lookup`

@@ -214,6 +214,16 @@ pub enum QueryKind {
     /// The key every secret of this installation is sealed with, if one was
     /// ever used. Internal callers only.
     SecretsKey,
+    /// The keys referenced by a backup image, with the number of values under each.
+    SecretsBackupKeys,
+    /// The same for an operator.
+    SecretsKeyStatus,
+    /// Values that are not sealed with the newest key, after `after`. Internal
+    /// callers only.
+    OldSecretValues {
+        after: Option<Object>,
+        limit: u16,
+    },
     Get(Subject),
     /// The apps a project shows, as the caller may see them.
     ShownApps {
@@ -239,6 +249,18 @@ pub enum QueryKind {
         limit: u16,
     },
     Me,
+    ClientDevices,
+    ClientHistory {
+        project: ProjectScope,
+        mine: bool,
+        before: Option<crate::ClientHistoryPosition>,
+        limit: u16,
+    },
+    ClientDeviceTarget {
+        object: Object,
+        port: String,
+        proof: crate::ClientDeviceProof,
+    },
     /// Validate an Actor::Setup credential before preparing a redemption.
     CheckSetup,
     /// Phase 0 has exactly one local node. Only internal actors may query it.
@@ -488,7 +510,10 @@ pub enum View {
         /// Seconds from the service clock to the time of day, once known.
         ahead: Option<i64>,
     },
-    SecretsKey(Option<crate::SecretsKeyId>),
+    SecretsKey(Option<crate::SecretsKeyState>),
+    SecretsBackupKeys(Vec<(crate::SecretsKeyId, u64)>),
+    SecretsKeyStatus(crate::SecretsRotationStatus),
+    OldSecretValues(Vec<crate::OldSecretValue>),
     RecoveryKey(crate::RecoveryKeyStatus),
     Settings(crate::settings::SettingList),
     HostnameIngressCertificate {
@@ -520,6 +545,10 @@ pub enum View {
     },
     LocalVolumeCandidate {
         object: Option<Object>,
+        next: Option<LocalVolumeCursor>,
+    },
+    LocalVolumeConflict {
+        object: Object,
         next: Option<LocalVolumeCursor>,
     },
     VolumeAllocation(Option<crate::VolumeAllocation>),
@@ -554,6 +583,12 @@ pub enum View {
     Resource(Resource),
     ShownApps(crate::ShownApps),
     Me(Me),
+    ClientDevices(Vec<crate::ClientDevice>),
+    ClientHistory(crate::ClientHistoryPage),
+    ClientDeviceTarget {
+        target: crate::ClientTarget,
+        use_due: bool,
+    },
     SetupUsable,
     PermanentReconcile {
         items: Vec<crate::PermanentReconcileItem>,
@@ -596,7 +631,10 @@ pub enum View {
     EphemeralAdmission(Option<crate::EphemeralAdmission>),
     EphemeralExpiry(EphemeralExpiryPage),
     EphemeralChoices(Vec<crate::EphemeralChoice>),
-    NodeEphemerals(Vec<crate::EphemeralRequest>),
+    NodeEphemerals {
+        at: Timestamp,
+        leases: Vec<crate::EphemeralRequest>,
+    },
     Placement(crate::PlacementExplanation),
     WorkQueue(Box<canaveral_domain_cluster::WorkQueue>),
     ProjectPriority(Box<canaveral_domain_cluster::ProjectPriorityView>),

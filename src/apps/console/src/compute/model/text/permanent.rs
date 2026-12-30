@@ -9,6 +9,7 @@ use canaveral_sdk::types::{
 };
 
 use super::nodes;
+use crate::model::format;
 
 pub const ORGANISATION: &str = "Organisation";
 pub const PROJECT: &str = "Project";
@@ -29,6 +30,9 @@ pub const CREATE: &str = "Create";
 pub const NEW_JSON: &str = "New from JSON";
 pub const EDIT: &str = "Edit";
 pub const EDIT_JSON: &str = "Edit as JSON";
+pub const EDIT_TEXT: &str = "Edit as text";
+pub const WHO_MANAGES: &str = "Who manages it";
+pub const REMOVE: &str = "Remove";
 pub const SAVE: &str = "Save";
 pub const SPEC_JSON: &str = "Description, as JSON";
 pub const NEW_JSON_INTRO: &str =
@@ -66,6 +70,20 @@ pub fn state(state: &PermanentState) -> String {
         PermanentState::Deleting => "Being deleted".into(),
         PermanentState::Unknown(other) => format!("Other state ({other})"),
     }
+}
+
+pub(crate) fn size_summary(size: &ResourceAmounts) -> String {
+    [
+        (size.cpu_millicores != 0).then(|| format::cpu(size.cpu_millicores)),
+        (size.memory_bytes != 0).then(|| format!("{} memory", format::bytes(size.memory_bytes))),
+        (size.disk_bytes != 0).then(|| format!("{} disk", format::bytes(size.disk_bytes))),
+        (size.gpu_memory_bytes != 0)
+            .then(|| format!("{} GPU memory", format::bytes(size.gpu_memory_bytes))),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" · ")
 }
 
 /// What manages a resource and, only when it happened, what else changed it.
@@ -121,6 +139,11 @@ pub fn block_reason(reason: &PlacementBlockReason) -> String {
         ImageSourceNotAllowed => "its image source is not allowed",
         ImagesUnresolved => "looking up its image",
         VolumeUnavailable => "a volume it needs is unavailable",
+        OrdinaryRenewalDisabled => "ordinary renewal is disabled on the control leader",
+        OrdinaryRenewalWaitingForVoters => {
+            "waiting for enough control voters to enable ordinary renewal"
+        }
+        OrdinaryRenewalRequiresReplication => "ordinary renewal requires replicated control",
         Unknown(other) => return format!("a reason this Console does not know ({other})"),
     };
     text.into()
@@ -130,11 +153,22 @@ pub fn block_reason(reason: &PlacementBlockReason) -> String {
 pub fn condition(condition: &PermanentCondition) -> String {
     use PermanentConditionType::*;
     let what = match &condition.r#type {
+        RenewalUnavailable => {
+            return condition
+                .message
+                .clone()
+                .unwrap_or_else(|| "Ordinary renewal is disabled on the control leader.".into());
+        }
         PlacementBlocked => {
+            if condition.reason == "ordinary_renewal_disabled" {
+                if let Some(message) = &condition.message {
+                    return message.clone();
+                }
+            }
             return format!(
                 "Placement blocked: {}.",
                 block_reason(&PlacementBlockReason::from(condition.reason.as_str()))
-            )
+            );
         }
         ReferenceUnresolved => "A reference is not resolved",
         VolumeNotReady => "A volume is not ready",
@@ -147,7 +181,8 @@ pub fn condition(condition: &PermanentCondition) -> String {
         ManagementDrift => "It was changed outside what manages it",
         DeletionPending => "It is being deleted",
         ScalingDown => "Scaling down",
-        // Their messages are whole sentences, and neither is a fault.
+        // Their messages are whole sentences, and none is a fault.
+        Changing => return condition.message.clone().unwrap_or("Changing.".into()),
         Stopping => return condition.message.clone().unwrap_or("Stopping.".into()),
         Stopped => return condition.message.clone().unwrap_or("Stopped.".into()),
         Unknown(other) => return format!("Condition {other}: {}.", condition.reason),
@@ -184,6 +219,9 @@ pub fn placement_blocked(conditions: &[PermanentCondition]) -> Option<String> {
         .iter()
         .find(|condition| condition.r#type == PermanentConditionType::PlacementBlocked)
         .map(|condition| {
+            if condition.reason == "ordinary_renewal_disabled" {
+                return self::condition(condition);
+            }
             format!(
                 "placement blocked, {}",
                 block_reason(&PlacementBlockReason::from(condition.reason.as_str()))
@@ -237,12 +275,16 @@ pub fn placement(conditions: &[PermanentCondition], observed: &[PermanentReplica
 
 /// Amounts of CPU, memory, disk and GPU memory.
 pub fn amounts(amounts: &PermanentResourceAmounts) -> String {
-    nodes::amounts(&ResourceAmounts {
+    nodes::amounts(&resources(amounts))
+}
+
+pub(crate) fn resources(amounts: &PermanentResourceAmounts) -> ResourceAmounts {
+    ResourceAmounts {
         cpu_millicores: amounts.cpu_millicores,
         memory_bytes: amounts.memory_bytes,
         disk_bytes: amounts.disk_bytes,
         gpu_memory_bytes: amounts.gpu_memory_bytes,
-    })
+    }
 }
 
 pub fn edit_name(name: &str) -> String {
@@ -275,6 +317,24 @@ mod tests {
             ..blocked.clone()
         };
         assert!(condition(&later).contains("later_reason"));
+        let inactive = PermanentCondition {
+            reason: "ordinary_renewal_disabled".into(),
+            message: Some("Control machine 42 has ordinary renewal disabled.".into()),
+            r#type: PermanentConditionType::RenewalUnavailable,
+            ..blocked.clone()
+        };
+        assert_eq!(
+            condition(&inactive),
+            "Control machine 42 has ordinary renewal disabled."
+        );
+        assert_eq!(
+            block_reason(&PlacementBlockReason::OrdinaryRenewalWaitingForVoters),
+            "waiting for enough control voters to enable ordinary renewal"
+        );
+        assert_eq!(
+            block_reason(&PlacementBlockReason::OrdinaryRenewalRequiresReplication),
+            "ordinary renewal requires replicated control"
+        );
         let drift = PermanentCondition {
             message: Some("edited outside its stack".into()),
             reason: "manager_mismatch".into(),

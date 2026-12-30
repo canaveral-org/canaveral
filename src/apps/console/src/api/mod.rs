@@ -22,8 +22,8 @@ mod ingress;
 #[cfg(not(target_arch = "wasm32"))]
 mod links;
 pub mod live;
-#[path = "../networking/api/local_ports.rs"]
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg_attr(not(target_arch = "wasm32"), path = "../networking/api/local_ports.rs")]
+#[cfg_attr(target_arch = "wasm32", path = "../networking/api/local_ports_web.rs")]
 mod local_ports;
 #[path = "../cluster/api/map.rs"]
 mod map;
@@ -35,10 +35,6 @@ mod outlines;
 #[path = "../compute/api/permanent.rs"]
 mod permanent;
 #[path = "../access/api/places.rs"]
-#[cfg(not(target_arch = "wasm32"))]
-mod places;
-#[cfg(target_arch = "wasm32")]
-#[path = "../access/api/places_web.rs"]
 mod places;
 #[path = "../access/api/profiles.rs"]
 #[cfg(not(target_arch = "wasm32"))]
@@ -90,8 +86,10 @@ pub use ingress::{
     Published,
 };
 pub use live::{change_setting, Live, WithSpec};
+pub(crate) use local_ports::open_app_port;
 #[cfg(not(target_arch = "wasm32"))]
-pub use local_ports::{close_local_port, open_local_port, LocalPortState, LocalPorts};
+pub use local_ports::open_local_port;
+pub use local_ports::{close_local_port, LocalPortState, LocalPorts, OPENS_PORTS};
 pub use map::{all_work, cluster_work, machine_hour, node_metrics, node_usages, service_uses};
 pub use mutations::{MutationId, MutationState, Mutations};
 pub use nodes::{
@@ -99,15 +97,18 @@ pub use nodes::{
     set_draining, set_node_defaults, Membership,
 };
 pub use outlines::{project_lists, Look, ProjectLists};
+pub(crate) use permanent::change_canvas_service;
+pub(crate) use permanent::link_canvas_address;
 pub use permanent::{
     change_volumes, create_from_json, create_route, create_service, create_vm, delete,
     edit_container, edit_from_json, edit_route, edit_secrets, edit_size, edit_vm, edit_volumes,
-    manage, new_id, restart, set_internet, set_stopped, spec_text, Kind, Place,
+    manage, new_id, restart, roll_back_service, set_internet, set_stopped, spec_text, Kind, Place,
 };
 pub use project_canvas::place_blocks;
 pub use secrets::{create_secret, delete_secret, replace_secret};
 #[cfg(not(target_arch = "wasm32"))]
 pub use simulator_screen::{SimulatorPicture, SimulatorScreen, SimulatorState};
+pub(crate) use volumes::manage_volume;
 pub use volumes::{create_volume, delete_volume, edit_volume};
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -181,7 +182,7 @@ enum Source {
     /// Settings, resolved when the session starts.
     Settings(Settings),
     Given {
-        client: CanaveralClient,
+        client: Box<CanaveralClient>,
         store: SessionStore,
         profile: Option<(ProfileStore, ProfileName)>,
     },
@@ -233,7 +234,7 @@ impl Connection {
     /// tests. There are no profile changes to poll.
     pub fn new(client: CanaveralClient, store: SessionStore) -> Self {
         Self::with_source(Source::Given {
-            client,
+            client: Box::new(client),
             store,
             profile: None,
         })
@@ -243,7 +244,7 @@ impl Connection {
     /// Console follows.
     pub fn profile(client: CanaveralClient, profiles: ProfileStore, name: ProfileName) -> Self {
         Self::with_source(Source::Given {
-            client,
+            client: Box::new(client),
             store: profiles.session(&name),
             profile: Some((profiles, name)),
         })
@@ -320,6 +321,15 @@ impl Connection {
         Some(profiles.parent()?.join("console-text-size"))
     }
 
+    /// Appearance belongs to the person, alongside the size of the text.
+    pub fn appearance_file(&self) -> Option<PathBuf> {
+        Some(
+            self.text_size_file()?
+                .with_file_name("console-appearance")
+                .join("themes.json"),
+        )
+    }
+
     /// The address as it is shown, before it is checked.
     fn address(&self) -> String {
         match &self.source {
@@ -354,7 +364,7 @@ impl Connection {
                     profile,
                     generation,
                     opened: Ok(Opened {
-                        client,
+                        client: *client,
                         store,
                         address,
                         ca_certificate: None,
@@ -542,8 +552,6 @@ pub struct Session {
     new_account: Option<Id>,
     /// Whether to keep where the person is for the next start.
     keeps_places: bool,
-    #[cfg(target_arch = "wasm32")]
-    visits: places::Visits,
     /// A pasted link, until the person decides about it.
     #[cfg(not(target_arch = "wasm32"))]
     reviewing: Option<links::Reviewing>,
@@ -600,8 +608,6 @@ pub fn init(connection: Connection, cx: &mut App) {
             #[cfg(not(target_arch = "wasm32"))]
             new_account: None,
             keeps_places: false,
-            #[cfg(target_arch = "wasm32")]
-            visits: places::Visits::default(),
             #[cfg(not(target_arch = "wasm32"))]
             reviewing: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -620,7 +626,6 @@ pub fn init(connection: Connection, cx: &mut App) {
     });
     cx.set_global(SessionGlobal(session));
     mutations::init(cx);
-    #[cfg(not(target_arch = "wasm32"))]
     local_ports::init(cx);
 }
 
@@ -764,7 +769,10 @@ impl Session {
                     }
                 };
                 this.address = opened.address;
-                let client = opened.client.clone();
+                let client = opened
+                    .client
+                    .clone()
+                    .with_client_device_store(opened.store.clone());
                 this.signing = Some(Signing {
                     client: opened.client,
                     store: opened.store,
@@ -968,5 +976,35 @@ fn expired(error: &Error) -> bool {
     matches!(
         error.code(),
         Some(ErrorCode::Unauthenticated | ErrorCode::InvalidCredentials)
-    ) || error.status() == Some(401)
+    )
+}
+
+#[cfg(test)]
+mod session_error_tests {
+    use super::*;
+    use canaveral_sdk::Problem;
+
+    #[test]
+    fn only_a_session_error_ends_the_console_session() {
+        for (code, ends_session) in [
+            (ErrorCode::Unauthenticated, true),
+            (ErrorCode::InvalidCredentials, true),
+            (ErrorCode::ClientDeviceSignIn, false),
+            (ErrorCode::ClientDeviceRevoked, false),
+        ] {
+            let error = Error::Api(Box::new(canaveral_sdk::ApiError {
+                status: 401,
+                problem: Problem {
+                    code,
+                    title: None,
+                    field: None,
+                    detail: None,
+                },
+                retry_after: None,
+                version: None,
+                leader: None,
+            }));
+            assert_eq!(expired(&error), ends_session);
+        }
+    }
 }

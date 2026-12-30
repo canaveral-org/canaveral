@@ -1944,6 +1944,184 @@ impl Fits for ClaimHostname {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClientDevice {
+    #[serde(rename = "createdAt")]
+    pub created_at: u64,
+    #[serde(rename = "expiresAt")]
+    pub expires_at: u64,
+    #[serde(rename = "id")]
+    pub id: Id,
+    #[serde(rename = "lastUsedAt")]
+    pub last_used_at: u64,
+    #[serde(rename = "name")]
+    pub name: String,
+    #[serde(rename = "platform")]
+    pub platform: String,
+}
+
+impl Fits for ClientDevice {
+    fn fits(&self) -> bool {
+        true
+            && self.created_at.fits()
+            && self.expires_at.fits()
+            && self.id.fits()
+            && self.last_used_at.fits()
+            && self.name.fits()
+            && self.platform.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClientDeviceList {
+    #[serde(rename = "items")]
+    pub items: Vec<ClientDevice>,
+}
+
+impl Fits for ClientDeviceList {
+    fn fits(&self) -> bool {
+        true
+            && self.items.fits()
+    }
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct ClientDeviceRegistration {
+    #[serde(rename = "name")]
+    pub name: String,
+    #[serde(rename = "newRegistration")]
+    pub new_registration: bool,
+    #[serde(rename = "platform")]
+    pub platform: String,
+    #[serde(rename = "token")]
+    pub token: String,
+}
+
+impl std::fmt::Debug for ClientDeviceRegistration {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ClientDeviceRegistration")
+            .field("name", &self.name)
+            .field("new_registration", &self.new_registration)
+            .field("platform", &self.platform)
+            .field("token", &"[redacted]")
+            .finish()
+    }
+}
+
+impl Fits for ClientDeviceRegistration {
+    fn fits(&self) -> bool {
+        true
+            && self.name.fits()
+            && self.new_registration.fits()
+            && self.platform.fits()
+            && self.token.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClientHistoryPage {
+    #[serde(rename = "historyTruncated")]
+    pub history_truncated: bool,
+    #[serde(rename = "items")]
+    pub items: Vec<ClientHistoryRow>,
+    #[serde(rename = "nextBefore")]
+    pub next_before: Option<ClientHistoryPosition>,
+}
+
+impl Fits for ClientHistoryPage {
+    fn fits(&self) -> bool {
+        true
+            && self.history_truncated.fits()
+            && self.items.fits()
+            && self.next_before.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClientHistoryPosition {
+    #[serde(rename = "at")]
+    pub at: u64,
+    #[serde(rename = "id")]
+    pub id: Id,
+}
+
+impl Fits for ClientHistoryPosition {
+    fn fits(&self) -> bool {
+        true
+            && self.at.fits()
+            && self.id.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClientHistoryRow {
+    #[serde(rename = "attempts", default, skip_serializing_if = "Option::is_none")]
+    pub attempts: Option<u64>,
+    #[serde(rename = "bytesFromClient")]
+    pub bytes_from_client: u64,
+    #[serde(rename = "bytesToClient")]
+    pub bytes_to_client: u64,
+    #[serde(rename = "deviceId")]
+    pub device_id: Option<Id>,
+    #[serde(rename = "endReason")]
+    pub end_reason: Option<String>,
+    #[serde(rename = "endedAt")]
+    pub ended_at: Option<u64>,
+    #[serde(rename = "id")]
+    pub id: Id,
+    #[serde(rename = "port")]
+    pub port: String,
+    #[serde(rename = "principal")]
+    pub principal: ClientHistoryRowPrincipal,
+    #[serde(rename = "project")]
+    pub project: ProjectScope,
+    #[serde(rename = "serviceId")]
+    pub service_id: Id,
+    #[serde(rename = "startedAt")]
+    pub started_at: u64,
+}
+
+impl Fits for ClientHistoryRow {
+    fn fits(&self) -> bool {
+        true
+            && self.attempts.fits()
+            && self.bytes_from_client.fits()
+            && self.bytes_to_client.fits()
+            && self.device_id.fits()
+            && self.end_reason.fits()
+            && self.ended_at.fits()
+            && self.id.fits()
+            && self.port.fits()
+            && self.principal.fits()
+            && self.project.fits()
+            && self.service_id.fits()
+            && self.started_at.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClientHistoryRowPrincipal {
+    #[serde(rename = "id")]
+    pub id: Id,
+    #[serde(rename = "kind")]
+    pub kind: ClientHistoryRowPrincipalKind,
+}
+
+impl Fits for ClientHistoryRowPrincipal {
+    fn fits(&self) -> bool {
+        true
+            && self.id.fits()
+            && self.kind.fits()
+    }
+}
+
+string_enum! {
+    ClientHistoryRowPrincipalKind {
+        Account => "account",
+        ProjectKey => "project_key",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CommandId {
     #[serde(rename = "command")]
     pub command: CapabilityHandle,
@@ -7401,6 +7579,8 @@ string_enum! {
         Stopping => "stopping",
         Stopped => "stopped",
         PlacementBlocked => "placement_blocked",
+        Changing => "changing",
+        RenewalUnavailable => "renewal_unavailable",
     }
 }
 
@@ -8034,6 +8214,9 @@ string_enum! {
         ImageSourceNotAllowed => "image_source_not_allowed",
         ImagesUnresolved => "images_unresolved",
         VolumeUnavailable => "volume_unavailable",
+        OrdinaryRenewalDisabled => "ordinary_renewal_disabled",
+        OrdinaryRenewalWaitingForVoters => "ordinary_renewal_waiting_for_voters",
+        OrdinaryRenewalRequiresReplication => "ordinary_renewal_requires_replication",
     }
 }
 
@@ -9227,6 +9410,44 @@ impl Fits for SecretPut {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SecretReentry {
+    #[serde(rename = "id")]
+    pub id: Id,
+    #[serde(rename = "name")]
+    pub name: String,
+    #[serde(rename = "project")]
+    pub project: SecretReentryProject,
+    #[serde(rename = "projectName")]
+    pub project_name: String,
+}
+
+impl Fits for SecretReentry {
+    fn fits(&self) -> bool {
+        true
+            && self.id.fits()
+            && self.name.fits()
+            && self.project.fits()
+            && self.project_name.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SecretReentryProject {
+    #[serde(rename = "organisationId")]
+    pub organisation_id: Id,
+    #[serde(rename = "projectId")]
+    pub project_id: Id,
+}
+
+impl Fits for SecretReentryProject {
+    fn fits(&self) -> bool {
+        true
+            && self.organisation_id.fits()
+            && self.project_id.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SecretRef {
     #[serde(rename = "id")]
     pub id: Id,
@@ -9265,6 +9486,89 @@ impl Fits for SecretResource {
 }
 
 pub type SecretValue = String;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SecretsRotationNode {
+    #[serde(rename = "id")]
+    pub id: Id,
+    #[serde(rename = "name")]
+    pub name: String,
+}
+
+impl Fits for SecretsRotationNode {
+    fn fits(&self) -> bool {
+        true
+            && self.id.fits()
+            && self.name.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SecretsRotationStatus {
+    #[serde(rename = "oldKeyRetired")]
+    pub old_key_retired: bool,
+    #[serde(rename = "readyNodes")]
+    pub ready_nodes: Vec<SecretsRotationNode>,
+    #[serde(rename = "reason")]
+    pub reason: Option<Option<SecretsRotationStatusReason>>,
+    #[serde(rename = "reasonNode")]
+    pub reason_node: Option<SecretsRotationNode>,
+    #[serde(rename = "reentry")]
+    pub reentry: Vec<SecretReentry>,
+    #[serde(rename = "remaining")]
+    pub remaining: Option<u64>,
+    #[serde(rename = "request")]
+    pub request: Option<uuid::Uuid>,
+    #[serde(rename = "retirementScope")]
+    pub retirement_scope: SecretsRotationStatusRetirementScope,
+    #[serde(rename = "state")]
+    pub state: SecretsRotationStatusState,
+    #[serde(rename = "waitingNodes")]
+    pub waiting_nodes: Vec<SecretsRotationNode>,
+}
+
+impl Fits for SecretsRotationStatus {
+    fn fits(&self) -> bool {
+        true
+            && self.old_key_retired.fits()
+            && self.ready_nodes.fits()
+            && self.reason.fits()
+            && self.reason_node.fits()
+            && self.reentry.fits()
+            && self.remaining.fits()
+            && self.request.fits()
+            && self.retirement_scope.fits()
+            && self.state.fits()
+            && self.waiting_nodes.fits()
+    }
+}
+
+string_enum! {
+    SecretsRotationStatusReason {
+        KeyFileUnwritable => "key_file_unwritable",
+        KeyUnavailableOnLeader => "key_unavailable_on_leader",
+        PreviousKeyLost => "previous_key_lost",
+        UnreadableValues => "unreadable_values",
+        WaitingForVoters => "waiting_for_voters",
+    }
+}
+
+string_enum! {
+    SecretsRotationStatusRetirementScope {
+        EveryVoter => "every_voter",
+    }
+}
+
+string_enum! {
+    SecretsRotationStatusState {
+        Idle => "idle",
+        Requested => "requested",
+        Distributing => "distributing",
+        Sealing => "sealing",
+        Retiring => "retiring",
+        Complete => "complete",
+    }
+}
 
 union! {
     ServiceChangeActor {
@@ -10111,6 +10415,7 @@ string_enum! {
 string_enum! {
     SettingTakesEffect {
         NewJoins => "new_joins",
+        Live => "live",
         NotUsedYet => "not_used_yet",
     }
 }
@@ -10356,6 +10661,8 @@ pub struct ShownApp {
     pub name: String,
     #[serde(rename = "opens", default, skip_serializing_if = "Option::is_none")]
     pub opens: Option<AppTarget>,
+    #[serde(rename = "port", default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<String>,
     #[serde(rename = "reportedAt")]
     pub reported_at: Option<Timestamp>,
     #[serde(rename = "reportedBy", default, skip_serializing_if = "Option::is_none")]
@@ -10377,6 +10684,7 @@ impl Fits for ShownApp {
             && self.id.fits()
             && self.name.fits()
             && self.opens.fits()
+            && self.port.fits()
             && self.reported_at.fits()
             && self.reported_by.fits()
             && self.since.fits()
@@ -12209,6 +12517,14 @@ pub fn round_trip(
         "CapabilityUnnumberedRequestTerminalAttach" => again::<CapabilityUnnumberedRequestTerminalAttach>(value),
         "CapabilityWritten" => again::<CapabilityWritten>(value),
         "ClaimHostname" => again::<ClaimHostname>(value),
+        "ClientDevice" => again::<ClientDevice>(value),
+        "ClientDeviceList" => again::<ClientDeviceList>(value),
+        "ClientDeviceRegistration" => again::<ClientDeviceRegistration>(value),
+        "ClientHistoryPage" => again::<ClientHistoryPage>(value),
+        "ClientHistoryPosition" => again::<ClientHistoryPosition>(value),
+        "ClientHistoryRow" => again::<ClientHistoryRow>(value),
+        "ClientHistoryRowPrincipal" => again::<ClientHistoryRowPrincipal>(value),
+        "ClientHistoryRowPrincipalKind" => again::<ClientHistoryRowPrincipalKind>(value),
         "CommandId" => again::<CommandId>(value),
         "CommandInspect" => again::<CommandInspect>(value),
         "CommandProcess" => again::<CommandProcess>(value),
@@ -12646,9 +12962,16 @@ pub fn round_trip(
         "SecretPage" => again::<SecretPage>(value),
         "SecretPatch" => again::<SecretPatch>(value),
         "SecretPut" => again::<SecretPut>(value),
+        "SecretReentry" => again::<SecretReentry>(value),
+        "SecretReentryProject" => again::<SecretReentryProject>(value),
         "SecretRef" => again::<SecretRef>(value),
         "SecretResource" => again::<SecretResource>(value),
         "SecretValue" => again::<SecretValue>(value),
+        "SecretsRotationNode" => again::<SecretsRotationNode>(value),
+        "SecretsRotationStatus" => again::<SecretsRotationStatus>(value),
+        "SecretsRotationStatusReason" => again::<SecretsRotationStatusReason>(value),
+        "SecretsRotationStatusRetirementScope" => again::<SecretsRotationStatusRetirementScope>(value),
+        "SecretsRotationStatusState" => again::<SecretsRotationStatusState>(value),
         "ServiceChangeActor" => again::<ServiceChangeActor>(value),
         "ServiceChangeActorPerson" => again::<ServiceChangeActorPerson>(value),
         "ServiceChangeActorProjectKey" => again::<ServiceChangeActorProjectKey>(value),

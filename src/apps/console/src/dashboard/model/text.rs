@@ -19,6 +19,12 @@ pub const NO_PROJECT_THEN: &str =
     "Apps appear once someone adds you to a project. Ask the person who invited you.";
 
 pub const OPEN: &str = "Open";
+pub const NEEDS_DESKTOP: &str =
+    "This app is private. Open it from the Console app for Mac or Linux.";
+pub const CONNECTING: &str = "Connecting…";
+pub const CONNECTED: &str = "Open on this computer.";
+pub const DISCONNECT: &str = "Close connection";
+pub const DISCONNECTED: &str = "Connection closed.";
 pub const FAVOURITE: &str = "Make favourite";
 pub const NOT_FAVOURITE: &str = "Remove from favourites";
 pub const REPORT: &str = "Tell the admins";
@@ -57,7 +63,7 @@ pub const SAVE: &str = "Show";
 pub const SAVE_CHANGE: &str = "Save";
 pub const PUBLIC_WARNING: &str = "This address is public. Anyone who knows it can open the app, also people outside the project.";
 pub const PORT_NOTE: &str =
-    "Members see the tile, and cannot open the app from the Console yet. That needs a public address for now.";
+    "Members open this app through a private connection. Its port must allow connections from their computers.";
 
 pub fn icon(icon: &AppIcon) -> &'static str {
     match icon {
@@ -136,6 +142,14 @@ fn any_of(names: &[String]) -> String {
         [] => String::new(),
         [name] => name.clone(),
         [names @ .., last] => format!("{} or {last}", names.join(", ")),
+    }
+}
+
+pub fn empty_projects(count: usize) -> String {
+    if count == 1 {
+        "1 project shows no app to its members yet".into()
+    } else {
+        format!("{count} projects show no app to their members yet")
     }
 }
 

@@ -144,6 +144,7 @@ impl Fixture {
 
     fn execution(&self, state: &Committed) -> View {
         View::PermanentExecution(Box::new(PermanentExecution {
+            resolves_images: true,
             resource: PermanentResource {
                 id: self.work.object.id,
                 project: self.object.collection.project().unwrap(),

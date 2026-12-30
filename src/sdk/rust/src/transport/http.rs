@@ -127,6 +127,11 @@ impl Http {
             value.set_sensitive(true);
             builder = builder.header(header::AUTHORIZATION, value);
         }
+        if let Some(device) = &request.client_device {
+            let mut value = header::HeaderValue::from_str(device).expect("checked client device");
+            value.set_sensitive(true);
+            builder = builder.header("Canaveral-Client-Device", value);
+        }
         for (name, value) in &request.headers {
             builder = builder.header(*name, value);
         }

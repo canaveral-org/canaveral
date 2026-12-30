@@ -10,7 +10,7 @@ const SAMPLE: PlacementTime = PlacementTime {
 };
 
 fn remote(tx: &mut MemoryTransaction, controller: NodeActor, action: RemotePlacement) -> Applied {
-    let Outcome::V1(applied) = apply(
+    let Outcome::V1(applied) = apply_under(
         tx,
         Command::V2(CommandV2 {
             actor: Actor::Internal,
@@ -22,8 +22,10 @@ fn remote(tx: &mut MemoryTransaction, controller: NodeActor, action: RemotePlace
                 time: SAMPLE,
                 action: Box::new(action),
                 secret_files: true,
+                service_steps: true,
             },
         }),
+        CommandRules::OwnersBuild,
     )
     .unwrap();
     applied
@@ -249,7 +251,18 @@ fn dispatch(
 
 #[test]
 fn the_controller_must_find_a_local_pin_to_a_member() {
-    let (mut tx, service, owner, _) = fixture_with_hosts(&[HOST], 1, None);
+    finds_a_volume_for_a_member(VolumePlacement::Local {
+        node_id: HOST.node_id,
+    });
+}
+
+#[test]
+fn enrolled_hosts_discover_scheduled_volumes() {
+    finds_a_volume_for_a_member(VolumePlacement::Scheduled);
+}
+
+fn finds_a_volume_for_a_member(placement: VolumePlacement) {
+    let (mut tx, service, owner, mut spec) = fixture_with_hosts(&[HOST, SECOND], 1, None);
     let project = service.collection.project().unwrap();
     let tenant = project.organisation_id;
     let mut node = fixture_node(&tx, HOST);
@@ -268,15 +281,24 @@ fn the_controller_must_find_a_local_pin_to_a_member() {
         spec: VolumeSpec {
             name: String::new(),
             size_bytes: 4096,
-            placement: VolumePlacement::Local {
-                node_id: HOST.node_id,
-            },
+            placement,
         },
     };
     assert!(matches!(
         run(&mut tx, command(owner, 23, None, create)),
         Applied::Resource(Resource::Volume(_))
     ));
+    if placement == VolumePlacement::Scheduled {
+        let PermanentConfig::Service(consumer) = &mut spec.workload else {
+            unreachable!()
+        };
+        consumer.containers[0].volumes.push(ServiceVolumeRef {
+            id: object.id,
+            destination: None,
+        });
+        let mut sequence = 23;
+        scheduled_volumes::edit_consumer(&mut tx, service, owner, &spec, &mut sequence);
+    }
     let actor = Actor::Node(CONTROL);
     let cursor = Some(LocalVolumeCursor::Volumes {
         project,
@@ -319,6 +341,24 @@ fn the_controller_must_find_a_local_pin_to_a_member() {
     ));
     let plan = read_as(&tx, actor, QueryKind::PlanVolume { object }).unwrap();
     assert!(matches!(plan, View::VolumeAllocation(Some(plan)) if plan.node == HOST));
+    if matches!(placement, VolumePlacement::Scheduled) {
+        let mut other = fixture_node(&tx, SECOND);
+        other.cluster.roles.host.insert(HostRole::Volume);
+        other.cluster.budgets.volume_bytes = 8192;
+        other.inventory.disk = node.inventory.disk.clone();
+        put_node(&mut tx, other);
+        attest(&mut tx, SECOND);
+        assert_eq!(
+            read_as(&tx, actor, scan(SECOND, HOST_KEY, tenant, SAMPLE, cursor)),
+            Ok(View::LocalVolumeCandidate {
+                object: None,
+                next: Some(LocalVolumeCursor::Volumes {
+                    project,
+                    after: Some(object.id)
+                })
+            })
+        );
+    }
     let end = Some(LocalVolumeCursor::Projects {
         organisation_id: tenant,
         after: Some(project.project_id),
@@ -347,8 +387,16 @@ fn the_controller_must_find_a_local_pin_to_a_member() {
         organisation_id: id(777),
         after: None,
     });
+    let foreign_project = Some(LocalVolumeCursor::Volumes {
+        project: ProjectScope {
+            organisation_id: id(777),
+            project_id: project.project_id,
+        },
+        after: None,
+    });
     for query in [
         scan(HOST, HOST_KEY, tenant, SAMPLE, foreign),
+        scan(HOST, HOST_KEY, tenant, SAMPLE, foreign_project),
         scan(previous, HOST_KEY, tenant, SAMPLE, cursor),
         scan(HOST, "different", tenant, SAMPLE, cursor),
         scan(HOST, HOST_KEY, id(777), SAMPLE, cursor),
@@ -390,6 +438,14 @@ fn the_controller_must_find_a_local_pin_to_a_member() {
         object: None,
         next: None,
     };
+    let skipped = View::LocalVolumeCandidate {
+        object: None,
+        next: Some(LocalVolumeCursor::Volumes {
+            project,
+            after: Some(object.id),
+        }),
+    };
+    let scheduled = placement == VolumePlacement::Scheduled;
     for (close, expected) in [
         (
             (|n| n.cluster.budgets.volume_bytes = 0) as fn(&mut Node),
@@ -397,7 +453,10 @@ fn the_controller_must_find_a_local_pin_to_a_member() {
         ),
         (|n| n.cluster.placement.draining = true, &nothing),
         // A page is only a hint. The plan compares the size with the budget.
-        (|n| n.cluster.budgets.volume_bytes = 2048, &candidate),
+        (
+            |n| n.cluster.budgets.volume_bytes = 2048,
+            if scheduled { &skipped } else { &candidate },
+        ),
     ] {
         let mut closed = node.clone();
         close(&mut closed);
@@ -405,11 +464,14 @@ fn the_controller_must_find_a_local_pin_to_a_member() {
         assert_eq!(page(&tx, cursor).as_ref(), Ok(expected));
         assert!(page(&tx, foreign).is_err());
         assert_eq!(
-            read_as(&tx, actor, QueryKind::PlanVolume { object }),
-            Ok(View::VolumeAllocation(None))
+            scheduled_volumes::planned_volume(&tx, object).map(|plan| plan.node),
+            scheduled.then_some(SECOND)
         );
     }
 }
+
+#[path = "remote_service_tests/scheduled_volumes.rs"]
+mod scheduled_volumes;
 
 #[path = "remote_service_tests/databases.rs"]
 mod databases;
@@ -963,7 +1025,7 @@ fn spreading_never_chooses_an_ineligible_host() {
     assert_eq!(place_replica(&mut tx, object, 0), HOST);
     let second = fixture_node(&tx, SECOND);
     assert_eq!(chosen(&tx, object, 1), Some(SECOND));
-    let variants: [fn(&mut Node); 10] = [
+    let variants: [fn(&mut Node); 9] = [
         // Tenancy.
         |node| node.cluster.tenancy = NodeTenancy::Shared,
         |node| {
@@ -974,8 +1036,7 @@ fn spreading_never_chooses_an_ineligible_host() {
         // Capacity budget: none at all, then one millicore short of a replica.
         |node| node.cluster.budgets.permanent = Resources::default(),
         |node| node.cluster.budgets.permanent = amounts([31, 320, 420, 510]),
-        // Gates: the mesh admission no longer matches, holds, removal, role.
-        |node| node.cluster.identity.revision += 1,
+        // Holds, removal, and role.
         |node| node.cluster.placement.draining = true,
         |node| node.cluster.placement.fenced = true,
         |node| node.cluster.state = NodeState::Removed,
@@ -990,7 +1051,11 @@ fn spreading_never_chooses_an_ineligible_host() {
         put_node(&mut tx, node);
         assert_eq!(chosen(&tx, object, 1), Some(HOST));
     }
+    let mut second = second;
+    second.cluster.identity.revision += 1;
     put_node(&mut tx, second);
+    assert_eq!(chosen(&tx, object, 1), None);
+    attest(&mut tx, SECOND);
     assert_eq!(chosen(&tx, object, 1), Some(SECOND));
 }
 
@@ -2824,7 +2889,7 @@ fn a_policy_suppressed_slot_releases_its_reservation() {
 #[test]
 fn remote_launch_edits_wait_for_old_permit_cleanup_before_replacement() {
     for field in ["command", "args", "image"] {
-        let (mut tx, object, owner, mut spec) = fixture_with_service();
+        let (mut tx, object, owner, mut spec) = fixture_with_hosts(&[HOST], 2, None);
         let resolve = |generation, images| RemotePlacement::ResolveImages {
             failure: None,
             object,
@@ -2869,6 +2934,12 @@ fn remote_launch_edits_wait_for_old_permit_cleanup_before_replacement() {
             }
             _ => unreachable!(),
         }
+        // Another port as well, so both copies stop before new ones start.
+        service.containers[0].ports.push(ServicePort {
+            name: "extra".into(),
+            port: 9091,
+            clients: None,
+        });
         let edited = resource_reply(run(
             &mut tx,
             command(
@@ -2994,7 +3065,7 @@ fn remote_launch_edits_wait_for_old_permit_cleanup_before_replacement() {
 #[test]
 fn remote_scale_down_releases_only_after_cleanup_and_finishes_deletion() {
     for (deleting, started) in [(false, true), (true, true), (true, false)] {
-        let (mut tx, object, owner, _) = fixture_with_service();
+        let (mut tx, object, owner, _) = fixture_with_hosts(&[HOST], 2, None);
         attest(&mut tx, HOST);
         resource_reply(remote(
             &mut tx,
@@ -5271,6 +5342,9 @@ mod moves;
 #[path = "remote_service_tests/work_queue.rs"]
 mod work_queue;
 
+#[path = "remote_service_tests/rollout.rs"]
+mod rollout;
+
 fn settled(tx: &MemoryTransaction, node: NodeActor) -> (Version, Vec<PermanentWork>) {
     let kind = QueryKind::SettledPermits { node };
     match read_as(tx, Actor::Internal, kind).unwrap() {
@@ -5283,7 +5357,7 @@ fn settled(tx: &MemoryTransaction, node: NodeActor) -> (Version, Vec<PermanentWo
 /// issues it until its cleanup, and nothing brings it back after that.
 #[test]
 fn a_host_may_forget_a_service_permit_only_once_control_is_done_with_it() {
-    let (mut tx, object, _, _) = fixture_with_service();
+    let (mut tx, object, _, _) = fixture_with_hosts(&[HOST], 2, None);
     attest(&mut tx, HOST);
     let resolve = RemotePlacement::ResolveImages {
         object,

@@ -21,7 +21,7 @@ fn main() {}
 /// Starts the same Console Shell on GPUI's single-window browser platform.
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen]
-pub fn start(font: Vec<u8>) {
+pub fn start(fonts: Vec<js_sys::Uint8Array>) {
     use canaveral_console::{api::Connection, kit, shell::Shell, window_options};
     use gpui_kit::TaskExt as _;
 
@@ -33,8 +33,8 @@ pub fn start(font: Vec<u8>) {
         .with_assets(kit::Assets)
         .run(move |cx| {
             cx.text_system()
-                .add_fonts(vec![std::borrow::Cow::Owned(font)])
-                .expect("the server provided a readable Console font");
+                .add_fonts(fonts.iter().map(|font| font.to_vec().into()).collect())
+                .expect("the page brings fonts that can be read");
             canaveral_console::init(Connection::browser(address), cx)
                 .expect("Console canvas kinds are registered");
             gpui_kit::open_window(window_options(), cx, Shell::build).detach_and_log_err(cx);

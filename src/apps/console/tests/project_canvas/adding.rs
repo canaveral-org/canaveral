@@ -3,16 +3,16 @@
 
 use std::thread;
 
-use canaveral_console::screens::new_service::NewServiceScreen;
+use canaveral_console::{canvas::DisplayNode, screens::new_service::NewServiceScreen};
 use canaveral_sdk::testing::FakeRequest;
 use gpui_kit::{
-    point, px, InputEvent as _, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point,
-    ScrollDelta, ScrollEvent,
+    point, px, size, InputEvent as _, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    Pixels, Point, ScrollDelta, ScrollEvent, VisualTestContext,
 };
 use serde_json::json;
 
 use super::{
-    common::{found_image, retype, value},
+    common::{found_image, retype, value, ADA},
     *,
 };
 
@@ -40,7 +40,8 @@ fn name_image(
 }
 
 /// Clicks a control, and does not wait for what is asked of the API.
-fn tap(cx: &mut TestAppContext, window: AnyWindowHandle, id: &'static str) {
+fn tap(cx: &mut TestAppContext, window: AnyWindowHandle, id: impl Into<ElementId>) {
+    let id = id.into();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         window.click(id, cx);
@@ -144,6 +145,520 @@ fn apart(one: BlockPosition, other: BlockPosition) -> f32 {
     (one.x - other.x).abs().max((one.y - other.y).abs())
 }
 
+#[gpui_kit::test]
+async fn canvas_blocks_controls_and_changes_share_the_window_grid(cx: &mut TestAppContext) {
+    canvas_grid(cx, 5).await;
+}
+
+#[gpui_kit::test]
+async fn thirty_blocks_fit_around_canvas_controls(cx: &mut TestAppContext) {
+    canvas_grid(cx, 30).await;
+}
+
+#[gpui_kit::test]
+async fn sixty_blocks_fit_around_canvas_controls(cx: &mut TestAppContext) {
+    canvas_grid(cx, 60).await;
+}
+
+#[gpui_kit::test]
+async fn a_hundred_blocks_fit_around_canvas_controls(cx: &mut TestAppContext) {
+    canvas_grid(cx, 100).await;
+}
+
+#[gpui_kit::test]
+async fn a_large_canvas_opens_centred_at_the_largest_text_size(cx: &mut TestAppContext) {
+    use canaveral_console::{
+        canvas::{DisplayNode, Zoom},
+        kit,
+    };
+    use gpui_kit::{point, px, size, Bounds, VisualTestContext};
+
+    let fixture = Fixture::signed_in();
+    let shop = Shop::new(5);
+    fixture.answer_me();
+    let (window, shell) = open(cx, fixture.connection()).await;
+    cx.update(|cx| kit::text_size::set(200, cx));
+    VisualTestContext::from_window(window, cx).simulate_resize(size(px(2560.), px(1440.)));
+    settle(cx);
+    shop.answer(&fixture);
+    fixture.answer_projects();
+    fixture
+        .api
+        .reply("getProject", FakeResponse::new(200, project()));
+    fixture.api.reply("listProjectMembers", admin());
+    visit(cx, window, &shell, canvas_route());
+
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let canvas = window.find("canvas").bounds();
+        let screen = shell
+            .read(cx)
+            .screens()
+            .project_canvas(parsed(LAB), parsed(PROJECT))
+            .unwrap()
+            .clone();
+        let view = screen.read(cx).view().unwrap();
+        let view = view.read(cx);
+        let cards = view
+            .canvas()
+            .display_nodes(Zoom::Normal)
+            .filter_map(|node| match node {
+                DisplayNode::Block { id, .. } => view.block_bounds(id),
+                _ => None,
+            });
+        let overview = cards
+            .reduce(|area, card| {
+                Bounds::from_corners(
+                    point(area.left().min(card.left()), area.top().min(card.top())),
+                    point(
+                        area.right().max(card.right()),
+                        area.bottom().max(card.bottom()),
+                    ),
+                )
+            })
+            .unwrap();
+        let offset = overview.center() - canvas.center();
+        assert!(
+            offset.x.abs() < px(144.) && offset.y.abs() < px(144.),
+            "{overview:?} is not centred in {canvas:?}"
+        );
+        assert_eq!(
+            view.block_bounds(canaveral_console::canvas::BlockId(0))
+                .unwrap()
+                .size
+                .width,
+            px(416.)
+        );
+    })
+    .unwrap();
+}
+
+async fn canvas_grid(cx: &mut TestAppContext, count: usize) {
+    use canaveral_console::kit;
+
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(3);
+    for _ in 1..count {
+        shop.service("worker", 1);
+    }
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    let resize = |cx: &mut TestAppContext, scale: f32, width: f32| {
+        VisualTestContext::from_window(window, cx)
+            .simulate_resize(size(px(width * scale), px(690. * scale)));
+    };
+    resize(cx, 1., 1058.);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let saved = visible_positions(cx, &screen);
+    assert_eq!(saved.len(), count);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let canvas = window.find("canvas").bounds();
+        let frame = window.find("work-frame").bounds();
+        let tools = window.find("canvas-tools").bounds();
+        let first = screen
+            .read(cx)
+            .view()
+            .unwrap()
+            .read(cx)
+            .block_bounds(BlockId(0))
+            .unwrap();
+        assert_eq!(
+            (first.left() - frame.left(), first.top() - frame.top()),
+            (px(64.), px(64.))
+        );
+        assert_eq!(
+            (tools.left() - frame.left(), tools.size.width),
+            (px(16.), px(32.))
+        );
+        assert_eq!(first.left() - tools.right(), px(16.));
+        assert_eq!(canvas.top(), frame.top());
+        assert_eq!(canvas.bottom(), frame.bottom());
+        window.focus(&screen.read(cx).view().unwrap().focus_handle(cx), cx);
+    })
+    .unwrap();
+
+    press(cx, window, &["q"]);
+    for waiting in [false, true] {
+        if waiting {
+            resize(cx, 1., 1058.);
+            cx.update(|cx| kit::text_size::set(100, cx));
+            plan(cx, &fixture, window, &screen, "grid-check");
+            add(cx, window);
+        }
+        for beside in [false, true] {
+            if beside {
+                shop.answer_panel(&fixture, 0);
+                choose(cx, window, &screen, web());
+            }
+            for percent in [100, 150, 200] {
+                let context = (count, percent, waiting, beside);
+                let scale = f32::from(percent) / 100.;
+                cx.update(|cx| kit::text_size::set(percent, cx));
+                resize(cx, scale, 1058.);
+                cx.update_window(window, |_, window, cx| {
+                    window.render_frame(cx);
+                    let view = screen.read(cx).view().unwrap().clone();
+                    let canvas = window.find("canvas").bounds();
+                    let tools = window.find("canvas-tools").bounds();
+                    assert_eq!(tools.left() - canvas.left(), px(16. * scale), "{context:?}");
+                    assert_eq!(tools.size.width, px(32. * scale), "{context:?}");
+                    assert_eq!(
+                        canvas.bottom() - tools.bottom(),
+                        px(16. * scale),
+                        "{context:?}"
+                    );
+                    let actions = window.find("canvas-actions").bounds();
+                    let views = window.find("views").bounds();
+                    let new = window.find("add-service").bounds();
+                    assert_eq!(new.left() - views.right(), px(8. * scale), "{context:?}");
+                    assert_eq!(views.top(), new.top(), "{context:?}");
+                    assert_eq!(views.size.height, px(32. * scale), "{context:?}");
+                    assert_eq!(views.size.height, new.size.height, "{context:?}");
+                    let bar = window.try_find("canvas-changes").map(|bar| bar.bounds());
+                    let map = window.try_find("overview").map(|map| map.bounds());
+                    assert_eq!(waiting, bar.is_some(), "{context:?}");
+                    if let Some(bar) = bar {
+                        assert_eq!(bar.top() - canvas.top(), px(16. * scale), "{context:?}");
+                        assert_eq!(bar.center().x, canvas.center().x, "{context:?}");
+                        for button in ["review", "canvas-deploy"] {
+                            let size = window.find(button).bounds().size;
+                            assert_eq!(size.height, px(28. * scale), "{button} {context:?}");
+                        }
+                        let pencil = window.find("canvas-change-icon").bounds();
+                        assert_eq!(pencil.left() - bar.left(), px(16. * scale), "{context:?}");
+                        if actions.top() == bar.top() {
+                            assert!(actions.left() >= bar.right(), "{context:?}");
+                        } else {
+                            assert!(actions.top() >= bar.bottom(), "{context:?}");
+                        }
+                    }
+                    assert_eq!(
+                        canvas.right() - actions.right(),
+                        px(16. * scale),
+                        "{context:?}"
+                    );
+
+                    let fitted = view.read(cx);
+                    let chosen = fitted.selection().next();
+                    let draft = || {
+                        fitted
+                            .canvas()
+                            .display_nodes(Zoom::Normal)
+                            .find_map(|block| match block {
+                                DisplayNode::Block {
+                                    id,
+                                    view: BlockView::Known(visual),
+                                    ..
+                                } if visual.draft => Some(id),
+                                _ => None,
+                            })
+                    };
+                    let held = chosen.or_else(|| waiting.then(draft).flatten());
+                    if let Some(block) = fitted.block_bounds(held.unwrap_or(BlockId(0))) {
+                        assert!(
+                            block.left() >= tools.right() - px(0.5),
+                            "{context:?}: {block:?}"
+                        );
+                        assert!(
+                            block.right() <= canvas.right() + px(0.5),
+                            "{context:?}: {block:?}"
+                        );
+                        assert!(
+                            block.top() >= actions.bottom() - px(0.5),
+                            "{context:?}: {block:?}"
+                        );
+                        assert!(
+                            block.bottom() <= canvas.bottom() + px(0.5),
+                            "{context:?}: {block:?}"
+                        );
+                        if let Some(map) = map {
+                            assert!(block.bottom() <= map.top(), "{context:?}: {block:?}");
+                        }
+                    }
+                    if count == 100 && !beside && !waiting && percent == 100 {
+                        assert!(map.is_some(), "{context:?}");
+                        let first = fitted.block_bounds(BlockId(0)).unwrap();
+                        let magnification =
+                            f32::from(first.size.width) / kit::measure::CANVAS_BLOCK;
+                        assert!((magnification - 0.55).abs() <= 0.001, "{magnification}");
+                    }
+                    if beside {
+                        assert!(window.try_find("canvas-focus").is_none(), "{context:?}");
+                    } else if !waiting {
+                        let ring = window.find("canvas-focus").bounds();
+                        assert!(
+                            ring.left() > canvas.left() && ring.right() < canvas.right(),
+                            "{context:?}"
+                        );
+                        assert!(
+                            ring.top() > canvas.top() && ring.bottom() < canvas.bottom(),
+                            "{context:?}"
+                        );
+                    }
+                    if let Some(map) = map {
+                        assert_eq!(canvas.right() - map.right(), px(16. * scale), "{context:?}");
+                        assert_eq!(
+                            canvas.bottom() - map.bottom(),
+                            px(16. * scale),
+                            "{context:?}"
+                        );
+                    }
+                })
+                .unwrap();
+                let after = visible_positions(cx, &screen);
+                assert_eq!(&after[..count], &saved, "{context:?}");
+                if count <= 60 {
+                    cx.update_window(window, |_, window, cx| {
+                        let view = screen.read(cx).view().unwrap().clone();
+                        view.update(cx, |view, cx| view.fit(cx));
+                        window.render_frame(cx);
+                        let canvas = window.find("canvas").bounds();
+                        let actions = window.find("canvas-actions").bounds();
+                        let tools = window.find("canvas-tools").bounds();
+                        let changes = window.try_find("canvas-changes").map(|bar| bar.bounds());
+                        let map = window.try_find("overview").map(|map| map.bounds());
+                        let view = view.read(cx);
+                        let blocks = view.canvas().display_nodes(Zoom::Normal);
+                        for item in blocks {
+                            let DisplayNode::Block { id, .. } = item else {
+                                continue;
+                            };
+                            let card = view.block_bounds(id).unwrap();
+                            assert!(
+                                canvas.contains(&card.origin)
+                                    && canvas.contains(&card.bottom_right()),
+                                "{context:?}, {id:?}: {card:?} in {canvas:?}"
+                            );
+                            for control in [Some(actions), Some(tools), changes, map]
+                                .into_iter()
+                                .flatten()
+                            {
+                                assert!(
+                                    card.right() <= control.left()
+                                        || control.right() <= card.left()
+                                        || card.bottom() <= control.top()
+                                        || control.bottom() <= card.top(),
+                                    "{context:?}, {id:?}: {card:?} crosses {control:?}"
+                                );
+                            }
+                        }
+                    })
+                    .unwrap();
+                }
+            }
+            if count == 5 && waiting && !beside {
+                for (width, second_row) in [(660., false), (580., true)] {
+                    resize(cx, 2., width);
+                    cx.update_window(window, |_, window, cx| {
+                        window.render_frame(cx);
+                        let canvas = window.find("canvas").bounds();
+                        let bar = window.find("canvas-changes").bounds();
+                        let actions = window.find("canvas-actions").bounds();
+                        assert_eq!(bar.center().x, canvas.center().x);
+                        let views = window.find("views").bounds();
+                        let new = window.find("add-service").bounds();
+                        assert_eq!(new.left() - views.right(), px(16.));
+                        assert_eq!(views.size.height, new.size.height);
+                        assert_eq!(canvas.right() - actions.right(), px(32.));
+                        if second_row {
+                            assert!(actions.top() >= bar.bottom());
+                        } else {
+                            assert_eq!(actions.top(), bar.top());
+                            assert!(actions.left() >= bar.right());
+                        }
+                    })
+                    .unwrap();
+                }
+                VisualTestContext::from_window(window, cx)
+                    .simulate_resize(size(px(720.), px(480.)));
+                cx.update_window(window, |_, window, cx| {
+                    window.render_frame(cx);
+                    let bar = window.find("canvas-changes").bounds();
+                    let tools = window.find("canvas-tools").bounds();
+                    let actions = window.find("canvas-actions").bounds();
+                    assert!(bar.bottom() <= tools.top());
+                    assert!(tools.right() <= actions.left());
+                })
+                .unwrap();
+                resize(cx, 2., 1058.);
+            }
+            if beside {
+                cx.update(|cx| {
+                    let view = screen.read(cx).view().unwrap().clone();
+                    view.update(cx, |view, cx| view.select(None, cx));
+                });
+            }
+        }
+    }
+    cx.update_window(window, |_, window, cx| {
+        let view = screen.read(cx).view().unwrap().clone();
+        view.update(cx, |view, cx| view.zoom_to(1., cx));
+        window.render_frame(cx);
+        let first = view.read(cx).block_bounds(BlockId(0)).unwrap();
+        assert_eq!(first.size.width, px(208. * 2.));
+        view.update(cx, |view, cx| view.zoom_to(2., cx));
+        window.render_frame(cx);
+        let canvas = window.find("canvas").bounds();
+        let map = window.find("overview").bounds();
+        assert_eq!(canvas.right() - map.right(), px(32.));
+        assert_eq!(canvas.bottom() - map.bottom(), px(32.));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn the_canvas_fills_a_short_window_at_the_largest_text_size(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let shop = Shop::new(15);
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    cx.update(|cx| {
+        canaveral_console::kit::text_size::set(200, cx);
+        cx.set_reduce_motion(true);
+    });
+    VisualTestContext::from_window(window, cx).simulate_resize(size(px(720.), px(480.)));
+    settle(cx);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let frame = window.find("work-frame").bounds();
+        let canvas = window.find("canvas").bounds();
+        assert_eq!(frame.top(), canvas.top());
+        assert_eq!(frame.bottom(), canvas.bottom());
+        let first = screen
+            .read(cx)
+            .view()
+            .unwrap()
+            .read(cx)
+            .block_bounds(BlockId(0))
+            .unwrap();
+        let actions = window.find("canvas-actions").bounds();
+        let account = window.find("initials").bounds();
+        assert!(
+            first.top() >= actions.bottom() || first.right() <= actions.left(),
+            "{first:?} {actions:?}"
+        );
+        for id in [
+            "Project canvas",
+            "Project charts",
+            "Project logs",
+            "Project settings",
+        ] {
+            let button = window.find(id).bounds();
+            let icon = window.within(id).find("navigation-icon").bounds();
+            assert_eq!(icon.center(), button.center(), "{id}");
+            assert_eq!(icon.center().x, account.center().x);
+        }
+        let settings = window.find("Project settings").bounds();
+        assert!(
+            settings.bottom() + px(8.) <= account.top(),
+            "{settings:?} {account:?}"
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn another_service_does_not_move_a_held_block(cx: &mut TestAppContext) {
+    let shop = Shop::new(3);
+    check_held_block(cx, shop, |shop| {
+        shop.service("aaa", 1);
+    })
+    .await;
+}
+
+#[gpui_kit::test]
+async fn a_growing_block_does_not_move_the_block_held_below_it(cx: &mut TestAppContext) {
+    let mut shop = Shop::new(3);
+    shop.service("upstairs", 1);
+    shop.places = vec![
+        json!({ "kind": "service", "id": shop.services[0]["id"], "x": 160, "y": 144 }),
+        json!({ "kind": "service", "id": shop.services[1]["id"], "x": 160, "y": 128 }),
+    ];
+    check_held_block(cx, shop, |shop| {
+        let volume = shop.free_volume();
+        shop.attach(1, json!([{ "id": volume, "destination": "/first" }]));
+    })
+    .await;
+}
+
+async fn check_held_block(cx: &mut TestAppContext, mut shop: Shop, change: impl FnOnce(&mut Shop)) {
+    let fixture = Fixture::signed_in();
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    shop.answer_panel(&fixture, 0);
+    choose(cx, window, &screen, web());
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let position = |cx: &mut TestAppContext| {
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let view = screen.read(cx).view().unwrap().read(cx);
+            let selected = view.selection().next().unwrap();
+            view.block_bounds(selected).unwrap().center()
+        })
+        .unwrap()
+    };
+    let start = position(cx);
+    let held = start + point(px(240.), px(16.));
+    cx.update_window(window, |_, window, cx| {
+        window.dispatch_event(
+            MouseDownEvent {
+                button: MouseButton::Left,
+                position: start,
+                click_count: 1,
+                modifiers: Default::default(),
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.dispatch_event(
+            MouseMoveEvent {
+                position: held,
+                pressed_button: Some(MouseButton::Left),
+                modifiers: Default::default(),
+            }
+            .to_platform_input(),
+            cx,
+        );
+    })
+    .unwrap();
+    let before = position(cx);
+    assert!(f32::from(before.x - start.x) > 16.);
+    change(&mut shop);
+    shop.answer(&fixture);
+    reload(cx, &screen);
+    assert_eq!(position(cx), before);
+    assert!(saves(&fixture).is_empty());
+    if let Some(upper) = shop
+        .services
+        .iter()
+        .find(|it| it["spec"]["name"] == "upstairs")
+    {
+        assert_eq!(
+            cx.update(|cx| {
+                let view = screen.read(cx).view().unwrap().read(cx);
+                let id = view.selection().next().unwrap();
+                view.canvas().block_position(id).unwrap().y
+            }),
+            272.,
+            "The volume grew the upstairs block {} by 32 on the grid",
+            upper["id"]
+        );
+    }
+    cx.update_window(window, |_, window, cx| {
+        window.dispatch_event(
+            MouseUpEvent {
+                position: held,
+                button: MouseButton::Left,
+                modifiers: Default::default(),
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+    })
+    .unwrap();
+    assert_eq!(position(cx), before);
+}
+
 pub fn right_click(cx: &mut TestAppContext, window: AnyWindowHandle, at: Point<Pixels>) {
     cx.update_window(window, |_, window, cx| {
         let down = MouseDownEvent {
@@ -177,7 +692,7 @@ async fn a_new_service_goes_to_the_spot_that_was_chosen(cx: &mut TestAppContext)
     let (at, place) = cx.update(|cx| {
         let view = screen.read(cx).view().unwrap().read(cx);
         let bounds = view.block_bounds(BlockId(0)).unwrap();
-        let zoom = f32::from(bounds.size.width) / 240.;
+        let zoom = f32::from(bounds.size.width) / canaveral_console::kit::measure::CANVAS_BLOCK;
         let at = point(bounds.left(), bounds.bottom() + px(100.));
         let down = f32::from(at.y - bounds.top()) / zoom;
         let y = before[0].y + down;
@@ -188,7 +703,7 @@ async fn a_new_service_goes_to_the_spot_that_was_chosen(cx: &mut TestAppContext)
     assert!(tree.contains("New service"), "{tree}");
     press(cx, window, &["down", "enter"]);
     // Its block is there before anything is typed, and says what it is.
-    assert!(spoken(cx, window).contains("New service, Service, Not created yet"));
+    assert!(spoken(cx, window).contains("New service, Service, New, Not created yet"));
     let coming = positions(cx, &screen);
     assert_eq!(coming.len(), 4);
     assert!(apart(coming[3], place) < 1., "{coming:?} lacks {place:?}");
@@ -296,9 +811,105 @@ async fn a_planned_service_waits_with_the_other_changes(cx: &mut TestAppContext)
     assert!(!tree.contains("blog was not made."), "{tree}");
     assert!(tree.contains("1 change is not applied yet."), "{tree}");
     assert_eq!(positions(cx, &screen).len(), 5);
+    click(cx, window, "review");
     click(cx, window, "take-back");
     assert!(!spoken(cx, window).contains("not applied yet."));
     assert_eq!(positions(cx, &screen), shown, "only the one that is made");
+}
+
+#[gpui_kit::test]
+async fn deploy_waits_for_a_planned_service_before_binding_its_database(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(3).with_databases();
+    shop.routes.clear();
+    let services = FakeResponse::new(200, json!({ "items": shop.services, "nextCursor": null }));
+    fixture
+        .api
+        .reply_by("listServices", move |_| services.clone());
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    plan(cx, &fixture, window, &screen, "ledger");
+    add(cx, window);
+    cx.update_window(window, |_, window, cx| {
+        let view = screen.read(cx).view().unwrap().clone();
+        let id = view
+            .read(cx)
+            .canvas()
+            .display_nodes(Zoom::Normal)
+            .find_map(|block| match block {
+                DisplayNode::Block {
+                    id,
+                    view: BlockView::Known(visual),
+                    ..
+                } if visual.label == "ledger" => Some(id),
+                _ => None,
+            })
+            .expect("ledger is on the canvas");
+        view.update(cx, |view, cx| view.select(Some(id), cx));
+        window.focus(&view.focus_handle(cx), cx);
+    })
+    .unwrap();
+    press(cx, window, &["c"]);
+    let start = spoken(cx, window);
+    assert!(start.contains("Drawing a line from connects to"), "{start}");
+    press(cx, window, &["right"]);
+    for _ in 0..2 {
+        if spoken(cx, window).contains("cache, connected to") {
+            break;
+        }
+        press(cx, window, &["right"]);
+    }
+    let target = spoken(cx, window);
+    assert!(target.contains("cache, connected to"), "{target}");
+    press(cx, window, &["enter"]);
+    assert!(spoken(cx, window).contains("2 changes are not applied yet."));
+
+    let create = fixture.api.reply_later("createService");
+    let bind = fixture.api.reply_later("bindDatabase");
+    apply(cx, window);
+    let request = asked(&fixture, 1).remove(0);
+    let service = request.path.rsplit('/').next().unwrap();
+    assert!(volume_changes(&fixture, "bindDatabase").is_empty());
+
+    // A change staged while this Deploy is waiting still needs its own Deploy.
+    let orders = parsed(common::ORDERS);
+    cx.update(|cx| screen.update(cx, |screen, cx| screen.select(Thing::Database(orders), cx)));
+    tap(cx, window, format!("disconnect-{orders}"));
+    tap(cx, window, "submit");
+    tap(cx, window, "review");
+    let review = spoken(cx, window);
+    assert!(review.contains("Disconnects from orders."), "{review}");
+    tap(cx, window, "not-yet");
+    assert!(volume_changes(&fixture, "bindDatabase").is_empty());
+
+    let created = shop.take_in(&request);
+    let services = shop.services.clone();
+    fixture.api.reply_by("getService", move |read| {
+        let service = services
+            .iter()
+            .find(|it| read.path.ends_with(it["id"].as_str().unwrap()));
+        service.map_or_else(
+            || FakeResponse::problem(404, "not_found"),
+            |it| FakeResponse::new(200, it.clone()),
+        )
+    });
+    shop.answer_lists(&fixture);
+    fixture.answer_no_choice();
+    create.send(FakeResponse::new(201, created));
+    wait_for_operation(cx, &fixture, "bindDatabase");
+    let requests = volume_changes(&fixture, "bindDatabase");
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].path.ends_with(common::CACHE));
+    assert_eq!(requests[0].body["serviceId"], service);
+
+    let cache = &mut shop.databases[1];
+    cache["serviceId"] = json!(service);
+    cache["version"] = json!(cache["version"].as_u64().unwrap() + 1);
+    let bound = cache.clone();
+    shop.answer(&fixture);
+    bind.send(FakeResponse::new(200, bound));
+    settle(cx);
+    assert_eq!(volume_changes(&fixture, "bindDatabase").len(), 1);
+    assert!(spoken(cx, window).contains("1 change is not applied yet."));
 }
 
 #[gpui_kit::test]
@@ -569,6 +1180,47 @@ async fn a_made_service_keeps_its_spot_when_an_older_reading_comes(cx: &mut Test
 }
 
 #[gpui_kit::test]
+async fn a_safe_new_service_draft_is_restored_after_leaving_the_project(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(3);
+    let (window, shell, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    cx.update(|cx| Session::global(cx).update(cx, |session, _| session.follow_places()));
+    plan(cx, &fixture, window, &screen, "blog");
+    add(cx, window);
+    let file = fixture
+        .folder()
+        .join("profiles/default")
+        .join(format!("console-drafts-{ADA}-{PROJECT}"));
+    let saved = std::fs::read_to_string(&file).unwrap();
+    assert!(saved.starts_with("new-service "));
+    assert!(saved.contains("blog"));
+    assert!(volume_changes(&fixture, "createService").is_empty());
+
+    let other = Route::ProjectCanvas(parsed(LAB), parsed(&id(0x9b, 2)));
+    for route in [other, canvas_route()] {
+        answer_again(&fixture, &shop);
+        visit(cx, window, &shell, route);
+    }
+    let fresh = cx.update(|cx| {
+        shell
+            .read(cx)
+            .screens()
+            .project_canvas(parsed(LAB), parsed(PROJECT))
+            .unwrap()
+            .clone()
+    });
+    assert_ne!(screen.entity_id(), fresh.entity_id());
+    assert!(spoken(cx, window).contains("not applied yet"));
+    let answer = fixture.api.reply_later("createService");
+    apply(cx, window);
+    shop.create(&fixture, answer);
+    settle(cx);
+    assert_eq!(volume_changes(&fixture, "createService").len(), 1);
+    assert!(!spoken(cx, window).contains("not applied yet"));
+    assert!(!file.exists());
+}
+
+#[gpui_kit::test]
 async fn closing_the_form_keeps_what_was_typed_and_the_canvas(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let shop = Shop::new(3);
@@ -645,6 +1297,7 @@ async fn the_place_of_a_made_service_is_saved_with_the_others(cx: &mut TestAppCo
     stop_moving(cx);
     assert_eq!(saves(&fixture), Vec::<Value>::new(), "it is not made yet");
     let shown = positions(cx, &screen);
+    let visible = visible_positions(cx, &screen);
 
     create(cx, window, &fixture, &mut shop);
     let api = &fixture.api;
@@ -661,7 +1314,7 @@ async fn the_place_of_a_made_service_is_saved_with_the_others(cx: &mut TestAppCo
     let place = |place: &Value| [place["x"].as_i64().unwrap(), place["y"].as_i64().unwrap()];
     let mut all: Vec<_> = saved.iter().map(place).collect();
     let whole = |at: &BlockPosition| [at.x.round() as i64, at.y.round() as i64];
-    let mut expected: Vec<_> = shown.iter().map(whole).collect();
+    let mut expected: Vec<_> = visible.iter().map(whole).collect();
     all.sort_unstable();
     expected.sort_unstable();
     assert_eq!(all, expected);
@@ -740,6 +1393,35 @@ async fn only_an_admin_can_add_a_service_here(cx: &mut TestAppContext) {
     let refused = FakeResponse::problem(403, "forbidden");
     let (window, _, _) = on_canvas(cx, &fixture, &Shop::default(), refused).await;
     let tree = spoken(cx, window);
-    assert!(tree.contains("This project is empty."), "{tree}");
+    assert!(
+        tree.contains("Only project admins can open this project"),
+        "{tree}"
+    );
     assert!(!tree.contains("New service"), "{tree}");
+}
+
+#[gpui_kit::test]
+async fn planned_services_return_when_the_admin_role_returns(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let shop = Shop::new(3);
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    plan(cx, &fixture, window, &screen, "blog");
+    add(cx, window);
+    fixture.api.reply(
+        "listProjectMembers",
+        FakeResponse::problem(403, "forbidden"),
+    );
+    answer_again(&fixture, &shop);
+    wait(cx);
+    let refused = spoken(cx, window);
+    assert!(refused.contains("Only project admins"), "{refused}");
+    assert!(!refused.contains("blog"), "{refused}");
+    assert!(volume_changes(&fixture, "createService").is_empty());
+
+    answer_again(&fixture, &shop);
+    click(cx, window, "check-access");
+    let restored = spoken(cx, window);
+    assert!(restored.contains("blog"), "{restored}");
+    assert!(restored.contains("not applied yet."), "{restored}");
+    assert!(volume_changes(&fixture, "createService").is_empty());
 }

@@ -8,7 +8,10 @@ use gpui_kit::{
     PlatformInput, Point, ScrollDelta, ScrollEvent, TestAppContext, Window,
 };
 
-use super::{super::view::Gesture, *};
+use super::{
+    super::{geometry::Camera, view::Gesture},
+    *,
+};
 use crate::kit;
 
 const FAR: BlockId = BlockId(9);
@@ -80,6 +83,13 @@ impl Stage {
         bounds.origin + point(px(x), px(y))
     }
 
+    pub(super) fn port(&self, id: BlockId, name: &str, cx: &App) -> Point<Pixels> {
+        let view = self.view.read(cx);
+        let tip = view.scene.tip(&endpoint(id, name)).unwrap();
+        let at = view.camera.to_view(view.scene.dot(tip).at);
+        view.bounds.origin + point(px(at.x), px(at.y))
+    }
+
     pub(super) fn refresh(&self, cx: &mut App) {
         self.view.update(cx, |view, cx| view.refresh(cx));
     }
@@ -123,6 +133,55 @@ impl Stage {
             .filter(|line| line.removal.is_none() && line.drawn == ConnectionState::Draft);
         drafts.map(|line| line.id).collect()
     }
+}
+
+#[gpui_kit::test]
+fn closing_controls_after_revealing_a_block_keeps_the_view(cx: &mut TestAppContext) {
+    stage(cx, |stage, window, cx| {
+        let header = gpui_kit::Bounds::new(point(px(0.), px(16.)), size(px(400.), px(40.)));
+        let wider = gpui_kit::Bounds::new(point(px(0.), px(16.)), size(px(600.), px(40.)));
+        stage.view.update(cx, |view, cx| {
+            view.start_inset(64., 64.);
+            view.set_controls(header, Default::default(), cx);
+            let before = Camera {
+                origin: point(600., 300.),
+                zoom: 1.4,
+                ..Camera::default()
+            };
+            view.look(before, cx);
+            view.select(Some(COUNTER), cx);
+            let revealed = view.camera;
+            assert_ne!(revealed.origin, before.origin);
+            assert_eq!(revealed.zoom, before.zoom);
+            view.select(None, cx);
+            view.set_controls(wider, Default::default(), cx);
+            assert_eq!(view.camera, revealed);
+        });
+        window.render_frame(cx);
+    });
+}
+
+#[gpui_kit::test]
+fn changing_controls_keeps_an_out_of_sight_choice_offscreen(cx: &mut TestAppContext) {
+    stage(cx, |stage, window, cx| {
+        let header = gpui_kit::Bounds::new(point(px(0.), px(16.)), size(px(400.), px(40.)));
+        let narrower = gpui_kit::Bounds::new(point(px(0.), px(16.)), size(px(340.), px(40.)));
+        stage.view.update(cx, |view, cx| {
+            view.start_inset(64., 64.);
+            view.set_controls(header, Default::default(), cx);
+            view.select(Some(COUNTER), cx);
+            let elsewhere = Camera {
+                origin: point(600., 300.),
+                zoom: 1.4,
+                ..Camera::default()
+            };
+            view.look(elsewhere, cx);
+            view.set_controls(narrower, Default::default(), cx);
+            assert_eq!(view.camera, elsewhere);
+            assert_eq!(view.selection().collect::<Vec<_>>(), [COUNTER]);
+        });
+        window.render_frame(cx);
+    });
 }
 
 fn press(at: Point<Pixels>, modifiers: Modifiers, window: &mut Window, cx: &mut App) {
@@ -236,7 +295,10 @@ fn scrolling_moves_around_and_pinching_zooms_around_the_pointer(cx: &mut TestApp
         window.render_frame(cx);
         let bounds = stage.view.read(cx).block_bounds(COUNTER).unwrap();
         assert!((bounds.origin - (before + by)).magnitude() < 0.1);
-        assert_eq!(bounds.size.width, px(360.));
+        assert_eq!(
+            bounds.size.width,
+            px(crate::kit::measure::CANVAS_BLOCK * 1.5)
+        );
     });
 }
 
@@ -296,8 +358,8 @@ fn blocks_dragged_together_settle_and_come_back_in_one_step(cx: &mut TestAppCont
             "not before the drop"
         );
         release(to, window, cx);
-        assert_eq!(stage.position(READOUT, cx), (440., 30.));
-        assert_eq!(stage.position(COUNTER, cx), (40., 30.));
+        assert_eq!(stage.position(READOUT, cx), (448., 32.));
+        assert_eq!(stage.position(COUNTER, cx), (48., 32.));
 
         keys(&["secondary-z"], window, cx);
         assert_eq!(stage.position(READOUT, cx), (400., 0.));
@@ -375,8 +437,8 @@ fn a_block_that_may_not_move_stays_and_says_why(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_drawn_line_lights_what_fits_and_becomes_a_draft_on_the_drop(cx: &mut TestAppContext) {
     let events = stage(cx, |stage, window, cx| {
-        let from = stage.on(COUNTER, 240., 28., cx);
-        let to = stage.on(READOUT, 0., 28., cx);
+        let from = stage.port(COUNTER, counter::OUTPUT, cx);
+        let to = stage.port(READOUT, readout::INPUT, cx);
         press(from, Modifiers::none(), window, cx);
         assert_eq!(stage.fits(cx), [true, true]);
         glide(from, to, window, cx);
@@ -392,7 +454,7 @@ fn a_drawn_line_lights_what_fits_and_becomes_a_draft_on_the_drop(cx: &mut TestAp
         assert_eq!(state(cx), Some(ConnectionState::Draft));
 
         // That input takes one line only. The other one still fits.
-        let from = stage.on(OTHER_COUNTER, 240., 28., cx);
+        let from = stage.port(OTHER_COUNTER, counter::OUTPUT, cx);
         press(from, Modifiers::none(), window, cx);
         assert_eq!(stage.fits(cx), [false, true]);
         glide(from, to, window, cx);
@@ -440,8 +502,8 @@ fn a_refused_line_shows_what_is_needed_and_reads_it_out(cx: &mut TestAppContext)
             .readout
             .rule_override
             .replace(Some(Some(Err(refusal))));
-        let from = stage.on(COUNTER, 240., 28., cx);
-        let to = stage.on(READOUT, 0., 28., cx);
+        let from = stage.port(COUNTER, counter::OUTPUT, cx);
+        let to = stage.port(READOUT, readout::INPUT, cx);
         press(from, Modifiers::none(), window, cx);
         glide(from, to, window, cx);
 
@@ -478,8 +540,8 @@ fn a_refused_line_shows_what_is_needed_and_reads_it_out(cx: &mut TestAppContext)
 #[gpui_kit::test]
 fn answers_that_change_while_drawing_take_effect_at_once(cx: &mut TestAppContext) {
     stage(cx, |stage, window, cx| {
-        let from = stage.on(COUNTER, 240., 28., cx);
-        let to = stage.on(READOUT, 0., 28., cx);
+        let from = stage.port(COUNTER, counter::OUTPUT, cx);
+        let to = stage.port(READOUT, readout::INPUT, cx);
         press(from, Modifiers::none(), window, cx);
         glide(from, to, window, cx);
         assert_eq!(stage.fits(cx), [true, true]);
@@ -538,7 +600,7 @@ fn everything_works_with_only_the_keyboard(cx: &mut TestAppContext) {
         assert_eq!(stage.selection(cx), [OTHER_COUNTER]);
 
         keys(&["alt-down", "alt-shift-right"], window, cx);
-        assert_eq!(stage.position(OTHER_COUNTER, cx), (50., 210.));
+        assert_eq!(stage.position(OTHER_COUNTER, cx), (80., 216.));
         keys(&["secondary-z", "secondary-z"], window, cx);
         assert_eq!(stage.position(OTHER_COUNTER, cx), (0., 200.));
 
@@ -586,9 +648,8 @@ fn from_far_away_a_press_beside_a_port_is_for_the_block(cx: &mut TestAppContext)
                 view.zoom_to(zoom, cx);
             });
             window.render_frame(cx);
-            // The port is at the edge, 28 below the top.
-            let from = stage.on(COUNTER, 225. * zoom, 28. * zoom, cx);
-            let to = stage.on(READOUT, 60. * zoom, 28. * zoom, cx);
+            let from = stage.port(COUNTER, counter::OUTPUT, cx) - point(px(15. * zoom), px(0.));
+            let to = stage.on(READOUT, 60. * zoom, 32. * zoom, cx);
             click(from, Modifiers::none(), window, cx);
             assert_eq!(stage.selection(cx), [COUNTER]);
             click(to, Modifiers::none(), window, cx);
@@ -673,9 +734,9 @@ fn keys_select_any_of_the_blocks_and_move_them_together(cx: &mut TestAppContext)
         assert_eq!(stage.selection(cx), [COUNTER, FAR]);
 
         keys(&["alt-down"], window, cx);
-        assert_eq!(stage.position(COUNTER, cx), (0., 10.));
+        assert_eq!(stage.position(COUNTER, cx), (0., 16.));
         assert_eq!(stage.position(READOUT, cx), (400., 0.));
-        assert_eq!(stage.position(FAR, cx), (800., 10.));
+        assert_eq!(stage.position(FAR, cx), (800., 16.));
 
         keys(&["left"], window, cx);
         assert_eq!(stage.selection(cx), [READOUT]);
@@ -690,21 +751,21 @@ fn only_a_block_that_moved_is_said_to_have_moved(cx: &mut TestAppContext) {
             .view
             .update(cx, |view, cx| view.select(Some(COUNTER), cx));
         keys(&["alt-down"], window, cx);
-        assert_eq!(spoken(cx), "Moved to 0 across, 10 down.");
+        assert_eq!(spoken(cx), "Moved to 0 across, 16 down.");
         keys(&["alt-up"], window, cx);
 
         // The keys are at the readout, which is not selected any more.
         keys(&["shift-right", "space", "alt-down"], window, cx);
         assert_eq!(stage.selection(cx), [COUNTER]);
-        assert_eq!(stage.position(COUNTER, cx), (0., 10.));
-        assert_eq!(spoken(cx), "Moved to 0 across, 10 down.");
+        assert_eq!(stage.position(COUNTER, cx), (0., 16.));
+        assert_eq!(spoken(cx), "Moved to 0 across, 16 down.");
 
         // Nothing is selected, so nothing moves.
         stage
             .view
             .update(cx, |view, cx| view.select(Some(COUNTER), cx));
         keys(&["space", "alt-right"], window, cx);
-        assert_eq!(stage.position(COUNTER, cx), (0., 10.));
+        assert_eq!(stage.position(COUNTER, cx), (0., 16.));
         assert_eq!(spoken(cx), "0 blocks selected.");
     });
 }
@@ -804,7 +865,7 @@ fn a_drag_goes_on_from_a_new_place_and_stops_when_its_block_is_gone(cx: &mut Tes
         change(cx, &|canvas| canvas.place_block(READOUT, place));
         glide(from, to, window, cx);
         release(to, window, cx);
-        assert_eq!(stage.position(READOUT, cx), (540., 180.));
+        assert_eq!(stage.position(READOUT, cx), (544., 176.));
 
         let from = stage.on(READOUT, 60., 30., cx);
         let to = from + point(px(43.), px(28.));
@@ -830,7 +891,16 @@ fn only_what_shows_is_drawn(cx: &mut TestAppContext) {
             window.render_frame(cx);
             window.painted_quads().len()
         };
-        let before = drawn(window, cx);
+        let shown = |cx: &App| {
+            let view = stage.view.read(cx);
+            let area = view.camera.shown(view.viewport());
+            view.scene
+                .nodes
+                .iter()
+                .filter(|node| node.area.meets(&area))
+                .count()
+        };
+        let before = shown(cx);
         let add = |ids: std::ops::Range<u64>, cx: &mut App| {
             stage.view.update(cx, |view, cx| {
                 view.update(cx, |canvas| {
@@ -855,7 +925,7 @@ fn only_what_shows_is_drawn(cx: &mut TestAppContext) {
         let marks = drawn(window, cx).saturating_sub(with_map);
         assert!(marks <= 299, "{marks} pieces for 299 blocks out of sight");
         keys(&["f"], window, cx);
-        assert!(drawn(window, cx) > before);
+        assert!(shown(cx) > before);
     });
 }
 
@@ -970,7 +1040,7 @@ fn a_port_without_a_line_shows_when_its_block_is_in_use(cx: &mut TestAppContext)
         assert!(both > 0);
         stage.refresh(cx);
         assert_eq!(drawn(window, cx), rest + both, "new data hides nothing");
-        window.simulate_mouse_move(stage.on(COUNTER, 240., 28., cx), cx);
+        window.simulate_mouse_move(stage.port(COUNTER, counter::OUTPUT, cx), cx);
         stage.refresh(cx);
         assert!(stage.view.read(cx).hovered_port.is_some());
         window.simulate_mouse_move(stage.on(COUNTER, 300., 150., cx), cx);
@@ -981,10 +1051,14 @@ fn a_port_without_a_line_shows_when_its_block_is_in_use(cx: &mut TestAppContext)
             view.update(cx, |canvas| canvas.observe_connection(start, end))
                 .unwrap();
         });
-        assert!(drawn(window, cx) > rest, "the line and both its ports");
+        assert!(drawn(window, cx) > rest, "the line is visible");
         let connected = drawn(window, cx);
         window.simulate_mouse_move(stage.on(COUNTER, 60., 30., cx), cx);
-        assert_eq!((drawn(window, cx) - connected) * 2, both, "one is left");
+        assert_eq!(
+            drawn(window, cx) - connected,
+            both,
+            "both ports appear on hover"
+        );
     });
 }
 
@@ -1002,7 +1076,7 @@ fn an_unanswered_start_shows_a_disabled_port_with_a_reason(cx: &mut TestAppConte
         window.render_frame(cx);
         assert!(window.painted_quads().len() > at_rest);
 
-        let from = stage.on(COUNTER, 240., 28., cx);
+        let from = stage.port(COUNTER, counter::OUTPUT, cx);
         press(from, Modifiers::none(), window, cx);
         assert!(stage.fits(cx).is_empty());
         assert_eq!(stage.hint(cx).as_deref(), Some("Not known yet."));
@@ -1022,7 +1096,7 @@ fn no_line_starts_at_a_block_that_does_not_offer_it(cx: &mut TestAppContext) {
         stage.counter.unsupported.set(Some(Action::ConnectFrom));
         stage.refresh(cx);
         // There is no point to draw from, and what is there is the block.
-        let port = stage.on(COUNTER, 240., 28., cx);
+        let port = stage.port(COUNTER, counter::OUTPUT, cx);
         window.simulate_mouse_move(stage.on(COUNTER, 60., 30., cx), cx);
         assert_eq!(drawn(window, cx), rest);
         window.simulate_mouse_move(port, cx);
@@ -1093,7 +1167,7 @@ fn a_line_starts_only_at_a_port_that_its_provider_accepts(cx: &mut TestAppContex
         let from = view.scene.endpoint(connect.from);
         assert_eq!(from.port, counter::OTHER_OUTPUT);
         keys(&["escape", "escape"], window, cx);
-        let port = stage.on(COUNTER, 240., 28., cx);
+        let port = stage.port(COUNTER, counter::OUTPUT, cx);
         press(port - point(px(4.), px(0.)), Modifiers::none(), window, cx);
         assert!(matches!(stage.view.read(cx).gesture, Gesture::Press { .. }));
         release(port, window, cx);
@@ -1145,7 +1219,7 @@ fn no_line_starts_at_a_full_port(cx: &mut TestAppContext) {
         keys(&["escape"], window, cx);
 
         // The pointer says why at once.
-        let at = stage.on(READOUT, 0., 28., cx);
+        let at = stage.port(READOUT, readout::INPUT, cx);
         glide(at - point(px(60.), px(0.)), at, window, cx);
         assert_eq!(stage.hint(cx).as_deref(), Some(full));
         press(at, Modifiers::none(), window, cx);

@@ -39,7 +39,7 @@ pub(super) fn register(registry: &mut Registry) -> Rc<CounterState> {
             BlockKind {
                 name: KIND,
                 icon: "icons/asterisk.svg",
-                color: BlockColor {
+                color: BlockColor::Fixed {
                     light: Rgb(0x2b5fb0),
                     dark: Rgb(0x7fb0f5),
                 },
@@ -90,6 +90,7 @@ impl Provider for Counter {
                 })
                 .collect(),
             draft: false,
+            ..Default::default()
         }
     }
 

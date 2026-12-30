@@ -148,7 +148,20 @@ pub enum Admission {
 pub struct Iteration {
     pub examined: usize,
     pub expired: usize,
+    pub retention_extended: usize,
     pub admission: Admission,
+}
+
+impl Iteration {
+    pub fn admitted(&self) -> bool {
+        matches!(self.admission, Admission::Admitted | Admission::Resumed)
+    }
+
+    pub fn notify_changes(&self, signal: &crate::watch::ChangeSignal) {
+        if self.admitted() || self.expired > 0 || self.retention_extended > 0 {
+            signal.notify();
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -175,7 +188,7 @@ impl Scheduler {
         else {
             return Err(StoreError::Corrupt.into());
         };
-        let expired = expire(control, actor, &page.due).await?;
+        let (expired, retention_extended) = expire(control, actor, &page.due).await?;
         self.expiry = page.next;
         let admission = if resume(control, actor, &page.resuming).await? {
             Admission::Resumed
@@ -185,6 +198,7 @@ impl Scheduler {
         Ok(Iteration {
             examined: page.examined,
             expired,
+            retention_extended,
             admission,
         })
     }
@@ -194,8 +208,9 @@ async fn expire(
     control: &impl Control,
     actor: Actor,
     targets: &[EphemeralExpiryTarget],
-) -> Result<usize, Failure> {
+) -> Result<(usize, usize), Failure> {
     let mut expired = 0;
+    let mut retention_extended = 0;
     for &target in targets {
         match commit(
             control,
@@ -219,12 +234,15 @@ async fn expire(
             {
                 expired += 1;
             }
+            Applied::Resource(Resource::Ephemeral(request)) if request.state.paused() => {
+                retention_extended += 1;
+            }
             Applied::Rejected(ErrorCode::EphemeralTransition | ErrorCode::NotFound) => {}
             Applied::Rejected(code) => return Err(Failure::Rejected(code)),
             _ => return Err(StoreError::Corrupt.into()),
         }
     }
-    Ok(expired)
+    Ok((expired, retention_extended))
 }
 
 /// Starts the first of `targets` again whose node takes work now.

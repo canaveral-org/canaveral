@@ -1,11 +1,12 @@
 //! The same virtual log list in the canvas panel and on a service's own screen.
 
+use std::rc::Rc;
+
 use canaveral_sdk::types::ServiceReplicaLogsState;
 use gpui_kit::{
-    div, list, px, AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FollowMode,
-    FontWeight, HighlightStyle, InteractiveElement as _, IntoElement, KeyDownEvent, ListAlignment,
-    ListOffset, ListState, ParentElement, Render, Role, SharedString, StatefulInteractiveElement,
-    Styled, StyledText, TestSupportExt as _, UnderlineStyle, Window,
+    div, AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FollowMode,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ListState, ParentElement, Render, Styled,
+    TestSupportExt as _, Window,
 };
 use jiff::tz::TimeZone;
 
@@ -15,7 +16,7 @@ use crate::{
         Place,
     },
     kit::{
-        self,
+        self, log_view,
         search::{SearchField, SearchKey},
         Pick,
     },
@@ -50,6 +51,7 @@ pub(super) struct LogView {
     focus: gpui_kit::FocusHandle,
     notice_rows: Vec<String>,
     compact: bool,
+    narrow_toolbar: bool,
     close: Option<Close>,
     _read: gpui_kit::Subscription,
 }
@@ -67,8 +69,7 @@ impl LogView {
         cx: &mut Context<Self>,
     ) -> Self {
         let reader = cx.new(|cx| LogReader::new(place, cx));
-        let list = ListState::new(0, ListAlignment::Top, px(280.))
-            .with_uniform_item_height(px(42. * kit::text_size::scale(cx)));
+        let list = log_view::service_lines(cx);
         list.set_follow_mode(FollowMode::Tail);
         Self {
             _read: cx.observe(&reader, |this, _, cx| this.received(cx)),
@@ -100,8 +101,14 @@ impl LogView {
             focus: cx.focus_handle().tab_stop(true),
             notice_rows: Vec::new(),
             compact: kit::is_low(window, cx),
+            narrow_toolbar: false,
             close,
         }
+    }
+
+    pub(super) fn set_paused(&self, paused: bool, cx: &mut App) {
+        self.reader
+            .update(cx, |reader, _| reader.set_paused(paused));
     }
 
     pub(super) fn authorized(&self, cx: &App) -> bool {
@@ -283,13 +290,10 @@ impl LogView {
     }
 
     fn replace(&mut self, keys: Vec<Key>, lines: usize, cx: &mut Context<Self>) {
-        self.list.reset_with_uniform_height(
-            self.notice_rows.len() + keys.len(),
-            px(38. * kit::text_size::scale(cx)),
-        );
+        log_view::reset_service_lines(&self.list, self.notice_rows.len() + keys.len(), cx);
         self.shown = keys;
         self.shown_lines = lines;
-        self.bottom(cx);
+        self.follow_latest(cx);
     }
 
     fn refilter(&mut self, cx: &mut Context<Self>) {
@@ -339,7 +343,7 @@ impl LogView {
         cx.notify();
     }
 
-    fn bottom(&mut self, cx: &mut Context<Self>) {
+    fn follow_latest(&mut self, cx: &mut Context<Self>) {
         self.list.set_follow_mode(FollowMode::Tail);
         self.seen = self.reader.read(cx).history.serial;
         self.new_lines = 0;
@@ -347,18 +351,106 @@ impl LogView {
     }
 
     fn key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
-        let page = (self.list.viewport_bounds().size.height - px(36.)).max(px(36.));
-        match event.keystroke.key.as_str() {
-            "up" => self.list.scroll_by(-px(36.)),
-            "down" => self.list.scroll_by(px(36.)),
-            "pageup" => self.list.scroll_by(-page),
-            "pagedown" => self.list.scroll_by(page),
-            "home" => self.list.scroll_to(ListOffset::default()),
-            "end" => self.bottom(cx),
-            _ => return,
+        if log_view::scroll_key(&self.list, event, true) {
+            if event.keystroke.key == "end" {
+                self.seen = self.reader.read(cx).history.serial;
+                self.new_lines = 0;
+            }
+            cx.stop_propagation();
+            cx.notify();
         }
-        cx.stop_propagation();
-        cx.notify();
+    }
+
+    fn compact_controls(
+        &self,
+        copies: &[u64],
+        containers: &[String],
+        shown: usize,
+        include_copy: bool,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        use crate::kit::menu::MenuEntry;
+        let entry = |label: String, unavailable| MenuEntry {
+            label,
+            unavailable,
+            danger: false,
+        };
+        let panel = cx.weak_entity();
+        let copy: kit::OnSelect = Rc::new(move |_, cx| {
+            let _ = panel.update(cx, |panel, cx| panel.copy(cx));
+        });
+        let following = self.list.is_following_tail();
+        let list = self.list.clone();
+        let follow: kit::OnSelect = Rc::new(move |window, _| {
+            list.set_follow_mode(if following {
+                FollowMode::Normal
+            } else {
+                FollowMode::Tail
+            });
+            window.refresh();
+        });
+        let mut choices = Vec::new();
+        if include_copy {
+            choices.push((
+                entry(
+                    words::COPY_LINES.into(),
+                    (shown == 0).then(|| "There are no lines to copy.".into()),
+                ),
+                copy,
+            ));
+        }
+        choices.push((
+            entry(
+                if following {
+                    crate::model::text::PAUSE_FOLLOWING_LOGS.into()
+                } else {
+                    crate::model::text::FOLLOW_LOGS.into()
+                },
+                None,
+            ),
+            follow,
+        ));
+        for copy in std::iter::once(None).chain(copies.iter().copied().map(Some)) {
+            if copies.len() <= 1 && self.filter.copy.is_none() {
+                break;
+            }
+            let label = copy.map_or_else(|| words::ALL_COPIES.into(), words::copy);
+            let name = if self.filter.copy == copy {
+                format!("{label} (shown)")
+            } else {
+                label
+            };
+            let panel = cx.weak_entity();
+            let action: kit::OnSelect = Rc::new(move |_, cx| {
+                let _ = panel.update(cx, |this, cx| {
+                    this.filter.copy = copy;
+                    this.refilter(cx);
+                });
+            });
+            choices.push((entry(name, None), action));
+        }
+        for container in std::iter::once(None).chain(containers.iter().cloned().map(Some)) {
+            if containers.len() <= 1 && self.filter.container.is_none() {
+                break;
+            }
+            let label = container
+                .clone()
+                .unwrap_or_else(|| words::ALL_CONTAINERS.into());
+            let name = if self.filter.container == container {
+                format!("{label} (shown)")
+            } else {
+                label
+            };
+            let panel = cx.weak_entity();
+            let action: kit::OnSelect = Rc::new(move |_, cx| {
+                let _ = panel.update(cx, |this, cx| {
+                    this.filter.container = container.clone();
+                    this.refilter(cx);
+                });
+            });
+            choices.push((entry(name, None), action));
+        }
+        kit::menu::more_entries("log-options", "Log controls".into(), true, choices)
     }
 
     fn copy(&self, cx: &mut App) {
@@ -391,11 +483,7 @@ impl LogView {
 
     fn row(&self, index: usize, cx: &App) -> AnyElement {
         if let Some(note) = self.notice_rows.get(index) {
-            return said(("log-note", index), note.clone())
-                .w_full()
-                .py(px(4.))
-                .pr(px(14.))
-                .text_color(kit::colors(cx).quiet)
+            return log_view::result_notice(("log-note", index).into(), note.clone(), cx)
                 .into_any_element();
         }
         let reader = self.reader.read(cx);
@@ -406,25 +494,16 @@ impl LogView {
         else {
             return div().into_any_element();
         };
-        let row_element = div()
-            .id(("log-row", key.2 as usize))
-            .test_support()
-            .role(Role::ListItem)
-            .flex()
-            .flex_col()
-            .min_w_0()
-            .w_full();
+        let id = ("log-row", key.2 as usize);
         match &row.entry {
-            Entry::Restart => divider(
-                row_element,
+            Entry::Restart => log_view::notice(
+                id,
                 words::restart(key.1, row.millis, &self.zone, false),
-                words::restart(key.1, row.millis, &self.zone, true),
+                Some(words::restart(key.1, row.millis, &self.zone, true)),
+                true,
                 cx,
             ),
-            Entry::Gap(gap) => {
-                let text = words::gap(key.1, *gap);
-                divider(row_element, text.clone(), text, cx)
-            }
+            Entry::Gap(gap) => log_view::notice(id, words::gap(key.1, *gap), None, true, cx),
             Entry::Line(line) => {
                 let (copies, containers) = self.layout_sources;
                 let before = reader
@@ -446,46 +525,23 @@ impl LogView {
                         .join(", "),
                     line.text,
                 );
-                let header = header.into_iter().map(|part| div().min_w_0().child(part));
-                let marks = self
-                    .applied
-                    .highlights(&line.text)
-                    .into_iter()
-                    .map(|range| {
-                        (
-                            range,
-                            HighlightStyle {
-                                underline: Some(UnderlineStyle {
-                                    thickness: px(1.5),
-                                    ..Default::default()
-                                }),
-                                ..Default::default()
-                            },
-                        )
-                    });
-                let text =
-                    StyledText::new(SharedString::from(line.text.as_ref())).with_highlights(marks);
-                row_element
-                    .aria_label(label)
-                    .pr(px(14.))
-                    .py(px(if self.compact { 2. } else { 4. }))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap_x(kit::points(8.))
-                            .text_color(kit::colors(cx).quiet)
-                            .children(header),
-                    )
-                    .child(
-                        div()
-                            .w_full()
-                            .min_w_0()
-                            .whitespace_normal()
-                            .font_family(kit::theme::mono(cx))
-                            .child(text),
-                    )
-                    .into_any_element()
+                log_view::Line {
+                    id: ("log-row", key.2 as usize).into(),
+                    label,
+                    time: log_view::clock(row.millis, &self.zone),
+                    service: None,
+                    copy: copies.then(|| key.1.saturating_add(1)),
+                    error_hint: line.error.then_some(words::ERROR_OUTPUT),
+                    source: containers
+                        .then(|| line.container.to_string())
+                        .into_iter()
+                        .chain(before.then(|| words::BEFORE.into()))
+                        .collect(),
+                    text: line.text.as_ref().into(),
+                    matches: self.applied.highlights(&line.text),
+                    error: line.error,
+                }
+                .render(self.compact, cx)
             }
         }
     }
@@ -528,30 +584,6 @@ impl LogView {
     }
 }
 
-fn divider(
-    row: impl StatefulInteractiveElement + ParentElement + Styled + IntoElement,
-    text: String,
-    label: String,
-    cx: &App,
-) -> AnyElement {
-    let edge = gpui_kit::rgb(kit::palette(cx).edge.0);
-    row.aria_label(label)
-        .pr(px(14.))
-        .py(px(4.))
-        .text_color(kit::colors(cx).quiet)
-        .child(
-            div()
-                .w_full()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .child(div().w(px(10.)).h(px(1.)).bg(edge).flex_none())
-                .child(div().min_w_0().child(text))
-                .child(div().flex_1().min_w(px(12.)).h(px(1.)).bg(edge)),
-        )
-        .into_any_element()
-}
-
 fn pick<T: Clone + PartialEq + 'static>(
     compact: bool,
     (id, name, all): (&'static str, &'static str, &'static str),
@@ -588,42 +620,32 @@ fn pick<T: Clone + PartialEq + 'static>(
     } else {
         kit::pick(id, name, choices, selected, choose).into_any_element()
     };
-    Some(
-        div()
-            .min_w_0()
-            .max_w_full()
-            .child(choice)
-            .into_any_element(),
-    )
+    Some(log_view::filter_item(choice).into_any_element())
 }
 
 impl Render for LogView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.compact = kit::is_low(window, cx);
         self.search.set_compact(self.compact);
-        let space = px(if self.compact { 4. } else { 8. });
-        let frame = div()
+        let panel = cx.weak_entity();
+        let size = log_view::watch_toolbar_width(self.narrow_toolbar, move |narrow, cx| {
+            let _ = panel.update(cx, |panel, cx| {
+                panel.narrow_toolbar = narrow;
+                cx.notify();
+            });
+        });
+        let frame = log_view::frame(self.compact)
             .id("logs")
             .test_support()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .min_w_0()
-            .gap(px(if self.compact { 4. } else { 10. }))
-            .text_size(kit::points(13.))
-            .line_height(kit::points(if self.compact { 14. } else { 17. }));
+            .relative()
+            .child(size);
         if !self.authorized(cx) {
             return frame;
         }
         self.reader.update(cx, |reader, cx| reader.seen(cx));
         let copies = self.copies(cx);
         let containers = self.containers(cx);
-        // A selected source is itself still a choice if the service changed.
-        let layouts = (
-            copies.len() > 1 && self.filter.copy.is_none(),
-            containers.len() > 1 || self.filter.container.is_some(),
-        );
+        let layouts = (copies.len() > 1, containers.len() > 1);
         let size = kit::text_size::percent(cx);
         if self.layout_sources != layouts || self.size != size {
             self.list.remeasure();
@@ -686,40 +708,32 @@ impl Render for LogView {
             },
             cx,
         );
-        let tools = div()
-            .flex()
-            .items_center()
-            .flex_wrap()
-            .gap(space)
-            .child(
-                div()
-                    .flex()
-                    .flex_grow(1.)
-                    .flex_shrink(1.)
-                    // The choices go to a second row before the words of the
-                    // search are cut off.
-                    .flex_basis(kit::points(280.))
-                    .min_w(kit::points(if self.compact { 190. } else { 160. }))
-                    .items_center()
-                    .gap(space)
-                    .child(div().flex_1().min_w_0().child(search))
-                    .child(kit::action_sized(
-                        "copy-logs",
-                        words::COPY,
-                        Some(words::COPY_LINES.into()),
-                        shown > 0,
-                        self.compact,
-                        cx.listener(|this, _, _, cx| this.copy(cx)),
-                    )),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .max_w_full()
-                    .items_center()
-                    .gap(px(4.))
-                    .children(pick(
+        let copy = kit::action_sized(
+            "copy-logs",
+            if self.compact {
+                crate::model::text::COPY_LOGS_COMPACT
+            } else {
+                words::COPY
+            },
+            Some(words::COPY_LINES.into()),
+            shown > 0,
+            self.compact,
+            cx.listener(|this, _, _, cx| this.copy(cx)),
+        );
+        let tools = if self.narrow_toolbar || self.compact && kit::is_narrow(window, cx) {
+            let options = self.compact_controls(&copies, &containers, shown, self.compact, cx);
+            let copy = (!self.compact).then(|| copy.into_any_element());
+            log_view::compact_toolbar(search, copy, options).into_any_element()
+        } else {
+            log_view::toolbar(
+                self.compact,
+                search,
+                [
+                    copy.into_any_element(),
+                    log_view::follow(&self.list, self.compact).into_any_element(),
+                ],
+                [
+                    pick(
                         self.compact,
                         ("log-copy", words::COPIES, words::ALL_COPIES),
                         copies,
@@ -727,8 +741,8 @@ impl Render for LogView {
                         |copy| words::copy(*copy),
                         |filter, value| filter.copy = value,
                         cx,
-                    ))
-                    .children(pick(
+                    ),
+                    pick(
                         self.compact,
                         ("log-container", words::CONTAINERS, words::ALL_CONTAINERS),
                         containers,
@@ -736,35 +750,25 @@ impl Render for LogView {
                         Clone::clone,
                         |filter, value| filter.container = value,
                         cx,
-                    )),
-            );
-        let view = cx.entity();
-        let body = div()
-            .size_full()
-            .child(
-                list(self.list.clone(), move |index, _, cx| {
-                    view.read(cx).row(index, cx)
-                })
-                .size_full(),
+                    ),
+                ]
+                .into_iter()
+                .flatten(),
             )
-            .child(kit::scrollbar("log-scrollbar", &self.list));
-        let body = div()
-            .id("log-lines")
-            .test_support()
-            .track_focus(&self.focus)
-            .role(Role::List)
-            .aria_label(words::LINES)
-            .on_key_down(cx.listener(|this, key, _, cx| this.key(key, cx)))
-            .flex_1()
-            .min_h_0()
-            .min_w_0()
-            .child(kit::focus_frame(body, &self.focus, window, cx));
-        let bar = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
+            .into_any_element()
+        };
+        let view = cx.entity();
+        let body = log_view::lines(
+            ("log-lines", words::LINES),
+            &self.list,
+            &self.focus,
+            move |index, _, cx| view.read(cx).row(index, cx),
+            cx.listener(|this, key, _, cx| this.key(key, cx)),
+            window,
+            cx,
+        );
+        let bar = kit::line("log-search-result", kit::Gap::Small)
             .justify_between()
-            .gap(kit::points(4.))
             .children(self.filter.searching().then(|| {
                 said(
                     "log-matches",
@@ -777,199 +781,44 @@ impl Render for LogView {
             }))
             .children((newer > 0).then(|| {
                 let label = words::new_lines(newer);
-                let face = div()
-                    .px(kit::points(8.))
-                    .py(kit::points(4.))
-                    .child(label.clone());
+                let face = log_view::new_lines_face(label.clone());
                 kit::pressable(
                     "new-logs",
                     label,
                     face,
                     cx.listener(|this, _, window, cx| {
-                        this.bottom(cx);
+                        this.follow_latest(cx);
                         window.focus(&this.focus, cx);
                     }),
                 )
             }));
         frame
             .child(tools)
-            .children((!notice.is_empty()).then(|| {
-                div().text_color(kit::colors(cx).quiet).children(
-                    notice
-                        .into_iter()
-                        .enumerate()
-                        .map(|(i, note)| said(("log-note", i), note)),
-                )
-            }))
+            .children((!notice.is_empty()).then(|| log_view::notices(&notice, cx)))
             .children((self.filter.searching() || newer > 0).then_some(bar))
-            .children(empty.map(|text| said("empty-logs", text).text_color(kit::colors(cx).quiet)))
+            .children(empty.map(|text| kit::quiet_line("empty-logs", text, cx)))
             .child(body)
     }
 }
 
 impl ServicePanel {
-    pub(super) fn logs_frame(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
-        let (logs, _) = self.logs.as_ref().expect("showing logs");
-        let known = self.service.read(cx).known(cx);
-        let compact = kit::is_low(window, cx);
-        let status = known.as_ref().map(|(service, copies)| {
-            let (tone, text, _) =
-                crate::model::text::services::standing_with(service, copies.clone());
-            kit::status("log-health", tone, text, cx)
-                .wraps()
-                .text_size(kit::points(13.))
-        });
-        let name = known.as_ref().map_or_else(
-            || SharedString::from(crate::model::text::services::PANEL),
-            |(service, _)| service.spec.name.clone().into(),
-        );
-        let body = div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .px(px(16.))
-            .pb(px(8.))
-            .child(logs.clone());
-        let switch = |status| {
-            div()
-                .px(px(16.))
-                .pb(px(if compact { 4. } else { 8. }))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(8.))
-                .child(self.log_switch(cx))
-                .children(status)
-        };
-        if self.beside.is_some() {
-            let head = if compact {
-                self.compact_log_head(name.clone(), status.map(IntoElement::into_any_element), cx)
-            } else {
-                self.head(
-                    known
-                        .as_ref()
-                        .map(|(service, copies)| (service, copies.as_slice())),
-                    cx,
-                )
-            };
-            return self
-                .beside_frame(name, cx)
-                .child(head)
-                .child(switch(None))
-                .child(body)
-                .into_any_element();
+    pub(super) fn start_logs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.logs.is_some() {
+            return;
         }
-        div()
-            .id("service-panel")
-            .test_support()
-            .size_full()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .pt(px(4.))
-            .child(switch(status.map(IntoElement::into_any_element)))
-            .child(body)
-            .into_any_element()
-    }
-
-    fn compact_log_head(
-        &self,
-        name: SharedString,
-        status: Option<AnyElement>,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        use super::model::text as panel_words;
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .px(px(16.))
-            .gap(px(6.))
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_w_0()
-                    .items_center()
-                    .flex_wrap()
-                    .gap(px(6.))
-                    .child(
-                        div()
-                            .id("name")
-                            .role(Role::Heading)
-                            .aria_level(2)
-                            .aria_label(name.clone())
-                            .truncate()
-                            .text_size(kit::points(16.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(name),
-                    )
-                    .children(status),
-            )
-            .child(kit::icon_button_sized(
-                "own-screen",
-                kit::Icon::Maximize,
-                panel_words::OWN_SCREEN,
-                true,
-                &self.buttons[0],
-                true,
-                cx.listener(|this, _, window, cx| {
-                    let (org, project, id) = this.place;
-                    (this.navigate.clone())(
-                        crate::model::route::Route::Service(org, project, id),
-                        window,
-                        cx,
-                    );
-                }),
-            ))
-            .child(kit::icon_button_sized(
-                "close",
-                kit::Icon::Close,
-                panel_words::CLOSE,
-                true,
-                &self.buttons[1],
-                true,
-                cx.listener(|this, _, window, cx| this.close(window, cx)),
-            ))
-            .into_any_element()
-    }
-
-    pub(super) fn log_switch(&self, cx: &Context<Self>) -> impl IntoElement {
-        let panel = cx.weak_entity();
-        kit::views_sized(
-            "service-views",
-            words::VIEWS,
-            [words::OVERVIEW, words::LOGS],
-            usize::from(self.logs.is_some()),
-            kit::text_size::percent(cx) > 100,
-            move |index, window, cx| {
-                let _ = panel.update(cx, |this, cx| {
-                    match (*index, this.logs.is_some()) {
-                        (0, true) => this.logs = None,
-                        (1, false) => {
-                            let service = this.service.read(cx);
-                            let Some(read) = service.shown(cx) else {
-                                return;
-                            };
-                            let sources = Sources::new(&read.resource, service.nodes(cx));
-                            let logs = cx.new(|cx| {
-                                LogView::new(this.place, sources, this.beside.clone(), window, cx)
-                            });
-                            let observe = cx.subscribe(&logs, |this, _, _: &ServiceMissing, cx| {
-                                // The service read supplies the panel's usual missing-service state.
-                                let service = this.service.read(cx).service().clone();
-                                service.update(cx, |service, cx| service.reload(cx));
-                            });
-                            this.logs = Some((logs, observe));
-                        }
-                        _ => return,
-                    }
-                    cx.notify();
-                    window.refresh();
-                });
-            },
-        )
+        let service = self.service.read(cx);
+        let Some(read) = service.shown(cx) else {
+            return;
+        };
+        let sources = Sources::new(&read.resource, service.nodes(cx));
+        let logs = cx.new(|cx| LogView::new(self.place, sources, self.beside.clone(), window, cx));
+        logs.update(cx, |logs, cx| {
+            logs.set_paused(self.change_unavailable.is_some(), cx)
+        });
+        let observe = cx.subscribe(&logs, |this, _, _: &ServiceMissing, cx| {
+            let service = this.service.read(cx).service().clone();
+            service.update(cx, |service, cx| service.reload(cx));
+        });
+        self.logs = Some((logs, observe));
     }
 }

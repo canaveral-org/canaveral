@@ -170,6 +170,7 @@ fn request() -> EphemeralRequest {
             fenced: false,
             startup_millis: None,
             kept_until: None,
+            paused_since: None,
             resumed_until: None,
             pause_problem: None,
         }),
@@ -503,7 +504,10 @@ impl Control {
                 panic!("another request")
             };
             let (controller, node) = (self.controller, self.node);
-            answer(&self.store, None, &self.offers, controller, node, poll).await
+            let sampled = host::continuous();
+            answer(&self.store, None, &self.offers, controller, node, poll)
+                .await
+                .map(|answer| (answer, sampled))
         };
         worker.turn(answer).await.unwrap();
     }
@@ -661,6 +665,7 @@ fn a_full_list_of_devices_fits_one_poll() {
         generation: u64::MAX,
         lease_id: Uuid::nil(),
         outcome: LeaseOutcome::Removed,
+        report_id: Some(Uuid::nil()),
         startup_millis: None,
         admitted_at: None,
     };
@@ -691,6 +696,116 @@ fn one_offer_starts_one_simulator() {
 }
 
 #[tokio::test]
+async fn simulator_lines_follow_voters_across_address_failure_and_removal() {
+    use crate::node_enrolment::control::renewal_tests::{add_line_voter, heartbeat_tls};
+    use tokio::{net::TcpListener, sync::oneshot, time::timeout};
+
+    let mut tls = heartbeat_tls().await;
+    let mac = Mac::new();
+    let request = request();
+    mac.ready(&request);
+    let lease = request.lease.unwrap().id;
+    let alias = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let second = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let primary_address = tls.listener.local_addr().unwrap();
+    let alias_address = alias.local_addr().unwrap();
+    let second_address = second.local_addr().unwrap();
+    let primary_id = tls.checkpoint.position.leader;
+    tls.checkpoint
+        .endpoints
+        .insert(primary_id, vec![primary_address, alias_address]);
+    let (second_id, second_tls) = add_line_voter(&mut tls.checkpoint, second_address);
+    let subject = tls.issued.subject;
+    let enrol = |directory: &Path, checkpoint: &Checkpoint, endpoints| {
+        MemberState::enrolled_fixture(
+            directory,
+            &tls.key,
+            tls.issued.clone(),
+            checkpoint,
+            endpoints,
+        )
+    };
+    enrol(
+        mac.state.path(),
+        &tls.checkpoint,
+        vec![primary_address, alias_address, second_address],
+    );
+
+    let listen = |socket: TcpListener, acceptor: tokio_rustls::TlsAcceptor| {
+        let (opened, ready) = oneshot::channel();
+        let task = tokio::spawn(async move {
+            let (stream, _) = socket.accept().await.unwrap();
+            let mut stream = acceptor.accept(stream).await.unwrap();
+            let Request::SimulatorLineV1 { lease: asked, .. } =
+                read_frame(&mut stream, REQUEST_LIMIT).await.unwrap()
+            else {
+                panic!("expected a simulator line");
+            };
+            assert_eq!(asked, lease);
+            write_frame(&mut stream, &Reply::SimulatorLineV1, REPLY_LIMIT)
+                .await
+                .unwrap();
+            opened.send(()).unwrap();
+            // Read until the worker removes this line from its roster.
+            let mut bytes = [0; 1024];
+            while stream.read(&mut bytes).await.is_ok_and(|count| count != 0) {}
+        });
+        (ready, task)
+    };
+    let (primary_ready, primary) = listen(tls.listener, tls.acceptor.clone());
+    let (mut alias_ready, alias) = listen(alias, tls.acceptor);
+    let (second_ready, second) = listen(second, second_tls);
+    let worker = tokio::spawn(line::hold(
+        mac.state.path().to_owned(),
+        subject,
+        mac.host.clone(),
+        lease,
+    ));
+    let within = Duration::from_secs(5);
+    timeout(within, primary_ready)
+        .await
+        .expect("missing primary line")
+        .unwrap();
+    timeout(within, second_ready)
+        .await
+        .expect("missing second voter line")
+        .unwrap();
+    assert!(
+        timeout(Duration::from_millis(300), &mut alias_ready)
+            .await
+            .is_err(),
+        "one voter opened two lines"
+    );
+
+    primary.abort();
+    assert!(primary.await.unwrap_err().is_cancelled());
+    timeout(within, alias_ready)
+        .await
+        .expect("missing line on the surviving address")
+        .unwrap();
+    assert!(!second.is_finished(), "the other voter lost its line");
+
+    tls.checkpoint.voter_sets[0].remove(&second_id);
+    tls.checkpoint.authorities.remove(&second_id);
+    tls.checkpoint.endpoints.remove(&second_id);
+    let changed = private_scratch();
+    let member = enrol(
+        changed.path(),
+        &tls.checkpoint,
+        vec![primary_address, alias_address],
+    );
+    save(&mac.state.path().join(MEMBER_FILE), &member, true).unwrap();
+    timeout(within, second)
+        .await
+        .expect("removed voter kept its line")
+        .unwrap();
+    assert!(!alias.is_finished(), "the retained voter lost its line");
+    worker.abort();
+    assert!(worker.await.unwrap_err().is_cancelled());
+    timeout(within, alias).await.unwrap().unwrap();
+}
+
+#[tokio::test]
 async fn a_borrower_reaches_a_simulator_over_the_line_of_its_mac() {
     use canaveral_capability::{Bytes, Error, Manifest, Operation, Request as Call};
     use canaveral_domain::LeaseTarget;
@@ -718,7 +833,7 @@ async fn a_borrower_reaches_a_simulator_over_the_line_of_its_mac() {
         node: NODE,
     };
     let control = Arc::new(host.control(id).unwrap());
-    let open = || {
+    let open = |targets: &Arc<CarriedTargets>| {
         let offer = canaveral_mobile_control::SimulatorControl::advertisement();
         let carrier = targets.carry(NODE, id, offer).unwrap();
         // Small, so that a file does not pass in one piece.
@@ -727,7 +842,7 @@ async fn a_borrower_reaches_a_simulator_over_the_line_of_its_mac() {
         let serving = tokio::spawn(line::serve(near, carrier));
         (serving, tokio::spawn(carried))
     };
-    let (serving, carrying) = open();
+    let (serving, carrying) = open(&targets);
 
     assert!(connector.reaches(NODE));
     let simulator = targets.provider();
@@ -797,10 +912,23 @@ async fn a_borrower_reaches_a_simulator_over_the_line_of_its_mac() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(parts(), 1);
-    let (older, (serving, carrying)) = ((serving, carrying), open());
+    let follower = Arc::new(CarriedTargets::default());
+    let (follower_serving, follower_carrying) = open(&follower);
+    let call = Call::new(Operation::FilesUpload, Some(1), begin("follower.ipa")).unwrap();
+    follower
+        .provider()
+        .invoke(target, Uuid::from_u128(9), call)
+        .await
+        .unwrap();
+    assert_eq!(parts(), 2);
+    let (older, (serving, carrying)) = ((serving, carrying), open(&targets));
     older.0.await.unwrap();
     assert!(older.1.await.unwrap().is_err());
+    // The other control's line and unfinished upload are still live.
+    assert_eq!(parts(), 1);
+    follower_serving.abort();
+    let _ = follower_serving.await;
+    assert!(follower_carrying.await.unwrap().is_err());
     assert_eq!(parts(), 0);
     let status = json!({"step": "status", "transfer": 5});
     assert_eq!(

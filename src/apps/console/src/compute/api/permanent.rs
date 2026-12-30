@@ -528,6 +528,26 @@ pub fn edit_route(
     edit(Kind::Route, place, version, spec, reload, cx)
 }
 
+pub(crate) fn link_canvas_address(
+    place: Place,
+    version: u64,
+    mut spec: Value,
+    to: &PermanentRouteConfigBackendService,
+    reload: impl Fn(&mut App) + 'static,
+    cx: &mut App,
+) -> Result<MutationId, Wording> {
+    let backend = spec
+        .pointer_mut("/workload/config/backend")
+        .ok_or(errors::REOPEN_CHANGED)?;
+    let wanted = serde_json::to_value(to).map_err(|_| errors::REOPEN_CHANGED)?;
+    if backend["kind"] == wanted["kind"] {
+        overlay(backend, wanted);
+    } else {
+        *backend = wanted;
+    }
+    edit(Kind::Route, place, version, spec, reload, cx)
+}
+
 /// Changes a service on the version that was read, unless `spec` is as `read`.
 fn edit_service(
     place: Place,
@@ -538,6 +558,9 @@ fn edit_service(
     cx: &mut App,
 ) -> Result<MutationId, Wording> {
     if spec == *read {
+        return Err(errors::SERVICE_NOT_CHANGED);
+    }
+    if crate::screens::change_dialog::collect_canvas_edit(place, read, &spec, cx) {
         return Err(errors::SERVICE_NOT_CHANGED);
     }
     edit(Kind::Service, place, version, spec, reload, cx)
@@ -614,6 +637,19 @@ pub fn change_volumes(
     edit_service(place, version, read, spec, reload, cx)
 }
 
+/// Applies the settings and volume changes of a service on the same version.
+pub(crate) fn change_canvas_service(
+    place: Place,
+    version: u64,
+    (read, settings): (&Value, &Value),
+    volumes: &[(Id, Option<(String, String)>)],
+    reload: impl Fn(&mut App) + 'static,
+    cx: &mut App,
+) -> Result<MutationId, Wording> {
+    let spec = with_volumes(settings, volumes);
+    edit_service(place, version, read, spec, reload, cx)
+}
+
 /// Stops a service, or starts it again. An edit keeps what it leaves out, so
 /// a start says that the service is not stopped.
 pub fn set_stopped(
@@ -642,6 +678,41 @@ pub fn set_internet(
     let mut spec = read.clone();
     spec["workload"]["config"]["internetAccess"] = json!(internet);
     edit_service(place, version, read, spec, reload, cx)
+}
+
+/// Gives a service the exact images and settings of a kept generation.
+pub fn roll_back_service(
+    (organisation, project, id): Place,
+    version: u64,
+    generation: u64,
+    reload: impl Fn(&mut App) + 'static,
+    cx: &mut App,
+) -> Result<MutationId, Wording> {
+    let call = client(cx)?.roll_back_service(
+        organisation,
+        project,
+        id,
+        version,
+        canaveral_sdk::types::ServiceRollback {
+            generation,
+            manager: None,
+        },
+    );
+    let again = |state: &MutationState| match state {
+        MutationState::Failed(error)
+            if matches!(
+                error.code(),
+                Some(
+                    canaveral_sdk::ErrorCode::ServiceVersionNotKept
+                        | canaveral_sdk::ErrorCode::ServiceVersionVolumeMissing
+                )
+            ) =>
+        {
+            true
+        }
+        state => reads_again(state, true),
+    };
+    Ok(send_reading(call, again, reload, cx))
 }
 
 /// Replaces every copy of a service. Its settings stay, so this asks for no
@@ -755,6 +826,11 @@ pub fn edit_from_json(
     let mut spec = spec_object(text).map_err(|error| error.at(0))?;
     check_json_name(&spec)?;
     take_out(&read, &mut spec);
+    if matches!(kind, Kind::Service)
+        && crate::screens::change_dialog::collect_canvas_edit(place, &read, &spec, cx)
+    {
+        return Err(errors::SERVICE_NOT_CHANGED);
+    }
     edit(kind, place, version, spec, reload, cx)
 }
 
@@ -774,16 +850,7 @@ pub fn manage(
     cx: &mut App,
 ) -> Result<MutationId, Wording> {
     let client = client(cx)?;
-    let manager = match manager {
-        Manager::Direct => PermanentWriteManager::Direct(PermanentWriteManagerDirect {
-            kind: "direct".into(),
-        }),
-        Manager::Stack(id) => PermanentWriteManager::Stack(PermanentWriteManagerStack {
-            id,
-            kind: "stack".into(),
-        }),
-    };
-    let body = PermanentManagement { manager };
+    let body = management(manager);
     let call: Call = match kind {
         Kind::Vm => client
             .manage_vm(organisation, project, id, version, body)
@@ -798,6 +865,19 @@ pub fn manage(
     Ok(send(call, true, reload, cx))
 }
 
+pub(in crate::api) fn management(manager: Manager) -> PermanentManagement {
+    let manager = match manager {
+        Manager::Direct => PermanentWriteManager::Direct(PermanentWriteManagerDirect {
+            kind: "direct".into(),
+        }),
+        Manager::Stack(id) => PermanentWriteManager::Stack(PermanentWriteManagerStack {
+            id,
+            kind: "stack".into(),
+        }),
+    };
+    PermanentManagement { manager }
+}
+
 /// Marks a resource for deletion: `deleteVm`, `deleteService` or
 /// `deleteRoute`, on the version that was read.
 pub fn delete(
@@ -807,6 +887,22 @@ pub fn delete(
     reload: impl Fn(&mut App) + 'static,
     cx: &mut App,
 ) -> Result<MutationId, Wording> {
+    use crate::project_canvas::{map::Thing, removals::Removal};
+    let thing = match kind {
+        Kind::Vm => Thing::Vm(id),
+        Kind::Service => Thing::Service(id),
+        Kind::Route => Thing::Route(id),
+    };
+    if crate::screens::change_dialog::collect_canvas_removal(
+        Removal {
+            place: (organisation, project),
+            thing,
+            version,
+        },
+        cx,
+    ) {
+        return Err(errors::NOTHING_CHANGED);
+    }
     let client: CanaveralClient = client(cx)?;
     let call = match kind {
         Kind::Vm => client

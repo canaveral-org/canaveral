@@ -1987,6 +1987,10 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::AcceptSetup { .. }
         | Mutation::SignIn { .. }
         | Mutation::SignOut
+        | Mutation::BindClientDevice { .. }
+        | Mutation::UseClientDevice { .. }
+        | Mutation::RemoveClientDevice { .. }
+        | Mutation::RecordClientHistory { .. }
         | Mutation::ShowApp { .. }
         | Mutation::HideApp { .. }
         | Mutation::SetAppFavourite { .. }
@@ -2002,6 +2006,8 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::SetDatabaseRunning { .. }
         | Mutation::DeleteDatabase { .. }
         | Mutation::RegisterSecretsKey { .. }
+        | Mutation::ReplaceSecretsKey
+        | Mutation::ChangeSecretsKey { .. }
         | Mutation::CreateSecret { .. }
         | Mutation::ReplaceSecret { .. }
         | Mutation::DeleteSecret { .. }
@@ -6309,7 +6315,7 @@ fn compose_fence_stages_the_parent_commit_sequence() {
             ]
             .map(String::from)
             .to_vec(),
-            2_946_897_387_233_041_738,
+            16_502_320_634_209_758_674,
         )
     );
 }

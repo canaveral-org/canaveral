@@ -1,6 +1,6 @@
 //! A browser sign-in uses the daemon's HttpOnly cookie.
 
-use std::future::Future;
+use std::{future::Future, path::PathBuf};
 
 use canaveral_sdk::{
     types::{Id, SessionPut, SessionPutDelivery},
@@ -9,11 +9,20 @@ use canaveral_sdk::{
 use gpui_kit::Context;
 
 use super::{client_options, Session};
+/// The names of what is kept for the account in [`super::places`].
+const KEPT: [&str; 4] = [
+    "console-place",
+    "console-project",
+    "console-drafts-",
+    "console-moves-",
+];
+const ACCOUNT: &str = "console-account";
+
 use crate::{
-    bridge,
+    bridge, browser,
     model::{
         errors::{self, Wording},
-        session::{Attempt, Session as State, SignedOut},
+        session::{Attempt, ProfileRow, Session as State, SignedOut},
     },
 };
 
@@ -23,6 +32,15 @@ pub struct Connection(String);
 impl Connection {
     pub fn browser(origin: String) -> Self {
         Self(origin)
+    }
+
+    /// By the names that the files of the desktop app have.
+    pub fn text_size_file(&self) -> Option<PathBuf> {
+        Some("console-text-size".into())
+    }
+
+    pub fn appearance_file(&self) -> Option<PathBuf> {
+        Some("console-appearance/themes.json".into())
     }
 
     pub(super) fn address(&self) -> String {
@@ -43,6 +61,27 @@ impl Connection {
 impl Session {
     pub fn profile(&self) -> Option<&str> {
         None
+    }
+
+    /// Where the cluster is, without the scheme that the browser shows itself.
+    pub fn title(&self) -> &str {
+        let address = self.address.as_str();
+        address.split_once("://").map_or(address, |(_, host)| host)
+    }
+
+    /// A page belongs to the one cluster that serves it.
+    pub fn profiles(&self) -> &[ProfileRow] {
+        &[]
+    }
+
+    pub fn uses_profiles(&self) -> bool {
+        false
+    }
+
+    /// The account that signed in here last, so that nobody types its long ID
+    /// twice.
+    pub fn last_account(&self) -> Option<String> {
+        browser::read(ACCOUNT.as_ref())
     }
 
     pub fn new_account(&self) -> Option<String> {
@@ -75,16 +114,20 @@ impl Session {
                     },
                 )
                 .await?;
+            browser::write(ACCOUNT.as_ref(), &account_id.to_string());
             Ok(())
         });
     }
 
+    /// Others may use this browser too, so what the person left behind goes.
     pub fn sign_out(&mut self, cx: &mut Context<Self>) {
         self.send(cx, true, |client| async move {
             match client.sign_out().await {
-                Ok(_) => Ok(()),
-                Err(error) if error.code() == Some(&ErrorCode::Unauthenticated) => Ok(()),
-                Err(error) => Err(error),
+                Err(error) if error.code() != Some(&ErrorCode::Unauthenticated) => Err(error),
+                _ => {
+                    KEPT.into_iter().for_each(browser::remove_all);
+                    Ok(())
+                }
             }
         });
     }

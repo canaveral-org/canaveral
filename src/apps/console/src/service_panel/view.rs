@@ -4,31 +4,32 @@ use std::rc::Rc;
 
 use canaveral_sdk::types::{PermanentState, ServiceResource, VolumeResource};
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, px, AnyElement, App, ClickEvent, Context, Div, ElementId,
-    FontWeight, Hsla, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
-    Render, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
-    TestSupportExt as _, Window,
+    base::{A11yDisabledExt as _, ObservedElement},
+    div,
+    prelude::FluentBuilder as _,
+    AnyElement, App, ClickEvent, Context, Div, ElementId, Hsla, InteractiveElement as _,
+    IntoElement, KeyDownEvent, ParentElement, Render, Role, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
 };
 
 use super::{
     model::{
-        facts::{self, NameUse, Where},
+        facts::{self, NameUse},
         text as words,
     },
-    ServicePanel,
+    ServicePanel, Tab,
 };
 use crate::{
     api::live,
-    kit::{self, colors, hue, timeline::Line, Icon, Symbol},
+    kit::{self, colors, detail_panel, hue, timeline::Line, Icon, Symbol},
     model::{
         errors, format,
         live::LiveState,
         look::{Kind, Tone},
-        palette::{Appearance, Rgb},
         route::Route,
         services::{self, Copy, CopyState, Rest},
         text::{
-            apps, new_service as form, permanent as shared, services as list_words,
+            new_service as form, permanent as shared, services as list_words,
             volume_use as volume_words, volumes as space_words, TECHNICAL, TRY_AGAIN,
         },
         usage::{self, Measure, Usage},
@@ -37,55 +38,50 @@ use crate::{
     screens,
 };
 
-/// The narrowest card for a number.
-const CARD: f32 = 140.;
-/// The narrowest chart. The panel has them below each other.
-const CHART: f32 = 240.;
-/// The narrowest card for a node, where a state and its copy fit on a line.
-const NODE_CARD: f32 = 156.;
-/// The narrowest column of the panel when it is a screen of its own.
-const COLUMN: f32 = 300.;
-
 type Act = fn(&mut ServicePanel, &mut Window, &mut Context<ServicePanel>);
 pub(super) type Reload = fn(&mut ServicePanel, &mut Context<ServicePanel>);
 
 impl ServicePanel {
-    fn act(
-        &self,
-        id: &'static str,
-        label: &'static str,
-        enabled: bool,
-        act: Act,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let act = cx.listener(move |this, _, window, cx| act(this, window, cx));
-        kit::action(id, label, None, enabled, act).into_any_element()
+    pub(super) fn edit_refusal(&self, service: &ServiceResource, cx: &App) -> Option<String> {
+        self.managed_on_canvas(service)
+            .or_else(|| self.change_unavailable.map(str::to_owned))
+            .or_else(|| {
+                (!self.may_change_now(cx)).then(|| errors::SERVICE_CHANGE_FOR_ADMINS.what.into())
+            })
+            .or_else(|| (service.state == PermanentState::Deleting).then(|| words::REMOVING.into()))
+            .or_else(|| match self.service.read(cx).service().read(cx).state() {
+                LiveState::Loaded(_) => None,
+                LiveState::Failed(problem) => Some(problem.what.to_string()),
+                _ => Some(words::CHANGE_LOADING.into()),
+            })
     }
 
-    /// The ground of a card. The panel is above the work, so there a card has
-    /// the colour of the work behind it to stand out, as [`kit::card`] does.
-    fn surface(&self, id: &'static str, cx: &App) -> Stateful<Div> {
-        let lighter = self.beside.is_some() && kit::theme::shown(cx) == Appearance::Light;
-        kit::card::surface(cx)
-            .when(lighter, |card| card.bg(hsla(kit::palette(cx).canvas)))
-            .id(id)
-            .min_w_0()
-            .flex()
-            .flex_col()
-    }
-
-    fn card(
+    pub(super) fn edit_action(
         &self,
         id: impl Into<ElementId>,
-        name: impl Into<SharedString>,
-        children: Vec<AnyElement>,
-        cx: &App,
+        label: &'static str,
+        service: &ServiceResource,
+        act: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        cx: &Context<Self>,
     ) -> AnyElement {
-        let card = kit::card(id, name, None, children);
-        match self.beside {
-            Some(_) => card.on_panel(cx).into_any_element(),
-            None => card.into_any_element(),
-        }
+        let why = self.edit_refusal(service, cx);
+        kit::action(
+            id,
+            label,
+            why.as_ref().map(|why| words::disabled(label, why)),
+            why.is_none(),
+            cx.listener(move |this, _, window, cx| act(this, window, cx)),
+        )
+        .into_any_element()
+    }
+
+    /// A card above the panel surface.
+    pub(super) fn surface(
+        &self,
+        id: impl Into<ElementId>,
+        cx: &App,
+    ) -> ObservedElement<Stateful<Div>> {
+        detail_panel::inset_card(id, self.beside.is_some(), cx)
     }
 
     pub(super) fn listed(
@@ -95,22 +91,15 @@ impl ServicePanel {
         rows: Vec<AnyElement>,
         cx: &App,
     ) -> AnyElement {
-        self.surface(id, cx)
-            .role(Role::List)
-            .aria_label(name)
-            .gap(kit::points(12.))
-            .p(kit::points(12.))
-            .children(rows)
-            .into_any_element()
+        detail_panel::detail_card_list(id, name, rows, cx).into_any_element()
     }
 
     /// How the service does, in the words of its card and its block, with a
     /// square for each copy.
-    fn glance(
+    pub(super) fn glance(
         &self,
         service: &ServiceResource,
         copies: &[Copy],
-        large: bool,
         cx: &App,
     ) -> AnyElement {
         let (tone, state, squares) = list_words::standing_with(service, copies.to_vec());
@@ -124,29 +113,12 @@ impl ServicePanel {
             None => None,
         };
         let name = list_words::status_of(service, copies);
-        let size = if large { 20. } else { 14. };
-        div()
-            .id("glance")
+        kit::column("glance", kit::Gap::Small)
+            .test_support()
             .role(Role::Group)
             .aria_label(SharedString::from(name.clone()))
-            .flex()
-            .flex_col()
-            .gap(kit::points(8.))
-            .min_w_0()
-            .child(
-                div()
-                    .when(large, |this| this.font_weight(FontWeight::SEMIBOLD))
-                    .child(
-                        kit::status("state", tone, state, cx)
-                            .wraps()
-                            .text_size(kit::points(size)),
-                    ),
-            )
-            .children(more.map(|more| {
-                said("more", more)
-                    .text_size(kit::points(12.))
-                    .text_color(colors(cx).quiet)
-            }))
+            .child(kit::status("state", tone, state, cx).wraps())
+            .children(more.map(|more| kit::quiet_line("more", more, cx)))
             .child(kit::announcement(
                 "late-said",
                 if late { words::READING_AGAIN } else { "" },
@@ -168,11 +140,7 @@ impl ServicePanel {
         };
         let unknown = Usage::default();
         let used = self.used.as_ref().unwrap_or(&unknown);
-        let quiet = |id: usize, text: String| {
-            said(("why", id), text)
-                .text_size(kit::points(12.))
-                .text_color(colors.quiet)
-        };
+        let quiet = |id: usize, text: String| kit::quiet_line(("why", id), text, cx);
         let messages = used.messages();
         let messages = messages.iter().enumerate().map(|(index, (text, copies))| {
             quiet(index + 1, words::no_numbers(text, copies, used.copies()))
@@ -192,10 +160,7 @@ impl ServicePanel {
                 };
                 self.unread("use-unread", words::USE_UNREAD, reload, cx)
             });
-            return div()
-                .flex()
-                .flex_col()
-                .gap(kit::points(8.))
+            return kit::column("metrics-no-samples", kit::Gap::Small)
                 .child(self.limits(service, cx))
                 .children(messages)
                 .children(unread)
@@ -203,26 +168,28 @@ impl ServicePanel {
         }
         let old = failed.filter(|_| self.used.is_some());
         let needs = services::needs(&service.spec);
-        let charts = [
+        let measures = [
             (Measure::Processor, needs.cpu_millicores, hue::processor(cx)),
             (Measure::Memory, needs.memory_bytes, hue::memory(cx)),
-        ]
-        .map(|(measure, limit, color)| self.chart(used, measure, limit, color, old.is_none(), cx));
-        div()
-            .id("usage")
+            (Measure::Received, 0, colors.ink),
+            (Measure::Sent, 0, colors.quiet),
+        ];
+        let charts = measures.map(|metric| self.chart(used, None, metric, old.is_none(), cx));
+        let copies = used.by_copy().map(|(replica, history)| {
+            let measures = measures.into_iter();
+            let charts = measures.map(|metric| {
+                self.chart(used, Some((replica, history)), metric, old.is_none(), cx)
+            });
+            kit::column(("copy-metrics", replica as usize), kit::Gap::Related)
+                .child(kit::card_title(list_words::error_of(&[replica])))
+                .child(kit::chart_grid("copy-charts", charts))
+        });
+        kit::column("usage", kit::Gap::Sections)
             .role(Role::Group)
             .aria_label(words::USE)
-            .flex()
-            .flex_col()
-            .gap(kit::points(8.))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(kit::points(16.))
-                    .children(charts),
-            )
+            .child(kit::chart_grid("service-charts", charts))
             .children(old.map(|wording| quiet(0, words::no_newer(&wording.what))))
+            .children(copies)
             .children(messages)
             .into_any_element()
     }
@@ -230,27 +197,42 @@ impl ServicePanel {
     fn chart(
         &self,
         used: &Usage,
-        measure: Measure,
-        limit: u64,
-        color: Hsla,
+        copy: Option<(u64, &usage::History)>,
+        (measure, limit, color): (Measure, u64, Hsla),
         answers: bool,
         cx: &App,
     ) -> AnyElement {
-        let colors = colors(cx);
-        let title = words::measure(measure, used.copies() > 1);
-        let last = used.busiest(measure);
+        let title = words::measure(measure, copy.is_none() && used.copies() > 1);
+        let last = match copy {
+            Some((replica, history)) => history.last(measure).map(|(value, current)| usage::Last {
+                replica,
+                value,
+                current,
+            }),
+            None => used.busiest(measure),
+        };
         let value = match last {
             Some(last) => words::used(measure, last.value, limit),
+            None if matches!(measure, Measure::Received | Measure::Sent) => {
+                words::NOT_MEASURED.into()
+            }
             None => words::limit(measure, limit),
         };
         let current = answers && last.is_some_and(|last| last.current);
         let close = current
             && limit > 0
             && last.is_some_and(|last| last.value as f64 >= limit as f64 * usage::CLOSE);
-        let peak = used.peak(measure);
+        let peak = match copy {
+            Some((_, history)) => history.peak(measure),
+            None => used.peak(measure),
+        };
         // Something may use more than its limit for a moment.
         let top = peak.unwrap_or(0).max(limit).max(1) as f32;
-        let lines = used.lines(measure).into_iter().map(|(replica, runs)| Line {
+        let lines = match copy {
+            Some((replica, history)) => vec![(replica, history.runs(measure))],
+            None => used.lines(measure),
+        };
+        let lines = lines.into_iter().map(|(replica, runs)| Line {
             parts: runs
                 .into_iter()
                 .map(|run| run.into_iter().map(|(x, y)| (x, y as f32 / top)).collect())
@@ -266,260 +248,104 @@ impl ServicePanel {
         let id = match measure {
             Measure::Processor => "processor",
             Measure::Memory => "memory",
+            Measure::Received => "received",
+            Measure::Sent => "sent",
         };
         let limit = (limit > 0).then_some(limit as f32 / top);
         let color = if close { hue::full(cx) } else { color };
-        // What the dashed line is, or that the use is close to it.
-        let mark = if close {
+        let close = close.then(|| {
             kit::status("close", Tone::Warning, words::CLOSE_TO_LIMIT, cx).into_any_element()
-        } else {
-            div()
-                .flex()
-                .items_center()
-                .gap(kit::points(4.))
-                .when(limit.is_some(), |this| {
-                    this.child(kit::timeline::limit_mark(cx))
-                        .child(words::LIMIT)
-                })
-                .into_any_element()
-        };
-        let axis = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(kit::points(8.))
-            .text_size(kit::points(12.))
-            .text_color(colors.quiet)
-            .child(words::HOUR_AGO)
-            .child(mark)
-            .child(words::NOW);
-        div()
-            .id(id)
-            .flex_grow(1.)
-            .flex_shrink(1.)
-            .flex_basis(kit::points(CHART))
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .gap(kit::points(8.))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(kit::points(8.))
-                    .child(
-                        said("name", title)
-                            .min_w_0()
-                            .truncate()
-                            .text_size(kit::points(12.))
-                            .text_color(colors.quiet),
-                    )
-                    .child(
-                        said("value", value)
-                            .flex_none()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .when(!current, |this| this.text_color(colors.quiet)),
-                    ),
-            )
-            .child(kit::timeline::timeline(
-                "chart",
-                name,
-                lines.collect(),
-                limit,
-                color,
-                cx,
-            ))
-            .child(axis)
-            .into_any_element()
+        });
+        let graph =
+            kit::timeline::compact_timeline("chart", name, lines.collect(), limit, color, cx);
+        kit::chart(
+            id,
+            title,
+            value,
+            graph,
+            (
+                kit::quiet_line("hour-ago", words::HOUR_AGO, cx),
+                kit::quiet_line("axis-now", words::NOW, cx),
+            ),
+            close,
+            cx,
+        )
+        .into_any_element()
     }
 
     /// What a copy may use at most.
     fn limits(&self, service: &ServiceResource, cx: &App) -> AnyElement {
         let needs = services::needs(&service.spec);
-        let limit = |id: &'static str, name: &'static str, value: String| {
-            let label = format!("{name}: {value}");
-            let content = div()
-                .flex()
-                .flex_col()
-                .gap(kit::points(4.))
-                .child(
-                    said("name", name)
-                        .text_size(kit::points(12.))
-                        .text_color(colors(cx).quiet),
-                )
-                .child(
-                    said("value", value)
-                        .text_size(kit::points(20.))
-                        .font_weight(FontWeight::SEMIBOLD),
-                );
-            self.card(id, label, vec![content.into_any_element()], cx)
-        };
-        let limits = vec![
-            limit(
-                "processor",
+        let rows = vec![
+            limit_row(
+                "processor-limit",
                 words::PROCESSOR,
                 format::cpu(needs.cpu_millicores),
             ),
-            limit(
-                "memory",
+            limit_row(
+                "memory-limit",
                 words::MEMORY,
                 format::exact_bytes(needs.memory_bytes),
             ),
         ];
-        let cards = kit::small_cards("limit-cards", words::LIMITS, CARD, limits);
-        kit::wide_section("limits", words::LIMITS, cards, cx).into_any_element()
-    }
-
-    /// One copy on the card of its node.
-    fn copy(&self, copy: &Copy, several: bool, cx: &App) -> AnyElement {
-        let colors = colors(cx);
-        let nodes = self.service.read(cx).nodes(cx);
-        let note = match copy.state {
-            // Its state already says that it starts.
-            CopyState::Starting => String::new(),
-            _ => list_words::copy_note(copy),
-        };
-        let main = list_words::copy_main(copy);
-        let name = format!("{main}. {}", list_words::copy_detail(copy, nodes));
-        let small = |id: &'static str, text: String| {
-            said(id, text)
-                .text_size(kit::points(12.))
-                .text_color(colors.quiet)
-        };
-        div()
-            .id(ElementId::Integer(copy.replica))
-            .role(Role::ListItem)
-            .aria_label(SharedString::from(name))
-            .flex()
-            .flex_col()
-            .gap(kit::points(4.))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(kit::points(8.))
-                    .child(
-                        kit::status(
-                            "state",
-                            list_words::copy_tone(&copy.state),
-                            list_words::copy_state(&copy.state),
-                            cx,
-                        )
-                        .wraps()
-                        .text_size(kit::points(14.)),
-                    )
-                    .when(several, |this| {
-                        let number = small("number", list_words::copy_name(copy));
-                        this.child(number.flex_none())
-                    }),
-            )
-            .when(!note.is_empty(), |this| this.child(small("note", note)))
-            .children(words::restarts(copy.restarts).map(|text| small("restarts", text)))
+        kit::setting_rows("limits", words::LIMITS, rows, cx)
+            .in_panel()
             .into_any_element()
     }
 
-    /// The copies, on a card for each node. Those that no node can take are
-    /// counted by what stands in their way, with what lifts it.
-    fn copies(&self, service: &ServiceResource, copies: &[Copy], cx: &App) -> AnyElement {
-        let colors = colors(cx);
-        if let (Some(rest), []) = (services::rest(service), copies) {
-            let none = said(
-                "no-copy",
-                match rest {
-                    Rest::Stopping => list_words::NO_COPY_REPORTED,
-                    Rest::Stopped(_) => list_words::NO_COPY,
-                },
-            );
-            let none = none.text_color(colors.quiet);
-            return kit::wide_section("copies", words::COPIES, none, cx).into_any_element();
-        }
+    pub(super) fn copy_rows(
+        &self,
+        service: &ServiceResource,
+        copies: &[Copy],
+        cx: &App,
+    ) -> AnyElement {
         let nodes = self.service.read(cx).nodes(cx);
-        let several = copies.len() > 1;
-        let mut nowhere = None;
-        let mut cards = Vec::new();
-        for (at, here) in facts::by_node(copies) {
-            let id = match at {
-                Where::Node(id) => format!("on-{id}"),
-                Where::Nowhere => "nowhere".into(),
-                Where::Unsaid => "unsaid".into(),
-            };
-            let blocked = match at {
-                Where::Nowhere => list_words::blocked(service, copies),
-                _ => Vec::new(),
-            };
-            let shown = here
-                .into_iter()
-                .filter(|copy| !matches!(copy.state, CopyState::Blocked(_)))
-                .map(|copy| self.copy(copy, several, cx));
-            // Each reason is followed by what to do about it.
-            let blocked = blocked.chunks(2).enumerate().map(|(index, texts)| {
-                let [what, then] = [&texts[0], texts.get(1).unwrap_or(&texts[0])];
-                div()
-                    .id(ElementId::named_usize("blocked", index))
-                    .flex()
-                    .flex_col()
-                    .gap(kit::points(4.))
-                    .child(
-                        kit::status("what", Tone::Warning, what.clone(), cx)
-                            .wraps()
-                            .text_size(kit::points(14.)),
+        let rows = copies.iter().map(|copy| {
+            let at = facts::place(copy);
+            let name = list_words::copy_name(copy);
+            let spoken = format!(
+                "{}. {}",
+                list_words::copy_main(copy),
+                list_words::copy_detail(copy, nodes)
+            );
+            kit::line(copy.replica as usize, kit::Gap::Related)
+                .role(Role::ListItem)
+                .aria_label(spoken)
+                .child(kit::card_title(name))
+                .child(kit::quiet_line("machine", words::place(at, nodes), cx))
+                .child(
+                    kit::status(
+                        "state",
+                        list_words::copy_tone(&copy.state),
+                        list_words::copy_state(&copy.state),
+                        cx,
                     )
-                    .child(
-                        said("then", then.clone())
-                            .text_size(kit::points(12.))
-                            .text_color(colors.quiet),
-                    )
-            });
-            let place = words::place(at, nodes);
-            let name = said("node", place.clone())
-                .truncate()
-                .font_weight(FontWeight::SEMIBOLD);
-            let mut content = vec![name.into_any_element()];
-            let shown: Vec<_> = shown.collect();
-            if !shown.is_empty() {
-                let list = div()
-                    .id("copies")
-                    .role(Role::List)
-                    .aria_label(list_words::COPIES_LIST)
-                    .flex()
-                    .flex_col()
-                    .gap_4()
-                    .children(shown);
-                content.push(list.into_any_element());
-            }
-            content.extend(blocked.map(IntoElement::into_any_element));
-            if at == Where::Nowhere {
-                // Not on a machine, so it does not look like one.
-                nowhere = Some(
-                    kit::card::outline(cx)
-                        .id("nowhere")
-                        .role(Role::Group)
-                        .aria_label(SharedString::from(place))
-                        .flex()
-                        .flex_col()
-                        .gap_4()
-                        .p_4()
-                        .children(content),
-                );
-            } else {
-                cards.push(self.card(ElementId::Name(id.into()), place, content, cx));
-            }
-        }
-        let cards = (!cards.is_empty())
-            .then(|| kit::small_cards("copy-cards", words::COPY_PLACES, NODE_CARD, cards));
-        let content = div()
-            .flex()
-            .flex_col()
-            .gap_4()
-            .children(cards)
-            .children(nowhere);
-        kit::wide_section("copies", words::COPIES, content, cx).into_any_element()
+                    .wraps(),
+                )
+                .children(
+                    words::restarts(copy.restarts)
+                        .map(|text| kit::quiet_line("restarts", text, cx)),
+                )
+        });
+        let empty = match (services::rest(service), copies.is_empty()) {
+            (Some(Rest::Stopping), true) => Some(list_words::NO_COPY_REPORTED),
+            (Some(Rest::Stopped(_)), true) => Some(list_words::NO_COPY),
+            _ => None,
+        };
+        let problems = list_words::blocked(service, copies);
+        kit::column("copy-rows", kit::Gap::Small)
+            .role(Role::List)
+            .aria_label(list_words::COPIES_LIST)
+            .children(rows)
+            .children(empty.map(|text| kit::quiet_line("no-copy", text, cx)))
+            .children(
+                (!problems.is_empty()).then(|| kit::paragraphs("copy-placement", problems, cx)),
+            )
+            .into_any_element()
     }
 
     /// What the copies that stopped wrote last.
-    fn last_error(&self, copies: &[Copy], cx: &App) -> Option<AnyElement> {
+    pub(super) fn last_error(&self, copies: &[Copy], cx: &App) -> Option<AnyElement> {
         let source = self.service.read(cx);
         let last_exit = source.last_exit()?;
         let errors = services::last_errors(copies, source.output(cx));
@@ -532,7 +358,6 @@ impl ServicePanel {
             return None;
         }
         let reload = last_exit.clone();
-        let colors = colors(cx);
         let content = kit::live(
             "last-error-data",
             last_exit.read(cx).state(),
@@ -544,28 +369,29 @@ impl ServicePanel {
             |_| {
                 let notes = errors.iter().enumerate().map(|(index, (error, copies))| {
                     let wrote = matches!(error, services::LastError::Wrote(_));
-                    self.surface("error", cx)
-                        .id(index)
-                        .gap(kit::points(4.))
-                        .p(kit::points(12.))
-                        .text_size(kit::points(12.))
-                        .child(said("of", list_words::error_of(copies)).text_color(colors.quiet))
-                        .child(
-                            said("words", list_words::last_error(error))
-                                .when(wrote, |this| this.font_family(kit::theme::mono(cx))),
-                        )
+                    let message = list_words::last_error(error);
+                    detail_panel::detail_excerpt(
+                        ("error", index).into(),
+                        list_words::error_of(copies),
+                        message,
+                        wrote,
+                        self.beside.is_some(),
+                        (list_words::LAST_ERROR_SECTION, words::COPY_ERROR),
+                        cx,
+                    )
                 });
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(kit::points(8.))
+                kit::column("last-errors", kit::Gap::Small)
                     .children(notes)
                     .into_any_element()
             },
             cx,
         );
-        let title = list_words::LAST_ERROR_SECTION;
-        Some(kit::wide_section("last-error", title, content, cx).into_any_element())
+        Some(
+            kit::column("last-error", kit::Gap::Small)
+                .child(kit::card_title(list_words::LAST_ERROR_SECTION))
+                .child(content)
+                .into_any_element(),
+        )
     }
 
     /// Something that could not be read, with Try again.
@@ -576,18 +402,9 @@ impl ServicePanel {
         reload: Reload,
         cx: &Context<Self>,
     ) -> AnyElement {
-        div()
-            .id(id)
-            .flex()
-            .items_center()
+        kit::line(id, kit::Gap::Small)
             .justify_between()
-            .gap(kit::points(8.))
-            .child(
-                said("text", text)
-                    .min_w_0()
-                    .text_size(kit::points(12.))
-                    .text_color(colors(cx).quiet),
-            )
+            .child(kit::quiet_line("text", text, cx))
             .child(kit::announcement("said", text))
             .child(kit::button(
                 "again",
@@ -599,13 +416,24 @@ impl ServicePanel {
 
     /// Where the service is reached, each to copy, and why it is not reached
     /// otherwise.
-    fn addresses(&self, service: &ServiceResource, cx: &Context<Self>) -> AnyElement {
-        let colors = colors(cx);
+    fn address_rows(
+        &self,
+        service: &ServiceResource,
+        copies: Option<&[Copy]>,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let has_port = facts::has_port(service);
         let routes = self.routes.read(cx).state();
         let services = self.services.read(cx).state();
         let name = facts::name_use(service, services.items());
-        let addresses = facts::addresses(service, routes.items().unwrap_or(&[]), name);
+        let mut addresses = facts::addresses(service, routes.items().unwrap_or(&[]), name);
+        let public = |address: &facts::Address| {
+            matches!(
+                address.reach,
+                facts::Reach::Route(canaveral_sdk::types::PermanentRouteConfigAudience::Public)
+            )
+        };
+        addresses.sort_by_key(|address| !public(address));
         let unread = |state: &'static str, text, live: Reload| self.unread(state, text, live, cx);
         let mut notes = Vec::new();
         if matches!(routes, LiveState::Failed(_)) {
@@ -616,12 +444,8 @@ impl ServicePanel {
             let reload: Reload = |this, cx| this.services.update(cx, |live, cx| live.reload(cx));
             notes.push(unread("name-unread", words::NAME_UNREAD, reload));
         }
-        let quiet = |id: &'static str, text: &'static str| {
-            said(id, text)
-                .text_size(kit::points(12.))
-                .text_color(colors.quiet)
-                .into_any_element()
-        };
+        let quiet =
+            |id: &'static str, text: &'static str| kit::quiet_line(id, text, cx).into_any_element();
         if has_port {
             notes.extend(words::no_name(name).map(|text| quiet("no-name", text)));
         } else if addresses.is_empty() {
@@ -633,16 +457,54 @@ impl ServicePanel {
         if services::internet(&service.spec) {
             notes.push(quiet("internet", words::INTERNET));
         }
+        if let Some(copies) = copies {
+            let machines = copies
+                .iter()
+                .filter_map(|copy| copy.node)
+                .collect::<std::collections::BTreeSet<_>>();
+            let summary = (!machines.is_empty()).then(|| {
+                let noun = if machines.len() == 1 {
+                    "machine"
+                } else {
+                    "machines"
+                };
+                format!(
+                    "{} on {} {noun}",
+                    list_words::count(copies.len()),
+                    machines.len()
+                )
+            });
+            let has_public = addresses.first().is_some_and(public);
+            let rows = addresses.into_iter().enumerate().map(|(index, address)| {
+                let closed = words::closed(address.open);
+                detail_panel::detail_address(
+                    ElementId::named_usize("address", index),
+                    detail_panel::DetailAddress {
+                        address: words::address(&address.shown),
+                        copied: words::copied(&address.shown),
+                        audience: words::audience(&address.reach),
+                        closed,
+                        quiet: closed.is_some() || !public(&address),
+                    },
+                    (index == 0 && has_public)
+                        .then(|| summary.clone())
+                        .flatten(),
+                    cx,
+                )
+            });
+            return kit::column("addresses", kit::Gap::None)
+                .role(Role::List)
+                .aria_label(words::ADDRESSES)
+                .children(rows)
+                .children(notes)
+                .into_any_element();
+        }
         let rows = (!addresses.is_empty()).then(|| {
             let rows = addresses.into_iter().enumerate().map(|(index, address)| {
                 let shown = words::address(&address.shown);
                 let reach = words::reach(&address.reach, address.open);
                 row(shown)
-                    .child(
-                        said("reach", reach)
-                            .text_size(kit::points(12.))
-                            .text_color(colors.quiet),
-                    )
+                    .child(kit::quiet_line("reach", reach, cx))
                     .map(|text| {
                         ended(
                             ElementId::named_usize("address", index),
@@ -659,13 +521,10 @@ impl ServicePanel {
             });
             self.listed("address-rows", words::ADDRESSES, rows.collect(), cx)
         });
-        let content = div()
-            .flex()
-            .flex_col()
-            .gap(kit::points(8.))
+        kit::column("setting-addresses", kit::Gap::Small)
             .children(rows)
-            .children(notes);
-        kit::wide_section("addresses", words::ADDRESSES, content, cx).into_any_element()
+            .children(notes)
+            .into_any_element()
     }
 
     fn volumes(&self, service: &ServiceResource, cx: &Context<Self>) -> Option<AnyElement> {
@@ -677,9 +536,7 @@ impl ServicePanel {
         if volumes.is_empty() && adding.is_empty() {
             return None;
         }
-        let enabled =
-            self.service.read(cx).signed_in(cx) && service.state != PermanentState::Deleting;
-        let colors = colors(cx);
+        let unavailable = self.edit_refusal(service, cx);
         let rows = volumes.iter().enumerate().map(|(index, volume)| {
             let resource = read.and_then(|read| read.iter().find(|one| one.id == volume.id));
             let (size, state) = match volume.known.clone() {
@@ -692,38 +549,48 @@ impl ServicePanel {
                 Some(folder) => format!("{called}, {folder}"),
                 None => called.clone(),
             };
-            let folder = folder.map(|folder| {
-                said("folder", folder)
-                    .truncate()
-                    .text_size(kit::points(12.))
-                    .text_color(colors.quiet)
-            });
+            let folder = folder
+                .map(|folder| kit::spoken("folder", folder.clone(), kit::quiet_name(folder, cx)));
             let state = state.map(|(tone, state)| kit::status("state", tone, state, cx).wraps());
             let text = row(called.clone()).children(folder).children(state);
-            let size = said("size", size.map(format::exact_bytes).unwrap_or_default())
-                .flex_none()
-                .text_color(colors.quiet);
+            let size = kit::quiet_line(
+                "size",
+                size.map(format::exact_bytes).unwrap_or_default(),
+                cx,
+            );
             let space = resource.and_then(|volume| screens::volume::space(volume, cx));
             let grow = resource.and_then(|one| self.grow(one, called.clone(), cx));
             let id = volume.id;
-            let name = Some(volume_words::named(volume_words::TAKE, &called));
+            let label = volume_words::named(volume_words::TAKE, &called);
+            let name = Some(
+                unavailable
+                    .as_ref()
+                    .map_or_else(|| label.clone(), |why| words::disabled(&label, why)),
+            );
             let take = cx.listener(move |this, _, window, cx| {
                 let taken = (id, shown.clone());
                 this.service
                     .update(cx, |service, cx| service.take_volume(taken, window, cx));
             });
-            let take = kit::action("take", volume_words::TAKE, name, enabled, take);
+            let take = kit::action(
+                "take",
+                volume_words::TAKE,
+                name,
+                unavailable.is_none(),
+                take,
+            );
             let mut actions: Vec<_> = grow.into_iter().collect();
             actions.push(take.into_any_element());
-            div()
-                .id(ElementId::named_usize("volume", index))
+            kit::column(("volume", index), kit::Gap::Small)
+                .test_support()
                 .role(Role::ListItem)
-                .flex()
-                .flex_col()
-                .gap(kit::points(8.))
-                .child(headed(Kind::Volume, text, size, cx))
+                .child(headed("volume-heading", Kind::Volume, text, size, cx))
                 .children(space)
                 .child(kit::row("actions", actions))
+                .when_some(self.volume_focus.get(&id), |row, focus| {
+                    row.track_focus(focus)
+                })
+                .a11y_disabled(false)
                 .into_any_element()
         });
         let rows: Vec<_> = rows.collect();
@@ -736,14 +603,11 @@ impl ServicePanel {
             };
             self.unread("volumes-unread", words::VOLUMES_UNREAD, reload, cx)
         });
-        let content = div()
-            .flex()
-            .flex_col()
-            .gap(kit::points(8.))
+        let content = kit::column("volume-settings", kit::Gap::Small)
             .children(rows)
             .children(unread)
             .children(adding);
-        Some(kit::wide_section("volumes", words::VOLUMES, content, cx).into_any_element())
+        Some(content.into_any_element())
     }
 
     /// Whether members see it on their dashboard, for who chooses that, and
@@ -751,10 +615,10 @@ impl ServicePanel {
     fn members(&self, cx: &App) -> (bool, Option<AnyElement>) {
         let tile = self.service.read(cx).tile().clone();
         let reported = tile.read(cx).is_reported(cx);
-        let part = tile.read(cx).is_offered(cx).then(|| {
-            let content = div().text_size(kit::points(14.)).child(tile);
-            kit::wide_section("members", apps::MEMBERS_SECTION, content, cx).into_any_element()
-        });
+        let part = tile
+            .read(cx)
+            .is_offered(cx)
+            .then(|| tile.into_any_element());
         (reported, part)
     }
 
@@ -781,30 +645,81 @@ impl ServicePanel {
             };
             screens::volume::grow(subject, window, cx);
         };
-        let enabled = self.service.read(cx).signed_in(cx);
+        let unavailable = self.change_unavailable.map(str::to_owned).or_else(|| {
+            (!self.may_change_now(cx)).then(|| errors::SERVICE_CHANGE_FOR_ADMINS.what.into())
+        });
         let id = ElementId::Name(format!("grow-{id}").into());
-        let button = kit::action(id, space_words::GROW, Some(label), enabled, grow);
+        let name = unavailable
+            .as_ref()
+            .map_or_else(|| label.clone(), |why| words::disabled(&label, why));
+        let button = kit::action(
+            id,
+            space_words::GROW,
+            Some(name),
+            unavailable.is_none(),
+            grow,
+        );
         Some(button.into_any_element())
     }
 
-    /// Whether a volume of the service fills up. Then it comes first.
-    fn filling(&self, service: &ServiceResource, cx: &App) -> bool {
-        let volumes = self.volumes.as_ref();
-        let read = volumes.and_then(|volumes| volumes.read(cx).state().items());
-        facts::filling(&facts::volumes(service, read))
+    fn volume_warning(&self, service: &ServiceResource, cx: &Context<Self>) -> Option<AnyElement> {
+        let read = self
+            .volumes
+            .as_ref()
+            .and_then(|volumes| volumes.read(cx).state().items());
+        let volumes = facts::volumes(service, read);
+        let volume = facts::filling(&volumes)?;
+        let id = volume.id;
+        let action = kit::action(
+            "view-volume",
+            words::VIEW_VOLUME,
+            Some(volume_words::named(
+                words::VIEW_VOLUME,
+                &words::volume(volume),
+            )),
+            true,
+            cx.listener(move |this, _, window, cx| {
+                this.activate(Tab::Settings, window, cx);
+                this.change_setting(4, window, cx);
+                if let Some(focus) = this.volume_focus.get(&id).cloned() {
+                    window.defer(cx, move |window, cx| window.focus(&focus, cx));
+                }
+            }),
+        );
+        Some(
+            kit::line("volume-alert", kit::Gap::Small)
+                .justify_between()
+                .child(
+                    kit::status("volume-warning", Tone::Warning, words::VOLUME_WARNING, cx).wraps(),
+                )
+                .child(action)
+                .into_any_element(),
+        )
     }
 
-    fn actions(&self, service: &ServiceResource, cx: &Context<Self>) -> AnyElement {
-        let enabled = service.state != PermanentState::Deleting;
-        let toggle: Act = |this, window, cx| {
-            this.changing = !this.changing;
-            this.change_button = window.focused(cx);
-            cx.notify();
-        };
-        let remove: Act = |this, window, cx| {
-            this.service
-                .update(cx, |service, cx| service.remove(window, cx))
-        };
+    fn setting_change(
+        &self,
+        id: impl Into<ElementId>,
+        name: &'static str,
+        service: &ServiceResource,
+        change: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let why = self.edit_refusal(service, cx);
+        kit::button_of(
+            id,
+            words::CHANGE,
+            kit::ButtonKind::Quiet,
+            why.as_deref()
+                .map_or(kit::ButtonState::Ready, kit::ButtonState::Off),
+            cx.listener(move |this, _, window, cx| change(this, window, cx)),
+        )
+        .named(Some(name.into()))
+        .quiet_text(cx)
+        .into_any_element()
+    }
+
+    fn run_actions(&self, service: &ServiceResource, cx: &Context<Self>) -> AnyElement {
         let stop_or_start: Act = |this, window, cx| {
             this.service
                 .update(cx, |service, cx| service.stop_or_start(window, cx))
@@ -813,23 +728,20 @@ impl ServicePanel {
             this.service
                 .update(cx, |service, cx| service.restart(window, cx))
         };
-        let act = |id, label, act| self.act(id, label, enabled, act, cx);
-        let change = act("change", words::CHANGE, toggle);
-        let remove = act("remove", list_words::REMOVE, remove);
-        // Stop and Start are one button, so that the focus stays on it when
-        // its word changes.
-        let stop_or_start = |label| act("stop-or-start", label, stop_or_start);
-        let actions = match services::rest(service) {
-            None => vec![
-                change,
-                act("restart", list_words::RESTART, restart),
-                stop_or_start(list_words::STOP),
-                remove,
-            ],
-            // Nothing runs that a restart could replace.
-            Some(_) => vec![stop_or_start(list_words::START), change, remove],
+        let (label, restart_button) = if services::rest(service).is_some() {
+            (list_words::START, None)
+        } else {
+            (
+                list_words::STOP,
+                Some(self.edit_action("restart", list_words::RESTART, service, restart, cx)),
+            )
         };
-        kit::row("actions", actions).into_any_element()
+        let start = self.edit_action("stop-or-start", label, service, stop_or_start, cx);
+        kit::row(
+            "run-actions",
+            restart_button.into_iter().chain([start]).collect(),
+        )
+        .into_any_element()
     }
 
     /// Hides what can be changed. The dialog that opens now gives the focus
@@ -843,33 +755,22 @@ impl ServicePanel {
 
     /// What can be changed, with how it is now.
     fn changes(&self, service: &ServiceResource, cx: &Context<Self>) -> Option<AnyElement> {
-        if !self.changing || service.state == PermanentState::Deleting {
+        if !self.changing
+            || service.state == PermanentState::Deleting
+            || self.managed_on_canvas(service).is_some()
+        {
             return None;
         }
-        let colors = colors(cx);
-        let tile = hsla(kit::palette(cx).tile);
+        let unavailable = self.edit_refusal(service, cx);
+        let disabled = unavailable.is_some();
         let config = &service.spec.workload.config;
         let several = config.containers.len() > 1;
         let change = |what: String, now: String| {
-            let name = format!("{what}. {now}");
-            let surface = div()
-                .flex()
-                .flex_col()
-                .gap(kit::points(4.))
-                .px(kit::points(12.))
-                .py(kit::points(8.))
-                .border_1()
-                .border_color(gpui_kit::transparent_black())
-                .rounded(px(8.))
-                .hover(|this| this.bg(tile))
-                .child(what)
-                .child(
-                    div()
-                        .text_size(kit::points(12.))
-                        .text_color(colors.quiet)
-                        .child(now),
-                );
-            (name, surface)
+            let mut name = format!("{what}. {now}");
+            if let Some(why) = &unavailable {
+                name = format!("{}. {why}", name.trim_end_matches('.'));
+            }
+            (name, detail_panel::detail_choice(what, now, disabled, cx))
         };
         let needs = services::needs(&service.spec);
         let (name, surface) = change(
@@ -877,18 +778,24 @@ impl ServicePanel {
             words::size_now(config.replicas, (needs.cpu_millicores, needs.memory_bytes)),
         );
         let press = cx.listener(|this: &mut Self, _: &ClickEvent, window, cx| {
+            if this.change_unavailable.is_some() {
+                return;
+            }
             this.chosen(window, cx);
             this.service
                 .update(cx, |service, cx| service.change_size(window, cx));
             cx.notify();
         });
-        let size = kit::pressable("change-size", name, surface, press);
+        let size = kit::pressable("change-size", name, surface, press).disabled(disabled);
         let containers = config.containers.iter().enumerate().map(|(index, one)| {
             let (name, surface) = change(
                 words::container_change(&one.name, several),
                 list_words::container_row(one),
             );
             let press = cx.listener(move |this: &mut Self, _: &ClickEvent, window, cx| {
+                if this.change_unavailable.is_some() {
+                    return;
+                }
                 this.chosen(window, cx);
                 this.service.update(cx, |service, cx| {
                     service.change_container(index, window, cx);
@@ -896,22 +803,24 @@ impl ServicePanel {
                 cx.notify();
             });
             let id = ElementId::Name(format!("change-container-{index}").into());
-            kit::pressable(id, name, surface, press)
+            kit::pressable(id, name, surface, press).disabled(disabled)
         });
         let (name, surface) = change(
             form::INTERNET.into(),
             form::internet(services::internet(&service.spec)).into(),
         );
         let press = cx.listener(|this: &mut Self, _: &ClickEvent, window, cx| {
+            if this.change_unavailable.is_some() {
+                return;
+            }
             this.chosen(window, cx);
             this.service
                 .update(cx, |service, cx| service.change_internet(window, cx));
             cx.notify();
         });
-        let internet = kit::pressable("change-internet", name, surface, press);
+        let internet = kit::pressable("change-internet", name, surface, press).disabled(disabled);
         let choices = self
             .surface("change-choices", cx)
-            .p(kit::points(4.))
             .child(size)
             .children(containers.collect::<Vec<_>>())
             .child(internet);
@@ -920,7 +829,6 @@ impl ServicePanel {
 
     /// What only a few people need. [`kit::technical_in`] keeps it closed.
     fn technical(&self, service: &ServiceResource, cx: &Context<Self>) -> AnyElement {
-        let enabled = service.state != PermanentState::Deleting;
         let edit: Act = |this, window, cx| {
             this.service
                 .update(cx, |service, cx| service.edit_as_json(window, cx))
@@ -930,14 +838,10 @@ impl ServicePanel {
                 .update(cx, |service, cx| service.manage(window, cx))
         };
         let actions = vec![
-            self.act("edit-json", shared::EDIT_JSON, enabled, edit, cx),
-            self.act("manage", shared::MANAGE, enabled, manage, cx),
+            self.edit_action("edit-json", shared::EDIT_JSON, service, edit, cx),
+            self.edit_action("manage", shared::MANAGE, service, manage, cx),
         ];
-        div()
-            .flex()
-            .flex_col()
-            .gap(kit::points(16.))
-            .text_size(kit::points(12.))
+        kit::column("technical-settings", kit::Gap::Group)
             .child(kit::fields(
                 "service-fields",
                 list_words::details(service),
@@ -948,265 +852,395 @@ impl ServicePanel {
     }
 
     /// What the cluster says of the service that no other part does.
-    fn conditions(
+    pub(super) fn conditions(
         &self,
         service: &ServiceResource,
         copies: &[Copy],
         cx: &App,
     ) -> Option<AnyElement> {
         let text = list_words::other_conditions(service, copies)?;
-        let text = kit::paragraphs("text", vec![text], cx);
-        let card = self
-            .surface("conditions", cx)
-            .p(kit::points(12.))
-            .child(text);
-        Some(card.into_any_element())
+        Some(kit::paragraphs("conditions", vec![text], cx).into_any_element())
     }
 
-    /// The panel's own head, beside a canvas. A screen has its title above.
+    /// The name, standing and controls share the panel's heading.
     pub(super) fn head(
         &self,
         known: Option<(&ServiceResource, &[Copy])>,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let name = known.map(|(service, _)| service.spec.name.clone());
-        div()
-            .flex_none()
-            .flex()
-            .items_start()
-            .gap(kit::points(12.))
-            .px(kit::points(16.))
-            .pt(kit::points(16.))
-            .pb(kit::points(16.))
-            .child(kit::symbol_tile(Symbol::Kind(Kind::Service), cx))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(kit::points(4.))
-                    .children(name.map(|name| {
-                        let name = SharedString::from(name);
-                        div()
-                            .id("name")
-                            .role(Role::Heading)
-                            .aria_level(2)
-                            .aria_label(name.clone())
-                            .truncate()
-                            .text_size(kit::points(20.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(name)
-                    }))
-                    .children(
-                        known.map(|(service, copies)| self.glance(service, copies, false, cx)),
-                    ),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .child(kit::icon_button(
-                        "own-screen",
-                        Icon::Maximize,
-                        words::OWN_SCREEN,
-                        true,
-                        &self.buttons[0],
-                        cx.listener(|this, _, window, cx| {
-                            let (organisation, project, id) = this.place;
-                            let to = Route::Service(organisation, project, id);
-                            (this.navigate.clone())(to, window, cx);
-                        }),
-                    ))
-                    .child(kit::icon_button(
-                        "close",
-                        Icon::Close,
-                        words::CLOSE,
-                        true,
-                        &self.buttons[1],
-                        cx.listener(|this, _, window, cx| this.close(window, cx)),
-                    )),
-            )
-            .into_any_element()
-    }
-
-    fn beside(
-        &self,
-        content: Loaded,
-        technical: Option<AnyElement>,
         low: bool,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let mut name = SharedString::from(list_words::PANEL);
-        let (head, body, foot) = match content {
-            Loaded::Not(state) => (self.head(None, cx), vec![state], None),
-            Loaded::Service(service, copies) => {
-                name = service.spec.name.clone().into();
-                let mut body = vec![];
-                // Someone may have come for what a member reported.
-                let (reported, members) = self.members(cx);
-                let (first, later) = if reported {
-                    (members, None)
-                } else {
-                    (None, members)
-                };
-                body.extend(first);
-                body.extend(self.conditions(&service, &copies, cx));
-                let (first, last) = match self.filling(&service, cx) {
-                    true => (self.volumes(&service, cx), None),
-                    false => (None, self.volumes(&service, cx)),
-                };
-                body.extend(first);
-                body.push(self.usage(&service, cx));
-                body.push(self.copies(&service, &copies, cx));
-                body.extend(self.last_error(&copies, cx));
-                body.push(self.addresses(&service, cx));
-                body.extend(later);
-                body.extend(last);
-                body.extend(self.secrets(&service, cx));
-                body.extend(technical);
-                let foot = div()
-                    .flex_none()
-                    .flex()
-                    .flex_col()
-                    .gap(kit::points(16.))
-                    .p(kit::points(16.))
-                    .border_t_1()
-                    .border_color(hsla(kit::palette(cx).edge))
-                    .children(self.changes(&service, cx))
-                    .child(self.actions(&service, cx));
-                (self.head(Some((&service, &copies)), cx), body, Some(foot))
-            }
-        };
-        let switch = foot.as_ref().map(|_| self.switch_row(cx));
-        self.beside_frame(name, cx)
-            .map(|panel| {
-                let body = div()
-                    .px(kit::points(16.))
-                    .pb(kit::points(24.))
-                    .child(div().flex().flex_col().gap(kit::points(24.)).children(body));
-                if low {
-                    // There is no room for anything that stays in its place.
-                    let whole = div()
-                        .child(head)
-                        .children(switch)
-                        .child(body)
-                        .children(foot);
-                    return panel.child(kit::scrolling("panel-body", whole));
-                }
-                panel
-                    .child(head)
-                    .children(switch)
-                    .child(kit::scrolling("panel-body", body))
-                    .children(foot)
+        let compact = low;
+        // The last confirmed name stays while the service is read again, and
+        // the service's own screen always has a heading.
+        let name = known
+            .map(|(service, _)| service.spec.name.clone())
+            .or_else(|| {
+                self.service
+                    .read(cx)
+                    .service()
+                    .read(cx)
+                    .detail_name(cx)
+                    .map(str::to_owned)
             })
-            .into_any_element()
+            .or_else(|| self.beside.is_none().then(|| list_words::PANEL.to_owned()));
+        let title = name.map(|name| (Kind::Service, SharedString::from(name)));
+        let standing = known.map(|(service, copies)| {
+            let (tone, state, _) = list_words::standing_with(service, copies.to_vec());
+            if compact && self.tab == Tab::Logs {
+                kit::announcement("service-standing", state).into_any_element()
+            } else {
+                kit::status("service-standing", tone, state, cx).into_any_element()
+            }
+        });
+        let mut actions = Vec::new();
+        if self.beside.is_some() {
+            actions.push(
+                kit::icon_button_sized(
+                    "own-screen",
+                    Icon::Maximize,
+                    words::OWN_SCREEN,
+                    true,
+                    &self.buttons[0],
+                    compact,
+                    cx.listener(|this, _, window, cx| {
+                        let (organisation, project, id) = this.place;
+                        let to = Route::Service(organisation, project, id);
+                        (this.navigate.clone())(to, window, cx);
+                    }),
+                )
+                .into_any_element(),
+            );
+        }
+        actions.push(
+            kit::icon_button_sized(
+                "close",
+                Icon::Close,
+                words::CLOSE,
+                true,
+                &self.buttons[1],
+                compact,
+                cx.listener(|this, _, window, cx| this.close(window, cx)),
+            )
+            .into_any_element(),
+        );
+        detail_panel::detail_heading(
+            if self.beside.is_some() {
+                "name"
+            } else {
+                "screen-title"
+            },
+            title,
+            standing,
+            actions,
+            compact,
+            cx,
+        )
+        .into_any_element()
     }
 
-    pub(super) fn beside_frame(
+    fn frame(
         &self,
         name: SharedString,
+        window: &Window,
         cx: &Context<Self>,
-    ) -> impl IntoElement + gpui_kit::ParentElement {
-        div()
-            .id("service-panel")
-            .test_support()
-            .role(Role::Complementary)
-            .aria_label(name)
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                if event.keystroke.key == "escape" {
-                    cx.stop_propagation();
-                    this.close(window, cx);
-                }
-            }))
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(hsla(kit::palette(cx).grouped))
-            .text_color(colors(cx).ink)
-            .text_size(kit::points(14.))
+    ) -> impl ParentElement + IntoElement {
+        detail_panel::detail_surface(
+            self.beside.is_some() && !kit::is_narrow(window, cx),
+            self.scrolls_with_page(kit::is_low(window, cx)),
+            cx,
+        )
+        .id("service-panel")
+        .test_support()
+        .role(if self.beside.is_some() {
+            Role::Complementary
+        } else {
+            Role::Group
+        })
+        .aria_label(name)
+        .track_focus(&self.focus)
+        .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+            if event.keystroke.key == "escape" && this.beside.is_some() {
+                cx.stop_propagation();
+                this.close(window, cx);
+            }
+        }))
     }
 
-    pub(super) fn switch_row(&self, cx: &Context<Self>) -> Div {
-        div()
-            .flex_none()
-            .pb(kit::points(8.))
-            .when(self.beside.is_some(), |row| row.px(kit::points(16.)))
-            .child(self.log_switch(cx))
+    /// Whether the service's own screen scrolls as a whole. The logs and the
+    /// settings keep their own scroll area, and so does every tab with room.
+    fn scrolls_with_page(&self, low: bool) -> bool {
+        low && self.beside.is_none() && !matches!(self.tab, Tab::Logs | Tab::Settings)
     }
 
-    /// The panel as a screen: what runs beside where it is reached, or one
-    /// below the other when there is no room.
-    fn screen(
+    fn managed_deployment(&self, service: &ServiceResource) -> Option<AnyElement> {
+        let why = self
+            .managed_on_canvas(service)
+            .or_else(|| list_words::managed(service).into_iter().next())?;
+        let button = self.take_over.clone().map(|take_over| {
+            let label = crate::project_canvas::text::TAKE_OVER;
+            let refusal = (service.state == PermanentState::Deleting)
+                .then_some(words::REMOVING)
+                .or(self.change_unavailable);
+            kit::action(
+                "take-over",
+                label,
+                refusal.map(|why| words::disabled(label, why)),
+                refusal.is_none(),
+                move |_, window, cx| take_over(window, cx),
+            )
+        });
+        Some(
+            kit::column("managed-panel", kit::Gap::Small)
+                .child(said("managed-deployment", why))
+                .children(button)
+                .into_any_element(),
+        )
+    }
+
+    fn deployments(
         &self,
-        content: Loaded,
-        technical: Option<AnyElement>,
+        service: &ServiceResource,
+        copies: &[Copy],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let has_trouble = super::model::deployments::trouble(service, copies).is_some();
+        let conditions = (!has_trouble)
+            .then(|| self.conditions(service, copies, cx))
+            .flatten();
+        let (reported, members) = self.members(cx);
+        let history = self.history(service, window, cx);
+        let copies_section = kit::column("copies", kit::Gap::Small)
+            .child(kit::card_title(words::COPIES))
+            .child(self.copy_rows(service, copies, cx))
+            .into_any_element();
+        let lower = if copies
+            .iter()
+            .any(|copy| copy.stopped || copy.state != CopyState::Healthy)
+        {
+            [copies_section, history]
+        } else {
+            [history, copies_section]
+        };
+        let stopped = services::rest(service).and_then(words::since);
+        kit::column("deployments-pane", kit::Gap::Small)
+            .child(kit::announcement(
+                "deployment-status",
+                list_words::status_of(service, copies),
+            ))
+            .children(stopped.map(|text| kit::quiet_line("stopped-since", text, cx)))
+            .children(self.volume_warning(service, cx))
+            .children(conditions)
+            .children(reported.then_some(members).flatten())
+            .children(self.managed_deployment(service))
+            .child(self.address_rows(service, Some(copies), cx))
+            .child(self.active_version(service, copies, window, cx))
+            .children(lower)
+            .into_any_element()
+    }
+
+    fn change_setting(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.setting = index;
+        let scroll = &self.settings_scroll;
+        let low = kit::is_low(window, cx);
+        let item = index + usize::from(low);
+        scroll.scroll_to_top_of_item(item);
+        let heading = self.settings[index].clone();
+        window.defer(cx, move |window, cx| {
+            window.focus(&heading, cx);
+        });
+        window.refresh();
+        cx.notify();
+    }
+
+    fn settings(
+        &self,
+        service: &ServiceResource,
+        copies: &[Copy],
+        narrow: bool,
+        low: bool,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let (service, copies) = match content {
-            Loaded::Not(state) => return state,
-            Loaded::Service(service, copies) => (service, copies),
-        };
-        let column = |share: f32, parts: Vec<AnyElement>| {
-            div()
-                .flex_grow(share)
-                .flex_shrink(1.)
-                .flex_basis(kit::points(COLUMN))
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(kit::points(32.))
-                .children(parts)
-        };
-        let mut runs = vec![self.usage(&service, cx), self.copies(&service, &copies, cx)];
-        runs.extend(self.last_error(&copies, cx));
-        let (reported, mut members) = self.members(cx);
-        let mut reached = vec![];
-        if reported {
-            reached.extend(members.take());
-        }
-        let mut volumes = self.volumes(&service, cx);
-        // What asks for a look comes first.
-        if self.filling(&service, cx) {
-            reached.extend(volumes.take());
-        }
-        reached.push(self.addresses(&service, cx));
-        reached.extend(members);
-        reached.extend(volumes);
-        reached.extend(self.secrets(&service, cx));
-        div()
-            .id("service-panel")
-            .test_support()
-            .flex()
-            .flex_col()
-            .gap(kit::points(32.))
-            .max_w(kit::points(1100.))
-            .text_size(kit::points(14.))
-            .child(self.switch_row(cx))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .justify_between()
-                    .gap(kit::points(16.))
-                    .child(self.glance(&service, &copies, true, cx))
-                    .child(self.actions(&service, cx)),
+        let config = &service.spec.workload.config;
+        let images = config
+            .containers
+            .iter()
+            .enumerate()
+            .map(|(index, container)| {
+                let label = if config.containers.len() > 1 {
+                    container.name.as_str()
+                } else {
+                    ""
+                };
+                let image = words::deployment_names_for_image(&container.image);
+                kit::SettingRow::new(("container-image", index), label, image)
+            })
+            .collect();
+        let edit_image = self.setting_change(
+            "edit-image",
+            "Change image",
+            service,
+            |this, window, cx| {
+                this.service
+                    .update(cx, |service, cx| service.edit_as_json(window, cx));
+            },
+            cx,
+        );
+        let edit_size = self.setting_change(
+            "change",
+            "Change size",
+            service,
+            |this, window, cx| {
+                this.changing = !this.changing;
+                this.change_button = window.focused(cx);
+                cx.notify();
+            },
+            cx,
+        );
+        let edit_health = |index| {
+            self.setting_change(
+                ("edit-health", index),
+                words::EDIT_HEALTH,
+                service,
+                move |this, window, cx| {
+                    this.service.update(cx, |service, cx| {
+                        service.change_container(index, window, cx)
+                    })
+                },
+                cx,
             )
-            .children(self.changes(&service, cx))
-            .children(self.conditions(&service, &copies, cx))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_start()
-                    .gap(kit::points(32.))
-                    .child(column(2., runs))
-                    .child(column(1., reached)),
-            )
-            .children(technical)
-            .into_any_element()
+        };
+        let one_container = config.containers.len() == 1;
+        let health = config
+            .containers
+            .iter()
+            .enumerate()
+            .map(|(index, container)| {
+                let check = container.health_check.as_ref().and_then(Option::as_ref);
+                let name = if config.containers.len() > 1 {
+                    Some(container.name.clone())
+                } else {
+                    None
+                };
+                let check =
+                    check.map_or_else(|| words::NO_HEALTH_CHECK.into(), words::health_check);
+                kit::column(("container-health", index), kit::Gap::Small)
+                    .children(name.map(|name| said("container", name)))
+                    .child(said("health-check", check))
+                    .children((!one_container).then(|| edit_health(index)))
+            });
+
+        let tech = kit::technical_in(
+            "technical",
+            TECHNICAL.to_owned(),
+            self.technical.clone(),
+            self.technical(service, cx),
+            cx,
+        );
+        let remove = self.edit_action(
+            "remove",
+            list_words::REMOVE,
+            service,
+            |this, window, cx| {
+                let thing = crate::project_canvas::map::Thing::Service(this.place.2);
+                if !screens::change_dialog::open_canvas_removal(thing, window, cx) {
+                    this.service
+                        .update(cx, |service, cx| service.remove(window, cx));
+                }
+            },
+            cx,
+        );
+        let sections: [AnyElement; super::SETTINGS] = [
+            kit::column("image-settings", kit::Gap::Small)
+                .child(kit::setting_rows("images", "Container images", images, cx).in_panel())
+                .into_any_element(),
+            self.address_rows(service, None, cx),
+            kit::column("size-settings", kit::Gap::Small)
+                .children(
+                    self.managed_on_canvas(service)
+                        .map(|why| kit::paragraphs("managed-reason", vec![why], cx)),
+                )
+                .children(self.changes(service, cx))
+                .child(self.limits(service, cx))
+                .into_any_element(),
+            kit::column("health-settings", kit::Gap::Small)
+                .children(health)
+                .into_any_element(),
+            kit::column("volume-section", kit::Gap::Small)
+                .children(self.volumes(service, cx))
+                .into_any_element(),
+            div().children(self.members(cx).1).into_any_element(),
+            tech.into_any_element(),
+            kit::column("running-settings", kit::Gap::Small)
+                .child(self.run_actions(service, cx))
+                .child(self.glance(service, copies, cx))
+                .into_any_element(),
+            remove,
+        ];
+        let actions = [
+            Some(edit_image),
+            None,
+            Some(edit_size),
+            one_container.then(|| edit_health(0)),
+            None,
+            None,
+            None,
+            None,
+            None,
+        ];
+        let weak = cx.weak_entity();
+        let menu = kit::panel_navigation::index(
+            words::SETTINGS_INDEX,
+            words::SETTING_NAMES,
+            self.setting,
+            narrow || low,
+            move |index, window, cx| {
+                let _ = weak.update(cx, |this, cx| this.change_setting(index, window, cx));
+            },
+            cx,
+        );
+        let (inline, beside) = if low {
+            (Some(menu), None)
+        } else {
+            (None, Some(menu))
+        };
+        let items = sections
+            .into_iter()
+            .zip(words::SETTING_NAMES)
+            .zip(actions)
+            .enumerate()
+            .map(|(index, ((section, title), action))| {
+                kit::panel_navigation::detail_setting(
+                    index,
+                    (index != 6).then_some(title),
+                    &self.settings[index],
+                    action,
+                    section,
+                )
+                .into_any_element()
+            });
+        let panel = cx.weak_entity();
+        let body =
+            kit::panel_navigation::detail_settings_scroll(inline, items, &self.settings_scroll);
+        let body = kit::indexed_scroll(body, &self.settings_scroll).on_scroll(move |window, cx| {
+            let panel = panel.clone();
+            window.defer(cx, move |_, cx| {
+                let _ = panel.update(cx, |panel, cx| {
+                    let scroll = &panel.settings_scroll;
+                    let end = scroll.max_offset().y;
+                    let current = if end > Default::default() && scroll.offset().y <= -end {
+                        super::SETTINGS - 1
+                    } else {
+                        scroll.top_item().saturating_sub(usize::from(low))
+                    };
+                    if panel.setting != current {
+                        panel.setting = current;
+                        cx.notify();
+                    }
+                });
+            });
+        });
+        kit::panel_navigation::detail_settings_layout(beside, body, narrow).into_any_element()
     }
 
     /// The service as read, or what to say while it is not.
@@ -1241,8 +1275,9 @@ enum Loaded {
     Not(AnyElement),
 }
 
-fn hsla(Rgb(color): Rgb) -> Hsla {
-    gpui_kit::rgb(color).into()
+fn limit_row(id: &'static str, name: &'static str, value: String) -> kit::SettingRow {
+    let spoken = format!("{name}: {value}");
+    kit::SettingRow::new(id, name, value).spoken_label(spoken)
 }
 
 /// Text that is also read out. Plain text is not.
@@ -1257,13 +1292,8 @@ pub(super) fn said(id: impl Into<ElementId>, text: impl Into<SharedString>) -> S
 
 /// The text of a row: its main line, with what is said below it to come.
 pub(super) fn row(main: String) -> Stateful<Div> {
-    div()
-        .id("text")
+    kit::column("text", kit::Gap::None)
         .flex_1()
-        .min_w_0()
-        .flex()
-        .flex_col()
-        .gap(kit::points(4.))
         .child(said("main", main).truncate())
 }
 
@@ -1275,18 +1305,21 @@ fn ended(
     end: impl IntoElement,
     cx: &App,
 ) -> AnyElement {
-    headed(kind, text, end, cx)
-        .id(id)
+    headed(id, kind, text, end, cx)
+        .test_support()
         .role(Role::ListItem)
         .into_any_element()
 }
 
 /// The same, for a row that has more below it.
-fn headed(kind: Kind, text: impl IntoElement, end: impl IntoElement, cx: &App) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap(kit::points(12.))
+fn headed(
+    id: impl Into<ElementId>,
+    kind: Kind,
+    text: impl IntoElement,
+    end: impl IntoElement,
+    cx: &App,
+) -> Stateful<Div> {
+    kit::line(id, kit::Gap::Related)
         .child(kit::symbol_tile(Symbol::Kind(kind), cx))
         .child(text)
         .child(end)
@@ -1294,31 +1327,117 @@ fn headed(kind: Kind, text: impl IntoElement, end: impl IntoElement, cx: &App) -
 
 impl Render for ServicePanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.showing_logs(cx) {
-            return self.logs_frame(window, cx);
+        let narrow = kit::is_narrow(window, cx);
+        let low = kit::is_low(window, cx);
+        let outer_scroll = self.scrolls_with_page(low);
+        if self.tab == Tab::Deployments {
+            self.versions.update(cx, |versions, cx| versions.seen(cx));
         }
-        if let Some((_, usage, _)) = &self.usage {
-            usage.update(cx, |live, cx| live.seen(cx));
-            // Its observer does not run for a read that starts while this is
-            // drawn, and what was read before may be hours old.
-            if matches!(usage.read(cx).state(), LiveState::Loading) {
-                self.used = None;
+        if self.tab == Tab::Metrics {
+            if let Some((_, usage, _)) = &self.usage {
+                usage.update(cx, |live, cx| live.seen(cx));
+                if usage.read(cx).state().is_loading() {
+                    self.used = None;
+                }
             }
         }
-        let content = self.content(cx);
-        let technical = match &content {
-            Loaded::Service(service, _) => Some(self.technical(service, cx)),
-            Loaded::Not(_) => None,
-        };
-        let technical = technical.map(|details| {
-            let name = TECHNICAL.to_owned();
-            kit::technical_in("technical", name, self.technical.clone(), details, cx)
-                .into_any_element()
-        });
-        if self.beside.is_some() {
-            self.beside(content, technical, kit::is_low(window, cx), cx)
-        } else {
-            self.screen(content, technical, cx)
+        if self.tab == Tab::Variables && self.databases.is_none() {
+            let (org, project, _) = self.place;
+            let db = live::databases(org, project, cx);
+            let observing = cx.observe(&db, |_, _, cx| cx.notify());
+            self.databases = Some((db, observing));
         }
+        let content = self.content(cx);
+        let Loaded::Service(service, copies) = content else {
+            let Loaded::Not(state) = content else {
+                unreachable!()
+            };
+            return self
+                .frame(list_words::PANEL.into(), window, cx)
+                .child(self.head(None, low, cx))
+                .child(kit::scrolling(
+                    "panel-body",
+                    detail_panel::detail_content(state),
+                ))
+                .into_any_element();
+        };
+        if self.beside.is_none() && self.members.is_none() {
+            let (org, project, _) = self.place;
+            let members = live::project_members(org, project, cx);
+            self._observing
+                .push(cx.observe(&members, |_, _, cx| cx.notify()));
+            self.members = Some(members);
+        }
+        if self.tab == Tab::Logs && self.logs.is_none() {
+            self.start_logs(window, cx);
+        }
+        if matches!(self.tab, Tab::Deployments | Tab::Settings) {
+            let config = &service.spec.workload.config;
+            self.volume_focus.retain(|id, _| {
+                config
+                    .containers
+                    .iter()
+                    .any(|container| container.volumes.iter().any(|volume| volume.id == *id))
+            });
+            for volume in config
+                .containers
+                .iter()
+                .flat_map(|container| &container.volumes)
+            {
+                self.volume_focus
+                    .entry(volume.id)
+                    .or_insert_with(|| cx.focus_handle());
+            }
+        }
+        let body = match self.tab {
+            Tab::Deployments => self.deployments(&service, &copies, window, cx),
+            Tab::Variables => self.variables(&service, cx),
+            Tab::Metrics => self.usage(&service, cx),
+            Tab::Logs => self.logs.as_ref().map_or_else(
+                || said("no-log-reader", words::LOGS_UNAVAILABLE).into_any_element(),
+                |(logs, _)| logs.clone().into_any_element(),
+            ),
+            Tab::Settings => self.settings(&service, &copies, narrow, low, cx),
+        };
+        let panel = cx.weak_entity();
+        let tabs = kit::panel_navigation::tabs(
+            words::TABS,
+            words::TAB_NAMES,
+            self.tab as usize,
+            &self.tabs,
+            if low {
+                kit::TabSpace::Compact
+            } else {
+                kit::TabSpace::Standard
+            },
+            move |index, window, cx| {
+                let _ = panel.update(cx, |this, cx| this.activate(Tab::ALL[index], window, cx));
+            },
+            cx,
+        );
+        let body =
+            detail_panel::active_tab(words::TAB_NAMES[self.tab as usize]).child(match self.tab {
+                Tab::Logs => detail_panel::detail_log(body, low).into_any_element(),
+                Tab::Settings => body,
+                Tab::Deployments if outer_scroll => {
+                    detail_panel::detail_content(body).into_any_element()
+                }
+                Tab::Deployments => kit::scrolling(
+                    ("panel-body", self.tab as usize),
+                    detail_panel::detail_content(body),
+                )
+                .into_any_element(),
+                _ if outer_scroll => detail_panel::detail_content(body).into_any_element(),
+                _ => kit::scrolling(
+                    ("panel-body", self.tab as usize),
+                    detail_panel::detail_content(body),
+                )
+                .into_any_element(),
+            });
+        self.frame(service.spec.name.clone().into(), window, cx)
+            .child(self.head(Some((&service, &copies)), low, cx))
+            .child(tabs)
+            .child(body)
+            .into_any_element()
     }
 }

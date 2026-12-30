@@ -138,6 +138,9 @@ pub(super) enum Request {
         organisation_id: Uuid,
         action: Box<canaverald::member_volumes::Request>,
     },
+    PublicDnsResolvers {
+        nonce: Uuid,
+    },
     NetworkSync {
         nonce: Uuid,
         change: Option<NetworkChange>,
@@ -293,6 +296,12 @@ pub(super) enum Reply {
         controller: NodeActor,
         recipient: SubjectId,
         result: Box<canaverald::member_volumes::Reply>,
+    },
+    PublicDnsResolvers {
+        nonce: Uuid,
+        controller: NodeActor,
+        recipient: SubjectId,
+        resolvers: Vec<std::net::Ipv4Addr>,
     },
     NetworkSync {
         nonce: Uuid,
@@ -1621,6 +1630,7 @@ mod tests {
                 | Request::ProjectEndpoints { .. }
                 | Request::ProjectEndpointsV2 { .. }
                 | Request::Volume { .. }
+                | Request::PublicDnsResolvers { .. }
                 | Request::NetworkSync { .. } => {
                     panic!("unexpected lease request")
                 }
@@ -1826,6 +1836,7 @@ mod tests {
                     | Request::ProjectEndpoints { .. }
                     | Request::ProjectEndpointsV2 { .. }
                     | Request::Volume { .. }
+                    | Request::PublicDnsResolvers { .. }
                     | Request::NetworkSync { .. } => {
                         panic!("placement journal fixture received an executor request")
                     }
@@ -2079,6 +2090,7 @@ mod tests {
                 | Request::ProjectEndpoints { .. }
                 | Request::ProjectEndpointsV2 { .. }
                 | Request::Volume { .. }
+                | Request::PublicDnsResolvers { .. }
                 | Request::NetworkSync { .. } => {
                     panic!("placement journal fixture received an executor request")
                 }
@@ -2354,6 +2366,7 @@ mod tests {
                 | Request::ProjectEndpoints { .. }
                 | Request::ProjectEndpointsV2 { .. }
                 | Request::Volume { .. }
+                | Request::PublicDnsResolvers { .. }
                 | Request::NetworkSync { .. } => {
                     panic!("placement journal fixture received an executor request")
                 }

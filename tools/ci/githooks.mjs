@@ -2,7 +2,9 @@
 // Local Git hooks, installed once per clone with `npm run hooks`.
 // The staged and CI checks share the same file selection and validation.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import {
+  accessSync, closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync,
+} from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir, tmpdir } from 'node:os';
 import { delimiter, join, posix, resolve } from 'node:path';
@@ -40,8 +42,27 @@ const ACTION_CONFIG = ['.github/actionlint.yaml', '.github/actionlint.yml'];
 const WORKFLOW = /^\.github\/workflows\/[^/]+\.ya?ml$/u;
 const RUST_SOURCE = /\.rs$/u;
 
-function git(root, args, options = {}) {
-  return execFileSync('git', args, { cwd: root, env: gitEnv, encoding: 'utf8', maxBuffer: MAX_BUFFER, ...options });
+// Node sometimes never closes a pipe that carries a large input, and then the
+// child waits for its end forever. A file always ends.
+function withInput(input, start) {
+  if (input === undefined) return start('pipe');
+  const directory = mkdtempSync(join(tmpdir(), 'canaveral-input-'));
+  let file;
+  try {
+    const path = join(directory, 'input');
+    writeFileSync(path, input, { mode: 0o600 });
+    file = openSync(path, 'r');
+    return start(file);
+  } finally {
+    if (file !== undefined) closeSync(file);
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+function git(root, args, { input, ...options } = {}) {
+  return withInput(input, stdin => execFileSync('git', args, {
+    cwd: root, env: gitEnv, encoding: 'utf8', maxBuffer: MAX_BUFFER, stdio: [stdin, 'pipe', 'inherit'], ...options,
+  }));
 }
 
 function findTool(name) {
@@ -99,9 +120,9 @@ function eolProblems(root, diff, env, merge) {
 }
 
 function run(command, args, directory, input) {
-  const result = spawnSync(command, args, {
-    cwd: directory, input, encoding: 'utf8', maxBuffer: MAX_BUFFER, timeout: 15_000,
-  });
+  const result = withInput(input, stdin => spawnSync(command, args, {
+    cwd: directory, stdio: [stdin, 'pipe', 'pipe'], encoding: 'utf8', maxBuffer: MAX_BUFFER, timeout: 15_000,
+  }));
   if (result.error) throw result.error;
   return result;
 }

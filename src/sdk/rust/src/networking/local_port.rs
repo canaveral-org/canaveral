@@ -138,7 +138,7 @@ impl LocalPort {
         match target.try_connect().await {
             Ok(stream) => drop(stream.close().await),
             Err(error) if target.place.is_final(&error) => {
-                return Err(LocalPortError::Refused(error))
+                return Err(LocalPortError::Refused(error));
             }
             Err(_) => {}
         }
@@ -167,6 +167,12 @@ impl LocalPort {
     /// The next event, or `None` after [`LocalPortEvent::Ended`].
     pub async fn event(&mut self) -> Option<LocalPortEvent> {
         self.events.recv().await
+    }
+
+    /// Takes an event that has already arrived, such as a failed initial
+    /// probe that was reported before the listener started serving.
+    pub fn try_event(&mut self) -> Option<LocalPortEvent> {
+        self.events.try_recv().ok()
     }
 }
 
@@ -204,12 +210,16 @@ impl Place {
     /// Whether the next connection gets the same refusal.
     fn is_final(&self, error: &Error) -> bool {
         let Error::Api(error) = error else {
-            return false;
+            return matches!(error, Error::InvalidRequest { .. });
         };
         match error.problem.code {
             ErrorCode::Unauthenticated
             | ErrorCode::Forbidden
             | ErrorCode::ClientPortClosed
+            | ErrorCode::ClientDeviceLimit
+            | ErrorCode::ClientDeviceRequired
+            | ErrorCode::ClientDeviceSignIn
+            | ErrorCode::ClientDeviceRevoked
             | ErrorCode::NotFound => true,
             ErrorCode::CapabilityLeaseEnded
             | ErrorCode::CapabilityChannelLost

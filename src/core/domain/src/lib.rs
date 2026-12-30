@@ -37,10 +37,17 @@ pub use apps::{
 };
 pub(crate) use canaveral_domain_cluster as cluster;
 pub use canaveral_domain_cluster::settings;
+mod client_devices;
+mod client_history;
 pub use canaveral_domain_compute::{VmBoot, VmSpec, LINUX_VM_FEATURE};
 pub(crate) use canaveral_domain_environment::*;
 pub(crate) use canaveral_domain_network::{hostname::*, hostname_order::*, ingress::*};
 pub(crate) use canaveral_domain_storage::*;
+pub use client_devices::{ClientDevice, ClientDeviceProof, ClientDeviceRecord, MAX_CLIENT_DEVICES};
+pub use client_history::{
+    ClientHistoryIndex, ClientHistoryPage, ClientHistoryPosition, ClientHistoryPrincipal,
+    ClientHistoryRow, CLIENT_HISTORY_BATCH, CLIENT_HISTORY_CAP, CLIENT_HISTORY_DAYS,
+};
 pub(crate) use cluster_records::*;
 pub(crate) use container::*;
 pub(crate) use store::*;
@@ -104,8 +111,10 @@ pub use canaveral_domain_storage::{
     volume_move_copy_id, volume_object, volume_snapshot_engine_id, volume_snapshot_object,
     Database, DatabaseDisk, DatabaseEngine, DatabasePhase, DatabaseRuntime, DatabaseServer,
     DatabaseSpec, DatabaseState, DatabaseStatus, Model, ModelCopy, ModelFile, ModelProgress,
-    ModelRefusal, ModelReport, ModelSpec, OwnImage, OwnImageFormat, OwnImageSpec, SealedSecret,
-    SealedServiceSecret, Secret, SecretDeliveries, SecretsKeyId, ServiceSecrets, Volume,
+    ModelRefusal, ModelReport, ModelSpec, OldSecretValue, OwnImage, OwnImageFormat, OwnImageSpec,
+    SealedSecret, SealedServiceSecret, Secret, SecretDeliveries, SecretReentry, SecretsKeyChange,
+    SecretsKeyId, SecretsKeyState, SecretsKeyStep, SecretsRotation, SecretsRotationNode,
+    SecretsRotationProblem, SecretsRotationReason, SecretsRotationStatus, ServiceSecrets, Volume,
     VolumeAccess, VolumeCondition, VolumeCopy, VolumeDispatch, VolumeEngineFloor,
     VolumeEngineState, VolumeEvent, VolumeExposure, VolumeMove, VolumeMoveBlock, VolumeMoveFailure,
     VolumeMoveFirstCopy, VolumeMoveJob, VolumeMovePass, VolumeMovePhase, VolumeMovePreview,
@@ -170,9 +179,10 @@ pub use recovery_key::{
     RecoveryKey, RecoveryKeyStatus, MAX_RECOVERY_ROTATIONS, RECOVERY_ROTATION_CONTEXT,
 };
 pub use remote_service::{
-    MoveReason, PlacementTime, RemoteDispatch, RemotePlacement, RemoteProgress, RemoteRefusal,
-    RemoteResult, RemoteVolumeWork, ServiceMove, ServiceMoves, ServiceVolumeCopy, StandIn,
-    WithdrawnSlot,
+    EarlierSettings, HomeTrial, HomeTrialPhase, MoveReason, PlacementTime, RemoteDispatch,
+    RemotePlacement, RemoteProgress, RemoteRefusal, RemoteResult, RemoteVolumeWork, RolloutFailure,
+    ServiceMove, ServiceMoves, ServiceRollout, ServiceVolumeCopy, SettlingCopy, StandIn,
+    StartupTrial, WithdrawnSlot, YieldedCopy,
 };
 pub use service_history::{
     KeptServiceVersion, ServiceChange, ServiceChangeActor, ServiceHistory, ServiceVersion,

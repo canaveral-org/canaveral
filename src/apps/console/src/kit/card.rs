@@ -1,41 +1,35 @@
 //! The surface that the blocks of the canvas and the cards of the map share.
 
-use gpui_kit::{
-    component::ActiveTheme as _, div, prelude::FluentBuilder as _, px, App, Div, Hsla, Styled as _,
-};
+use gpui_kit::{div, App, Div, Hsla, Styled as _};
 
-use super::system::is_lined;
+use super::{look::hsla, measure, palette};
 
 /// The corners of a card, and of a block of the canvas at its full size.
-pub const RADIUS: f32 = 10.;
+pub const RADIUS: f32 = measure::BLOCK_RADIUS;
 
-/// The line around a card. In the dark a plain edge would be lost.
+/// The thin line around a raised surface.
 pub fn edge(cx: &App) -> Hsla {
-    let theme = cx.theme();
-    if is_lined(cx) {
-        theme.border
-    } else if theme.is_dark() {
-        theme.border.blend(theme.input.opacity(0.22))
-    } else {
-        theme.sidebar_accent
-    }
+    hsla(palette(cx).edge)
 }
 
-pub fn surface(cx: &App) -> Div {
-    let theme = cx.theme();
+pub(crate) fn surface(cx: &App) -> Div {
     div()
-        .rounded(px(RADIUS))
+        .rounded(measure::CARD_CORNER)
         .border_1()
         .border_color(edge(cx))
-        .bg(theme.popover)
-        .when(theme.shadow, |this| this.shadow_sm())
+        .bg(hsla(palette(cx).raised))
+}
+
+/// A card with room around all of its content.
+pub(crate) fn padded(cx: &App) -> Div {
+    surface(cx).p(measure::CARD_PADDING)
 }
 
 /// The outline of what is not there yet, or not there now.
-pub fn outline(cx: &App) -> Div {
+pub(crate) fn outline(cx: &App) -> Div {
     div()
-        .rounded(px(RADIUS))
+        .rounded(measure::CARD_CORNER)
         .border_1()
         .border_dashed()
-        .border_color(cx.theme().input.opacity(super::system::faded(0.7, cx)))
+        .border_color(hsla(palette(cx).control_edge))
 }

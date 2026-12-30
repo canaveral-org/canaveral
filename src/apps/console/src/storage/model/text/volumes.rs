@@ -87,22 +87,17 @@ pub fn growing(name: &str, volume: &VolumeResource) -> Vec<String> {
 }
 
 /// Data that someone wants to be rid of may still be in one.
-const SNAPSHOTS_STAY: &str = "Snapshots made of it stay.";
+pub const SNAPSHOTS_STAY: &str = "Snapshots made of it stay.";
 
-/// What the dialog that removes a volume says goes with it, and what does not.
-pub fn removing(name: &str, volume: &VolumeResource) -> Vec<String> {
-    let lost = match Space::of(volume) {
+/// What goes with a volume, including how much it held when last known.
+pub fn removing(volume: &VolumeResource) -> String {
+    match Space::of(volume) {
         Some(space) => format!(
             "It had {} in it when it was last used. All of that is gone for good.",
             format::bytes(space.used)
         ),
         None => "Everything in it is gone for good.".into(),
-    };
-    vec![
-        format!("{name}, {}.", size(volume)),
-        lost,
-        SNAPSHOTS_STAY.into(),
-    ]
+    }
 }
 
 /// The name that the API gives a volume that nobody named: its whole ID,
@@ -156,8 +151,9 @@ pub fn state(volume: &VolumeResource, used: Option<bool>) -> (Tone, String) {
     if volume.state == VolumeState::Deleting {
         return (Tone::Busy, REMOVING.into());
     }
-    let worst = volume.conditions.iter().filter_map(condition);
-    if let Some((_, tone, words)) = worst.max_by_key(|(rank, ..)| *rank) {
+    if let Some((tone, words)) =
+        crate::model::storage_state::worst(volume.conditions.iter().filter_map(condition))
+    {
         return match volumes::room(volume) {
             // Its machine without room is why it cannot grow, and that it is
             // full is what stops its services.
@@ -181,25 +177,48 @@ pub fn state(volume: &VolumeResource, used: Option<bool>) -> (Tone, String) {
 pub const NOT_ATTACHED: &str = "Not attached";
 const REMOVING: &str = "Being removed";
 
-fn condition(condition: &VolumeCondition) -> Option<(u8, Tone, String)> {
+fn condition(
+    condition: &VolumeCondition,
+) -> Option<(crate::model::storage_state::Severity, Tone, String)> {
+    use crate::model::storage_state::Severity::*;
     use VolumeCondition::*;
     let (rank, tone, words) = match condition {
-        AllocationPending => (2, Tone::Busy, "Choosing a machine"),
-        ProvisionPending => (2, Tone::Busy, "Being made"),
-        AttachmentPending => (2, Tone::Busy, "Being attached"),
-        GrowthPending => (2, Tone::Busy, "Growing"),
-        RestorePending => (2, Tone::Busy, "Being filled from a snapshot"),
-        DeletionPending => (3, Tone::Busy, REMOVING),
-        DetachUnconfirmed => (4, Tone::Warning, "Its old machine still holds it"),
-        StaleCopy => (4, Tone::Warning, "An old copy is left on a machine"),
-        NearlyFull => (1, Tone::Warning, NEARLY_FULL),
-        NodeFull => (4, Tone::Warning, MACHINE_FULL),
-        Unavailable => (5, Tone::Danger, "Not available"),
-        EngineRefused => (5, Tone::Danger, "The machine refused it"),
+        AllocationPending => (Changing, Tone::Busy, "Choosing a machine"),
+        ProvisionPending => (Changing, Tone::Busy, "Being made"),
+        AttachmentPending => (Changing, Tone::Busy, "Being attached"),
+        GrowthPending => (Changing, Tone::Busy, "Growing"),
+        RestorePending => (Changing, Tone::Busy, "Being filled from a snapshot"),
+        DeletionPending => (GoingAway, Tone::Busy, REMOVING),
+        DetachUnconfirmed => (
+            NeedsAttention,
+            Tone::Warning,
+            "Its old machine still holds it",
+        ),
+        StaleCopy => (
+            NeedsAttention,
+            Tone::Warning,
+            "An old copy is left on a machine",
+        ),
+        VolumeCondition::NearlyFull => (
+            crate::model::storage_state::Severity::NearlyFull,
+            Tone::Warning,
+            NEARLY_FULL,
+        ),
+        NodeFull => (NeedsAttention, Tone::Warning, MACHINE_FULL),
+        VolumeCondition::Unavailable => (
+            crate::model::storage_state::Severity::Unavailable,
+            Tone::Danger,
+            "Not available",
+        ),
+        EngineRefused => (
+            crate::model::storage_state::Severity::Unavailable,
+            Tone::Danger,
+            "The machine refused it",
+        ),
         // Who manages it says nothing about how it does.
         ManagementDrift => return None,
         // A newer cluster can say more than this Console knows.
-        Unknown(other) => return Some((0, Tone::Idle, format!("Other state ({other})"))),
+        Unknown(other) => return Some((Other, Tone::Idle, format!("Other state ({other})"))),
     };
     Some((rank, tone, words.into()))
 }

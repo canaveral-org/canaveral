@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use canaveral_sdk::types::{CanvasKind, CanvasPlace};
+use serde_json::{json, Value};
 
 use super::map::Thing;
 use crate::canvas::BlockPosition;
@@ -14,6 +15,7 @@ const AT_ONCE: usize = 1_000;
 const EDGE: f32 = 1_000_000.;
 
 type At = BTreeMap<Thing, BlockPosition>;
+type MoveDraft = (CanvasPlace, Vec<(i64, i64)>);
 
 #[derive(Debug, Default)]
 enum Kept {
@@ -34,11 +36,14 @@ struct Move {
     seen: Vec<(i64, i64)>,
     /// It could not be saved at once, so others may have moved it later.
     late: bool,
+    from_draft: bool,
 }
 
 #[derive(Debug, Default)]
 pub struct Places {
     kept: Kept,
+    /// An acknowledged write can be ahead of a list read already in flight.
+    accepted: At,
     moved: BTreeMap<Thing, Move>,
     /// Blocks without a place, which stay where they stand once another one
     /// was moved. Nobody put them there, so any place that someone gives them
@@ -59,15 +64,11 @@ fn thing(place: &CanvasPlace) -> Option<Thing> {
         CanvasKind::Service => Some(Thing::Service(place.id)),
         CanvasKind::Vm => Some(Thing::Vm(place.id)),
         CanvasKind::Volume => Some(Thing::Volume(place.id)),
+        CanvasKind::Database => Some(Thing::Database(place.id)),
+        CanvasKind::Secret => Some(Thing::Secret(place.id)),
         // Not on this canvas yet. It keeps its place in the project.
         _ => None,
     }
-}
-
-/// Whether the project keeps the place of a thing like this. It keeps none of a
-/// secret.
-pub fn is_kept(thing: Thing) -> bool {
-    place(thing, BlockPosition { x: 0., y: 0. }).is_some()
 }
 
 /// Where the project keeps its blocks, for a picture of its canvas.
@@ -79,20 +80,81 @@ pub fn kept(places: &[CanvasPlace]) -> BTreeMap<Thing, BlockPosition> {
     places.collect()
 }
 
-/// None for what the project keeps no place of, so that is never saved.
-fn place(thing: Thing, at: BlockPosition) -> Option<CanvasPlace> {
+fn place(thing: Thing, at: BlockPosition) -> CanvasPlace {
     let (kind, id) = match thing {
-        Thing::Secret(_) => return None,
+        Thing::Secret(id) => (CanvasKind::Secret, id),
         Thing::Route(id) => (CanvasKind::Route, id),
         Thing::Service(id) => (CanvasKind::Service, id),
         Thing::Vm(id) => (CanvasKind::Vm, id),
         Thing::Volume(id) => (CanvasKind::Volume, id),
+        Thing::Database(id) => (CanvasKind::Database, id),
     };
     let (x, y) = whole(at);
-    Some(CanvasPlace { id, kind, x, y })
+    CanvasPlace { id, kind, x, y }
 }
 
 impl Places {
+    pub fn draft(&self) -> Option<String> {
+        if self.moved.is_empty() {
+            return None;
+        }
+        let moves: Vec<_> = self
+            .moved
+            .iter()
+            .map(|(&thing, moved)| (place(thing, moved.at), &moved.seen))
+            .collect();
+        let held: Vec<_> = self
+            .held
+            .iter()
+            .map(|(&thing, &at)| place(thing, at))
+            .collect();
+        Some(json!({ "moves": moves, "held": held }).to_string())
+    }
+
+    pub fn restore(&mut self, draft: &str) {
+        let Ok(value) = serde_json::from_str::<Value>(draft) else {
+            return;
+        };
+        let moves = value.get("moves").unwrap_or(&value);
+        let Ok(moves) = serde_json::from_value::<Vec<MoveDraft>>(moves.clone()) else {
+            return;
+        };
+        for (place, seen) in moves {
+            if let Some(thing) = thing(&place) {
+                let at = BlockPosition {
+                    x: place.x as f32,
+                    y: place.y as f32,
+                };
+                self.moved.insert(
+                    thing,
+                    Move {
+                        at,
+                        seen,
+                        late: true,
+                        from_draft: true,
+                    },
+                );
+            }
+        }
+        if let Some(held) = value.get("held").filter(|_| !self.moved.is_empty()) {
+            if let Ok(held) = serde_json::from_value::<Vec<CanvasPlace>>(held.clone()) {
+                self.held.extend(kept(&held));
+            }
+        }
+    }
+
+    pub fn waiting_for_layout(&self) -> bool {
+        matches!(self.kept, Kept::Unread)
+    }
+
+    pub fn saved(&self) -> impl Iterator<Item = Thing> + '_ {
+        let kept = match &self.kept {
+            Kept::Here(kept) => Some(kept),
+            Kept::Unread | Kept::Never => None,
+        };
+        kept.into_iter().flat_map(|kept| kept.keys().copied())
+    }
+
     /// Takes in what the project keeps, or that this cluster keeps nothing.
     /// `shown` is where the blocks are now.
     pub fn read(&mut self, answer: Option<&[CanvasPlace]>, shown: &At) {
@@ -112,7 +174,10 @@ impl Places {
                     });
                     Some((thing, at))
                 });
-                Kept::Here(places.collect())
+                let mut places: At = places.collect();
+                self.accepted.retain(|thing, _| !places.contains_key(thing));
+                places.extend(self.accepted.iter().map(|(thing, at)| (*thing, *at)));
+                Kept::Here(places)
             }
         };
         if let Kept::Here(kept) = &self.kept {
@@ -122,8 +187,11 @@ impl Places {
                 let Some(at) = kept.get(thing).map(|at| whole(*at)) else {
                     return true;
                 };
-                if first {
+                if first && !moved.from_draft {
                     moved.seen.push(at);
+                }
+                if moved.from_draft && at == whole(moved.at) {
+                    return false;
                 }
                 // Someone else moved it after a move that was never saved.
                 !moved.late || moved.seen.contains(&at) || self.sending.contains_key(thing)
@@ -151,7 +219,15 @@ impl Places {
             // A save may have taken it along while nobody had moved it.
             seen.extend(self.held.remove(&thing).map(whole));
             let late = false;
-            self.moved.insert(thing, Move { at, seen, late });
+            self.moved.insert(
+                thing,
+                Move {
+                    at,
+                    seen,
+                    late,
+                    from_draft: false,
+                },
+            );
         }
         self.hold(shown);
     }
@@ -211,11 +287,7 @@ impl Places {
         let held = self.held.iter().map(|(thing, at)| (*thing, *at));
         self.sending = moved.chain(held).take(AT_ONCE).collect();
         let sending = self.sending.iter();
-        Some(
-            sending
-                .filter_map(|(thing, at)| place(*thing, *at))
-                .collect(),
-        )
+        Some(sending.map(|(thing, at)| place(*thing, *at)).collect())
     }
 
     /// The save has settled. What moved again meanwhile is still to be saved.
@@ -234,6 +306,7 @@ impl Places {
             self.held.remove(&thing);
             if let Kept::Here(kept) = &mut self.kept {
                 kept.insert(thing, at);
+                self.accepted.insert(thing, at);
             }
         }
     }
@@ -279,7 +352,7 @@ mod tests {
     }
 
     fn place(thing: Thing, at: BlockPosition) -> CanvasPlace {
-        in_project(thing, at).unwrap()
+        in_project(thing, at)
     }
 
     fn at(x: f32, y: f32) -> BlockPosition {
@@ -309,6 +382,24 @@ mod tests {
         shown.insert(service(2), at(400., 0.));
         places.moved([service(2)], &shown);
         assert_eq!(places.send(), Some(vec![place(service(2), at(400., 0.))]));
+    }
+
+    #[test]
+    fn an_acknowledged_move_stays_until_the_list_contains_its_place() {
+        let mut places = Places::default();
+        let mut shown = shown();
+        places.read(Some(&[]), &shown);
+        shown.insert(service(1), at(16., 32.));
+        places.moved([service(1)], &shown);
+        assert!(places.send().is_some());
+        places.sent(true);
+        places.read(Some(&[]), &shown);
+        assert_eq!(places.all(), shown);
+
+        let later = at(224., 96.);
+        places.read(Some(&[place(service(1), later)]), &shown);
+        assert_eq!(places.all()[&service(1)], later);
+        assert_eq!(places.all()[&service(2)], shown[&service(2)]);
     }
 
     #[test]
@@ -496,5 +587,28 @@ mod tests {
         assert_eq!(places.all(), shown);
         assert_eq!(places.send(), None);
         assert!(places.only_here());
+    }
+    #[test]
+    fn a_local_move_draft_respects_the_latest_shared_place() {
+        let thing = service(1);
+        let mut places = Places::default();
+        let original = at(0., 0.);
+        let moved = at(40., 20.);
+        let shown = [(thing, moved)].into();
+        places.read(Some(&[place(thing, original)]), &shown);
+        places.moved([thing], &shown);
+        let draft = places.draft().unwrap();
+
+        for (latest, expected, waits) in [
+            (original, moved, true),
+            (at(90., 20.), at(90., 20.), false),
+            (moved, moved, false),
+        ] {
+            let mut reopened = Places::default();
+            reopened.restore(&draft);
+            reopened.read(Some(&[place(thing, latest)]), &At::new());
+            assert_eq!(reopened.all()[&thing], expected);
+            assert_eq!(reopened.unsaved(), waits);
+        }
     }
 }

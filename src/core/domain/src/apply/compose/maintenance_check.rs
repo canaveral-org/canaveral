@@ -157,7 +157,8 @@ fn not_ready<R: Reader>(
             let object = permanent::resource_object(&value);
             let moves = moves::moves(reader, object)?;
             for replica in 0..value.spec.replica_count() {
-                if permanent::restart_suppressed(reader, object, replica, value.generation)?
+                let slot = permanent::slot_resource(reader, object, &value, replica)?;
+                if permanent::restart_suppressed(reader, object, replica, slot.generation)?
                     || moves::slot(reader, object, &value, replica)?.withdrawn
                     || readiness::ready(reader, object, replica, clock)?.is_some()
                     || placement::waits_for_drained_host(reader, object, &value, replica)?
@@ -167,9 +168,9 @@ fn not_ready<R: Reader>(
                 let workload = permanent_assignment(object, replica);
                 let rank = ranks.permanent(&value)?;
                 let known = permanent_work(
-                    &value,
+                    &slot,
                     replica,
-                    value.spec.replica_resources(),
+                    slot.spec.replica_resources(),
                     ranks.shown(rank),
                 );
                 let extra = moves

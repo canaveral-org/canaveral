@@ -158,7 +158,7 @@ impl Relay {
             let mut pending = self.pending.lock().expect("client relay");
             let jobs = pending.entry(node).or_default();
             jobs.retain(|job| !job.answer.is_closed());
-            if jobs.len() == PENDING_PER_HOST {
+            if jobs.len() >= PENDING_PER_HOST {
                 return Err(OpenFailure::Busy);
             }
             jobs.push_back(Job { offer, answer });
@@ -169,6 +169,22 @@ impl Relay {
             Ok(Ok(answer)) => answer,
             _ => Err(OpenFailure::Unreachable),
         }
+    }
+
+    /// Give an undelivered offer its next chance without restarting the
+    /// caller's wait or releasing any of its admission limits.
+    pub fn return_undelivered(&self, job: Job) {
+        {
+            let mut pending = self.pending.lock().expect("client relay");
+            if job.answer.is_closed() {
+                return;
+            }
+            pending
+                .entry(job.offer.work.node())
+                .or_default()
+                .push_front(job);
+        }
+        self.wake.notify_waiters();
     }
 
     /// The next offer for `node`, or `None` after [`POLL_WAIT`].

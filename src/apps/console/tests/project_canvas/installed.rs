@@ -40,7 +40,9 @@ async fn a_secret_can_be_saved_replaced_and_deleted_from_the_canvas(cx: &mut Tes
             .clone()
     });
     choose(cx, window, &canvas, Thing::Service(service));
-    common::click_far_in_panel(cx, window, "new-secret");
+    click(cx, window, "Variables");
+    common::click_far_in_panel(cx, window, "add-secret");
+    common::choose_menu_item(cx, window, canaveral_console::model::text::secrets::NEW);
     type_at_focus(cx, window, "fixture-secret");
     press(cx, window, &["tab"]);
     type_at_focus(cx, window, "fixture value");
@@ -62,7 +64,8 @@ async fn a_secret_can_be_saved_replaced_and_deleted_from_the_canvas(cx: &mut Tes
     assert!(!common::spoken(cx, window).contains("fixture value"));
     click(cx, window, "cancel");
 
-    common::click_far_in_panel(cx, window, "new-secret");
+    common::click_far_in_panel(cx, window, "add-secret");
+    common::choose_menu_item(cx, window, canaveral_console::model::text::secrets::NEW);
     type_at_focus(cx, window, "fixture-secret");
     press(cx, window, &["tab"]);
     type_at_focus(cx, window, "duplicate value");
@@ -93,7 +96,10 @@ async fn a_secret_can_be_saved_replaced_and_deleted_from_the_canvas(cx: &mut Tes
         .unwrap();
     next_poll(cx);
     click(cx, window, "delete");
+    super::type_name_to_remove(cx, window, "fixture-secret");
     click(cx, window, "submit");
+    assert_eq!(list().len(), 1);
+    super::deploy(cx, window);
     assert!(list().is_empty());
     assert!(!common::spoken(cx, window).contains("fixture-secret"));
 }
@@ -124,6 +130,7 @@ async fn the_canvas_follows_volume_records_and_explains_the_missing_machine(
             .clone()
     });
     choose(cx, window, &canvas, Thing::Service(service));
+    click(cx, window, "Settings");
     shows(cx, window, super::errors::NO_MACHINE_HOLDS.what.as_ref());
 
     let nodes = installation
@@ -182,7 +189,10 @@ async fn the_canvas_follows_volume_records_and_explains_the_missing_machine(
     shows(cx, window, &changed.spec.name);
 
     click(cx, window, "remove");
+    super::type_name_to_remove(cx, window, "renamed-volume");
     click(cx, window, "submit");
+    assert_ne!(read().state, VolumeState::Deleting);
+    super::deploy(cx, window);
     match installation.read(server.get_volume(organisation, project, id)) {
         Ok(response) => assert_eq!(response.value().unwrap().value.state, VolumeState::Deleting),
         Err(error) => assert_eq!(error.code(), Some(&ErrorCode::NotFound)),

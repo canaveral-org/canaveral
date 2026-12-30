@@ -13,7 +13,10 @@ use std::{
     },
 };
 
-use gpui_kit::{rems, App, Global, Pixels, Rems};
+#[cfg(target_arch = "wasm32")]
+use std::path::PathBuf;
+
+use gpui_kit::{App, Global, Pixels, Rems};
 
 use super::theme;
 #[cfg(not(target_arch = "wasm32"))]
@@ -23,9 +26,9 @@ use crate::bridge;
 pub const STEPS: [u16; 6] = [100, 110, 125, 150, 175, 200];
 
 /// The height of the usual text, which one rem is at 100%.
-pub(super) const TEXT: f32 = 16.;
+pub(super) const TEXT: f32 = super::measure::REM;
 /// The same for what programs write.
-pub(super) const MONO: f32 = 13.;
+pub(super) const MONO: f32 = super::measure::MONOSPACE;
 
 /// The size in use.
 pub(super) struct TextSize {
@@ -33,6 +36,8 @@ pub(super) struct TextSize {
     /// Where the choice is kept. Without a place it lasts until the end.
     #[cfg(not(target_arch = "wasm32"))]
     kept: Option<Arc<Kept>>,
+    #[cfg(target_arch = "wasm32")]
+    kept: Option<PathBuf>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -61,7 +66,7 @@ impl Global for TextSize {}
 
 /// A size that grows with the text, `n` points at 100%.
 pub fn points(n: f32) -> Rems {
-    rems(n / TEXT)
+    super::measure::scaled(n)
 }
 
 /// How many points of the usual size `width` has room for.
@@ -96,10 +101,25 @@ pub fn kept_in(file: Option<PathBuf>, cx: &mut App) {
     theme::refresh(cx);
 }
 
+/// Uses the size that the browser has kept, and keeps a new choice there.
+#[cfg(target_arch = "wasm32")]
+pub fn kept_in(name: Option<PathBuf>, cx: &mut App) {
+    let saved = name.as_deref().and_then(crate::browser::read);
+    let percent = saved.as_deref().and_then(parse).unwrap_or(percent(cx));
+    cx.set_global(TextSize {
+        percent,
+        kept: name,
+    });
+    theme::refresh(cx);
+}
+
 /// What the file says, unless it is not one of the sizes.
 #[cfg(not(target_arch = "wasm32"))]
 fn read(file: &Path) -> Option<u16> {
-    let text = fs::read_to_string(file).ok()?;
+    parse(&fs::read_to_string(file).ok()?)
+}
+
+fn parse(text: &str) -> Option<u16> {
     let percent = text.trim().parse().ok()?;
     STEPS.contains(&percent).then_some(percent)
 }
@@ -116,13 +136,11 @@ pub fn step(larger: bool, cx: &App) -> Option<u16> {
 
 /// Shows every window at this size and keeps the choice for the next start.
 pub fn set(percent: u16, cx: &mut App) {
-    #[cfg(not(target_arch = "wasm32"))]
     let kept = cx
         .try_global::<TextSize>()
         .and_then(|size| size.kept.clone());
     cx.set_global(TextSize {
         percent,
-        #[cfg(not(target_arch = "wasm32"))]
         kept: kept.clone(),
     });
     theme::refresh(cx);
@@ -132,5 +150,9 @@ pub fn set(percent: u16, cx: &mut App) {
         // The size already applies. When it cannot be kept, the next start has
         // the last one that was, which needs no message now.
         bridge::run_blocking(cx, move || kept.write()).detach();
+    }
+    #[cfg(target_arch = "wasm32")]
+    if let Some(name) = kept {
+        crate::browser::write(&name, &percent.to_string());
     }
 }

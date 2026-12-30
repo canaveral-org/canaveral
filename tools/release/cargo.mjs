@@ -59,9 +59,9 @@ export function combine(metadata, trees, checksums) {
   return { roots, packages: new Map([...packages].sort(([a], [b]) => a < b ? -1 : 1)) };
 }
 
-/** Ask Cargo for one target's closure. Build scripts and procedural macros run at build time and are left out. `binaries` maps each binary to its package in the workspace at `root`. */
+/** Ask Cargo for one target's closure: a release target, or a triple that has no archive of its own. Build scripts and procedural macros run at build time and are left out. `binaries` maps each binary to its package in the workspace at `root`. */
 export function dependencyClosure(root, target, binaries = PACKAGES) {
-  const { triple } = TARGETS[target];
+  const triple = TARGETS[target]?.triple ?? target;
   const cargo = args => execFileSync('cargo', args, { cwd: root, encoding: 'utf8', maxBuffer: 256 * 1024 ** 2, stdio: ['ignore', 'pipe', 'inherit'] });
   const metadata = JSON.parse(cargo(['metadata', '--format-version', '1', '--locked', '--filter-platform', triple]));
   const trees = Object.fromEntries(Object.entries(binaries).map(([binary, name]) =>

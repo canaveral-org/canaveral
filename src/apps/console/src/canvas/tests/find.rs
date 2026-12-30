@@ -148,7 +148,14 @@ fn the_map_makes_way_for_the_one_selected_block(cx: &mut TestAppContext) {
                     area.right() + 20. - viewport.x / zoom,
                     area.bottom() + 20. - viewport.y / zoom,
                 );
-                view.look(Camera { origin, zoom }, cx);
+                view.look(
+                    Camera {
+                        origin,
+                        zoom,
+                        ..Default::default()
+                    },
+                    cx,
+                );
             });
             window.render_frame(cx);
         };
@@ -366,7 +373,13 @@ fn a_line_drawn_with_the_keys_needs_no_room_for_the_map(cx: &mut TestAppContext)
                 target.right() + 60. - viewport.x,
                 target.bottom() + 60. - viewport.y,
             );
-            view.look(Camera { origin, zoom: 1. }, cx);
+            view.look(
+                Camera {
+                    origin,
+                    ..Default::default()
+                },
+                cx,
+            );
         };
         stage.view.update(cx, |view, cx| {
             view.select(Some(COUNTER), cx);

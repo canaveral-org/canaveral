@@ -96,6 +96,27 @@ A release that changes a state format needs
 `--allow-state-format-change`. The installer then copies the stopped state
 first, which needs free space equal to the state's size.
 
+### Renewal on replicated control
+
+Upgrade one control voter at a time. Wait for it to rejoin and catch up
+before restarting the next one. With `ordinary_renewal` unset, renewal first
+starts when every voter has enabled it and applied the current voter set.
+After activation an enabled majority can continue renewing, including
+after a leadership change. Ordinary control writes can continue during a
+mixed-version upgrade. Upgrade all control nodes before starting containers.
+Before changing the voter set, make sure all control nodes are updated and
+reachable so the leader can check their renewal modes.
+
+Setting `ordinary_renewal` to `false` opts that machine out after restart.
+Set it on every control machine to disable renewal across the cluster.
+An opted-out leader issues no grants. It passes leadership to a caught-up,
+enabled voter when an enabled majority is available. If an opted-out
+leader stays in charge, running work ends when its current leases expire.
+Placement and cluster status identify that leader. An outstanding promise
+keeps its original duration, and a committed sealed change can finish.
+With `ordinary_renewal: true`, membership changes require seals, and
+protected host failover can use protected-host promises.
+
 ## Roll back
 
 If an upgrade of a **running service** fails, it rolls back by itself. With a
@@ -210,6 +231,8 @@ projects. It turns `--managed-mesh` on by itself and needs `--mode host-join`.
 ```sh
 sudo ./canaverald install --mode host-join --runtime containers --stage
 ```
+
+Control voters with replication and an enrolment listener enable ordinary renewal by default. Container hosts use the control leader to authorize each start.
 
 Canaveral downloads the versions of containerd and runc that belong to its
 release, checks them and keeps them in `/var/lib/canaveral-containers`. A new

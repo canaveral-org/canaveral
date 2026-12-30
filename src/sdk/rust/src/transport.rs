@@ -34,6 +34,7 @@ pub(crate) struct Request {
     pub authorization: Option<Zeroizing<String>>,
     #[cfg(target_arch = "wasm32")]
     pub browser_session: bool,
+    pub client_device: Option<Zeroizing<String>>,
     pub body: Option<Zeroizing<Vec<u8>>>,
 }
 

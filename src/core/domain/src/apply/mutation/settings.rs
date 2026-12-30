@@ -5,7 +5,7 @@
 use super::*;
 use crate::apply::identity::account_name;
 use crate::settings::{
-    join_defaults, list, SettingChange, SettingChangeActor, SettingChoice, SettingChoices,
+    join_defaults, list, Setting, SettingChange, SettingChangeActor, SettingChoice, SettingChoices,
     SettingEdit, SettingList, SettingValue, SettingsPlace, JOIN_BUDGETS, JOIN_ROLES,
 };
 
@@ -57,6 +57,19 @@ pub(in crate::apply) fn node_defaults(reader: &impl Reader) -> StorageResult<Nod
         budgets,
         version: choices.version,
     })
+}
+
+pub(in crate::apply) fn integer_in_use(
+    reader: &impl Reader,
+    setting: &Setting,
+    narrower: SettingsPlace,
+) -> StorageResult<u64> {
+    setting
+        .integer_in_use(
+            &choices(reader, SettingsPlace::Cluster)?,
+            &choices(reader, narrower)?,
+        )
+        .ok_or(StoreError::Corrupt)
 }
 
 pub(in crate::apply) fn view(

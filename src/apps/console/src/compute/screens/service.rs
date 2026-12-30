@@ -644,6 +644,82 @@ impl ServiceScreen {
         self.open(change, form, None, window, cx);
     }
 
+    pub(crate) fn roll_back(
+        &mut self,
+        earlier: canaveral_sdk::types::ServiceVersion,
+        refresh_history: Reload,
+        may_change: Rc<dyn Fn(&App) -> bool>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::service_panel::model::{deployments, text as panel};
+        let Some(read) = self.loaded(cx) else {
+            return;
+        };
+        let newest = self.service.clone();
+        let opened = read.resource.generation;
+        let version = move |cx: &App| {
+            if !may_change(cx) {
+                return Err(errors::SERVICE_CHANGE_FOR_ADMINS);
+            }
+            match newest.read(cx).state() {
+                LiveState::Failed(problem) => Err(problem.clone()),
+                LiveState::Loaded(now) if now.resource.generation != opened => {
+                    Err(errors::REOPEN_CHANGED)
+                }
+                LiveState::Loaded(now) => Ok(now.resource.version),
+                _ => Ok(read.resource.version),
+            }
+        };
+        let generation = earlier.generation;
+        let reload = self.reload(cx);
+        let place = self.place;
+        let mut change = Change::new(
+            panel::ROLLBACK_TITLE,
+            panel::ROLLBACK_INTRO,
+            Vec::new(),
+            panel::ROLLBACK,
+            Box::new(move |_, cx| {
+                let version = version(cx)?;
+                let (reload, refresh_history) = (reload.clone(), refresh_history.clone());
+                api::roll_back_service(
+                    place,
+                    version,
+                    generation,
+                    move |cx| {
+                        reload(cx);
+                        refresh_history(cx);
+                    },
+                    cx,
+                )
+            }),
+        );
+        change.describe = errors::describe_service_rollback;
+        let mut note = vec![
+            panel::version(generation),
+            panel::deployment_images(&earlier.spec),
+        ];
+        if !earlier.was_ready {
+            note.push(panel::NEVER_READY.into());
+        }
+        if crate::model::services::rest(&read.resource).is_none() {
+            note.push(panel::ROLLBACK_RESTARTS.into());
+            if read.resource.spec.workload.config.replicas == 1 {
+                note.push(panel::ROLLBACK_ONE_AWAY.into());
+            }
+        }
+        note.extend([panel::ROLLBACK_KEPT.into(), panel::ROLLBACK_PORTS.into()]);
+        let ports = deployments::restored_ports(&earlier.spec, &read.resource.spec);
+        if !ports.is_empty() {
+            note.push(panel::restored_ports(&ports));
+        }
+        let form = Form {
+            note,
+            ..Form::default()
+        };
+        self.show(change, form, None, window, cx);
+    }
+
     /// Opens the dialog that changes who manages the service.
     pub fn manage(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(read) = self.loaded(cx) else {

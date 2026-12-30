@@ -34,7 +34,7 @@
 //! let kind = BlockKind {
 //!     name: "lamp",
 //!     icon: "icons/sun.svg",
-//!     color: BlockColor { light: Rgb(0x6b4fa0), dark: Rgb(0xb9a2e8) },
+//!     color: BlockColor::Fixed { light: Rgb(0x6b4fa0), dark: Rgb(0xb9a2e8) },
 //!     ports: &[Port {
 //!         name: "power",
 //!         side: Side::Left,
@@ -60,6 +60,7 @@ mod outline;
 mod paint;
 mod picture;
 mod provider;
+mod routing;
 mod scene;
 mod search;
 mod view;
@@ -71,9 +72,9 @@ pub use graph::{
 };
 pub use picture::picture;
 pub use provider::{
-    Action, BlockColor, BlockId, BlockKind, BlockRow, BlockState, BlockVisual, Command,
-    ConnectionRequest, Direction, Port, PortType, Provider, Refusal, RegistrationError, Registry,
-    Side, Tone, Zoom,
+    Action, BlockChange, BlockColor, BlockDecoration, BlockFooter, BlockId, BlockKind, BlockRow,
+    BlockState, BlockVisual, Command, ConnectionRequest, Direction, Port, PortType, Provider,
+    Refusal, RegistrationError, Registry, Side, Tone, Zoom,
 };
 pub use view::{CanvasEvent, CanvasView};
 

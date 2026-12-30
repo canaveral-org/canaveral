@@ -8,6 +8,16 @@
 
 use crate::operations::Route;
 
+/// `removeAccountClientDevice`: `DELETE /accounts/{accountId}/devices/{deviceId}`
+pub(crate) const REMOVE_ACCOUNT_CLIENT_DEVICE: Route = Route {
+    operation_id: "removeAccountClientDevice",
+    method: "DELETE",
+    path: "/accounts/{accountId}/devices/{deviceId}",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
 /// `signOut`: `DELETE /auth/sessions/current`
 pub(crate) const SIGN_OUT: Route = Route {
     operation_id: "signOut",
@@ -198,6 +208,26 @@ pub(crate) const ROTATE_RECOVERY_KEY: Route = Route {
     body: true,
 };
 
+/// `getSecretsKey`: `GET /installation/secrets-key`
+pub(crate) const GET_SECRETS_KEY: Route = Route {
+    operation_id: "getSecretsKey",
+    method: "GET",
+    path: "/installation/secrets-key",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
+/// `replaceSecretsKey`: `POST /installation/secrets-key`
+pub(crate) const REPLACE_SECRETS_KEY: Route = Route {
+    operation_id: "replaceSecretsKey",
+    method: "POST",
+    path: "/installation/secrets-key",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
 /// `listSettingChanges`: `GET /installation/setting-changes`
 pub(crate) const LIST_SETTING_CHANGES: Route = Route {
     operation_id: "listSettingChanges",
@@ -276,6 +306,36 @@ pub(crate) const EDIT_ME: Route = Route {
     query: &[],
     versioned: true,
     body: true,
+};
+
+/// `listClientDevices`: `GET /me/devices`
+pub(crate) const LIST_CLIENT_DEVICES: Route = Route {
+    operation_id: "listClientDevices",
+    method: "GET",
+    path: "/me/devices",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
+/// `bindClientDevice`: `PUT /me/devices/{deviceId}`
+pub(crate) const BIND_CLIENT_DEVICE: Route = Route {
+    operation_id: "bindClientDevice",
+    method: "PUT",
+    path: "/me/devices/{deviceId}",
+    query: &[],
+    versioned: false,
+    body: true,
+};
+
+/// `removeClientDevice`: `DELETE /me/devices/{deviceId}`
+pub(crate) const REMOVE_CLIENT_DEVICE: Route = Route {
+    operation_id: "removeClientDevice",
+    method: "DELETE",
+    path: "/me/devices/{deviceId}",
+    query: &[],
+    versioned: false,
+    body: false,
 };
 
 /// `changePassword`: `PUT /me/password`
@@ -956,6 +1016,26 @@ pub(crate) const PLACE_CANVAS_BLOCKS: Route = Route {
     query: &[],
     versioned: false,
     body: true,
+};
+
+/// `listProjectClientHistory`: `GET /organisations/{organisationId}/projects/{projectId}/client-connections`
+pub(crate) const LIST_PROJECT_CLIENT_HISTORY: Route = Route {
+    operation_id: "listProjectClientHistory",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/client-connections",
+    query: &["beforeTime", "beforeId", "limit"],
+    versioned: false,
+    body: false,
+};
+
+/// `listOwnClientHistory`: `GET /organisations/{organisationId}/projects/{projectId}/client-connections/mine`
+pub(crate) const LIST_OWN_CLIENT_HISTORY: Route = Route {
+    operation_id: "listOwnClientHistory",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/client-connections/mine",
+    query: &["beforeTime", "beforeId", "limit"],
+    versioned: false,
+    body: false,
 };
 
 /// `listDatabases`: `GET /organisations/{organisationId}/projects/{projectId}/databases`
@@ -2100,6 +2180,7 @@ pub(crate) const GET_WORK_QUEUE: Route = Route {
 
 /// Every operation of the contract.
 pub(crate) const ROUTES: &[Route] = &[
+    REMOVE_ACCOUNT_CLIENT_DEVICE,
     SIGN_OUT,
     SIGN_IN,
     REDEEM_SETUP,
@@ -2119,6 +2200,8 @@ pub(crate) const ROUTES: &[Route] = &[
     GET_RECOVERY_KEY,
     REGISTER_RECOVERY_KEY,
     ROTATE_RECOVERY_KEY,
+    GET_SECRETS_KEY,
+    REPLACE_SECRETS_KEY,
     LIST_SETTING_CHANGES,
     LIST_SETTINGS,
     CHANGE_SETTING,
@@ -2127,6 +2210,9 @@ pub(crate) const ROUTES: &[Route] = &[
     REVOKE_JOIN_TOKEN,
     GET_ME,
     EDIT_ME,
+    LIST_CLIENT_DEVICES,
+    BIND_CLIENT_DEVICE,
+    REMOVE_CLIENT_DEVICE,
     CHANGE_PASSWORD,
     LOOK_UP_MODEL,
     LIST_MODELS,
@@ -2195,6 +2281,8 @@ pub(crate) const ROUTES: &[Route] = &[
     CLEAR_APP_REPORT,
     GET_PROJECT_CANVAS,
     PLACE_CANVAS_BLOCKS,
+    LIST_PROJECT_CLIENT_HISTORY,
+    LIST_OWN_CLIENT_HISTORY,
     LIST_DATABASES,
     GET_DATABASE,
     CREATE_DATABASE,

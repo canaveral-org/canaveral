@@ -108,7 +108,7 @@ Each field below has the flag `--field-with-dashes` and the variable
 | `max_watches_per_principal` | 8 |
 | `watch_ping_seconds`, `watch_missed_pongs` | 30, 2 |
 | `snapshot_total_bytes`, `snapshot_frame_bytes` | Snapshot size limits |
-| `ordinary_renewal` | Execution lease renewal, replicated control only (`false`) |
+| `ordinary_renewal` | Execution lease renewal. Automatically renews when every replicated control voter is ready, with an enrolment listener configured. |
 | `protected_host_failover` | Chosen when a replicated installation is created |
 | `renewal_freshness_seconds` | 5, below the 90-second lease |
 | `loss_timing_profile` | JSON loss timing profile path |
@@ -162,7 +162,8 @@ your images again after an upgrade: with an older image, a pause stops the
 programs as a power cut does.
 
 A node without KVM logs `microvm_host_kvm_missing` and gets no requests.
-Control hands out requests only while it has one voter.
+The worker polls every control endpoint. The control leader hands out requests.
+The worker must be able to reach the current leader to start a sandbox.
 
 ## Simulators
 
@@ -212,21 +213,40 @@ the installation. A marker without its matching database stops startup.
 credentials. To copy it yourself, stop the daemon, copy the whole directory and
 encrypt the copy.
 
-The key that seals project secrets, `service-secrets-wrapping-key`, is in it
-too, so a copy opens every secret. A control node that does not vote yet keeps
-it in `service-secrets-wrapping-key.offered`. To keep the two apart, leave both
-files out of the copy and back the first one up separately. When you restore, put it back with the
-daemon's account as its owner and mode 0600. Every control node gets the key
-from the others and keeps its own file. **When the last file is gone no secret
-can be read again, and no new one can be stored, even after you delete them
-all.**
+Project secrets are sealed with a key stored in `service-secrets-wrapping-key`
+and, on some controls, a file with the same prefix and a `.offered`,
+`.key-<id>`, or `.candidate-<request>` suffix. A raw state copy may contain
+these keys, including the current key after replacement. To keep the keys
+separate from a raw copy, exclude the canonical file and every file with that
+prefix. Keep a separate encrypted copy of the key files you excluded. Restore
+them with the daemon's account as owner and mode 0600.
 
-A daemon that you start yourself can keep the key outside the state directory.
-Create the first secret, stop the daemon, move the file, set
-`service_secrets_key_file` to its new path and start the daemon. From then on
-the daemon only reads the file. Do not use `/run`, `/tmp` or another place that
-is cleared. The installed service does not support this setting yet: its
-configuration belongs to the installer, which refuses to upgrade a changed one.
+Run `canaveral installation replace-secrets-key` to replace the key, and add
+`--status` to check progress. If all copies of the previous key were lost,
+re-enter the values listed in the replacement status. Re-enter any individual
+value that the status says could not be opened. If an absent voter blocks the
+replacement, remove it from the voter set. Remove multiple absent voters
+together in one membership change.
+
+If every copy of the new key is lost while values are being resealed, recover
+that key to finish the replacement. Recover it from a control node or a
+backup that includes it.
+
+A daemon that you start yourself can keep project secrets keys outside the
+state directory. Stop the daemon, move the canonical file and its companion
+files together, set `service_secrets_key_file` to the canonical path, and
+restart. The daemon needs write access to that directory to create, exchange
+and replace these keys. Use persistent storage. The installed service does
+not support this setting yet. Its configuration belongs to the installer,
+which refuses to upgrade a changed one.
+
+Encrypted cluster backups continue during replacement and include each key
+needed by the snapshot that the daemon can read. A backup can be restored
+when a key is missing. Backup and restore report how many secret values need
+re-entry if the key cannot be recovered. If a restored replacement is in
+progress and its current key is missing, recover that key to resume the
+replacement. The backup retries at the next check, about 20 seconds later, if
+the node's identity files change during capture.
 
 A machine that runs a service with secrets keeps their values in memory only.
 The host executor locks its memory, the installed service may not swap, and

@@ -52,8 +52,10 @@ impl Fixture {
     pub fn signed_out() -> Self {
         let folder = private_folder();
         let profiles = ProfileStore::new(folder.path().join("profiles"));
+        let api = FakeApi::new();
+        api.reply_by("bindClientDevice", |_| FakeResponse::new(204, Value::Null));
         Self {
-            api: FakeApi::new(),
+            api,
             store: profiles.session(&ProfileName::default_profile()),
             profiles,
             folder,
@@ -570,13 +572,26 @@ impl Fixture {
     }
 
     /// Nothing is in the projects of [`projects`], as their cards read it once.
+    /// The health overview has nothing else to look through unless a test
+    /// provides an organisation list.
     pub fn answer_empty_projects(&self) {
+        self.answer_no_health_organisations();
+        self.answer_empty_project_extras();
         let nothing = json!({ "items": [], "nextCursor": null, "watchCursor": "c1" });
         for list in ["listRoutes", "listServices", "listVms", "listVolumes"] {
             for _ in 0..2 {
                 self.api
                     .reply(list, FakeResponse::new(200, nothing.clone()));
             }
+        }
+    }
+
+    /// Projects with no databases or secrets in their preview.
+    pub fn answer_empty_project_extras(&self) {
+        for operation in ["listDatabases", "listSecrets"] {
+            self.api.reply_by(operation, |_| {
+                FakeResponse::new(200, json!({ "items": [], "nextCursor": null }))
+            });
         }
     }
 
@@ -593,6 +608,38 @@ impl Fixture {
         for _ in 0..3 {
             self.answer_empty_projects();
         }
+    }
+
+    /// The extra overview read on Projects when a test scripts the project
+    /// list itself through the queued replies.
+    pub fn answer_quiet_health(&self) {
+        self.answer_empty_project_extras();
+        self.answer_no_health_organisations();
+        self.api.reply_by("listProjects", |request| {
+            let body = if request.path.contains(LAB) {
+                projects()
+            } else {
+                json!({ "items": [], "nextCursor": null })
+            };
+            FakeResponse::new(200, body)
+        });
+        for list in ["listRoutes", "listServices", "listVms", "listVolumes"] {
+            self.api.reply_by(list, |_| {
+                FakeResponse::new(200, json!({ "items": [], "nextCursor": null }))
+            });
+        }
+        self.api.reply_by("listNodes", |_| {
+            FakeResponse::new(200, json!({ "items": [], "nextCursor": null }))
+        });
+        self.api.reply_by("listNodeMetrics", |_| {
+            FakeResponse::new(200, json!({ "nodes": [] }))
+        });
+    }
+
+    fn answer_no_health_organisations(&self) {
+        self.api.reply_by("listOrganisations", |_| {
+            FakeResponse::new(200, json!({ "items": [], "nextCursor": null }))
+        });
     }
 
     /// What the screen of Example Website reads, once each.
@@ -1746,6 +1793,7 @@ impl Fixture {
     /// screens needs no more than this.
     pub fn answer_every_read(&self, times: usize) {
         for _ in 0..times {
+            self.answer_empty_history();
             self.api.reply(
                 "getServiceLogs",
                 FakeResponse::new(200, log_page("sample", false, vec![])),
@@ -1756,6 +1804,14 @@ impl Fixture {
         apps["items"][2]["reportedBy"] = json!("Lin Example");
         let mut none = no_apps(&["Ada Example"]);
         none["manages"] = json!(true);
+        // Example Website of Example Lab shows apps, so an app is there once.
+        // The dashboard reads four projects and the panel of a service one of
+        // them, at the same time.
+        let shows = format!("/{LAB}/projects/{PROJECT}/");
+        self.api.reply_by("listShownApps", move |request| {
+            let shown = request.path.contains(&shows);
+            FakeResponse::new(200, if shown { &apps } else { &none }.clone())
+        });
         for _ in 0..times {
             self.answer_operator();
             self.answer_machines();
@@ -1773,12 +1829,6 @@ impl Fixture {
             self.answer_settings("listSettings", Some("listSettingChanges"));
             self.answer_vms();
             self.answer_queue(true);
-            // The dashboard reads four projects, and the panel of a service one.
-            // One of each four shows apps, so an app is there once.
-            for body in [&apps, &none, &none, &none] {
-                self.api
-                    .reply("listShownApps", FakeResponse::new(200, body.clone()));
-            }
             // These buttons of a tile act without a dialog.
             for operation in ["setAppFavourite", "reportApp", "clearAppReport"] {
                 self.api
@@ -2053,6 +2103,15 @@ pub fn shown_apps(manages: bool) -> Value {
     })
 }
 
+/// A project that shows one privately opened app.
+pub fn private_apps() -> Value {
+    let mut apps = shown_apps(false);
+    let mut board = apps["items"][1].clone();
+    board["port"] = json!("web");
+    apps["items"] = json!([board]);
+    apps
+}
+
 /// The apps of Example Docs, for a member.
 pub fn other_apps() -> Value {
     json!({
@@ -2076,7 +2135,20 @@ impl Fixture {
 
     /// Someone who does not choose what members see: the panel of a service
     /// then says nothing about it.
+    pub fn answer_empty_history(&self) {
+        self.api.reply(
+            "listServiceVersions",
+            FakeResponse::new(
+                200,
+                json!({
+                    "generation": 3, "wasReady": false, "versions": [],
+                }),
+            ),
+        );
+    }
+
     pub fn answer_no_choice(&self) {
+        self.answer_empty_history();
         self.api
             .reply("listShownApps", FakeResponse::problem(403, "forbidden"));
     }

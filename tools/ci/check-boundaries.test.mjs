@@ -44,7 +44,11 @@ test('core boundaries reject indirect internal crates and daemon HTTP clients', 
   const transport = ['src/apps/daemon/src/acme/transport.rs', 'use hyper_util::client::legacy::Client;'];
   assert.deepEqual(coreDependencyViolations(metadata, [transport]), []);
   assert.deepEqual(coreDependencyViolations(metadata, [transport, ['api.rs', transport[1]]]),
-    ['api.rs uses the ACME HTTP client outside its adapter']);
+    ['api.rs uses a provider HTTP client outside its adapter']);
+  const tunnel = ['src/apps/daemon/src/tunnel/cloudflare/transport.rs', transport[1]];
+  assert.deepEqual(coreDependencyViolations(metadata, [transport, tunnel]), []);
+  assert.deepEqual(coreDependencyViolations(metadata, [tunnel, ['src/apps/daemon/src/tunnel/other.rs', transport[1]]]),
+    ['src/apps/daemon/src/tunnel/other.rs uses a provider HTTP client outside its adapter']);
   metadata.packages[0].dependencies.pop();
   const forwarding = features => {
     metadata.packages[0].dependencies.push(dependency('hyper', null, features));

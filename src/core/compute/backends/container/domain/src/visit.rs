@@ -13,6 +13,11 @@ use canaveral_domain_cluster::{
 use canaveral_domain_foundation::{PermanentState, Version};
 use uuid::Uuid;
 
+/// The slot number of the visit that only looks up images. No copy ever has
+/// it. While every copy stays on earlier settings, nobody else would look up
+/// the images of the new ones.
+pub const IMAGE_LOOKUP_SLOT: u16 = crate::MAX_SERVICE_REPLICAS;
+
 /// Facts of one service slot at a committed revision.
 pub struct ServiceSlot<R> {
     pub state: PermanentState,
@@ -38,6 +43,8 @@ pub struct ServiceSlot<R> {
     pub runs: R,
     pub restart_blocked: bool,
     pub restart_reserved: bool,
+    /// This slot looks up the images of its generation for all others.
+    pub resolves_images: bool,
 }
 
 /// The placement facts for a slot that may need a new execution.
@@ -70,7 +77,7 @@ pub enum VisitAction {
     AwaitReport,
     /// The next decision needs the slot's placement facts.
     ReadPlacement,
-    /// Resolve and pin the service's images; replica 0 does this for all.
+    /// Resolve and pin the service's images for every slot of a generation.
     ResolveImages {
         registry_allowed: bool,
     },
@@ -156,7 +163,19 @@ pub fn plan_visit(
     replica: u16,
 ) -> VisitAction {
     let Some(withdrawing) = slot_withdrawing(view, replica) else {
-        return VisitAction::Done;
+        return match placement {
+            _ if replica != IMAGE_LOOKUP_SLOT
+                || !view.resolves_images
+                || view.state != PermanentState::Desired =>
+            {
+                VisitAction::Done
+            }
+            None => VisitAction::ReadPlacement,
+            Some(placement) if placement.images_pinned => VisitAction::Done,
+            Some(placement) => VisitAction::ResolveImages {
+                registry_allowed: placement.registry_allowed,
+            },
+        };
     };
     if withdrawing {
         // Renewal is withdrawn. A possibly running permit waits for
@@ -216,7 +235,7 @@ pub fn plan_visit(
     let generation = view.generation;
     if !placement.images_pinned {
         // Other replicas use the same committed pin.
-        if replica == 0 {
+        if view.resolves_images {
             return VisitAction::ResolveImages {
                 registry_allowed: placement.registry_allowed,
             };

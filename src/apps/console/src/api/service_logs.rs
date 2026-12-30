@@ -39,6 +39,7 @@ pub(crate) struct LogReader {
     pub(crate) revision: u64,
     drawn: bool,
     held: bool,
+    paused: bool,
     _session: Subscription,
 }
 
@@ -64,6 +65,7 @@ impl LogReader {
             revision: 0,
             drawn: false,
             held: true,
+            paused: false,
         }
     }
 
@@ -81,7 +83,19 @@ impl LogReader {
         cx.notify();
     }
 
+    pub(crate) fn set_paused(&mut self, paused: bool) {
+        if paused && !self.paused && !matches!(self.state, ReadState::Refused | ReadState::Missing)
+        {
+            self.reading = None;
+            self.held = true;
+        }
+        self.paused = paused;
+    }
+
     pub(crate) fn seen(&mut self, cx: &mut Context<Self>) {
+        if self.paused {
+            return;
+        }
         self.drawn = true;
         if std::mem::take(&mut self.held) {
             self.read(cx);

@@ -5,6 +5,7 @@
 //! request (see [`crate::bridge`]).
 
 use std::{
+    collections::HashMap,
     future::Future,
     pin::Pin,
     sync::{Arc, Mutex, PoisonError},
@@ -19,13 +20,13 @@ use canaveral_sdk::{
         InstallationDiagnostics, JoinMaterial, JoinToken, Node, NodeDefaults, NodeUsage,
         Organisation, OrganisationListItem, OrganisationMember, PlacementExplanation, Project,
         ProjectKey, ProjectMember, ProjectRoleChange, RouteResource, SecretResource,
-        ServiceMetrics, ServiceResource, SetupAudit, VmResource, VolumeResource,
+        ServiceMetrics, ServiceResource, SetupAudit, ShownApps, VmResource, VolumeResource,
     },
     Call, CanaveralClient, Error, ErrorCode, ExplainPlacementBucket, ExplainPlacementOptions,
     GetServiceMetricsOptions, GetServiceOptions, GetServiceOutput, InvalidResponseError,
     ListGrantCandidatesOptions, ListOptions,
 };
-use gpui_kit::{App, AppContext as _, Context, Entity, Global, Subscription, Task};
+use gpui_kit::{App, AppContext as _, Context, Entity, Global, Subscription, Task, WeakEntity};
 use serde_json::Value;
 
 use super::{expired, Session};
@@ -36,6 +37,7 @@ use crate::{
         errors::{self, Wording},
         forms::{Bucket, PlacementQuery},
         live::LiveState,
+        text::routes as route_words,
         usage::{self, Usage},
     },
 };
@@ -144,10 +146,10 @@ pub struct Live<T> {
     /// The words for a failed read.
     describe: fn(&Error) -> Wording,
     state: LiveState<T>,
-    name_of: Option<fn(&T) -> &str>,
+    name_of: Option<fn(&T) -> String>,
     name: Option<String>,
-    /// See [`Live::refused`].
-    refused: bool,
+    /// The HTTP status of the last failed read, when known.
+    failed_status: Option<u16>,
     /// The sign-in that the state belongs to. See [`Session::epoch`].
     epoch: Option<u64>,
     /// The pending read or the wait before the next one.
@@ -161,6 +163,7 @@ pub struct Live<T> {
     suspected: Option<u64>,
     /// The wait after a read that succeeded.
     every: Duration,
+    once: bool,
     sight: Option<Sight>,
     _session: Subscription,
 }
@@ -179,13 +182,14 @@ impl<T: Send + 'static> Live<T> {
             state: LiveState::SignedOut,
             name_of: None,
             name: None,
-            refused: false,
+            failed_status: None,
             epoch: None,
             reading: None,
             refresh: Refresh::default(),
             always_there: false,
             suspected: None,
             every: REFRESH_INTERVAL,
+            once: false,
             sight: None,
             _session: observing,
         };
@@ -252,7 +256,7 @@ impl<T: Send + 'static> Live<T> {
         &self.state
     }
 
-    fn named(mut self, name_of: fn(&T) -> &str) -> Self {
+    fn named(mut self, name_of: fn(&T) -> String) -> Self {
         self.name_of = Some(name_of);
         self
     }
@@ -265,11 +269,19 @@ impl<T: Send + 'static> Live<T> {
             .flatten()
     }
 
+    pub(crate) fn for_current_session(&self, cx: &App) -> bool {
+        self.epoch.is_some() && self.epoch == self.session.read(cx).epoch()
+    }
+
     /// Whether the last answer was that this person may not read it, or that it
     /// does not exist. What was read before is then no longer theirs to see. A
     /// read that failed in another way says nothing about that.
     pub fn refused(&self) -> bool {
-        self.refused
+        matches!(self.failed_status, Some(403 | 404))
+    }
+
+    pub(crate) fn forbidden(&self) -> bool {
+        self.failed_status == Some(403)
     }
 
     /// Reads again, for Try again or after a change. Nothing happens while
@@ -299,7 +311,7 @@ impl<T: Send + 'static> Live<T> {
         }
         self.epoch = epoch;
         self.name = None;
-        self.refused = false;
+        self.failed_status = None;
         self.refresh = Refresh::default();
         if epoch.is_some() {
             self.read(true, cx);
@@ -341,15 +353,15 @@ impl<T: Send + 'static> Live<T> {
                     this.session
                         .update(cx, |session, cx| session.suspect(error, listed, cx))
                 });
-                let delay = this.refresh.next(&answer);
+                let delay = (!this.once).then(|| this.refresh.next(&answer)).flatten();
                 if let Some(sight) = &mut this.sight {
                     sight.seen = false;
                 }
                 let status = answer.as_ref().err().and_then(Error::status);
-                this.refused = matches!(status, Some(403 | 404));
+                this.failed_status = status;
                 let delay = delay.map(|delay| if answer.is_ok() { this.every } else { delay });
                 match &answer {
-                    Ok(value) => this.name = this.name_of.map(|name| name(value).to_owned()),
+                    Ok(value) => this.name = this.name_of.map(|name| name(value)),
                     Err(error)
                         if !error.is_transient() || matches!(status, Some(401 | 403 | 404)) =>
                     {
@@ -478,7 +490,7 @@ pub fn organisation(id: Id, cx: &mut App) -> Entity<Live<Organisation>> {
             |_| false,
             cx,
         )
-        .named(|organisation| &organisation.name)
+        .named(|organisation| organisation.name.clone())
     })
 }
 
@@ -643,7 +655,7 @@ impl Decode for Value {
 }
 
 /// A generated type that a [`Live`] reads.
-trait Decode: Sized {
+pub(crate) trait Decode: Sized {
     fn decode(value: Value) -> Option<Self>;
 }
 
@@ -658,6 +670,8 @@ macro_rules! decode {
 }
 
 decode!(
+    OrganisationListItem,
+    Node,
     OrganisationMember,
     SetupAudit,
     Project,
@@ -751,6 +765,112 @@ fn list<T: Decode + Send + 'static, R: 'static>(
     })
 }
 
+/// A short-lived search owns its reads and has its own request budget.
+pub(crate) struct FindReads(Arc<tokio::sync::Semaphore>);
+
+impl Default for FindReads {
+    fn default() -> Self {
+        Self(Arc::new(tokio::sync::Semaphore::new(8)))
+    }
+}
+
+impl FindReads {
+    pub fn list<T: Decode + Send + 'static, R: 'static>(
+        &self,
+        page: impl Fn(&CanaveralClient, ListOptions) -> Call<R> + Send + Sync + 'static,
+        cx: &mut App,
+    ) -> Entity<Live<Vec<T>>> {
+        let page = Arc::new(page);
+        self.read(
+            move |client| {
+                let client = client.clone();
+                let page = page.clone();
+                Box::pin(async move {
+                    let collected = collect_pages(move |cursor| {
+                        page(
+                            &client,
+                            ListOptions {
+                                cursor,
+                                limit: None,
+                            },
+                        )
+                    })
+                    .await?;
+                    collected
+                        .items
+                        .into_iter()
+                        .map(|item| decode::<T>(item).ok_or_else(|| invalid(200)))
+                        .collect()
+                })
+            },
+            cx,
+        )
+    }
+
+    pub fn apps(
+        &self,
+        organisation: Id,
+        project: Id,
+        cx: &mut App,
+    ) -> Entity<Live<Vec<ShownApps>>> {
+        self.read(
+            move |client| {
+                let call = client.list_shown_apps(organisation, project);
+                Box::pin(async move {
+                    match call.await {
+                        Ok(answer) => serde_json::from_value::<ShownApps>(answer.data)
+                            .map(|apps| vec![apps])
+                            .map_err(|_| invalid(200)),
+                        Err(error)
+                            if matches!(
+                                error.code(),
+                                Some(ErrorCode::Forbidden | ErrorCode::NotFound)
+                            ) =>
+                        {
+                            Ok(Vec::new())
+                        }
+                        Err(error) => Err(error),
+                    }
+                })
+            },
+            cx,
+        )
+    }
+
+    fn read<T: Send + 'static>(
+        &self,
+        read: impl Fn(&CanaveralClient) -> Answer<Vec<T>> + Send + Sync + 'static,
+        cx: &mut App,
+    ) -> Entity<Live<Vec<T>>> {
+        let permits = self.0.clone();
+        let read = Arc::new(read);
+        let limited: Read<Vec<T>> = Arc::new(move |client| {
+            let client = client.clone();
+            let permits = permits.clone();
+            let read = read.clone();
+            Box::pin(async move {
+                let _permit = permits
+                    .acquire()
+                    .await
+                    .expect("Find never closes its semaphore");
+                read(&client).await
+            })
+        });
+        cx.new(|cx| {
+            let mut live = Live::new(limited, Vec::is_empty, cx);
+            live.once = true;
+            live
+        })
+    }
+
+    pub fn projects(&self, organisation: Id, cx: &mut App) -> Entity<Live<Vec<Project>>> {
+        self.list(
+            move |client, page| client.list_projects(organisation, page),
+            cx,
+        )
+    }
+}
+
 /// One thing of type `T`, read with `call`.
 fn one<T: Decode + Send + 'static, R: Send + 'static>(
     call: impl Fn(&CanaveralClient) -> Call<R> + Send + Sync + 'static,
@@ -761,7 +881,7 @@ fn one<T: Decode + Send + 'static, R: Send + 'static>(
 
 fn named_one<T: Decode + Send + 'static, R: Send + 'static>(
     call: impl Fn(&CanaveralClient) -> Call<R> + Send + Sync + 'static,
-    name: fn(&T) -> &str,
+    name: fn(&T) -> String,
     cx: &mut App,
 ) -> Entity<Live<T>> {
     cx.new(|cx| Live::call(call, decode::<T>, |_| false, cx).named(name))
@@ -831,7 +951,7 @@ pub fn reload_projects(organisation: Id, cx: &mut App) {
 pub fn project(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<Project>> {
     named_one(
         move |client| client.get_project(organisation, project),
-        |project: &Project| &project.name,
+        |project: &Project| project.name.clone(),
         cx,
     )
 }
@@ -1021,7 +1141,26 @@ pub fn service(
             cx,
         )
         .described(errors::describe_services)
-        .named(|read: &WithSpec<ServiceResource>| &read.resource.spec.name)
+        .named(|read: &WithSpec<ServiceResource>| read.resource.spec.name.clone())
+    })
+}
+
+/// The active deployment and the earlier settings still kept by the API.
+pub fn service_versions(
+    place: super::Place,
+    cx: &mut App,
+) -> Entity<Live<canaveral_sdk::types::ServiceVersions>> {
+    cx.new(|cx| {
+        let (organisation, project, id) = place;
+        Live::call(
+            move |client| client.list_service_versions(organisation, project, id),
+            |value| serde_json::from_value(value).ok(),
+            |_| false,
+            cx,
+        )
+        .described(errors::describe_service_history)
+        .every(Duration::from_secs(60))
+        .while_seen()
     })
 }
 
@@ -1116,7 +1255,7 @@ pub fn vm(
 ) -> Entity<Live<WithSpec<VmResource>>> {
     named_one(
         move |client| client.get_vm(organisation, project, vm),
-        |read: &WithSpec<VmResource>| &read.resource.spec.name,
+        |read: &WithSpec<VmResource>| read.resource.spec.name.clone(),
         cx,
     )
 }
@@ -1177,7 +1316,7 @@ pub fn route(
 ) -> Entity<Live<WithSpec<RouteResource>>> {
     named_one(
         move |client| client.get_route(organisation, project, route),
-        |read: &WithSpec<RouteResource>| &read.resource.spec.name,
+        |read: &WithSpec<RouteResource>| route_words::detail_title(&read.resource),
         cx,
     )
 }
@@ -1258,8 +1397,9 @@ pub fn ephemeral_request(
     request: Id,
     cx: &mut App,
 ) -> Entity<Live<EphemeralRequest>> {
-    one(
+    named_one(
         move |client| client.get_ephemeral(organisation, project, request),
+        |request: &EphemeralRequest| request.spec.image.clone(),
         cx,
     )
 }
@@ -1314,23 +1454,45 @@ pub fn organisation_ephemeral_ceiling(
     )
 }
 
+type DatabaseList = Live<Vec<DatabaseResource>>;
+
+/// Storage and the canvas can stay open on different projects.
+#[derive(Default)]
+struct DatabaseReads(HashMap<(Id, Id), WeakEntity<DatabaseList>>);
+
+impl Global for DatabaseReads {}
+
 /// The managed databases of a project: `listDatabases`, every page, shared.
-pub fn databases(
-    organisation: Id,
-    project: Id,
-    cx: &mut App,
-) -> Entity<Live<Vec<DatabaseResource>>> {
-    project_list(
-        organisation,
-        project,
+pub fn databases(organisation: Id, project: Id, cx: &mut App) -> Entity<DatabaseList> {
+    let place = (organisation, project);
+    if let Some(read) = cx
+        .default_global::<DatabaseReads>()
+        .0
+        .get(&place)
+        .and_then(WeakEntity::upgrade)
+    {
+        return read;
+    }
+    let read = list(
         move |client, page| client.list_databases(organisation, project, page),
         cx,
-    )
+    );
+    let reads = &mut cx.default_global::<DatabaseReads>().0;
+    reads.retain(|_, read| read.upgrade().is_some());
+    reads.insert(place, read.downgrade());
+    read
 }
 
 /// Reads the databases of a project again.
 pub fn reload_databases(organisation: Id, project: Id, cx: &mut App) {
-    reload_project_list::<DatabaseResource>(organisation, project, cx);
+    let read = cx
+        .default_global::<DatabaseReads>()
+        .0
+        .get(&(organisation, project))
+        .and_then(WeakEntity::upgrade);
+    if let Some(read) = read {
+        read.update(cx, |read, cx| read.refresh(cx));
+    }
 }
 
 /// The services of a project, by name, with those that are being removed, which

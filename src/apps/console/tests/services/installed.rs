@@ -3,7 +3,9 @@ use canaveral_sdk::{
     ErrorCode, ListOptions,
 };
 
-use super::{change, click, common, errors, retype, visit, Route, TestAppContext};
+use super::{
+    change, click, common, errors, retype, scroll_settings_to, visit, Route, TestAppContext,
+};
 use common::daemon::{leaves, next_poll, shows, Installation};
 
 #[gpui_kit::test]
@@ -70,9 +72,11 @@ async fn service_changes_persist_without_an_executor(cx: &mut TestAppContext) {
         .expect("placement of the copy")[0]
         .remote_placement;
     match step {
-        RemotePlacementStep::Pending(_) => {
-            shows(cx, window, "Copy 1: waiting. A machine is being chosen.")
-        }
+        RemotePlacementStep::Pending(_) => shows(
+            cx,
+            window,
+            "Copy 1: choosing a machine. A machine is being chosen.",
+        ),
         RemotePlacementStep::Blocked(blocked) => {
             let reason = canaveral_console::model::text::permanent::block_reason(&blocked.reason);
             next_poll(cx);
@@ -87,12 +91,14 @@ async fn service_changes_persist_without_an_executor(cx: &mut TestAppContext) {
     assert_eq!(read().spec.workload.config.replicas, 2);
     shows(cx, window, "2 copies");
 
+    scroll_settings_to(cx, window, "stop-or-start");
     click(cx, window, "stop-or-start");
     submit_change(cx, window);
     let stopped = read();
     assert_eq!(stopped.spec.workload.config.stopped, Some(true));
     shows_button(cx, window, "Start");
 
+    scroll_settings_to(cx, window, "stop-or-start");
     click(cx, window, "stop-or-start");
     submit_change(cx, window);
     let running = read();
@@ -128,7 +134,8 @@ async fn service_changes_persist_without_an_executor(cx: &mut TestAppContext) {
     assert_eq!(read().spec.workload.config.stopped, Some(true));
     shows_button(cx, window, "Start");
 
-    change(cx, window, "remove");
+    scroll_settings_to(cx, window, "remove");
+    click(cx, window, "remove");
     submit_change(cx, window);
     assert_eq!(cx.update(|cx| shell.read(cx).route()), Route::Services);
     match installation.read(server.get_service(organisation, project, id, Default::default())) {

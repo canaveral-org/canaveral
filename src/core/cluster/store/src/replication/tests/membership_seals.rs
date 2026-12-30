@@ -675,3 +675,153 @@ async fn joint_loss_waits_for_both_lists_after_installation() {
         group.close().await;
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn renewal_off_nodes_finish_an_already_committed_sealed_transition() {
+    for disabled in [[true, false, false], [false, true, true]] {
+        let group = Group::start_group(review_seed(593), 3, GateMode::Test, true).await;
+        for (index, gate) in group.gates.iter().enumerate() {
+            *gate.seal_key.lock().unwrap() = Some(control_fixture_keys()[index].clone());
+        }
+        let leader = group.node(0);
+        let original = leader.view().await.unwrap().committed.revision.unwrap();
+        let intent = MembershipIntent {
+            operation_id: Uuid::from_u128(65_001),
+            expected_revision: original,
+            change: MembershipChange::Transition {
+                voters: [group.id(0), group.id(1)].into(),
+                departing: [(group.id(2), DepartingVoter::RetainLearner { keep_ca: true })].into(),
+            },
+        };
+        leader.prepare_membership(intent.clone()).await.unwrap();
+        let Err(MembershipError::CheckpointRequired(position)) =
+            leader.apply_membership(intent.operation_id, original).await
+        else {
+            panic!("joint commit should require an archived checkpoint");
+        };
+        let joint = leader.view().await.unwrap().committed.revision.unwrap();
+        for (index, off) in disabled.into_iter().enumerate() {
+            group.applied(index, joint.index).await;
+            assert!(
+                group
+                    .node(index)
+                    .read_control_state()
+                    .await
+                    .unwrap()
+                    .seal_required
+            );
+            group.gates[index].renewal_off.store(off, Ordering::Release);
+        }
+        let write = crate::tests::command(
+            crate::tests::operator(),
+            65_002,
+            None,
+            canaveral_domain::Mutation::CreateOrganisation {
+                organisation_id: Uuid::from_u128(65_003),
+                name: "Writes with a sealed transition".into(),
+                first_owner_id: Uuid::from_u128(65_004),
+                setup: None,
+            },
+        );
+        assert!(matches!(
+            leader.propose(write).await.unwrap(),
+            canaveral_domain::Outcome::V1(canaveral_domain::Applied::Resource(_))
+        ));
+        archive_test_checkpoint(leader, position).await.unwrap();
+        while let Some(position) =
+            super::super::archive::missing_checkpoint(&leader.read_control_state().await.unwrap())
+        {
+            archive_test_checkpoint(leader, position).await.unwrap();
+        }
+
+        let completed = leader
+            .apply_membership(intent.operation_id, joint)
+            .await
+            .unwrap();
+        group.applied(1, completed.position.index).await;
+        assert_eq!(
+            leader.view().await.unwrap().committed.voter_sets,
+            vec![[group.id(0), group.id(1)].into()]
+        );
+        assert!(!leader.read_control_state().await.unwrap().seal_required);
+        group.close().await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn unsealed_promotion_refusals_do_not_append_a_membership_intent() {
+    let group = Group::start_config(review_seed(594), 3, 2, GateMode::Test, true).await;
+    *group.gates[2].seal_key.lock().unwrap() = Some(control_fixture_keys()[2].clone());
+    let leader = group.node(0);
+    let revision = leader.view().await.unwrap().committed.revision.unwrap();
+    let intent = MembershipIntent {
+        operation_id: Uuid::from_u128(65_011),
+        expected_revision: revision,
+        change: MembershipChange::Transition {
+            voters: [group.id(0), group.id(1), group.id(2)].into(),
+            departing: BTreeMap::new(),
+        },
+    };
+    assert_eq!(
+        leader.prepare_membership(intent.clone()).await,
+        Err(MembershipError::RenewalLeaderOff),
+    );
+    group.network.cut(group.id(0), group.id(2), true);
+    assert_eq!(
+        leader.prepare_membership(intent.clone()).await,
+        Err(MembershipError::RenewalVoterModeUnknown(group.id(2))),
+    );
+    assert!(leader.read_control_state().await.unwrap().pending.is_none());
+    let write = crate::tests::command(
+        crate::tests::operator(),
+        65_012,
+        None,
+        canaveral_domain::Mutation::CreateOrganisation {
+            organisation_id: Uuid::from_u128(65_013),
+            name: "Writes after a refused promotion".into(),
+            first_owner_id: Uuid::from_u128(65_014),
+            setup: None,
+        },
+    );
+    assert!(matches!(
+        leader.propose(write).await.unwrap(),
+        canaveral_domain::Outcome::V1(canaveral_domain::Applied::Resource(_))
+    ));
+    group.gates[2].renewal_off.store(true, Ordering::Release);
+    group.network.cut(group.id(0), group.id(2), false);
+    let prepared = leader.prepare_membership(intent.clone()).await.unwrap();
+    assert_eq!(leader.prepare_membership(intent).await, Ok(prepared));
+    group.close().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn unsealed_removal_is_refused_before_storing_an_intent_with_old_voters() {
+    let group = Group::start_group(review_seed(595), 3, GateMode::Test, true).await;
+    group.gates[0]
+        .automatic_renewal
+        .store(true, Ordering::Release);
+    group.network.cut(group.id(0), group.id(1), true);
+    group.network.cut(group.id(1), group.id(0), true);
+    group.network.set_legacy_renewal_peer(group.id(2));
+    let leader = group.node(0);
+    let revision = leader.view().await.unwrap().committed.revision.unwrap();
+    let intent = MembershipIntent {
+        operation_id: Uuid::from_u128(65_020),
+        expected_revision: revision,
+        change: MembershipChange::Transition {
+            voters: group.ids(&[0, 2]),
+            departing: [(group.id(1), DepartingVoter::Remove)].into(),
+        },
+    };
+    assert_eq!(
+        leader.prepare_membership(intent).await,
+        Err(MembershipError::RenewalVoterModeUnknown(group.id(2)))
+    );
+    let control = leader.read_control_state().await.unwrap();
+    assert!(control.pending.is_none());
+    assert_eq!(
+        leader.view().await.unwrap().committed.revision,
+        Some(revision)
+    );
+    group.close().await;
+}

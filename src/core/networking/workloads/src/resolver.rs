@@ -177,8 +177,8 @@ pub enum ProjectAnswer {
 /// What the resolver answers for one project name.
 #[cfg(any(target_os = "linux", test))]
 pub(crate) enum Lookup {
-    /// Records in canonical replica order. An empty set is NXDOMAIN and
-    /// still takes a rotation turn, as `poll_dns` always has.
+    /// Records in canonical replica order. An empty set is NXDOMAIN and a
+    /// question for its addresses still takes a rotation turn.
     Groups(AddressGroups),
     /// SERVFAIL.
     Unavailable,
@@ -352,6 +352,52 @@ mod tests {
         bytes.extend(kind.to_be_bytes());
         bytes.extend([0, 1]);
         bytes
+    }
+
+    /// A client that asks for IPv4 and IPv6, in either order, before each
+    /// connection reaches every replica equally often.
+    #[test]
+    fn a_client_that_asks_for_both_address_families_reaches_every_replica() {
+        use std::collections::BTreeMap;
+        const A: u16 = 1;
+        const AAAA: u16 = 28;
+        let name: EndpointName = String::from("web").try_into().unwrap();
+        let client = uuid::Uuid::from_u128(1).try_into().unwrap();
+        for replicas in 1..=4u8 {
+            for (families, local) in [([A, AAAA], true), ([AAAA, A], false)] {
+                let mut rotation = Rotation::default();
+                let mut first = BTreeMap::<Ipv4Addr, usize>::new();
+                for _ in 0..3 * replicas {
+                    for family in families {
+                        let query = query(&["web", "cvl"], family);
+                        let reply = resolve_checked(&query, false, |_| {
+                            let all = (1..=replicas).map(|last| Ipv4Addr::new(10, 128, 0, last));
+                            let mut groups = AddressGroups::default();
+                            if local {
+                                groups.local.extend(all);
+                            } else {
+                                groups.remote.extend(all);
+                            }
+                            rotation.answer(client, &name, &query, Lookup::Groups(groups))
+                        });
+                        let DnsAction::Reply(reply) = reply else {
+                            panic!("expected a reply");
+                        };
+                        assert_eq!(reply[3], 0, "the name exists for both families");
+                        let records = reply[query.len()..].as_chunks::<16>().0;
+                        if family == AAAA {
+                            assert!(records.is_empty());
+                            continue;
+                        }
+                        assert_eq!(records.len(), usize::from(replicas));
+                        let address = <[u8; 4]>::try_from(&records[0][12..]).unwrap();
+                        *first.entry(address.into()).or_default() += 1;
+                    }
+                }
+                assert_eq!(first.len(), usize::from(replicas));
+                assert!(first.values().all(|&count| count == 3), "{first:?}");
+            }
+        }
     }
 
     #[test]
@@ -610,6 +656,12 @@ mod tests {
     }
 }
 
+/// Whether a query asks for the IPv4 addresses that a project name has.
+#[cfg(any(target_os = "linux", test))]
+fn asks_for_addresses(query: &[u8]) -> bool {
+    DnsQuestion::parse(query).is_some_and(|question| question.r#type == 1)
+}
+
 /// Records supplied in canonical replica order. Rotation never moves a
 /// remote replica ahead of a local replica.
 #[cfg(any(target_os = "linux", test))]
@@ -657,16 +709,27 @@ mod rotation {
             addresses.local
         }
 
-        /// The ordered answer for `lookup`. `None` is SERVFAIL; an empty
-        /// answer is NXDOMAIN.
+        /// The ordered answer to `query` for `lookup`. `None` is SERVFAIL;
+        /// an empty answer is NXDOMAIN.
+        ///
+        /// Only a question for IPv4 addresses takes a turn. Most clients ask
+        /// for IPv4 and IPv6 before they connect. Two turns for each
+        /// connection would skip half of an even number of replicas.
         pub(crate) fn answer(
             &mut self,
             client: AttachmentId,
             name: &EndpointName,
+            query: &[u8],
             lookup: Lookup,
         ) -> Option<Vec<Ipv4Addr>> {
             match lookup {
-                Lookup::Groups(groups) => Some(self.order(client, name, groups)),
+                Lookup::Groups(groups) if asks_for_addresses(query) => {
+                    Some(self.order(client, name, groups))
+                }
+                Lookup::Groups(mut groups) => {
+                    groups.local.extend(groups.remote);
+                    Some(groups.local)
+                }
                 Lookup::Absent => Some(Vec::new()),
                 Lookup::Unavailable => None,
             }

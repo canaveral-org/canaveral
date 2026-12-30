@@ -54,6 +54,16 @@ pub enum ErrorCode {
     ClientConnectionRefused,
     /// `client_copy_lost`
     ClientCopyLost,
+    /// `client_device_limit`
+    ClientDeviceLimit,
+    /// `client_device_required`
+    ClientDeviceRequired,
+    /// `client_device_revoked`
+    ClientDeviceRevoked,
+    /// `client_device_sign_in`
+    ClientDeviceSignIn,
+    /// `client_history_unavailable`
+    ClientHistoryUnavailable,
     /// `client_host_unreachable`
     ClientHostUnreachable,
     /// `client_no_healthy_copy`
@@ -310,6 +320,12 @@ pub enum ErrorCode {
     RecoveryKeyNonceUsed,
     /// `recovery_key_signature_invalid`
     RecoveryKeySignatureInvalid,
+    /// `renewal_leader_off`
+    RenewalLeaderOff,
+    /// `renewal_promises_draining`
+    RenewalPromisesDraining,
+    /// `renewal_voter_mode_unknown`
+    RenewalVoterModeUnknown,
     /// `request_timeout`
     RequestTimeout,
     /// `reservation_limit_exceeded`
@@ -322,6 +338,8 @@ pub enum ErrorCode {
     SecretQuota,
     /// `secret_unresolved`
     SecretUnresolved,
+    /// `secrets_key_changing`
+    SecretsKeyChanging,
     /// `secrets_key_unavailable`
     SecretsKeyUnavailable,
     /// `secrets_single_control`
@@ -435,6 +453,11 @@ impl ErrorCode {
         Self::ClientConnectionLimit,
         Self::ClientConnectionRefused,
         Self::ClientCopyLost,
+        Self::ClientDeviceLimit,
+        Self::ClientDeviceRequired,
+        Self::ClientDeviceRevoked,
+        Self::ClientDeviceSignIn,
+        Self::ClientHistoryUnavailable,
         Self::ClientHostUnreachable,
         Self::ClientNoHealthyCopy,
         Self::ClientPortClosed,
@@ -563,12 +586,16 @@ impl ErrorCode {
         Self::ReceiptQuotaExceeded,
         Self::RecoveryKeyNonceUsed,
         Self::RecoveryKeySignatureInvalid,
+        Self::RenewalLeaderOff,
+        Self::RenewalPromisesDraining,
+        Self::RenewalVoterModeUnknown,
         Self::RequestTimeout,
         Self::ReservationLimitExceeded,
         Self::RoleHasReservations,
         Self::SecretInUse,
         Self::SecretQuota,
         Self::SecretUnresolved,
+        Self::SecretsKeyChanging,
         Self::SecretsKeyUnavailable,
         Self::SecretsSingleControl,
         Self::ServiceClockUnavailable,
@@ -638,6 +665,11 @@ impl ErrorCode {
             Self::ClientConnectionLimit => "client_connection_limit",
             Self::ClientConnectionRefused => "client_connection_refused",
             Self::ClientCopyLost => "client_copy_lost",
+            Self::ClientDeviceLimit => "client_device_limit",
+            Self::ClientDeviceRequired => "client_device_required",
+            Self::ClientDeviceRevoked => "client_device_revoked",
+            Self::ClientDeviceSignIn => "client_device_sign_in",
+            Self::ClientHistoryUnavailable => "client_history_unavailable",
             Self::ClientHostUnreachable => "client_host_unreachable",
             Self::ClientNoHealthyCopy => "client_no_healthy_copy",
             Self::ClientPortClosed => "client_port_closed",
@@ -766,12 +798,16 @@ impl ErrorCode {
             Self::ReceiptQuotaExceeded => "receipt_quota_exceeded",
             Self::RecoveryKeyNonceUsed => "recovery_key_nonce_used",
             Self::RecoveryKeySignatureInvalid => "recovery_key_signature_invalid",
+            Self::RenewalLeaderOff => "renewal_leader_off",
+            Self::RenewalPromisesDraining => "renewal_promises_draining",
+            Self::RenewalVoterModeUnknown => "renewal_voter_mode_unknown",
             Self::RequestTimeout => "request_timeout",
             Self::ReservationLimitExceeded => "reservation_limit_exceeded",
             Self::RoleHasReservations => "role_has_reservations",
             Self::SecretInUse => "secret_in_use",
             Self::SecretQuota => "secret_quota",
             Self::SecretUnresolved => "secret_unresolved",
+            Self::SecretsKeyChanging => "secrets_key_changing",
             Self::SecretsKeyUnavailable => "secrets_key_unavailable",
             Self::SecretsSingleControl => "secrets_single_control",
             Self::ServiceClockUnavailable => "service_clock_unavailable",
@@ -844,6 +880,11 @@ impl From<&str> for ErrorCode {
             "client_connection_limit" => Self::ClientConnectionLimit,
             "client_connection_refused" => Self::ClientConnectionRefused,
             "client_copy_lost" => Self::ClientCopyLost,
+            "client_device_limit" => Self::ClientDeviceLimit,
+            "client_device_required" => Self::ClientDeviceRequired,
+            "client_device_revoked" => Self::ClientDeviceRevoked,
+            "client_device_sign_in" => Self::ClientDeviceSignIn,
+            "client_history_unavailable" => Self::ClientHistoryUnavailable,
             "client_host_unreachable" => Self::ClientHostUnreachable,
             "client_no_healthy_copy" => Self::ClientNoHealthyCopy,
             "client_port_closed" => Self::ClientPortClosed,
@@ -972,12 +1013,16 @@ impl From<&str> for ErrorCode {
             "receipt_quota_exceeded" => Self::ReceiptQuotaExceeded,
             "recovery_key_nonce_used" => Self::RecoveryKeyNonceUsed,
             "recovery_key_signature_invalid" => Self::RecoveryKeySignatureInvalid,
+            "renewal_leader_off" => Self::RenewalLeaderOff,
+            "renewal_promises_draining" => Self::RenewalPromisesDraining,
+            "renewal_voter_mode_unknown" => Self::RenewalVoterModeUnknown,
             "request_timeout" => Self::RequestTimeout,
             "reservation_limit_exceeded" => Self::ReservationLimitExceeded,
             "role_has_reservations" => Self::RoleHasReservations,
             "secret_in_use" => Self::SecretInUse,
             "secret_quota" => Self::SecretQuota,
             "secret_unresolved" => Self::SecretUnresolved,
+            "secrets_key_changing" => Self::SecretsKeyChanging,
             "secrets_key_unavailable" => Self::SecretsKeyUnavailable,
             "secrets_single_control" => Self::SecretsSingleControl,
             "service_clock_unavailable" => Self::ServiceClockUnavailable,

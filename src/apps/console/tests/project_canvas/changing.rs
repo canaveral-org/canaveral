@@ -168,6 +168,33 @@ impl Drawing {
 const WAITS: &str = "1 change is not applied yet.";
 
 #[gpui_kit::test]
+async fn losing_access_blocks_apply_and_keeps_the_local_draft(cx: &mut TestAppContext) {
+    let drawing = Drawing::new(cx, |_, _| {}).await;
+    cx.update(|cx| Session::global(cx).update(cx, |session, _| session.follow_places()));
+    drawing.draw(cx);
+    press(cx, drawing.window, &["enter"]);
+    assert!(drawing.says(cx).contains(WAITS));
+    click(cx, drawing.window, "review");
+
+    drawing.fixture.api.reply(
+        "listProjectMembers",
+        FakeResponse::problem(403, "forbidden"),
+    );
+    answer_again(&drawing.fixture, &drawing.shop);
+    wait(cx);
+    press(cx, drawing.window, &["enter"]);
+    assert!(drawing.says(cx).contains("Only project admins"));
+    assert!(!common::dialog_open(cx, drawing.window));
+    assert!(drawing.edits().is_empty());
+
+    answer_again(&drawing.fixture, &drawing.shop);
+    click(cx, drawing.window, "check-access");
+    assert!(drawing.says(cx).contains(WAITS));
+    assert_eq!(drawing.lines(cx), [ConnectionState::Draft]);
+    assert!(drawing.edits().is_empty());
+}
+
+#[gpui_kit::test]
 async fn a_line_can_start_at_the_service_too(cx: &mut TestAppContext) {
     let drawing = Drawing::new(cx, |_, _| {}).await;
     drawing.draw_from(cx, 0);
@@ -191,6 +218,7 @@ async fn a_volume_that_a_service_is_about_to_get_is_not_removed(cx: &mut TestApp
     assert!(drawing.says(cx).contains(WAITS));
     drawing.at_volume(cx);
     assert!(!removes(cx));
+    click(cx, drawing.window, "review");
     click(cx, drawing.window, "take-back");
     drawing.at_volume(cx);
     assert!(removes(cx));
@@ -228,6 +256,7 @@ async fn a_draft_waits_until_the_project_opens_again(cx: &mut TestAppContext) {
     drawing.open_again(cx);
     assert!(drawing.says(cx).contains(WAITS));
     // Taken back, it does not come back.
+    click(cx, window, "review");
     click(cx, window, "take-back");
     drawing.open_again(cx);
     assert!(!drawing.says(cx).contains(WAITS));
@@ -251,6 +280,7 @@ async fn a_draft_taken_back_without_a_connection_does_not_come_back(cx: &mut Tes
     ask_who(cx);
     assert!(drawing.says(cx).contains(WAITS), "it waits all the same");
     assert!(file.exists());
+    click(cx, drawing.window, "review");
     click(cx, drawing.window, "take-back");
     assert!(!drawing.says(cx).contains(WAITS));
     assert!(!file.exists());
@@ -274,14 +304,14 @@ async fn what_someone_else_drew_waits_for_them_alone(cx: &mut TestAppContext) {
     drawing.draw(cx);
     press(cx, drawing.window, &["enter"]);
     assert_eq!(fs::read_to_string(file(ADA)).unwrap(), draft);
+    click(cx, drawing.window, "review");
     click(cx, drawing.window, "take-back");
     assert!(!file(ADA).exists());
     assert_eq!(fs::read_to_string(file(GRACE)).unwrap(), draft);
 }
 
-#[gpui_kit::test]
-async fn a_refused_service_leaves_the_others_applied(cx: &mut TestAppContext) {
-    let mut drawing = Drawing::new(cx, |shop, volume| {
+async fn changes_to_two_services(cx: &mut TestAppContext) -> Drawing {
+    let drawing = Drawing::new(cx, |shop, volume| {
         shop.service("web", 1);
         shop.runs_on(1, NODE_TWO);
         shop.attach(0, json!([{ "id": volume, "destination": "/data" }]));
@@ -298,7 +328,72 @@ async fn a_refused_service_leaves_the_others_applied(cx: &mut TestAppContext) {
     drawing.at_volume(cx);
     let tree = drawing.says(cx);
     assert!(tree.contains("3 changes are not applied yet."), "{tree}");
+    drawing
+}
 
+#[gpui_kit::test]
+async fn review_groups_align_each_sentence_with_its_own_take_back_action(cx: &mut TestAppContext) {
+    use gpui_kit::{px, size, VisualTestContext};
+
+    let drawing = changes_to_two_services(cx).await;
+    let window = drawing.window;
+    click(cx, window, "review");
+    let tree = drawing.says(cx);
+    for text in [
+        "api",
+        "web",
+        "It restarts, so it is away for a moment.",
+        "Take back all",
+    ] {
+        assert!(tree.contains(text), "{text}: {tree}");
+    }
+
+    for (width, height, percent, stacked) in [(1058., 690., 100, false), (520., 480., 200, true)] {
+        cx.update(|cx| canaveral_console::kit::text_size::set(percent, cx));
+        VisualTestContext::from_window(window, cx).simulate_resize(size(px(width), px(height)));
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            for (index, count) in [(0usize, 2usize), (1, 1)] {
+                let mut group = window.within(("review-group", index));
+                let heading = group.find("review-group-heading").bounds();
+                let note = group.find(("review-group-note", 0usize)).bounds();
+                let mut previous = note.bottom();
+                assert!(note.top() >= heading.bottom());
+                for entry in 0..count {
+                    let row = group.within(("review-row", entry));
+                    let sentence = row.find("review-sentence").bounds();
+                    let action = row.find(("take-back-draft", entry)).bounds();
+                    assert!(sentence.top() >= previous);
+                    assert_eq!(action.right(), heading.right());
+                    if stacked {
+                        assert!(action.top() >= sentence.bottom());
+                    } else {
+                        assert!(sentence.right() < action.left());
+                        assert!((sentence.center().y - action.center().y).abs() <= px(0.5));
+                    }
+                    previous = sentence.bottom().max(action.bottom());
+                }
+            }
+            let footer_area = window.find("review-footer").bounds();
+            assert!(footer_area.bottom() <= px(height));
+            let footer = window.within("review-footer");
+            let deploy = footer.find("apply");
+            assert_eq!(deploy.label(), Some("Deploy"));
+            let deploy = deploy.bounds();
+            let later = footer.find("not-yet").bounds();
+            let all = footer.find("take-back").bounds();
+            assert_eq!(all.right(), footer_area.right());
+            assert!(deploy.right() <= later.left());
+            assert!(later.right() <= all.left() || later.bottom() <= all.top());
+        })
+        .unwrap();
+    }
+}
+
+#[gpui_kit::test]
+async fn a_refused_service_leaves_the_others_applied(cx: &mut TestAppContext) {
+    let mut drawing = changes_to_two_services(cx).await;
+    let window = drawing.window;
     click(cx, window, "review");
     let answers = [(); 2].map(|()| drawing.fixture.api.reply_later("editService"));
     let asked = drawing.send_all(cx, "apply", 2);
@@ -422,6 +517,75 @@ async fn a_drawn_line_becomes_real_once_it_is_applied(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+async fn an_expired_answer_to_an_old_canvas_edit_cannot_end_a_new_session(cx: &mut TestAppContext) {
+    let drawing = Drawing::new(cx, |_, _| {}).await;
+    drawing.draw(cx);
+    press(cx, drawing.window, &["enter"]);
+    let answer = drawing.fixture.api.reply_later("editService");
+    drawing.send(cx, "canvas-deploy");
+
+    let new = drawing
+        .fixture
+        .save_profile("workshop", "https://workshop.example");
+    drawing.fixture.sign_in_profile("workshop", &new);
+    let mut me = common::me();
+    let account = parsed("ab000000-0000-4000-8000-000000000001");
+    me["account"]["id"] = json!(account);
+    me["account"]["displayName"] = json!("Second account");
+    for membership in me["memberships"].as_array_mut().unwrap() {
+        membership["accountId"] = json!(account);
+    }
+    let response = FakeResponse::new(200, me);
+    let api = &drawing.fixture.api;
+    api.reply_by("getMe", move |_| response.clone());
+    drawing.fixture.answer_organisations();
+    drawing.fixture.answer_projects();
+    api.reply("getProject", FakeResponse::new(200, project()));
+    api.reply("listProjectMembers", admin());
+    drawing.shop.answer(&drawing.fixture);
+    let account_of = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            Session::global(cx)
+                .read(cx)
+                .state()
+                .me()
+                .map(|me| me.account.id)
+        })
+    };
+    cx.update(|cx| {
+        Session::global(cx).update(cx, |session, cx| session.choose_profile("workshop", cx))
+    });
+    for _ in 0..5_000 {
+        cx.run_until_parked();
+        if account_of(cx) == Some(account) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(account_of(cx), Some(account));
+    answer.send(FakeResponse::problem(401, "unauthenticated"));
+    settle(cx);
+    assert_eq!(account_of(cx), Some(account));
+}
+
+#[gpui_kit::test]
+async fn the_changes_are_reviewed_in_the_middle_of_the_window(cx: &mut TestAppContext) {
+    let drawing = Drawing::new(cx, |_, _| {}).await;
+    drawing.draw(cx);
+    press(cx, drawing.window, &["enter"]);
+    click(cx, drawing.window, "review");
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.update_window(drawing.window, |_, window, cx| {
+        window.render_frame(cx);
+        let center = window.find("surface").bounds().center();
+        let size = window.viewport_size();
+        assert_eq!(center.x, size.width / 2.);
+        assert!((center.y - size.height / 2.).abs() <= gpui_kit::px(1.));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 async fn an_applied_edit_does_not_touch_the_next_draft(cx: &mut TestAppContext) {
     let mut drawing = Drawing::new(cx, |_, _| {}).await;
     let window = drawing.window;
@@ -520,6 +684,7 @@ async fn a_line_is_taken_away_once_that_is_applied(cx: &mut TestAppContext) {
     assert!(drawing.says(cx).contains(WAITS));
     assert_eq!(drawing.lines(cx), [ConnectionState::Real]);
     // Taken back, the line stays as it is.
+    click(cx, window, "review");
     click(cx, window, "take-back");
     assert!(!drawing.says(cx).contains(WAITS));
 
@@ -646,7 +811,7 @@ async fn two_drafts_do_not_put_a_service_on_two_machines(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
-async fn a_draft_goes_when_someone_else_takes_its_folder(cx: &mut TestAppContext) {
+async fn a_draft_can_be_taken_back_when_someone_else_takes_its_folder(cx: &mut TestAppContext) {
     let mut drawing = Drawing::new(cx, |shop, _| {
         shop.free_volume();
     })
@@ -660,9 +825,16 @@ async fn a_draft_goes_when_someone_else_takes_its_folder(cx: &mut TestAppContext
     drawing.shop.answer(&drawing.fixture);
     reload(cx, &drawing.screen);
     let tree = drawing.says(cx);
-    let why = "A change of api was taken back. Another volume is in this folder already.";
+    let why = "Another volume is in this folder already.";
     assert!(tree.contains(why), "{tree}");
-    assert!(!tree.contains(WAITS), "{tree}");
+    assert!(tree.contains(WAITS), "{tree}");
+    assert_eq!(drawing.lines(cx), [ConnectionState::Real]);
+    click(cx, drawing.window, "review");
+    let tree = drawing.says(cx);
+    assert!(tree.contains(why), "{tree}");
+    assert!(tree.contains("in /data."), "{tree}");
+    click(cx, drawing.window, ("take-back-draft", 0usize));
+    assert!(!drawing.says(cx).contains(WAITS));
     assert_eq!(drawing.lines(cx), [ConnectionState::Real]);
 }
 
@@ -705,12 +877,12 @@ async fn a_draft_stays_with_its_container_when_others_come_before_it(cx: &mut Te
         tree.contains("The container for it is not there any more."),
         "{tree}"
     );
-    assert!(!tree.contains(WAITS), "{tree}");
+    assert!(tree.contains(WAITS), "{tree}");
     assert_eq!(drawing.edits().len(), 1);
 }
 
 #[gpui_kit::test]
-async fn a_draft_goes_when_someone_else_takes_the_volume(cx: &mut TestAppContext) {
+async fn a_draft_waits_when_someone_else_takes_the_volume(cx: &mut TestAppContext) {
     let mut drawing = Drawing::new(cx, |shop, _| {
         shop.service("web", 1);
         shop.runs_on(1, NODE_TWO);
@@ -729,21 +901,14 @@ async fn a_draft_goes_when_someone_else_takes_the_volume(cx: &mut TestAppContext
         };
         service.label
     });
-    let (taker, loser) = match drawn.as_str() {
-        "api" => (1, "api"),
-        _ => (0, "web"),
-    };
+    let taker = usize::from(drawn == "api");
     let volumes = json!([{ "id": drawing.volume, "destination": "/files" }]);
     drawing.shop.attach(taker, volumes);
     drawing.shop.answer(&drawing.fixture);
     reload(cx, &drawing.screen);
     let tree = drawing.says(cx);
-    assert!(
-        tree.contains(&format!("A change of {loser} was taken back.")),
-        "{tree}"
-    );
     assert!(tree.contains("already uses this volume"), "{tree}");
-    assert!(!tree.contains(WAITS), "{tree}");
+    assert!(tree.contains(WAITS), "{tree}");
     assert_eq!(drawing.lines(cx), [ConnectionState::Real]);
     assert!(drawing.edits().is_empty());
 }

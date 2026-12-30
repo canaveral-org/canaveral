@@ -4574,7 +4574,7 @@ async fn assert_snapshot_restores(source: &SqliteStore, keys: impl IntoIterator<
 async fn service_moves_survive_snapshot_install() {
     use canaveral_domain::{
         persistence::Transaction, Collection, MoveReason, NodeActor, Object, PermanentKind,
-        ProjectScope, ServiceMoves, StandIn, WithdrawnSlot,
+        ProjectScope, ServiceMoves, StandIn, WithdrawnSlot, YieldedCopy,
     };
     let dir = tempdir().unwrap();
     let source = create(&dir.path().join("store.db")).await;
@@ -4593,6 +4593,11 @@ async fn service_moves_survive_snapshot_install() {
         standins: [(
             300,
             StandIn {
+                replaces: None,
+                yielded: Some(YieldedCopy {
+                    replica: 0,
+                    generation: 2,
+                }),
                 home: 0,
                 generation: 1,
                 reason: MoveReason::Drain,
@@ -4611,6 +4616,15 @@ async fn service_moves_survive_snapshot_install() {
             },
         )]
         .into(),
+        trials: [(
+            0,
+            canaveral_domain::StartupTrial {
+                generation: 2,
+                until: AT + 90,
+                limit: AT + 240,
+            },
+        )]
+        .into(),
     };
     source
         .database
@@ -4622,6 +4636,89 @@ async fn service_moves_survive_snapshot_install() {
                     .unchecked_transaction()
                     .map_err(database::sql_error)?;
                 Rows::new(&tx, None).put(key, Record::ServiceMoves(moves))?;
+                tx.commit().map_err(database::sql_error)
+            }
+        })
+        .await
+        .unwrap();
+    assert_snapshot_restores(&source, [key]).await;
+    source.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn service_rollout_survives_snapshot_install() {
+    use canaveral_domain::{
+        persistence::Transaction, EarlierSettings, ServiceRollout, SettlingCopy,
+    };
+
+    let dir = tempdir().unwrap();
+    let source = create(&dir.path().join("store.db")).await;
+    bootstrap(&source).await;
+    let project = project_roles::seed_project(&source).await;
+    let Mutation::CreatePermanent { object, spec, .. } =
+        project_roles::create_service(project, 820)
+    else {
+        unreachable!();
+    };
+    let key = RecordKey::ServiceRollout(object);
+    let rollout = ServiceRollout {
+        kept: [(0, 40)].into(),
+        settings: [(
+            40,
+            EarlierSettings {
+                spec: *spec,
+                images: None,
+                unproven: true,
+            },
+        )]
+        .into(),
+        unproven: true,
+        unoffered: [2].into(),
+        failures: [(
+            1,
+            canaveral_domain::RolloutFailure {
+                generation: 41,
+                node: canaveral_domain::NodeActor {
+                    node_id: Uuid::from_u128(820),
+                    incarnation: 1,
+                },
+                count: 3,
+                longest_ready: 32,
+            },
+        )]
+        .into(),
+        settling: [(
+            1,
+            SettlingCopy {
+                permit: 72,
+                exits: 0,
+                since: AT,
+            },
+        )]
+        .into(),
+        spread_until: [(2, AT + 15)].into(),
+        home_trial: Some(canaveral_domain::HomeTrial {
+            replica: 1,
+            earlier: 40,
+            startup: Some(canaveral_domain::StartupTrial {
+                generation: 41,
+                until: AT + 90,
+                limit: AT + 240,
+            }),
+            phase: canaveral_domain::HomeTrialPhase::Starting,
+        }),
+        in_place_failed: false,
+    };
+    source
+        .database
+        .run({
+            let key = key.clone();
+            move |handle| {
+                let tx = handle
+                    .connection
+                    .unchecked_transaction()
+                    .map_err(database::sql_error)?;
+                Rows::new(&tx, None).put(key, Record::ServiceRollout(rollout))?;
                 tx.commit().map_err(database::sql_error)
             }
         })

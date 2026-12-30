@@ -24,6 +24,9 @@ impl ConnectionScreen {
         let session = Session::global(cx);
         let account = Field::new("account-id", text::ACCOUNT_ID, false, window, cx);
         let password = Field::new("password", text::PASSWORD, true, window, cx);
+        if let Some(last) = session.read(cx).last_account() {
+            account.set(&last, window, cx);
+        }
         let mut subscriptions = vec![cx.observe(&session, |_, _, cx| cx.notify())];
         for field in [&account, &password] {
             subscriptions.push(field.on_submit(window, cx, Self::sign_in));

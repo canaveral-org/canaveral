@@ -242,6 +242,7 @@ impl Fixture {
                 }),
                 Box::new(worker),
             )),
+            None,
             false,
         )
         .unwrap();

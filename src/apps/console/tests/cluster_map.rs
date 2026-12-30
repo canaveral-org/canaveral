@@ -59,7 +59,7 @@ async fn the_map_says_how_full_each_machine_is_and_what_runs_there(cx: &mut Test
             "render, 2 copies. No machine has enough room left.",
             // A virtual machine is on its machine too.
             "Runs api, has a problem; example-builder, virtual machine, healthy",
-            "1 machine is away · 1 app needs attention · 1 app waits for a machine",
+            "1 machine is away · 1 app needs attention · render: no machine has enough room left",
         ],
     );
     // A machine opens with the keyboard as well as with a click.
@@ -665,14 +665,14 @@ async fn an_app_does_not_stay_lit_up_without_its_button(cx: &mut TestAppContext)
     };
     // Five machines have small cards and the buttons only beside a panel that
     // leaves them little room.
-    assert!(!resize(cx, 760.).contains("Light up web"));
+    assert!(!resize(cx, 720.).contains("Light up web"));
     fixture.answer_machine(5, &machine_id(1));
     click(cx, window, format!("open-{}", machine_id(1)));
-    assert_spoken(&resize(cx, 760.), &["Light up web"]);
+    assert_spoken(&resize(cx, 720.), &["Light up web"]);
     click(cx, window, "light-2c000000-0000-4000-8000-000000000100");
     assert_spoken(&spoken(cx, window), &["Stop lighting up web"]);
     click(cx, window, "close-panel");
-    let tree = resize(cx, 760.);
+    let tree = resize(cx, 720.);
     assert!(!tree.contains("ight up web"), "{tree}");
     assert_spoken(&tree, &[words::RINGS]);
     assert!(!tree.contains("web is on"), "{tree}");

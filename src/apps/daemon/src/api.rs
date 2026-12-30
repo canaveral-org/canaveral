@@ -290,6 +290,7 @@ enum Endpoint {
     SettingChanges,
     ProjectSettingChanges,
     RecoveryKey,
+    SecretsKey,
     JoinTokens,
     JoinToken,
     Organisations,
@@ -310,6 +311,11 @@ enum Endpoint {
     Keys,
     Key,
     Me,
+    ClientDevices,
+    ProjectClientHistory,
+    OwnClientHistory,
+    ClientDevice,
+    AccountClientDevice,
     Password,
     OpenApi,
     Setup,
@@ -474,7 +480,15 @@ pub async fn build<S: Store + 'static>(
         config.change_signal = ChangeSignal::from(local.changes.clone());
     }
     let limits = config.limits;
+    let console = crate::console::router(crate::console::FILES, &config.origin);
     let state = build_state_with_connector(ports, config, shutdown).await?;
+    if let Some(history) = state
+        .diagnostics
+        .as_ref()
+        .and_then(|local| local.client_history.clone())
+    {
+        tokio::spawn(history.flush(Arc::downgrade(&state)));
+    }
     let missing = || async { crate::ApiError::from(ErrorCode::NotFound) };
     let bound = bind(canaveral_api::OPERATIONS, BINDINGS).map_err(|unbound| {
         tracing::error!(
@@ -502,7 +516,8 @@ pub async fn build<S: Store + 'static>(
     Ok(Router::new()
         .nest("/api/v1", api)
         .route("/api", axum::routing::any(missing_api))
-        .route("/api/{*rest}", axum::routing::any(missing_api)))
+        .route("/api/{*rest}", axum::routing::any(missing_api))
+        .merge(console))
 }
 
 #[cfg(test)]
@@ -666,6 +681,8 @@ struct Ids {
     project_member_id: Option<Uuid>,
     key_id: Option<Uuid>,
     session_id: Option<Uuid>,
+    account_id: Option<Uuid>,
+    device_id: Option<Uuid>,
     lease_id: Option<Uuid>,
     capability_operation: Option<String>,
     port_name: Option<String>,
@@ -956,7 +973,7 @@ async fn dispatch<S: Store + 'static>(
         || (expected == Method::DELETE
             && !matches!(
                 endpoint,
-                Endpoint::Logout | Endpoint::VolumeMove | Endpoint::VolumeMoveCopy
+                Endpoint::Logout | Endpoint::ClientDevice | Endpoint::AccountClientDevice | Endpoint::VolumeMove | Endpoint::VolumeMoveCopy
             )) {
         version(&parts.headers)?
     } else {
@@ -1293,11 +1310,19 @@ async fn get<S: Store>(
         Err(value) => *value,
     };
     match value {
-        View::Resource(resource) => {
+        View::Resource(mut resource) => {
+            if let Resource::Permanent(vm) = &mut resource {
+                if vm.spec.cluster_vm() {
+                    container::output::explain_renewal(state, vm).await;
+                }
+            }
             timed_resource_response(state, StatusCode::OK, resource, None, offers).await
         }
         View::ShownApps(apps) => Ok(Json(apps).into_response()),
         View::Me(me) => Ok(Json(me).into_response()),
+        View::ClientDevices(items) => Ok(Json(json!({"items":items})).into_response()),
+        View::ClientHistory(page) => Ok(Json(page).into_response()),
+        View::SecretsKeyStatus(status) => Ok(Json(status).into_response()),
         View::RecoveryKey(status) => Ok(Json(status).into_response()),
         View::Settings(list) => {
             let version = list.version;
@@ -1691,6 +1716,8 @@ mod tests {
             key_id: id(10),
             port_name: Some("http".into()),
             session_id: id(11),
+            account_id: id(14),
+            device_id: id(15),
             lease_id: id(12),
             move_id: id(13),
             capability_operation: Some("files.read".into()),
@@ -1838,6 +1865,7 @@ mod tests {
                     "getDatabase",
                     "getModel",
                     "getSecret",
+                    "getSecretsKey",
                     "getVolume",
                     "getVolumeRecovery",
                     "getVolumeSnapshot",
@@ -1854,6 +1882,7 @@ mod tests {
                     "removeVolumeMoveCopy",
                     "removeVolumeSnapshotSchedule",
                     "replaceSecret",
+                    "replaceSecretsKey",
                     "setDatabaseRunning",
                     "setModelNodes",
                     "setVolumeSnapshotSchedule",

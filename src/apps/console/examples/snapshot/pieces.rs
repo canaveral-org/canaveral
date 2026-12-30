@@ -164,7 +164,16 @@ fn nothing(cx: &App) -> AnyElement {
         Symbol::Projects,
         "No projects yet.",
         "A project holds the services, databases and addresses that belong together.",
-        Some(kit::button("create", "New project", |_, _, _| {}).into_any_element()),
+        Some(
+            kit::button_of(
+                "create",
+                "New project",
+                kit::ButtonKind::Usual,
+                kit::ButtonState::Ready,
+                |_, _, _| {},
+            )
+            .into_any_element(),
+        ),
         cx,
     )
     .into_any_element()
@@ -216,7 +225,7 @@ impl Render for Pieces {
                     .min_w_0()
                     .gap_8()
                     .p_6()
-                    .child(kit::cards("cards", "Pieces", cards))
+                    .child(kit::grid("cards", "Pieces", cards, kit::GridSize::Standard))
                     .child(nothing(cx)),
             )
             .child(panel)

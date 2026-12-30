@@ -17,6 +17,9 @@ fn credentials(kind: CredentialKind) -> Credentials {
     match kind {
         CredentialKind::ProjectKey => Credentials::project_key(token),
         CredentialKind::LeaseKey => Credentials::lease_key(token),
+        CredentialKind::ClientDevice => {
+            unreachable!("a device is not an HTTP authorization credential")
+        }
         _ => Credentials::bearer(token),
     }
     .unwrap()
@@ -100,6 +103,28 @@ async fn a_response_keeps_unknown_fields_and_reports_its_headers() {
     assert!(!format!("{response:?}").contains("Research"));
     let wrong: Result<Vec<u8>, _> = response.decode();
     assert!(matches!(wrong, Err(Error::InvalidResponse(error)) if error.status == 200));
+}
+
+#[tokio::test]
+async fn the_fake_api_answers_by_what_is_asked_after_its_queued_replies() {
+    let api = FakeApi::new();
+    let client = client(&api);
+    let (organisation, project) = (Uuid::new_v4(), Uuid::new_v4());
+    api.reply_by("getProject", |request| {
+        FakeResponse::new(200, json!(request.path))
+    });
+    api.reply("getProject", FakeResponse::new(200, json!("queued")));
+    let mut answers = Vec::new();
+    for project in [project, project, organisation] {
+        let response = client.get_project(organisation, project).await.unwrap();
+        answers.push(response.data);
+    }
+    let path = |project| json!(format!("/organisations/{organisation}/projects/{project}"));
+    assert_eq!(
+        answers,
+        [json!("queued"), path(project), path(organisation)]
+    );
+    assert_eq!(api.requests().len(), 3);
 }
 
 #[tokio::test]

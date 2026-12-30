@@ -28,6 +28,136 @@ fn id(kind: u8, number: usize) -> Id {
         .unwrap()
 }
 
+#[test]
+fn access_depends_on_this_persons_project_role() {
+    let membership = id(7, 1);
+    let mut member: canaveral_sdk::types::ProjectMember = serde_json::from_value(json!({
+        "id": id(8, 1), "organisationMemberId": membership, "version": 1,
+        "createdAt": 1, "displayName": "Casey Example", "role": "admin",
+        "project": { "organisationId": SCOPE, "projectId": id(9, 1) }
+    }))
+    .unwrap();
+    use super::screen::project_admin;
+    use canaveral_sdk::types::ProjectRole;
+    assert!(project_admin(
+        std::slice::from_ref(&member),
+        Some(membership)
+    ));
+    assert!(!project_admin(
+        std::slice::from_ref(&member),
+        Some(id(7, 2))
+    ));
+    member.role = ProjectRole::Member;
+    assert!(!project_admin(
+        std::slice::from_ref(&member),
+        Some(membership)
+    ));
+    member.role = ProjectRole::Unknown("future-role".into());
+    assert!(!project_admin(&[member], Some(membership)));
+}
+
+#[test]
+fn database_lines_follow_the_saved_connection_and_backing_volume() {
+    use canaveral_sdk::types::DatabaseResource;
+    let mut project = Project::default();
+    let service = project.service("web", &[]).id;
+    let volume = project.volume(json!([])).id;
+    let mut database: DatabaseResource = serde_json::from_value(json!({
+        "id": volume, "version": 1,
+        "project": { "organisationId": SCOPE, "projectId": id(9, 1) },
+        "spec": { "name": "orders", "engine": "postgresql" },
+        "serviceId": service,
+        "runtime": { "engineVersion": "18", "state": "running", "serviceId": id(2, 8), "nodeId": NODE }
+    })).unwrap();
+    let make = |database: &DatabaseResource| {
+        Map::new(Answers {
+            databases: std::slice::from_ref(database),
+            services: &project.services,
+            volumes: &project.volumes,
+            ..Answers::default()
+        })
+    };
+    let db = Thing::Database(volume);
+    let data = Thing::Volume(volume);
+    let connected = Line {
+        from: Thing::Service(service),
+        to: db,
+    };
+    let stores = Line { from: db, to: data };
+    let map = make(&database);
+    assert_eq!(map.lines, BTreeSet::from([connected, stores]));
+    assert_eq!(state(&map, db), (Tone::Idle, text::DATABASE_UNKNOWN));
+    assert!(map.blocks[&data]
+        .rows
+        .iter()
+        .any(|row| matches!(row, BlockRow::Text { value, .. } if value == "orders")));
+    database.service_id = Some(id(2, 9));
+    let map = make(&database);
+    assert_eq!(map.lines, BTreeSet::from([stores]));
+    assert!(map.blocks[&db].rows.iter().any(
+        |row| matches!(row, BlockRow::Text { value, .. } if value == text::DATABASE_SERVICE_UNKNOWN)
+    ));
+    database.service_id = None;
+    database.runtime = None;
+    assert!(make(&database).lines.is_empty());
+}
+
+#[test]
+fn new_marks_follow_saved_places_only() {
+    let mut project = Project::default();
+    let service = Thing::Service(project.service("web", &[]).id);
+    let volume = Thing::Volume(project.volume(json!([])).id);
+    let mut map = project.map();
+    let marked = |map: &Map, thing| {
+        map.blocks[&thing]
+            .rows
+            .iter()
+            .any(|row| matches!(row, BlockRow::Text { name, .. } if name == text::NEW_BLOCK))
+    };
+    map.mark_new([]);
+    assert!(!marked(&map, service) && !marked(&map, volume));
+    map.mark_new([service]);
+    assert!(!marked(&map, service) && marked(&map, volume));
+    let mut map = project.map();
+    map.mark_new([service, volume]);
+    assert!(!marked(&map, service) && !marked(&map, volume));
+}
+
+#[test]
+fn managed_blocks_offer_but_refuse_every_change() {
+    let mut project = Project::default();
+    let manager: canaveral_sdk::types::PermanentManager = serde_json::from_value(json!({
+        "kind": "gitops", "id": id(9, 2)
+    }))
+    .unwrap();
+    project.service("web", &[]).managed_by = manager.clone();
+    project.route("example.test", 1, "http").managed_by = manager.clone();
+    project.vm("desktop", &[]).managed_by = manager.clone();
+    project.volume(json!([])).managed_by = manager;
+    let (mut blocks, mut canvas) = ProjectBlocks::canvas();
+    blocks
+        .show(project.map(), &BTreeMap::new(), &mut canvas)
+        .unwrap();
+    for (thing, block) in blocks.all() {
+        for action in [Action::Look, Action::Move, Action::Open] {
+            assert!(canvas.action(block, action).is_ok(), "{thing:?} {action:?}");
+        }
+        for action in [
+            Action::Change,
+            Action::Remove,
+            Action::ConnectFrom,
+            Action::ConnectTo,
+            Action::Disconnect,
+        ] {
+            assert_eq!(
+                canvas.action(block, action).unwrap_err().reason,
+                text::changed_there("Git"),
+                "{thing:?} {action:?}"
+            );
+        }
+    }
+}
+
 /// What a test project holds.
 #[derive(Default)]
 struct Project {
@@ -46,6 +176,8 @@ impl Project {
             services: &self.services,
             vms: &self.vms,
             volumes: &self.volumes,
+            databases: &[],
+            databases_unknown: false,
             routes: &self.routes,
             secrets: &self.secrets,
             nodes: &self.nodes,
@@ -218,8 +350,7 @@ fn a_project_becomes_blocks_with_the_lines_that_exist() {
     );
     assert_eq!(map.blocks[&web].label, "web");
     assert_eq!(state(&map, web), (Tone::Active, "Healthy"));
-    // The nodes are read only for an operator, and an ID would say nothing.
-    assert_eq!(map.blocks[&web].detail.as_deref(), Some("Service"));
+    assert_eq!(map.blocks[&web].detail.as_deref(), Some("Image 09000000"));
     assert_eq!(map.blocks[&route].label, "shop.example");
     assert_eq!(value(&map, route, "Port"), Some("http"));
     assert_eq!(state(&map, volume), (Tone::Active, "In use"));
@@ -352,6 +483,39 @@ fn an_address_says_whether_it_takes_traffic() {
     let listener = json!({ "kind": "https", "hostname": "shop.example" });
     project.routes[0].spec.workload.config.listener = serde_json::from_value(listener).unwrap();
     assert_eq!(told(&mut project, "inert", "publication_required"), None);
+}
+
+#[test]
+fn the_canvas_shows_an_address_problem_on_its_service_block() {
+    let mut project = Project::default();
+    project.service("web", &[]);
+    project.route("shop.example", 1, "http");
+    let service = Thing::Service(id(2, 1));
+    let address = Thing::Route(id(1, 1));
+    let map = project.map();
+    let (drawing, _) = super::presentation::drawing(&map);
+    assert_eq!(
+        state(&drawing, service),
+        (Tone::Idle, "shop.example: Publication unknown"),
+    );
+
+    project.hostnames = Some(Vec::new());
+    let (drawing, _) = super::presentation::drawing(&project.map());
+    assert_eq!(
+        state(&drawing, service),
+        (Tone::Idle, "shop.example: Not published"),
+    );
+
+    project.routes.clear();
+    project.route("shop.example", 1, "metrics");
+    let map = project.map();
+    assert!(map.lines.is_empty());
+    let (drawing, parents) = super::presentation::drawing(&map);
+    assert_eq!(parents.get(&address), Some(&service));
+    assert_eq!(
+        state(&drawing, service),
+        (Tone::Danger, "shop.example: web has no port metrics"),
+    );
 }
 
 #[test]
@@ -488,7 +652,7 @@ fn the_worst_copy_decides_how_a_service_does() {
         state(&map, thing),
         (Tone::Danger, "1 of 3 healthy. Keeps stopping")
     );
-    assert_eq!(map.blocks[&thing].detail.as_deref(), Some("On 2 machines"));
+    assert_eq!(map.blocks[&thing].detail.as_deref(), Some("Image 09000000"));
     assert_eq!(
         map.blocks[&thing].indicators,
         [Tone::Active, Tone::Danger, Tone::Warning]
@@ -607,11 +771,14 @@ fn shop(services: usize) -> Project {
 
 fn overlaps(map: &Map, places: &BTreeMap<Thing, BlockPosition>) -> Vec<(Thing, Thing)> {
     let places: Vec<_> = places.iter().collect();
-    let tall = |thing: &Thing| 100. + 20. * map.blocks[thing].rows.len() as f32;
+    let tall = |thing: &Thing| map.blocks[thing].canvas_height();
     let mut found = Vec::new();
     for (index, (one, a)) in places.iter().enumerate() {
         for (other, b) in &places[index + 1..] {
-            if (a.x - b.x).abs() < 240. && a.y < b.y + tall(other) && b.y < a.y + tall(one) {
+            if (a.x - b.x).abs() < crate::kit::measure::CANVAS_BLOCK
+                && a.y < b.y + tall(other)
+                && b.y < a.y + tall(one)
+            {
                 found.push((**one, **other));
             }
         }
@@ -661,7 +828,9 @@ fn saved_places_stay_and_new_blocks_find_a_free_one() {
     assert_eq!(places.len(), map.blocks.len());
     assert_eq!(overlaps(&map, &places), []);
     let route = Thing::Route(id(1, project.routes.len()));
-    assert_eq!(places[&route].x, -900. - 340.);
+    let grid = crate::kit::measure::CANVAS_GRID;
+    assert_eq!(places[&route].x % grid, 0.);
+    assert!(places[&route].x + crate::kit::measure::CANVAS_BLOCK < places[&moved].x);
 }
 
 /// The lines on the canvas, by the things at their ends.
@@ -695,10 +864,14 @@ fn the_canvas_follows_the_project() {
     let places = |blocks: &ProjectBlocks, canvas: &Canvas| -> BTreeMap<_, _> {
         blocks
             .all()
+            .filter(|(_, block)| {
+                canvas.display_nodes(crate::canvas::Zoom::Normal).any(|node| {
+                    matches!(node, crate::canvas::DisplayNode::Block { id, .. } if id == *block)
+                })
+            })
             .map(|(thing, block)| (thing, canvas.block_position(block).unwrap()))
             .collect()
     };
-    let first = places(&blocks, &canvas);
 
     // The same answer again leaves everything as it was.
     let before: Vec<_> = canvas.visible_connections().map(|(id, _)| id).collect();
@@ -717,15 +890,13 @@ fn the_canvas_follows_the_project() {
     assert_eq!(canvas.block_position(known[&volume]), None);
     assert_eq!(lines(&blocks, &canvas), map.lines.iter().copied().collect());
     assert_eq!(map.lines.len(), 1);
-    // What stayed is still the same block, in the same place.
-    let second = places(&blocks, &canvas);
+    // Existing identities survive, and automatic places follow the new graph.
+    let (drawing, _) = super::presentation::drawing(&map);
+    assert_eq!(places(&blocks, &canvas), arrange(&drawing, &unmoved));
     for (thing, block) in blocks.all() {
         assert_eq!(known[&thing], block);
-        assert_eq!(first[&thing], second[&thing]);
     }
 
-    // What comes later moves nothing, whether or not it is joined.
-    let mut before = second;
     for add in [
         |project: &mut Project| {
             project.route("new.example", 1, "http");
@@ -737,24 +908,25 @@ fn the_canvas_follows_the_project() {
             project.service("also-alone", &[]);
         },
     ] {
+        let before = blocks.all().count();
         add(&mut project);
         let map = project.map();
         blocks.show(map.clone(), &unmoved, &mut canvas).unwrap();
         let after = places(&blocks, &canvas);
-        assert_eq!(after.len(), before.len() + 1);
-        for (thing, place) in &before {
-            assert_eq!(after[thing], *place);
-        }
-        assert_eq!(overlaps(&map, &after), []);
-        before = after;
+        assert_eq!(blocks.all().count(), before + 1);
+        let (drawing, _) = super::presentation::drawing(&map);
+        assert_eq!(after, arrange(&drawing, &unmoved));
+        assert_eq!(overlaps(&drawing, &after), []);
     }
 
-    // A place that is saved later wins, for that block alone.
+    // A place that is saved later wins, and automatic places respect it.
     let web = Thing::Service(id(2, 1));
     let saved = BTreeMap::from([(web, BlockPosition { x: -2000., y: 60. })]);
-    blocks.show(project.map(), &saved, &mut canvas).unwrap();
-    before.extend(saved);
-    assert_eq!(places(&blocks, &canvas), before);
+    let map = project.map();
+    blocks.show(map.clone(), &saved, &mut canvas).unwrap();
+    let before = places(&blocks, &canvas);
+    let (drawing, _) = super::presentation::drawing(&map);
+    assert_eq!(before, arrange(&drawing, &saved));
 
     // When it lies on a block that nobody saved, that block makes room.
     let api = Thing::Service(id(2, 2));
@@ -763,12 +935,8 @@ fn the_canvas_follows_the_project() {
     blocks.show(map.clone(), &saved, &mut canvas).unwrap();
     let after = places(&blocks, &canvas);
     assert_eq!(after[&web], before[&api]);
-    assert_eq!(overlaps(&map, &after), []);
-    for (thing, place) in &before {
-        if ![web, api].contains(thing) {
-            assert_eq!(after[thing], *place);
-        }
-    }
+    assert_eq!(overlaps(&drawing, &after), []);
+    assert_eq!(after, arrange(&drawing, &saved));
 }
 
 #[test]
@@ -802,10 +970,9 @@ fn only_what_works_may_be_done_with_a_block() {
         refused(text::SECRET_NOT_OPENED)
     );
     assert_eq!(answer(&canvas, secret, Action::Move), Ok(()));
-    for action in [Action::Change, Action::Remove] {
-        assert!(answer(&canvas, service, action).is_err());
-        assert!(answer(&canvas, volume, action).is_err());
-        assert!(answer(&canvas, secret, action).is_err());
+    for thing in [service, volume, secret] {
+        assert!(answer(&canvas, thing, Action::Change).is_err());
+        assert_eq!(answer(&canvas, thing, Action::Remove), Ok(()));
     }
     // The line of an address stays, and the address says why.
     let route = Thing::Route(id(1, 1));
@@ -820,7 +987,7 @@ fn only_what_works_may_be_done_with_a_block() {
     assert_eq!(disconnect(volume), Ok(()));
 
     // While Canaveral does not answer, a block can still be looked at.
-    assert!(blocks.set_stale(true));
+    assert!(blocks.set_stale_reason(Some(text::STALE)));
     assert_eq!(answer(&canvas, service, Action::Look), Ok(()));
     assert_eq!(answer(&canvas, service, Action::Open), Ok(()));
     assert_eq!(answer(&canvas, service, Action::Move), refused(text::STALE));
@@ -860,7 +1027,7 @@ fn a_volume_comes_only_where_the_api_takes_one() {
     let stack = json!({ "kind": "stack", "id": id(9, 1) });
     let stack: PermanentManager = serde_json::from_value(stack).unwrap();
     project.services[0].managed_by = stack;
-    let elsewhere = "A stack file manages this service, so it is changed there.";
+    let elsewhere = "A stack file manages this. Make changes there, or take over by hand.";
     assert_eq!(joins(&project, one), refused(elsewhere.into()));
     assert_eq!(project.map().fixed[&one], elsewhere);
 
@@ -967,6 +1134,8 @@ fn outline_at(project: &Project, places: Vec<CanvasPlace>) -> Outline {
         vms: project.vms.clone(),
         volumes: project.volumes.clone(),
         routes: project.routes.clone(),
+        secrets: project.secrets.clone(),
+        ..Default::default()
     })
 }
 
@@ -1050,16 +1219,19 @@ fn a_miniature_is_the_canvas_in_small() {
     assert_eq!(counts, ["1 service", "3 volumes", "1 address"]);
 
     let miniature = outline.miniature;
-    let places = arrange(&project.map(), &BTreeMap::new());
+    let (drawing, _) = super::presentation::drawing(&project.map());
+    let places = arrange(&drawing, &BTreeMap::new());
     assert_eq!(miniature.blocks.len(), places.len());
     let named = |name: &str| {
         let mut blocks = miniature.blocks.iter();
         blocks.position(|block| block.name == name).unwrap()
     };
-    let (address, web, folder) = (named("shop.example"), named("web"), named("data-1"));
-    let mut lines = miniature.lines.clone();
-    lines.sort_unstable_by_key(|(from, _)| miniature.blocks[*from].x as i32);
-    assert_eq!(lines, [(address, web), (web, folder)]);
+    let web = named("web");
+    assert!(miniature.lines.is_empty());
+    assert!(!miniature
+        .blocks
+        .iter()
+        .any(|block| matches!(block.name.as_str(), "shop.example" | "data-1")));
     let place = places[&Thing::Service(id(2, 1))];
     let block = &miniature.blocks[web];
     assert_eq!((block.x, block.y), (place.x, place.y));
@@ -1086,20 +1258,17 @@ fn a_miniature_has_the_blocks_where_people_put_them() {
         let block = blocks.find(|block| block.name == name).unwrap();
         (block.x, block.y)
     };
-    assert_eq!(outline.miniature.blocks.len(), 3);
+    assert_eq!(outline.miniature.blocks.len(), 2);
     assert_eq!(at("web"), (2_000., -40.));
     // What nobody put anywhere is where the canvas puts it then.
     let saved = [(
         Thing::Service(id(2, 1)),
         BlockPosition { x: 2_000., y: -40. },
     )];
-    let places = arrange(&project.map(), &saved.into());
-    for (name, thing) in [
-        ("api", Thing::Service(id(2, 2))),
-        ("shop.example", Thing::Route(id(1, 1))),
-    ] {
-        assert_eq!(at(name), (places[&thing].x, places[&thing].y), "{name}");
-    }
+    let (drawing, _) = super::presentation::drawing(&project.map());
+    let places = arrange(&drawing, &saved.into());
+    let api = places[&Thing::Service(id(2, 2))];
+    assert_eq!(at("api"), (api.x, api.y));
 }
 
 #[test]
@@ -1120,6 +1289,9 @@ fn a_service_names_the_public_image_that_it_runs() {
     let thing = Thing::Service(id(2, 1));
     let detail = |project: &Project| project.map().blocks[&thing].detail.clone().unwrap();
     assert_eq!(detail(&project), "nginx:1.29");
+    project.services[0].spec.workload.config.containers[0].image =
+        public("example/mailer", Some("4.1"));
+    assert_eq!(detail(&project), "example/mailer:4.1");
 
     let containers = &mut project.services[0].spec.workload.config.containers;
     containers[0].image = public("shop", None);

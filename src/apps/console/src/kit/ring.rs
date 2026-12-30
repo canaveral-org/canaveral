@@ -1,5 +1,6 @@
 //! A ring that shows a part of a whole, with the number inside.
 
+use super::measure;
 use std::f32::consts::TAU;
 
 use gpui_kit::{
@@ -105,7 +106,7 @@ fn paint_ring(
         let radii = point(px(radius), px(radius));
         path.arc_to(
             radii,
-            px(0.),
+            measure::ORIGIN,
             false,
             true,
             at(part * step as f32 / steps as f32),

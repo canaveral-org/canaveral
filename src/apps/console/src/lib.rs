@@ -2,9 +2,13 @@
 //!
 //! The Console reaches the API only through the Rust SDK.
 
+#[cfg(target_arch = "wasm32")]
+mod address;
 pub mod api;
 #[cfg_attr(target_arch = "wasm32", path = "bridge_web.rs")]
 pub mod bridge;
+#[cfg(target_arch = "wasm32")]
+mod browser;
 pub mod canvas;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod desktop;
@@ -117,14 +121,13 @@ pub fn notify(body: String) {
 pub fn init(connection: api::Connection, cx: &mut App) -> Result<(), canvas::RegistrationError> {
     project_canvas::provider::validate_kinds()?;
     kit::init(cx);
-    #[cfg(not(target_arch = "wasm32"))]
     let text_size = connection.text_size_file();
+    let appearance = connection.appearance_file();
     api::init(connection, cx);
+    kit::text_size::kept_in(text_size, cx);
+    kit::theme::kept_in(appearance, cx);
     #[cfg(not(target_arch = "wasm32"))]
-    {
-        kit::text_size::kept_in(text_size, cx);
-        update::init(cx);
-    }
+    update::init(cx);
     shell::init(cx);
     Ok(())
 }

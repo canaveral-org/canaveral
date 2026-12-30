@@ -20,7 +20,7 @@ async fn the_control_node_can_be_renamed_and_join_defaults_changed(cx: &mut Test
     let node = &list.items[0];
     shows(cx, window, &node.name);
     visit(cx, window, &shell, Route::Node(node.id));
-    click(cx, window, "edit");
+    common::click_far_in_panel(cx, window, "edit");
     let field = cx.update(|cx| {
         let detail = shell.read(cx).screens().node(node.id).unwrap().read(cx);
         detail.dialog().unwrap().read(cx).fields()[0].clone()
@@ -35,7 +35,7 @@ async fn the_control_node_can_be_renamed_and_join_defaults_changed(cx: &mut Test
         .value;
     assert_eq!(renamed.name, "Renamed control node");
     shows(cx, window, &renamed.name);
-    click(cx, window, "edit");
+    common::click_far_in_panel(cx, window, "edit");
     let roles = cx.update(|cx| {
         let detail = shell.read(cx).screens().node(node.id).unwrap().read(cx);
         detail.dialog().unwrap().read(cx).fields()[1].clone()
@@ -90,7 +90,7 @@ async fn the_control_node_can_be_renamed_and_join_defaults_changed(cx: &mut Test
     assert_ne!(changed.roles, original.roles);
     assert_eq!(changed.roles.control, role == "control");
     let roles_are = |cx: &mut TestAppContext, expected: &str| {
-        common::walk::Tree::read(cx, window).field("defaults", "Roles") == Some(expected)
+        common::spoken(cx, window).contains(&format!("Roles, {expected}"))
     };
     wait_for_screen(cx, role, |cx| roles_are(cx, role));
     installation

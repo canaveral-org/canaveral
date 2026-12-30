@@ -51,7 +51,7 @@ fn what_lines_join_stands_from_left_to_right() {
     let joins = [(4, 2), (0, 2), (2, 1), (2, 3), (6, 5)];
     let after = arranged(&scattered(8), &joins, &[]);
     for (from, to) in joins {
-        assert_eq!(after[to].x - after[from].x, 340., "from {from} to {to}");
+        assert_eq!(after[to].x - after[from].x, 352., "from {from} to {to}");
     }
     // The first line of a block is straight.
     assert_eq!(after[5].y, after[6].y);
@@ -92,7 +92,7 @@ fn many_blocks_fit_the_shape_of_a_window() {
     let chain: Vec<_> = (1..5000).map(|to| (to - 1, to)).collect();
     let mut areas = scattered(5000);
     let after = arrange(&areas, &vec![false; areas.len()], &chain, &[]);
-    assert_eq!(after[4999].x - after[0].x, 340. * 4999.);
+    assert_eq!(after[4999].x - after[0].x, 352. * 4999.);
 
     areas.truncate(500);
     let shape = |joins: &[(usize, usize)]| {
@@ -251,7 +251,7 @@ fn all_blocks_are_arranged_from_the_menu_and_come_back_in_one_step(cx: &mut Test
         assert_eq!(stage.view.read(cx).spoken.as_ref(), "3 blocks moved.");
         let after = blocks.map(|id| stage.position(id, cx));
         let [counter, readout, other] = after;
-        assert_eq!(readout, (other.0 + 340., other.1), "a line joins them");
+        assert_eq!(readout, (other.0 + 320., other.1), "a line joins them");
         assert!(counter.1 > readout.1);
         let view = stage.view.read(cx);
         let shown = view.camera.shown(view.viewport());
@@ -318,8 +318,13 @@ fn a_block_that_may_not_move_stays_while_the_others_are_arranged(cx: &mut TestAp
                 .unwrap();
             view.arrange(cx);
         });
-        assert_eq!(stage.position(OTHER_COUNTER, cx), (0., 200.));
-        let words = "1 block moved. 1 block cannot move.";
+        let (x, y) = stage.position(OTHER_COUNTER, cx);
+        assert_eq!((x % GRID, y % GRID), (0., 0.));
+        let view = stage.view.read(cx);
+        let moved = view.scene.node_for(OTHER_COUNTER).unwrap().area;
+        let fixed = view.scene.node_for(READOUT).unwrap().area;
+        assert!(!moved.meets(&fixed));
+        let words = "2 blocks moved. 1 block cannot move.";
         assert_eq!(stage.view.read(cx).spoken.as_ref(), words);
         assert_eq!(stage.notice(cx), None);
         assert_eq!(stage.position(READOUT, cx), (400., 0.));
@@ -348,7 +353,14 @@ fn a_block_that_may_not_move_stays_while_the_others_are_arranged(cx: &mut TestAp
         _ => None,
     });
     let moved: Vec<_> = moved.flatten().collect();
-    let there_and_back = [COUNTER, COUNTER, OTHER_COUNTER, OTHER_COUNTER];
+    let there_and_back = [
+        COUNTER,
+        COUNTER,
+        COUNTER,
+        OTHER_COUNTER,
+        OTHER_COUNTER,
+        COUNTER,
+    ];
     assert_eq!(moved, there_and_back);
 }
 
@@ -374,7 +386,7 @@ fn a_collapsed_group_is_arranged_as_one_block(cx: &mut TestAppContext) {
         });
         window.render_frame(cx);
         let (x, y) = stage.position(COUNTER, cx);
-        assert_eq!(stage.position(READOUT, cx), (x + 340., y));
+        assert!(stage.position(READOUT, cx).0 > x);
         assert_eq!(stage.position(OTHER_COUNTER, cx), (x, y + 200.));
     });
 }

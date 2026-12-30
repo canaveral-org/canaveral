@@ -491,3 +491,30 @@ async fn an_address_with_a_public_certificate_needs_no_file(cx: &mut TestAppCont
     assert_eq!(saved[0].origin.to_string(), "https://canaveral.example");
     assert_eq!(saved[0].ca_certificate, None);
 }
+
+/// The form for an address by hand is open below the ways to another cluster.
+#[gpui_kit::test]
+async fn a_way_to_another_cluster_opens_over_the_form_by_hand(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_out();
+    fixture.save_profile("lab", "https://canaveral.example");
+    let (window, shell) = first_start(cx, &fixture).await;
+    click(cx, window, "add-profile");
+    let [name, ..] = cx.update(|cx| shell.read(cx).connection().read(cx).profile_fields());
+    retype(cx, window, &name, "work");
+
+    click(cx, window, "connect-cluster");
+    assert_eq!(common::focused(cx, window), text::start::LINK);
+    let tree = spoken(cx, window);
+    assert!(tree.contains(&text::start::link_intro()[0]), "{tree}");
+    assert!(!tree.contains(text::SAVE_PROFILE), "{tree}");
+
+    // What was typed is still there.
+    click(cx, window, "start-back");
+    click(cx, window, "add-profile");
+    assert_eq!(value(cx, &name), "work");
+
+    click(cx, window, "create-cluster");
+    let tree = spoken(cx, window);
+    assert!(tree.contains(&text::start::create_steps()[1]), "{tree}");
+    assert!(!tree.contains(text::SAVE_PROFILE), "{tree}");
+}

@@ -276,6 +276,7 @@ pub(crate) fn key_owner(key: &RecordKey) -> Owner {
         | K::SecretCount(_)
         | K::SecretsKey
         | K::OwnImageCount(_)
+        | K::SecretsKeyChange
         | K::PinnedServiceImages(_)
         | K::VolumeCopy(_)
         | K::VolumeCopyIdentity(_)
@@ -287,9 +288,11 @@ pub(crate) fn key_owner(key: &RecordKey) -> Owner {
         | K::VolumeOperationSequence(_)
         | K::VolumeSnapshotData(_)
         | K::VolumeSnapshotActive(_) => Owner::Storage,
-        K::RemoteProgress(..) | K::ServiceHealth(_) | K::ServiceMoves(_) | K::ServiceHistory(_) => {
-            Owner::Container
-        }
+        K::RemoteProgress(..)
+        | K::ServiceHealth(_)
+        | K::ServiceMoves(_)
+        | K::ServiceHistory(_)
+        | K::ServiceRollout(_) => Owner::Container,
         K::CapacityLedger(_)
         | K::AssignmentNode(_)
         | K::PermanentUsage(_)
@@ -348,6 +351,10 @@ pub(crate) fn key_owner(key: &RecordKey) -> Owner {
         | K::OrganisationRevision(_)
         | K::Session(_)
         | K::SessionId(..)
+        | K::ClientDevices(_)
+        | K::ClientDeviceBinding(..)
+        | K::ClientHistoryIndex(_)
+        | K::ClientHistoryRow(..)
         | K::SessionCutoff(_)
         | K::BootstrapSetup
         | K::ProjectKey(_)
@@ -362,7 +369,9 @@ pub(crate) fn key_owner(key: &RecordKey) -> Owner {
         | K::ProtectedHostFailover
         | K::PruneQueue(_)
         | K::SchedulerMaintenance
-        | K::SchedulerPruneQueue(_) => Owner::Foundation,
+        | K::SchedulerPruneQueue(_)
+        | K::ClientHistoryMaintenance
+        | K::ClientHistoryPruneQueue(_) => Owner::Foundation,
     }
 }
 
@@ -475,6 +484,8 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::CreateDatabase { .. }
         | M::BindDatabase { .. }
         | M::RegisterSecretsKey { .. }
+        | M::ReplaceSecretsKey
+        | M::ChangeSecretsKey { .. }
         | M::CreateSecret { .. }
         | M::ReplaceSecret { .. }
         | M::DeleteSecret { .. }
@@ -583,6 +594,10 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::AcceptSetup { .. }
         | M::SignIn { .. }
         | M::SignOut
+        | M::BindClientDevice { .. }
+        | M::UseClientDevice { .. }
+        | M::RemoveClientDevice { .. }
+        | M::RecordClientHistory { .. }
         | M::PlaceCanvasBlocks { .. }
         | M::RefreshOperatorSetup { .. }
         | M::IssueLeaseKey { .. } => Owner::Identity,

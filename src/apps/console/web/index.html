@@ -2,33 +2,19 @@
 <html lang="en">
   <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="color-scheme" content="light dark">
     <title>Canaveral Console</title>
-    <style>
-      body { margin: 0; background: #f5f5f5; color: #242424; font: 1rem system-ui; }
-      #load-state { padding: 1rem; }
-    </style>
+    <link rel="icon" href="{{assets}}/icon.svg" type="image/svg+xml">
+    <link rel="license" href="{{assets}}/THIRD_PARTY_LICENSES.txt">
+    <link rel="stylesheet" href="{{assets}}/style.css">
+    <script type="module" src="{{assets}}/start.js"></script>
   </head>
   <body>
-    <p id="load-state" role="status">Opening Canaveral Console…</p>
-    <script type="module">
-      import initialize, { start } from "./console.js";
-
-      const state = document.querySelector("#load-state");
-      try {
-        const [font] = await Promise.all([
-          fetch("./console-font.ttf").then(response => {
-            if (!response.ok) throw new Error("The Console font could not be loaded.");
-            return response.arrayBuffer();
-          }),
-          initialize(),
-        ]);
-        start(new Uint8Array(font));
-        state.remove();
-      } catch (error) {
-        state.textContent = "The Console could not open.";
-        console.error(error);
-      }
-    </script>
+    <div id="notice" role="status">
+      <p>Opening Canaveral Console…</p>
+      <button type="button" hidden>Reload</button>
+      <noscript><p>The Console needs JavaScript.</p></noscript>
+    </div>
   </body>
 </html>

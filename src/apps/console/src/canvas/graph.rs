@@ -285,6 +285,17 @@ impl Canvas {
         Ok(())
     }
 
+    /// Settles the current move at the place the host drew, preserving its undo.
+    pub(crate) fn settle_moved_block(
+        &mut self,
+        id: BlockId,
+        position: BlockPosition,
+    ) -> Result<(), Refusal> {
+        position.validate()?;
+        self.movable_block(id)?.position = position;
+        Ok(())
+    }
+
     fn forget_moves(&mut self, id: BlockId) {
         self.history.retain_mut(|step| match step {
             Step::Moved(places) => {
@@ -323,6 +334,10 @@ impl Canvas {
             self.history.push(Step::Moved(step));
         }
         Ok(())
+    }
+
+    pub(crate) fn can_undo(&self) -> bool {
+        !self.history.is_empty()
     }
 
     /// Undo the most recent move, line or removal. A move that may not be
@@ -445,7 +460,7 @@ impl Canvas {
                 if !provider.offers(id, Action::ConnectFrom) {
                     return None;
                 }
-                provider.connection(id, port, port.kind)
+                provider.starts_connection(id, port)
             })
             .unwrap_or_else(|refusal| Some(Err(refusal)))
     }
@@ -888,6 +903,9 @@ impl Canvas {
     pub fn display_nodes(&self, zoom: Zoom) -> impl Iterator<Item = DisplayNode<'_>> {
         let mut shown_groups = BTreeSet::new();
         self.blocks.iter().filter_map(move |(&id, block)| {
+            if self.parent(id).is_some() {
+                return None;
+            }
             if let Some((group_id, group)) = self.collapsed_group(id) {
                 if shown_groups.contains(&group_id) {
                     return None;
@@ -912,6 +930,9 @@ impl Canvas {
     /// line is hidden while both endpoints are represented by the same group.
     pub fn display_connections(&self) -> impl Iterator<Item = DisplayConnection<'_>> {
         self.visible_connections().filter_map(|(id, connection)| {
+            if self.parent(connection.start.block).is_some() || self.parent(connection.end.block).is_some() {
+                return None;
+            }
             let start = self.display_endpoint(&connection.start);
             let end = self.display_endpoint(&connection.end);
             if matches!((&start, &end), (DisplayEndpoint::Group(a), DisplayEndpoint::Group(b)) if a == b)
@@ -925,6 +946,18 @@ impl Canvas {
                 state: &connection.state,
             })
         })
+    }
+
+    pub(super) fn parent(&self, id: BlockId) -> Option<BlockId> {
+        let block = self.block(id).ok()?;
+        let parent = self.provider(block).ok()?.parent(id)?;
+        (id != parent && self.block(parent).is_ok()).then_some(parent)
+    }
+
+    pub(super) fn parts(&self) -> impl Iterator<Item = (BlockId, BlockId)> + '_ {
+        self.blocks
+            .keys()
+            .filter_map(|&id| Some((id, self.parent(id)?)))
     }
 
     fn collapsed_group(&self, block: BlockId) -> Option<(GroupId, &Group)> {
@@ -993,10 +1026,15 @@ impl Canvas {
         let from = self.port(start)?;
         let to = self.port(end)?;
         matching(from.port, to.port)?;
-        self.action(start.block, Action::ConnectFrom)?;
-        self.connection_rule(start, &from, to.port, except)?;
-        self.action(end.block, Action::ConnectTo)?;
-        self.connection_rule(end, &to, from.port, except)?;
+        if start.block == end.block
+            && !from
+                .block
+                .call(|| from.provider.connects_to_itself(from.port))?
+        {
+            return Err(Refusal::new("This line needs two different blocks."));
+        }
+        self.connection_rule(start, &from, to.port, Action::ConnectFrom, except)?;
+        self.connection_rule(end, &to, from.port, Action::ConnectTo, except)?;
         self.vacant(start, end, except)?;
         Ok((from, to))
     }
@@ -1022,6 +1060,7 @@ impl Canvas {
         endpoint: &Endpoint,
         local: &ResolvedPort<'_>,
         peer: &Port,
+        action: Action,
         except: Option<ConnectionId>,
     ) -> Result<(), Refusal> {
         let answer = local.block.call(|| {
@@ -1030,6 +1069,7 @@ impl Canvas {
                 .connection(endpoint.block, local.port, peer.kind)
         })?;
         answer.unwrap_or_else(|| Err(Refusal::new("These two cannot be connected.")))?;
+        self.action(endpoint.block, action)?;
         self.room(endpoint, local.port, except)
     }
 

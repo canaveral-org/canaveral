@@ -122,13 +122,7 @@ pub(super) fn client_target(
     if service.state != PermanentState::Desired {
         return Err(ErrorCode::NotFound.into());
     }
-    let port = spec
-        .containers
-        .iter()
-        .flat_map(|container| &container.ports)
-        .find(|declared| declared.name == port && declared.open_to_clients())
-        .ok_or(ErrorCode::ClientPortClosed)?
-        .port;
+    let port = client_port(spec, port).ok_or(ErrorCode::ClientPortClosed)?;
     let clock = maintenance::clock(reader)?.at;
     let copies = readiness::ready_set(reader, object, &service, clock)?
         .into_iter()
@@ -140,6 +134,15 @@ pub(super) fn client_target(
         door: ClientDoor::Port(port),
         copies,
     })
+}
+
+/// The number of a named port that accepts connections from clients.
+pub(super) fn client_port(spec: &ServiceSpec, name: &str) -> Option<u16> {
+    spec.containers
+        .iter()
+        .flat_map(|container| &container.ports)
+        .find(|declared| declared.name == name && declared.open_to_clients())
+        .map(|declared| declared.port)
 }
 
 fn principal(identity: Identity) -> Decision<ClientPrincipal> {

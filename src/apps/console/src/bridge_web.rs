@@ -31,6 +31,11 @@ pub fn listen<T: 'static>(cx: &App, future: impl Future<Output = T> + 'static) -
     cx.foreground_executor().spawn(future)
 }
 
+/// Runs a short piece of work. A page has no other thread to run it on.
+pub fn run_blocking<T: 'static>(cx: &App, work: impl FnOnce() -> T + 'static) -> Task<T> {
+    run(cx, async move { work() })
+}
+
 pub fn pending(cx: &App) -> usize {
     cx.global::<Pending>().0.get()
 }

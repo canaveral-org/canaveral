@@ -86,7 +86,7 @@ components:
                   status:
                     const: 401
                   code:
-                    enum: [unauthenticated, invalid_credentials]
+                    enum: [unauthenticated, invalid_credentials, client_device_sign_in, client_device_revoked]
     Problem403:
       description: Forbidden or origin rejected
       content:
@@ -146,7 +146,7 @@ components:
                   status:
                     const: 409
                   code:
-                    enum: [model_in_use, model_removing, model_unresolved, image_access_denied, image_unsupported, service_version_not_kept, service_version_volume_missing, volume_shrink, volume_name_taken, volume_topology_unsupported, volume_quota, volume_contribution, volume_referenced, volume_not_ready, volume_writer_busy, volume_detach_held, volume_report_stale, system_image_quota, system_image_in_use, secret_quota, secret_in_use, secret_unresolved, secrets_single_control, secrets_key_unavailable, permanent_quota, permanent_busy, permanent_management_conflict, permanent_report_authority, permanent_report_stale, permanent_placement_stale, ephemeral_intent_conflict, ephemeral_transition, ephemeral_pause_unsupported, ephemeral_paused_disk_full, ephemeral_quota, ephemeral_policy_denied, ephemeral_unsatisfiable, ephemeral_admission_changed, operation_conflict, already_exists, first_owner_setup_complete, parent_not_empty, membership_fanout_exceeded, last_owner, last_admin, last_operator, stale_incarnation, last_control_node, control_membership_required, node_has_reservations, node_has_direct_reservations, node_identity_in_use, role_has_reservations, node_not_active, node_fenced, no_role, failover_reserve_occupied, lease_key_already_issued, conflict, cancelled, control_checkpoint_required, control_leaf_key_inactive, ingress_already_published, ingress_port_taken, ingress_route_limit, ingress_listener_limit, ingress_attachment_unavailable, host_project_network_limit, project_host_addresses_exhausted, project_host_slices_exhausted, project_network_pool_exhausted, project_network_cleanup_pending, ingress_node_unavailable, ingress_platform_unavailable, ingress_withdrawal_pending, ingress_claim_stale, hostname_already_claimed, hostname_unavailable, hostname_proof_stale, hostname_limit, hostname_connection_limit, hostname_project_order_limit, hostname_installation_order_limit, hostname_order_pending, hostname_order_not_due, hostname_order_transition, shared_web_listener_required, shared_web_listener_in_use, recovery_key_nonce_used, volume_snapshot_in_progress, volume_snapshot_in_use, volume_snapshot_not_ready, volume_snapshot_unsupported, app_limit, app_target_invalid, setting_level, volume_moving, volume_move_refused, volume_move_finished, no_eligible_node]
+                    enum: [model_in_use, model_removing, model_unresolved, image_access_denied, image_unsupported, service_version_not_kept, service_version_volume_missing, volume_shrink, volume_name_taken, volume_topology_unsupported, volume_quota, volume_contribution, volume_referenced, volume_not_ready, volume_writer_busy, volume_detach_held, volume_report_stale, system_image_quota, system_image_in_use, secret_quota, secret_in_use, secret_unresolved, secrets_single_control, secrets_key_unavailable, secrets_key_changing, permanent_quota, permanent_busy, permanent_management_conflict, permanent_report_authority, permanent_report_stale, permanent_placement_stale, ephemeral_intent_conflict, ephemeral_transition, ephemeral_pause_unsupported, ephemeral_paused_disk_full, ephemeral_quota, ephemeral_policy_denied, ephemeral_unsatisfiable, ephemeral_admission_changed, operation_conflict, already_exists, first_owner_setup_complete, parent_not_empty, membership_fanout_exceeded, last_owner, last_admin, last_operator, stale_incarnation, last_control_node, control_membership_required, renewal_leader_off, renewal_promises_draining, node_has_reservations, node_has_direct_reservations, node_identity_in_use, role_has_reservations, node_not_active, node_fenced, no_role, failover_reserve_occupied, lease_key_already_issued, conflict, cancelled, control_checkpoint_required, control_leaf_key_inactive, ingress_already_published, ingress_port_taken, ingress_route_limit, ingress_listener_limit, ingress_attachment_unavailable, host_project_network_limit, project_host_addresses_exhausted, project_host_slices_exhausted, project_network_pool_exhausted, project_network_cleanup_pending, ingress_node_unavailable, ingress_platform_unavailable, ingress_withdrawal_pending, ingress_claim_stale, hostname_already_claimed, hostname_unavailable, hostname_proof_stale, hostname_limit, hostname_connection_limit, hostname_project_order_limit, hostname_installation_order_limit, hostname_order_pending, hostname_order_not_due, hostname_order_transition, shared_web_listener_required, shared_web_listener_in_use, recovery_key_nonce_used, volume_snapshot_in_progress, volume_snapshot_in_use, volume_snapshot_not_ready, volume_snapshot_unsupported, app_limit, app_target_invalid, setting_level, volume_moving, volume_move_refused, volume_move_finished, no_eligible_node, client_device_limit]
     Problem410:
       description: Cursor expired
       content:
@@ -283,7 +283,7 @@ components:
                   status:
                     const: 503
                   code:
-                    enum: [unavailable, image_registry_unavailable, ephemeral_clock_unavailable, service_clock_unavailable, capability_unavailable, capability_remote, capability_channel_lost, capability_publish_uncertain, lease_key_claim_raced, voter_required, mesh_fence_capacity, loss_retention_full, control_quorum_unavailable, control_leader_required, control_leader_address_unavailable, hostname_wrapping_key_unavailable, model_publisher_unavailable, client_no_healthy_copy, client_host_unreachable, client_copy_lost]
+                    enum: [unavailable, renewal_voter_mode_unknown, image_registry_unavailable, ephemeral_clock_unavailable, service_clock_unavailable, capability_unavailable, capability_remote, capability_channel_lost, capability_publish_uncertain, lease_key_claim_raced, voter_required, mesh_fence_capacity, loss_retention_full, control_quorum_unavailable, control_leader_required, control_leader_address_unavailable, hostname_wrapping_key_unavailable, model_publisher_unavailable, client_no_healthy_copy, client_host_unreachable, client_copy_lost, client_history_unavailable]
   schemas:
     ImageRef:
       type: object
@@ -348,7 +348,9 @@ components:
           scaling_down,
           stopping,
           stopped,
-          placement_blocked
+          placement_blocked,
+          changing,
+          renewal_unavailable
         ]
     PermanentCondition:
       type: object
@@ -377,6 +379,7 @@ components:
         manager: {$ref: '#/components/schemas/PermanentWriteManager'}
     PermanentReplicaReport:
       type: object
+      description: The newest report of one copy. Its generation names the settings the copy runs. A copy that a later change leaves as it is shows the current generation.
       required: [ permitId, replica, generation, sequence, state, exits, restarts, stopEvidence ]
       properties:
         permitId: {$ref: "#/components/schemas/Version"}
@@ -532,6 +535,7 @@ components:
         - secret_unresolved
         - secrets_single_control
         - secrets_key_unavailable
+        - secrets_key_changing
         - lease_key_already_issued
         - lease_key_claim_raced
         - capability_not_found
@@ -567,6 +571,9 @@ components:
         - request_timeout
         - operation_conflict
         - control_membership_required
+        - renewal_leader_off
+        - renewal_voter_mode_unknown
+        - renewal_promises_draining
         - control_checkpoint_required
         - control_leaf_key_inactive
         - already_exists
@@ -645,6 +652,11 @@ components:
         - hostname_wrapping_key_unavailable
         - priority_level_not_allowed
         - client_port_closed
+        - client_history_unavailable
+        - client_device_limit
+        - client_device_required
+        - client_device_sign_in
+        - client_device_revoked
         - client_no_healthy_copy
         - client_host_unreachable
         - client_copy_lost

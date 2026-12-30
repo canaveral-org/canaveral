@@ -436,14 +436,9 @@ mod tests {
 
     #[test]
     fn what_goes_with_a_volume_is_said_before_it_is_removed() {
-        let note = |volume: &VolumeResource| words::removing("uploads", volume).join(" ");
-        let measured = note(&used(38, 57));
-        assert!(measured.starts_with("uploads, 10 GB. "), "{measured}");
+        let measured = words::removing(&used(38, 57));
         assert!(measured.contains("38 bytes"), "{measured}");
-        assert!(!note(&volume(json!({}))).contains("last used"));
-        assert!(
-            measured.contains("Snapshots made of it stay."),
-            "{measured}"
-        );
+        assert!(measured.contains("gone for good"), "{measured}");
+        assert!(!words::removing(&volume(json!({}))).contains("last used"));
     }
 }

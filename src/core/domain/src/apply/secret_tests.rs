@@ -5,7 +5,7 @@ use super::{database_tests::Fixture, *};
 
 const KEY: SecretsKeyId = SecretsKeyId([9; 32]);
 
-fn sealed(key: SecretsKeyId, fill: u8) -> SealedSecret {
+pub(super) fn sealed(key: SecretsKeyId, fill: u8) -> SealedSecret {
     let padded = SECRET_PADDING_BYTES;
     let mut bytes = vec![fill; SealedSecret::HEADER_BYTES + padded + SealedSecret::TAG_BYTES];
     bytes[0] = SealedSecret::FORMAT;
@@ -229,7 +229,10 @@ fn the_first_key_stays_and_only_its_values_are_stored() {
     assert_eq!(register(&mut f, other), unavailable);
     assert_eq!(
         read_as(&f.tx, Actor::Internal, QueryKind::SecretsKey),
-        Ok(View::SecretsKey(Some(KEY)))
+        Ok(View::SecretsKey(Some(SecretsKeyState {
+            key_id: KEY,
+            rotation: None
+        })))
     );
     let register_key = Mutation::RegisterSecretsKey { key_id: other };
     assert!(matches!(
@@ -255,9 +258,345 @@ fn the_first_key_stays_and_only_its_values_are_stored() {
         stored(&f, object),
         Some(Record::SecretValue {
             revision: 1,
-            sealed: sealed(KEY, 1)
+            sealed: sealed(KEY, 1),
+            unreadable: false,
         })
     );
+}
+
+#[test]
+fn secrets_key_replacement_resumes_each_phase_with_concurrent_secret_edits() {
+    let operator = fixture().1;
+    let next = SecretsKeyId([8; 32]);
+    let nodes = vec![id(1), id(2), id(3)];
+    for seed in 0..1_024 {
+        let mut rng = Rng(333 + seed);
+        let mut f = with_key();
+        let objects = [801, 802, 803].map(|number| secret_object(f.project, id(number)));
+        for (index, object) in objects.into_iter().enumerate() {
+            secret(f.send(f.owner, None, create(object, &format!("old-{index}"))));
+        }
+        let request = command(operator, 812, None, Mutation::ReplaceSecretsKey);
+        let read = |f: &Fixture| {
+            let Ok(View::SecretsKey(Some(state))) =
+                read_as(&f.tx, Actor::Internal, QueryKind::SecretsKey)
+            else {
+                panic!("no secrets key state");
+            };
+            state
+        };
+        let submit = |f: &mut Fixture, step| {
+            let command = Command::V2(CommandV2 {
+                actor: Actor::Internal,
+                at: AT,
+                operation: None,
+                if_match: None,
+                mutation: Mutation::ChangeSecretsKey { step },
+            });
+            let outcome = apply_under(&mut f.tx, command, CommandRules::CURRENT).unwrap();
+            assert_eq!(outcome, Outcome::V1(Applied::Empty), "seed {seed}");
+        };
+        // A restart reconstructs only committed rows. The new controller can
+        // submit a request whose first reply disappeared after commitment.
+        let restart = |f: &mut Fixture| {
+            f.tx = MemoryTransaction::from_rows(f.tx.rows().clone());
+        };
+        assert_eq!(run(&mut f.tx, request.clone()), Applied::Empty);
+        restart(&mut f);
+        assert_eq!(run(&mut f.tx, request.clone()), Applied::Empty);
+        assert_eq!(read(&f).sealing(), KEY);
+        submit(
+            &mut f,
+            SecretsKeyStep::Distribute {
+                from: KEY,
+                to: next,
+            },
+        );
+        restart(&mut f);
+        let missing = rng.next(3) as usize;
+        let ready = nodes
+            .iter()
+            .copied()
+            .filter(|node| *node != nodes[missing])
+            .collect();
+        submit(
+            &mut f,
+            SecretsKeyStep::Prepared {
+                to: next,
+                ready,
+                waiting: vec![nodes[missing]],
+                old_key_lost: false,
+            },
+        );
+        restart(&mut f);
+        assert_eq!(read(&f).sealing(), KEY);
+        assert_eq!(read(&f).rotation.unwrap().waiting, [nodes[missing]]);
+        submit(
+            &mut f,
+            SecretsKeyStep::Prepared {
+                to: next,
+                ready: nodes.clone(),
+                waiting: vec![],
+                old_key_lost: false,
+            },
+        );
+        restart(&mut f);
+
+        assert_eq!(read(&f).sealing(), next);
+        assert_eq!(
+            run(
+                &mut f.tx,
+                command(
+                    Actor::Internal,
+                    813,
+                    None,
+                    Mutation::ChangeSecretsKey {
+                        step: SecretsKeyStep::Finish { to: next },
+                    }
+                )
+            ),
+            Applied::Rejected(ErrorCode::SecretsKeyChanging),
+            "seed {seed}: a voter must keep the previous key while a value needs it"
+        );
+        assert_eq!(read(&f).key_id, KEY);
+        assert_eq!(
+            f.send(
+                f.owner,
+                None,
+                create(secret_object(f.project, id(805)), "late")
+            ),
+            Applied::Rejected(ErrorCode::SecretsKeyChanging)
+        );
+        let old = |f: &Fixture| match read_as(
+            &f.tx,
+            Actor::Internal,
+            QueryKind::OldSecretValues {
+                after: None,
+                limit: 16,
+            },
+        ) {
+            Ok(View::OldSecretValues(values)) => values,
+            _ => panic!("missing rotation work"),
+        };
+        // Track the current revision independently of the resealing commands.
+        let mut expected = BTreeMap::from(objects.map(|object| (object, 1)));
+        let added = secret_object(f.project, id(806));
+        secret(f.send(
+            f.owner,
+            None,
+            Mutation::CreateSecret {
+                object: added,
+                name: "created-during-rotation".into(),
+                sealed: sealed(next, 2),
+            },
+        ));
+        expected.insert(added, 1);
+        let readable = |f: &Fixture, expected: &BTreeMap<Object, u64>| {
+            let state = read(f);
+            for (object, revision) in expected {
+                let Some(Record::SecretValue {
+                    revision: at,
+                    sealed,
+                    ..
+                }) = stored(f, *object)
+                else {
+                    panic!("seed {seed}: the latest value disappeared");
+                };
+                assert_eq!(at, *revision, "seed {seed}");
+                assert!(state.allows(sealed.key_id()), "seed {seed}");
+                assert!(
+                    sealed.key_id() == KEY || sealed.key_id() == next,
+                    "seed {seed}"
+                );
+            }
+        };
+        let mut values = old(&f);
+        let first = values.swap_remove(rng.next(3) as usize);
+        if rng.next(2) == 0 {
+            expected.insert(first.object, 2);
+            secret(f.send(
+                f.owner,
+                Some(1),
+                Mutation::ReplaceSecret {
+                    object: first.object,
+                    revision: 2,
+                    sealed: sealed(next, 3),
+                },
+            ));
+        } else {
+            expected.remove(&first.object);
+            assert_eq!(
+                f.send(
+                    f.owner,
+                    Some(1),
+                    Mutation::DeleteSecret {
+                        object: first.object
+                    }
+                ),
+                Applied::Empty
+            );
+        }
+        readable(&f, &expected);
+        values.push(first);
+        for value in values {
+            let step = SecretsKeyStep::Reseal {
+                object: value.object,
+                revision: value.revision,
+                sealed: sealed(next, 4),
+            };
+            submit(&mut f, step.clone());
+            restart(&mut f);
+            submit(&mut f, step);
+            readable(&f, &expected);
+        }
+        assert!(old(&f).is_empty());
+        assert_eq!(
+            read(&f).change(),
+            Some(SecretsKeyChange::Sealing { to: next, left: 0 })
+        );
+        submit(&mut f, SecretsKeyStep::Finish { to: next });
+        restart(&mut f);
+        assert!(!read(&f).allows(KEY));
+        submit(
+            &mut f,
+            SecretsKeyStep::Retired {
+                to: next,
+                ready: vec![nodes[0]],
+                waiting: nodes[1..].to_vec(),
+            },
+        );
+        restart(&mut f);
+        assert_eq!(
+            read(&f).change(),
+            Some(SecretsKeyChange::Retiring { from: KEY })
+        );
+        submit(
+            &mut f,
+            SecretsKeyStep::Retired {
+                to: next,
+                ready: nodes.clone(),
+                waiting: vec![],
+            },
+        );
+        restart(&mut f);
+        assert_eq!(run(&mut f.tx, request), Applied::Empty);
+        assert_eq!(read(&f).change(), Some(SecretsKeyChange::Complete));
+        assert_eq!(
+            f.send(
+                f.owner,
+                None,
+                create(secret_object(f.project, id(807)), "retired-key")
+            ),
+            Applied::Rejected(ErrorCode::SecretsKeyUnavailable),
+        );
+        readable(&f, &expected);
+    }
+}
+
+#[test]
+fn secrets_key_replacement_lists_only_values_that_need_reentry() {
+    let (mut f, operator) = (with_key(), fixture().1);
+    let expired = secret_object(f.project, id(831));
+    let entered = secret_object(f.project, id(832));
+    for (object, name) in [(expired, "expired"), (entered, "entered")] {
+        secret(f.send(f.owner, None, create(object, name)));
+    }
+    let request = 833;
+    let next = SecretsKeyId([8; 32]);
+    assert_eq!(
+        run(
+            &mut f.tx,
+            command(operator, request, None, Mutation::ReplaceSecretsKey)
+        ),
+        Applied::Empty,
+    );
+    let step = |tx: &mut MemoryTransaction, step| {
+        assert_eq!(
+            run(
+                tx,
+                CommandV2 {
+                    actor: Actor::Internal,
+                    at: AT,
+                    operation: None,
+                    if_match: None,
+                    mutation: Mutation::ChangeSecretsKey { step },
+                }
+            ),
+            Applied::Empty
+        );
+    };
+    step(
+        &mut f.tx,
+        SecretsKeyStep::Distribute {
+            from: KEY,
+            to: next,
+        },
+    );
+    step(
+        &mut f.tx,
+        SecretsKeyStep::Prepared {
+            to: next,
+            ready: vec![id(1)],
+            waiting: Vec::new(),
+            old_key_lost: true,
+        },
+    );
+    step(
+        &mut f.tx,
+        SecretsKeyStep::Waiting {
+            request: id(u128::from(request)),
+            problem: SecretsRotationProblem {
+                node: id(1),
+                reason: SecretsRotationReason::KeyUnavailableOnLeader,
+            },
+        },
+    );
+    step(
+        &mut f.tx,
+        SecretsKeyStep::Unreadable {
+            object: expired,
+            revision: 1,
+        },
+    );
+    let Ok(View::SecretsKeyStatus(resumed)) = read_as(&f.tx, operator, QueryKind::SecretsKeyStatus)
+    else {
+        panic!("no status after the unreadable value was recorded");
+    };
+    assert_eq!(resumed.reason, Some("previous_key_lost"));
+    assert!(resumed.reason_node.is_none());
+    secret(f.send(
+        f.owner,
+        Some(1),
+        Mutation::ReplaceSecret {
+            object: entered,
+            revision: 2,
+            sealed: sealed(next, 2),
+        },
+    ));
+    let Ok(View::SecretsKeyStatus(status)) = read_as(&f.tx, operator, QueryKind::SecretsKeyStatus)
+    else {
+        panic!("no status for the installation operator");
+    };
+    assert_eq!(status.request, Some(id(u128::from(request))));
+    assert_eq!(status.remaining, Some(1));
+    let Some(Resource::Project(project)) =
+        object_resource(&f.tx, project_object(f.project)).unwrap()
+    else {
+        panic!("no project record");
+    };
+    assert_eq!(
+        status.reentry,
+        [SecretReentry {
+            project: f.project,
+            project_name: project.name,
+            id: expired.id,
+            name: "expired".into()
+        }]
+    );
+    assert!(read_as(&f.tx, f.owner, QueryKind::SecretsKeyStatus).is_err());
+    let json = serde_json::to_string(&status).unwrap();
+    assert!(!json.contains("sealed"));
+    assert!(!json.contains("keyId"));
 }
 
 /// The value is bound to the revision the control node expected. If another
@@ -291,7 +630,8 @@ fn a_replace_stores_only_a_value_sealed_for_the_next_revision() {
         stored(&f, object),
         Some(Record::SecretValue {
             revision: 2,
-            sealed: sealed(KEY, 2)
+            sealed: sealed(KEY, 2),
+            unreadable: false,
         })
     );
 }

@@ -10,6 +10,7 @@
 //! thread.
 
 mod acl;
+mod devices;
 mod files;
 mod profiles;
 

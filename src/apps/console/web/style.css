@@ -1,0 +1,7 @@
+html, body { height: 100%; margin: 0; overflow: hidden; overscroll-behavior: none; }
+body { background: #f5f5f5; color: #242424; font: 1rem/1.5 system-ui, sans-serif; }
+#notice { position: fixed; inset: 0; z-index: 1; display: grid; place-content: center; justify-items: center; padding: 1rem; background: inherit; text-align: center; }
+#notice[hidden] { display: none; }
+#notice p { margin: 0 0 1rem; max-width: 32rem; }
+#notice button { font: inherit; padding: 0.4rem 1rem; }
+@media (prefers-color-scheme: dark) { body { background: #181818; color: #ededed; } }
