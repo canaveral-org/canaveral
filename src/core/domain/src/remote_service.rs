@@ -232,7 +232,8 @@ pub struct RolloutFailure {
     pub generation: Version,
     pub node: NodeActor,
     pub count: u8,
-    pub last_at: Timestamp,
+    #[serde(default)]
+    pub longest_ready: Timestamp,
 }
 
 /// Settings that a copy of a service still runs after a change.

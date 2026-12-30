@@ -4683,7 +4683,7 @@ async fn service_rollout_survives_snapshot_install() {
                     incarnation: 1,
                 },
                 count: 3,
-                last_at: AT,
+                longest_ready: 32,
             },
         )]
         .into(),

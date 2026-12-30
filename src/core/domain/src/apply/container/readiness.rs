@@ -6,12 +6,32 @@ use canaveral_domain_container::{
 };
 pub use canaveral_domain_container::{running, Health};
 
-fn health(reader: &impl Reader, permit: ReportPermit) -> StorageResult<Health> {
+pub(super) fn health(reader: &impl Reader, permit: ReportPermit) -> StorageResult<Health> {
     Ok(super::health(&OwnerView::reader(reader), permit.id)?.unwrap_or_default())
 }
 
 fn save(plan: &mut Plan, permit: ReportPermit, health: Health) {
     plan.stage(super::stage_health(permit.id, Some(health)));
+}
+
+pub(super) fn track_rollout(
+    plan: &mut Plan,
+    reader: &impl Reader,
+    value: &PermanentResource,
+    work: PermanentWork,
+    clock: Timestamp,
+    running: bool,
+) -> StorageResult<Option<Health>> {
+    let PermanentConfig::Service(service) = &value.spec.workload else {
+        return Ok(None);
+    };
+    let previous = super::health(&plan.view(reader), work.permit.id)?.unwrap_or_default();
+    let mut current = previous;
+    current.track_rollout(service, clock, running);
+    if current != previous {
+        save(plan, work.permit, current);
+    }
+    Ok(Some(current))
 }
 
 pub(in crate::apply) fn require_ready(

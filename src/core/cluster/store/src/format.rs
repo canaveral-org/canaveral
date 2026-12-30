@@ -6,6 +6,7 @@
 //! the earlier rules even when a new voter replays it. The move and rollout
 //! records also keep startup deadlines, confirmed failure streaks, which
 //! settings a copy proved, and homes still waiting for their first permit.
+//! Execution health keeps timed evidence of continued readiness or failure.
 //!
 //! Schema 95 gates the effective settings and pause start time of paused
 //! microVMs. Earlier pause commands keep their original defaults.

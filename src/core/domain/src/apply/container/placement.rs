@@ -1251,22 +1251,33 @@ fn due_move(
             return Ok(false);
         };
         let generation = generation(slot);
-        if !rollout::keeps_failing(&rollout, slot, generation, held.node, clock) {
+        let Some(entry) =
+            super::progress(&OwnerView::reader(reader), object, slot)?.filter(|entry| {
+                entry.work.generation() == generation && entry.work.node() == held.node
+            })
+        else {
+            return Ok(false);
+        };
+        let node = match mutation::cluster_view::node_at(reader, held.node) {
+            Ok(node) => node,
+            Err(Failure::Rejected(_)) => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        if !network::mesh_admitted(reader, &node, clock, Gate::Committed)? {
             return Ok(false);
         }
-        Ok(
-            super::progress(&OwnerView::reader(reader), object, slot)?.is_some_and(|entry| {
-                entry.work.generation() == generation
-                    && matches!(
-                        entry.result,
-                        RemoteResult::Accepted
-                            | RemoteResult::Exited {
-                                exit_status: 1..,
-                                ..
-                            }
-                    )
-            }),
-        )
+        Ok(match entry.result {
+            RemoteResult::Accepted
+            | RemoteResult::Exited {
+                exit_status: 1.., ..
+            } => rollout::keeps_failing(&rollout, slot, generation, held.node),
+            RemoteResult::Started | RemoteResult::Probe { .. }
+                if permanent::report_permit(reader, object, slot)? == Some(entry.work.permit) =>
+            {
+                super::readiness::health(reader, entry.work.permit)?.rollout_failing(clock)
+            }
+            _ => false,
+        })
     };
     let can_replace_unready = |slot| -> Decision<bool> {
         if proven(slot) {
@@ -1695,6 +1706,48 @@ fn due_move(
         if let Some(held) = held.filter(|_| service_steps) {
             let serves = serving_copy(slot)?.is_some();
             let settings = permanent::slot_resource(reader, object, value, slot)?;
+            // A failing cover can hold the only room in which its vacant
+            // home could try the corrected settings.
+            if copy.reason == MoveReason::Drain
+                && copy.generation != value.generation
+                && !serves
+                && !returning_room
+                && rollout.home_trial.is_none()
+                && !rollout.in_place_failed
+                && reservation(copy.home)?.is_none()
+                && keeps_failing(slot)?
+                && ready(reader, quota, object, value)?
+                && !matches!(
+                    place_with_settings(
+                        reader,
+                        holds,
+                        object,
+                        copy.home,
+                        value,
+                        value,
+                        Gate::Committed,
+                        secret_files,
+                    )?,
+                    PlacementDecision::Place { .. }
+                )
+                && fits_after_release(
+                    reader,
+                    holds,
+                    object,
+                    value,
+                    held.node,
+                    copy.home,
+                    slot,
+                    clock,
+                    gate,
+                    secret_files,
+                )?
+            {
+                return Ok(Some(ServiceMove::TryHome {
+                    cover: slot,
+                    replica: copy.home,
+                }));
+            }
             if moves::draining(reader, held.node)?
                 && serves
                 && (copy.reason == MoveReason::Change || !home_settled()?)
@@ -1808,9 +1861,19 @@ fn due_move(
                     )? && others_stay(Some(replica), Some(slot), true, &mut settle_room)?
                     {
                         let redundant = match copy.reason {
-                            MoveReason::Drain => {
-                                extra.is_some_and(|extra| extra.healthy && !extra.leaving)
-                            }
+                            MoveReason::Drain => match extra {
+                                Some(extra) if extra.healthy && !extra.leaving => {
+                                    // The change extra can take this cover's
+                                    // place only if no other home needs it.
+                                    others_stay(
+                                        Some(replica),
+                                        Some(extra.slot),
+                                        true,
+                                        &mut settle_room,
+                                    )?
+                                }
+                                _ => false,
+                            },
                             // A change extra can give its room back only if every
                             // desired home has an independent serving copy.
                             MoveReason::Change => {
@@ -3100,6 +3163,12 @@ pub(in crate::apply) fn prepare(
                 ServiceMove::TryHome { cover, replica } => {
                     let settings = permanent::slot_resource(reader, object, &value, cover)?;
                     rollout::try_home(&mut plan, reader, object, replica, settings.generation)?;
+                    if rollout::rollout(reader, object)?
+                        .kept
+                        .contains_key(&replica)
+                    {
+                        rollout::replace(&mut plan, reader, object, replica)?;
+                    }
                     moves::retire(&mut plan, reader, object, cover, None)?;
                     rollout::finish(&mut plan, reader, object, cover)?;
                     permanent::publish(&mut plan, object, value)?;
@@ -3538,6 +3607,19 @@ fn report(
     };
     let mut plan = permanent::prepare(reader, quota, identity, &nested(command, mutation))?;
     plan.stage(super::stage_progress(work.object, work.replica, Some(next)));
+    if service_steps && matches!(next.result, Started | Probe { .. } | Unknown) {
+        let clock = maintenance::clock(reader)?.at;
+        if let Some(health) = super::readiness::track_rollout(
+            &mut plan,
+            reader,
+            &view.resource,
+            work,
+            clock,
+            next.result != Unknown,
+        )? {
+            rollout::note_recovery(&mut plan, reader, work, health)?;
+        }
+    }
     if service_steps
         && matches!(
             (previous.map(|last| last.result), next.result),

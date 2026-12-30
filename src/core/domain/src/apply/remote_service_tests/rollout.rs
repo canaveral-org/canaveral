@@ -551,6 +551,464 @@ fn edit_container(cluster: &mut Cluster, field: &str, value: serde_json::Value) 
     );
 }
 
+fn check_service_health(cluster: &mut Cluster, replicas: u16) {
+    let spec = permanent::row(&cluster.tx, cluster.service())
+        .ok()
+        .unwrap()
+        .spec;
+    let mut containers =
+        serde_json::to_value(&spec).unwrap()["workload"]["config"]["containers"].take();
+    containers[0]["ports"] = json!([{"name": "http", "port": 8080}]);
+    containers[0]["healthCheck"] = json!({
+        "port": "http",
+        "intervalSeconds": 1,
+        "timeoutSeconds": 1,
+        "successThreshold": 1,
+        "failureThreshold": 1,
+    });
+    edit(
+        cluster,
+        json!({"workload": {"config": {"containers": containers}}}),
+    );
+    let service = cluster.service();
+    for _ in 0..50 {
+        if cluster.serving(service).len() == usize::from(replicas)
+            && !container::rollout::rollout(&cluster.tx, service)
+                .unwrap()
+                .unproven
+        {
+            return;
+        }
+        pass(cluster, 0, "the health-checked settings prove themselves");
+    }
+    panic!("the health-checked settings were not proved");
+}
+
+fn finish_change(cluster: &mut Cluster, version: Version, replicas: u16) {
+    for _ in 0..340 {
+        if converged(cluster, version, replicas) {
+            return;
+        }
+        cluster.tick(4);
+        cluster.control();
+        cluster.hosts();
+    }
+    panic!(
+        "settings {version} did not reach all {replicas} homes: {:?}, {:?}",
+        cluster.serving(cluster.service()),
+        cluster.moves(),
+    );
+}
+
+#[test]
+fn long_failure_cycles_allow_a_correction_at_capacity() {
+    for (download, running) in [(0, 12), (0, 24), (0, 32), (0, 60), (40, 0)] {
+        for replicas in [2, 3] {
+            let hosts = &HOSTS[..usize::from(replicas)];
+            let mut cluster = Cluster::new(hosts, replicas);
+            let old = cluster.view(cluster.service(), 0).resource.generation;
+            for &host in hosts {
+                cluster.resize(host, 32);
+            }
+            cluster
+                .launches
+                .insert(old, Launch::CrashAfter { download, running });
+            for _ in 0..200 {
+                pass(&mut cluster, 0, "the proven settings keep failing");
+            }
+            let fixed = rename(&mut cluster, "correction");
+            finish_change(&mut cluster, fixed, replicas);
+        }
+    }
+}
+
+#[test]
+fn continuously_failing_probes_allow_a_correction_at_capacity() {
+    for replicas in [2, 3] {
+        let hosts = &HOSTS[..usize::from(replicas)];
+        let mut cluster = Cluster::new(hosts, replicas);
+        check_service_health(&mut cluster, replicas);
+        for &host in hosts {
+            cluster.resize(host, 32 * cluster.reserved(host) as u64);
+        }
+        let old = cluster.view(cluster.service(), 0).resource.generation;
+        cluster.launches.insert(old, Launch::Unhealthy);
+        for _ in 0..18 {
+            pass(&mut cluster, 0, "the probes keep failing");
+        }
+        let fixed = rename(&mut cluster, "correction");
+        finish_change(&mut cluster, fixed, replicas);
+    }
+}
+
+#[test]
+fn continuously_failing_probes_release_a_proven_change_extra() {
+    let fourth = NodeActor {
+        node_id: Uuid::from_u128(5),
+        incarnation: 1,
+    };
+    for undo in [false, true] {
+        let mut cluster = Cluster::new(&[HOST, SECOND, THIRD, fourth], 3);
+        check_service_health(&mut cluster, 3);
+        let service = cluster.service();
+        let earlier = permanent::row(&cluster.tx, service).ok().unwrap().spec.name;
+        let before = copies(&cluster, 3);
+        let changed = rename(&mut cluster, "later-failing");
+        for _ in 0..20 {
+            if !container::rollout::rollout(&cluster.tx, service)
+                .unwrap()
+                .unproven
+            {
+                break;
+            }
+            pass(&mut cluster, 3, "the change extra proves its settings");
+        }
+        assert!(
+            !container::rollout::rollout(&cluster.tx, service)
+                .unwrap()
+                .unproven
+        );
+        assert_eq!(copies(&cluster, 3), before);
+        cluster.launches.insert(changed, Launch::Unhealthy);
+        cluster.tick(4);
+        cluster.hosts();
+        for _ in 0..18 {
+            pass(
+                &mut cluster,
+                0,
+                "the change extra and its settings keep failing",
+            );
+        }
+        if undo {
+            rename(&mut cluster, &earlier);
+            for _ in 0..40 {
+                pass(
+                    &mut cluster,
+                    3,
+                    "the earlier copies return without restarting",
+                );
+                if changing(&cluster).is_none() && cluster.moves().standins.is_empty() {
+                    break;
+                }
+            }
+            assert_eq!(changing(&cluster), None);
+            assert_eq!(copies(&cluster, 3), before);
+            assert!(cluster.moves().standins.is_empty());
+        } else {
+            let fixed = rename(&mut cluster, "correction");
+            finish_change(&mut cluster, fixed, 3);
+        }
+    }
+}
+
+#[test]
+fn alternating_probe_results_do_not_establish_a_sustained_failure() {
+    let mut cluster = Cluster::new(&HOSTS, 3);
+    check_service_health(&mut cluster, 3);
+    for host in HOSTS {
+        cluster.resize(host, 32 * cluster.reserved(host) as u64);
+    }
+    let before = copies(&cluster, 3);
+    cluster.launches.insert(before[0].0, Launch::Flap);
+    rename(&mut cluster, "another-edit");
+    for _ in 0..30 {
+        pass(
+            &mut cluster,
+            0,
+            "short failures alternate with passing probes",
+        );
+        assert_eq!(copies(&cluster, 3), before);
+    }
+    cluster.launches.remove(&before[0].0);
+    cluster.settle(3);
+    assert_eq!(copies(&cluster, 3), before);
+}
+
+#[test]
+fn brief_failure_and_missing_reports_leave_the_earlier_settings_recoverable() {
+    enum Outage {
+        Exits { copies: u16, count: u16 },
+        Silence { hosts: usize, passes: u16 },
+    }
+
+    let fourth = NodeActor {
+        node_id: Uuid::from_u128(5),
+        incarnation: 1,
+    };
+    for spare in [false, true] {
+        let all_hosts = [HOST, SECOND, THIRD, fourth];
+        let hosts = &all_hosts[..3 + usize::from(spare)];
+        for (case, outage) in [
+            Outage::Exits {
+                copies: 1,
+                count: 3,
+            },
+            Outage::Exits {
+                copies: 1,
+                count: 6,
+            },
+            Outage::Exits {
+                copies: 3,
+                count: 3,
+            },
+            Outage::Exits {
+                copies: 3,
+                count: 8,
+            },
+            Outage::Silence {
+                hosts: 1,
+                passes: 10,
+            },
+            Outage::Silence {
+                hosts: 1,
+                passes: 60,
+            },
+            Outage::Silence {
+                hosts: 2,
+                passes: 30,
+            },
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            for age in [2, 20, 70] {
+                let mut cluster = Cluster::new(hosts, 3);
+                let service = cluster.service();
+                for &host in hosts {
+                    cluster.resize(host, if spare { 96 } else { 32 });
+                }
+                let old = cluster.view(service, 0).resource.generation;
+                let next = rename(&mut cluster, "unhealthy-edit");
+                cluster.launches.insert(next, Launch::Hang);
+                for _ in 0..age {
+                    pass(&mut cluster, 3, "the running copies stay during the edit");
+                }
+                match outage {
+                    Outage::Exits { copies, count } => {
+                        let mut remaining = vec![count; usize::from(copies)];
+                        for _ in 0..90 {
+                            for (slot, left) in (0..copies).zip(&mut remaining) {
+                                if *left > 0
+                                    && cluster.view(service, slot).resource.generation == old
+                                    && cluster.end(slot, 1)
+                                {
+                                    *left -= 1;
+                                }
+                            }
+                            pass(&mut cluster, 0, "earlier copies exit and restart");
+                        }
+                    }
+                    Outage::Silence { hosts, passes } => {
+                        cluster.silent_hosts = cluster
+                            .serving(service)
+                            .into_iter()
+                            .map(|(_, host)| host)
+                            .collect::<BTreeSet<_>>()
+                            .into_iter()
+                            .take(hosts)
+                            .collect();
+                        for _ in 0..passes {
+                            pass(&mut cluster, 0, "some hosts have stopped reporting");
+                        }
+                        cluster.silent_hosts.clear();
+                    }
+                }
+                for _ in 0..250 {
+                    pass(&mut cluster, 0, "the earlier copies recover");
+                    if cluster.serving(service).len() == 3 && generations(&cluster, 3) == [old; 3] {
+                        break;
+                    }
+                }
+                assert_eq!(
+                    cluster.serving(service).len(),
+                    3,
+                    "spare={spare}, case={case}, age={age}"
+                );
+                assert_eq!(generations(&cluster, 3), [old; 3]);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_failing_drain_cover_can_give_its_room_to_the_correction() {
+    for replicas in [2, 3] {
+        let fourth = NodeActor {
+            node_id: Uuid::from_u128(5),
+            incarnation: 1,
+        };
+        let hosts = &[HOST, SECOND, THIRD, fourth][..usize::from(replicas) + 1];
+        let mut cluster = Cluster::new(hosts, replicas);
+        let service = cluster.service();
+        for &host in hosts {
+            cluster.resize(host, 32);
+        }
+        let draining = cluster.serving(service)[0].1;
+        cluster.drain(draining, true);
+        cluster.settle(replicas);
+        assert_eq!(cluster.reserved(draining), 0);
+        let (&cover, &cover_settings) = cluster.moves().standins.first_key_value().unwrap();
+        cluster
+            .failing_slots
+            .insert(cover, cover_settings.generation);
+        for _ in 0..80 {
+            pass(
+                &mut cluster,
+                usize::from(replicas - 1),
+                "only the drain cover keeps failing",
+            );
+        }
+        let fixed = rename(&mut cluster, "correction");
+        for _ in 0..340 {
+            if waits_for_rollout_room(&cluster, replicas) {
+                break;
+            }
+            pass(
+                &mut cluster,
+                usize::from(replicas - 1),
+                "the failing cover frees its room",
+            );
+        }
+        assert!(
+            waits_for_rollout_room(&cluster, replicas),
+            "{:?}",
+            changing(&cluster)
+        );
+        assert_eq!(
+            cluster
+                .view(service, cover_settings.home)
+                .resource
+                .generation,
+            fixed
+        );
+        assert!(cluster.moves().standins.is_empty());
+        let host = hosts
+            .iter()
+            .copied()
+            .find(|host| *host != draining)
+            .unwrap();
+        cluster.resize(host, 64);
+        finish_change(&mut cluster, fixed, replicas);
+    }
+}
+
+#[test]
+fn restarting_or_scaling_settings_can_require_new_proof() {
+    for arrange in [
+        "restart",
+        "edit then start",
+        "edit and start",
+        "edit then scale",
+        "edit and scale",
+    ] {
+        let scaling = arrange.ends_with("scale");
+        let mut cluster = Cluster::new(&HOSTS[..2], if scaling { 1 } else { 2 });
+        for host in [HOST, SECOND] {
+            cluster.resize(host, 32);
+        }
+        let start = json!({"workload": {"config": {"stopped": false}}});
+        let expand = json!({"workload": {"config": {"replicas": 2}}});
+        if !scaling {
+            edit(
+                &mut cluster,
+                json!({"workload": {"config": {"stopped": true}}}),
+            );
+            cluster.settle(0);
+        }
+        let generation = match arrange {
+            "restart" => edit(&mut cluster, start),
+            "edit then start" => {
+                rename(&mut cluster, "failing-settings");
+                edit(&mut cluster, start)
+            }
+            "edit and start" => edit(
+                &mut cluster,
+                json!({
+                    "name": "failing-settings", "workload": {"config": {"stopped": false}},
+                }),
+            ),
+            "edit then scale" => {
+                rename(&mut cluster, "failing-settings");
+                edit(&mut cluster, expand)
+            }
+            _ => edit(
+                &mut cluster,
+                json!({
+                    "name": "failing-settings", "workload": {"config": {"replicas": 2}},
+                }),
+            ),
+        };
+        assert!(
+            container::rollout::rollout(&cluster.tx, cluster.service())
+                .unwrap()
+                .unproven,
+            "{arrange}"
+        );
+        cluster.launches.insert(
+            generation,
+            Launch::CrashAfter {
+                download: 0,
+                running: 8,
+            },
+        );
+        for _ in 0..20 {
+            pass(&mut cluster, 0, arrange);
+        }
+        let fixed = rename(&mut cluster, "correction");
+        finish_change(&mut cluster, fixed, 2);
+    }
+}
+
+#[test]
+fn a_service_created_stopped_requires_proof_when_started() {
+    let mut cluster = Cluster::new(&HOSTS, 2);
+    let object = Object {
+        id: id(405),
+        ..cluster.service()
+    };
+    let mut spec = permanent::row(&cluster.tx, cluster.service())
+        .ok()
+        .unwrap()
+        .spec;
+    spec.name = "starts-later".into();
+    let PermanentConfig::Service(service) = &mut spec.workload else {
+        unreachable!();
+    };
+    service.stopped = true;
+    let created = cluster.command(
+        cluster.owner,
+        None,
+        Mutation::CreatePermanent {
+            object,
+            manager: PermanentManager::Direct,
+            spec: Box::new(spec),
+        },
+    );
+    let Applied::Resource(Resource::Permanent(created)) = created else {
+        panic!("the stopped service was not created");
+    };
+    assert!(
+        container::rollout::rollout(&cluster.tx, object)
+            .unwrap()
+            .unproven
+    );
+    let started = cluster.command(
+        cluster.owner,
+        Some(created.version),
+        Mutation::EditPermanent {
+            object,
+            manager: PermanentManager::Direct,
+            patch: json!({"workload": {"config": {"stopped": false}}}),
+        },
+    );
+    assert!(matches!(started, Applied::Resource(_)), "{started:?}");
+    assert!(
+        container::rollout::rollout(&cluster.tx, object)
+            .unwrap()
+            .unproven
+    );
+}
+
 #[test]
 fn copies_that_ended_for_good_are_replaced_without_an_extra_copy() {
     let mut cluster = Cluster::new(&HOSTS, 2);
@@ -1794,6 +2252,11 @@ fn a_needed_running_extra_stays_while_it_proves_its_settings() {
 }
 
 #[test]
+fn giving_back_a_drain_covers_room_cannot_use_the_change_extra_twice() {
+    shuffled_rollout(9598);
+}
+
+#[test]
 fn a_newly_serving_home_keeps_its_room_when_a_later_edit_arrives() {
     // The added replica starts while all three eligible machines are full.
     // The next edit arrives before that replica has served long enough to
@@ -1871,12 +2334,15 @@ fn a_home_trial_keeps_its_room_and_settings_through_restoration() {
 fn shuffled_rollout_events_recover_across_five_thousand_seeds() {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    const SEQUENCES: u64 = 5_000;
     let start = std::env::var("CANAVERAL_ROLLOUT_SEED_START")
         .map(|value| value.parse::<u32>().expect("a numeric rollout seed"))
         .unwrap_or_default();
+    let count = std::env::var("CANAVERAL_ROLLOUT_SEED_COUNT")
+        .map(|value| value.parse::<u32>().expect("a numeric seed count"))
+        .unwrap_or(5_000);
+    assert!(count > 0);
     let start = u64::from(start);
-    let end = start + SEQUENCES;
+    let end = start + u64::from(count);
     eprintln!("Running rollout seeds {start}..{end}");
     let failed = AtomicUsize::new(0);
     std::thread::scope(|scope| {
@@ -1884,7 +2350,9 @@ fn shuffled_rollout_events_recover_across_five_thousand_seeds() {
             let failed = &failed;
             scope.spawn(move || {
                 for seed in (start + worker..end).step_by(3) {
-                    if std::panic::catch_unwind(|| shuffled_rollout(seed)).is_err() {
+                    if std::panic::catch_unwind(|| shuffled_rollout_with_failures(seed, true))
+                        .is_err()
+                    {
                         eprintln!("rollout seed {seed} failed");
                         failed.fetch_add(1, Ordering::Relaxed);
                     }
@@ -1906,6 +2374,9 @@ enum Event {
     Return,
     Lose,
     Scale,
+    Stop,
+    Start,
+    FailCover,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1919,6 +2390,10 @@ enum OldCopyFailure {
 /// correction. With room the rollout and drain finish. At exact capacity
 /// the rollout reports the wait and makes progress once the host has room.
 fn shuffled_rollout(seed: u64) {
+    shuffled_rollout_with_failures(seed, false);
+}
+
+fn shuffled_rollout_with_failures(seed: u64, extended: bool) {
     const FOUR: NodeActor = NodeActor {
         node_id: Uuid::from_u128(5),
         incarnation: 1,
@@ -1929,7 +2404,7 @@ fn shuffled_rollout(seed: u64) {
     };
     let mut random = Rng(800_009 + seed);
     let tight = random.next(2) == 0;
-    let mut events = [
+    let mut events = vec![
         Event::Edit(Launch::Slow(4 * random.next(51))),
         Event::Edit(if random.next(2) == 0 {
             Launch::Hang
@@ -1946,9 +2421,27 @@ fn shuffled_rollout(seed: u64) {
         let other = random.next((index + 1) as u64) as usize;
         events.swap(index, other);
     }
-    let case = format!("seed {seed}, tight={tight}, events={events:?}");
+    if extended && seed % 5 == 0 {
+        let stop = random.next(events.len() as u64) as usize;
+        events.insert(stop, Event::Stop);
+        let start = stop + 1 + random.next((events.len() - stop) as u64) as usize;
+        events.insert(start, Event::Start);
+    }
+    if extended && seed % 5 == 1 {
+        if let Some(after_drain) = events
+            .iter()
+            .rposition(|event| matches!(event, Event::Drain))
+        {
+            events.insert(after_drain + 1, Event::FailCover);
+        }
+    }
+    let checked = extended && seed % 3 == 0;
+    let case = format!("seed {seed}, tight={tight}, checked={checked}, events={events:?}");
     let mut hosts = vec![HOST, SECOND, THIRD, FOUR, FIVE];
     let mut cluster = Cluster::new(&hosts, 2);
+    if checked {
+        check_service_health(&mut cluster, 2);
+    }
     if tight {
         for &host in &hosts {
             cluster.resize(host, 32);
@@ -1991,6 +2484,27 @@ fn shuffled_rollout(seed: u64) {
             Event::Scale => {
                 desired = 3;
                 scale(&mut cluster, desired);
+            }
+            Event::Stop | Event::Start => {
+                let stopped = matches!(action, Event::Stop);
+                edit(
+                    &mut cluster,
+                    json!({"workload": {"config": {"stopped": stopped}}}),
+                );
+                if stopped {
+                    floor = 0;
+                }
+            }
+            Event::FailCover => {
+                let failing = cluster.moves().standins.into_iter().find(|(_, copy)| {
+                    copy.reason == MoveReason::Drain
+                        && !copy.retiring
+                        && cluster.view(service, copy.home).reservation.is_none()
+                });
+                if let Some((slot, copy)) = failing.filter(|(slot, _)| cluster.end(*slot, 1)) {
+                    cluster.failing_slots.insert(slot, copy.generation);
+                    floor = floor.min(protected_copies(&cluster, None).len());
+                }
             }
         }
         let allowed = usize::from(desired);
@@ -2080,12 +2594,34 @@ fn shuffled_rollout(seed: u64) {
         }
     }
     let last = rename(&mut cluster, "last-edit");
+    let mut recover_earlier = persistently_failing && seed % 2 == 0;
     if persistently_failing {
-        cluster.launches.insert(confirmed, Launch::Crash);
+        let failure = if extended {
+            match seed % 4 {
+                0 => Launch::CrashAfter {
+                    download: 40,
+                    running: 8,
+                },
+                1 => Launch::CrashAfter {
+                    download: 0,
+                    running: 60,
+                },
+                2 if checked => Launch::Unhealthy,
+                3 if checked => {
+                    recover_earlier = true;
+                    Launch::Flap
+                }
+                _ => Launch::Crash,
+            }
+        } else {
+            Launch::Crash
+        };
+        cluster.launches.insert(confirmed, failure);
     }
-    let recover_earlier = persistently_failing && seed % 2 == 0;
     let launch = if broken {
-        if random.next(2) == 0 {
+        if checked && seed % 2 == 0 {
+            Launch::Unhealthy
+        } else if random.next(2) == 0 {
             Launch::Hang
         } else {
             Launch::Crash
@@ -2223,9 +2759,10 @@ fn protected_copies(cluster: &Cluster, without: Option<NodeActor>) -> Vec<(u16, 
     for (slot, host) in cluster.serving(object) {
         let settings = permanent::slot_resource(&cluster.tx, object, &service, slot).unwrap();
         if without == Some(host)
+            || cluster.failing_slots.get(&slot) == Some(&settings.generation)
             || matches!(
                 cluster.launches.get(&settings.generation),
-                Some(Launch::Crash)
+                Some(Launch::Crash | Launch::CrashAfter { .. } | Launch::Unhealthy | Launch::Flap)
             )
         {
             continue;

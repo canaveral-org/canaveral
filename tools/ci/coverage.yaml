@@ -17979,6 +17979,14 @@ coverage:
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_broken_change_keeps_proven_settings_when_each_old_copy_exits
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_broken_change_keeps_proven_settings_when_each_old_host_is_removed
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_failed_proven_extra_does_not_block_a_later_correction
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::long_failure_cycles_allow_a_correction_at_capacity
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::continuously_failing_probes_allow_a_correction_at_capacity
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::continuously_failing_probes_release_a_proven_change_extra
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::alternating_probe_results_do_not_establish_a_sustained_failure
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::brief_failure_and_missing_reports_leave_the_earlier_settings_recoverable
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_failing_drain_cover_can_give_its_room_to_the_correction
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::restarting_or_scaling_settings_can_require_new_proof
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_service_created_stopped_requires_proof_when_started
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::repeatedly_failing_proven_homes_can_try_a_correction_in_their_room
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_failed_in_place_correction_restores_its_proven_settings
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_home_waiting_beside_an_older_cover_reports_the_need_for_room
@@ -17989,6 +17997,7 @@ coverage:
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_needed_drain_copy_keeps_its_room_until_the_rollout_can_start
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::redundant_proven_covers_give_room_to_superseding_settings
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_needed_running_extra_stays_while_it_proves_its_settings
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::giving_back_a_drain_covers_room_cannot_use_the_change_extra_twice
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_newly_serving_home_keeps_its_room_when_a_later_edit_arrives
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::an_edit_keeps_the_old_permit_and_gives_an_unoffered_home_current_settings
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::rolling_back_with_needed_covers_finishes_without_extra_room

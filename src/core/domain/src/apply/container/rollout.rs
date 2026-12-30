@@ -162,7 +162,8 @@ fn one_by_one(
 
 fn first_copy_unproven(spec: &PermanentSpec) -> ServiceRollout {
     ServiceRollout {
-        unproven: !spec.stopped() && spec.replica_count() > 1 && spec.volume_ids().is_empty(),
+        unproven: matches!(&spec.workload, PermanentConfig::Service(service) if service.replicas > 1)
+            && spec.volume_ids().is_empty(),
         ..ServiceRollout::default()
     }
 }
@@ -202,6 +203,15 @@ pub(in crate::apply) fn begin(
         let mut next = before.clone();
         next.kept.retain(|slot, _| *slot < count);
         resize_unoffered(&mut next, earlier_count, count);
+        if (earlier.spec.stopped() || count > earlier_count)
+            && permanent::protection(reader, object)? == PermanentProtection::Local
+            && first_copy_unproven(&value.spec).unproven
+        {
+            next.unproven = true;
+            if earlier.spec.stopped() {
+                next.unoffered.extend(0..count);
+            }
+        }
         if next.home_trial.is_some_and(|trial| trial.replica >= count) {
             next.home_trial = None;
         }
@@ -213,7 +223,9 @@ pub(in crate::apply) fn begin(
     }
     // When a service stops, every copy ends, and a later start uses only the
     // current settings. So a stopped service keeps no slot.
-    let mut next = if permanent::protection(reader, object)? == PermanentProtection::Local {
+    let mut next = if !value.spec.stopped()
+        && permanent::protection(reader, object)? == PermanentProtection::Local
+    {
         first_copy_unproven(&value.spec)
     } else {
         ServiceRollout::default()
@@ -346,6 +358,17 @@ pub(in crate::apply) fn proof(
     work: PermanentWork,
     clock: Timestamp,
 ) -> StorageResult<Proof> {
+    if let Some(failure) = tracked_failure(rollout, work.replica, work.generation(), work.node())
+        .filter(|failure| failure.count >= PERSISTENT_FAILURES)
+    {
+        return Ok(
+            if recovery_proven(failure, super::readiness::health(reader, work.permit)?) {
+                Proof::Given
+            } else {
+                Proof::Running
+            },
+        );
+    }
     let slot = permanent::slot_resource(reader, work.object, value, work.replica)?;
     let PermanentConfig::Service(service) = &slot.spec.workload else {
         return Err(StoreError::Corrupt);
@@ -627,8 +650,22 @@ pub(in crate::apply) fn forget(plan: &mut Plan, object: Object) {
         plan.stage(service.stage_rollout(ServiceRollout::default()));
     }
 }
-const FAILURE_QUIET: Timestamp = 90;
 const PERSISTENT_FAILURES: u8 = 3;
+// A restart must outlast the run that failed. Bound the evidence from the
+// first exit of a long-lived copy so a real recovery can prove itself.
+const MAX_FAILED_READY: Timestamp = 90;
+
+fn tracked_failure(
+    rollout: &ServiceRollout,
+    replica: u16,
+    generation: Version,
+    node: NodeActor,
+) -> Option<&RolloutFailure> {
+    rollout
+        .failures
+        .get(&replica)
+        .filter(|failure| failure.node == node && failure.generation == generation)
+}
 
 pub(super) fn note_failure(
     plan: &mut Plan,
@@ -639,27 +676,47 @@ pub(super) fn note_failure(
         return Ok(());
     };
     let mut rollout = rollout(reader, work.object)?;
-    let now = maintenance::clock(reader)?.at;
-    let count = rollout
-        .failures
-        .get(&work.replica)
-        .filter(|failures| {
-            failures.node == work.node()
-                && failures.generation == work.generation()
-                && now.saturating_sub(failures.last_at) <= FAILURE_QUIET
-        })
-        .map_or(1, |failures| failures.count.saturating_add(1));
+    let previous = tracked_failure(&rollout, work.replica, work.generation(), work.node());
+    let count = previous.map_or(1, |failure| failure.count.saturating_add(1));
+    let longest_ready = super::readiness::health(reader, work.permit)?
+        .rollout_ready_for()
+        .min(MAX_FAILED_READY)
+        .max(previous.map_or(0, |failure| failure.longest_ready));
     rollout.failures.insert(
         work.replica,
         RolloutFailure {
             generation: work.generation(),
             node: work.node(),
             count,
-            last_at: now,
+            longest_ready,
         },
     );
     plan.stage(service.stage_rollout(rollout));
     Ok(())
+}
+
+pub(super) fn note_recovery(
+    plan: &mut Plan,
+    reader: &impl Reader,
+    work: PermanentWork,
+    health: super::readiness::Health,
+) -> StorageResult<()> {
+    let Some(service) = ServiceView::of(work.object) else {
+        return Ok(());
+    };
+    let view = plan.view(reader);
+    let mut rollout = service.rollout(&view)?;
+    if tracked_failure(&rollout, work.replica, work.generation(), work.node())
+        .is_some_and(|failure| recovery_proven(failure, health))
+    {
+        rollout.failures.remove(&work.replica);
+        plan.stage(service.stage_rollout(rollout));
+    }
+    Ok(())
+}
+
+fn recovery_proven(failure: &RolloutFailure, health: super::readiness::Health) -> bool {
+    health.rollout_ready_for() >= SETTLE_SECONDS.saturating_add(failure.longest_ready)
 }
 
 pub(super) fn keeps_failing(
@@ -667,12 +724,7 @@ pub(super) fn keeps_failing(
     replica: u16,
     generation: Version,
     node: NodeActor,
-    clock: Timestamp,
 ) -> bool {
-    rollout.failures.get(&replica).is_some_and(|failures| {
-        failures.node == node
-            && failures.generation == generation
-            && failures.count >= PERSISTENT_FAILURES
-            && clock.saturating_sub(failures.last_at) <= FAILURE_QUIET
-    })
+    tracked_failure(rollout, replica, generation, node)
+        .is_some_and(|failure| failure.count >= PERSISTENT_FAILURES)
 }

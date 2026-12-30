@@ -23,14 +23,24 @@ pub(super) struct Cluster {
     /// Copies of this generation start, then exit at the next host pass.
     pub(super) crashing: Option<Version>,
     pub(super) launches: BTreeMap<Version, Launch>,
+    pub(super) failing_slots: BTreeMap<u16, Version>,
+    pub(super) silent_hosts: BTreeSet<NodeActor>,
     accepted_at: BTreeMap<Version, Timestamp>,
+    started_at: BTreeMap<Version, Timestamp>,
+    probed_at: BTreeMap<Version, Timestamp>,
 }
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Launch {
     Hang,
     Crash,
+    CrashAfter {
+        download: Timestamp,
+        running: Timestamp,
+    },
     Slow(Timestamp),
+    Unhealthy,
+    Flap,
 }
 
 impl Cluster {
@@ -47,7 +57,11 @@ impl Cluster {
             launch_delay: None,
             crashing: None,
             launches: BTreeMap::new(),
+            failing_slots: BTreeMap::new(),
+            silent_hosts: BTreeSet::new(),
             accepted_at: BTreeMap::new(),
+            started_at: BTreeMap::new(),
+            probed_at: BTreeMap::new(),
         };
         cluster.settle(0);
         cluster
@@ -248,6 +262,9 @@ impl Cluster {
     /// networks it cleaned up.
     pub(super) fn hosts(&mut self) {
         for host in self.hosts.clone() {
+            if self.silent_hosts.contains(&host) {
+                continue;
+            }
             attest(&mut self.tx, host);
             let mut after = None;
             loop {
@@ -271,6 +288,7 @@ impl Cluster {
                     let now = maintenance::clock(&self.tx).unwrap().at;
                     let delay = match launch {
                         Some(Launch::Slow(delay)) => Some(delay),
+                        Some(Launch::CrashAfter { download, .. }) => Some(download),
                         _ => self
                             .launch_delay
                             .filter(|(first, _)| generation >= *first)
@@ -280,21 +298,51 @@ impl Cluster {
                         let at = self.accepted_at.entry(work.work.permit.id).or_insert(now);
                         now.saturating_sub(*at) < delay
                     });
+                    let permit = work.work.permit.id;
+                    let crashed = self.crashing == Some(generation)
+                        || self.failing_slots.get(&work.work.replica) == Some(&generation)
+                        || match launch {
+                            Some(Launch::Crash) => true,
+                            Some(Launch::CrashAfter { running, .. }) => self
+                                .started_at
+                                .get(&permit)
+                                .is_some_and(|at| now.saturating_sub(*at) >= running),
+                            _ => false,
+                        };
+                    let checked = matches!(
+                        &work.spec.workload,
+                        PermanentConfig::Service(service)
+                            if service.containers[0].health_check.is_some()
+                    );
                     let result = match last {
                         _ if work.images.is_empty() || deleting => Some(RemoteResult::Absent),
                         None => Some(RemoteResult::Accepted),
                         // It never comes up, so there is nothing to report.
                         Some(RemoteResult::Accepted) if broken || waiting => None,
-                        Some(RemoteResult::Started)
-                            if self.crashing == Some(generation)
-                                || matches!(launch, Some(Launch::Crash)) =>
-                        {
+                        Some(RemoteResult::Started | RemoteResult::Probe { .. }) if crashed => {
                             Some(RemoteResult::Exited {
                                 container: 0,
                                 exit_status: 1,
                             })
                         }
+                        Some(RemoteResult::Started | RemoteResult::Probe { .. }) if checked => {
+                            (self.probed_at.insert(permit, now) != Some(now)).then(|| {
+                                RemoteResult::Probe {
+                                    sample: ServiceProbeReport {
+                                        version: 1,
+                                        container: 0,
+                                        sequence: work.progress.unwrap().sequence + 1,
+                                        passed: match launch {
+                                            Some(Launch::Unhealthy) => false,
+                                            Some(Launch::Flap) => (now / 4).is_multiple_of(2),
+                                            _ => true,
+                                        },
+                                    },
+                                }
+                            })
+                        }
                         Some(RemoteResult::Accepted | RemoteResult::Started) => {
+                            self.started_at.entry(permit).or_insert(now);
                             Some(RemoteResult::Started)
                         }
                         other => panic!("unexpected progress {other:?}"),
@@ -360,7 +408,12 @@ impl Cluster {
         let progress =
             container::progress(&OwnerView::reader(&self.tx), self.service(), slot).unwrap();
         let Some(work) = progress
-            .filter(|progress| progress.result == RemoteResult::Started)
+            .filter(|progress| {
+                matches!(
+                    progress.result,
+                    RemoteResult::Started | RemoteResult::Probe { .. }
+                )
+            })
             .map(|progress| progress.work)
         else {
             return false;
@@ -1090,7 +1143,11 @@ fn a_service_with_a_volume_leaves_last_and_waits_for_its_host() {
         launch_delay: None,
         crashing: None,
         launches: BTreeMap::new(),
+        failing_slots: BTreeMap::new(),
+        silent_hosts: BTreeSet::new(),
         accepted_at: BTreeMap::new(),
+        started_at: BTreeMap::new(),
+        probed_at: BTreeMap::new(),
     };
     cluster.settle(0);
     assert_eq!(cluster.serving(other_service), [(0, SECOND)]);
