@@ -16666,6 +16666,7 @@ coverage:
           - canaverald::client_history::tests::history_admission_reserves_space_for_other_principals_and_projects
           - canaverald::client_history::tests::refused_attempts_share_a_minute_bucket_and_a_single_history_row
           - canaverald::client_history::tests::a_failed_close_retries_and_admission_recovers
+          - canaverald::client_history::tests::journal_proposals_wait_a_second_after_success_and_failure
           - canaverald::client_history::tests::sent_attempts_stay_immutable_and_each_port_has_its_own_bucket
           - canaverald::client_history::tests::a_restarted_journal_drains_an_old_conflicting_attempt_and_other_receipts
           - canaverald::api::container::connect::tests::a_legacy_probe_header_cannot_bypass_history

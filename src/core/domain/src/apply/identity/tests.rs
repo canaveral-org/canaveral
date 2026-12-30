@@ -2640,6 +2640,33 @@ fn the_client_history_limit_discards_from_the_largest_share() {
     assert!(index
         .omitted_people
         .contains_key(&world.accounts[&Who::Member]));
+
+    // A replay must not re-admit and evict this row again, which would
+    // refresh the personal omission marker as if new history was lost.
+    crate::apply::advance_fixture_clock(&mut world.tx, AT + 1).unwrap();
+    assert_eq!(
+        device_command(
+            &mut world,
+            Actor::Internal,
+            Mutation::RecordClientHistory {
+                rows: vec![rows[1].clone()]
+            },
+            AT + 1
+        ),
+        Applied::Empty
+    );
+    let after = records::get(&world.tx, records::ClientHistoryIndexKey::new(PROJECT))
+        .unwrap()
+        .unwrap();
+    assert_eq!(after, index);
+    assert_eq!(
+        records::get(
+            &world.tx,
+            records::ClientHistoryRowKey::new(PROJECT, rows[1].id)
+        )
+        .unwrap(),
+        None
+    );
 }
 
 #[test]

@@ -323,9 +323,7 @@ impl Journal {
                     if_match: None,
                     mutation: Mutation::RecordClientHistory { rows: rows.clone() },
                 };
-                tokio::time::sleep_until(next_batch).await;
-                let outcome = state.propose(command).await;
-                next_batch = tokio::time::Instant::now() + BATCH_INTERVAL;
+                let outcome = pace_proposal(&mut next_batch, state.propose(command)).await;
                 if !matches!(outcome, Ok(Applied::Empty)) {
                     tracing::warn!("control refused a client history batch; it will be retried");
                     break;
@@ -344,6 +342,16 @@ impl Journal {
             }
         }
     }
+}
+
+async fn pace_proposal<T>(
+    next_batch: &mut tokio::time::Instant,
+    proposal: impl std::future::Future<Output = T>,
+) -> T {
+    tokio::time::sleep_until(*next_batch).await;
+    let outcome = proposal.await;
+    *next_batch = tokio::time::Instant::now() + BATCH_INTERVAL;
+    outcome
 }
 
 impl Spool {
@@ -452,6 +460,32 @@ mod tests {
             end_reason: None,
             attempts: None,
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn journal_proposals_wait_a_second_after_success_and_failure() {
+        use tokio::time::{sleep, Instant};
+
+        let started = Instant::now();
+        let mut next_batch = started;
+        let finished = pace_proposal(&mut next_batch, async {
+            assert!(started.elapsed() < Duration::from_secs(1));
+            sleep(Duration::from_millis(200)).await;
+            Instant::now()
+        })
+        .await;
+
+        let failed_at = pace_proposal(&mut next_batch, async {
+            assert!(finished.elapsed() >= Duration::from_secs(1));
+            sleep(Duration::from_millis(200)).await;
+            Err::<(), _>(Instant::now())
+        })
+        .await
+        .unwrap_err();
+        pace_proposal(&mut next_batch, async {
+            assert!(failed_at.elapsed() >= Duration::from_secs(1));
+        })
+        .await;
     }
 
     #[test]
