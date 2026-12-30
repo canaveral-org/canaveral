@@ -8,6 +8,10 @@ use canaverald::tunnel::{
 };
 use tokio::{sync::watch, task::JoinHandle, time::Instant};
 
+const FIRST_RETRY: Duration = Duration::from_millis(250);
+const MAX_RETRY: Duration = Duration::from_secs(30);
+const ACTION_BUDGET: Duration = Duration::from_secs(3);
+
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
 pub(in crate::node_enrolment) enum Update {
@@ -43,17 +47,26 @@ impl Port {
 }
 
 impl Local {
-    pub(super) async fn open(uid: u32) -> Option<Self> {
-        let clock = BootClock::open()?;
+    pub(super) async fn open(uid: u32) -> Self {
+        retry_open(move || Self::open_once(uid)).await
+    }
+
+    async fn open_once(uid: u32) -> std::io::Result<Self> {
+        let clock = BootClock::open()
+            .ok_or_else(|| std::io::Error::other("Could not open the local boot clock."))?;
         tokio::task::spawn_blocking(move || connector::prepare_local(uid))
             .await
-            .ok()?
-            .ok()?;
-        let connector = Connector::open().await.ok()?;
+            .map_err(|_| std::io::Error::other("Tunnel connector preparation task ended."))?
+            .map_err(|error| {
+                std::io::Error::other(format!("Could not prepare the pinned connector: {error}"))
+            })?;
+        let connector = Connector::open().await.map_err(|error| {
+            std::io::Error::other(format!("Could not open the tunnel connector: {error}"))
+        })?;
         let status = connector.status();
         let (updates, receiver) = watch::channel(None);
         let task = tokio::spawn(run(connector, clock, receiver));
-        Some(Self {
+        Ok(Self {
             port: Port { updates, status },
             _task: task,
         })
@@ -72,7 +85,46 @@ impl Drop for Local {
     }
 }
 
+async fn retry_open<T, F>(mut open: impl FnMut() -> F + Send) -> T
+where
+    F: Future<Output = std::io::Result<T>> + Send,
+{
+    let mut retry = Retry::new();
+    loop {
+        match open().await {
+            Ok(opened) => return opened,
+            Err(error) => {
+                tracing::warn!(condition = "tunnel_connector_startup_pending", %error,
+                    "Tunnel connector initialization will retry");
+                retry.defer();
+                tokio::time::sleep_until(retry.at).await;
+            }
+        }
+    }
+}
+
+struct Retry {
+    at: Instant,
+    delay: Duration,
+}
+
+impl Retry {
+    fn new() -> Self {
+        Self {
+            at: Instant::now(),
+            delay: FIRST_RETRY,
+        }
+    }
+
+    fn defer(&mut self) {
+        self.at = Instant::now() + self.delay;
+        self.delay = (self.delay * 2).min(MAX_RETRY);
+    }
+}
+
 trait ConnectorProcess {
+    fn supervision_status(&self) -> Status;
+
     fn start(
         &mut self,
         token: ConnectorToken,
@@ -86,6 +138,10 @@ trait ConnectorProcess {
 }
 
 impl ConnectorProcess for Connector {
+    fn supervision_status(&self) -> Status {
+        Connector::supervision_status(self)
+    }
+
     async fn start(&mut self, token: ConnectorToken, deadline: Instant) -> std::io::Result<()> {
         Connector::start(self, token, deadline).await
     }
@@ -102,15 +158,18 @@ async fn run(
 ) {
     let mut lease = None;
     let mut running = None;
+    let mut stopping = false;
+    let mut retry = Retry::new();
     let mut tick = tokio::time::interval(Duration::from_millis(100));
     loop {
+        let had_grant = lease.is_some();
         tokio::select! {
             result = updates.changed() => {
                 if result.is_err() { break; }
                 let update = updates.borrow_and_update();
                 lease = match &*update {
                     Some(Update::Run { intent, token_revision, boot, deadline_nanos, token }) => {
-                        let valid = valid(&clock, *boot, *deadline_nanos);
+                        let valid = time_left(&clock, *boot, *deadline_nanos).is_some();
                         valid.then(|| ((*intent, *token_revision), *boot, *deadline_nanos, token.0.clone()))
                     }
                     _ => None,
@@ -118,41 +177,79 @@ async fn run(
             }
             _ = tick.tick() => {}
         }
-        let deadline = Instant::now() + Duration::from_secs(3);
         if lease
             .as_ref()
-            .is_some_and(|(_, boot, until, _)| !valid(&clock, *boot, *until))
+            .is_some_and(|(_, boot, until, _)| time_left(&clock, *boot, *until).is_none())
         {
             lease = None;
         }
-        match &lease {
-            Some((credential, _, _, token)) if running != Some(*credential) => {
-                let Ok(token) = ConnectorToken::new(token.clone()) else {
-                    lease = None;
-                    continue;
-                };
-                if connector.start(token, deadline).await.is_ok() {
-                    running = Some(*credential);
+        if had_grant && lease.is_none() {
+            // Withdrawal and expiration bypass the restart delay.
+            retry = Retry::new();
+        }
+        if !stopping && running.is_some() && lease.as_ref().map(|grant| grant.0) == running {
+            match connector.supervision_status() {
+                Status::Stopped | Status::CleanupPending => {
+                    stopping = true;
+                    retry.defer();
                 }
+                Status::Ready => {
+                    retry = Retry::new();
+                    continue;
+                }
+                _ => continue,
             }
-            None if running.is_some() && connector.stop(deadline).await.is_ok() => {
-                running = None;
+        }
+        if Instant::now() < retry.at {
+            continue;
+        }
+        if running.is_some() {
+            stopping = true;
+            if let Err(error) = connector.stop(Instant::now() + ACTION_BUDGET).await {
+                tracing::warn!(condition = "tunnel_connector_cleanup_pending", %error,
+                    "Tunnel connector cleanup will retry");
+                retry.defer();
+                continue;
             }
-            _ => {}
+            stopping = false;
+            running = None;
+        }
+
+        let Some((credential, boot, until, token)) = &lease else {
+            retry = Retry::new();
+            continue;
+        };
+        // Cleanup can outlive a grant or run while a replacement arrives.
+        if updates.has_changed().unwrap_or(true) {
+            continue;
+        }
+        let Some(left) = time_left(&clock, *boot, *until) else {
+            continue;
+        };
+        let Ok(token) = ConnectorToken::new(token.clone()) else {
+            lease = None;
+            continue;
+        };
+        match connector
+            .start(token, Instant::now() + left.min(ACTION_BUDGET))
+            .await
+        {
+            Ok(()) => running = Some(*credential),
+            Err(error) => {
+                tracing::warn!(condition = "tunnel_connector_launch_pending", %error,
+                    "Tunnel connector launch will retry");
+                retry.defer();
+            }
         }
     }
-    let _ = connector
-        .stop(Instant::now() + Duration::from_secs(3))
-        .await;
+    let _ = connector.stop(Instant::now() + ACTION_BUDGET).await;
 }
 
-fn valid(clock: &BootClock, boot: Uuid, deadline_nanos: u64) -> bool {
-    clock.sample_non_decreasing().is_some_and(|(actual, now)| {
-        actual == boot
-            && deadline_nanos.checked_sub(now.0).is_some_and(|left| {
-                left != 0 && left <= canaveral_domain::INGRESS_GRANT_SECONDS * 1_000_000_000
-            })
-    })
+fn time_left(clock: &BootClock, boot: Uuid, deadline_nanos: u64) -> Option<Duration> {
+    let (actual, now) = clock.sample_non_decreasing()?;
+    let left = deadline_nanos.checked_sub(now.0)?;
+    (actual == boot && left != 0 && left <= canaveral_domain::INGRESS_GRANT_SECONDS * 1_000_000_000)
+        .then(|| Duration::from_nanos(left))
 }
 
 #[cfg(test)]
@@ -160,9 +257,34 @@ mod tests {
     use super::*;
     use tokio::sync::mpsc;
 
+    #[tokio::test(start_paused = true)]
+    async fn connector_initialization_retries_until_the_executor_can_open_it() {
+        let mut attempts = Vec::new();
+        let result = tokio::time::timeout(
+            Duration::from_secs(2),
+            retry_open(|| {
+                attempts.push(Instant::now());
+                std::future::ready(if attempts.len() < 3 {
+                    Err(std::io::ErrorKind::TimedOut.into())
+                } else {
+                    Ok(42)
+                })
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(result, 42);
+        assert_eq!(attempts[1] - attempts[0], FIRST_RETRY);
+        assert_eq!(attempts[2] - attempts[1], FIRST_RETRY * 2);
+    }
+
     struct StandIn(mpsc::UnboundedSender<bool>);
 
     impl ConnectorProcess for StandIn {
+        fn supervision_status(&self) -> Status {
+            Status::Ready
+        }
+
         async fn start(&mut self, token: ConnectorToken, _: Instant) -> std::io::Result<()> {
             self.0
                 .send(token.as_secret_bytes() == b"fixture-new")
@@ -208,5 +330,104 @@ mod tests {
         );
         drop(updates);
         task.await.unwrap();
+    }
+
+    #[derive(Debug, PartialEq)]
+    enum Action {
+        Start,
+        CleanupFailed,
+        Stopped,
+    }
+
+    struct Recovering {
+        status: watch::Receiver<Status>,
+        actions: mpsc::UnboundedSender<(Action, Instant)>,
+        active: bool,
+        fail_cleanup: bool,
+    }
+
+    impl ConnectorProcess for Recovering {
+        fn supervision_status(&self) -> Status {
+            *self.status.borrow()
+        }
+
+        async fn start(&mut self, _: ConnectorToken, _: Instant) -> std::io::Result<()> {
+            assert!(!self.active, "started before cleanup succeeded");
+            self.active = true;
+            self.actions.send((Action::Start, Instant::now())).unwrap();
+            Ok(())
+        }
+
+        async fn stop(&mut self, _: Instant) -> std::io::Result<()> {
+            if self.fail_cleanup {
+                self.fail_cleanup = false;
+                self.actions
+                    .send((Action::CleanupFailed, Instant::now()))
+                    .unwrap();
+                return Err(std::io::ErrorKind::TimedOut.into());
+            }
+            if self.active {
+                self.active = false;
+                self.actions
+                    .send((Action::Stopped, Instant::now()))
+                    .unwrap();
+            }
+            Ok(())
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn renewed_connector_restarts_only_after_pending_cleanup_succeeds() {
+        let clock = BootClock::open().unwrap();
+        let (boot, now) = clock.sample_non_decreasing().unwrap();
+        let (updates, receiver) = watch::channel(None);
+        let (status, observed) = watch::channel(Status::Ready);
+        let (actions, mut events) = mpsc::unbounded_channel();
+        let task = tokio::spawn(run(
+            Recovering {
+                status: observed,
+                actions,
+                active: false,
+                fail_cleanup: true,
+            },
+            clock,
+            receiver,
+        ));
+        let grant = |seconds: u64| Update::Run {
+            intent: Uuid::from_u128(1),
+            token_revision: 1,
+            boot,
+            deadline_nanos: now.0 + seconds * 1_000_000_000,
+            token: super::super::super::ingress::TunnelToken(zeroize::Zeroizing::new(
+                "fixture-token".into(),
+            )),
+        };
+        let next = async |events: &mut mpsc::UnboundedReceiver<_>| {
+            tokio::time::timeout(Duration::from_secs(3), events.recv())
+                .await
+                .unwrap()
+                .unwrap()
+        };
+        updates.send_replace(Some(grant(5)));
+        let (action, _) = next(&mut events).await;
+        assert_eq!(action, Action::Start);
+
+        let failed_at = Instant::now();
+        status.send_replace(Status::CleanupPending);
+        updates.send_replace(Some(grant(10)));
+        let (action, first_attempt) = next(&mut events).await;
+        assert_eq!(action, Action::CleanupFailed);
+        assert!(first_attempt - failed_at >= FIRST_RETRY);
+        let (action, clean) = next(&mut events).await;
+        assert_eq!(action, Action::Stopped);
+        assert!(clean - first_attempt >= FIRST_RETRY * 2);
+        status.send_replace(Status::Ready);
+        assert_eq!(next(&mut events).await.0, Action::Start);
+
+        updates.send_replace(Some(grant(0)));
+        assert_eq!(next(&mut events).await.0, Action::Stopped);
+        drop(updates);
+        task.await.unwrap();
+        assert!(events.try_recv().is_err());
     }
 }

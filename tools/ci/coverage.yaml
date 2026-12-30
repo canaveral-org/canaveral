@@ -20214,6 +20214,8 @@ coverage:
           - canaverald-bin::node_enrolment::ingress::tunnel_node::tests::one_missed_executor_reply_preserves_only_a_recent_observation
           - canaverald-bin::node_enrolment::ingress::tunnel_node::tests::tunnel_capability_survives_slow_and_unanswered_voters
           - canaverald-bin::node_enrolment::executor::tunnel::tests::a_connector_restarts_for_a_new_token_on_the_same_tunnel
+          - canaverald-bin::node_enrolment::executor::tunnel::tests::connector_initialization_retries_until_the_executor_can_open_it
+          - canaverald-bin::node_enrolment::executor::tunnel::tests::renewed_connector_restarts_only_after_pending_cleanup_succeeds
           - canaverald-bin::node_enrolment::executor::socket::tests::unavailable_tunnel_startup_keeps_the_executor_socket_serving
           - canaverald::tunnel::connector::tests::occupied_metrics_port_is_reported_and_triggers_unit_cleanup
           - canaverald::tunnel::connector::tests::install_finishes_a_private_directory_left_by_an_interruption
