@@ -199,6 +199,10 @@ async fn a_command_line_change_is_visible_within_two_seconds(cx: &mut TestAppCon
     click(cx, window, "Settings");
     scroll_settings_to(cx, window, "stop-or-start");
     shows_button(cx, window, "Stop");
+    // Someone looks at the page for a moment. The clock of the test stands still
+    // while the CLI runs, and a page that was only just read waits two seconds.
+    cx.executor().advance_clock(Duration::from_secs(3));
+    common::settle(cx);
     let output = installation
         .cli()
         .args([

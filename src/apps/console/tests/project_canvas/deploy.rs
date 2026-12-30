@@ -324,7 +324,7 @@ fn deploy_bar(cx: &mut TestAppContext, w: AnyWindowHandle) {
 fn read_project(cx: &mut TestAppContext, screen: &Entity<ProjectCanvas>) {
     reload(cx, screen);
     cx.update(|cx| api::live::reload_databases(parsed(LAB), parsed(PROJECT), cx));
-    settle_in_turn(cx);
+    settle(cx);
 }
 fn linked(names: &[&'static str]) -> Shop {
     let mut shop = Shop::new(0);

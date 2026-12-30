@@ -4,7 +4,10 @@
 
 #![allow(dead_code)]
 
-use std::{thread, time::Duration};
+use std::{
+    thread,
+    time::{Duration, Instant},
+};
 
 #[cfg(feature = "daemon-integration")]
 pub mod daemon;
@@ -41,8 +44,12 @@ pub async fn open(
 }
 
 /// Waits until every request on the SDK's runtime has handed back its result
-/// and the window has taken it in.
+/// and the window has taken it in. A list that was read a moment ago waits for
+/// its turn on the clock of the test, which stands still by itself. So when no
+/// answer comes for a while that clock moves, by two seconds at most.
 pub fn settle(cx: &mut TestAppContext) {
+    let mut turns = 0;
+    let mut waiting = Instant::now();
     for _ in 0..5_000 {
         cx.run_until_parked();
         if cx.update(|cx| bridge::pending(cx)) == 0 {
@@ -50,6 +57,11 @@ pub fn settle(cx: &mut TestAppContext) {
             if cx.update(|cx| bridge::pending(cx)) == 0 {
                 return;
             }
+        }
+        if turns < 8 && waiting.elapsed() >= Duration::from_millis(300) {
+            cx.executor().advance_clock(Duration::from_millis(250));
+            turns += 1;
+            waiting = Instant::now();
         }
         thread::sleep(Duration::from_millis(1));
     }

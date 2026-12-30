@@ -128,22 +128,6 @@ fn reload(cx: &mut TestAppContext, screen: &Entity<ProjectCanvas>) {
         let things = screen.read(cx).things().clone();
         things.update(cx, |things, cx| things.reload(cx));
     });
-    settle_in_turn(cx);
-}
-
-/// Settles after a request to read again. A list that was read a moment ago
-/// waits for its turn, on the clock of the test and for two seconds at most.
-fn settle_in_turn(cx: &mut TestAppContext) {
-    for _ in 0..8 {
-        for _ in 0..100 {
-            cx.run_until_parked();
-            if cx.update(|cx| canaveral_console::bridge::pending(cx)) == 0 {
-                return settle(cx);
-            }
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        cx.executor().advance_clock(Duration::from_millis(250));
-    }
     settle(cx);
 }
 
@@ -1343,7 +1327,22 @@ async fn a_new_admin_gets_the_canvas_when_they_open_the_project_again(cx: &mut T
     let (window, shell, screen) = on_canvas(cx, &fixture, &shop, refused).await;
     cx.update(|cx| assert!(screen.read(cx).view().is_none()));
     fixture.answer_quiet_health();
-    fixture.answer_empty_projects();
+    // Projects reads both projects at once, and the canvas shows the same lists.
+    for (list, items) in [
+        ("listRoutes", shop.routes),
+        ("listServices", shop.services),
+        ("listVms", shop.vms),
+        ("listVolumes", shop.volumes),
+    ] {
+        fixture.api.reply_by(list, move |request| {
+            let here = request.path.split('/').any(|part| part == PROJECT);
+            let items: &[Value] = if here { &items } else { &[] };
+            FakeResponse::new(200, json!({ "items": items, "nextCursor": null }))
+        });
+    }
+    fixture.api.reply_by("getProjectCanvas", |_| {
+        FakeResponse::new(200, json!({ "places": [] }))
+    });
     visit(cx, window, &shell, Route::Projects);
     fixture.api.reply("listProjectMembers", admin());
     fixture.answer_no_choice();
