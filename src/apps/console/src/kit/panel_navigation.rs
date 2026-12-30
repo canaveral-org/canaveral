@@ -2,8 +2,9 @@
 
 use gpui_kit::{
     base::A11yDisabledExt as _, div, prelude::FluentBuilder as _, px, AnyElement, App, FocusHandle,
-    InteractiveElement as _, IntoElement, KeyDownEvent, Orientation, ParentElement as _, Role,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
+    InteractiveElement as _, IntoElement, KeyDownEvent, Orientation, ParentElement as _,
+    RenderOnce, Role, ScrollHandle, StatefulInteractiveElement as _, Styled as _,
+    TestSupportExt as _, Window,
 };
 use std::rc::Rc;
 
@@ -119,6 +120,7 @@ pub fn index<const N: usize>(
     let items = labels.into_iter().enumerate().map(|(index, label)| {
         let move_to = move_to.clone();
         let surface = div()
+            .flex_none()
             .rounded(px(5.))
             .px(points(8.))
             .py(points(5.))
@@ -138,15 +140,45 @@ pub fn index<const N: usize>(
         )
         .chosen(index == selected)
     });
-    div()
-        .id("settings-index")
-        .role(Role::Navigation)
-        .aria_label(name)
-        .flex()
-        .flex_col()
-        .gap(px(2.))
-        .children(items)
-        .into_any_element()
+    SideIndex {
+        name,
+        selected,
+        items: items.map(IntoElement::into_any_element).collect(),
+    }
+    .into_any_element()
+}
+
+#[derive(IntoElement)]
+struct SideIndex {
+    name: &'static str,
+    selected: usize,
+    items: Vec<AnyElement>,
+}
+
+impl RenderOnce for SideIndex {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let state = window.use_keyed_state("side-index", cx, |_, _| (ScrollHandle::new(), None));
+        let (scroll, previous) = state.read(cx);
+        let scroll = scroll.clone();
+        if *previous != Some(self.selected) {
+            scroll.scroll_to_item(self.selected);
+            state.update(cx, |(_, previous), _| *previous = Some(self.selected));
+        }
+        let area = div()
+            .id("settings-index")
+            .test_support()
+            .role(Role::Navigation)
+            .aria_label(self.name)
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .gap(px(2.))
+            .overflow_y_scroll()
+            .track_scroll(&scroll)
+            .children(self.items);
+        super::indexed_scroll(area, &scroll)
+    }
 }
 
 pub fn symbol(symbol: super::Symbol, cx: &App) -> impl IntoElement {

@@ -1702,19 +1702,28 @@ async fn the_trackpad_scrolls_nested_service_settings_at_both_sizes(cx: &mut Tes
         cx.update_window(window, |_, window, cx| {
             use canaveral_console::service_panel::model::text::SETTING_NAMES;
             window.render_frame(cx);
-            let top = window.find("settings-scroll").bounds().top();
-            let shown = (0..SETTING_NAMES.len())
+            let area = window.find("settings-scroll").bounds();
+            let last = SETTING_NAMES.len() - 1;
+            let end = window
+                .find(ElementId::named_usize("setting", last))
+                .bounds();
+            let first = (0..SETTING_NAMES.len())
                 .find(|&index| {
                     window
                         .find(ElementId::named_usize("setting", index))
                         .bounds()
                         .bottom()
-                        >= top
+                        >= area.top()
                 })
                 .unwrap();
             if section == 0 {
-                assert_ne!(shown, section);
+                assert_ne!(first, section);
             }
+            let shown = if end.bottom() <= area.bottom() + px(1.) {
+                last
+            } else {
+                first
+            };
             for index in 0..SETTING_NAMES.len() {
                 let link = window.find(ElementId::named_usize("setting-link", index));
                 assert_eq!(link.checked(), Some(index == shown), "{:?}", link.label());

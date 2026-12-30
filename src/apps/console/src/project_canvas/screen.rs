@@ -15,8 +15,8 @@ use canaveral_sdk::types::{
 use gpui_kit::{
     div, prelude::FluentBuilder as _, AnyElement, App, AppContext as _, ClickEvent, Context,
     ElementId, Entity, FocusHandle, Focusable as _, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, Role, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Task, WeakEntity, Window,
+    IntoElement, KeyDownEvent, ParentElement as _, Render, Role, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Task, TestSupportExt as _, WeakEntity, Window,
 };
 
 use super::{
@@ -110,6 +110,7 @@ pub struct ProjectCanvas {
     panel: Option<(Id, Entity<ServicePanel>)>,
     panel_tab: Tab,
     narrow_service: Option<Id>,
+    narrow_details: FocusHandle,
     pub(super) adding: Adding,
     pub(super) waiting: Waiting,
     /// Where the keyboard is when the form of an empty project closes.
@@ -190,6 +191,7 @@ impl ProjectCanvas {
             panel: None,
             panel_tab: Tab::default(),
             narrow_service: None,
+            narrow_details: cx.focus_handle(),
             adding: Adding::default(),
             waiting: Waiting::default(),
             empty: cx.focus_handle(),
@@ -1413,6 +1415,7 @@ impl ProjectCanvas {
         &mut self,
         id: Id,
         full: bool,
+        first: Option<FocusHandle>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1439,7 +1442,7 @@ impl ProjectCanvas {
                 }))
             });
             if full {
-                let focus = panel.read(cx).focus_handle(cx);
+                let focus = first.unwrap_or_else(|| panel.read(cx).focus_handle(cx));
                 window.defer(cx, move |window, cx| window.focus(&focus, cx));
             }
             self.panel = Some((id, panel));
@@ -1484,6 +1487,7 @@ impl ProjectCanvas {
     fn details(
         &mut self,
         low: bool,
+        first: Option<FocusHandle>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -1497,7 +1501,7 @@ impl ProjectCanvas {
             let narrow = kit::is_narrow(window, cx);
             if !narrow || self.narrow_service == Some(id) {
                 self.narrow_service = Some(id);
-                return Some(self.service(id, narrow, window, cx));
+                return Some(self.service(id, narrow, first, window, cx));
             }
             self.remember_panel_tab(cx);
             return None;
@@ -2035,21 +2039,35 @@ impl Render for ProjectCanvas {
         let panel_replaces_canvas = kit::is_narrow(window, cx)
             && self.narrow_service.is_some()
             && self.selected(cx) == self.narrow_service.map(Thing::Service);
-        let details = self.details(low, window, cx);
+        let waiting = panel_replaces_canvas
+            .then(|| self.changes_bar(low, cx))
+            .flatten();
+        let first = (low && waiting.is_some()).then(|| self.narrow_details.clone());
+        let details = self.details(low, first, window, cx);
         if panel_replaces_canvas {
-            let waiting = self.changes_bar(low, cx);
-            if low && waiting.is_some() {
-                let height = window.viewport_size().height * 0.75;
-                return frame.child(kit::scrolling(
+            let canvas = cx.weak_entity();
+            return match (low, waiting) {
+                (true, Some(bar)) => frame.child(kit::scrolling_page(
                     "narrow-service-details",
                     div()
-                        .child(div().h(height).children(details))
-                        .children(waiting),
-                ));
-            }
-            return frame
-                .child(div().flex_1().min_h_0().flex().children(details))
-                .children(waiting);
+                        .id("waiting-changes")
+                        .test_support()
+                        .track_focus(&self.narrow_details)
+                        .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                            if event.keystroke.key == "escape" {
+                                Self::close(&canvas, window, cx);
+                                cx.stop_propagation();
+                            }
+                        })
+                        .flex_none()
+                        .child(bar)
+                        .into_any_element(),
+                    div().size_full().children(details),
+                )),
+                (_, waiting) => frame
+                    .child(div().flex_1().min_h_0().flex().children(details))
+                    .children(waiting),
+            };
         }
         frame
             .child(kit::beside(view, details, cx))

@@ -8893,6 +8893,7 @@ coverage:
           - canaveral_console::canvas::tests::view::a_reason_grows_with_the_text_and_stays_on_the_canvas
           - accessibility::a_collapsed_group_is_one_block_for_the_keyboard
           - accessibility::a_waiting_change_keeps_the_narrow_service_panel_usable
+          - accessibility::a_short_service_panel_shows_waiting_changes_before_the_tabs
           - accessibility::every_service_tab_remains_visible_to_the_keyboard_when_text_grows
           - accessibility::every_service_tab_remains_visible_with_a_waiting_change_when_text_grows
           - accessibility::the_blocks_and_lines_of_a_canvas_can_be_read
@@ -16500,6 +16501,8 @@ coverage:
           - project_canvas::choosing_another_service_keeps_the_tab_and_shows_that_service
           - project_canvas::a_stack_service_cannot_roll_back_and_disabled_actions_say_why
           - services::the_trackpad_scrolls_nested_service_settings_at_both_sizes
+          - accessibility::the_side_index_of_service_settings_scrolls_inside_the_panel
+          - accessibility::the_inline_settings_index_marks_the_section_at_the_top
           - services::the_keyboard_opens_both_technical_service_dialogs
           - project_canvas::the_open_panel_keeps_its_tab_and_focus_when_text_grows
           - project_canvas::the_first_panels_tab_survives_showing_the_list

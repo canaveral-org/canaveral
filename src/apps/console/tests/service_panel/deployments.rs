@@ -482,6 +482,9 @@ async fn losing_the_role_while_the_dialog_is_open_prevents_rollback(cx: &mut Tes
             ElementId::from("change-size"),
             ElementId::from("change-container-0"),
             ElementId::from("change-internet"),
+            ElementId::from("change"),
+            ElementId::from("edit-json"),
+            ElementId::from("manage"),
         ] {
             assert_eq!(window.find(id.clone()).disabled(), Some(true), "{id:?}");
         }

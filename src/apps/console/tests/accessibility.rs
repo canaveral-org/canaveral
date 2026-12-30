@@ -26,10 +26,10 @@ use common::{
     Fixture, BOARD, BUILDER, LAB, NODE_ONE, PROJECT, SERVICE, WAITING, WEB,
 };
 use gpui_kit::{
-    px,
+    point, px, size,
     test::{TestQueryExt as _, TestWindowExt as _},
-    AnyWindowHandle, AppContext as _, Bounds, ElementId, Entity, Focusable as _, Pixels, Role,
-    TestAppContext, VisualTestContext,
+    AnyWindowHandle, AppContext as _, Bounds, ElementId, Entity, Focusable as _, InputEvent as _,
+    Pixels, Point, Role, ScrollDelta, ScrollEvent, TestAppContext, TouchPhase, VisualTestContext,
 };
 
 /// The screen to walk after `route`. A new screen does not compile until it
@@ -1067,6 +1067,9 @@ async fn a_waiting_change_keeps_the_narrow_service_panel_usable(cx: &mut TestApp
 
     select_web(cx, window);
     press(cx, window, &["enter"]);
+    press(cx, window, &["tab"]);
+    assert_eq!(common::focused(cx, window), "Review changes");
+    assert_eq!(walk::hidden_focus(cx, window), None);
     let deployments = find(cx, "Deployments").expect("the selected service has deployments");
     assert!(walk::go_to(cx, window, &deployments));
     press(cx, window, &["tab"]);
@@ -1093,6 +1096,63 @@ async fn every_service_tab_remains_visible_with_a_waiting_change_when_text_grows
 }
 
 async fn walk_enlarged_service_tabs(cx: &mut TestAppContext, waiting: bool) {
+    let (fixture, window) = service_panel_on_canvas(cx, waiting).await;
+    fixture.api.reply(
+        "getServiceLogs",
+        FakeResponse::new(200, common::sample_logs()),
+    );
+    for tab in ["Settings", "Deployments", "Variables", "Metrics", "Logs"] {
+        cx.update(|cx| kit::text_size::set(100, cx));
+        click(cx, window, tab);
+        if tab == "Settings" {
+            for id in ["setting-link", "toggle"] {
+                let tree = Tree::read(cx, window);
+                let item = tree
+                    .nodes
+                    .iter()
+                    .find(|node| node.element.contains(id) && node.name == "Technical details")
+                    .expect("the technical section and its disclosure are available");
+                assert!(walk::go_to(cx, window, item));
+                press(cx, window, &["enter"]);
+            }
+            let image = Tree::read(cx, window)
+                .nodes
+                .into_iter()
+                .find(|node| node.element.contains("setting-link") && node.name == "Image")
+                .expect("the image is in the index");
+            assert!(walk::go_to(cx, window, &image));
+            press(cx, window, &["enter"]);
+            click(cx, window, tab);
+        }
+        largest_text(cx);
+        assert_eq!(common::focused(cx, window), tab);
+        if tab == "Settings" {
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                assert!(
+                    window.find("settings-scroll").bounds().size.height > px(0.),
+                    "the Settings viewport has no height"
+                );
+            })
+            .unwrap();
+        }
+
+        let visited = walk_service_tab(cx, window, tab);
+        if tab == "Settings" {
+            for name in ["Edit as JSON", "Restart", "Stop", "Remove"] {
+                assert!(
+                    visited.contains(name),
+                    "Tab did not reach {name}: {visited:?}"
+                );
+            }
+        }
+    }
+}
+
+async fn service_panel_on_canvas(
+    cx: &mut TestAppContext,
+    waiting: bool,
+) -> (Fixture, AnyWindowHandle) {
     let (fixture, window, _) = canvas_of_shop(100, cx).await;
     let canvas = Tree::read(cx, window)
         .nodes
@@ -1119,67 +1179,247 @@ async fn walk_enlarged_service_tabs(cx: &mut TestAppContext, waiting: bool) {
     );
 
     select_web(cx, window);
-    fixture.api.reply(
-        "getServiceLogs",
-        FakeResponse::new(200, common::sample_logs()),
-    );
-    for tab in ["Settings", "Deployments", "Variables", "Metrics", "Logs"] {
-        cx.update(|cx| kit::text_size::set(100, cx));
-        click(cx, window, tab);
-        if tab == "Settings" {
-            click(cx, window, ElementId::named_usize("setting-link", 6));
-            common::click_within(cx, window, "technical", "toggle");
-            click(cx, window, ElementId::named_usize("setting-link", 0));
-            click(cx, window, tab);
+    (fixture, window)
+}
+
+fn walk_service_tab(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    tab: &str,
+) -> BTreeSet<String> {
+    let mut visited = BTreeSet::new();
+    let mut focus_ids = HashSet::new();
+    for _ in 0..100 {
+        press(cx, window, &["tab"]);
+        let in_panel = cx
+            .update_window(window, |_, window, _| {
+                window.find("service-panel").focused() == Some(true)
+            })
+            .unwrap();
+        if !in_panel {
+            return visited;
         }
-        largest_text(cx);
-        assert_eq!(common::focused(cx, window), tab);
-        if tab == "Settings" {
+        assert_eq!(walk::hidden_focus(cx, window), None, "{tab}");
+        let tree = Tree::read(cx, window);
+        let focused = tree.focused().unwrap();
+        assert!(
+            focus_ids.insert(focused.id.clone()),
+            "{tab}: focus looped inside the panel"
+        );
+        visited.insert(focused.name.clone());
+    }
+    panic!("{tab}: Tab did not leave the panel");
+}
+
+fn swipe(cx: &mut TestAppContext, window: AnyWindowHandle, at: Point<Pixels>, dy: f32) {
+    cx.update_window(window, |_, window, cx| {
+        for (delta, touch_phase) in [
+            (0., TouchPhase::Started),
+            (dy, TouchPhase::Moved),
+            (dy, TouchPhase::Moved),
+            (0., TouchPhase::Ended),
+        ] {
+            let event = ScrollEvent {
+                position: at,
+                delta: ScrollDelta::Pixels(point(px(0.), px(delta))),
+                touch_phase,
+                ..Default::default()
+            };
+            window.dispatch_event(event.to_platform_input(), cx);
+            window.render_frame(cx);
+        }
+    })
+    .unwrap();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    settle(cx);
+}
+
+fn within(bounds: Bounds<Pixels>, area: Bounds<Pixels>) -> bool {
+    bounds.top() >= area.top() - px(1.)
+        && bounds.bottom() <= area.bottom() + px(1.)
+        && bounds.left() >= area.left() - px(1.)
+        && bounds.right() <= area.right() + px(1.)
+}
+
+#[gpui_kit::test]
+async fn a_short_service_panel_shows_waiting_changes_before_the_tabs(cx: &mut TestAppContext) {
+    for (width, height, text) in [(720., 480., 150), (720., 480., 200), (1058., 690., 200)] {
+        for tab in ["Deployments", "Variables", "Metrics", "Logs", "Settings"] {
+            let (fixture, window) = service_panel_on_canvas(cx, true).await;
+            fixture.api.reply(
+                "getServiceLogs",
+                FakeResponse::new(200, common::sample_logs()),
+            );
+            VisualTestContext::from_window(window, cx).simulate_resize(size(px(width), px(height)));
+            click(cx, window, tab);
+            cx.update(|cx| kit::text_size::set(text, cx));
+            settle(cx);
+            let case = format!("{width}x{height} at {text}%, {tab}");
+            let at = cx
+                .update_window(window, |_, window, cx| {
+                    window.render_frame(cx);
+                    let visible = Bounds::new(Point::default(), window.viewport_size())
+                        .intersect(&window.find("work-frame").bounds());
+                    let bar = window.find("waiting-changes").bounds();
+                    let review = window.find("review");
+                    assert!(
+                        within(bar, visible) && review.visible() && within(review.bounds(), bar),
+                        "{case}: waiting changes at {bar:?} lie outside {visible:?}"
+                    );
+                    assert!(
+                        bar.bottom() <= window.find("service-panel").bounds().top(),
+                        "{case}"
+                    );
+                    let tabs = window.find("service-views").bounds().intersect(&visible);
+                    assert!(
+                        tabs.size.height > px(0.),
+                        "{case}: the tabs are out of reach"
+                    );
+                    tabs.center()
+                })
+                .unwrap();
+            swipe(cx, window, at, -150.);
             cx.update_window(window, |_, window, cx| {
                 window.render_frame(cx);
+                let visible = Bounds::new(Point::default(), window.viewport_size())
+                    .intersect(&window.find("work-frame").bounds());
+                let panel = window.find("service-panel").bounds();
                 assert!(
-                    window.find("settings-scroll").bounds().size.height > px(0.),
-                    "the Settings viewport has no height"
+                    within(panel, visible),
+                    "{case}: a swipe left the panel at {panel:?} outside {visible:?}"
                 );
             })
             .unwrap();
-        }
-
-        let mut visited = BTreeSet::new();
-        let mut focus_ids = HashSet::new();
-        let mut left = false;
-        for _ in 0..100 {
-            press(cx, window, &["tab"]);
-            let in_panel = cx
-                .update_window(window, |_, window, _| {
-                    window.find("service-panel").focused() == Some(true)
-                })
+            assert_eq!(walk::hidden_focus(cx, window), None, "{case}");
+            walk_service_tab(cx, window, &case);
+            cx.update_window(window, |_, window, _| window.remove_window())
                 .unwrap();
-            if !in_panel {
-                left = true;
-                break;
-            }
-            assert_eq!(
-                walk::hidden_focus(cx, window),
-                None,
-                "{tab}, waiting={waiting}"
-            );
-            let tree = Tree::read(cx, window);
-            let focused = tree.focused().unwrap();
-            assert!(
-                focus_ids.insert(focused.id.clone()),
-                "{tab}: focus looped inside the panel"
-            );
-            visited.insert(focused.name.clone());
-        }
-        assert!(left, "{tab}: Tab did not leave the panel");
-        if tab == "Settings" {
-            for name in ["Edit as JSON", "Restart", "Stop", "Remove"] {
-                assert!(
-                    visited.contains(name),
-                    "Tab did not reach {name}: {visited:?}"
-                );
-            }
         }
     }
+}
+
+#[gpui_kit::test]
+async fn the_side_index_of_service_settings_scrolls_inside_the_panel(cx: &mut TestAppContext) {
+    use canaveral_console::service_panel::model::text::SETTING_NAMES;
+
+    for (width, height, text) in [(720., 480., 100), (1440., 900., 200)] {
+        for waiting in [false, true] {
+            let (_fixture, window) = service_panel_on_canvas(cx, waiting).await;
+            VisualTestContext::from_window(window, cx).simulate_resize(size(px(width), px(height)));
+            click(cx, window, "Settings");
+            cx.update(|cx| kit::text_size::set(text, cx));
+            settle(cx);
+            let case = format!("{width}x{height} at {text}%, waiting={waiting}");
+            for (index, name) in SETTING_NAMES.into_iter().enumerate() {
+                press(cx, window, &["tab"]);
+                assert_eq!(common::focused(cx, window), name, "{case}");
+                assert_eq!(walk::hidden_focus(cx, window), None, "{case}, {name}");
+                cx.update_window(window, |_, window, cx| {
+                    window.render_frame(cx);
+                    let link = window.find(ElementId::named_usize("setting-link", index));
+                    let panel = window.find("service-panel").bounds();
+                    assert!(
+                        link.visible() && within(link.bounds(), panel),
+                        "{case}, {name}"
+                    );
+                })
+                .unwrap();
+            }
+
+            let index_area = cx
+                .update_window(window, |_, window, _| {
+                    window.find("settings-index").bounds()
+                })
+                .unwrap();
+            swipe(cx, window, index_area.center(), 600.);
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                let first = window.find(ElementId::named_usize("setting-link", 0));
+                assert!(
+                    first.visible() && within(first.bounds(), index_area),
+                    "{case}"
+                );
+            })
+            .unwrap();
+
+            for _ in 0..12 {
+                let at = cx
+                    .update_window(window, |_, window, _| {
+                        window.find("settings-scroll").bounds().center()
+                    })
+                    .unwrap();
+                swipe(cx, window, at, -150.);
+            }
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                let remove = window.find(ElementId::named_usize(
+                    "setting-link",
+                    SETTING_NAMES.len() - 1,
+                ));
+                assert_eq!(
+                    remove.checked(),
+                    Some(true),
+                    "{case}: Remove was not marked"
+                );
+                assert!(
+                    remove.visible()
+                        && within(remove.bounds(), window.find("settings-index").bounds()),
+                    "{case}: the marked entry at {:?} is out of sight in {:?}",
+                    remove.bounds(),
+                    window.find("settings-index").bounds(),
+                );
+            })
+            .unwrap();
+            cx.update_window(window, |_, window, _| window.remove_window())
+                .unwrap();
+        }
+    }
+}
+
+#[gpui_kit::test]
+async fn the_inline_settings_index_marks_the_section_at_the_top(cx: &mut TestAppContext) {
+    use canaveral_console::service_panel::model::text::{SETTINGS_INDEX, SETTING_NAMES};
+
+    let (_fixture, window) = service_panel_on_canvas(cx, false).await;
+    click(cx, window, "Settings");
+    largest_text(cx);
+    for _ in 0..10 {
+        let at = cx
+            .update_window(window, |_, window, _| {
+                let area = window
+                    .find("settings-scroll")
+                    .bounds()
+                    .intersect(&Bounds::new(Point::default(), window.viewport_size()));
+                area.center()
+            })
+            .unwrap();
+        swipe(cx, window, at, -75.);
+        let reached = cx
+            .update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                let top = window.find("settings-scroll").bounds().top();
+                let first = SETTING_NAMES.iter().enumerate().find(|&(index, _)| {
+                    window
+                        .find(ElementId::named_usize("setting", index))
+                        .bounds()
+                        .bottom()
+                        >= top
+                });
+                let Some((index, title)) = first else {
+                    panic!("no Settings section reaches the top of the viewport");
+                };
+                let expected = format!("{SETTINGS_INDEX}, {title}");
+                assert_eq!(
+                    window.find("settings-index").label(),
+                    Some(expected.as_str())
+                );
+                index > 0
+            })
+            .unwrap();
+        if reached {
+            return;
+        }
+    }
+    panic!("a swipe never reached the next Settings section");
 }

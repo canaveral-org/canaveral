@@ -1555,13 +1555,15 @@ impl ServicePanel {
             let panel = panel.clone();
             window.defer(cx, move |_, cx| {
                 let _ = panel.update(cx, |panel, cx| {
-                    let top = panel
-                        .settings_scroll
-                        .top_item()
-                        .saturating_sub(usize::from(low))
-                        .min(super::SETTINGS - 1);
-                    if panel.setting != top {
-                        panel.setting = top;
+                    let scroll = &panel.settings_scroll;
+                    let end = scroll.max_offset().y;
+                    let current = if end > px(0.) && scroll.offset().y <= -end {
+                        super::SETTINGS - 1
+                    } else {
+                        scroll.top_item().saturating_sub(usize::from(low))
+                    };
+                    if panel.setting != current {
+                        panel.setting = current;
                         cx.notify();
                     }
                 });
@@ -1577,6 +1579,9 @@ impl ServicePanel {
             .children(beside.map(|menu| {
                 div()
                     .flex_none()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
                     .when(!narrow, |index| index.w(kit::points(125.)))
                     .child(menu)
             }))

@@ -2,10 +2,10 @@
 
 use canaveral_sdk::types::ServiceReplicaLogsState;
 use gpui_kit::{
-    div, list, px, AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FollowMode,
-    HighlightStyle, InteractiveElement as _, IntoElement, KeyDownEvent, ListAlignment, ListOffset,
-    ListState, ParentElement, Render, Role, SharedString, StatefulInteractiveElement, Styled,
-    StyledText, TestSupportExt as _, UnderlineStyle, Window,
+    base::A11yDisabledExt as _, div, list, px, AnyElement, App, AppContext as _, Context, Entity,
+    EventEmitter, FollowMode, HighlightStyle, InteractiveElement as _, IntoElement, KeyDownEvent,
+    ListAlignment, ListOffset, ListState, ParentElement, Render, Role, SharedString,
+    StatefulInteractiveElement, Styled, StyledText, TestSupportExt as _, UnderlineStyle, Window,
 };
 use jiff::tz::TimeZone;
 
@@ -771,7 +771,8 @@ impl Render for LogView {
             .flex_1()
             .min_h_0()
             .min_w_0()
-            .child(kit::focus_frame(body, &self.focus, window, cx));
+            .child(kit::focus_frame(body, &self.focus, window, cx))
+            .a11y_disabled(false);
         let bar = div()
             .flex()
             .flex_wrap()

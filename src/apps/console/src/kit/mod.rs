@@ -177,7 +177,22 @@ impl RenderOnce for Tool {
 pub fn scrolling(id: impl Into<ElementId>, area: Div) -> impl IntoElement {
     Scrolling {
         id: id.into(),
-        area,
+        children: vec![area.flex_none().min_h_full().into_any_element()],
+    }
+}
+
+/// A bar that scrolls away to make room for a full page.
+pub fn scrolling_page(
+    id: impl Into<ElementId>,
+    bar: AnyElement,
+    page: impl IntoElement,
+) -> impl IntoElement {
+    Scrolling {
+        id: id.into(),
+        children: vec![
+            bar,
+            div().flex_none().h_full().child(page).into_any_element(),
+        ],
     }
 }
 
@@ -188,7 +203,7 @@ pub(crate) struct RevealBounds(pub(crate) Bounds<Pixels>);
 #[derive(IntoElement)]
 struct Scrolling {
     id: ElementId,
-    area: Div,
+    children: Vec<AnyElement>,
 }
 
 impl RenderOnce for Scrolling {
@@ -206,7 +221,7 @@ impl RenderOnce for Scrolling {
             .overflow_y_scroll()
             .lock_scroll_axis()
             .track_scroll(&handle)
-            .child(self.area.flex_none().min_h_full());
+            .children(self.children);
         div()
             .id("scroll-area")
             // The tests compare the place of the focus with this.
