@@ -1247,7 +1247,7 @@ fn take(step: &Step, window: &mut Window, cx: &mut App) {
         Step::RightClick(x, y) => {
             click(MouseButton::Right, point(px(*x), px(*y)), window, cx);
         }
-        Step::Create => take(&Step::Click("Apply".into()), window, cx),
+        Step::Create => take(&Step::Click("Deploy".into()), window, cx),
         Step::CanvasReference => unreachable!("the reference uses the project canvas"),
         Step::CanvasDrafts(_) | Step::CanvasSavedPlaces => {}
         #[cfg(test)]

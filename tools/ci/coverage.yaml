@@ -21086,6 +21086,7 @@ coverage:
           - project_canvas::changing::a_draft_taken_back_without_a_connection_does_not_come_back
           - project_canvas::changing::what_someone_else_drew_waits_for_them_alone
           - project_canvas::changing::a_refused_service_leaves_the_others_applied
+          - project_canvas::changing::review_groups_align_each_sentence_with_its_own_take_back_action
           - project_canvas::changing::a_lost_answer_is_not_called_a_refusal
           - project_canvas::changing::a_change_with_a_lost_answer_shows_when_it_was_made
           - project_canvas::changing::a_line_is_taken_away_once_that_is_applied
@@ -21147,6 +21148,9 @@ coverage:
           - project_canvas::the_panel_stops_reading_when_the_list_is_shown
           - project_canvas::a_move_is_saved_and_stays_while_the_project_grows
           - project_canvas::both_keyboard_steps_can_move_a_block_past_the_one_above_it
+          - project_canvas::movement::a_large_upward_step_announces_and_saves_the_drawn_place
+          - project_canvas::movement::a_sideways_step_announces_and_saves_the_drawn_place
+          - project_canvas::movement::dropping_a_block_on_another_announces_and_saves_the_drawn_place
           - project_canvas::moves_that_follow_each_other_are_saved_together
           - project_canvas::a_move_just_before_leaving_the_project_is_saved
           - project_canvas::a_first_move_leaves_what_someone_else_arranged_since

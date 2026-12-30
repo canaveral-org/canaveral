@@ -912,6 +912,10 @@ impl ProjectCanvas {
 
     /// Makes the canvas the same as what is known.
     pub(super) fn draw(&mut self, cx: &mut Context<Self>) {
+        self.draw_after_move(&BTreeMap::new(), cx);
+    }
+
+    fn draw_after_move(&mut self, moved: &BTreeMap<Thing, BlockPosition>, cx: &mut Context<Self>) {
         let unavailable = self.change_unavailable(cx);
         let allowed = self.can_change(cx);
         if allowed {
@@ -946,7 +950,7 @@ impl ProjectCanvas {
             places.extend(chosen.map(|(id, at)| (Thing::Service(id), at)));
             let shown = drawn.view.update(cx, |view, cx| {
                 view.update(cx, |canvas| {
-                    blocks.show(map, &places, canvas)?;
+                    blocks.show_after_move(map, &places, moved, canvas)?;
                     if bases_known {
                         blocks.keep_layout(canvas);
                     }
@@ -1040,21 +1044,36 @@ impl ProjectCanvas {
                     (self.navigate)(to, window, cx);
                 }
             }
-            CanvasEvent::Moved(blocks) => {
-                let moved = blocks.iter().filter_map(|block| drawn.blocks.thing(*block));
-                // The block of a service that is being made has no place in the
-                // project yet.
-                let moved: Vec<_> = moved.filter(|thing| !self.is_planned(*thing)).collect();
+            CanvasEvent::Moved(blocks) | CanvasEvent::Placed(blocks) => {
+                if !self.can_change(cx) {
+                    self.draw(cx);
+                    return;
+                }
+                let canvas = drawn.view.read(cx).canvas();
+                let requested: BTreeMap<_, _> = blocks
+                    .iter()
+                    .filter_map(|&block| {
+                        Some((drawn.blocks.thing(block)?, canvas.block_position(block)?))
+                    })
+                    .collect();
+                self.draw_after_move(&requested, cx);
+                let shown = self.shown(cx);
+                // A service being planned has a place on this canvas before
+                // it has one in the project.
+                let moved: Vec<_> = requested
+                    .keys()
+                    .copied()
+                    .filter(|thing| shown.contains_key(thing))
+                    .collect();
                 if !moved.is_empty() {
-                    let shown = self.shown(cx);
-                    if !self.can_change(cx) {
-                        self.draw(cx);
-                        return;
-                    }
                     self.places.moved(moved, &shown);
                     self.keep_moves(cx);
                     self.save_soon(cx);
-                    self.draw(cx);
+                }
+                if let (CanvasEvent::Placed(_), Some(drawn)) = (event, &self.drawn) {
+                    drawn
+                        .view
+                        .update(cx, |view, cx| view.say_placed(blocks, cx));
                 }
                 cx.notify();
             }

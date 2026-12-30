@@ -58,10 +58,19 @@ pub(crate) fn open_dialog_with_footer(
 pub(crate) fn open_centered_dialog(
     title: &'static str,
     content: gpui_kit::AnyView,
+    footer: impl Fn(&App) -> Option<AnyElement> + 'static,
     window: &mut Window,
     cx: &mut App,
 ) {
-    open_positioned_dialog(title, content, |_| (true, true), |_| None, None, window, cx);
+    open_positioned_dialog(
+        title,
+        content,
+        |_| (true, true),
+        footer,
+        Some(ScrollHandle::new()),
+        window,
+        cx,
+    );
 }
 
 fn open_positioned_dialog(

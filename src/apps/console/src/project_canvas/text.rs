@@ -239,11 +239,11 @@ pub fn current_address(address: &str, to: &str) -> String {
 }
 pub const CANCEL: &str = "Cancel";
 pub const REVIEW: &str = "Review changes";
-pub const APPLY: &str = "Apply";
 pub const NOT_YET: &str = "Not yet";
 pub const APPLYING: &str = "The changes are being applied.";
 pub const APPLIED: &str = "Every change is made.";
 pub const TAKE_BACK: &str = "Take back";
+pub const TAKE_BACK_ALL: &str = "Take back all";
 pub const OK: &str = "OK";
 pub const RESTARTS: &str = "It restarts, so it is away for a moment.";
 pub const STAYS_STOPPED: &str = "It is stopped and stays stopped.";

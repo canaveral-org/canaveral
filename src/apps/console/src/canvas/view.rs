@@ -46,6 +46,8 @@ pub enum CanvasEvent {
     Selected,
     /// These blocks have a new place, also after an undo.
     Moved(Vec<BlockId>),
+    /// The person moved these blocks and the host settles and announces their places.
+    Placed(Vec<BlockId>),
     /// A line was drawn, or one that was removed is proposed again. It is a
     /// draft until it is submitted.
     Drafted(ConnectionId),
@@ -826,7 +828,12 @@ impl CanvasView {
         match self.update(cx, |canvas| canvas.move_blocks(&moves)) {
             Ok(()) => {
                 let blocks = moves.into_iter().map(|(id, _)| id).collect();
-                cx.emit(CanvasEvent::Moved(blocks));
+                let event = if self.reflows_vertical_overlaps {
+                    CanvasEvent::Placed(blocks)
+                } else {
+                    CanvasEvent::Moved(blocks)
+                };
+                cx.emit(event);
                 true
             }
             Err(refusal) => {
@@ -861,6 +868,29 @@ impl CanvasView {
             return;
         };
         self.say(format!("Moved to {} across, {} down.", area.x, area.y));
+    }
+
+    /// Announces the places from the layout that settled the move.
+    pub(crate) fn say_placed(&mut self, blocks: &[BlockId], cx: &mut Context<Self>) {
+        let mut nodes = blocks.iter().filter_map(|&id| self.scene.node_for(id));
+        let words = if blocks.len() == 1 {
+            let Some(node) = nodes.next() else {
+                return;
+            };
+            format!("Moved to {} across, {} down.", node.area.x, node.area.y)
+        } else {
+            nodes
+                .map(|node| {
+                    format!(
+                        "{} moved to {} across, {} down.",
+                        node.visual.label, node.area.x, node.area.y
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        self.say(words);
+        cx.notify();
     }
 
     pub(crate) fn undo(&mut self, cx: &mut Context<Self>) {

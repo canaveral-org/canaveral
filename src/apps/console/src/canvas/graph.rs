@@ -285,6 +285,17 @@ impl Canvas {
         Ok(())
     }
 
+    /// Settles the current move at the place the host drew, preserving its undo.
+    pub(crate) fn settle_moved_block(
+        &mut self,
+        id: BlockId,
+        position: BlockPosition,
+    ) -> Result<(), Refusal> {
+        position.validate()?;
+        self.movable_block(id)?.position = position;
+        Ok(())
+    }
+
     fn forget_moves(&mut self, id: BlockId) {
         self.history.retain_mut(|step| match step {
             Step::Moved(places) => {

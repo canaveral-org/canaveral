@@ -11,15 +11,15 @@ use canaveral_sdk::{
     Error, ErrorCode,
 };
 use gpui_kit::{
-    div, AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Role, StatefulInteractiveElement as _, Styled as _, Subscription,
-    WeakEntity, Window,
+    AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
+    Styled as _, Subscription, WeakEntity, Window,
 };
 
 use super::{
     addresses::{self, AddressLink, Draft as AddressDraft, State as AddressState},
     attach,
     changes::{self, Change, Changes, Ends, Folder},
+    details,
     links::{Bindings, State as BindingState},
     map::{Map, Thing},
     provider::{self, ProjectBlocks},
@@ -78,15 +78,6 @@ struct ReviewLine {
 }
 
 impl ReviewLine {
-    fn note(what: String) -> Self {
-        Self {
-            what,
-            draft: None,
-            conflict: None,
-            reason: None,
-        }
-    }
-
     fn draft(what: String, draft: ReviewDraft) -> Self {
         Self {
             what,
@@ -95,6 +86,18 @@ impl ReviewLine {
             reason: None,
         }
     }
+}
+
+#[derive(Default)]
+struct ReviewChanges {
+    notes: Vec<String>,
+    rows: Vec<ReviewLine>,
+}
+
+struct ReviewGroup {
+    thing: Thing,
+    name: String,
+    changes: ReviewChanges,
 }
 
 impl Waiting {
@@ -1203,7 +1206,14 @@ impl ProjectCanvas {
         let detail_canvas = canvas.clone();
         let details = Rc::new(move |window: &mut Window, cx: &mut App| {
             let review = cx.new(|cx| Review::new(&detail_canvas, window, cx));
-            kit::open_centered_dialog(words::REVIEW, review.into(), window, cx);
+            let footer = review.downgrade();
+            kit::open_centered_dialog(
+                words::REVIEW,
+                review.into(),
+                move |cx| footer.upgrade().map(|view| view.read(cx).footer(&view, cx)),
+                window,
+                cx,
+            );
         });
         let deploy = Rc::new(move |_: &mut Window, cx: &mut App| {
             canvas.update(cx, |canvas, cx| canvas.apply(cx));
@@ -1277,14 +1287,14 @@ impl ProjectCanvas {
     }
 
     /// What happens to each service, in words.
-    fn plan(&self, cx: &App) -> Vec<(String, Vec<ReviewLine>)> {
+    fn plan(&self, cx: &App) -> Vec<ReviewGroup> {
         let map = self.map(cx);
         let label = |thing| {
             map.blocks
                 .get(&thing)
                 .map_or_else(|| words::what(thing).into(), |block| block.label.clone())
         };
-        let mut plan = BTreeMap::<Id, Vec<ReviewLine>>::new();
+        let mut plan = BTreeMap::<Id, ReviewChanges>::new();
         let changes = &self.waiting.changes;
         for id in self.adding.added() {
             let block = map.blocks.get(&Thing::Service(id));
@@ -1295,36 +1305,39 @@ impl ProjectCanvas {
             };
             plan.entry(id)
                 .or_default()
+                .rows
                 .push(ReviewLine::draft(about, ReviewDraft::New(id)));
         }
         for id in changes.services() {
             let service = self.service_of(id);
             let config = service.map(|service| &service.spec.workload.config);
             let several = config.is_some_and(|config| config.containers.len() > 1);
-            let texts = plan.entry(id).or_default();
-            texts.extend(changes.of(id).into_iter().map(|(volume, change)| {
-                let volume_name = label(Thing::Volume(volume));
-                let what = match change {
-                    Change::Attach(folder) => {
-                        let inside = several.then_some(folder.container.as_str());
-                        words::attaches(&volume_name, &folder.path, inside)
+            let group = plan.entry(id).or_default();
+            group
+                .rows
+                .extend(changes.of(id).into_iter().map(|(volume, change)| {
+                    let volume_name = label(Thing::Volume(volume));
+                    let what = match change {
+                        Change::Attach(folder) => {
+                            let inside = several.then_some(folder.container.as_str());
+                            words::attaches(&volume_name, &folder.path, inside)
+                        }
+                        Change::Detach => words::detaches(&volume_name),
+                    };
+                    let line = (id, volume);
+                    let mut row = ReviewLine::draft(what, ReviewDraft::Volume(line));
+                    row.conflict = changes.conflict(line).map(str::to_owned);
+                    row.reason = changes.failure_for(line).map(str::to_owned);
+                    if changes.saving(line) {
+                        row.draft = None;
                     }
-                    Change::Detach => words::detaches(&volume_name),
-                };
-                let line = (id, volume);
-                let mut row = ReviewLine::draft(what, ReviewDraft::Volume(line));
-                row.conflict = changes.conflict(line).map(str::to_owned);
-                row.reason = changes.failure_for(line).map(str::to_owned);
-                if changes.saving(line) {
-                    row.draft = None;
-                }
-                row
-            }));
+                    row
+                }));
             if service.is_some_and(|service| self.follows(service)) {
-                texts.push(ReviewLine::note(FOLLOWS.into()));
+                group.notes.push(FOLLOWS.into());
             }
             if service.is_some_and(|service| self.strays(service)) {
-                texts.push(ReviewLine::note(words::MAY_STRAY.into()));
+                group.notes.push(words::MAY_STRAY.into());
             }
         }
         for draft in self.waiting.bindings.drafts.values() {
@@ -1351,7 +1364,7 @@ impl ProjectCanvas {
             if draft.busy() {
                 row.draft = None;
             }
-            plan.entry(service).or_default().push(row);
+            plan.entry(service).or_default().rows.push(row);
         }
         for (&id, draft) in &self.waiting.addresses {
             let (service, port) = draft.link.destination();
@@ -1371,7 +1384,7 @@ impl ProjectCanvas {
             if draft.busy() {
                 row.draft = None;
             }
-            plan.entry(service).or_default().push(row);
+            plan.entry(service).or_default().rows.push(row);
         }
         let mut workloads: BTreeMap<_, _> = changes
             .services()
@@ -1403,7 +1416,7 @@ impl ProjectCanvas {
             if draft.busy() {
                 row.draft = None;
             }
-            plan.entry(draft.edit.place.2).or_default().push(row);
+            plan.entry(draft.edit.place.2).or_default().rows.push(row);
             if draft.edit.changes_workload() {
                 let stopped = workloads.entry(draft.edit.place.2).or_default();
                 if let Some(wanted) = draft.edit.changes_stopped() {
@@ -1421,9 +1434,7 @@ impl ProjectCanvas {
                 (true, true) => words::STAYS_STOPPED,
                 (false, false) => words::RESTARTS,
             };
-            plan.entry(id)
-                .or_default()
-                .push(ReviewLine::note(note.into()));
+            plan.entry(id).or_default().notes.insert(0, note.into());
         }
         let mut other = Vec::new();
         for (&thing, draft) in &self.waiting.removals {
@@ -1439,15 +1450,29 @@ impl ProjectCanvas {
                 row.draft = None;
             }
             if let Thing::Service(id) = thing {
-                plan.entry(id).or_default().push(row);
+                plan.entry(id).or_default().rows.push(row);
             } else {
-                other.push((label(thing), vec![row]));
+                other.push(ReviewGroup {
+                    thing,
+                    name: label(thing),
+                    changes: ReviewChanges {
+                        notes: Vec::new(),
+                        rows: vec![row],
+                    },
+                });
             }
         }
         let mut plan: Vec<_> = plan.into_iter().collect();
         plan.sort_by_key(|(id, _)| (!self.adding.has(*id), *id));
         plan.into_iter()
-            .map(|(id, rows)| (label(Thing::Service(id)), rows))
+            .map(|(id, changes)| {
+                let thing = Thing::Service(id);
+                ReviewGroup {
+                    thing,
+                    name: label(thing),
+                    changes,
+                }
+            })
             .chain(other)
             .collect()
     }
@@ -1527,96 +1552,117 @@ impl Review {
         kit::close_dialog(window, cx);
         let _ = self.canvas.update(cx, |canvas, cx| canvas.apply(cx));
     }
+
+    fn row(&self, index: usize, line: ReviewLine, enabled: bool, cx: &App) -> AnyElement {
+        let mut actions = Vec::new();
+        if let Some(draft) = line.draft {
+            if line.conflict.is_some() {
+                let canvas = self.canvas.clone();
+                actions.push(
+                    kit::action(
+                        ("keep-mine", index),
+                        words::KEEP_MY_DRAFT,
+                        None,
+                        enabled,
+                        move |_, _, cx| {
+                            let _ = canvas.update(cx, |canvas, cx| match draft {
+                                ReviewDraft::Database(id) => canvas.keep_my_binding(id, cx),
+                                ReviewDraft::Volume(line) => canvas.keep_my_volume(line, cx),
+                                ReviewDraft::Address(id) => canvas.keep_my_address(id, cx),
+                                ReviewDraft::Settings(id) => canvas.keep_my_settings(id, cx),
+                                ReviewDraft::Removal(thing) => canvas.keep_my_removal(thing, cx),
+                                _ => {}
+                            });
+                        },
+                    )
+                    .into_any_element(),
+                );
+            }
+            let canvas = self.canvas.clone();
+            actions.push(
+                kit::review::quiet_button(
+                    ("take-back-draft", index),
+                    words::TAKE_BACK,
+                    Some(words::take_back_one(&line.what)),
+                    enabled,
+                    move |_, _, cx| {
+                        let _ = canvas.update(cx, |canvas, cx| canvas.take_back(draft, cx));
+                    },
+                )
+                .into_any_element(),
+            );
+        }
+        let texts = std::iter::once(line.what)
+            .chain(line.conflict)
+            .chain(line.reason)
+            .collect();
+        kit::review::change(index, texts, actions, cx).into_any_element()
+    }
+
+    fn footer(&self, review: &Entity<Self>, cx: &App) -> AnyElement {
+        let enabled = self.canvas.upgrade().is_some_and(|canvas| {
+            let canvas = canvas.read(cx);
+            canvas.can_change(cx) && canvas.apply_unavailable(cx).is_none()
+        });
+        let apply = review.downgrade();
+        let take_back = self.canvas.clone();
+        kit::review::actions(
+            kit::main_action(
+                "apply",
+                words::DEPLOY,
+                enabled && !self.applied,
+                move |_, window, cx| {
+                    let _ = apply.update(cx, |review, cx| review.apply(window, cx));
+                },
+            )
+            .into_any_element(),
+            kit::button("not-yet", words::NOT_YET, |_, window, cx| {
+                kit::close_dialog(window, cx);
+            })
+            .into_any_element(),
+            kit::review::quiet_button(
+                "take-back",
+                words::TAKE_BACK_ALL,
+                None,
+                true,
+                move |_, _, cx| {
+                    let _ = take_back.update(cx, |canvas, cx| canvas.withdraw_all(cx));
+                },
+            )
+            .into_any_element(),
+            cx,
+        )
+        .into_any_element()
+    }
 }
 
 impl Render for Review {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let canvas = self.canvas.upgrade();
-        let take_back = self.canvas.clone();
         let (plan, unavailable) = canvas.map_or_else(Default::default, |canvas| {
             let canvas = canvas.read(cx);
             (canvas.plan(cx), canvas.apply_unavailable(cx))
         });
-        let services = plan.into_iter().enumerate().map(|(index, (name, lines))| {
-            let rows = lines.into_iter().enumerate().map(|(row, line)| {
-                let what = line.what;
-                let texts = std::iter::once(what.clone())
-                    .chain(line.conflict.clone())
-                    .chain(line.reason)
-                    .collect();
-                let actions = line.draft.map(|draft| {
-                    let take_back = self.canvas.clone();
-                    let resolve = self.canvas.clone();
-                    let mine = line.conflict.is_some().then(|| {
-                        kit::action(
-                            ("keep-mine", row),
-                            words::KEEP_MY_DRAFT,
-                            None,
-                            unavailable.is_none(),
-                            move |_, _, cx| {
-                                let _ = resolve.update(cx, |canvas, cx| match draft {
-                                    ReviewDraft::Database(id) => canvas.keep_my_binding(id, cx),
-                                    ReviewDraft::Volume(line) => canvas.keep_my_volume(line, cx),
-                                    ReviewDraft::Address(id) => canvas.keep_my_address(id, cx),
-                                    ReviewDraft::Settings(id) => canvas.keep_my_settings(id, cx),
-                                    ReviewDraft::Removal(thing) => {
-                                        canvas.keep_my_removal(thing, cx)
-                                    }
-                                    _ => {}
-                                });
-                            },
-                        )
-                    });
-                    kit::line("draft-actions", kit::Gap::Small)
-                        .children(mine)
-                        .child(kit::action(
-                            ("take-back-draft", row),
-                            words::TAKE_BACK,
-                            Some(words::take_back_one(&what)),
-                            unavailable.is_none(),
-                            move |_, _, cx| {
-                                let _ =
-                                    take_back.update(cx, |canvas, cx| canvas.take_back(draft, cx));
-                            },
-                        ))
-                });
-                div()
-                    .id(row)
-                    .child(kit::paragraphs("changes", texts, cx))
-                    .children(actions)
-            });
-            kit::column(("service", index), kit::Gap::Small)
-                .role(Role::Group)
-                .aria_label(name.clone())
-                .child(kit::title(name))
-                .children(rows)
+        let enabled = unavailable.is_none();
+        let services = plan.into_iter().enumerate().map(|(index, group)| {
+            let rows = group
+                .changes
+                .rows
+                .into_iter()
+                .enumerate()
+                .map(|(index, line)| self.row(index, line, enabled, cx))
+                .collect();
+            kit::review::group(
+                index,
+                group.name,
+                details::symbol(group.thing),
+                group.changes.notes,
+                rows,
+                cx,
+            )
         });
-        div()
-            .flex()
-            .flex_col()
-            .gap_4()
+        kit::column("review-body", kit::Gap::Group)
             .children(services)
             .children(unavailable.map(|why| kit::note("lost", vec![why.into()], cx)))
-            .child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .child(kit::main_action(
-                        "apply",
-                        words::APPLY,
-                        unavailable.is_none() && !self.applied,
-                        cx.listener(|review, _, window, cx| review.apply(window, cx)),
-                    ))
-                    .child(kit::button("not-yet", words::NOT_YET, |_, window, cx| {
-                        kit::close_dialog(window, cx);
-                    }))
-                    .child(kit::button(
-                        "take-back",
-                        words::TAKE_BACK,
-                        move |_, _, cx| {
-                            let _ = take_back.update(cx, |canvas, cx| canvas.withdraw_all(cx));
-                        },
-                    )),
-            )
     }
 }

@@ -7,6 +7,8 @@ mod changing;
 mod common;
 #[path = "project_canvas/databases.rs"]
 mod databases;
+#[path = "project_canvas/movement.rs"]
+mod movement;
 #[path = "project_canvas/secrets.rs"]
 mod secrets;
 #[path = "project_canvas/service_links.rs"]

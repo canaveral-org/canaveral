@@ -310,9 +310,8 @@ async fn what_someone_else_drew_waits_for_them_alone(cx: &mut TestAppContext) {
     assert_eq!(fs::read_to_string(file(GRACE)).unwrap(), draft);
 }
 
-#[gpui_kit::test]
-async fn a_refused_service_leaves_the_others_applied(cx: &mut TestAppContext) {
-    let mut drawing = Drawing::new(cx, |shop, volume| {
+async fn changes_to_two_services(cx: &mut TestAppContext) -> Drawing {
+    let drawing = Drawing::new(cx, |shop, volume| {
         shop.service("web", 1);
         shop.runs_on(1, NODE_TWO);
         shop.attach(0, json!([{ "id": volume, "destination": "/data" }]));
@@ -329,7 +328,72 @@ async fn a_refused_service_leaves_the_others_applied(cx: &mut TestAppContext) {
     drawing.at_volume(cx);
     let tree = drawing.says(cx);
     assert!(tree.contains("3 changes are not applied yet."), "{tree}");
+    drawing
+}
 
+#[gpui_kit::test]
+async fn review_groups_align_each_sentence_with_its_own_take_back_action(cx: &mut TestAppContext) {
+    use gpui_kit::{px, size, VisualTestContext};
+
+    let drawing = changes_to_two_services(cx).await;
+    let window = drawing.window;
+    click(cx, window, "review");
+    let tree = drawing.says(cx);
+    for text in [
+        "api",
+        "web",
+        "It restarts, so it is away for a moment.",
+        "Take back all",
+    ] {
+        assert!(tree.contains(text), "{text}: {tree}");
+    }
+
+    for (width, height, percent, stacked) in [(1058., 690., 100, false), (520., 480., 200, true)] {
+        cx.update(|cx| canaveral_console::kit::text_size::set(percent, cx));
+        VisualTestContext::from_window(window, cx).simulate_resize(size(px(width), px(height)));
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            for (index, count) in [(0usize, 2usize), (1, 1)] {
+                let mut group = window.within(("review-group", index));
+                let heading = group.find("review-group-heading").bounds();
+                let note = group.find(("review-group-note", 0usize)).bounds();
+                let mut previous = note.bottom();
+                assert!(note.top() >= heading.bottom());
+                for entry in 0..count {
+                    let row = group.within(("review-row", entry));
+                    let sentence = row.find("review-sentence").bounds();
+                    let action = row.find(("take-back-draft", entry)).bounds();
+                    assert!(sentence.top() >= previous);
+                    assert_eq!(action.right(), heading.right());
+                    if stacked {
+                        assert!(action.top() >= sentence.bottom());
+                    } else {
+                        assert!(sentence.right() < action.left());
+                        assert!((sentence.center().y - action.center().y).abs() <= px(0.5));
+                    }
+                    previous = sentence.bottom().max(action.bottom());
+                }
+            }
+            let footer_area = window.find("review-footer").bounds();
+            assert!(footer_area.bottom() <= px(height));
+            let footer = window.within("review-footer");
+            let deploy = footer.find("apply");
+            assert_eq!(deploy.label(), Some("Deploy"));
+            let deploy = deploy.bounds();
+            let later = footer.find("not-yet").bounds();
+            let all = footer.find("take-back").bounds();
+            assert_eq!(all.right(), footer_area.right());
+            assert!(deploy.right() <= later.left());
+            assert!(later.right() <= all.left() || later.bottom() <= all.top());
+        })
+        .unwrap();
+    }
+}
+
+#[gpui_kit::test]
+async fn a_refused_service_leaves_the_others_applied(cx: &mut TestAppContext) {
+    let mut drawing = changes_to_two_services(cx).await;
+    let window = drawing.window;
     click(cx, window, "review");
     let answers = [(); 2].map(|()| drawing.fixture.api.reply_later("editService"));
     let asked = drawing.send_all(cx, "apply", 2);

@@ -437,6 +437,16 @@ impl ProjectBlocks {
         saved: &BTreeMap<Thing, BlockPosition>,
         canvas: &mut Canvas,
     ) -> Result<(), Refusal> {
+        self.show_after_move(map, saved, &BTreeMap::new(), canvas)
+    }
+
+    pub(super) fn show_after_move(
+        &mut self,
+        map: Map,
+        saved: &BTreeMap<Thing, BlockPosition>,
+        moved: &BTreeMap<Thing, BlockPosition>,
+        canvas: &mut Canvas,
+    ) -> Result<(), Refusal> {
         let gone: Vec<_> = self
             .lines
             .keys()
@@ -477,6 +487,7 @@ impl ProjectBlocks {
             let settled = arrange(&settled, saved);
             kept.extend(settled);
         }
+        kept.extend(moved);
         let mut places = arrange(&drawing, &kept);
         if let Some(anchors) = &mut self.anchors {
             anchors.retain(|thing, _| map.blocks.contains_key(thing));
@@ -493,7 +504,11 @@ impl ProjectBlocks {
         let lines = map.lines.clone();
         for (thing, place) in places {
             if let Some(id) = self.ids.get(&thing) {
-                canvas.place_block(*id, place)?;
+                if moved.contains_key(&thing) {
+                    canvas.settle_moved_block(*id, place)?;
+                } else {
+                    canvas.place_block(*id, place)?;
+                }
                 continue;
             }
             let id = BlockId(self.next);

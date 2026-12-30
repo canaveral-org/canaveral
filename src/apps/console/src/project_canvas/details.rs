@@ -25,7 +25,7 @@ pub struct Joined {
     pub show: AnyElement,
 }
 
-fn symbol(thing: Thing) -> Symbol {
+pub(super) fn symbol(thing: Thing) -> Symbol {
     let kind = match thing {
         Thing::Route(_) => look::Kind::Address,
         Thing::Service(_) => look::Kind::Service,

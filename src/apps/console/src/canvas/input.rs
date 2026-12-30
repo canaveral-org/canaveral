@@ -427,7 +427,9 @@ impl CanvasView {
                 let far = if shift { GRID * 5. } else { GRID };
                 if self.move_selection(point(way.x * far, way.y * far), true, cx) {
                     self.moved_camera();
-                    self.say_where();
+                    if !self.reflows_vertical_overlaps {
+                        self.say_where();
+                    }
                 }
             }
             (_, Some(way)) if !command => self.walk(way, shift, cx),
