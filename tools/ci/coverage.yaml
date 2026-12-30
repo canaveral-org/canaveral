@@ -21072,6 +21072,7 @@ coverage:
           - project_canvas::changing::an_expired_answer_to_an_old_canvas_edit_cannot_end_a_new_session
           - project_canvas::changing::the_changes_are_reviewed_in_the_middle_of_the_window
           - project_canvas::databases::a_database_line_waits_for_deploy_and_can_be_taken_back
+          - project_canvas::databases::deleting_from_database_details_stages_only_on_the_canvas
           - project_canvas::internet_settings_from_the_panel_wait_for_canvas_deploy
           - canaveral_console::project_canvas::service_edits::tests::a_saved_panel_draft_keeps_typed_settings_and_omits_variable_values
           - project_canvas::changing::an_applied_edit_does_not_touch_the_next_draft

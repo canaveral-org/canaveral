@@ -103,6 +103,64 @@ async fn database_blocks_show_only_saved_connections_and_reuse_storage(cx: &mut 
 }
 
 #[gpui_kit::test]
+async fn deleting_from_database_details_stages_only_on_the_canvas(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(3).with_databases();
+    let services = FakeResponse::new(200, json!({ "items": shop.services, "nextCursor": null }));
+    fixture
+        .api
+        .reply_by("listServices", move |_| services.clone());
+    let databases = FakeResponse::new(200, json!({ "items": shop.databases, "nextCursor": null }));
+    fixture
+        .api
+        .reply_by("listDatabases", move |_| databases.clone());
+    let (window, shell, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    let cache = parsed(common::CACHE);
+    let confirm = |cx: &mut TestAppContext| {
+        click(cx, window, format!("delete-{cache}"));
+        let label = "Type the name of the database to delete it";
+        for _ in 0..4 {
+            if common::focused(cx, window) == label {
+                cx.update_window(window, |_, window, cx| window.input("cache", cx))
+                    .unwrap();
+                click(cx, window, "submit");
+                return;
+            }
+            press(cx, window, &["tab"]);
+        }
+        panic!("the database name field is not reachable");
+    };
+    choose(cx, window, &screen, Thing::Database(cache));
+    confirm(cx);
+    assert!(volume_changes(&fixture, "deleteDatabase").is_empty());
+    assert!(spoken(cx, window).contains("1 change is not applied yet"));
+    click(cx, window, "review");
+    let details = spoken(cx, window);
+    assert!(
+        details.contains("The database and its data will be removed."),
+        "{details}"
+    );
+    click(cx, window, ("take-back-draft", 0usize));
+    assert!(!common::dialog_open(cx, window));
+
+    shop.answer_lists(&fixture);
+    click(cx, window, format!("open-{cache}"));
+    let route = Route::Database(parsed(LAB), parsed(PROJECT), cache);
+    cx.update(|cx| assert_eq!(shell.read(cx).route(), route));
+    let mut deleting = shop.databases.remove(1);
+    deleting["state"] = json!("deleting");
+    fixture
+        .api
+        .reply("deleteDatabase", FakeResponse::new(200, deleting));
+    shop.answer_lists(&fixture);
+    confirm(cx);
+    let requests = volume_changes(&fixture, "deleteDatabase");
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].path.ends_with(common::CACHE));
+    assert!(!spoken(cx, window).contains("change is not applied yet"));
+}
+
+#[gpui_kit::test]
 async fn a_database_line_waits_for_deploy_and_can_be_taken_back(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let mut shop = Shop::new(3).with_databases();
