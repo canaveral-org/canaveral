@@ -110,10 +110,8 @@ async fn run(
                     running = Some(*intent);
                 }
             }
-            None if running.is_some() => {
-                if connector.stop(deadline).await.is_ok() {
-                    running = None;
-                }
+            None if running.is_some() && connector.stop(deadline).await.is_ok() => {
+                running = None;
             }
             _ => {}
         }

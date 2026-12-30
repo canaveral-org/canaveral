@@ -207,31 +207,6 @@ pub(super) async fn reply(
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn refresh_limit_is_rolling_configurable_and_node_scoped() {
-        let mut window = RefreshWindow::default();
-        let node = NodeActor {
-            node_id: Uuid::from_u128(1),
-            incarnation: 1,
-        };
-        let other = NodeActor {
-            node_id: Uuid::from_u128(2),
-            incarnation: 1,
-        };
-        let now = Instant::now();
-        assert!(window.admit(node, now, 2));
-        assert!(window.admit(node, now + Duration::from_secs(4), 2));
-        assert!(!window.admit(node, now + Duration::from_secs(4), 2));
-        assert!(window.admit(other, now + Duration::from_secs(4), 2));
-        assert!(window.admit(node, now + Duration::from_secs(5), 2));
-        assert!(!window.admit(node, now + Duration::from_secs(5), 1));
-    }
-}
-
 async fn deliver_token(
     store: &SqliteStore,
     file: &std::path::Path,
@@ -288,5 +263,30 @@ async fn deliver_token(
             let _bytes = zeroize::Zeroizing::new(error.into_bytes());
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refresh_limit_is_rolling_configurable_and_node_scoped() {
+        let mut window = RefreshWindow::default();
+        let node = NodeActor {
+            node_id: Uuid::from_u128(1),
+            incarnation: 1,
+        };
+        let other = NodeActor {
+            node_id: Uuid::from_u128(2),
+            incarnation: 1,
+        };
+        let now = Instant::now();
+        assert!(window.admit(node, now, 2));
+        assert!(window.admit(node, now + Duration::from_secs(4), 2));
+        assert!(!window.admit(node, now + Duration::from_secs(4), 2));
+        assert!(window.admit(other, now + Duration::from_secs(4), 2));
+        assert!(window.admit(node, now + Duration::from_secs(5), 2));
+        assert!(!window.admit(node, now + Duration::from_secs(5), 1));
     }
 }

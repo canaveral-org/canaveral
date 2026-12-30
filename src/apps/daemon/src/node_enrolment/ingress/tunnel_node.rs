@@ -88,8 +88,7 @@ pub(super) fn all_origins_listening(report: &Report, expected: &[IngressRetireme
         && expected.iter().all(|listener| {
             report
                 .hostnames
-                .iter()
-                .any(|entry| *entry == (*listener, IngressRuntimeState::Listening))
+                .contains(&(*listener, IngressRuntimeState::Listening))
         })
 }
 
