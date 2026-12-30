@@ -1339,6 +1339,10 @@ async fn app_and_service_changes_wait_for_project_access(cx: &mut TestAppContext
     access.send(FakeResponse::problem(503, "service_unavailable"));
     settle(cx);
     controls(cx, Some(true), "Could not check project access");
+    assert!(
+        common::disabled_panel_tab(cx, window, "Settings", &["Could not check project access"])
+            >= tile.len() + choices.len()
+    );
     click(cx, window, ElementId::named_usize("setting-link", 5));
     for id in tile {
         click(cx, window, id);
@@ -1435,6 +1439,19 @@ async fn choosing_another_service_keeps_the_tab_and_shows_that_service(cx: &mut 
 async fn a_stack_service_cannot_roll_back_and_disabled_actions_say_why(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let mut shop = Shop::new(3).with_secrets();
+    shop.free_volume();
+    let service = &mut shop.services[0];
+    service["spec"]["workload"]["config"]["replicas"] = json!(1);
+    for copies in ["observed", "replicaSteps"] {
+        service[copies].as_array_mut().unwrap().truncate(1);
+    }
+    let mut nodes = common::nodes();
+    for node in nodes["items"].as_array_mut().unwrap() {
+        node["cluster"]["roles"]["host"] = json!(["container", "volume"]);
+    }
+    fixture
+        .api
+        .reply("listNodes", FakeResponse::new(200, nodes));
     shop.services[0]["managedBy"] = json!({ "kind": "stack", "id": id(0x7c, 1) });
     shop.services[0]["generation"] = json!(2);
     let mut earlier = shop.services[0]["spec"].clone();
@@ -1483,6 +1500,8 @@ async fn a_stack_service_cannot_roll_back_and_disabled_actions_say_why(cx: &mut 
         FakeResponse::new(200, common::sample_logs()),
     );
     assert!(common::panel_disabled_reasons(cx, window, &["stack"]) >= 10);
+    disabled(cx, "new-volume".into(), "stack");
+    disabled(cx, "use-volume".into(), "stack");
 }
 
 #[gpui_kit::test]
@@ -1550,4 +1569,15 @@ async fn taking_over_a_deleting_service_explains_the_refusal(cx: &mut TestAppCon
             .contains(canaveral_console::service_panel::model::text::REMOVING));
     })
     .unwrap();
+    assert!(
+        common::disabled_panel_tab(
+            cx,
+            window,
+            "Deployments",
+            &[
+                canaveral_console::service_panel::model::text::REMOVING,
+                "stack"
+            ],
+        ) > 0
+    );
 }

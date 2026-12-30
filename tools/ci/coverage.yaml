@@ -8893,6 +8893,8 @@ coverage:
           - canaveral_console::canvas::tests::view::a_reason_grows_with_the_text_and_stays_on_the_canvas
           - accessibility::a_collapsed_group_is_one_block_for_the_keyboard
           - accessibility::a_waiting_change_keeps_the_narrow_service_panel_usable
+          - accessibility::every_service_tab_remains_visible_to_the_keyboard_when_text_grows
+          - accessibility::every_service_tab_remains_visible_with_a_waiting_change_when_text_grows
           - accessibility::the_blocks_and_lines_of_a_canvas_can_be_read
           - accessibility::the_search_of_a_canvas_works_with_only_a_keyboard
           - accessibility::the_items_of_a_canvas_are_where_the_blocks_are

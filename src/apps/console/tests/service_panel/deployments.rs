@@ -405,6 +405,9 @@ async fn losing_the_role_while_the_dialog_is_open_prevents_rollback(cx: &mut Tes
         &shell,
         Route::Service(id(LAB), id(PROJECT), id(SERVICE)),
     );
+    settings(cx, window, 2);
+    click(cx, window, "change");
+    click(cx, window, "Deployments");
     earlier(cx, window, 2);
     assert!(dialog_open(cx, window));
     for member in members["items"].as_array_mut().unwrap() {
@@ -453,6 +456,11 @@ async fn losing_the_role_while_the_dialog_is_open_prevents_rollback(cx: &mut Tes
         assert!(changes.iter().all(|button| button.disabled() == Some(true)));
     })
     .unwrap();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("edit-variables").disabled(), Some(true));
+    })
+    .unwrap();
     assert!(
         common::panel_disabled_reasons(
             cx,
@@ -463,6 +471,22 @@ async fn losing_the_role_while_the_dialog_is_open_prevents_rollback(cx: &mut Tes
             ],
         ) >= 10
     );
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        for id in [
+            ElementId::from("edit-image"),
+            ElementId::named_usize("edit-health", 0),
+            ElementId::from("remove"),
+            ElementId::from("stop-or-start"),
+            ElementId::from("restart"),
+            ElementId::from("change-size"),
+            ElementId::from("change-container-0"),
+            ElementId::from("change-internet"),
+        ] {
+            assert_eq!(window.find(id.clone()).disabled(), Some(true), "{id:?}");
+        }
+    })
+    .unwrap();
 }
 
 #[gpui_kit::test]

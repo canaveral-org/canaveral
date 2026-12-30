@@ -2038,22 +2038,18 @@ impl Render for ProjectCanvas {
         let details = self.details(low, window, cx);
         if panel_replaces_canvas {
             let waiting = self.changes_bar(low, cx);
-            let area = if low && waiting.is_some() {
+            if low && waiting.is_some() {
                 let height = window.viewport_size().height * 0.75;
-                kit::scrolling(
+                return frame.child(kit::scrolling(
                     "narrow-service-details",
-                    div().child(div().h(height).children(details)),
-                )
-                .into_any_element()
-            } else {
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .children(details)
-                    .into_any_element()
-            };
-            return frame.child(area).children(waiting);
+                    div()
+                        .child(div().h(height).children(details))
+                        .children(waiting),
+                ));
+            }
+            return frame
+                .child(div().flex_1().min_h_0().flex().children(details))
+                .children(waiting);
         }
         frame
             .child(kit::beside(view, details, cx))

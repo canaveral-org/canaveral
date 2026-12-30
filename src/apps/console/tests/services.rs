@@ -1681,6 +1681,8 @@ async fn standalone_logs_show_the_service_name_once(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 async fn the_trackpad_scrolls_nested_service_settings_at_both_sizes(cx: &mut TestAppContext) {
+    use gpui_kit::ElementId;
+
     for (width, height, section, action) in
         [(1536., 1080., 0, "remove"), (1240., 800., 6, "edit-json")]
     {
@@ -1697,6 +1699,28 @@ async fn the_trackpad_scrolls_nested_service_settings_at_both_sizes(cx: &mut Tes
         })
         .unwrap();
         scroll_settings_to(cx, window, action);
+        cx.update_window(window, |_, window, cx| {
+            use canaveral_console::service_panel::model::text::SETTING_NAMES;
+            window.render_frame(cx);
+            let top = window.find("settings-scroll").bounds().top();
+            let shown = (0..SETTING_NAMES.len())
+                .find(|&index| {
+                    window
+                        .find(ElementId::named_usize("setting", index))
+                        .bounds()
+                        .bottom()
+                        >= top
+                })
+                .unwrap();
+            if section == 0 {
+                assert_ne!(shown, section);
+            }
+            for index in 0..SETTING_NAMES.len() {
+                let link = window.find(ElementId::named_usize("setting-link", index));
+                assert_eq!(link.checked(), Some(index == shown), "{:?}", link.label());
+            }
+        })
+        .unwrap();
         click(cx, window, action);
         assert!(dialog_open(cx, window));
         cx.update_window(window, |_, window, _| window.remove_window())

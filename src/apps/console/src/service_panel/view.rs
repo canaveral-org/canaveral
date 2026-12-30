@@ -1342,8 +1342,10 @@ impl ServicePanel {
     fn change_setting(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.setting = index;
         let scroll = &self.settings_scroll;
-        let reveal = if self.beside.is_none() && kit::is_low(window, cx) {
-            scroll.bounds_for_item(index).map(|mut section| {
+        let low = kit::is_low(window, cx);
+        let item = index + usize::from(low);
+        let reveal = if low {
+            scroll.bounds_for_item(item).map(|mut section| {
                 let offset = scroll.offset().y;
                 let top = (offset + scroll.bounds().top() - section.top())
                     .clamp(-scroll.max_offset().y, px(0.));
@@ -1354,7 +1356,7 @@ impl ServicePanel {
         } else {
             None
         };
-        scroll.scroll_to_top_of_item(index);
+        scroll.scroll_to_top_of_item(item);
         let heading = self.settings[index].clone();
         window.defer(cx, move |window, cx| {
             window.focus(&heading, cx);
@@ -1371,6 +1373,7 @@ impl ServicePanel {
         service: &ServiceResource,
         copies: &[Copy],
         narrow: bool,
+        low: bool,
         cx: &Context<Self>,
     ) -> AnyElement {
         let config = &service.spec.workload.config;
@@ -1494,12 +1497,17 @@ impl ServicePanel {
             words::SETTINGS_INDEX,
             words::SETTING_NAMES,
             self.setting,
-            narrow,
+            narrow || low,
             move |index, window, cx| {
                 let _ = weak.update(cx, |this, cx| this.change_setting(index, window, cx));
             },
             cx,
         );
+        let (inline, beside) = if low {
+            (Some(menu), None)
+        } else {
+            (None, Some(menu))
+        };
         let selected_color = hsla(kit::palette(cx).selected);
         let items = sections
             .into_iter()
@@ -1508,6 +1516,7 @@ impl ServicePanel {
             .map(|(index, (section, title))| {
                 div()
                     .id(("setting", index))
+                    .test_support()
                     .flex()
                     .flex_col()
                     .flex_none()
@@ -1537,14 +1546,20 @@ impl ServicePanel {
             .min_w_0()
             .flex()
             .flex_col()
+            .when(low, |body| body.p(kit::points(super::INSET)))
             .gap(kit::points(24.))
             .overflow_y_scroll()
+            .children(inline.map(|menu| div().flex_none().child(menu)))
             .children(items);
         let body = kit::indexed_scroll(body, &self.settings_scroll).on_scroll(move |window, cx| {
             let panel = panel.clone();
             window.defer(cx, move |_, cx| {
                 let _ = panel.update(cx, |panel, cx| {
-                    let top = panel.settings_scroll.top_item().min(super::SETTINGS - 1);
+                    let top = panel
+                        .settings_scroll
+                        .top_item()
+                        .saturating_sub(usize::from(low))
+                        .min(super::SETTINGS - 1);
                     if panel.setting != top {
                         panel.setting = top;
                         cx.notify();
@@ -1557,14 +1572,14 @@ impl ServicePanel {
             .min_h_0()
             .flex()
             .gap(kit::points(12.))
-            .p(kit::points(super::INSET))
+            .when(!low, |frame| frame.p(kit::points(super::INSET)))
             .when(narrow, |frame| frame.flex_col())
-            .child(
+            .children(beside.map(|menu| {
                 div()
                     .flex_none()
                     .when(!narrow, |index| index.w(kit::points(125.)))
-                    .child(menu),
-            )
+                    .child(menu)
+            }))
             .child(body)
             .into_any_element()
     }
@@ -1725,7 +1740,7 @@ impl Render for ServicePanel {
                 || said("no-log-reader", words::LOGS_UNAVAILABLE).into_any_element(),
                 |(logs, _)| logs.clone().into_any_element(),
             ),
-            Tab::Settings => self.settings(&service, &copies, narrow, cx),
+            Tab::Settings => self.settings(&service, &copies, narrow, low, cx),
         };
         let panel = cx.weak_entity();
         let tabs = kit::panel_navigation::tabs(

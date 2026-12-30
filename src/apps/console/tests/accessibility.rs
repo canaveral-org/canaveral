@@ -1077,3 +1077,109 @@ async fn a_waiting_change_keeps_the_narrow_service_panel_usable(cx: &mut TestApp
     assert_eq!(walk::hidden_focus(cx, window), None);
     assert!(find(cx, "Review changes").is_some());
 }
+
+#[gpui_kit::test]
+async fn every_service_tab_remains_visible_to_the_keyboard_when_text_grows(
+    cx: &mut TestAppContext,
+) {
+    walk_enlarged_service_tabs(cx, false).await;
+}
+
+#[gpui_kit::test]
+async fn every_service_tab_remains_visible_with_a_waiting_change_when_text_grows(
+    cx: &mut TestAppContext,
+) {
+    walk_enlarged_service_tabs(cx, true).await;
+}
+
+async fn walk_enlarged_service_tabs(cx: &mut TestAppContext, waiting: bool) {
+    let (fixture, window, _) = canvas_of_shop(100, cx).await;
+    let canvas = Tree::read(cx, window)
+        .nodes
+        .into_iter()
+        .find(|node| node.name == "Canvas")
+        .unwrap();
+    assert!(walk::go_to(cx, window, &canvas));
+    if waiting {
+        for way in ["right", "right", "down", "down", "left", "left", "up", "up"].repeat(3) {
+            press(cx, window, &[way]);
+            if said(cx, window).starts_with("web-data,") {
+                break;
+            }
+        }
+        assert!(said(cx, window).starts_with("web-data,"));
+        press(cx, window, &["l", "delete"]);
+    }
+    assert_eq!(
+        Tree::read(cx, window)
+            .nodes
+            .iter()
+            .any(|node| node.name == "Review changes"),
+        waiting
+    );
+
+    select_web(cx, window);
+    fixture.api.reply(
+        "getServiceLogs",
+        FakeResponse::new(200, common::sample_logs()),
+    );
+    for tab in ["Settings", "Deployments", "Variables", "Metrics", "Logs"] {
+        cx.update(|cx| kit::text_size::set(100, cx));
+        click(cx, window, tab);
+        if tab == "Settings" {
+            click(cx, window, ElementId::named_usize("setting-link", 6));
+            common::click_within(cx, window, "technical", "toggle");
+            click(cx, window, ElementId::named_usize("setting-link", 0));
+            click(cx, window, tab);
+        }
+        largest_text(cx);
+        assert_eq!(common::focused(cx, window), tab);
+        if tab == "Settings" {
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                assert!(
+                    window.find("settings-scroll").bounds().size.height > px(0.),
+                    "the Settings viewport has no height"
+                );
+            })
+            .unwrap();
+        }
+
+        let mut visited = BTreeSet::new();
+        let mut focus_ids = HashSet::new();
+        let mut left = false;
+        for _ in 0..100 {
+            press(cx, window, &["tab"]);
+            let in_panel = cx
+                .update_window(window, |_, window, _| {
+                    window.find("service-panel").focused() == Some(true)
+                })
+                .unwrap();
+            if !in_panel {
+                left = true;
+                break;
+            }
+            assert_eq!(
+                walk::hidden_focus(cx, window),
+                None,
+                "{tab}, waiting={waiting}"
+            );
+            let tree = Tree::read(cx, window);
+            let focused = tree.focused().unwrap();
+            assert!(
+                focus_ids.insert(focused.id.clone()),
+                "{tab}: focus looped inside the panel"
+            );
+            visited.insert(focused.name.clone());
+        }
+        assert!(left, "{tab}: Tab did not leave the panel");
+        if tab == "Settings" {
+            for name in ["Edit as JSON", "Restart", "Stop", "Remove"] {
+                assert!(
+                    visited.contains(name),
+                    "Tab did not reach {name}: {visited:?}"
+                );
+            }
+        }
+    }
+}
