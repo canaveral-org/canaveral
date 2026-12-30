@@ -10,7 +10,7 @@ use gpui_kit::{
     div,
     prelude::FluentBuilder as _,
     px, AnyElement, App, Bounds, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
-    Role, SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
+    Role, SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
 };
 
 use super::{card, look::hsla, measure, palette, ButtonKind, OnSelect};
@@ -24,6 +24,25 @@ pub(crate) fn over_panel(changes: Option<AnyElement>) -> Option<impl IntoElement
             .p(measure::LG)
             .child(changes)
     })
+}
+
+pub(crate) fn map_height(window: &Window) -> f32 {
+    if window.viewport_size().height >= px(measure::CANVAS_GRID * 20.) {
+        measure::CANVAS_MAP_HEIGHT
+    } else {
+        0.
+    }
+}
+
+pub(crate) fn actions_below_bar(window: &Window, beside_panel: bool, cx: &App) -> bool {
+    let panel = if beside_panel {
+        measure::PANEL
+    } else {
+        measure::NONE
+    };
+    let pixels = |size: gpui_kit::Rems| size.to_pixels(window.rem_size());
+    let occupied = pixels(measure::BAR) + pixels(panel) + measure::WINDOW_MARGIN;
+    super::in_points(window.viewport_size().width - occupied, cx) < 720.
 }
 
 /// A command in a small group of icon controls.
@@ -82,13 +101,13 @@ pub(crate) fn viewport(
         .occlude()
         .absolute()
         .when(below, |actions| actions.bottom(px(measure::CANVAS_GRID)))
-        .when(!below, |actions| actions.top(px(measure::CANVAS_GRID)))
+        .when(!below, |actions| actions.top_0())
         .right(px(measure::CANVAS_GRID))
         .child(actions);
     let changes = changes.map(|changes| {
         div()
             .absolute()
-            .top(px(measure::CANVAS_GRID))
+            .top_0()
             .left_0()
             .right_0()
             .flex()
