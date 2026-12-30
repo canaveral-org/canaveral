@@ -28,7 +28,7 @@ getrandom = "0.4"
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.10.9"
-uuid.workspace = true
+uuid = { workspace = true, features = ["v5"] }
 x509-parser = "0.18.1"
 
 [dev-dependencies]

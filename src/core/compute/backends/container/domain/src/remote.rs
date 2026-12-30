@@ -30,6 +30,9 @@ pub enum RemoteRefusal {
 #[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
 pub enum RemoteResult {
     Accepted,
+    Downloading {
+        bytes: u64,
+    },
     Started,
     Probe {
         sample: crate::ServiceProbeReport,

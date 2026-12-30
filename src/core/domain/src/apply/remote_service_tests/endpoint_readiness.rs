@@ -100,6 +100,7 @@ fn published() -> Published {
         clients: None,
     }];
     spec.containers[0].health_check = Some(HealthCheck {
+        start_period_seconds: 0,
         port: "http".into(),
         interval_seconds: 1,
         timeout_seconds: 1,

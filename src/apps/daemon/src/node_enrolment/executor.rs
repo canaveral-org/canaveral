@@ -625,6 +625,13 @@ impl Queue {
                 );
                 RemoteResult::Unknown
             }
+            RemoteResult::Downloading { .. }
+                if clock.is_some_and(|(boot, now)| {
+                    boot == receipt.boot && now < receipt.valid_through
+                }) =>
+            {
+                receipt.result
+            }
             RemoteResult::Refused { .. } | RemoteResult::Exited { .. } | RemoteResult::Absent => {
                 receipt.result
             }

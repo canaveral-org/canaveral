@@ -249,6 +249,7 @@ pub fn plan(file: &File, project: Uuid, live: &Live, support: Support, choices: 
     planner.leftovers(Kind::Route, &stack.routes, &live.routes);
     planner.leftovers(Kind::Service, &stack.services, &live.services);
     planner.leftovers(Kind::Volume, &stack.volumes, &live.volumes);
+    planner.moved_volumes(&live.services);
     planner.choices(live);
     planner.finish()
 }
@@ -271,6 +272,19 @@ fn shape(service: &Service) -> impl PartialEq {
         sum(|container| container.disk.0),
         sum(|container| container.gpu_memory.0),
     )
+}
+
+fn service_ports(service: &Service) -> Vec<(&str, u16)> {
+    service
+        .containers
+        .values()
+        .flat_map(|container| {
+            container
+                .ports
+                .iter()
+                .map(|(name, port)| (name.as_str(), *port))
+        })
+        .collect()
 }
 
 /// The volumes of a service with their directories.
@@ -533,10 +547,38 @@ impl Planner<'_> {
                 continue;
             };
             step.stops = match &row.spec {
-                Ok(now) => !now.stopped && shape(now) != shape(wanted),
+                Ok(now) => {
+                    !now.stopped
+                        && (shape(now) != shape(wanted)
+                            || service_ports(now) != service_ports(wanted))
+                }
                 // Its size is not known, so this can be more than it needs.
                 Err(_) => !row.stopped,
             };
+        }
+    }
+
+    fn moved_volumes(&mut self, live: &[Resource<Service>]) {
+        let desired = &self.file.stack.services;
+        for step in self
+            .steps
+            .iter_mut()
+            .chain(&mut self.removals)
+            .filter(|step| step.kind == Kind::Service)
+        {
+            let Some(Ok(prior)) = live
+                .iter()
+                .find(|row| row.id == step.id.unwrap_or_default())
+                .map(|row| &row.spec)
+            else {
+                continue;
+            };
+            let transfers = mounts(prior).any(|(volume, _)| {
+                desired.iter().any(|(receiver, spec)| {
+                    *receiver != step.name && mounts(spec).any(|(target, _)| target == volume)
+                })
+            });
+            step.stops |= !prior.stopped && transfers;
         }
     }
 

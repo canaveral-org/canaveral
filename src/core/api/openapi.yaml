@@ -240,6 +240,11 @@ components:
                   - image_access_denied
                   - image_unsupported
                   - service_version_not_kept
+                  - service_release_requires_stop
+                  - stack_history_full
+                  - volume_swap_unsupported
+                  - release_no_progress
+                  - release_no_room
                   - service_version_volume_missing
                   - volume_shrink
                   - volume_name_taken
@@ -563,6 +568,7 @@ components:
                   - hostname_wrapping_key_unavailable
                   - model_publisher_unavailable
                   - client_no_healthy_copy
+                  - release_service_unready
                   - client_host_unreachable
                   - client_copy_lost
                   - client_history_unavailable
@@ -3536,6 +3542,11 @@ components:
       - permanent_report_stale
       - permanent_placement_stale
       - service_version_not_kept
+      - service_release_requires_stop
+      - stack_history_full
+      - volume_swap_unsupported
+      - release_no_progress
+      - release_no_room
       - service_version_volume_missing
       - ephemeral_intent_conflict
       - ephemeral_transition
@@ -3553,6 +3564,7 @@ components:
       - client_device_sign_in
       - client_device_revoked
       - client_no_healthy_copy
+      - release_service_unready
       - client_host_unreachable
       - client_copy_lost
       - client_connection_refused
@@ -6884,6 +6896,11 @@ components:
           minLength: 1
           pattern: ^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$
           type: string
+        startPeriodSeconds:
+          description: Startup grace period for release readiness.
+          maximum: 3600
+          minimum: 0
+          type: integer
         successThreshold:
           default: 2
           maximum: 20
@@ -9423,6 +9440,279 @@ components:
       - manages
       - admins
       - clock
+      type: object
+    StackRelease:
+      properties:
+        changedServices:
+          items:
+            type: string
+          type: array
+        createdAt:
+          $ref: '#/components/schemas/Timestamp'
+        createdBy:
+          $ref: '#/components/schemas/ServiceChangeActor'
+        current:
+          description: This is the latest completed release and its service settings still match the stack.
+          type: boolean
+        intent:
+          $ref: '#/components/schemas/Id'
+        interruptedServices:
+          items:
+            type: string
+          type: array
+        keptServices:
+          items:
+            type: string
+          type: array
+        number:
+          $ref: '#/components/schemas/StackReleaseNumber'
+        pending:
+          description: The condition control is waiting on before the release can advance.
+          properties:
+            name:
+              type: string
+            reason:
+              enum:
+              - starting_step
+              - stopping_copies
+              - moving_volume
+              - pulling_images
+              - starting_copy
+              - readiness
+              - extra_capacity
+              - removal
+              - restoring
+              type: string
+          required:
+          - reason
+          type: object
+        removedServices:
+          items:
+            type: string
+          type: array
+        restoredFrom:
+          $ref: '#/components/schemas/StackReleaseNumber'
+        result:
+          properties:
+            at:
+              $ref: '#/components/schemas/Timestamp'
+            by:
+              $ref: '#/components/schemas/ServiceChangeActor'
+            number:
+              $ref: '#/components/schemas/StackReleaseNumber'
+            position:
+              maximum: 192
+              minimum: 0
+              type: integer
+            reason:
+              type: string
+            recoveryError:
+              type: string
+            service:
+              type: string
+            state:
+              enum:
+              - installing
+              - installed
+              - stopped
+              - replaced
+              type: string
+          required:
+          - state
+          type: object
+        rollbackOf:
+          $ref: '#/components/schemas/StackReleaseNumber'
+        rolledBack:
+          type: boolean
+        roomRisks:
+          items:
+            type: string
+          type: array
+        roomUnknown:
+          description: Services for which control has no host capacity report.
+          items:
+            type: string
+          type: array
+        services:
+          items:
+            $ref: '#/components/schemas/StackReleaseMember'
+          type: array
+        stack:
+          type: string
+        steps:
+          items:
+            $ref: '#/components/schemas/StackReleaseStep'
+          type: array
+      required:
+      - stack
+      - number
+      - createdAt
+      - services
+      - changedServices
+      - keptServices
+      - removedServices
+      - result
+      - steps
+      type: object
+    StackReleaseApply:
+      additionalProperties: false
+      properties:
+        confirm:
+          description: Allow the planned service interruptions and removals.
+          type: boolean
+        intent:
+          $ref: '#/components/schemas/Id'
+        kind:
+          const: apply
+        preview:
+          description: Check the release and report possible interruptions or capacity waits.
+          type: boolean
+        removals:
+          items:
+            type: string
+          maxItems: 64
+          type: array
+        resources:
+          items:
+            $ref: '#/components/schemas/StackReleaseResource'
+          maxItems: 64
+          type: array
+        services:
+          items:
+            $ref: '#/components/schemas/StackReleaseTarget'
+          maxItems: 64
+          type: array
+      required:
+      - kind
+      - intent
+      - services
+      - removals
+      type: object
+    StackReleaseMember:
+      properties:
+        adopt:
+          type: boolean
+        images:
+          additionalProperties:
+            type: string
+          description: The pinned image digest by container name, included in release history.
+          type: object
+        name:
+          type: string
+        revision:
+          $ref: '#/components/schemas/Version'
+        service:
+          $ref: '#/components/schemas/Id'
+      required:
+      - name
+      - service
+      - revision
+      - adopt
+      type: object
+    StackReleaseNumber:
+      maximum: 9007199254740991
+      minimum: 0
+      type: integer
+    StackReleaseRequest:
+      additionalProperties: false
+      properties:
+        action:
+          oneOf:
+          - $ref: '#/components/schemas/StackReleaseApply'
+          - $ref: '#/components/schemas/StackReleaseRollback'
+        name:
+          maxLength: 128
+          minLength: 1
+          type: string
+      required:
+      - name
+      - action
+      type: object
+    StackReleaseResource:
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+        object:
+          description: The project-scoped volume or route.
+          type: object
+        operations:
+          items:
+            description: A route or volume create, management change, edit or deletion.
+            type: object
+          maxItems: 2
+          minItems: 1
+          type: array
+      required:
+      - name
+      - object
+      - operations
+      type: object
+    StackReleaseRollback:
+      additionalProperties: false
+      properties:
+        confirm:
+          description: Allow the planned service interruptions and removals.
+          type: boolean
+        kind:
+          const: roll_back
+        preview:
+          description: Return the changes that would be needed.
+          type: boolean
+        remove:
+          type: boolean
+        to:
+          $ref: '#/components/schemas/StackReleaseNumber'
+      required:
+      - kind
+      - remove
+      type: object
+    StackReleaseStep:
+      properties:
+        action:
+          enum:
+          - started
+          - parking
+          - waiting_for_room
+          - installed
+          - removed
+          - deletion_pending
+          - restoring
+          - restored
+          - stopped
+          type: string
+        at:
+          $ref: '#/components/schemas/Timestamp'
+        by:
+          $ref: '#/components/schemas/ServiceChangeActor'
+        id:
+          $ref: '#/components/schemas/Id'
+        kind:
+          enum:
+          - route
+          - volume
+          type: string
+        service:
+          type: string
+      required:
+      - service
+      - at
+      - action
+      type: object
+    StackReleaseTarget:
+      additionalProperties: false
+      properties:
+        adopt:
+          type: boolean
+        overwrite:
+          type: boolean
+        service:
+          $ref: '#/components/schemas/Id'
+        spec:
+          $ref: '#/components/schemas/ServiceSpec'
+      required:
+      - service
+      - spec
       type: object
     SystemImage:
       additionalProperties: false
@@ -21405,6 +21695,122 @@ paths:
         - project_admin
         scope: project
       x-domain-binding: Mutation::ChangeSetting
+  /organisations/{organisationId}/projects/{projectId}/stack-releases:
+    get:
+      operationId: listStackReleases
+      parameters:
+      - in: query
+        name: name
+        required: true
+        schema:
+          maxLength: 128
+          minLength: 1
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/StackRelease'
+                type: array
+          description: The newest releases first.
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: List the releases of a stack
+      x-authorization:
+      - action: manage_permanent
+        actors:
+        - project_admin
+        scope: project
+      x-domain-binding: QueryKind::StackReleases
+    parameters:
+    - $ref: '#/components/parameters/organisationId'
+    - in: path
+      name: projectId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    post:
+      description: Control advances the release. An apply preview checks host capacity using the service list's read permission and creates no operation receipt.
+      operationId: installStackRelease
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StackReleaseRequest'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StackRelease'
+          description: Release and installation progress.
+        '204':
+          description: The services already match.
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      - projectKey: []
+      summary: Begin a stack apply or rollback
+      x-authorization:
+      - action: manage_permanent
+        actors:
+        - project_admin
+        scope: project
+      x-domain-binding: Mutation::StackRelease
   /organisations/{organisationId}/projects/{projectId}/system-images:
     get:
       description: Every image is one exact build with its publisher's checksum. A newer build gets an ID of its own, and the older one stays for the VMs that started from it.

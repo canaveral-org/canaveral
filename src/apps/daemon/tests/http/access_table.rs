@@ -146,6 +146,8 @@ replaceSecretsKey                 401   401   401   403   403   403   403   403 
 getVolumeSnapshot                 401   401   401   404   404   404   404   404   ok    404   404   404   ok    404   404   404   404   404
 listNodeServices                  404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 listServiceVersions               401   401   401   404   404   404   404   404   ok    404   404   404   ok    404   404   404   404   404
+listStackReleases                 401   401   401   404   404   404   404   403   ok    403   404   404   403   404   404   404   404   404
+installStackRelease               401   401   401   404   404   404   404   403   ok    403   404   404   403   404   404   404   404   404
 previewVolumeMove                 401   401   401   404   404   404   404   404   ok    404   404   404   404   404   ok    404   404   404
 listVolumeSnapshots               401   401   401   404   404   404   404   403   ok    403   404   404   ok    404   404   404   404   404
 previewVolumeSnapshot             401   401   401   404   404   404   404   403   ok    403   404   404   403   404   ok    404   404   404

@@ -2045,6 +2045,7 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::WithdrawUnadmittedVm { .. }
         | Mutation::EditPermanent { .. }
         | Mutation::RollBackService { .. }
+        | Mutation::StackRelease { .. }
         | Mutation::DeletePermanent { .. }
         | Mutation::ManagePermanent { .. }
         | Mutation::PermitPermanentReport { .. }

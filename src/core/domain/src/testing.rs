@@ -2962,6 +2962,7 @@ async fn verify_service_receipts(store: &impl Store, at: Timestamp, operator: Ac
                     clients: None,
                 }],
                 health_check: Some(HealthCheck {
+                    start_period_seconds: 0,
                     port: "http".into(),
                     interval_seconds: 10,
                     timeout_seconds: 2,

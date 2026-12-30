@@ -2072,6 +2072,101 @@ fn refresh_tunnel(
     projection
 }
 
+fn release_behind_hostname(mut named: Named, tunnel: Option<Uuid>) {
+    use super::super::{moves::Cluster, stack_releases as stack};
+    use crate::StackReleaseResult;
+
+    let route = named.route;
+    let generation = named.generation;
+    let service = named.published.service;
+    let attachment = if tunnel.is_some() {
+        // This fixture drives service placement, not the tunnel reconciler.
+        let Some(Record::TunnelState(mut state)) =
+            named.published.tx.get(&RecordKey::TunnelState).unwrap()
+        else {
+            panic!("expected a configured tunnel");
+        };
+        state.connectors[0].until = named.published.now() + 300;
+        named
+            .published
+            .tx
+            .put(RecordKey::TunnelState, Record::TunnelState(state))
+            .unwrap();
+        refresh_tunnel(&mut named.published, generation, None);
+        None
+    } else {
+        named.refresh(None);
+        named.certify();
+        Some(named.attachment().unwrap())
+    };
+    let verify_path = |named: &mut Named| {
+        if let Some(intent) = tunnel {
+            let projection = refresh_tunnel(&mut named.published, generation, Some(Listening));
+            let tunnel = projection.tunnel.as_ref().unwrap();
+            let [origin] = tunnel.origins.as_slice() else {
+                panic!("expected one tunnel origin")
+            };
+            assert_eq!(origin.origin, intent);
+            assert_eq!(
+                (origin.upstream.route, origin.upstream.generation),
+                (route, generation)
+            );
+            assert!(!origin.upstream.backends.is_empty());
+        } else {
+            let projection = named.refresh(Some(Listening));
+            assert_eq!(named.attachment(), attachment);
+            let [upstream] = projection.hostname_upstreams.as_slice() else {
+                panic!("expected an upstream for the public address")
+            };
+            assert_eq!((upstream.route, upstream.generation), (route, generation));
+            assert_eq!(upstream.source, attachment.unwrap().address);
+            assert!(!upstream.backends.is_empty());
+        }
+    };
+    verify_path(&mut named);
+
+    let mut cluster = Cluster::pending(&[HOST, SECOND], 2);
+    assert_eq!(cluster.service(), service);
+    cluster.tx = named.published.tx.clone();
+    for host in [HOST, SECOND] {
+        report_features(&mut cluster.tx, host, &[SERVICE_IMAGE_FEATURE]);
+        cluster.resize(host, 96);
+    }
+    let before = permanent::row(&cluster.tx, service).ok().unwrap();
+    let (version, _) = stack::release_spec(before.spec, "changed-behind-a-hostname", false);
+    let began = stack::release(stack::send(
+        &mut cluster,
+        stack::apply_target(service.id, version.clone(), 32_040),
+    ));
+    let installed = stack::drive_release_with(
+        &mut cluster,
+        began,
+        |cluster, _| {
+            std::mem::swap(&mut cluster.tx, &mut named.published.tx);
+            verify_path(&mut named);
+            std::mem::swap(&mut cluster.tx, &mut named.published.tx);
+        },
+        |_| {},
+    );
+    assert_eq!(installed.result, StackReleaseResult::Installed);
+    assert_eq!(cluster.serving(service).len(), 2);
+    assert_eq!(
+        permanent::row(&cluster.tx, service).ok().unwrap().spec,
+        version
+    );
+}
+
+#[test]
+fn a_stack_release_keeps_the_public_hostname_address() {
+    release_behind_hostname(named(None), None);
+}
+
+#[test]
+fn a_stack_release_keeps_the_tunnel_origin() {
+    let (named, origin) = named_tunnel();
+    release_behind_hostname(named, Some(origin));
+}
+
 #[test]
 fn tunnel_origin_uses_the_same_healthy_replica_grants_and_withdrawal() {
     use crate::tunnel::*;

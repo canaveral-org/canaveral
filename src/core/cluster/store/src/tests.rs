@@ -5095,3 +5095,108 @@ async fn sealed_hostname_keys_survive_snapshot_without_plaintext() {
     assert_snapshot_restores(&source, [check, account, material]).await;
     source.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn stack_release_progress_survives_snapshot_install() {
+    use canaveral_domain::{
+        persistence::Transaction, ProjectScope, StackRelease, StackReleaseActive,
+        StackReleaseCursor, StackReleaseHistory, StackReleaseMember, StackReleaseProgress,
+        StackReleaseResult, StackReleaseWait,
+    };
+
+    let directory = tempdir().unwrap();
+    let source = create(&directory.path().join("store.db")).await;
+    bootstrap(&source).await;
+    let project = ProjectScope {
+        organisation_id: Uuid::from_u128(10),
+        project_id: Uuid::from_u128(11),
+    };
+    let service = Uuid::from_u128(12);
+    let stack = Uuid::from_u128(13);
+    let key = RecordKey::StackReleaseHistory(project, stack);
+    let active_key = RecordKey::Subject(Subject::Object(Object {
+        collection: Collection::ActiveStackReleases,
+        id: stack,
+    }));
+    let release = StackRelease {
+        stack: "shop".into(),
+        number: 2,
+        current: false,
+        created_at: AT,
+        created_by: None,
+        restored_from: Some(1),
+        rollback_of: None,
+        rolled_back: false,
+        intent: None,
+        services: vec![StackReleaseMember {
+            name: "web".into(),
+            service,
+            revision: 3,
+            images: Default::default(),
+            adopt: false,
+            overwrite: false,
+            expected_state: None,
+        }],
+        changed_services: vec!["web".into()],
+        kept_services: Vec::new(),
+        removed_services: Vec::new(),
+        interrupted_services: Vec::new(),
+        room_risks: Vec::new(),
+        room_unknown: Vec::new(),
+        pending: None,
+        result: StackReleaseResult::Installing { position: 0 },
+        steps: Vec::new(),
+    };
+    let book = StackReleaseHistory {
+        empty_at: None,
+        releases: vec![release],
+    };
+    let active = StackReleaseActive {
+        cursor: StackReleaseCursor {
+            project,
+            name: "shop".into(),
+            number: 2,
+            position: 0,
+        },
+        progress: StackReleaseProgress {
+            waiting: Some(StackReleaseWait {
+                service,
+                generation: 4,
+                installed: true,
+                ready: 1,
+                attempted: true,
+                room_blocked: false,
+                settling: Default::default(),
+                proven: Default::default(),
+                downloaded: Default::default(),
+                idle_since: None,
+                created: false,
+                fallback: None,
+            }),
+            deadline: Some(AT + 120),
+            epoch: 5,
+            finishing: Some("web".into()),
+            ..StackReleaseProgress::default()
+        },
+    };
+    source
+        .database
+        .run({
+            let key = key.clone();
+            let active_key = active_key.clone();
+            move |handle| {
+                let tx = handle
+                    .connection
+                    .unchecked_transaction()
+                    .map_err(database::sql_error)?;
+                Rows::new(&tx, None).put(key, Record::StackReleaseHistory(book))?;
+                Rows::new(&tx, None)
+                    .put(active_key, Record::StackReleaseActive(Box::new(active)))?;
+                tx.commit().map_err(database::sql_error)
+            }
+        })
+        .await
+        .unwrap();
+    assert_snapshot_restores(&source, [key, active_key]).await;
+    source.shutdown().await.unwrap();
+}

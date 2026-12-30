@@ -2686,6 +2686,33 @@ pub fn register_hide_app<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<
     registrar.add(operation(OperationId::HideApp), call);
 }
 
+/// `installStackRelease`: POST /organisations/{organisationId}/projects/{projectId}/stack-releases.
+pub trait InstallStackRelease: Send + Sync {
+    fn install_stack_release(&self, cx: &Context, params: InstallStackReleaseParams, body: InstallStackReleaseRequest) -> impl Future<Output = Result<InstallStackReleaseResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `installStackRelease`: decodes and validates its parameters and body, calls it and encodes the result.
+pub fn register_install_stack_release<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl InstallStackRelease + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            let body = match server::body(&request) {
+                Ok(body) => body,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.install_stack_release(&cx, params, body).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::InstallStackRelease), call);
+}
+
 /// `inviteOperator`: PUT /operators/{operatorId}.
 pub trait InviteOperator: Send + Sync {
     fn invite_operator(&self, cx: &Context, params: InviteOperatorParams, body: InviteOperatorRequest) -> impl Future<Output = Result<InviteOperatorResponse, Problem>> + Send;
@@ -3536,6 +3563,29 @@ pub fn register_list_shown_apps<R: Registrar + ?Sized>(registrar: &mut R, handle
         })
     });
     registrar.add(operation(OperationId::ListShownApps), call);
+}
+
+/// `listStackReleases`: GET /organisations/{organisationId}/projects/{projectId}/stack-releases.
+pub trait ListStackReleases: Send + Sync {
+    fn list_stack_releases(&self, cx: &Context, params: ListStackReleasesParams) -> impl Future<Output = Result<ListStackReleasesResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `listStackReleases`: decodes and validates its parameters, calls it and encodes the result.
+pub fn register_list_stack_releases<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl ListStackReleases + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.list_stack_releases(&cx, params).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::ListStackReleases), call);
 }
 
 /// `listSystemImages`: GET /organisations/{organisationId}/projects/{projectId}/system-images.
@@ -5598,9 +5648,9 @@ pub fn register_compute<R: Registrar + ?Sized, H: ComputeApi + 'static>(registra
 ///
 /// Its WebSocket operations (`ConnectService`) are implemented and registered by
 /// the daemon on their own.
-pub trait ContainerApi: CreateService + DeleteService + EditService + GetService + GetServiceLogs + GetServiceMetrics + ListServiceVersions + ListServices + LookupImage + ManageService + RestartService + RollBackService {}
+pub trait ContainerApi: CreateService + DeleteService + EditService + GetService + GetServiceLogs + GetServiceMetrics + InstallStackRelease + ListServiceVersions + ListServices + ListStackReleases + LookupImage + ManageService + RestartService + RollBackService {}
 
-impl<T: ?Sized + CreateService + DeleteService + EditService + GetService + GetServiceLogs + GetServiceMetrics + ListServiceVersions + ListServices + LookupImage + ManageService + RestartService + RollBackService> ContainerApi for T {}
+impl<T: ?Sized + CreateService + DeleteService + EditService + GetService + GetServiceLogs + GetServiceMetrics + InstallStackRelease + ListServiceVersions + ListServices + ListStackReleases + LookupImage + ManageService + RestartService + RollBackService> ContainerApi for T {}
 
 /// Registers every `container` operation of `handler`.
 pub fn register_container<R: Registrar + ?Sized, H: ContainerApi + 'static>(registrar: &mut R, handler: Arc<H>) {
@@ -5610,8 +5660,10 @@ pub fn register_container<R: Registrar + ?Sized, H: ContainerApi + 'static>(regi
     register_get_service(registrar, Arc::clone(&handler));
     register_get_service_logs(registrar, Arc::clone(&handler));
     register_get_service_metrics(registrar, Arc::clone(&handler));
+    register_install_stack_release(registrar, Arc::clone(&handler));
     register_list_service_versions(registrar, Arc::clone(&handler));
     register_list_services(registrar, Arc::clone(&handler));
+    register_list_stack_releases(registrar, Arc::clone(&handler));
     register_lookup_image(registrar, Arc::clone(&handler));
     register_manage_service(registrar, Arc::clone(&handler));
     register_restart_service(registrar, Arc::clone(&handler));

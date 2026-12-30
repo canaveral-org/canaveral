@@ -301,6 +301,8 @@ pub(crate) fn key_owner(key: &RecordKey) -> Owner {
         | K::ServiceHealth(_)
         | K::ServiceMoves(_)
         | K::ServiceHistory(_)
+        | K::StackReleaseHistory(..)
+        | K::StackReleasePlan(..)
         | K::ServiceRollout(_) => Owner::Container,
         K::CapacityLedger(_)
         | K::AssignmentNode(_)
@@ -426,6 +428,9 @@ fn object_owner(object: &Object) -> Owner {
         | Collection::LiveVolumeSnapshots { .. }
         | Collection::VolumeSnapshotWork { .. } => Owner::Storage,
         Collection::HostnameReconcile => Owner::Network,
+        Collection::ActiveStackReleases | Collection::ProjectStackReleases { .. } => {
+            Owner::Container
+        }
         Collection::Ephemeral { .. }
         | Collection::EphemeralWaiting
         | Collection::EphemeralTerminal
@@ -540,6 +545,7 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::FinishServiceScaleDown { object, .. }
         | M::ConfirmPermanentRemoval { object } => by_kind(object),
         M::UpdatePermanentRun { work, .. } => by_kind(&work.object),
+        M::StackRelease { .. } => Owner::Composition,
         M::ReportServiceProbe { .. } | M::RefreshServiceReadiness { .. } => Owner::Container,
         M::ShowApp { .. }
         | M::HideApp { .. }

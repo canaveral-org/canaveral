@@ -264,7 +264,7 @@ pub(crate) struct Header {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 enum Row {
-    Record { key: RecordKey, value: Record },
+    Record { key: RecordKey, value: Box<Record> },
     Change { value: ChangeRecord },
 }
 
@@ -677,7 +677,7 @@ fn read_stored_chunks(tx: &Connection, file: &mut File) -> io::Result<u64> {
 /// Upgrade the stored image in the same transaction as the schema. The
 /// snapshot checksum covers the magic, so changing only the first chunk
 /// would leave a compacted store without a valid snapshot to serve.
-/// Earlier supported snapshots through `CNVSNP88` share the current framing
+/// Earlier supported snapshots through `CNVSNP89` share the current framing
 /// and are resealed under the current marker.
 pub(crate) fn migrate_snapshot_format(
     tx: &Connection,
@@ -748,6 +748,7 @@ pub(crate) fn migrate_snapshot_format(
             | b"CNVSNP86"
             | b"CNVSNP87"
             | b"CNVSNP88"
+            | b"CNVSNP89"
     ) {
         return Err(invalid("unsupported snapshot format"));
     }
@@ -985,7 +986,7 @@ fn restore(
                 ..
             } => {}
             Row::Record { key, value } => {
-                records.put(key, value).map_err(io_error)?;
+                records.put(key, *value).map_err(io_error)?;
             }
             Row::Change { value } => {
                 insert_change
@@ -1030,7 +1031,7 @@ fn visit(
                 }
                 // The domain decides what a snapshot row may hold.
                 check_snapshot_row(key, value, header.installation).map_err(invalid)?;
-                if let Record::InstallationEpoch(committed) = value {
+                if let Record::InstallationEpoch(committed) = value.as_ref() {
                     epoch = *committed;
                 }
                 has_installation |= matches!(key, RecordKey::Subject(Subject::Installation));
@@ -1156,6 +1157,7 @@ fn format_version_is_checked_independently_of_checksum() {
         b"CNVSNP86",
         b"CNVSNP87",
         b"CNVSNP88",
+        b"CNVSNP89",
         b"CNVSNP06",
         b"CNVSNP07",
         b"CNVSNP08",
@@ -1511,6 +1513,7 @@ async fn install_refuses_an_image_in_the_earlier_format() {
         b"CNVSNP86",
         b"CNVSNP87",
         b"CNVSNP88",
+        b"CNVSNP89",
     ] {
         let earlier = reframe(&mut built.snapshot, magic);
         let error = install(&receiver.database, built.meta.clone(), earlier)
@@ -1689,7 +1692,7 @@ async fn populated_ephemeral_snapshot_round_trips_and_refuses_older_format() {
         limits.frame_bytes,
         |row| {
             if let Row::Record { ref key, ref value } = row {
-                let item = match (key, value) {
+                let item = match (key, value.as_ref()) {
                     (RecordKey::LeaseCredential(object), Record::LeaseCredential(_))
                         if object.id == scope.request_id =>
                     {
@@ -2397,7 +2400,7 @@ async fn permanent_snapshot_round_trips_observations_permits_and_tombstones() {
         limits.frame_bytes,
         |row| {
             if let Row::Record { key, value } = row {
-                match (key, value) {
+                match (key, *value) {
                     (RecordKey::PermanentExecutionFence(1), Record::ExecutionRevision(1)) => {
                         present.insert("fence");
                     }
@@ -2851,7 +2854,7 @@ async fn volume_dispatch_and_ledger_survive_restart_and_snapshot() {
     let mut audit_found = false;
     visit(&header, &mut image.snapshot, bytes, limits.frame_bytes, |row| {
         if let Row::Record { key: RecordKey::VolumeRecoveryAudit { .. }, value } = row {
-            assert!(matches!(value,
+            assert!(matches!(*value,
                 Record::VolumeRecoveryAudit(audit) if audit.object == object && audit.copy_id == copy_id
                     && audit.node == node && audit.epoch == 1 && audit.action == VolumeRecoveryAction::ClearHold));
             audit_found = true;

@@ -5493,6 +5493,8 @@ coverage:
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::priority::identical_victims_are_grouped_and_a_limited_search_does_not_block_the_next_request
           - canaveral_store::replication::tests::kept_machine::the_replicated_scheduler_applies_priority_holds_under_the_new_rule
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::work_queue::priority_stop_frees_only_the_needed_copy_and_keeps_its_reason
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::work_queue::a_stack_release_waits_for_a_priority_stopped_copy_to_have_room
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::work_queue::a_stack_replacement_copy_only_pauses_the_sandbox_it_needs
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::work_queue::service_notice_is_withdrawn_at_the_deadline_when_another_host_has_room
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::work_queue::waiting_service_can_make_room_again_after_its_held_machine_is_lost
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::work_queue::service_assignment_elsewhere_consumes_a_fenced_hold
@@ -8463,6 +8465,111 @@ coverage:
           - http::stack_cases::saved_data_grows_with_the_file_and_stays_until_it_is_named
           - http::stack_cases::a_stack_file_is_applied_changed_and_cleaned_up
           - http::stack_cases::a_service_gets_a_stored_secret_by_its_name
+  - capabilities:
+      - api:listStackReleases
+      - api:installStackRelease
+      - cli:stack releases
+      - cli:stack rollback
+      - cli:stack watch
+      - command:StackRelease
+      - query:StackReleases
+      - query:ActiveStackReleases
+      - query:StackReleasePreview
+      - feature:stack-releases
+      - error:service_release_requires_stop
+      - error:release_service_unready
+      - error:release_no_room
+      - error:release_no_progress
+      - error:stack_history_full
+      - error:volume_swap_unsupported
+    checks:
+      - job: core/sdk
+        tests:
+          - stack::retrying_a_stack_release_resumes_without_resubmitting_the_service
+          - stack::watch_retries_a_store_outage_without_restarting_the_release
+          - stack::watch_reports_each_sustained_wait_once
+      - job: core/foundation
+        tests:
+          - http::tenant_matrix
+          - http::stack_release_access_matrix
+          - http::stack_cases::stack_room_preview_uses_read_permissions_and_leaves_no_receipt
+          - http::stack_cases::stack_history_and_rollback_restore_the_pinned_containers_and_keep_saved_data
+          - canaveral-bin::cli::stack::tests::release_history_names_the_author_date_result_and_completed_changes
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::rollback_undoes_a_stop_that_the_running_release_requested
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::stop_first_waits_for_room_without_stopping_the_serving_copy
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::recovery::applying_the_same_unproven_settings_cannot_report_installed
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::recovery::unchanged_proven_settings_do_not_block_repairing_a_dependency
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::recovery::a_kept_service_does_not_block_rollback_of_other_services
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::recovery::failed_releases_restore_a_pre_feature_stack
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::recovery::a_port_change_can_stop_and_restart_its_own_volume_writer
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::recovery::a_restart_of_an_earlier_service_can_recover_during_the_final_check
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::recovery::replaying_an_explicit_rollback_still_waits_for_readiness
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::recovery::a_repeated_default_rollback_keeps_the_target_that_is_starting
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::recovery::repeating_a_file_waits_for_every_new_copy_of_a_proven_service
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::recovery::a_failed_install_restores_the_settings_written_by_hand
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::recovery::a_kept_service_is_restored_without_blocking_its_dependants
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::recovery::an_election_pauses_the_final_readiness_deadline
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::recovery::leader_change::an_election_gives_an_install_time_to_prove_a_ready_copy_again
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::recovery::leader_change::an_election_gives_recovery_time_to_prove_a_restored_copy_again
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::recovery::leader_change::an_election_gives_the_old_volume_writer_time_to_prove_readiness_again
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::recovery::leader_change::an_unhealthy_release_stops_within_one_health_window_after_an_election
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::recovery::leader_change::an_election_at_the_limit_lets_a_ready_copy_finish_its_proof
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::recovery::leader_change::copies_that_keep_failing_do_not_renew_the_limit
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::recovery::leader_change::repeated_elections_do_not_extend_the_final_check
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::recovery::leader_change::repeated_elections_do_not_renew_the_time_for_a_last_proof
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::recovery::leader_change::a_recovery_in_the_final_check_gives_the_next_service_its_own_limit
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::recovery::leader_change::one_failing_copy_does_not_use_up_the_progress_of_another
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::recovery::leader_change::services_that_fail_in_turn_end_after_their_renewals
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::recovery::leader_change::repeated_elections_do_not_extend_the_room_wait
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::recovery::leader_change::repeated_elections_do_not_keep_a_release_that_never_starts_alive
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::recovery::matrix::readiness_replacement_and_recovery_across_service_states
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::recovery::matrix::stopping_and_restoring_a_kept_writer_preserves_the_saved_volume
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::recovery::matrix::the_owner_can_keep_a_service_stopped_before_its_queued_restart
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::recovery::two_failed_files_restore_the_last_proven_settings
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::recovery::a_hand_edit_does_not_change_the_default_rollback_target
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::recovery::a_previous_step_must_still_serve_when_the_release_finishes
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::recovery::a_stop_first_service_needs_room_for_every_replacement
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::recovery::release_stop_survives_two_replacements_unless_the_owner_claims_it
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::recovery::rollback_after_a_stopped_release_recovers_its_temporarily_stopped_copy
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::recovery::restoring_after_capacity_disappears_has_its_own_progress_limit
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::recovery::short_release_sequences_preserve_serving_settings_and_bound_stalls
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::a_new_service_in_a_full_cluster_does_not_wait_forever
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::an_accepted_container_that_never_starts_does_not_wait_forever
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::an_offline_volume_deletion_is_reported_as_pending_after_installing_the_stack
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::default_rollback_restores_the_latest_good_release_after_partial_installation
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::a_volume_returns_to_its_old_writer_after_a_rename_or_a_failed_handoff
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::observed_download_bytes_extend_the_wait_but_repeated_bytes_do_not
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::a_host_that_stays_offline_does_not_hold_a_release_open
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::availability_changes_do_not_reset_the_progress_limit
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::a_busy_service_cannot_keep_resetting_the_release_deadline
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::rollback_can_recreate_a_service_that_the_stack_adopted_then_removed
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::history_pressure_discards_the_stack_that_has_been_gone_longest
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::a_release_without_a_runtime_attempt_stops_after_ten_minutes_without_progress
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::a_stopped_stack_release_leaves_the_old_copies_and_never_touches_the_next_service
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::releases_keep_their_service_settings_after_the_ordinary_history_ages_out
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::a_competing_install_and_rollback_replace_the_pending_release
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::a_release_preflights_every_service_before_changing_any
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::an_incompatible_multi_copy_release_leaves_every_live_copy_in_place
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::a_missing_image_stops_a_new_service_and_records_why
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::install_and_rollback_wait_for_spare_room_then_roll_one_copy_at_a_time
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::a_maximum_size_release_installs_on_a_two_mib_stack
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::history_discards_the_oldest_release_and_unpins_its_settings
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::waiting_for_a_service_does_not_spend_the_installers_receipts
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::the_controller_attributes_service_progress_to_the_installer
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::default_rollback_skips_rolled_back_releases_and_preserves_run_state
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::deleting_an_empty_project_removes_release_history_and_pinned_settings
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::a_new_leader_requires_ten_fresh_seconds_from_a_single_copy
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::a_hand_edit_between_release_steps_is_visible_and_can_be_overwritten
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::a_taken_route_is_refused_before_any_service_removal
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::a_health_window_includes_startup_grace_and_slow_probes
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::the_preview_warns_when_no_node_has_room_for_a_replacement_copy
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::waiting_for_room_reports_progress_and_does_not_spend_the_readiness_budget
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::ten_minutes_without_room_ends_a_release_without_stopping_the_current_copies
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::rolling_back_in_a_full_cluster_reuses_copies_with_the_target_settings
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::the_previous_writer_stops_before_a_receiver_that_comes_first_in_the_file
+          - canaveral_store::tests::stack_release_progress_survives_snapshot_install
   - capabilities:
       - feature:sdk-transport
     checks:
@@ -17850,6 +17957,7 @@ coverage:
       - trait:RemoteExecutor.start
       - trait:RemoteExecutor.observe
       - state:RemoteResult.Accepted
+      - state:RemoteResult.Downloading
       - state:RemoteResult.Started
       - state:RemoteResult.Probe
       - state:RemoteResult.Exited
@@ -18177,6 +18285,7 @@ coverage:
       - registry-operation:RegistryClient.new
       - registry-operation:RegistryClient.resolve
       - registry-operation:RegistryClient.pull
+      - registry-operation:RegistryClient.pull_observing
       - registry-operation:ResolvedImage.image_digest
       - registry-operation:ResolvedImage.root_digest
       - registry-operation:PulledImage.image_digest
@@ -20426,6 +20535,7 @@ coverage:
       - job: core/foundation-store
         tests:
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::hostnames::a_verified_hostname_reaches_ready_replicas_and_becomes_active
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::hostnames::a_stack_release_keeps_the_public_hostname_address
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::hostnames::a_certificate_is_served_until_the_committed_date
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::hostnames::a_node_that_returns_to_an_earlier_version_no_longer_counts_as_serving
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::hostnames::a_route_can_refuse_the_redirect
@@ -20537,6 +20647,7 @@ coverage:
           - canaveral_domain::apply::network::tunnel::tests::an_ineligible_connector_cannot_receive_attached_origins
           - canaveral_domain::apply::network::tunnel::tests::one_unhealthy_hostname_does_not_stop_its_connectors_other_origin
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::hostnames::tunnel_origin_uses_the_same_healthy_replica_grants_and_withdrawal
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::hostnames::a_stack_release_keeps_the_tunnel_origin
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::hostnames::tunnel_observations_cannot_report_replicas_missing_for_direct_ingress
           - canaveral_store::replication::tests::tunnel_effect_commands_require_the_current_consensus_leader
       - job: core/foundation

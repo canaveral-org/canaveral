@@ -685,6 +685,7 @@ pub enum Failure {
     StackStopped {
         item: String,
         reason: String,
+        retry: bool,
         /// What the next run needs to finish a removal that was begun.
         remove: Option<String>,
         /// What has to be deleted by hand, because the next run cannot find it,
@@ -955,11 +956,15 @@ impl fmt::Display for Failure {
             Self::StackStopped {
                 item,
                 reason,
+                retry,
                 remove,
                 delete,
                 down,
                 ..
             } => {
+                if !retry {
+                    return out.write_str(reason);
+                }
                 write!(out, "Stopped at {item}: {reason}. ")?;
                 if *down {
                     write!(out, "The {item} may not be running now. ")?;

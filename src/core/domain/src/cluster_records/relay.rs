@@ -252,6 +252,11 @@ fn internal_bound(
 /// match lists every mutation so a new one needs a decision here.
 fn credential_authorized(mutation: &Mutation) -> bool {
     match mutation {
+        Mutation::StackRelease { action, .. } => match action {
+            crate::StackReleaseAction::Apply { .. } | crate::StackReleaseAction::RollBack { .. } => true,
+            // Advance is proposed locally under the current leader permit.
+            crate::StackReleaseAction::Advance { .. } => false,
+        },
         Mutation::Tunnel { command } => !command.internal(),
         // Node or internal authority only.
         Mutation::Initialise { .. }

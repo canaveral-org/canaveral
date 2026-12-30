@@ -5345,6 +5345,8 @@ mod work_queue;
 
 #[path = "remote_service_tests/rollout.rs"]
 mod rollout;
+#[path = "remote_service_tests/stack_releases.rs"]
+mod stack_releases;
 
 fn settled(tx: &MemoryTransaction, node: NodeActor) -> (Version, Vec<PermanentWork>) {
     let kind = QueryKind::SettledPermits { node };

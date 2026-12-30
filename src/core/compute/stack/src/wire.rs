@@ -236,13 +236,16 @@ fn container(name: &str, container: &Container, ids: &Ids) -> Option<Value> {
         fields.insert("environment".into(), variables.into());
     }
     if let Some(health) = health {
-        let check = json!({
+        let mut check = json!({
             "port": health.port,
             "intervalSeconds": health.interval_seconds,
             "timeoutSeconds": health.timeout_seconds,
             "failureThreshold": health.failures,
             "successThreshold": health.successes,
         });
+        if health.start_period_seconds != 0 {
+            check["startPeriodSeconds"] = json!(health.start_period_seconds);
+        }
         fields.insert("healthCheck".into(), check);
     }
     Some(body)
@@ -534,6 +537,8 @@ struct Port {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Check {
     port: String,
+    #[serde(default)]
+    start_period_seconds: u16,
     interval_seconds: u16,
     timeout_seconds: u16,
     failure_threshold: u8,
@@ -691,6 +696,7 @@ fn read_container(
             .collect(),
         health: container.health_check.map(|check| Health {
             port: check.port,
+            start_period_seconds: check.start_period_seconds,
             interval_seconds: check.interval_seconds,
             timeout_seconds: check.timeout_seconds,
             failures: check.failure_threshold,
