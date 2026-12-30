@@ -1,6 +1,11 @@
 //! Coupled persistent and replication formats.
 //!
-//! Schema 96 gates priority holds and automatic sandbox resumption.
+//! Schema 100 gates priority holds and automatic sandbox resumption.
+//!
+//! Schema 96 records a secrets key replacement separately from the active
+//! key. Earlier readers would keep accepting writes under the previous key
+//! after the new key starts sealing. Existing commands do not introduce a
+//! replacement record and keep their original rules.
 //!
 //! Schema 95 gates the effective settings and pause start time of paused
 //! microVMs. Earlier pause commands keep their original defaults.
@@ -129,13 +134,21 @@
 //! entry alone decides, so voters that applied different prefixes before the
 //! upgrade still agree. Older entries are read as they are, so the log keeps
 //! its format number.
-pub(crate) const SCHEMA_VERSION: u32 = 96;
+pub(crate) const SCHEMA_VERSION: u32 = 100;
 pub(crate) const RAFT_FORMAT: u32 = 47;
-pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP84";
+pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP88";
 pub(crate) const FRAME_MAGIC: &[u8; 4] = b"CNVV";
-pub(crate) const ALPN: &[u8] = b"canaveral-store/72";
+pub(crate) const ALPN: &[u8] = b"canaveral-store/76";
 /// The same protocol, offered by a peer that supports protected VM dispatch.
-pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/72-vm-dispatch";
+pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/76-vm-dispatch";
+
+#[cfg(test)]
+pub(crate) mod before_secrets_rotation {
+    pub(crate) const SCHEMA_VERSION: u32 = 95;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP83";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/71";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/71-vm-dispatch";
+}
 
 #[cfg(test)]
 pub(crate) mod before_paused_settings {

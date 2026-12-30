@@ -20,6 +20,16 @@ pub(super) enum Installation {
         #[arg(long)]
         version: u64,
     },
+    /// Replace the key that seals project secrets without changing their values.
+    ///
+    /// Remove stolen control nodes first. Anyone with the old key and a copy
+    /// of the old data can still read the values in that copy. Replace those
+    /// secrets themselves.
+    ReplaceSecretsKey {
+        /// Read progress without requesting a replacement.
+        #[arg(long)]
+        status: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -120,6 +130,29 @@ impl Installation {
             Self::Rename { name, version } => {
                 let body = Body::raw(json!({ "name": name }));
                 api.send(client.edit_installation(version, body)).await
+            }
+            Self::ReplaceSecretsKey { status } => {
+                const NOTICE: &str = "Replace values exposed by an old key and its logs, snapshots or backups. Re-enter values if the earlier key is lost or the status lists unreadable secrets. If an absent voter blocks replacement, remove it from the voter set. Remove multiple absent voters together in one change. Backups continue during replacement and retry if node identity files change during capture.";
+                if !status {
+                    eprintln!("{NOTICE}");
+                    api.send(client.replace_secrets_key()).await?;
+                }
+                let mut progress = api.send(client.get_secrets_key()).await?;
+                if !status {
+                    for _ in 0..10 {
+                        if progress["oldKeyRetired"] == true
+                            || progress["reentry"]
+                                .as_array()
+                                .is_some_and(|names| !names.is_empty())
+                        {
+                            break;
+                        }
+                        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                        progress = api.send(client.get_secrets_key()).await?;
+                    }
+                }
+                progress["notice"] = json!(NOTICE);
+                Ok(progress)
             }
         }
     }

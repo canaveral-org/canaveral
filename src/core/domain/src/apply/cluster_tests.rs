@@ -2006,6 +2006,8 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::SetDatabaseRunning { .. }
         | Mutation::DeleteDatabase { .. }
         | Mutation::RegisterSecretsKey { .. }
+        | Mutation::ReplaceSecretsKey
+        | Mutation::ChangeSecretsKey { .. }
         | Mutation::CreateSecret { .. }
         | Mutation::ReplaceSecret { .. }
         | Mutation::DeleteSecret { .. }
