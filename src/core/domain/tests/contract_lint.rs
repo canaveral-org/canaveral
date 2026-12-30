@@ -1050,7 +1050,11 @@ fn placement_block_reasons_and_steps_match_contract() {
         actual
             .iter()
             .map(String::as_str)
-            .chain(["ordinary_renewal_disabled"])
+            .chain([
+                "ordinary_renewal_disabled",
+                "ordinary_renewal_waiting_for_voters",
+                "ordinary_renewal_requires_replication",
+            ])
             .collect::<Vec<_>>(),
         declared.iter().map(String::as_str).collect::<Vec<_>>()
     );
@@ -1118,6 +1122,7 @@ fn permanent_condition_types_match_contract() {
         Stopping,
         Stopped,
         PlacementBlocked,
+        RenewalUnavailable,
     ] {
         let condition = serde_json::to_value(kind.condition()).unwrap();
         assert!(conforms(&root, schema, &condition), "{condition}");
