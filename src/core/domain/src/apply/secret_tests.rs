@@ -556,11 +556,9 @@ fn secrets_key_replacement_lists_only_values_that_need_reentry() {
     };
     assert_eq!(status.request, Some(id(u128::from(request))));
     assert_eq!(status.remaining, Some(1));
-    let Ok(View::Resource(Resource::Project(project))) = read_as(
-        &f.tx,
-        Actor::Internal,
-        QueryKind::Get(Subject::Object(project_object(f.project))),
-    ) else {
+    let Some(Resource::Project(project)) =
+        object_resource(&f.tx, project_object(f.project)).unwrap()
+    else {
         panic!("no project record");
     };
     assert_eq!(
