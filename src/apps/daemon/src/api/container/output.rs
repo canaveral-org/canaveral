@@ -386,6 +386,7 @@ mod tests {
                         restart_blocked: true,
                         stranded: false,
                         restart_reserved: true,
+                        resolves_images: true,
                         refresh_service_readiness: false,
                         retiring_replica: None,
                         standin: false,

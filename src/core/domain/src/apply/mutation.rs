@@ -837,6 +837,7 @@ pub(super) fn prepare_under(
             time,
             action,
             secret_files,
+            service_steps,
         } => container::placement::prepare(
             reader,
             &environment::Quota,
@@ -844,6 +845,7 @@ pub(super) fn prepare_under(
             identity,
             command,
             *secret_files,
+            *service_steps,
             *controller,
             *time,
             action,

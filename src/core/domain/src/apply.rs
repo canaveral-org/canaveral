@@ -171,6 +171,7 @@ pub enum RecordKey {
     ServiceHealth(Version),
     ServiceRestartStreak(Object, u16),
     ServiceMoves(Object),
+    ServiceRollout(Object),
     PermanentProtection(Object),
     PermanentExecutionFence(Version),
     AssignmentRevision(Uuid),
@@ -472,6 +473,7 @@ pub enum Record {
         count: u32,
     },
     ServiceMoves(ServiceMoves),
+    ServiceRollout(ServiceRollout),
     PermanentWork(PermanentWork),
     PermanentCleanupRun {
         run: PermanentRun,
@@ -959,17 +961,31 @@ pub enum CommandRules {
     FenceRemovedEphemerals,
     /// Paused microVMs use their effective retention and disk budget.
     PausedSettings,
+    /// The earlier rollout envelope kept the pause rules from before schema 95.
+    ServiceSteps,
+    /// Service rollouts with the paused microVM rules from schema 95.
+    ServiceRollouts,
 }
 
 impl CommandRules {
-    pub const CURRENT: Self = Self::PausedSettings;
+    pub const CURRENT: Self = Self::ServiceRollouts;
+
+    fn service_steps(self) -> bool {
+        matches!(self, Self::ServiceSteps | Self::ServiceRollouts)
+    }
 
     fn paused_settings(self) -> bool {
-        self == Self::PausedSettings
+        matches!(self, Self::PausedSettings | Self::ServiceRollouts)
     }
 
     fn fence_removed_ephemerals(self) -> bool {
-        matches!(self, Self::FenceRemovedEphemerals | Self::PausedSettings)
+        matches!(
+            self,
+            Self::FenceRemovedEphemerals
+                | Self::PausedSettings
+                | Self::ServiceSteps
+                | Self::ServiceRollouts
+        )
     }
 
     fn service_folders(self) -> bool {
@@ -993,7 +1009,9 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => true,
+            | Self::PausedSettings
+            | Self::ServiceSteps
+            | Self::ServiceRollouts => true,
         }
     }
 
@@ -1017,7 +1035,9 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => true,
+            | Self::PausedSettings
+            | Self::ServiceSteps
+            | Self::ServiceRollouts => true,
         }
     }
 
@@ -1039,7 +1059,9 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => true,
+            | Self::PausedSettings
+            | Self::ServiceSteps
+            | Self::ServiceRollouts => true,
         }
     }
 
@@ -1064,7 +1086,9 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => true,
+            | Self::PausedSettings
+            | Self::ServiceSteps
+            | Self::ServiceRollouts => true,
         }
     }
 
@@ -1089,7 +1113,9 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => true,
+            | Self::PausedSettings
+            | Self::ServiceSteps
+            | Self::ServiceRollouts => true,
         }
     }
 
@@ -1114,7 +1140,9 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => true,
+            | Self::PausedSettings
+            | Self::ServiceSteps
+            | Self::ServiceRollouts => true,
         }
     }
 
@@ -1140,7 +1168,9 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => true,
+            | Self::PausedSettings
+            | Self::ServiceSteps
+            | Self::ServiceRollouts => true,
         }
     }
 
@@ -1165,7 +1195,9 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => true,
+            | Self::PausedSettings
+            | Self::ServiceSteps
+            | Self::ServiceRollouts => true,
         }
     }
 
@@ -1190,7 +1222,9 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => true,
+            | Self::PausedSettings
+            | Self::ServiceSteps
+            | Self::ServiceRollouts => true,
         }
     }
 
@@ -1214,7 +1248,11 @@ impl CommandRules {
             | Self::Settings
             | Self::ServiceFolders
             | Self::ServiceModels => false,
-            Self::ServiceHistory | Self::FenceRemovedEphemerals | Self::PausedSettings => true,
+            Self::ServiceHistory
+            | Self::FenceRemovedEphemerals
+            | Self::ServiceSteps
+            | Self::PausedSettings
+            | Self::ServiceRollouts => true,
         }
     }
 
@@ -1239,7 +1277,9 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => true,
+            | Self::PausedSettings
+            | Self::ServiceSteps
+            | Self::ServiceRollouts => true,
         }
     }
 
@@ -1264,7 +1304,9 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => true,
+            | Self::PausedSettings
+            | Self::ServiceSteps
+            | Self::ServiceRollouts => true,
         }
     }
 
@@ -1289,7 +1331,9 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => true,
+            | Self::PausedSettings
+            | Self::ServiceSteps
+            | Self::ServiceRollouts => true,
         }
     }
 
@@ -1314,7 +1358,9 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => true,
+            | Self::PausedSettings
+            | Self::ServiceSteps
+            | Self::ServiceRollouts => true,
         }
     }
 
@@ -1339,7 +1385,9 @@ impl CommandRules {
             Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => true,
+            | Self::PausedSettings
+            | Self::ServiceSteps
+            | Self::ServiceRollouts => true,
         }
     }
 
@@ -1363,7 +1411,9 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => ProjectRules::AdminsBuild,
+            | Self::PausedSettings
+            | Self::ServiceSteps
+            | Self::ServiceRollouts => ProjectRules::AdminsBuild,
         }
     }
 }
@@ -2038,9 +2088,14 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
             replica,
             time,
         )?,
-        QueryKind::ServiceMove { object, time } => {
-            container::placement::next_move(reader, &environment::Holds, identity, object, time)?
-        }
+        QueryKind::ServiceMove { object, time } => container::placement::next_move(
+            reader,
+            &environment::Quota,
+            &environment::Holds,
+            identity,
+            object,
+            time,
+        )?,
         QueryKind::RemoteDispatch {
             after,
             ref enrolment_key,
@@ -2152,6 +2207,10 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                 };
                 let value = permanent::row(reader, object)?;
                 let retiring = permanent::retiring_replica(reader, object, &value)?;
+                let mut standins = container::moves::standin_slots(reader, object)?;
+                if container::rollout::needs_lookup(reader, object, &value)? {
+                    standins.push(canaveral_domain_container::IMAGE_LOOKUP_SLOT);
+                }
                 items.push(PermanentReconcileItem {
                     object,
                     // Replicas of a stopped service retire together.
@@ -2160,7 +2219,7 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                         _ => value.visited_slots(),
                     },
                     retiring,
-                    standins: container::moves::standin_slots(reader, object)?,
+                    standins,
                     moving: container::moves::moving(reader, object, &value)?,
                 });
                 next_after = Some(index.id);
@@ -2736,6 +2795,7 @@ fn list(
                 let object = obj(collection, permanent.id);
                 container::readiness::project_silence(reader, object, permanent)
                     .map_err(projection_failure)?;
+                container::rollout::project_kept(reader, object, permanent)?;
                 container::placement::project_expected_holds(reader, object, permanent)
                     .map_err(projection_failure)?;
             }

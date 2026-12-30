@@ -1,6 +1,6 @@
 use crate::{
     HealthCheck, ServiceProbeReport, ServiceSpec, MAX_SERVICE_CONTAINERS,
-    SERVICE_OBSERVATION_STALE_SECONDS,
+    SERVICE_OBSERVATION_STALE_SECONDS, SETTLE_SECONDS,
 };
 use canaveral_domain_cluster::{
     PermanentObservation, PermanentObservationState, PermanentRun, MAX_API_INTEGER,
@@ -11,6 +11,16 @@ use canaveral_domain_foundation::{issuer_deadline, ErrorCode, Timestamp, Version
 pub struct Health {
     observed_at: Timestamp,
     probes: [Probe; MAX_SERVICE_CONTAINERS],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rollout: Option<RolloutHealth>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+struct RolloutHealth {
+    ready: bool,
+    since: Timestamp,
+    observed_at: Timestamp,
+    until: Timestamp,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -118,6 +128,58 @@ impl Health {
     /// When a host last vouched for the execution, if one ever did.
     pub fn observed_at(&self) -> Option<Timestamp> {
         (self.observed_at != 0).then_some(self.observed_at)
+    }
+
+    /// Records continuous evidence for rollout decisions. Missing reports
+    /// and probes below their failure threshold do not establish failure.
+    pub fn track_rollout(&mut self, service: &ServiceSpec, now: Timestamp, running: bool) {
+        let evidence = if !running {
+            None
+        } else if let Some(until) = valid_until(service, self, now) {
+            Some((true, now, until))
+        } else if let Some(observed_until) = observed_until(self, now) {
+            service
+                .containers
+                .iter()
+                .zip(&self.probes)
+                .filter_map(|(container, probe)| {
+                    let check = container.health_check.as_ref()?;
+                    let until = probe_deadline(probe.at, check)?.min(observed_until);
+                    (until > now && !probe.ready && probe.failures >= check.failure_threshold)
+                        .then_some((false, probe.at, until))
+                })
+                .max_by_key(|(_, at, _)| *at)
+        } else {
+            None
+        };
+        self.rollout = evidence.map(|(ready, observed_at, until)| {
+            let since = self
+                .rollout
+                .filter(|previous| previous.ready == ready && now < previous.until)
+                .map_or(observed_at, |previous| previous.since);
+            RolloutHealth {
+                ready,
+                since,
+                observed_at,
+                until,
+            }
+        });
+    }
+
+    /// Length of the last continuously observed healthy run.
+    pub fn rollout_ready_for(&self) -> Timestamp {
+        self.rollout
+            .filter(|record| record.ready)
+            .map_or(0, |record| record.observed_at.saturating_sub(record.since))
+    }
+
+    /// A proof window of explicit failures, with evidence that is still fresh.
+    pub fn rollout_failing(&self, now: Timestamp) -> bool {
+        self.rollout.is_some_and(|record| {
+            !record.ready
+                && now < record.until
+                && record.observed_at.saturating_sub(record.since) >= SETTLE_SECONDS
+        })
     }
 
     /// Record a lifecycle sample and project service readiness.

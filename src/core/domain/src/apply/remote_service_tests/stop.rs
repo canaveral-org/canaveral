@@ -790,11 +790,11 @@ fn a_replica_that_has_to_go_is_named_for_as_long_as_its_end_is_unconfirmed() {
     report(&mut tx, works[1], 3, RemoteResult::Unknown);
     let version = permanent::row(&tx, object).ok().unwrap().version;
     let mut edited = tx.clone();
-    let environment = serde_json::json!([{"name":"EDIT","value":"1"}]);
     let mut containers = serde_json::to_value(permanent::row(&tx, object).ok().unwrap().spec)
         .unwrap()["workload"]["config"]["containers"]
         .take();
-    containers[0]["environment"] = environment;
+    // A changed port requires the old copy to leave before any new one starts.
+    containers[0]["ports"] = serde_json::json!([{"name":"extra","port":9091}]);
     let config = serde_json::json!({ "containers": containers });
     resource_reply(edit(&mut edited, owner, object, 50, config));
     let mut scaled = tx.clone();

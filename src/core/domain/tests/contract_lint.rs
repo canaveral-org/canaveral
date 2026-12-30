@@ -1111,6 +1111,7 @@ fn permanent_condition_types_match_contract() {
         Stopping,
         Stopped,
         PlacementBlocked,
+        Changing,
     ] {
         let condition = serde_json::to_value(kind.condition()).unwrap();
         assert!(conforms(&root, schema, &condition), "{condition}");

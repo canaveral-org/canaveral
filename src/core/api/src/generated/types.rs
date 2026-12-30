@@ -11199,10 +11199,12 @@ pub enum PermanentConditionType {
     Stopped,
     #[serde(rename = "placement_blocked")]
     PlacementBlocked,
+    #[serde(rename = "changing")]
+    Changing,
 }
 
 impl PermanentConditionType {
-    pub const ALL: &'static [Self] = &[Self::ReferenceUnresolved, Self::VolumeNotReady, Self::VolumeWriterBusy, Self::VolumeDetachHeld, Self::PublicationPending, Self::ReadinessPending, Self::NotReady, Self::HostUncertain, Self::ManagementDrift, Self::DeletionPending, Self::ScalingDown, Self::Stopping, Self::Stopped, Self::PlacementBlocked];
+    pub const ALL: &'static [Self] = &[Self::ReferenceUnresolved, Self::VolumeNotReady, Self::VolumeWriterBusy, Self::VolumeDetachHeld, Self::PublicationPending, Self::ReadinessPending, Self::NotReady, Self::HostUncertain, Self::ManagementDrift, Self::DeletionPending, Self::ScalingDown, Self::Stopping, Self::Stopped, Self::PlacementBlocked, Self::Changing];
 
     /// The value on the wire.
     pub fn as_str(self) -> &'static str {
@@ -11221,6 +11223,7 @@ impl PermanentConditionType {
             Self::Stopping => "stopping",
             Self::Stopped => "stopped",
             Self::PlacementBlocked => "placement_blocked",
+            Self::Changing => "changing",
         }
     }
 }

@@ -876,6 +876,23 @@ fn named_by_a_service(reader: &impl Reader, project: ProjectScope, id: Uuid) -> 
                     if references(&service.spec).contains(&id) {
                         return Ok(true);
                     }
+                    // Copies that a change did not replace yet need theirs to
+                    // start again.
+                    let service = Object {
+                        collection: Collection::Permanent {
+                            project,
+                            resource_kind: PermanentKind::Service,
+                        },
+                        id: object.id,
+                    };
+                    let rollout = container::rollout::rollout(reader, service)?;
+                    if rollout
+                        .settings
+                        .values()
+                        .any(|earlier| references(&earlier.spec).contains(&id))
+                    {
+                        return Ok(true);
+                    }
                 }
                 Record::Tombstone => {}
                 _ => return Err(StoreError::Corrupt.into()),

@@ -10,7 +10,7 @@ const SAMPLE: PlacementTime = PlacementTime {
 };
 
 fn remote(tx: &mut MemoryTransaction, controller: NodeActor, action: RemotePlacement) -> Applied {
-    let Outcome::V1(applied) = apply(
+    let Outcome::V1(applied) = apply_under(
         tx,
         Command::V2(CommandV2 {
             actor: Actor::Internal,
@@ -22,8 +22,10 @@ fn remote(tx: &mut MemoryTransaction, controller: NodeActor, action: RemotePlace
                 time: SAMPLE,
                 action: Box::new(action),
                 secret_files: true,
+                service_steps: true,
             },
         }),
+        CommandRules::OwnersBuild,
     )
     .unwrap();
     applied
@@ -2929,6 +2931,12 @@ fn remote_launch_edits_wait_for_old_permit_cleanup_before_replacement() {
             }
             _ => unreachable!(),
         }
+        // Another port as well, so both copies stop before new ones start.
+        service.containers[0].ports.push(ServicePort {
+            name: "extra".into(),
+            port: 9091,
+            clients: None,
+        });
         let edited = resource_reply(run(
             &mut tx,
             command(
@@ -5330,6 +5338,9 @@ mod lane_failures;
 mod moves;
 #[path = "remote_service_tests/work_queue.rs"]
 mod work_queue;
+
+#[path = "remote_service_tests/rollout.rs"]
+mod rollout;
 
 fn settled(tx: &MemoryTransaction, node: NodeActor) -> (Version, Vec<PermanentWork>) {
     let kind = QueryKind::SettledPermits { node };
