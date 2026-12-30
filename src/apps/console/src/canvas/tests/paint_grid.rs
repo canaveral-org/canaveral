@@ -1,7 +1,9 @@
 use std::{cell::RefCell, collections::BTreeMap};
 
 use canaveral_sdk::types::Id;
-use gpui_kit::{test::TestWindowExt as _, AppContext as _, TestAppContext};
+use gpui_kit::{
+    size, test::TestWindowExt as _, AppContext as _, TestAppContext, VisualTestContext,
+};
 
 use super::*;
 use crate::{
@@ -18,7 +20,7 @@ thread_local! {
 }
 
 pub(super) enum Painted {
-    Card(Place),
+    Card(Bounds<Pixels>, Bounds<Pixels>),
     Text(String, Place, Hsla),
     Icon(&'static str, Place),
     Mark(Place, Tone),
@@ -109,8 +111,8 @@ async fn project_blocks_paint_text_and_marks_on_the_same_grid(cx: &mut TestAppCo
             assert!(
                 trace
                     .iter()
-                    .any(|sample| matches!(sample, Painted::Card(place)
-                if close(*place, at(0., 0.)))),
+                    .any(|sample| matches!(sample, Painted::Card(bounds, _)
+                    if close(point(bounds.origin.x.into(), bounds.origin.y.into()), at(0., 0.)))),
                 "{label} card"
             );
             assert!(
@@ -170,6 +172,67 @@ async fn project_blocks_paint_text_and_marks_on_the_same_grid(cx: &mut TestAppCo
                     if text == "uploads" && close(*place, at(48., 128.)))));
             }
         }
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn a_block_crossing_the_free_area_edge_is_painted_whole(cx: &mut TestAppContext) {
+    let mut map = ProjectMap::default();
+    let places: BTreeMap<_, _> = (0..7)
+        .map(|index| {
+            let thing = Thing::Service(Id::from_u128(index + 1));
+            let block = BlockVisual {
+                label: format!("Block {index}"),
+                ..BlockVisual::default()
+            };
+            map.blocks.insert(thing, block);
+            (
+                thing,
+                BlockPosition {
+                    x: 64.,
+                    y: 64. + 128. * index as f32,
+                },
+            )
+        })
+        .collect();
+    cx.update(kit::init);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let (mut blocks, mut canvas) = ProjectBlocks::canvas();
+    blocks.show(map, &places, &mut canvas).unwrap();
+    let window = cx.add_window(|window, cx| {
+        let mut view = CanvasView::new(canvas, window, cx);
+        view.start_inset(64., 64.);
+        view
+    });
+    let size_of_window = size(px(820.), px(480.));
+    VisualTestContext::from_window(window.into(), cx).simulate_resize(size_of_window);
+    let view = window.root(cx).unwrap();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let header = Bounds::new(point(px(0.), px(16.)), size(px(820.), px(40.)));
+        let tools = Bounds::new(point(px(16.), px(368.)), size(px(32.), px(96.)));
+        view.update(cx, |view, cx| view.set_controls(header, tools, cx));
+        window.render_frame(cx);
+        PAINT.with(|trace| *trace.borrow_mut() = Some(Vec::new()));
+        window.render_frame(cx);
+        let trace = PAINT.with(|trace| trace.borrow_mut().take().unwrap());
+        let view = view.read(cx);
+        let block = blocks.block(Thing::Service(Id::from_u128(5))).unwrap();
+        let expected = view.block_bounds(block).unwrap();
+        let map_top = window.find("overview").bounds().top();
+        assert!(expected.top() < map_top && expected.bottom() > map_top);
+        let (card, mask) = trace
+            .iter()
+            .find_map(|sample| match sample {
+                Painted::Card(card, mask) if (card.top() - expected.top()).abs() <= px(0.6) => {
+                    Some((card, mask))
+                }
+                _ => None,
+            })
+            .expect("the card is painted where the camera placed it");
+        assert_eq!(card.size, expected.size);
+        assert!(mask.contains(&card.origin) && mask.contains(&card.bottom_right()));
     })
     .unwrap();
 }

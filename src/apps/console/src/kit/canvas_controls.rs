@@ -74,13 +74,13 @@ pub(crate) struct Actions {
 }
 
 impl Actions {
-    fn render(self, icons: bool) -> impl IntoElement {
+    fn render(self, icons: bool, cx: &App) -> impl IntoElement {
         let show = self.show_list;
         let add = self.add;
         let view = |label: &'static str, icon, chosen| {
             super::button::button_kind(label, ButtonKind::Quiet)
                 .small()
-                .h(measure::BAR_BUTTON)
+                .h_full()
                 .text_size(measure::DETAIL)
                 .selected(chosen)
                 .accessibility_label(if chosen {
@@ -98,22 +98,31 @@ impl Actions {
         } else {
             ButtonKind::Usual
         };
-        div()
+        let switch = card::surface(cx)
             .id("views")
+            .test_support()
+            .occlude()
             .role(Role::Group)
             .aria_label(self.views)
+            .h(measure::BAR_BUTTON)
             .flex()
             .gap(measure::XS)
             .child(view(self.canvas, IconName::Network, true))
             .child(
                 view(self.list, IconName::List, false)
                     .on_click(move |_, window, cx| show(window, cx)),
-            )
+            );
+        div()
+            .flex()
+            .items_center()
+            .gap(measure::SM)
+            .child(switch)
             .child(
                 super::button::button_kind("add-service", new)
                     .small()
                     .h(measure::BAR_BUTTON)
                     .text_size(measure::DETAIL)
+                    .when(!self.primary, |button| button.bg(hsla(palette(cx).raised)))
                     .when(icons, |button| {
                         button
                             .w(measure::BAR_BUTTON)
@@ -198,7 +207,7 @@ pub(crate) fn viewport(
     let icons = room < if changes.is_some() { 720. } else { 200. };
     let below = changes.is_some() && room < 560.;
     let beside = changes.is_some() && !below;
-    let actions = card::surface(cx)
+    let actions = div()
         .id("canvas-actions")
         .test_support()
         .occlude()
@@ -206,7 +215,7 @@ pub(crate) fn viewport(
             actions.absolute().top_0().right(measure::LG)
         })
         .when(!beside, |actions| actions.mr(measure::LG))
-        .child(actions.render(icons));
+        .child(actions.render(icons, cx));
     let changes = changes.map(|changes| div().w_full().flex().justify_center().child(changes));
     let top = div()
         .absolute()

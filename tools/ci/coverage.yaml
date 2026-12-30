@@ -21171,6 +21171,7 @@ coverage:
           - project_canvas::the_keyboard_and_volume_row_choose_parts_of_a_service
           - project_canvas::find_uses_the_project_parts_the_canvas_already_read
           - canaveral_console::canvas::paint::tests::project_blocks_paint_text_and_marks_on_the_same_grid
+          - canaveral_console::canvas::paint::tests::a_block_crossing_the_free_area_edge_is_painted_whole
           - project_canvas::adding::thirty_blocks_fit_around_canvas_controls
           - project_canvas::adding::a_hundred_blocks_fit_around_canvas_controls
           - project_canvas::adding::closing_the_form_keeps_what_was_typed_and_the_canvas

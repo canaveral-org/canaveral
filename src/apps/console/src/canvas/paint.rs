@@ -448,7 +448,6 @@ pub(super) fn paint(view: &CanvasView, bounds: Bounds<Pixels>, window: &mut Wind
         .collect();
     let on_top = |index: &usize| view.selection.contains(&scene.nodes[*index].id);
     let (upper, lower): (Vec<_>, Vec<_>) = visible.into_iter().partition(on_top);
-    let clipping = view.automatic_area();
     for index in lower.into_iter().chain(upper) {
         let node = &scene.nodes[index];
         let takes_part = view.matches(node.id)
@@ -464,17 +463,15 @@ pub(super) fn paint(view: &CanvasView, bounds: Bounds<Pixels>, window: &mut Wind
             hovered: view.hovered == Some(node.id),
             focused: view.focused,
         };
-        pen.clipped(clipping, |pen| {
-            pen.layer(|pen| pen.node(touch, node, area));
-            // The ports sit on the edge, over it, when they can be of use.
-            pen.layer(|pen| {
-                for dot in 0..node.dots.len() {
-                    let tip = Tip { node: index, dot };
-                    if shows_port(view, tip, keyboard) {
-                        pen.port(view, tip, moved(node.id));
-                    }
+        pen.layer(|pen| pen.node(touch, node, area));
+        // The ports sit on the edge, over it, when they can be of use.
+        pen.layer(|pen| {
+            for dot in 0..node.dots.len() {
+                let tip = Tip { node: index, dot };
+                if shows_port(view, tip, keyboard) {
+                    pen.port(view, tip, moved(node.id));
                 }
-            });
+            }
         });
     }
     pen.colors = &colors;
@@ -563,31 +560,6 @@ struct Pen<'a> {
 }
 
 impl Pen<'_> {
-    fn clipped(&mut self, area: Option<Rect>, draw: impl FnOnce(&mut Pen<'_>)) {
-        let mask = area.map(|area| ContentMask {
-            bounds: self.area(area),
-        });
-        let Pen {
-            window,
-            cx,
-            bounds,
-            camera,
-            colors,
-            scale,
-        } = self;
-        let (cx, bounds, camera, colors, scale) = (*cx, *bounds, *camera, *colors, *scale);
-        window.with_content_mask(mask, |window| {
-            draw(&mut Pen {
-                window,
-                cx,
-                bounds,
-                camera,
-                colors,
-                scale,
-            });
-        });
-    }
-
     /// Everything in one layer is drawn by kind: shadows, areas, paths and
     /// then text. That order suits a block, and one layer is one step in the
     /// window's sorting.
@@ -1021,10 +993,10 @@ impl Pen<'_> {
         }
         let bounds = self.area(area);
         #[cfg(test)]
-        tests::record(tests::Painted::Card(point(
-            bounds.left().into(),
-            bounds.top().into(),
-        )));
+        tests::record(tests::Painted::Card(
+            bounds,
+            self.window.content_mask().bounds,
+        ));
         self.window.paint_quad(quad(
             bounds,
             px(radius),

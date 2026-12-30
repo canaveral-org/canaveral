@@ -234,6 +234,12 @@ async fn canvas_grid(cx: &mut TestAppContext, count: usize) {
                         "{context:?}"
                     );
                     let actions = window.find("canvas-actions").bounds();
+                    let views = window.find("views").bounds();
+                    let new = window.find("add-service").bounds();
+                    assert_eq!(new.left() - views.right(), px(8. * scale), "{context:?}");
+                    assert_eq!(views.top(), new.top(), "{context:?}");
+                    assert_eq!(views.size.height, px(32. * scale), "{context:?}");
+                    assert_eq!(views.size.height, new.size.height, "{context:?}");
                     let bar = window.try_find("canvas-changes").map(|bar| bar.bounds());
                     let map = window.try_find("overview").map(|map| map.bounds());
                     assert_eq!(waiting, bar.is_some(), "{context:?}");
@@ -259,13 +265,8 @@ async fn canvas_grid(cx: &mut TestAppContext, count: usize) {
                     );
 
                     let fitted = view.read(cx);
-                    for shown in fitted.canvas().display_nodes(Zoom::Normal) {
-                        let canaveral_console::canvas::DisplayNode::Block { id, .. } = shown else {
-                            continue;
-                        };
-                        let Some(block) = fitted.visible_block_bounds(id) else {
-                            continue;
-                        };
+                    let chosen = fitted.selection().next();
+                    if let Some(block) = fitted.block_bounds(chosen.unwrap_or(BlockId(0))) {
                         assert!(
                             block.left() >= tools.right() - px(0.5),
                             "{context:?}: {block:?}"
@@ -328,7 +329,10 @@ async fn canvas_grid(cx: &mut TestAppContext, count: usize) {
                         let bar = window.find("canvas-changes").bounds();
                         let actions = window.find("canvas-actions").bounds();
                         assert_eq!(bar.center().x, canvas.center().x);
-                        assert_eq!(actions.size.width, px(210.));
+                        let views = window.find("views").bounds();
+                        let new = window.find("add-service").bounds();
+                        assert_eq!(new.left() - views.right(), px(16.));
+                        assert_eq!(views.size.height, new.size.height);
                         assert_eq!(canvas.right() - actions.right(), px(32.));
                         if second_row {
                             assert!(actions.top() >= bar.bottom());

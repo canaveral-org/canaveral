@@ -390,15 +390,6 @@ impl CanvasView {
         })
     }
 
-    /// What can actually be seen of a block in the window.
-    pub fn visible_block_bounds(&self, id: BlockId) -> Option<Bounds<Pixels>> {
-        let clip = self
-            .automatic_area()
-            .map_or(self.bounds, |area| area.in_window(self.bounds));
-        let shown = self.block_bounds(id)?.intersect(&clip);
-        (!shown.is_empty()).then_some(shown)
-    }
-
     /// The selected blocks, without those in a collapsed group.
     pub fn selection(&self) -> impl Iterator<Item = BlockId> + '_ {
         self.selection
@@ -524,13 +515,6 @@ impl CanvasView {
         }
     }
 
-    pub(super) fn automatic_area(&self) -> Option<Rect> {
-        (self.framing != Framing::Moved && self.controls.is_some()).then(|| {
-            self.free_area(self.viewport(), self.map().map(|map| map.place))
-                .grown(3. * self.camera.text_scale)
-        })
-    }
-
     pub(super) fn viewport(&self) -> Place {
         point(
             f32::from(self.bounds.size.width).max(1.),
@@ -555,7 +539,12 @@ impl CanvasView {
         };
         let camera = if self.start_inset.is_some() {
             let free = self.free_area(self.viewport(), map(aimed).map(|map| map.place));
-            aimed.revealing_with_margin(area, free, 0.)
+            let shown = aimed.project(area);
+            if shown.width > free.width || shown.height > free.height {
+                aimed.fitting(area, free)
+            } else {
+                aimed.revealing_with_margin(area, free, 0.)
+            }
         } else {
             let camera = aimed.revealing(area, self.viewport());
             map(camera).map_or(camera, |map| map.uncover(area, camera))
@@ -1012,9 +1001,6 @@ impl CanvasView {
     /// The port to start a line from at a place in the viewport. From far
     /// away there is none, because a block is too small to be pressed beside it.
     pub(super) fn port_at(&self, at: Place) -> Option<Tip> {
-        if self.automatic_area().is_some_and(|area| !area.contains(at)) {
-            return None;
-        }
         (self.camera.zoom >= paint::NAMELESS)
             .then(|| {
                 self.port_near(at, PORT_REACH, |tip| {
@@ -1047,12 +1033,6 @@ impl CanvasView {
 
     /// The block on top at a place on the canvas.
     pub(super) fn block_at(&self, at: Place) -> Option<usize> {
-        if self
-            .automatic_area()
-            .is_some_and(|area| !area.contains(self.camera.to_view(at)))
-        {
-            return None;
-        }
         let under = |index: &usize| self.scene.nodes[*index].area.contains(at);
         let selected = |index: &usize| self.selection.contains(&self.scene.nodes[*index].id);
         let all = || (0..self.scene.nodes.len()).rev().filter(under);

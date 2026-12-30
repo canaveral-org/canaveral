@@ -260,7 +260,7 @@ fn main() {
             refuse_edit: false,
         })
         .unwrap();
-        (*image.get_pixel(500, 64), *image.get_pixel(500, 66))
+        (*image.get_pixel(500, 48), *image.get_pixel(500, 50))
     };
     let (outer, inner) = edge(Vec::new());
     let (focused_outer, focused_inner) = edge(vec![Step::Focus("Canvas".into())]);
