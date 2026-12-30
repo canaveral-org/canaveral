@@ -526,6 +526,10 @@ pub enum View {
         object: Option<Object>,
         next: Option<LocalVolumeCursor>,
     },
+    LocalVolumeConflict {
+        object: Object,
+        next: Option<LocalVolumeCursor>,
+    },
     VolumeAllocation(Option<crate::VolumeAllocation>),
     VolumeScan {
         object: Option<Object>,
