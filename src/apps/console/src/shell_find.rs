@@ -25,6 +25,9 @@ use crate::{
 
 const CACHE_AGE: Duration = Duration::from_secs(60);
 const QUIET: Duration = Duration::from_millis(240);
+/// Lists that are older than this can miss what was just made. Before Find says
+/// that there is nothing, it reads them again.
+const FRESH: Duration = Duration::from_secs(5);
 
 pub(super) struct FindCache {
     started: std::time::Instant,
@@ -228,6 +231,11 @@ impl<T: Clone + Send + 'static> Read<T> {
         }
     }
 
+    /// What was read before stays until the answer.
+    fn again(&self, cx: &mut Context<SearchIndex>) {
+        self.live.update(cx, |live, cx| live.reload(cx));
+    }
+
     fn items(&self, progress: &mut Progress, cx: &App) -> Rc<[T]> {
         let live = self.live.read(cx);
         match live.state() {
@@ -295,6 +303,13 @@ impl Workloads {
                 cx,
             ),
         }
+    }
+
+    fn again(&self, cx: &mut Context<SearchIndex>) {
+        self.services.again(cx);
+        self.databases.again(cx);
+        self.volumes.again(cx);
+        self.vms.again(cx);
     }
 
     fn append(
@@ -392,6 +407,16 @@ impl Directory {
         }
     }
 
+    fn again(&self, cx: &mut Context<SearchIndex>) {
+        self.organisations.again(cx);
+        self.projects.values().for_each(|read| read.again(cx));
+        self.workloads.values().for_each(|read| read.again(cx));
+        self.apps.values().for_each(|read| read.again(cx));
+        if let Some(nodes) = &self.nodes {
+            nodes.again(cx);
+        }
+    }
+
     fn rows(&self, cx: &App) -> (Vec<ResultRow>, Progress) {
         let mut progress = Progress::default();
         let mut rows = Vec::new();
@@ -456,6 +481,7 @@ pub(super) struct SearchIndex {
     audience: Audience,
     account: Option<(Id, u64)>,
     failed: bool,
+    read_at: std::time::Instant,
     _session: Subscription,
 }
 
@@ -469,6 +495,7 @@ impl SearchIndex {
             audience,
             account: session.read(cx).confirmed_sign_in(),
             failed: false,
+            read_at: cx.background_executor().now(),
             _session: subscription,
         };
         index.read(cx);
@@ -488,6 +515,20 @@ impl SearchIndex {
             self.audience = audience;
         }
         self.read(cx);
+    }
+
+    fn is_old(&self, cx: &App) -> bool {
+        let now = cx.background_executor().now();
+        self.directory.is_some() && now.duration_since(self.read_at) >= FRESH
+    }
+
+    fn read_again(&mut self, cx: &mut Context<Self>) {
+        self.read_at = cx.background_executor().now();
+        self.failed = false;
+        if let Some(directory) = &self.directory {
+            directory.again(cx);
+        }
+        cx.notify();
     }
 
     fn read(&mut self, cx: &mut Context<Self>) {
@@ -512,6 +553,8 @@ struct Find {
     said: String,
     active: String,
     pause: Option<Task<()>>,
+    /// The words that were typed last meet lists that can miss something.
+    doubts: bool,
     _index_changed: Subscription,
 }
 
@@ -535,6 +578,7 @@ impl Find {
             said: String::new(),
             active: String::new(),
             pause: None,
+            doubts: false,
             _index_changed: index_changed,
         };
         find.announce_soon(cx);
@@ -569,6 +613,7 @@ impl Find {
         self.scroll.scroll_to_item(0);
         self.said.clear();
         self.active.clear();
+        self.doubts = self.index.read(cx).is_old(cx);
         self.announce_soon(cx);
         cx.notify();
     }
@@ -577,8 +622,17 @@ impl Find {
         self.pause = Some(cx.spawn(async move |find, cx| {
             cx.background_executor().timer(QUIET).await;
             let _ = find.update(cx, |find, cx| {
-                let (groups, _) = find.matches(cx);
-                let said = words::results(groups.iter().map(|(_, rows)| rows.len()).sum());
+                let (groups, progress) = find.matches(cx);
+                let count = groups.iter().map(|(_, rows)| rows.len()).sum();
+                let doubts = std::mem::take(&mut find.doubts);
+                if count == 0 && (doubts || progress.reading) {
+                    if doubts {
+                        find.index.update(cx, SearchIndex::read_again);
+                    }
+                    // The answers come here again.
+                    return;
+                }
+                let said = words::results(count);
                 if said != find.said {
                     find.said = said;
                     cx.notify();
@@ -719,8 +773,9 @@ impl Render for Find {
                 let _ = find.update(cx, |find, cx| find.field.focus(window, cx));
             });
         }
-        let (groups, progress) = self.matches(cx);
+        let (groups, mut progress) = self.matches(cx);
         let count: usize = groups.iter().map(|(_, items)| items.len()).sum();
+        progress.reading |= self.doubts && count == 0;
         let mut rows: Vec<AnyElement> = Vec::new();
         let selected = groups
             .iter()

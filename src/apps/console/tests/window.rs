@@ -1523,6 +1523,82 @@ async fn find_reads_once_for_a_minute_and_reopens_with_cached_results(cx: &mut T
 }
 
 #[gpui_kit::test]
+async fn find_reads_again_before_it_says_that_nothing_is_there(cx: &mut TestAppContext) {
+    use canaveral_sdk::testing::FakeResponse;
+    use serde_json::json;
+    use std::{
+        sync::{
+            atomic::{AtomicBool, Ordering},
+            Arc,
+        },
+        time::Duration,
+    };
+    let fixture = Fixture::signed_in();
+    fixture.answer_operator();
+    fixture.answer_organisations();
+    fixture.api.reply_by("listProjects", |_| {
+        FakeResponse::new(200, common::projects())
+    });
+    let made = Arc::new(AtomicBool::new(false));
+    let exists = made.clone();
+    fixture.api.reply_by("listServices", move |request| {
+        let mut items = vec![common::api_service()];
+        if exists.load(Ordering::SeqCst) {
+            let mut service = common::api_service();
+            service["id"] = json!("2c000000-0000-4000-8000-000000000099");
+            service["spec"]["name"] = json!("just-made");
+            items.push(service);
+        }
+        items.retain(|_| request.path.contains(common::PROJECT));
+        FakeResponse::new(200, json!({ "items": items, "nextCursor": null }))
+    });
+    for list in ["listDatabases", "listVolumes", "listVms", "listNodes"] {
+        fixture.api.reply_by(list, |_| {
+            FakeResponse::new(200, json!({ "items": [], "nextCursor": null }))
+        });
+    }
+    fixture.api.reply_by("listShownApps", |_| {
+        FakeResponse::new(200, common::no_apps(&[]))
+    });
+    let (window, _) = common::open(cx, fixture.connection()).await;
+    settle(cx);
+    let count = || {
+        common::operations(&fixture)
+            .iter()
+            .filter(|op| *op == "listServices")
+            .count()
+    };
+    let pause = |cx: &mut TestAppContext, time| {
+        cx.executor().advance_clock(Duration::from_millis(time));
+        settle(cx);
+    };
+    common::press(cx, window, &["secondary-k", "escape"]);
+    let first = count();
+
+    // Another person, or this one, makes a service a moment later.
+    made.store(true, Ordering::SeqCst);
+    pause(cx, 6_000);
+    common::press(cx, window, &["secondary-k"]);
+    pause(cx, 300);
+    assert_eq!(count(), first, "opening it reads nothing twice");
+    type_find(cx, window, "just-made");
+    let tree = common::spoken(cx, window);
+    assert!(tree.contains(text::frame::READING), "{tree}");
+    assert!(!tree.contains(text::frame::NO_RESULTS), "{tree}");
+    pause(cx, 300);
+    let again = count();
+    assert!(again > first, "it looks again");
+    assert!(common::spoken(cx, window).contains("just-made, Example Website, Service"));
+
+    // The lists are new now, so other words are answered from them.
+    common::press(cx, window, &["secondary-a"]);
+    type_find(cx, window, "no-such-thing");
+    pause(cx, 300);
+    assert!(common::spoken(cx, window).contains(text::frame::NO_RESULTS));
+    assert_eq!(count(), again);
+}
+
+#[gpui_kit::test]
 async fn service_logs_keep_the_service_heading_at_both_heights(cx: &mut TestAppContext) {
     use canaveral_sdk::testing::FakeResponse;
     use gpui_kit::{px, size};
