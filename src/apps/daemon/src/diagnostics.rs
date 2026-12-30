@@ -10,7 +10,7 @@ use axum::{
 };
 use canaveral_domain::{
     operator_decision, Action, Actor, ControlSetConfirmation, ErrorCode, JoinMaterial, NodeState,
-    QueryKind, StorageResult, Store, View,
+    QueryKind, Resource, StorageResult, Store, View,
 };
 use canaveral_store::{
     replication::{
@@ -40,8 +40,34 @@ type Membership<S> = Arc<
         > + Send
         + Sync,
 >;
+pub const CONTAINER_RENEWAL_REQUIRES_REPLICATION: &str =
+    "Container placement requires replicated control.";
+pub const CONTAINER_RENEWAL_DISABLED: &str = "Ordinary renewal is disabled on the control leader. Running work ends when its leases expire. Enable ordinary_renewal on the control voters.";
+
+pub fn container_renewal_problem(
+    status: canaveral_store::replication::OrdinaryRenewalStatus,
+) -> Option<(&'static str, &'static str)> {
+    use canaveral_store::replication::OrdinaryRenewalStatus::*;
+    match status {
+        Enabled => None,
+        Disabled => Some(("ordinary_renewal_disabled", CONTAINER_RENEWAL_DISABLED)),
+        RequiresReplication => Some(("ordinary_renewal_requires_replication", CONTAINER_RENEWAL_REQUIRES_REPLICATION)),
+        WaitingForVoters => Some(("ordinary_renewal_waiting_for_voters", "Ordinary renewal is waiting for control voters. The first activation needs every voter, and continued renewal needs an enabled majority.")),
+    }
+}
+
+pub fn renewal_problem_message(reason: &str, message: &str, leader: Option<Uuid>) -> String {
+    if let Some(leader) = leader.filter(|_| reason == "ordinary_renewal_disabled") {
+        format!("Ordinary renewal is disabled on control machine {leader}. Running work ends when its leases expire unless an enabled voter takes over.")
+    } else {
+        message.to_owned()
+    }
+}
+
 /// Local context supplied by the control process, separate from replicated state.
 pub struct Diagnostics<S> {
+    pub container_renewal:
+        Option<Probe<S, Option<canaveral_store::replication::LeaderOrdinaryRenewal>>>,
     pub node_id: Uuid,
     pub incarnation: u64,
     pub acme_directory: crate::acme::Directory,
@@ -77,6 +103,7 @@ impl Diagnostics<SqliteStore> {
         incarnation: u64,
     ) -> Self {
         Self {
+            container_renewal: Some(|store| Box::pin(store.leader_ordinary_renewal_report())),
             node_id: store.identity().node_id,
             incarnation,
             acme_directory: crate::acme::Directory::default(),
@@ -358,6 +385,17 @@ pub(crate) async fn membership<S: Store>(
                         "Container services or VMs would stop while {machine} leads, because the other machines do not know its address. A control node needs one while they run. Announce it with an UpdateEndpoints change, or with control-request --enrolment-address for a node that the cluster has not admitted yet."
                     ),
                 })
+            } else if let Some(voter) = refusal.renewal_voter {
+                let found = state
+                    .read(Actor::Internal, QueryKind::LocalNode { node_id: voter })
+                    .await;
+                let machine = match found.map(|node| node.value) {
+                    Ok(View::Resource(Resource::Node(node))) => format!("{} ({voter})", node.name),
+                    _ => voter.to_string(),
+                };
+                ApiError::from(refusal.code).with_detail(format!(
+                    "Control voter {machine} did not report its renewal mode. Upgrade it if it runs an older release. Start it if it is stopped and make sure it is reachable, then retry."
+                ))
             } else if let Some(slow) = refusal.slow {
                 ApiError::from(refusal.code).with_detail(format!(
                     "{} takes {} ms to store a change, and with {} ms or more it cannot vote. If it was unreachable a moment ago, try again in two minutes. Otherwise give it a faster disk or connection, or choose another machine.",

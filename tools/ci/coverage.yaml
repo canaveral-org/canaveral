@@ -320,6 +320,90 @@ coverage:
         tests:
           - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_stops_when_its_control_grants_end
   - capabilities:
+      - feature:container-renewal-disabled-diagnostics
+      - trait:ConsensusGate.ordinary_renewal_enabled
+      - membership-op:leader_ordinary_renewal
+      - membership-op:leader_ordinary_renewal_report
+      - state:PermanentConditionType.RenewalUnavailable
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald::api::container::output::tests::service_show_explains_disabled_container_renewal
+          - canaverald::api::container::output::tests::a_running_service_names_the_leader_that_disabled_renewal
+          - canaverald::api::container::output::tests::a_service_replacing_running_copies_keeps_its_renewal_warning
+          - canaverald::api::container::output::tests::service_show_uses_the_leader_mode_without_hiding_capacity
+          - canaverald-bin::node_enrolment::control::tests::container_renewal_refusal_names_the_disabled_setting
+          - canaverald-bin::node_enrolment::control::renewal_replication_tests::disabled_voter_applies_renewal_and_refuses_heartbeat_authority
+          - canaverald-bin::node_enrolment::control::renewal_replication_tests::container_voters::automatic_container_lease_survives_follower_and_leader_outages
+          - canaverald-bin::node_enrolment::member::tests::vm_placement_retries_a_follower_or_lost_reply_but_preserves_a_refusal
+          - canaverald-bin::local_status::tests::container_renewal_refusal_on_a_host_expires
+          - canaveral-bin::cli::permanent::tests::text_status_shows_the_container_renewal_setting_to_change
+          - canaveral-bin::cli::permanent::tests::text_status_explains_renewal_while_work_is_running_or_waiting
+          - canaverald-bin::local_status::tests::local_status_reports_loss_timing_only_from_a_live_report
+  - capabilities:
+      - trait:ConsensusGate.automatic_ordinary_renewal
+      - trait:ConsensusGate.ordinary_renewal_opted_out
+      - trait:ConsensusGate.requires_membership_seal
+      - trait:ConsensusGate.allows_unpinned_membership
+      - renewal-op:automatic_ordinary_renewal_ready
+      - membership-error:RenewalLeaderOff
+      - membership-error:RenewalVoterModeUnknown
+      - membership-error:RenewalPromisesDraining
+      - error:renewal_leader_off
+      - error:renewal_voter_mode_unknown
+      - error:renewal_promises_draining
+      - feature:automatic-renewal-waits-for-the-current-voters
+      - feature:disabled-renewal-finishes-a-sealed-transition
+      - feature:disabled-renewal-drains-existing-promises
+    checks:
+      - job: core/foundation
+        tests:
+          - durable::mixed_renewal_modes_order_012
+          - durable::mixed_renewal_modes_order_021
+          - durable::mixed_renewal_modes_order_102
+          - durable::mixed_renewal_modes_order_120
+          - durable::mixed_renewal_modes_order_201
+          - durable::mixed_renewal_modes_order_210
+          - durable::an_ordinary_rollout_write_has_the_same_limit_without_a_probe
+          - durable::rollout_retries_only_the_slow_voter_prepare_refusal
+          - canaverald::api::container::output::tests::service_show_explains_standalone_control_and_the_automatic_rollout
+      - job: core/foundation-store
+        tests:
+          - canaveral_store::replication::tests::membership_seals::renewal_off_nodes_finish_an_already_committed_sealed_transition
+          - canaveral_store::replication::tests::membership_seals::unsealed_promotion_refusals_do_not_append_a_membership_intent
+          - canaveral_store::replication::tests::membership_seals::unsealed_removal_is_refused_before_storing_an_intent_with_old_voters
+          - canaveral_store::replication::tests::automatic_renewal::renewal_starts_with_every_voter_and_keeps_quorum_after_restarts
+          - canaveral_store::replication::tests::automatic_renewal::renewal_witness_survives_reopen_but_does_not_follow_a_file_copy
+          - canaveral_store::replication::activation::tests::database_identity_accepts_a_remount_without_accepting_a_copy
+          - canaveral_store::replication::tests::automatic_renewal::renewal_replaces_an_unreadable_witness_while_its_leader_is_live
+          - canaveral_store::replication::tests::automatic_renewal::renewal_witnesses_survive_removing_or_replacing_a_dead_voter
+          - canaveral_store::replication::tests::automatic_renewal::a_slow_renewal_witness_does_not_block_writes_during_demotion
+          - canaveral_store::replication::tests::automatic_renewal::witness_copy_failure_only_blocks_first_activation
+          - canaveral_store::replication::tests::automatic_renewal::membership_and_witness_reads_do_not_wait_for_the_sqlite_writer
+          - canaveral_store::replication::tests::automatic_renewal::renewal_opt_out_hands_over_once_and_remains_eligible_as_a_fallback
+          - canaveral_store::replication::tests::automatic_renewal::normal_renewal_handover_accepts_a_write_within_one_second
+          - canaveral_store::replication::tests::automatic_renewal::all_off_failover_accepts_a_write_without_a_handoff_delay
+          - canaveral_store::replication::tests::automatic_renewal::sole_off_voter_restarts_without_a_handoff_delay
+          - canaveral_store::replication::tests::automatic_renewal::an_active_leader_can_report_ready_while_its_own_witness_is_locked
+          - canaveral_store::database::writer_hold_tests::slow_writer_reports_are_rate_limited_per_stage
+          - canaveral_store::database::writer_hold_tests::sqlite_writer_profiling_counts_commits_and_excludes_rollbacks
+          - canaveral_store::replication::tests::loss_inventory::promises::restarted_voter_requires_a_seal_until_its_bound_hold_drains
+  - capabilities:
+      - feature:ordinary-renewal-on-by-default
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::config::compose::tests::unset_renewal_follows_replication_and_configured_enrolment
+          - durable::implicit_renewal_allows_startup_without_a_bound_enrolment_listener
+          - durable::serve_refuses_ordinary_renewal_without_the_control_store_and_listener
+          - durable::three_daemons_grow_and_fence_lost_quorum
+          - durable::mixed_renewal_modes_order_012
+          - durable::mixed_renewal_modes_order_021
+          - durable::mixed_renewal_modes_order_102
+          - durable::mixed_renewal_modes_order_120
+          - durable::mixed_renewal_modes_order_201
+          - durable::mixed_renewal_modes_order_210
+  - capabilities:
       - feature:containerd-task-stdio
     checks:
       - job: core/host-executor-native
@@ -3826,6 +3910,7 @@ coverage:
     checks:
       - job: core/foundation-store
         tests:
+          - canaveral_store::replication::tests::liveness::a_joint_replacement_can_finish_with_its_overlapping_majorities
           - canaveral_store::replication::tests::liveness::membership_transitions_stay_live_under_random_faults
           - canaveral_store::replication::tests::liveness::a_restart_waits_out_a_stopped_nodes_timed_transport_hold
           - canaveral_store::replication::tests::liveness::a_stalled_run_ends_its_process_with_its_progress
@@ -20214,6 +20299,10 @@ coverage:
           - canaverald-bin::node_enrolment::ingress::tunnel_node::tests::one_missed_executor_reply_preserves_only_a_recent_observation
           - canaverald-bin::node_enrolment::ingress::tunnel_node::tests::tunnel_capability_survives_slow_and_unanswered_voters
           - canaverald-bin::node_enrolment::executor::tunnel::tests::a_connector_restarts_for_a_new_token_on_the_same_tunnel
+          - canaverald-bin::node_enrolment::executor::tunnel::tests::connector_initialization_retries_until_the_executor_can_open_it
+          - canaverald-bin::node_enrolment::executor::tunnel::tests::renewed_connector_restarts_only_after_pending_cleanup_succeeds
+          - canaverald-bin::node_enrolment::executor::tunnel::tests::a_withdrawal_received_during_cleanup_prevents_the_queued_restart
+          - canaverald-bin::node_enrolment::executor::tunnel::tests::withdrawing_a_grant_bypasses_the_cleanup_retry_delay
           - canaverald-bin::node_enrolment::executor::socket::tests::unavailable_tunnel_startup_keeps_the_executor_socket_serving
           - canaverald::tunnel::connector::tests::occupied_metrics_port_is_reported_and_triggers_unit_cleanup
           - canaverald::tunnel::connector::tests::install_finishes_a_private_directory_left_by_an_interruption
@@ -20609,6 +20698,19 @@ coverage:
     checks:
       - job: core/microvm-native
         tests: [durable::microvm_host::a_worker_runs_queued_microvms_and_leaves_nothing_behind, durable::microvm_host::a_worker_ends_what_it_can_never_start_and_stops_after_a_new_join]
+  - capabilities:
+      - feature:ephemeral-polling-with-several-controls
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::control::renewal_replication_tests::sandbox_polls::a_sandbox_worker_with_a_follower_first_offers_to_every_control
+          - canaverald-bin::node_enrolment::control::renewal_replication_tests::sandbox_polls::a_healthy_follower_cannot_schedule_sandboxes
+          - canaverald-bin::node_enrolment::microvm::tests::a_report_waits_for_the_leaders_previous_poll
+          - canaverald-bin::node_enrolment::microvm::tests::a_hung_controls_queued_report_uses_one_turn_deadline
+          - canaverald-bin::node_enrolment::microvm::tests::a_hung_control_does_not_block_a_plain_report_to_an_older_leader
+          - canaverald-bin::node_enrolment::simulators::tests::simulator_lines_follow_voters_across_address_failure_and_removal
+      - job: core/microvm-native
+        tests: [durable::microvm_host::a_person_runs_one_command_in_a_microvm]
   - capabilities:
       - cli:environment run
       - trait:TargetConnector.reaches

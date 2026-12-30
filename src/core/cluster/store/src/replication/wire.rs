@@ -32,6 +32,12 @@ pub(super) enum Request {
     },
     Append(AppendEntriesRequest<Types>, bool),
     Barrier,
+    RenewalStatus,
+    RenewalMode,
+    RememberRenewalActivation {
+        term: u64,
+        membership: super::Revision,
+    },
     Progress,
     ActiveLeafPin,
     Propose(Command),
@@ -82,6 +88,9 @@ impl Request {
             Self::Vote { .. }
             | Self::Append(..)
             | Self::Barrier
+            | Self::RenewalStatus
+            | Self::RenewalMode
+            | Self::RememberRenewalActivation { .. }
             | Self::Progress
             | Self::ActiveLeafPin
             | Self::Propose(_)
@@ -99,6 +108,12 @@ pub(super) enum Response {
     Vote(VoteResponse<Types>),
     Append(StreamAppendResult<Types>, Option<LogId>),
     Boundary(LogId),
+    RenewalStatus {
+        boundary: LogId,
+        status: super::OrdinaryRenewalStatus,
+    },
+    RenewalMode(super::RenewalMode),
+    RenewalActivationRemembered,
     Progress(Option<LogId>),
     ActiveLeafPin(Option<Vec<u8>>),
     Outcome(Outcome),

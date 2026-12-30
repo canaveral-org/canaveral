@@ -79,6 +79,19 @@ impl Connector {
         self.status.subscribe()
     }
 
+    /// Also detects a supervisor that exited before publishing its last status.
+    pub fn supervision_status(&self) -> Status {
+        if self
+            .running
+            .as_ref()
+            .is_some_and(|run| run.task.is_finished())
+        {
+            Status::CleanupPending
+        } else {
+            *self.status.borrow()
+        }
+    }
+
     /// The new token is installed only after the previous instance has
     /// stopped. A timed-out stop keeps its task so a later call can join it.
     pub async fn start(&mut self, token: ConnectorToken, deadline: Instant) -> io::Result<()> {
@@ -87,6 +100,9 @@ impl Connector {
             return Err(io::ErrorKind::TimedOut.into());
         }
         let token = self.driver.write_token(&token)?;
+        if Instant::now() >= deadline {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
         let (stop, requested) = watch::channel(false);
         let status = self.status.clone();
         status.send_replace(Status::Connecting);

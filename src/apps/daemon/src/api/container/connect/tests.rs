@@ -167,6 +167,7 @@ fn diagnostics(
     journal: Arc<crate::client_history::Journal>,
 ) -> Diagnostics<Access> {
     Diagnostics {
+        container_renewal: None,
         incarnation: 1,
         hostname_resolver: Arc::new(crate::api::hostname::SystemResolver),
         tunnel_credentials: None,

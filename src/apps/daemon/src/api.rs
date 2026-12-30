@@ -1335,7 +1335,12 @@ async fn get<S: Store>(
         Err(value) => *value,
     };
     match value {
-        View::Resource(resource) => {
+        View::Resource(mut resource) => {
+            if let Resource::Permanent(vm) = &mut resource {
+                if vm.spec.cluster_vm() {
+                    container::output::explain_renewal(state, vm).await;
+                }
+            }
             timed_resource_response(state, StatusCode::OK, resource, None, offers).await
         }
         View::ShownApps(apps) => Ok(Json(apps).into_response()),

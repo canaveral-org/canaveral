@@ -187,7 +187,9 @@ impl Served {
             self.daemon.account,
             queue,
             #[cfg(target_os = "linux")]
-            super::tunnel::Local::open(self.daemon.account),
+            async move {
+                Some(super::tunnel::Local::open(self.daemon.account).await)
+            },
         ))))
     }
 }

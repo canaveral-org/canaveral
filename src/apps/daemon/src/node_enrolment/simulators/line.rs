@@ -6,6 +6,8 @@ use canaveral_capability::{Advertisement, Operation, Reply as Outcome, Request a
 use canaveral_mobile_control::SimulatorControl;
 use canaverald::capability_lines::{contract_error, Answer, Ask, Carrier, DISPLAY_FRAME_BYTES};
 use std::{
+    collections::BTreeSet,
+    future::Future,
     path::PathBuf,
     sync::{Mutex, PoisonError},
 };
@@ -173,29 +175,103 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// The worker's end: opens the line again whenever it breaks, until it is dropped.
 /// What a borrower started, such as a recording, outlasts a line.
 pub(super) async fn hold(state_dir: PathBuf, subject: SubjectId, host: Arc<Host>, lease: Uuid) {
-    let mut known = String::new();
-    let mut found = None;
+    let mut tasks = JoinSet::new();
+    let mut lines = BTreeMap::new();
+    let mut control = None;
     loop {
-        let held = async {
-            if found.is_none() {
-                let opened = Arc::clone(&host);
-                let control = blocking(move || opened.control(lease)).await?;
-                let control = control.map_err(|error| Failure::Startup(error.message))?;
-                found = Some(Arc::new(control));
-            }
-            let control = found.clone().ok_or_else(crypto_error)?;
+        let refreshed = async {
             let state = MemberState::read(&state_dir)?.ok_or_else(crypto_error)?;
-            let stream = open(&state, subject, lease).await?;
-            carry(stream, control, Arc::clone(&host), lease).await
-        };
-        if let Err(error) = held.await {
-            let error = error.to_string();
-            if error != known {
-                tracing::debug!(%lease, error, "a borrowed simulator cannot be controlled yet");
-                known = error;
+            if control.is_none() {
+                let opened = Arc::clone(&host);
+                let opened = blocking(move || opened.control(lease)).await?;
+                control = Some(Arc::new(
+                    opened.map_err(|error| Failure::Startup(error.message))?,
+                ));
             }
+            let control = control.as_ref().ok_or_else(crypto_error)?;
+            while tasks.try_join_next().is_some() {}
+            // A second line to the same voter would replace the first.
+            let first: BTreeSet<_> = state
+                .for_each_voter()
+                .into_iter()
+                .filter_map(|voter| voter.endpoints().first().copied())
+                .collect();
+            lines.retain(|endpoint, _| first.contains(endpoint));
+            for endpoint in first {
+                lines.entry(endpoint).or_insert_with(|| {
+                    let (close, closed) = oneshot::channel();
+                    tasks.spawn(hold_endpoint(
+                        state_dir.clone(),
+                        subject,
+                        Arc::clone(control),
+                        Arc::clone(&host),
+                        lease,
+                        endpoint,
+                        closed,
+                    ));
+                    close
+                });
+            }
+            Ok::<(), Failure>(())
+        };
+        if let Err(error) = refreshed.await {
+            tracing::debug!(%lease, %error, "a borrowed simulator cannot be controlled yet");
         }
         sleep(RETRY).await;
+    }
+}
+
+async fn hold_endpoint(
+    state_dir: PathBuf,
+    subject: SubjectId,
+    control: Arc<SimulatorControl>,
+    host: Arc<Host>,
+    lease: Uuid,
+    endpoint: SocketAddr,
+    mut closed: oneshot::Receiver<()>,
+) {
+    let mut known = None;
+    loop {
+        let connecting = async {
+            let state = MemberState::read(&state_dir)?.ok_or_else(crypto_error)?;
+            let voter = state
+                .for_each_voter()
+                .into_iter()
+                .find(|voter| voter.endpoints().first() == Some(&endpoint))
+                .ok_or_else(crypto_error)?;
+            open(&voter, subject, lease).await
+        };
+        let stream = tokio::select! {
+            _ = &mut closed => return,
+            stream = connecting => stream,
+        };
+        let result = match stream {
+            Ok(stream) => {
+                let mut stopping = false;
+                let stop = async {
+                    let _ = (&mut closed).await;
+                    stopping = true;
+                };
+                let result =
+                    carry_until(stream, Arc::clone(&control), Arc::clone(&host), lease, stop).await;
+                if stopping {
+                    return;
+                }
+                result
+            }
+            Err(error) => Err(error),
+        };
+        let error = result.err().map(|error| error.to_string());
+        if error != known {
+            if let Some(error) = &error {
+                tracing::debug!(%lease, %endpoint, %error, "a borrowed simulator cannot be controlled yet");
+            }
+            known = error;
+        }
+        tokio::select! {
+            _ = &mut closed => return,
+            () = sleep(RETRY) => {}
+        }
     }
 }
 
@@ -205,7 +281,8 @@ async fn open(
     lease: Uuid,
 ) -> Result<impl AsyncRead + AsyncWrite + Unpin, Failure> {
     let opened = async {
-        let mut stream = super::super::member::connect_as(state, subject).await?;
+        let mut stream =
+            super::super::member::connect_as(state, subject, state.endpoints()).await?;
         let offer: Advertisement = SimulatorControl::advertisement();
         let request = Request::SimulatorLineV1 { lease, offer };
         write_frame(&mut stream, &request, REQUEST_LIMIT).await?;
@@ -306,11 +383,22 @@ impl Simulator {
 }
 
 /// Answers what comes over one line until it breaks. Then nothing stays held down.
+#[cfg(test)]
 pub(super) async fn carry(
     stream: impl AsyncRead + AsyncWrite + Unpin,
     control: Arc<SimulatorControl>,
     host: Arc<Host>,
     lease: Uuid,
+) -> Result<(), Failure> {
+    carry_until(stream, control, host, lease, std::future::pending()).await
+}
+
+async fn carry_until(
+    stream: impl AsyncRead + AsyncWrite + Unpin,
+    control: Arc<SimulatorControl>,
+    host: Arc<Host>,
+    lease: Uuid,
+    closed: impl Future<Output = ()>,
 ) -> Result<(), Failure> {
     let simulator = Arc::new(Simulator {
         control,
@@ -323,6 +411,7 @@ pub(super) async fn carry(
     let slots = Arc::new(Semaphore::new(PARALLEL));
     // Calls still running when the line breaks end with it.
     let mut running = JoinSet::new();
+    let channels = Arc::new(Mutex::new(BTreeSet::new()));
     let asks = async {
         loop {
             let down: Down = timeout(SILENT, read_frame(&mut read, MESSAGE))
@@ -331,9 +420,22 @@ pub(super) async fn carry(
             while running.try_join_next().is_some() {}
             let slot = Arc::clone(&slots).acquire_owned().await;
             let (simulator, answers) = (Arc::clone(&simulator), answers.clone());
+            let channels = Arc::clone(&channels);
             running.spawn(async move {
                 let _slot = slot;
-                let _ = answers.send(simulator.answer(down).await).await;
+                let release = match &down {
+                    Down::Call { channel, .. } => {
+                        lock(&channels).insert(*channel);
+                        None
+                    }
+                    Down::Release { channel, .. } => Some(*channel),
+                    _ => None,
+                };
+                let answer = simulator.answer(down).await;
+                if let Some(channel) = release {
+                    lock(&channels).remove(&channel);
+                }
+                let _ = answers.send(answer).await;
             });
         }
     };
@@ -360,8 +462,15 @@ pub(super) async fn carry(
     let ended = tokio::select! {
         ended = asks => ended,
         ended = replies => ended,
+        () = closed => Ok(()),
     };
     running.shutdown().await;
-    let _ = timeout(SILENT, simulator.control.release_all()).await;
+    let channels = std::mem::take(&mut *lock(&channels));
+    let _ = timeout(SILENT, async {
+        for channel in channels {
+            simulator.control.release(channel).await;
+        }
+    })
+    .await;
     ended
 }

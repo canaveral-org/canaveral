@@ -575,7 +575,7 @@ fn check_append(
                 raft::Payload::Normal(raft::Prepared::MembershipIntent(_))
             )
         }))
-        && !super::renewal::lease_aware(db)
+        && !super::renewal::allows_unpinned_membership(db)
         && super::renewal::roster_pinned(tx)?)
         || gate.check(GateRequest::Append {
             leader,

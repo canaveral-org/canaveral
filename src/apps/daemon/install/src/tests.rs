@@ -1866,6 +1866,8 @@ fn managed_bootstrap_validates_and_writes_renewal_and_loss_policy() {
         },
         ..Deployment::default()
     };
+    deployment.validate().unwrap();
+    deployment.network.ordinary_renewal = Some(false);
     assert!(deployment.validate().is_err());
     deployment.network.ordinary_renewal = Some(true);
     deployment.validate().unwrap();
