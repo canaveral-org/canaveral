@@ -490,20 +490,67 @@ pub fn more(
     enabled: bool,
     entries: Vec<(String, OnSelect)>,
 ) -> impl IntoElement {
+    more_entries(
+        id,
+        name,
+        enabled,
+        entries
+            .into_iter()
+            .map(|(label, action)| {
+                (
+                    MenuEntry {
+                        label,
+                        unavailable: None,
+                        danger: false,
+                    },
+                    action,
+                )
+            })
+            .collect(),
+    )
+}
+
+pub(crate) fn more_entries(
+    id: impl Into<ElementId>,
+    name: String,
+    enabled: bool,
+    entries: Vec<(MenuEntry, OnSelect)>,
+) -> impl IntoElement {
+    action_entries(
+        Button::new(id).ghost().icon(IconName::Ellipsis),
+        name,
+        enabled,
+        entries,
+    )
+}
+
+pub(crate) fn labelled_menu(
+    id: impl Into<ElementId>,
+    label: &'static str,
+    name: String,
+    enabled: bool,
+    entries: Vec<(MenuEntry, OnSelect)>,
+) -> impl IntoElement {
+    action_entries(Button::new(id).label(label), name, enabled, entries)
+}
+
+fn action_entries(
+    trigger: Button,
+    name: String,
+    enabled: bool,
+    entries: Vec<(MenuEntry, OnSelect)>,
+) -> impl IntoElement {
     let title = name.clone();
-    Button::new(id)
-        .ghost()
-        .icon(IconName::Ellipsis)
+    trigger
         .accessibility_label(name)
         .disabled(!enabled)
         .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
             entries.iter().fold(
                 menu.accessibility_label(title.clone()),
-                |menu, (label, on_select)| {
+                |menu, (entry, on_select)| {
                     let on_select = on_select.clone();
                     menu.item(
-                        PopupMenuItem::new(label.clone())
-                            .on_click(move |_, window, cx| on_select(window, cx)),
+                        item(entry.clone()).on_click(move |_, window, cx| on_select(window, cx)),
                     )
                 },
             )

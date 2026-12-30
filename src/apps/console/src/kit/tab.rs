@@ -1,11 +1,12 @@
 //! One appearance for each tab of a page or panel.
 
 use gpui_kit::{
-    base::ObservedElement, div, App, Div, FocusHandle, InteractiveElement as _, ParentElement as _,
-    Role, Stateful, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
+    base::ObservedElement, component::ActiveTheme as _, div, App, Div, FocusHandle,
+    InteractiveElement as _, ParentElement as _, Role, Stateful, StatefulInteractiveElement as _,
+    Styled as _, TestSupportExt as _,
 };
 
-use super::{colors, look::hsla, measure, palette};
+use super::{colors, measure};
 
 #[derive(Clone, Copy)]
 pub enum TabSpace {
@@ -21,7 +22,7 @@ pub(super) fn tab(
     cx: &App,
 ) -> ObservedElement<Stateful<Div>> {
     let colors = colors(cx);
-    let hover = hsla(palette(cx).hover);
+    let ring = cx.theme().ring;
     div()
         .id(label)
         .test_support()
@@ -35,15 +36,23 @@ pub(super) fn tab(
             TabSpace::Standard => measure::XS,
             TabSpace::Compact => measure::EDGE_INSET,
         })
-        .border_b_2()
-        .border_color(if current {
-            colors.ink
-        } else {
-            gpui_kit::transparent_black()
+        .relative()
+        .border_1()
+        .border_color(gpui_kit::transparent_black())
+        .text_size(match space {
+            TabSpace::Standard => measure::BODY,
+            TabSpace::Compact => measure::DETAIL,
         })
-        .text_size(measure::BODY)
         .text_color(if current { colors.ink } else { colors.quiet })
-        .focus_visible(|style| style.bg(hover).border_color(colors.strong))
-        .hover(|style| style.bg(hover))
+        .focus_visible(move |style| style.border_color(ring))
         .child(label)
+        .children(current.then(|| {
+            div()
+                .absolute()
+                .bottom_0()
+                .left_0()
+                .right_0()
+                .h(measure::DOUBLE_EDGE)
+                .bg(colors.ink)
+        }))
 }

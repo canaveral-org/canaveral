@@ -22,6 +22,7 @@ enum Part {
     Card,
     Grid,
     Rows,
+    SettingRows,
     Details,
     Split,
     Panel,
@@ -63,6 +64,7 @@ const PARTS: &[(Part, &str)] = &[
     (Part::Card, "Card"),
     (Part::Grid, "Grid"),
     (Part::Rows, "Rows"),
+    (Part::SettingRows, "Setting rows"),
     (Part::Details, "Details table"),
     (Part::Split, "Split"),
     (Part::Panel, "Side panel"),
@@ -190,6 +192,8 @@ impl Parts {
             }
             Part::Log => {
                 let output = || kit::log_view::Line {
+                    copy: Some(1),
+                    error_hint: None,
                     id: "output".into(),
                     label: "12:02:24, web, Connection released".into(),
                     time: "12:02:24".into(),
@@ -592,6 +596,19 @@ impl Parts {
                     ));
             }
             Part::Badge => group = group.child(kit::badge("badge", "Does not work yet", cx)),
+            Part::SettingRows => {
+                group = group.child(kit::setting_rows(
+                    "settings",
+                    "Storage settings",
+                    vec![
+                        kit::SettingRow::new("disk", "Disk space", "40 GB")
+                            .note("Available to every copy.")
+                            .action("change-disk", "Change", Rc::new(|_, _| {})),
+                        kit::SettingRow::new("engine", "Engine", "PostgreSQL 18"),
+                    ],
+                    cx,
+                ));
+            }
             Part::State => {
                 let states = Tone::ALL.into_iter().zip([
                     "Healthy",
@@ -784,6 +801,7 @@ impl Parts {
                         cx,
                     ),
                     (detail("first", "An hour ago"), detail("last", "Now")),
+                    None,
                     cx,
                 ));
                 group = group

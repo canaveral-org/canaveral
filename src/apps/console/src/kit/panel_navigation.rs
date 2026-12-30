@@ -2,10 +2,10 @@
 
 use super::measure;
 use gpui_kit::{
-    base::A11yDisabledExt as _, div, prelude::FluentBuilder as _, AnyElement, App, FocusHandle,
-    InteractiveElement as _, IntoElement, KeyDownEvent, Orientation, ParentElement as _,
-    RenderOnce, Role, ScrollHandle, StatefulInteractiveElement as _, Styled as _,
-    TestSupportExt as _, Window,
+    base::A11yDisabledExt as _, canvas, div, prelude::FluentBuilder as _, AnyElement, App,
+    FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, Orientation,
+    ParentElement as _, RenderOnce, Role, ScrollHandle, StatefulInteractiveElement as _,
+    Styled as _, TestSupportExt as _, Window,
 };
 use std::rc::Rc;
 
@@ -47,7 +47,7 @@ pub fn tabs<const N: usize>(
         .flex_wrap()
         .gap_x(match space {
             super::TabSpace::Standard => measure::XL,
-            super::TabSpace::Compact => measure::DENSE_INSET,
+            super::TabSpace::Compact => measure::XS,
         })
         .gap_y(match space {
             super::TabSpace::Standard => measure::XS,
@@ -106,15 +106,38 @@ pub fn index<const N: usize>(
         let move_to = move_to.clone();
         let surface = div()
             .flex_none()
-            .rounded(measure::CONTROL_CORNER)
-            .px(measure::SM)
-            .py(measure::INDEX_INSET)
-            .when(index == selected, |item| {
-                item.bg(hsla(palette.selected))
-                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-            })
-            .hover(|item| item.bg(hsla(palette.hover)))
-            .child(label);
+            .relative()
+            .pl(measure::SM)
+            .pr(measure::XS)
+            .flex()
+            .items_center()
+            .min_h(measure::BAR_BUTTON)
+            .py(measure::XS)
+            .line_height(measure::SETTING_LINE)
+            .text_color(hsla(if index == selected {
+                palette.ink
+            } else {
+                palette.quiet
+            }))
+            .children((index == selected).then(|| {
+                div()
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .bottom_0()
+                    .w(measure::DOUBLE_EDGE)
+                    .bg(hsla(palette.ink))
+            }))
+            .hover(|item| item.text_color(hsla(palette.ink)))
+            // A long name goes on below itself instead of outside the index.
+            .child(
+                div()
+                    .id("setting-link-text")
+                    .test_support()
+                    .flex_1()
+                    .min_w_0()
+                    .child(label),
+            );
         super::pressable(
             ("setting-link", index),
             label,
@@ -143,17 +166,30 @@ struct SideIndex {
 impl RenderOnce for SideIndex {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = window.use_keyed_state("side-index", cx, |_, _| (ScrollHandle::new(), None));
-        let (scroll, previous) = state.read(cx);
-        let scroll = scroll.clone();
-        let layout = (
-            self.selected,
-            window.viewport_size(),
-            super::text_size::percent(cx),
-        );
-        if *previous != Some(layout) {
-            scroll.scroll_to_item(self.selected);
-            state.update(cx, |(_, previous), _| *previous = Some(layout));
-        }
+        let scroll = state.read(cx).0.clone();
+        let selected = self.selected;
+        let size = super::text_size::percent(cx);
+        let viewport = canvas(
+            |_, _, _| (),
+            move |bounds, (), window, cx| {
+                let layout = (selected, bounds.size.height, size);
+                if state.read(cx).1 == Some(layout) {
+                    return;
+                }
+                window.defer(cx, {
+                    let state = state.clone();
+                    move |window, cx| {
+                        state.update(cx, |(scroll, previous), _| {
+                            scroll.scroll_to_item(selected);
+                            *previous = Some(layout);
+                        });
+                        window.refresh();
+                    }
+                });
+            },
+        )
+        .absolute()
+        .inset_0();
         let area = div()
             .id("settings-index")
             .test_support()
@@ -167,7 +203,14 @@ impl RenderOnce for SideIndex {
             .overflow_y_scroll()
             .track_scroll(&scroll)
             .children(self.items);
-        super::indexed_scroll(area, &scroll)
+        div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(viewport)
+            .child(super::indexed_scroll(area, &scroll))
     }
 }
 
@@ -180,4 +223,93 @@ pub fn symbol(symbol: super::Symbol, cx: &App) -> impl IntoElement {
         .size(measure::XL)
         .text_color(colors(cx).ink)
         .child(symbol.icon().size(measure::LG))
+}
+
+/// The rows of the settings index and the content it points to share the same top.
+pub(crate) fn detail_settings_layout(
+    beside: Option<AnyElement>,
+    content: impl IntoElement,
+    narrow: bool,
+) -> impl IntoElement {
+    div()
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .gap(measure::XL)
+        .px(measure::XL)
+        .py(measure::LG)
+        .when(narrow, |frame| frame.flex_col())
+        .children(beside.map(|menu| {
+            div()
+                .flex_none()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .when(!narrow, |index| index.w(measure::PANEL_INDEX))
+                .child(menu)
+        }))
+        .child(content)
+}
+
+pub(crate) fn detail_settings_scroll(
+    inline: Option<AnyElement>,
+    items: impl IntoIterator<Item = AnyElement>,
+    scroll: &ScrollHandle,
+) -> gpui_kit::base::ObservedElement<gpui_kit::Stateful<gpui_kit::Div>> {
+    div()
+        .id("settings-scroll")
+        .test_support()
+        .track_scroll(scroll)
+        .min_h_0()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(measure::LG)
+        .overflow_y_scroll()
+        .children(inline.map(|menu| div().flex_none().child(menu)))
+        .children(items)
+}
+
+pub(crate) fn detail_setting(
+    index: usize,
+    title: Option<&'static str>,
+    focus: &FocusHandle,
+    action: Option<AnyElement>,
+    section: AnyElement,
+) -> impl IntoElement {
+    div()
+        .id(("setting", index))
+        .test_support()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .gap(measure::SM)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .when(title.is_some(), |heading| {
+                    heading.min_h(measure::BAR_BUTTON)
+                })
+                .child(
+                    div()
+                        .id("setting-title")
+                        .test_support()
+                        .track_focus(focus)
+                        .when_some(title, |heading, title| {
+                            heading
+                                .role(Role::Heading)
+                                .aria_level(3)
+                                .aria_label(title)
+                                .line_height(measure::SETTING_LINE)
+                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                .child(title)
+                        })
+                        .a11y_disabled(false),
+                )
+                .children(action),
+        )
+        .child(section)
 }

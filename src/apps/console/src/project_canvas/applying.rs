@@ -916,19 +916,24 @@ impl ProjectCanvas {
     }
 
     fn issue(&self, thing: Thing, why: &str) -> String {
+        match self.named_issue(thing, why) {
+            (Some(name), why) => format!("{name}: {why}"),
+            (None, why) => why,
+        }
+    }
+
+    /// The reason of an issue, with the name of its thing unless the reason
+    /// starts with that.
+    fn named_issue(&self, thing: Thing, why: &str) -> (Option<String>, String) {
         let why = match why {
             "Earlier work on this resource has not finished." => words::EARLIER_WORK_PENDING,
             _ => why,
         };
         let name = self.thing_name(thing);
-        if why
+        let named = why
             .strip_prefix(&name)
-            .is_some_and(|tail| tail.starts_with([' ', ':']))
-        {
-            why.into()
-        } else {
-            format!("{name}: {why}")
-        }
+            .is_some_and(|tail| tail.starts_with([' ', ':']));
+        ((!named).then_some(name), why.into())
     }
 
     /// Asks for a service that is planned here, under the ID that it has here.
@@ -2286,7 +2291,11 @@ impl ProjectCanvas {
         let deploy = Rc::new(move |_: &mut Window, cx: &mut App| {
             canvas.update(cx, |canvas, cx| canvas.apply(cx));
         });
-        let mut notices: Vec<_> = self.adding.failures().map(str::to_owned).collect();
+        let mut notices: Vec<_> = self
+            .adding
+            .failures()
+            .map(|text| (None, text.to_owned()))
+            .collect();
         for service in self.waiting.changes.services() {
             notices.extend(
                 self.waiting
@@ -2297,14 +2306,14 @@ impl ProjectCanvas {
                         self.waiting
                             .changes
                             .conflict(line)
-                            .map(|why| self.issue(Thing::Volume(line.1), why))
+                            .map(|why| self.named_issue(Thing::Volume(line.1), why))
                     }),
             );
             notices.extend(
                 self.waiting
                     .changes
                     .failure(service)
-                    .map(|why| self.issue(Thing::Service(service), why)),
+                    .map(|why| self.named_issue(Thing::Service(service), why)),
             );
         }
         notices.extend(self.waiting.bindings.drafts.values().filter_map(|draft| {
@@ -2314,7 +2323,7 @@ impl ProjectCanvas {
                 BindingState::Conflict(_) => words::DRAFT_CONFLICT,
                 _ => return None,
             };
-            Some(self.issue(Thing::Database(draft.binding.database), why))
+            Some(self.named_issue(Thing::Database(draft.binding.database), why))
         }));
         notices.extend(self.waiting.service_edits.values().filter_map(|draft| {
             let incomplete = draft.edit.missing_reason();
@@ -2325,7 +2334,7 @@ impl ProjectCanvas {
                 (EditState::Conflict, _) => words::DRAFT_CONFLICT,
                 _ => return None,
             };
-            Some(self.issue(Thing::Service(draft.edit.place.2), why))
+            Some(self.named_issue(Thing::Service(draft.edit.place.2), why))
         }));
         notices.extend(self.waiting.removals.iter().filter_map(|(&thing, draft)| {
             let why = match &draft.state {
@@ -2334,7 +2343,7 @@ impl ProjectCanvas {
                 RemovalState::Removing if !only_removing => words::STILL_REMOVING,
                 _ => return None,
             };
-            Some(self.issue(thing, why))
+            Some(self.named_issue(thing, why))
         }));
         notices.extend(self.waiting.addresses.iter().filter_map(|(&id, draft)| {
             let why = match &draft.state {
@@ -2343,17 +2352,18 @@ impl ProjectCanvas {
                 AddressState::Conflict(_) => words::DRAFT_CONFLICT,
                 _ => return None,
             };
-            Some(self.issue(Thing::Route(id), why))
+            Some(self.named_issue(Thing::Route(id), why))
         }));
-        notices.extend(self.waiting.dropped.iter().cloned());
+        notices.extend(self.waiting.dropped.iter().map(|text| (None, text.clone())));
         if outcome.is_some() {
             notices.extend(
                 self.waiting
                     .removed_names
                     .iter()
-                    .map(|name| format!("{name} was removed.")),
+                    .map(|name| (None, format!("{name} was removed."))),
             );
         }
+        let notices = words::one_line_each(notices);
         let announce = [title.clone(), words::waiting(count)]
             .into_iter()
             .chain(notices.iter().cloned())

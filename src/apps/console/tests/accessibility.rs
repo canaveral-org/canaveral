@@ -250,6 +250,7 @@ fn walk_dialogs(cx: &mut TestAppContext, window: AnyWindowHandle, shell: &Entity
         // The button that showed each of the ones that were not there at first.
         let mut shown_by: HashMap<String, Node> = HashMap::new();
         while let Some(button) = waiting.pop_front() {
+            // The action switches tabs. The log controls have their own keyboard test.
             if button.name == canaveral_console::service_panel::model::text::VIEW_LOGS
                 || NOT_PRESSED.contains(&button.name.as_str())
                 || button.element.contains(NOT_PRESSED_ID)
@@ -1608,6 +1609,17 @@ async fn the_side_index_of_service_settings_scrolls_inside_the_panel(cx: &mut Te
                 })
                 .unwrap();
             }
+
+            // A name that is wider than the index goes on below itself.
+            cx.update_window(window, |_, window, _| {
+                let height = |index| {
+                    let link = window.find(ElementId::named_usize("setting-link", index));
+                    link.bounds().size.height
+                };
+                assert_eq!(SETTING_NAMES[7], "Start, stop and restart");
+                assert!(height(7) > height(0), "{case}: a name is cut off");
+            })
+            .unwrap();
 
             let index_area = cx
                 .update_window(window, |_, window, _| {

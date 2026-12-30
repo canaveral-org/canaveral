@@ -1634,7 +1634,7 @@ impl ProjectCanvas {
             panel.set_change_unavailable(change_unavailable, cx);
             panel.set_database_volumes(data_volumes, cx);
         });
-        kit::panel_width(div().child(panel.clone()), full).into_any_element()
+        kit::detail_panel::inset_panel(panel.clone(), full).into_any_element()
     }
 
     fn form_panel(&self, low: bool, cx: &mut Context<Self>) -> Option<AnyElement> {

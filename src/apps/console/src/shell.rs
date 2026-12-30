@@ -777,13 +777,22 @@ impl Shell {
         // The screen is made first: the bar above it shows its name.
         let content = self.content(route, window, cx);
         let service_logs = self.screens.showing_service_logs(route, cx);
-        let low = kit::is_low(window, cx)
-            && !matches!(route, Route::Project(..) | Route::ProjectLogs(..));
+        let service_settings = self.screens.showing_service_settings(route, cx);
+        // A service has its own heading and fills the frame on every tab.
+        let service_page = matches!(route, Route::Service(..)) && !self.lacks(route, cx);
+        let small_height = kit::is_low(window, cx);
+        let service_owns_scroll =
+            service_logs || service_settings || (service_page && !small_height);
+        let low = small_height
+            && !matches!(
+                route,
+                Route::Project(..) | Route::ProjectLogs(..) | Route::ProjectCharts(..)
+            );
         let in_project = route.project_scope().is_some();
         // A canvas reaches the edges and moves by itself. The form keeps its
         // buttons in sight below what moves. The map and the panel beside it
         // each scroll by themselves.
-        let scrolls = !service_logs
+        let scrolls = !service_owns_scroll
             && !matches!(
                 route,
                 Route::ProjectCanvas(..)
@@ -794,9 +803,8 @@ impl Shell {
                     | Route::Node(_)
             );
         let is_canvas = matches!(route, Route::ProjectCanvas(..));
-        let compact_heading = (low && matches!(route, Route::Service(..)))
-            || (matches!(route, Route::ProjectLogs(..)) && kit::is_low(window, cx));
-        let heading = (!is_canvas).then(|| {
+        let compact_heading = matches!(route, Route::ProjectLogs(..)) && small_height;
+        let heading = (!is_canvas && !service_page).then(|| {
             bars::screen_heading(
                 route
                     .project_view_title()
@@ -828,11 +836,13 @@ impl Shell {
         let inset = |content| {
             if matches!(route, Route::ProjectCharts(..)) {
                 bars::chart_inset(content)
+            } else if service_page {
+                div().child(content)
             } else {
                 bars::screen_inset(content, in_project)
             }
         };
-        let screen = if low && !service_logs && !is_canvas {
+        let screen = if low && !service_owns_scroll && !is_canvas {
             // No bar stays in its place. A screen that scrolls by itself keeps
             // most of the window, which the keyboard brings into view.
             let around = around.child(match route {
@@ -865,7 +875,9 @@ impl Shell {
             .flex_1()
             .min_w_0()
             .min_h_0()
-            .when(!low || service_logs || is_canvas, |main| main.h_full())
+            .when(!low || service_owns_scroll || is_canvas, |main| {
+                main.h_full()
+            })
             .flex()
             .flex_col()
             .child(screen)
@@ -876,6 +888,14 @@ impl Shell {
 }
 
 impl Shell {
+    /// Whether the cluster is too old for this screen.
+    fn lacks(&self, route: Route, cx: &App) -> bool {
+        let session = self.session.read(cx);
+        session
+            .compatibility()
+            .is_some_and(|found| found.lacks(route))
+    }
+
     /// What the current screen shows below its title.
     fn content(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let session = self.session.read(cx);
@@ -894,12 +914,16 @@ impl Render for Shell {
         let narrow = self.route().project_scope().is_some() || bars::narrow_bar(window, cx);
         let small_height = kit::is_low(window, cx);
         let compact_logs = small_height && self.screens.showing_service_logs(self.route(), cx);
-        // Project settings has its own scrolling sections and index.
+        // Project settings, logs and charts keep their scrolling inside the frame.
         let low = small_height
             && !compact_logs
+            && !self.screens.showing_service_settings(self.route(), cx)
             && !matches!(
                 self.route(),
-                Route::Project(..) | Route::ProjectLogs(..) | Route::ProjectCanvas(..)
+                Route::Project(..)
+                    | Route::ProjectLogs(..)
+                    | Route::ProjectCharts(..)
+                    | Route::ProjectCanvas(..)
             );
         let body = div()
             .flex()

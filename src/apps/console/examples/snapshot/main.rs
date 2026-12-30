@@ -49,6 +49,7 @@ Usage: cargo run --example snapshot -- <file.png> [options]
   --lone <true|false>    A service and a volume that nothing uses as well [false]
   --canvas-databases     A canvas with two databases and a managed service
   --canvas-reference     The design's four blocks beside web's panel
+  --canvas-reference-long  The reference with a long address and image
   --canvas-drafts <n>    Restore this many local volume drafts in the project
   --canvas-saved-places  Open the project with overlapping saved places
   --refuse-edit         The fake API refuses a service edit
@@ -117,8 +118,14 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
             snapshot.canvas_databases = true;
             continue;
         }
-        if argument == "--canvas-reference" {
+        if matches!(
+            argument.as_str(),
+            "--canvas-reference" | "--canvas-reference-long"
+        ) {
             snapshot.steps.push(Step::CanvasReference);
+            if argument == "--canvas-reference-long" {
+                snapshot.steps.push(Step::LongPanelWords);
+            }
             continue;
         }
         if argument == "--canvas-saved-places" {

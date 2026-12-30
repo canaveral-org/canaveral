@@ -75,7 +75,7 @@ fn block(
     visual
 }
 
-pub(super) fn graph(web: BlockId) -> Canvas {
+pub(super) fn graph(web: BlockId, broken: bool) -> Canvas {
     let [mailer, api, orders] = [
         BlockId(u64::MAX - 2),
         BlockId(u64::MAX - 1),
@@ -101,7 +101,11 @@ pub(super) fn graph(web: BlockId) -> Canvas {
                     block(
                         "web",
                         "shop.example.com",
-                        ("3 of 3 healthy", Tone::Active),
+                        if broken {
+                            ("Keeps stopping", Tone::Danger)
+                        } else {
+                            ("3 of 3 healthy", Tone::Active)
+                        },
                         Some(("web-data", 23)),
                     ),
                 ),

@@ -135,6 +135,27 @@ pub fn row_action(cx: &mut TestAppContext, window: AnyWindowHandle, row: &str, a
     );
 }
 
+pub fn choose_menu_item(cx: &mut TestAppContext, window: AnyWindowHandle, name: &str) {
+    let menu = walk::Tree::read(cx, window);
+    let items = menu
+        .nodes
+        .iter()
+        .filter(|node| node.role == "MenuItem")
+        .count();
+    for _ in 0..=items {
+        if walk::Tree::read(cx, window)
+            .nodes
+            .iter()
+            .any(|node| node.role == "MenuItem" && node.name == name && node.selected)
+        {
+            press(cx, window, &["enter"]);
+            return;
+        }
+        press(cx, window, &["down"]);
+    }
+    panic!("menu did not offer {name}");
+}
+
 pub fn open_row_menu(cx: &mut TestAppContext, window: AnyWindowHandle, row: &str) {
     click(cx, window, format!("actions-{row}"));
 }

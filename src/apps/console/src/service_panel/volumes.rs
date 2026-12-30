@@ -1,11 +1,11 @@
 //! The buttons that give a service a volume.
 
 use canaveral_sdk::types::{PermanentState, ServiceResource, VmResource, VolumeResource};
-use gpui_kit::{AnyElement, App, Context, IntoElement, Styled as _};
+use gpui_kit::{AnyElement, App, Context, IntoElement};
 
-use super::{view::said, ServicePanel};
+use super::ServicePanel;
 use crate::{
-    kit::{self, colors},
+    kit,
     model::{
         errors,
         errors::Wording,
@@ -23,12 +23,8 @@ impl ServicePanel {
         service: &ServiceResource,
         cx: &Context<Self>,
     ) -> Vec<AnyElement> {
-        let quiet = |id: &'static str, text: String| {
-            said(id, text)
-                .text_size(kit::points(12.))
-                .text_color(colors(cx).quiet)
-                .into_any_element()
-        };
+        let quiet =
+            |id: &'static str, text: String| kit::quiet_line(id, text, cx).into_any_element();
         if service.state == PermanentState::Deleting {
             return Vec::new();
         }

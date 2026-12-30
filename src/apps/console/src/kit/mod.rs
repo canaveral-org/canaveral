@@ -16,6 +16,7 @@ mod choice;
 mod clipboard;
 mod colors;
 mod description;
+pub(crate) mod detail_panel;
 mod dialog;
 pub use dialog::open_centered_dialog;
 mod field;
@@ -43,6 +44,7 @@ pub mod screen;
 mod scroll;
 pub mod search;
 mod section;
+mod setting_row;
 pub mod system;
 mod tab;
 pub mod text_size;
@@ -61,6 +63,7 @@ pub use button::{button_of, icon_button, views, ButtonKind, ButtonState, Pressab
 pub use caption::caption;
 pub(crate) use choice::check;
 pub use choice::{choice, choice_check};
+pub(crate) use clipboard::once_secret;
 pub use clipboard::{copy, copy_button, SelectableCode};
 pub use description::{Description, Identity};
 pub(crate) use dialog::open_dialog_with_footer;
@@ -71,9 +74,9 @@ pub(crate) use message::Removal;
 pub use message::{
     badge, health_heading, live, note, nothing_found, paragraphs, signed_out, LiveText,
 };
+pub(crate) use scroll::scrolling_gestures;
 pub(crate) use scroll::{focus_frame, indexed_sections, scrollbar};
 pub use scroll::{indexed_scroll, scroll_to, scrolling, scrolling_page};
-pub(crate) use scroll::{scrolling_gestures, RevealBounds};
 pub use section::{fields, group, section, table, title, wide_section};
 pub(crate) use section::{row, section_with};
 
@@ -88,6 +91,7 @@ pub(crate) use cards::{
     card_text, columns, details, disclosure, facts, large_cards, named_technical, overview, person,
     quiet_name, side_panel_of, small_cards, spoken, technical_in, uneven_cards,
 };
+pub(crate) use charts::chart_grid;
 pub use charts::{chart, copies, meter, ring, sparkline};
 pub(crate) use charts::{counted, joined, waiting_for_chart};
 pub use gpui_kit::component::IconName as Icon;
@@ -100,6 +104,7 @@ pub use menu::{more, pick, Pick};
 pub(crate) use menu::{pick_compact, pick_field};
 pub use miniature::Picture;
 pub use said::{announce, announced, announcement, problem, Announced};
+pub use setting_row::{setting_rows, SettingRow};
 pub use tab::TabSpace;
 pub use text_size::{in_points, points};
 

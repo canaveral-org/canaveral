@@ -315,11 +315,11 @@ async fn a_service_shows_each_copy_and_the_last_error(cx: &mut TestAppContext) {
     expect(
         &tree,
         &[
-            "1 of 4 copies healthy, 1 broken, 1 without a machine",
+            "1 of 4 copies healthy, 1 keeps stopping, 1 without a machine",
             // Ada is not an operator, who alone may list the nodes.
             &format!("Copy 1: healthy. On machine {NODE_ONE}."),
             &format!("Copy 2: starting. On machine {NODE_TWO}. Its machine is starting it."),
-            "Copy 3: broken.",
+            "Copy 3: keeps stopping.",
             "It stopped and was started again, and does not pass its health check.",
             // The limit in the way, and what a copy asks for.
             "1 copy cannot be placed: no machine has enough room left.",
@@ -490,8 +490,8 @@ async fn a_copy_that_keeps_stopping_keeps_its_last_error(cx: &mut TestAppContext
     expect(
         &tree,
         &[
-            "0 of 1 copy healthy, 1 broken",
-            "Copy 1: broken.",
+            "0 of 1 copy healthy, 1 keeps stopping",
+            "Copy 1: keeps stopping.",
             "no port",
         ],
     );
@@ -539,7 +539,7 @@ async fn a_copy_that_its_node_lost_is_not_shown_as_healthy(cx: &mut TestAppConte
         &tree,
         &[
             "0 of 1 copy healthy, 1 not confirmed by its machine",
-            "Copy 1: unknown.",
+            "Copy 1: its machine does not answer.",
             "Its machine does not confirm whether it runs.",
         ],
     );
@@ -558,7 +558,7 @@ async fn a_copy_that_its_node_lost_is_not_shown_as_healthy(cx: &mut TestAppConte
     expect(
         &tree,
         &[
-            "Copy 1: unknown.",
+            "Copy 1: its machine does not answer.",
             "Not known right now. Its machine last reported 12 minutes ago.",
         ],
     );
@@ -1356,8 +1356,10 @@ async fn a_change_of_a_service_of_a_stack_says_what_it_does_to_the_stack(cx: &mu
             "edit-json" => click_technical_action(cx, window, button),
             button => change(cx, window, button),
         }
-        let stack = format!("Stack {NODE_TWO} manages this service.");
-        expect(&spoken(cx, window), &[&stack, warning]);
+        expect(
+            &spoken(cx, window),
+            &["A stack file manages this service.", warning],
+        );
         press(cx, window, &["escape"]);
     }
     read_again(cx, &fixture, &shell, healthy());
@@ -1768,4 +1770,61 @@ async fn the_keyboard_opens_both_technical_service_dialogs(cx: &mut TestAppConte
         assert!(dialog_open(cx, window));
         press(cx, window, &["escape"]);
     }
+}
+
+#[gpui_kit::test]
+async fn standalone_short_logs_with_multiple_apps_show_two_full_lines(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut service = common::healthy_service();
+    let containers = service["spec"]["workload"]["config"]["containers"]
+        .as_array_mut()
+        .unwrap();
+    let mut other = containers[0].clone();
+    other["name"] = json!("proxy");
+    containers.push(other);
+    let (window, _) = on_service(cx, &fixture, vec![ok(service)]).await;
+    cx.update(|cx| canaveral_console::kit::text_size::set(200, cx));
+    VisualTestContext::from_window(window, cx).simulate_resize(size(px(720.), px(480.)));
+    let logs = (0..8)
+        .map(|index| {
+            common::log_line(
+                1_798_500_000_000 + index,
+                if index % 2 == 0 { "web" } else { "proxy" },
+                "stdout",
+                "Ready",
+            )
+        })
+        .collect();
+    let answer = common::log_page(
+        "page",
+        false,
+        vec![common::log_copy(
+            0,
+            common::NODE_ONE,
+            "available",
+            vec![common::log_run(1, logs)],
+        )],
+    );
+    fixture
+        .api
+        .reply("getServiceLogs", FakeResponse::new(200, answer));
+    click(cx, window, "Logs");
+    settle(cx);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let lines = window.find("log-lines").bounds();
+        let whole = window
+            .within("log-lines")
+            .find_all_by_role(gpui_kit::Role::ListItem)
+            .into_iter()
+            .filter(|row| {
+                row.visible()
+                    && row.bounds().top() >= lines.top() - px(1.)
+                    && row.bounds().bottom() <= lines.bottom() + px(1.)
+            })
+            .count();
+        assert!(whole >= 2, "{whole} whole lines in {lines:?}");
+        assert!(window.find("log-options").visible());
+    })
+    .unwrap();
 }

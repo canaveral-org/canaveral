@@ -85,8 +85,6 @@ pub const LAST_ERROR_SECTION: &str = "Last error";
 pub const LAST_ERROR_LOADING: &str = "Asking the machines what the service wrote…";
 
 const HEALTHY: fn(&CopyState) -> bool = |state| *state == CopyState::Healthy;
-const BROKEN: fn(&CopyState) -> bool =
-    |state| matches!(state, CopyState::Broken | CopyState::Stopped);
 
 fn copies_word(count: usize) -> &'static str {
     if count == 1 {
@@ -101,7 +99,7 @@ pub fn count(copies: usize) -> String {
     format!("{copies} {}", copies_word(copies))
 }
 
-/// How a service does, such as "2 of 3 copies healthy, 1 broken".
+/// How a service does, such as "2 of 3 copies healthy, 1 keeps stopping".
 pub fn status(service: &ServiceResource) -> String {
     status_of(service, &services::copies(service))
 }
@@ -130,8 +128,20 @@ pub fn status_of(service: &ServiceResource, copies: &[Copy]) -> String {
         services::count(copies, HEALTHY),
         copies_word(wanted)
     );
+    let broken = services::count(copies, |state| *state == CopyState::Broken);
     for (count, word) in [
-        (services::count(copies, BROKEN), "broken"),
+        (
+            broken,
+            if broken == 1 {
+                "keeps stopping"
+            } else {
+                "keep stopping"
+            },
+        ),
+        (
+            services::count(copies, |state| *state == CopyState::Stopped),
+            "stopped",
+        ),
         (
             services::count(copies, |state| *state == CopyState::Unhealthy),
             "not healthy yet",
@@ -279,20 +289,7 @@ fn times(count: u64) -> String {
 
 /// The state of a copy in a word or two.
 pub fn copy_state(state: &CopyState) -> String {
-    match state {
-        CopyState::Healthy => "Healthy",
-        CopyState::Starting => "Starting",
-        CopyState::Unhealthy => "Not healthy yet",
-        CopyState::Broken => "Broken",
-        CopyState::Stopped => STOPPED,
-        CopyState::Stopping => STOPPING,
-        CopyState::Uncertain => "Unknown",
-        CopyState::Waiting | CopyState::Replacing | CopyState::Blocked(_) => "Waiting",
-        CopyState::Removing => "Being removed",
-        CopyState::Unreported => "Not reported yet",
-        CopyState::Other(other) => return other.clone(),
-    }
-    .into()
+    copy_standing(state).2
 }
 
 /// The number of a copy as people count, from 1. The API counts from 0.
@@ -461,13 +458,16 @@ pub fn container_row(container: &PermanentContainer) -> String {
 
 /// What a direct change does to a service that something else manages.
 pub fn managed(service: &ServiceResource) -> Vec<String> {
-    match &service.managed_by {
-        PermanentManager::Direct(_) => Vec::new(),
-        manager => vec![
-            format!("{} manages this service.", permanent::manager(manager)),
-            "After a change here it cannot change the service any more, until you give the service back to it with Change management.".into(),
-        ],
-    }
+    let manager = match &service.managed_by {
+        PermanentManager::Direct(_) => return Vec::new(),
+        PermanentManager::Stack(_) => "A stack file",
+        PermanentManager::Gitops(_) => "A GitOps source",
+        PermanentManager::Terraform(_) => "A Terraform state",
+    };
+    vec![
+        format!("{manager} manages this service."),
+        "After a change here it cannot change the service any more, until you give the service back to it with Change management.".into(),
+    ]
 }
 
 /// What stopping a service ends, and what it leaves.

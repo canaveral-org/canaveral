@@ -136,6 +136,11 @@ impl LabeledButton {
         self
     }
 
+    pub(crate) fn quiet_text(mut self, cx: &App) -> Self {
+        self.button = self.button.text_color(super::colors(cx).quiet);
+        self
+    }
+
     pub fn small(mut self) -> Self {
         self.button = self.button.small();
         self

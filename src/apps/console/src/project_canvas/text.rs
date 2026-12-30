@@ -611,6 +611,27 @@ pub fn changes_to_apply(changes: usize) -> String {
         format!("Apply {changes} changes")
     }
 }
+/// What needs a look, said once: things with one reason share a line.
+pub fn one_line_each(issues: Vec<(Option<String>, String)>) -> Vec<String> {
+    let mut lines: Vec<(Vec<String>, String)> = Vec::new();
+    for (name, why) in issues {
+        let same = |(names, known): &&mut (Vec<String>, String)| {
+            *known == why && names.is_empty() == name.is_none()
+        };
+        match (lines.iter_mut().find(same), name) {
+            (Some((names, _)), Some(name)) if !names.contains(&name) => names.push(name),
+            (Some(_), _) => {}
+            (None, name) => lines.push((name.into_iter().collect(), why)),
+        }
+    }
+    lines
+        .into_iter()
+        .map(|(names, why)| match names.is_empty() {
+            true => why,
+            false => format!("{}: {why}", names.join(", ")),
+        })
+        .collect()
+}
 pub const NEW_SERVICE: &str = "New service";
 pub const LOADING: &str = "Loading the project…";
 /// The start of why a move is not saved.

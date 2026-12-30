@@ -41,7 +41,8 @@ async fn a_secret_can_be_saved_replaced_and_deleted_from_the_canvas(cx: &mut Tes
     });
     choose(cx, window, &canvas, Thing::Service(service));
     click(cx, window, "Variables");
-    common::click_far_in_panel(cx, window, "new-secret");
+    common::click_far_in_panel(cx, window, "add-secret");
+    common::choose_menu_item(cx, window, canaveral_console::model::text::secrets::NEW);
     type_at_focus(cx, window, "fixture-secret");
     press(cx, window, &["tab"]);
     type_at_focus(cx, window, "fixture value");
@@ -63,7 +64,8 @@ async fn a_secret_can_be_saved_replaced_and_deleted_from_the_canvas(cx: &mut Tes
     assert!(!common::spoken(cx, window).contains("fixture value"));
     click(cx, window, "cancel");
 
-    common::click_far_in_panel(cx, window, "new-secret");
+    common::click_far_in_panel(cx, window, "add-secret");
+    common::choose_menu_item(cx, window, canaveral_console::model::text::secrets::NEW);
     type_at_focus(cx, window, "fixture-secret");
     press(cx, window, &["tab"]);
     type_at_focus(cx, window, "duplicate value");

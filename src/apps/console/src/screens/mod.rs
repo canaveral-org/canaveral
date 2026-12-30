@@ -563,6 +563,16 @@ impl Screens {
         }
     }
 
+    pub(crate) fn showing_service_settings(&self, route: Route, cx: &App) -> bool {
+        let Route::Service(org, project, service) = route else {
+            return false;
+        };
+        self.service.as_ref().is_some_and(|kept| {
+            kept.place == (org, project, service)
+                && kept.panel.read(cx).tab() == service_panel::Tab::Settings
+        })
+    }
+
     pub(crate) fn showing_service_logs(&self, route: Route, cx: &App) -> bool {
         match route {
             Route::Service(org, project, service) => self.service.as_ref().is_some_and(|kept| {

@@ -19,6 +19,20 @@ const MONTHS: [&str; 12] = [
 
 /// A Unix time as a date in UTC, such as "15 December 2026".
 pub fn date(unix_seconds: u64) -> String {
+    let (day, month, year) = calendar_date(unix_seconds);
+    format!("{day} {month} {year}")
+}
+
+pub(crate) fn date_in_year(unix_seconds: u64, now: u64) -> String {
+    let (day, month, year) = calendar_date(unix_seconds);
+    if year == calendar_date(now).2 {
+        format!("{day} {month}")
+    } else {
+        format!("{day} {month} {year}")
+    }
+}
+
+fn calendar_date(unix_seconds: u64) -> (i64, &'static str, i64) {
     // Howard Hinnant's days-to-civil algorithm, for days since 1970-01-01.
     let days = (unix_seconds / 86_400) as i64 + 719_468;
     let era = days.div_euclid(146_097);
@@ -34,7 +48,7 @@ pub fn date(unix_seconds: u64) -> String {
         shifted_month - 9
     };
     let year = year_of_era + era * 400 + i64::from(month <= 2);
-    format!("{day} {} {year}", MONTHS[month as usize - 1])
+    (day, MONTHS[month as usize - 1], year)
 }
 
 /// A Unix time as a date and a time of day in UTC, such as

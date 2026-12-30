@@ -507,7 +507,7 @@ impl ProjectLogs {
                     )
                 },
                 cx.listener(|this, event, _, cx| {
-                    if log_view::scroll_key(&this.list, event) {
+                    if log_view::scroll_key(&this.list, event, false) {
                         if this.list.is_following_tail() {
                             this.index.mark_seen();
                         }
@@ -582,6 +582,8 @@ impl ProjectLogs {
             label: format!("{time}, {}", words::log_line(name, &line.text)),
             time,
             service: Some(name.clone()),
+            copy: None,
+            error_hint: line.error.then_some(log_words::ERROR_OUTPUT),
             source,
             text: line.text.as_ref().into(),
             matches: self.matches.highlights(&line.text),
