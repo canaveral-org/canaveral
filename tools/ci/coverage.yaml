@@ -2809,6 +2809,16 @@ coverage:
         tests:
           - canaveral_store::tests::snapshot_build_keeps_its_view_while_writes_continue
   - capabilities:
+      - feature:committed-reads-and-cancellable-queue-during-apply
+      - feature:indexed-project-apply
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_store::tests::backup_health_and_log_reads_continue_during_a_parked_apply
+          - canaveral_store::tests::cancelled_writer_waiter_never_runs_its_sqlite_work
+          - canaveral_store::tests::cancellation_at_writer_start_keeps_the_durable_work_and_its_place
+          - canaveral_store::tests::apply_work::project_apply_reuses_point_reads_and_does_not_scan_unrelated_state
+  - capabilities:
       - feature:snapshot-install
     checks:
       - job: core/foundation-store

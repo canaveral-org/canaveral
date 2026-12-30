@@ -496,8 +496,8 @@ impl SqliteStore {
         let current = offer.clone();
         let open = self
             .database
-            .run(move |handle| {
-                let state = control_state(&handle.connection)?;
+            .read_connection(move |connection| {
+                let state = control_state(connection)?;
                 Ok(state.maintenance_offer.as_ref() == Some(&current)
                     && !state
                         .maintenance_activations
@@ -542,7 +542,7 @@ impl SqliteStore {
         &self,
     ) -> StorageResult<Vec<CommittedMaintenanceActivation>> {
         self.database
-            .run(|handle| Ok(control_state(&handle.connection)?.maintenance_activations))
+            .read_connection(|connection| Ok(control_state(connection)?.maintenance_activations))
             .await
     }
 
@@ -552,7 +552,7 @@ impl SqliteStore {
         &self,
     ) -> StorageResult<Option<CommittedMaintenanceOffer>> {
         self.database
-            .run(|handle| Ok(control_state(&handle.connection)?.maintenance_offer))
+            .read_connection(|connection| Ok(control_state(connection)?.maintenance_offer))
             .await
     }
 }

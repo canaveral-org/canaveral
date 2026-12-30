@@ -250,8 +250,7 @@ impl Replication {
         let database = self.database.clone();
         let candidate = self
             .database
-            .run(move |handle| {
-                let tx = &handle.connection;
+            .read_connection(move |tx| {
                 let (Some(held), Some(applied)) = (hold(tx)?, last_applied(tx)?) else {
                     return Ok(None);
                 };
@@ -364,8 +363,7 @@ impl SqliteStore {
         let marker = self.marker();
         let Some(mut health) = self
             .database
-            .run(move |handle| {
-                let tx = &handle.connection;
+            .read_connection(move |tx| {
                 let Some(held) = hold(tx)? else {
                     return Ok(None);
                 };
@@ -409,7 +407,7 @@ impl SqliteStore {
     /// entry available cluster-wide, even when this node has no local pin.
     pub async fn oldest_retained_loss_slot(&self) -> StorageResult<Option<u64>> {
         self.database
-            .run(|handle| Ok(hold(&handle.connection)?.map(|held| held.first_intent + 1)))
+            .read_connection(|connection| Ok(hold(connection)?.map(|held| held.first_intent + 1)))
             .await
     }
 }

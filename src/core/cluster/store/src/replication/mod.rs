@@ -1440,9 +1440,9 @@ impl Replication {
         let local = self.local;
         let history = self
             .database
-            .run(move |handle| {
+            .read_connection(move |connection| {
                 let membership = crate::database::raft_state::<crate::raft::Membership>(
-                    &handle.connection,
+                    connection,
                     crate::raft::MEMBERSHIP,
                 )?;
                 Ok(membership.is_some_and(|membership| {
@@ -1743,7 +1743,7 @@ impl Replication {
                     return Ok(Response::Progress(Some(position)));
                 }
                 self.database
-                    .run(|handle| crate::raft::last_applied(&handle.connection))
+                    .read_connection(crate::raft::last_applied)
                     .await
                     .map(Response::Progress)
                     .map_err(|_| unavailable())
@@ -1916,7 +1916,9 @@ impl Replication {
     async fn deferred_vote(&self, candidate: Vote) -> io::Result<Response> {
         let current: Option<Vote> = self
             .database
-            .run(|handle| crate::database::raft_state(&handle.connection, crate::raft::VOTE))
+            .read_connection(|connection| {
+                crate::database::raft_state(connection, crate::raft::VOTE)
+            })
             .await
             .map_err(|_| unavailable())?;
         Ok(match current {

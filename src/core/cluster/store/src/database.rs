@@ -58,6 +58,7 @@ struct Connections {
     reader: Mutex<Option<Connection>>,
     snapshot_reader: Mutex<Option<Connection>>,
     writer: Mutex<Option<Handle>>,
+    writer_queue: Arc<tokio::sync::Mutex<()>>,
     loss_retention_limits: Mutex<crate::replication::LossRetentionLimits>,
     snapshot_limits: Mutex<SnapshotLimits>,
     snapshot_build: snapshot::BuildQueue,
@@ -156,7 +157,6 @@ pub(crate) struct Handle {
     pub(crate) connection: Connection,
     // Struct field drop order closes SQLite before releasing the file lock.
     lock: StoreLock,
-    path: PathBuf,
     #[cfg(test)]
     pub(crate) fault: Option<crate::tests::Fault>,
 }
@@ -412,11 +412,10 @@ impl Database {
                 .map_err(open_sql)
         };
         let (reader, snapshot_reader) = (reader()?, reader()?);
-        let database_path = Arc::new(path.clone());
+        let database_path = Arc::new(path);
         let handle = Handle {
             connection,
             lock,
-            path,
             #[cfg(test)]
             fault: None,
         };
@@ -427,6 +426,7 @@ impl Database {
                 reader: Mutex::new(Some(reader)),
                 snapshot_reader: Mutex::new(Some(snapshot_reader)),
                 writer: Mutex::new(Some(handle)),
+                writer_queue: Arc::new(tokio::sync::Mutex::new(())),
                 loss_retention_limits: Mutex::default(),
                 snapshot_limits: Mutex::default(),
                 snapshot_build: snapshot::BuildQueue::default(),
@@ -460,8 +460,8 @@ impl Database {
     /// installed its first snapshot.
     pub(crate) async fn recovery_learner_pending(&self) -> StorageResult<bool> {
         let identity = self.identity;
-        self.run(move |handle| {
-            pending_recovery_learner(&handle.connection, identity).map_err(|_| StoreError::Corrupt)
+        self.read_connection(move |connection| {
+            pending_recovery_learner(connection, identity).map_err(|_| StoreError::Corrupt)
         })
         .await
     }
@@ -529,7 +529,11 @@ impl Database {
         work: impl FnOnce(&mut Handle) -> StorageResult<T> + Send + 'static,
     ) -> StorageResult<T> {
         let connections = self.connections.clone();
+        // A caller that times out while queued has no SQLite work to finish.
+        // Once scheduled, hold this place until the blocking work ends.
+        let turn = connections.writer_queue.clone().lock_owned().await;
         tokio::task::spawn_blocking(move || {
+            let _turn = turn;
             let mut writer = connections
                 .writer
                 .lock()
@@ -543,7 +547,9 @@ impl Database {
     }
 
     pub(crate) async fn close(self) -> StorageResult<()> {
+        let turn = self.connections.writer_queue.clone().lock_owned().await;
         tokio::task::spawn_blocking(move || {
+            let _turn = turn;
             let close = |slot: &Mutex<Option<Connection>>| {
                 slot.lock()
                     .unwrap_or_else(PoisonError::into_inner)
@@ -581,6 +587,21 @@ impl Database {
         &self,
         read: impl FnOnce(&Rows<'_>) -> StorageResult<T> + Send + 'static,
     ) -> StorageResult<T> {
+        self.read_connection(move |connection| {
+            read(&Rows::new(
+                connection,
+                #[cfg(test)]
+                None,
+            ))
+        })
+        .await
+    }
+
+    /// Reads one committed SQLite snapshot without waiting for the writer.
+    pub(crate) async fn read_connection<T: Send + 'static>(
+        &self,
+        read: impl FnOnce(&Connection) -> StorageResult<T> + Send + 'static,
+    ) -> StorageResult<T> {
         let connections = self.connections.clone();
         tokio::task::spawn_blocking(move || {
             let mut reader = connections
@@ -589,11 +610,7 @@ impl Database {
                 .map_err(|_| StoreError::Unavailable)?;
             let reader = reader.as_mut().ok_or(StoreError::Unavailable)?;
             let tx = reader.transaction().map_err(sql_error)?;
-            read(&Rows::new(
-                &tx,
-                #[cfg(test)]
-                None,
-            ))
+            read(&tx)
         })
         .await
         .map_err(|_| StoreError::Unavailable)?
@@ -808,21 +825,17 @@ impl Database {
     }
 
     pub(crate) async fn unsnapshotted_log_bytes(&self) -> StorageResult<u64> {
-        let connections = self.connections.clone();
-        tokio::task::spawn_blocking(move || {
-            let mut reader = connections.reader.lock().map_err(|_| StoreError::Unavailable)?;
-            let reader = reader.as_mut().ok_or(StoreError::Unavailable)?;
-            let tx = reader.transaction().map_err(sql_error)?;
-            let Some(applied) = crate::raft::last_applied(&tx)? else { return Ok(0); };
-            let snapshot: Option<snapshot::Meta> = raft_state(&tx, snapshot::SNAPSHOT_META)?;
+        self.read_connection(|connection| {
+            let Some(applied) = crate::raft::last_applied(connection)? else { return Ok(0); };
+            let snapshot: Option<snapshot::Meta> = raft_state(connection, snapshot::SNAPSHOT_META)?;
             let covered = snapshot.and_then(|m| m.last_log_id).map_or(-1, |id| id.index as i64);
-            let bytes: i64 = tx.query_row(
+            let bytes: i64 = connection.query_row(
                 "SELECT coalesce(sum(length(entry)), 0) FROM raft_log WHERE position > ?1 AND position <= ?2",
                 params![covered, sql_index(applied.index)?],
                 |row| row.get(0),
             ).map_err(sql_error)?;
             u64::try_from(bytes).map_err(|_| StoreError::Corrupt)
-        }).await.map_err(|_| StoreError::Unavailable)?
+        }).await
     }
 
     #[cfg(test)]
@@ -838,18 +851,18 @@ impl Database {
     pub(crate) async fn health(
         &self,
     ) -> StorageResult<(Option<u64>, u32, u64, Option<u64>, Option<u64>)> {
-        self.run(|handle| {
-            let connection = &handle.connection;
+        let path = self.path.clone();
+        self.read_connection(move |connection| {
             let position = crate::raft::last_applied(connection)?;
             let schema_version = connection
                 .pragma_query_value(None, "user_version", |row| row.get(0))
                 .map_err(sql_error)?;
-            let main = fs::metadata(&handle.path)
+            let main = fs::metadata(path.as_path())
                 .map_err(|_| StoreError::Unavailable)?
                 .len();
             let mut size_bytes = main;
             for suffix in ["-wal", "-shm"] {
-                match fs::metadata(sidecar(&handle.path, suffix)) {
+                match fs::metadata(sidecar(&path, suffix)) {
                     Ok(metadata) => size_bytes += metadata.len(),
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                     Err(_) => return Err(StoreError::Unavailable),
@@ -874,13 +887,13 @@ pub(crate) fn raft_state<T: DeserializeOwned>(
     db: &Connection,
     key: &str,
 ) -> StorageResult<Option<T>> {
-    db.query_row("SELECT data FROM raft_state WHERE key = ?1", [key], |row| {
-        row.get::<_, Vec<u8>>(0)
-    })
-    .optional()
-    .map_err(sql_error)?
-    .map(|value| decode(&value))
-    .transpose()
+    db.prepare_cached("SELECT data FROM raft_state WHERE key = ?1")
+        .map_err(sql_error)?
+        .query_row([key], |row| row.get::<_, Vec<u8>>(0))
+        .optional()
+        .map_err(sql_error)?
+        .map(|value| decode(&value))
+        .transpose()
 }
 
 pub(crate) fn save_raft_state<T: Serialize>(
@@ -888,10 +901,12 @@ pub(crate) fn save_raft_state<T: Serialize>(
     key: &str,
     value: &T,
 ) -> StorageResult<()> {
-    db.execute(
+    db.prepare_cached(
         "INSERT INTO raft_state(key, data) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET data = excluded.data",
-        params![key, encode(value)?],
-    ).map_err(sql_error)?;
+    )
+    .map_err(sql_error)?
+    .execute(params![key, encode(value)?])
+    .map_err(sql_error)?;
     Ok(())
 }
 

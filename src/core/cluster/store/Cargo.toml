@@ -18,7 +18,7 @@ lab-raft-faults = []
 canaveral-domain = { path = "../../domain" }
 futures-util = { version = "0.3", default-features = false }
 openraft = { version = "=0.10.2", default-features = false, features = ["serde", "tokio-rt"] }
-rusqlite = { version = "0.43", default-features = false, features = ["bundled"] }
+rusqlite = { version = "0.43", default-features = false, features = ["bundled", "cache"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 serde.workspace = true
 serde_json.workspace = true
@@ -35,4 +35,5 @@ canaveral-domain = { path = "../../domain", features = ["testing"] }
 base64 = "0.22"
 ed25519-dalek = "3"
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
+rusqlite = { version = "0.43", default-features = false, features = ["hooks", "trace"] }
 tokio = { version = "1", features = ["io-std", "process", "rt-multi-thread", "test-util"] }
