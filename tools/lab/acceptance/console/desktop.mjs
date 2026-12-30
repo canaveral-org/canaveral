@@ -1,0 +1,286 @@
+// Inputs go through the real X server, including Weston's nested X11 window.
+// AT-SPI supplies the observations and locates controls for mouse input.
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import { join } from 'node:path';
+import dbus from 'dbus-next';
+import { canCapture, flat, sayOpen } from './privacy.mjs';
+import { command, ConsoleError, NotRun, tabTo, TrialError, until } from './steps.mjs';
+
+export { command, ConsoleError, NotRun, TrialError, until };
+
+const displayName = ':77';
+const ACC = 'org.a11y.atspi.Accessible';
+const REGISTRY = 'org.a11y.atspi.Registry';
+const ROOT = '/org/a11y/atspi/accessible/root';
+const PROPS = 'org.freedesktop.DBus.Properties';
+const roleNames = {
+  2: 'alert', 7: 'check box', 11: 'combo box', 16: 'dialog', 23: 'frame', 29: 'label',
+  31: 'list', 32: 'list item', 33: 'menu', 34: 'menu bar', 35: 'menu item',
+  37: 'page tab', 38: 'page tab list', 39: 'panel', 40: 'password entry', 43: 'button',
+  44: 'radio button', 61: 'text entry', 62: 'toggle button', 69: 'window', 73: 'paragraph',
+  75: 'application', 79: 'entry', 83: 'heading', 85: 'section', 88: 'link',
+  98: 'list box', 110: 'landmark', 116: 'static', 129: 'button with a menu',
+};
+
+const call = async (bus, destination, path, iface, member, signature = '', body = []) =>
+  (await bus.call(new dbus.Message({ destination, path, interface: iface, member, signature, body }))).body[0];
+const matches = (value, wanted) => typeof wanted === 'string' ? value === wanted : wanted.test(value);
+const interaction = /button|tab|entry|combo|check box|menu item|link/;
+
+export class Desktop {
+  constructor(display, work, artifacts) {
+    this.display = display;
+    this.work = work;
+    this.artifacts = artifacts;
+    this.home = join(work, 'home');
+    const runtime = join(work, 'run');
+    for (const dir of [this.home, runtime]) fs.mkdirSync(dir, { mode: 0o700 });
+    this.env = { ...process.env, HOME: this.home, XDG_RUNTIME_DIR: runtime, XDG_SESSION_TYPE: display };
+    for (const name of Object.keys(this.env)) {
+      if (/^(?:CANAVERAL_|XDG_(?:CACHE|CONFIG|DATA|STATE)_HOME$|WAYLAND_DISPLAY$|DISPLAY$)/.test(name)) {
+        delete this.env[name];
+      }
+    }
+    this.xenv = { ...this.env, DISPLAY: displayName };
+    this.children = [];
+    this.secrets = new Set();
+    this.exposed = false;
+  }
+
+  start(program, args, env = this.env, log = 'desktop.log') {
+    const fd = fs.openSync(join(this.work, log), 'a', 0o600);
+    try {
+      const child = spawn(program, args, { env, stdio: ['ignore', fd, fd] });
+      child.on('error', () => {});
+      this.children.push(child);
+      return child;
+    } finally { fs.closeSync(fd); }
+  }
+
+  output(program, args) {
+    return command(program, args, { env: this.env, maxBuffer: 16 << 20 });
+  }
+
+  xdo(...args) {
+    return command('xdotool', args, { env: this.xenv, timeout: 4000 });
+  }
+
+  async setup() {
+    this.start('Xvfb', [displayName, '-ac', '-screen', '0', '1440x960x24', '-nolisten', 'tcp'], this.xenv);
+    await until('Xvfb did not become ready', () => {
+      try { return this.xdo('getdisplaygeometry'); } catch { return false; }
+    }, { ErrorType: TrialError });
+    if (this.display === 'wayland') {
+      this.start('weston', ['--backend=x11', '--renderer=pixman', '--width=1280', '--height=800', '--socket=wl-trial'], this.xenv);
+      await until('Weston did not create its Wayland socket',
+        () => fs.existsSync(join(this.env.XDG_RUNTIME_DIR, 'wl-trial')), { ErrorType: TrialError });
+      this.env.WAYLAND_DISPLAY = 'wl-trial';
+    } else {
+      this.start('openbox', [], this.xenv);
+      await until('Openbox did not become ready', () => {
+        try {
+          return !command('xprop', ['-root', '_NET_SUPPORTING_WM_CHECK'], { env: this.xenv }).includes('no such atom');
+        } catch { return false; }
+      }, { ErrorType: TrialError });
+      this.env.DISPLAY = displayName;
+    }
+
+    try {
+      this.session = dbus.sessionBus();
+      const service = 'org.a11y.Bus';
+      const busPath = '/org/a11y/bus';
+      const address = await call(this.session, service, busPath, service, 'GetAddress');
+      await call(this.session, service, busPath, PROPS, 'Set', 'ssv',
+        ['org.a11y.Status', 'IsEnabled', new dbus.Variant('b', true)]);
+      await call(this.session, service, busPath, PROPS, 'Set', 'ssv',
+        ['org.a11y.Status', 'ScreenReaderEnabled', new dbus.Variant('b', true)]);
+      this.bus = dbus.sessionBus({ busAddress: address });
+      await call(this.bus, REGISTRY, ROOT, ACC, 'GetChildren');
+    } catch { throw new TrialError('Could not initialize the desktop accessibility bus'); }
+  }
+
+  async applications() {
+    try { return await call(this.bus, REGISTRY, ROOT, ACC, 'GetChildren'); }
+    catch { throw new TrialError('Could not read the desktop accessibility registry'); }
+  }
+
+  async launch(fromMenu = false) {
+    this.exposed = false;
+    this.app = undefined;
+    this.console = fromMenu
+      ? this.start('gio', ['launch', '/usr/share/applications/com.canaveral.console.desktop'], this.env, 'console.log')
+      : this.start('/usr/bin/canaveral-console', [], this.env, 'console.log');
+    this.app = await until('The installed Console did not open an accessible window', async () => {
+      for (const address of await this.applications()) {
+        const [destination, path] = address;
+        const name = await call(this.bus, destination, path, PROPS, 'Get', 'ss', [ACC, 'Name'])
+          .catch(() => undefined);
+        if (/canaveral/i.test(name?.value ?? '')) {
+          const root = await this.read(address);
+          if (root?.kids.length) return address;
+        }
+      }
+      return null;
+    }, { seconds: 30 });
+    if (this.display === 'wayland') {
+      // Without a window manager, X gives the keys to what is under the pointer.
+      this.xdo('mousemove', '1260', '760');
+    } else {
+      this.xdo('search', '--onlyvisible', '--name', 'Canaveral Console', 'windowactivate', '--sync');
+    }
+    this.pid = await call(this.bus, 'org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus',
+      'GetConnectionUnixProcessID', 's', [this.app[0]]).catch(() => undefined);
+  }
+
+  async read(address, depth = 0) {
+    if (!address || depth > 65) return null;
+    const [destination, path] = address;
+    try {
+      const get = (...args) => call(this.bus, destination, path, ...args);
+      const [name, role, state, children] = await Promise.all([
+        get(PROPS, 'Get', 'ss', [ACC, 'Name']), get(ACC, 'GetRole'), get(ACC, 'GetState'), get(ACC, 'GetChildren'),
+      ]);
+      const bit = index => Boolean((state[index >>> 5] >>> (index & 31)) & 1);
+      const kids = await Promise.all(children.map(child => this.read(child, depth + 1)));
+      return {
+        address, name: name.value, role: roleNames[role] ?? `role ${role}`,
+        focused: bit(12), focusable: bit(11), enabled: bit(8) || bit(24), selected: bit(23), checked: bit(4),
+        kids: kids.filter(Boolean), complete: kids.every(child => child?.complete),
+      };
+    } catch { return null; }
+  }
+
+  tree() { return this.read(this.app); }
+
+  nodes = async () => flat(await this.tree());
+
+  async waitFor(wanted, role = /./) {
+    return until(`${wanted} did not appear`, async () =>
+      (await this.nodes()).find(node => matches(node.name, wanted) && role.test(node.role)));
+  }
+
+  async said() {
+    return sayOpen(await this.tree(), { exposed: this.exposed, secrets: [...this.secrets] });
+  }
+
+  async has(wanted) {
+    return (await this.nodes()).some(node => matches(node.name, wanted));
+  }
+
+  async key(...keys) {
+    this.xdo('key', '--clearmodifiers', ...keys);
+  }
+
+  async focus(name, role = interaction) {
+    await this.waitFor(name, role);
+    // A button can be there before what was typed switches it on. Not every
+    // control says whether it is on.
+    await until('off', async () =>
+      (await this.nodes()).some(node => matches(node.name, name) && role.test(node.role) && node.enabled), { seconds: 5 }).catch(() => {});
+    return tabTo(this, name, node => matches(node.name, name) && role.test(node.role));
+  }
+
+  async press(name, role = /button|link|menu item/) {
+    await this.focus(name, role);
+    await this.key('Return');
+  }
+
+  async click(name, role = /button|tab|link/) {
+    if (this.display === 'wayland') {
+      // Weston window coordinates are relative to its surfaces, which need
+      // not be the same as the Console window's origin.
+      throw new NotRun('Mouse coordinates in nested Wayland need a verified surface origin');
+    }
+    const node = await this.waitFor(name, role);
+    // Relative to the window. The toolkit takes its place on the screen from
+    // an event that counts from the frame of the window manager.
+    const data = await call(this.bus, ...node.address, 'org.a11y.atspi.Component', 'GetExtents', 'u', [1])
+      .catch(() => null);
+    if (!data || data[2] <= 0 || data[3] <= 0) throw new TrialError('AT-SPI did not locate the control for a mouse click');
+    const [x, y, width, height] = data;
+    const at = Object.fromEntries(this.xdo('search', '--onlyvisible', '--name', 'Canaveral Console', 'getwindowgeometry', '--shell')
+      .split('\n').map(line => line.split('=')));
+    const place = [Number(at.X) + x + width / 2, Number(at.Y) + y + height / 2].map(Math.round);
+    if (place.some(Number.isNaN)) throw new TrialError('The window manager did not say where the Console is');
+    this.xdo('mousemove', String(place[0]), String(place[1]), 'click', '1');
+  }
+
+  async fill(name, text, { secret = false } = {}) {
+    const field = await this.focus(name, /entry/);
+    if (secret) {
+      this.exposed = true;
+      this.secrets.add(text);
+    }
+    // A nested display can lose a key when they follow each other too fast.
+    // Only the number of characters is compared: some of this is secret.
+    for (const pace of [1, 6, 20, 40]) {
+      await this.key('ctrl+a');
+      command('xdotool', ['type', '--clearmodifiers', '--delay', String(pace), '--file', '-'], {
+        env: this.xenv, input: text, stdio: ['pipe', 'ignore', 'pipe'],
+      });
+      if (await until('short', async () => {
+        const count = await this.length(field);
+        return count === null || count === [...text].length;
+      }, { seconds: 4 }).catch(() => false)) return;
+    }
+    throw new TrialError(`“${name}” did not take all of what was typed`);
+  }
+
+  /** How many characters a field holds, or null where it does not say. */
+  async length(field) {
+    const value = await call(this.bus, ...field.address, PROPS, 'Get', 'ss', ['org.a11y.atspi.Text', 'CharacterCount']).catch(() => null);
+    const count = value && typeof value === 'object' && 'value' in value ? value.value : value;
+    return Number.isInteger(count) ? count : null;
+  }
+
+  // `expected` names what the picture must show. Without it, any window that
+  // passes the privacy check is kept.
+  async capture(name, expected) {
+    const safe = async () => {
+      const root = await this.tree();
+      return root?.complete && canCapture(root, { exposed: this.exposed, expected, secrets: [...this.secrets] });
+    };
+    if (!await safe()) return null;
+    const file = `${name}.png`;
+    // Keep an unapproved capture in the private work directory. Check again
+    // in case the view changed between reading the tree and taking the image.
+    const candidate = join(this.work, file);
+    command('import', ['-window', 'root', candidate], { env: this.xenv });
+    if (!await safe()) {
+      fs.rmSync(candidate);
+      return null;
+    }
+    fs.renameSync(candidate, join(this.artifacts, file));
+    return file;
+  }
+
+  async close() {
+    if (!this.app) return;
+    try { await this.key('ctrl+q'); } catch {}
+    try {
+      await until('Console did not exit', async () =>
+        !(await this.applications()).some(address => address[0] === this.app[0]),
+      { seconds: 3, ErrorType: TrialError });
+    } catch {
+      if (this.pid) {
+        try { process.kill(this.pid, 'SIGTERM'); } catch {}
+      } else this.console.kill();
+      await until('Console window remained after stopping the process', async () =>
+        !(await this.applications()).some(address => address[0] === this.app[0]),
+      { seconds: 4, ErrorType: TrialError });
+    } finally {
+      this.app = undefined;
+      this.pid = undefined;
+    }
+  }
+
+  async cleanup() {
+    try { await this.close(); }
+    finally {
+      this.bus?.disconnect();
+      this.session?.disconnect();
+      for (const child of this.children.reverse()) child.kill();
+    }
+  }
+}

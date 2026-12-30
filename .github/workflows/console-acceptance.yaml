@@ -1,0 +1,207 @@
+name: Installed Console acceptance
+on:
+  push:
+    branches: ['console-acceptance/**']
+  workflow_dispatch:
+    inputs:
+      group:
+        description: Console acceptance group
+        type: choice
+        options: [all, accounts, screens, package, clusters, trouble, looks, services, canvas, members]
+        default: all
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: console-acceptance-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  TRIAL: tools/lab/acceptance/console
+  CARGO_BUILD_JOBS: '5'
+  CARGO_INCREMENTAL: '0'
+jobs:
+  select:
+    if: github.event.repository.visibility == 'public'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+      core: ${{ steps.matrix.outputs.core }}
+      package: ${{ steps.matrix.outputs.package }}
+      build: ${{ steps.matrix.outputs.build }}
+      run: ${{ steps.matrix.outputs.run }}
+      reuse: ${{ steps.matrix.outputs.reuse }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24.22.3'
+      - id: matrix
+        env:
+          GROUP: ${{ inputs.group || 'all' }}
+        run: |
+          matrix=$(node "$TRIAL/results.mjs" matrix "$GROUP")
+          # When only the steps changed, name the run that built the software.
+          built=$(cat "$TRIAL/built-by" 2>/dev/null || true)
+          [[ -z $built || $built =~ ^[0-9]+$ ]]
+          {
+            echo "run=${built:-$GITHUB_RUN_ID}"
+            echo "reuse=$([[ -n $built ]] && echo true || echo false)"
+            echo "matrix=$matrix"
+            echo "core=$(jq 'any(.include[]; .ready and .controls > 0)' <<<"$matrix")"
+            echo "package=$(jq 'any(.include[]; .ready and .group == "package")' <<<"$matrix")"
+            echo "build=$(jq 'any(.include[]; .ready)' <<<"$matrix")"
+          } >>"$GITHUB_OUTPUT"
+  binaries:
+    needs: select
+    if: needs.select.outputs.core == 'true' && needs.select.outputs.reuse != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 24
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/cargo-cache
+        with:
+          platform: ubuntu-24.04
+          build: daemon-binary
+      - name: Build the installed daemon and CLI
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          cargo build --locked -j 5 -p canaverald -p canaveral-cli --features lab-acme-authority
+          mkdir -p "$RUNNER_TEMP/cvl-console-binaries"
+          strip --strip-debug target/debug/canaverald target/debug/canaveral
+          install -m 0755 target/debug/{canaverald,canaveral} "$RUNNER_TEMP/cvl-console-binaries/"
+          tar -C "$RUNNER_TEMP" -cf "$RUNNER_TEMP/cvl-console-binaries.tar" cvl-console-binaries
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: console-acceptance-binaries
+          path: ${{ runner.temp }}/cvl-console-binaries.tar
+          retention-days: 1
+          if-no-files-found: error
+  packages:
+    needs: select
+    if: needs.select.outputs.build == 'true' && needs.select.outputs.reuse != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 24
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24.22.3'
+      - uses: ./.github/actions/cargo-cache
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends desktop-file-utils dpkg-dev libfontconfig-dev libxcb1-dev libxkbcommon-x11-dev
+          (cd src/apps/console && rustup toolchain install)
+      - name: Build the installed Console packages
+        env:
+          BUILD_PREVIOUS: ${{ needs.select.outputs.package }}
+          CARGO_TARGET_DIR: ${{ runner.temp }}/console-target
+        run: bash "$TRIAL/build-packages.sh"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: console-acceptance-packages
+          path: ${{ runner.temp }}/cvl-console-packages
+          retention-days: 1
+          if-no-files-found: error
+  desktop:
+    needs: [select, binaries, packages]
+    if: >-
+      ${{ !cancelled() && needs.select.result == 'success' &&
+          (needs.packages.result == 'success' || needs.select.outputs.reuse == 'true') &&
+          (needs.binaries.result == 'success' || needs.binaries.result == 'skipped') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 28
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.select.outputs.matrix) }}
+    env:
+      CVL_CHOICE: ${{ matrix.group }}
+      CVL_CONTROL_NODES: ${{ matrix.controls }}
+      CVL_HOST_NODES: ${{ matrix.hosts }}
+      CVL_DESK_DISPLAY: ${{ matrix.display }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24.22.3'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: console-acceptance-packages
+          path: ${{ runner.temp }}/cvl-console-packages
+          run-id: ${{ needs.select.outputs.run }}
+          github-token: ${{ github.token }}
+      - if: matrix.controls > 0
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: console-acceptance-binaries
+          path: ${{ runner.temp }}
+          run-id: ${{ needs.select.outputs.run }}
+          github-token: ${{ github.token }}
+      - name: Prepare the desktop and installed software
+        env:
+          CVL_DESK_PACKAGES: ${{ runner.temp }}/cvl-console-packages
+        run: |
+          # A mirror that stops answering would hold a machine until its time is up.
+          apt() {
+            tools/ci/retry.sh sudo timeout --kill-after=15s 4m bash -euc 'dpkg --configure -a
+              DEBIAN_FRONTEND=noninteractive exec apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 \
+                -o DPkg::Lock::Timeout=60 "$@"' apt "$@" </dev/null
+          }
+          apt update -qq
+          apt install -y --no-install-recommends xvfb openbox weston xdotool imagemagick \
+            at-spi2-core dbus dbus-x11 libglib2.0-bin desktop-file-utils x11-utils fonts-dejavu-core
+          npm --prefix "$TRIAL" install --ignore-scripts --no-audit --no-fund dbus-next@0.10.2
+          if [[ $CVL_CONTROL_NODES != 0 ]]; then
+            apt install -y --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils busybox-static acl libcap2-bin
+            tar -C "$RUNNER_TEMP" -xf "$RUNNER_TEMP/cvl-console-binaries.tar"
+            apt install -y --no-install-recommends "$CVL_DESK_PACKAGES"/current/*.deb
+          fi
+      - name: Drive the installed Console
+        env:
+          CVL_DESK_ARTIFACTS: ${{ runner.temp }}/cvl-console-artifacts
+          CVL_DESK_PACKAGES: ${{ runner.temp }}/cvl-console-packages
+        run: bash "$TRIAL/hosted.sh"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: console-acceptance-results-${{ matrix.group }}-${{ matrix.display }}
+          path: |
+            ${{ runner.temp }}/cvl-console-artifacts/results.jsonl
+            ${{ runner.temp }}/cvl-console-artifacts/*.png
+          retention-days: 7
+          if-no-files-found: ignore
+  summary:
+    needs: [select, binaries, packages, desktop]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24.22.3'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        continue-on-error: true
+        with:
+          pattern: console-acceptance-results-*
+          path: ${{ runner.temp }}/cvl-console-results
+      - name: Combine evidence across groups and displays
+        env:
+          GROUP: ${{ inputs.group || 'all' }}
+          PACKAGES: ${{ needs.select.outputs.reuse == 'true' && 'success' || needs.packages.result }}
+        run: node "$TRIAL/results.mjs" summary "$GROUP" "$RUNNER_TEMP/cvl-console-results" "$PACKAGES"
