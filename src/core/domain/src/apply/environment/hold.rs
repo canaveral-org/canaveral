@@ -118,7 +118,7 @@ fn priority_host_available(reader: &impl Reader, node: Uuid) -> StorageResult<bo
     };
     Ok(value.cluster.state == NodeState::Active
         && !value.cluster.placement.fenced
-        && !crate::protected_host_authority_closed(reader, actor)?)
+        && !crate::cluster_records::protected_host_authority_closed(reader, actor)?)
 }
 
 /// The hold a reference names, if that hold is still the one recorded on its
