@@ -8,6 +8,11 @@ use canaveral_sdk::{
     stored::StoreError, CertificateProblem, ConfigError, Error, ErrorCode, LinkError,
 };
 
+/// The server may have received this change, but its answer was lost.
+pub(crate) fn answer_was_lost(error: &Error) -> bool {
+    matches!(error, Error::UncertainMutation(_))
+}
+
 /// What happened, and what the person can do about it.
 #[derive(Clone, Debug)]
 pub struct Wording {
@@ -759,6 +764,12 @@ pub const DATABASE_NAME_LONG: Wording = w(
 /// A deletion of a database without its name typed out.
 pub const DATABASE_NAME_DIFFERS: Wording = w(
     "That is not the name of this database.",
+    "Type its name exactly as it is shown, or close the dialog to keep it.",
+);
+
+/// An irreversible deletion without the name of the thing being deleted.
+pub const REMOVAL_NAME_DIFFERS: Wording = w(
+    "That name does not match.",
     "Type its name exactly as it is shown, or close the dialog to keep it.",
 );
 

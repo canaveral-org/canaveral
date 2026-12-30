@@ -134,9 +134,19 @@ async fn only_a_secret_that_no_service_uses_is_deleted(cx: &mut TestAppContext) 
     // Someone gave it to a service meanwhile.
     click(cx, window, "delete");
     expect(&spoken(cx, window), &["mail-key", words::DELETE_INTRO]);
+    click(cx, window, "submit");
+    expect(
+        &spoken(cx, window),
+        &[errors::REMOVAL_NAME_DIFFERS.what.as_ref()],
+    );
+    assert!(sent(&fixture, "deleteSecret").is_empty());
+    type_name_to_remove(cx, window, "mail-key");
     let used = FakeResponse::problem(409, "secret_in_use");
     fixture.api.reply("deleteSecret", used);
     click(cx, window, "submit");
+    assert!(!common::dialog_open(cx, window));
+    assert!(sent(&fixture, "deleteSecret").is_empty());
+    deploy(cx, window);
     expect(
         &spoken(cx, window),
         &["A service still uses this secret.", "mail-key"],
@@ -147,7 +157,7 @@ async fn only_a_secret_that_no_service_uses_is_deleted(cx: &mut TestAppContext) 
         .reply("deleteSecret", FakeResponse::new(204, Value::Null));
     shop.secrets.pop();
     shop.answer(&fixture);
-    click(cx, window, "submit");
+    deploy(cx, window);
     settle(cx);
     let deletes = sent(&fixture, "deleteSecret");
     assert_eq!(deletes.len(), 2);
@@ -180,7 +190,7 @@ async fn a_moved_secret_saves_its_place(cx: &mut TestAppContext) {
     assert_ne!(positions(cx, &screen), before);
     let saved = &saves(&fixture)[0]["places"];
     let kinds: Vec<_> = saved.as_array().unwrap().iter().collect();
-    assert_eq!(kinds.len(), 7, "{saved}");
+    assert_eq!(kinds.len(), 4, "{saved}");
     assert!(
         kinds
             .iter()
@@ -207,7 +217,7 @@ async fn a_new_service_does_not_push_a_secret_away(cx: &mut TestAppContext) {
     press(cx, window, &["down", "enter"]);
     expect(
         &spoken(cx, window),
-        &["New service, Service, Not created yet"],
+        &["New service, Service, New, Not created yet"],
     );
     let after = positions(cx, &screen);
     assert_eq!(after.len(), 8);

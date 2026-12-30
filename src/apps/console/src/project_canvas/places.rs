@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use canaveral_sdk::types::{CanvasKind, CanvasPlace};
+use serde_json::{json, Value};
 
 use super::map::Thing;
 use crate::canvas::BlockPosition;
@@ -41,6 +42,8 @@ struct Move {
 #[derive(Debug, Default)]
 pub struct Places {
     kept: Kept,
+    /// An acknowledged write can be ahead of a list read already in flight.
+    accepted: At,
     moved: BTreeMap<Thing, Move>,
     /// Blocks without a place, which stay where they stand once another one
     /// was moved. Nobody put them there, so any place that someone gives them
@@ -92,18 +95,28 @@ fn place(thing: Thing, at: BlockPosition) -> CanvasPlace {
 
 impl Places {
     pub fn draft(&self) -> Option<String> {
+        if self.moved.is_empty() {
+            return None;
+        }
         let moves: Vec<_> = self
             .moved
             .iter()
-            .map(|(thing, moved)| (place(*thing, moved.at), &moved.seen))
+            .map(|(&thing, moved)| (place(thing, moved.at), &moved.seen))
             .collect();
-        (!moves.is_empty())
-            .then(|| serde_json::to_string(&moves).ok())
-            .flatten()
+        let held: Vec<_> = self
+            .held
+            .iter()
+            .map(|(&thing, &at)| place(thing, at))
+            .collect();
+        Some(json!({ "moves": moves, "held": held }).to_string())
     }
 
     pub fn restore(&mut self, draft: &str) {
-        let Ok(moves) = serde_json::from_str::<Vec<MoveDraft>>(draft) else {
+        let Ok(value) = serde_json::from_str::<Value>(draft) else {
+            return;
+        };
+        let moves = value.get("moves").unwrap_or(&value);
+        let Ok(moves) = serde_json::from_value::<Vec<MoveDraft>>(moves.clone()) else {
             return;
         };
         for (place, seen) in moves {
@@ -121,6 +134,11 @@ impl Places {
                         from_draft: true,
                     },
                 );
+            }
+        }
+        if let Some(held) = value.get("held").filter(|_| !self.moved.is_empty()) {
+            if let Ok(held) = serde_json::from_value::<Vec<CanvasPlace>>(held.clone()) {
+                self.held.extend(kept(&held));
             }
         }
     }
@@ -156,7 +174,10 @@ impl Places {
                     });
                     Some((thing, at))
                 });
-                Kept::Here(places.collect())
+                let mut places: At = places.collect();
+                self.accepted.retain(|thing, _| !places.contains_key(thing));
+                places.extend(self.accepted.iter().map(|(thing, at)| (*thing, *at)));
+                Kept::Here(places)
             }
         };
         if let Kept::Here(kept) = &self.kept {
@@ -285,6 +306,7 @@ impl Places {
             self.held.remove(&thing);
             if let Kept::Here(kept) = &mut self.kept {
                 kept.insert(thing, at);
+                self.accepted.insert(thing, at);
             }
         }
     }
@@ -360,6 +382,24 @@ mod tests {
         shown.insert(service(2), at(400., 0.));
         places.moved([service(2)], &shown);
         assert_eq!(places.send(), Some(vec![place(service(2), at(400., 0.))]));
+    }
+
+    #[test]
+    fn an_acknowledged_move_stays_until_the_list_contains_its_place() {
+        let mut places = Places::default();
+        let mut shown = shown();
+        places.read(Some(&[]), &shown);
+        shown.insert(service(1), at(16., 32.));
+        places.moved([service(1)], &shown);
+        assert!(places.send().is_some());
+        places.sent(true);
+        places.read(Some(&[]), &shown);
+        assert_eq!(places.all(), shown);
+
+        let later = at(224., 96.);
+        places.read(Some(&[place(service(1), later)]), &shown);
+        assert_eq!(places.all()[&service(1)], later);
+        assert_eq!(places.all()[&service(2)], shown[&service(2)]);
     }
 
     #[test]

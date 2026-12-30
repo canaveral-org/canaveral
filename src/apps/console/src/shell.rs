@@ -815,11 +815,6 @@ impl Shell {
                 compact_heading,
             )
         });
-        let session = self.session.read(cx);
-        let keeps_canvas = session.state().me().is_some() || session.is_reconnecting();
-        let below = (is_canvas && !service_logs && keeps_canvas)
-            .then(|| self.screens.tools(route, cx))
-            .flatten();
         let around = div()
             .id("content")
             .test_support()
@@ -837,7 +832,7 @@ impl Shell {
                 bars::screen_inset(content, in_project)
             }
         };
-        let screen = if low && !service_logs {
+        let screen = if low && !service_logs && !is_canvas {
             // No bar stays in its place. A screen that scrolls by itself keeps
             // most of the window, which the keyboard brings into view.
             let around = around.child(match route {
@@ -870,11 +865,10 @@ impl Shell {
             .flex_1()
             .min_w_0()
             .min_h_0()
-            .when(!low || service_logs, |main| main.h_full())
+            .when(!low || service_logs || is_canvas, |main| main.h_full())
             .flex()
             .flex_col()
             .child(screen)
-            .children(below.map(|tools| div().flex_none().px_4().pb_2().child(tools)))
             .child(kit::announcement("screen", route.title()))
             .child(kit::announcement("session-said", self.session_status(cx)))
             .child(kit::announced(cx))
@@ -903,7 +897,10 @@ impl Render for Shell {
         // Project settings has its own scrolling sections and index.
         let low = small_height
             && !compact_logs
-            && !matches!(self.route(), Route::Project(..) | Route::ProjectLogs(..));
+            && !matches!(
+                self.route(),
+                Route::Project(..) | Route::ProjectLogs(..) | Route::ProjectCanvas(..)
+            );
         let body = div()
             .flex()
             .flex_1()

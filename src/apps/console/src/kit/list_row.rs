@@ -19,7 +19,7 @@ pub struct Item {
     name: String,
     value: Option<(String, String)>,
     badge: Option<&'static str>,
-    open: Option<OnSelect>,
+    open: Option<(OnSelect, Option<String>)>,
     actions: Vec<RowAction>,
     below: Vec<AnyElement>,
 }
@@ -80,7 +80,12 @@ impl Item {
     }
 
     pub fn open(mut self, open: OnSelect) -> Self {
-        self.open = Some(open);
+        self.open = Some((open, None));
+        self
+    }
+
+    pub(crate) fn open_as(mut self, name: String, open: OnSelect) -> Self {
+        self.open = Some((open, Some(name)));
         self
     }
 
@@ -162,9 +167,9 @@ impl Item {
                     })),
             );
         let content = match self.open {
-            Some(open) => super::pressable(
+            Some((open, name)) => super::pressable(
                 self.id.clone(),
-                self.name.clone(),
+                name.unwrap_or_else(|| self.name.clone()),
                 body,
                 move |_, window, cx| {
                     open(window, cx);

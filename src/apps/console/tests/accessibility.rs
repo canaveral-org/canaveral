@@ -575,24 +575,23 @@ async fn walk_canvas(text: u16, cx: &mut TestAppContext) {
     problems.extend(found.iter().map(|it| format!("the canvas's menu: {it}")));
 
     let (mut blocks, mut lines) = (HashSet::new(), HashSet::new());
-    // Continue in each direction past the first neighbour.
-    for way in ["right", "right", "down", "down", "left", "left", "up", "up"].repeat(3) {
-        press(cx, window, &[way]);
+    for wanted in ["web", "shop.example.com", "web-data"] {
+        find_on_canvas(cx, window, wanted);
         let block = said(cx, window);
-        if !blocks.insert(block.clone()) {
-            continue;
-        }
-        // Its details are open beside it, and the keys still work on the canvas.
+        assert!(blocks.insert(block.clone()), "{block}");
+        assert!(block.starts_with(wanted), "{block}");
+        // Details share the window when there is room. At larger sizes,
+        // selection keeps the canvas on screen for its keyboard commands.
         let details = Tree::read(cx, window);
         let details = details
             .nodes
             .iter()
             .find(|node| node.role == "Complementary");
         let name = details.map_or("", |node| &node.name);
-        let narrow_service = text > 100 && block.starts_with("web,");
-        if narrow_service && !name.is_empty() {
+        let narrow = text > 100;
+        if narrow && !name.is_empty() {
             problems.push(format!("{block}: its panel opened on selection"));
-        } else if !narrow_service && (name.is_empty() || !block.starts_with(name)) {
+        } else if !narrow && (name.is_empty() || !block.starts_with(name)) {
             problems.push(format!("{block}: its details are called {name:?}"));
         }
         if !on_canvas(cx, window, &canvas) {
@@ -606,7 +605,7 @@ async fn walk_canvas(text: u16, cx: &mut TestAppContext) {
         let found = walk::menu_problems(cx, window, &canvas, "m");
         problems.extend(found.iter().map(|it| format!("the menu of {block}: {it}")));
 
-        for _ in 0..2 {
+        if wanted != "web" {
             press(cx, window, &["l"]);
             let line = said(cx, window);
             if !line.starts_with("Line from ") {
@@ -617,16 +616,36 @@ async fn walk_canvas(text: u16, cx: &mut TestAppContext) {
                 problems.extend(found.iter().map(|it| format!("the menu of {line}: {it}")));
             }
         }
-        // The menu of a line selects only that line.
-        press(cx, window, &["escape", way]);
+        if narrow && wanted != "web" {
+            find_on_canvas(cx, window, wanted);
+            press(cx, window, &["enter"]);
+            let tree = Tree::read(cx, window);
+            assert!(
+                tree.nodes
+                    .iter()
+                    .any(|node| { node.role == "Complementary" && node.name == wanted }),
+                "{wanted}: Enter did not open its details"
+            );
+            let buttons = walk::buttons(&tree);
+            let close = buttons.iter().find(|it| it.name == text::CLOSE).unwrap();
+            assert!(
+                walk::go_to(cx, window, close),
+                "{wanted}: Tab could not reach Close"
+            );
+            press(cx, window, &["escape"]);
+            assert!(
+                on_canvas(cx, window, &canvas),
+                "{wanted}: Escape did not return to the canvas"
+            );
+        }
     }
     report(problems);
     assert_eq!(blocks.len(), 3, "{blocks:?}");
     assert_eq!(lines.len(), 2, "{lines:?}");
 
     // On a narrow canvas, Enter opens the selected service's panel.
+    select_web(cx, window);
     if text > 100 {
-        select_web(cx, window);
         press(cx, window, &["enter"]);
         let tree = Tree::read(cx, window);
         assert!(tree
@@ -659,13 +678,18 @@ async fn walk_canvas(text: u16, cx: &mut TestAppContext) {
 }
 
 fn select_web(cx: &mut TestAppContext, window: AnyWindowHandle) {
-    for way in ["right", "right", "down", "down", "left", "left", "up", "up"].repeat(3) {
-        press(cx, window, &[way]);
-        if said(cx, window).starts_with("web,") {
-            return;
-        }
-    }
-    panic!("the arrow keys did not reach web");
+    find_on_canvas(cx, window, "web");
+    assert!(said(cx, window).starts_with("web,"));
+}
+
+fn find_on_canvas(cx: &mut TestAppContext, window: AnyWindowHandle, name: &str) {
+    press(cx, window, &["/"]);
+    cx.update_window(window, |_, window, cx| {
+        window.input(name, cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    press(cx, window, &["enter"]);
 }
 
 /// What the canvas announced last or, when it said nothing about the last key,
@@ -1119,14 +1143,7 @@ fn open_service_with_a_waiting_change(cx: &mut TestAppContext, window: AnyWindow
     };
     let canvas = find(cx, "Canvas").expect("the canvas is on screen");
     assert!(walk::go_to(cx, window, &canvas));
-    for way in ["right", "right", "down", "down", "left", "left", "up", "up"].repeat(3) {
-        press(cx, window, &[way]);
-        if said(cx, window).starts_with("web-data,") {
-            break;
-        }
-    }
-    assert!(said(cx, window).starts_with("web-data,"));
-    press(cx, window, &["l", "delete"]);
+    draft_volume_removal(cx, window);
     assert!(find(cx, "Review changes").is_some());
 
     select_web(cx, window);
@@ -1143,6 +1160,14 @@ fn open_service_with_a_waiting_change(cx: &mut TestAppContext, window: AnyWindow
     assert!(body_control.is_some_and(|name| name.starts_with("Copy ")));
     assert_eq!(walk::hidden_focus(cx, window), None);
     assert!(find(cx, "Review changes").is_some());
+}
+
+fn draft_volume_removal(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    find_on_canvas(cx, window, "web-data");
+    assert!(said(cx, window).contains("web-data"));
+    press(cx, window, &["l"]);
+    assert!(said(cx, window).contains("Line from web to web-data"));
+    press(cx, window, &["delete"]);
 }
 
 #[gpui_kit::test]
@@ -1319,6 +1344,12 @@ async fn the_service_panel_keeps_keyboard_focus_when_waiting_changes_come_and_go
                 };
                 window.dispatch_event(event.to_platform_input(), cx);
                 window.render_frame(cx);
+                window.click("review", cx);
+            })
+            .unwrap();
+            settle(cx);
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
                 window.click("take-back", cx);
                 window.focus(&handle, cx);
             })
@@ -1418,14 +1449,7 @@ async fn service_panel_on_canvas(
         .unwrap();
     assert!(walk::go_to(cx, window, &canvas));
     if waiting {
-        for way in ["right", "right", "down", "down", "left", "left", "up", "up"].repeat(3) {
-            press(cx, window, &[way]);
-            if said(cx, window).starts_with("web-data,") {
-                break;
-            }
-        }
-        assert!(said(cx, window).starts_with("web-data,"));
-        press(cx, window, &["l", "delete"]);
+        draft_volume_removal(cx, window);
     }
     assert_eq!(
         Tree::read(cx, window)

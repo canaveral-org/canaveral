@@ -659,9 +659,19 @@ async fn the_frame_shares_its_grid_in_a_window_at_both_text_sizes(cx: &mut TestA
                         "first rail button top",
                     );
                     close(
-                        canvas_button.top(),
                         bounds("canvas").top(),
-                        "rail and canvas content top",
+                        frame.top(),
+                        "canvas and work frame top",
+                    );
+                    close(
+                        bounds("canvas").bottom(),
+                        frame.bottom(),
+                        "canvas and work frame bottom",
+                    );
+                    close(
+                        bounds("canvas-actions").top(),
+                        canvas_button.top(),
+                        "rail and canvas actions top",
                     );
                     close(
                         canvas_button.size.width,

@@ -34,6 +34,7 @@ use crate::{
         errors::{self, Wording},
         forms, text,
     },
+    project_canvas::{addresses::AddressLink, removals::Removal, service_edits::ServiceEdit},
 };
 
 /// One field of the form.
@@ -51,6 +52,7 @@ pub struct FieldSpec {
 pub enum FieldKind {
     #[default]
     Line,
+    Confirmation,
     Multiline,
     Grouped(&'static str),
 }
@@ -178,6 +180,25 @@ pub struct Change {
 pub type Outcome = fn(&Value) -> String;
 
 impl Change {
+    pub(crate) fn losing_data(mut self, removal: kit::Removal, form: &mut Form) -> Self {
+        let index = self.fields.len();
+        self.fields.push(FieldSpec {
+            id: "confirm-name",
+            label: kit::Removal::FIELD,
+            kind: FieldKind::Confirmation,
+            secret: false,
+            value: String::new(),
+        });
+        let name = removal.name.clone();
+        form.note.splice(..0, removal.words());
+        let send = self.send;
+        self.send = Box::new(move |values, cx| {
+            kit::Removal::confirmed(&name, &values.text[index]).map_err(|why| why.at(index))?;
+            send(values, cx)
+        });
+        self
+    }
+
     pub(crate) fn guarded(mut self, check: impl Fn(&App) -> Result<(), Wording> + 'static) -> Self {
         let send = self.send;
         self.send = Box::new(move |values, cx| {
@@ -229,6 +250,81 @@ struct CanvasDialogs(HashMap<AnyWindowHandle, (WeakEntity<Canvas>, u64)>);
 
 impl Global for CanvasDialogs {}
 
+/// The service form validates through its usual API entry point. A service
+/// edit from a canvas dialog is handed back here before creating a request.
+#[derive(Default)]
+struct CanvasEdit {
+    collecting: bool,
+    edit: Option<Captured>,
+}
+
+enum Captured {
+    Service(ServiceEdit),
+    Removal(Removal),
+    Address(AddressLink),
+    Binding(crate::project_canvas::links::BindingEdit),
+}
+
+impl Global for CanvasEdit {}
+
+pub(crate) fn collect_canvas_edit(
+    place: (
+        canaveral_sdk::types::Id,
+        canaveral_sdk::types::Id,
+        canaveral_sdk::types::Id,
+    ),
+    before: &Value,
+    spec: &Value,
+    cx: &mut App,
+) -> bool {
+    let active = cx.default_global::<CanvasEdit>();
+    if active.collecting {
+        return collect_canvas_service_edit(ServiceEdit::new(place, before, spec), cx);
+    }
+    false
+}
+
+pub(crate) fn collect_canvas_service_edit(edit: ServiceEdit, cx: &mut App) -> bool {
+    let active = cx.default_global::<CanvasEdit>();
+    if active.collecting {
+        active.edit = Some(Captured::Service(edit));
+        return true;
+    }
+    false
+}
+
+pub(crate) fn collect_canvas_removal(removal: Removal, cx: &mut App) -> bool {
+    let active = cx.default_global::<CanvasEdit>();
+    if active.collecting {
+        active.edit = Some(Captured::Removal(removal));
+        true
+    } else {
+        false
+    }
+}
+
+pub(crate) fn collect_canvas_address(link: AddressLink, cx: &mut App) -> bool {
+    let active = cx.default_global::<CanvasEdit>();
+    if active.collecting {
+        active.edit = Some(Captured::Address(link));
+        true
+    } else {
+        false
+    }
+}
+
+pub(crate) fn collect_canvas_binding(
+    binding: crate::project_canvas::links::BindingEdit,
+    cx: &mut App,
+) -> bool {
+    let active = cx.default_global::<CanvasEdit>();
+    if active.collecting {
+        active.edit = Some(Captured::Binding(binding));
+        return true;
+    }
+    false
+}
+
 pub(crate) fn canvas_owner(window: &Window, canvas: Option<Entity<Canvas>>, cx: &mut App) {
     let canvas = canvas.map(|canvas| (canvas.downgrade(), canvas.read(cx).access_generation()));
     let owners = &mut cx.default_global::<CanvasDialogs>().0;
@@ -247,6 +343,22 @@ fn current_canvas(window: &Window, cx: &App) -> Option<(WeakEntity<Canvas>, u64)
         .0
         .get(&window.window_handle())
         .cloned()
+}
+
+pub(crate) fn open_canvas_removal(
+    thing: crate::project_canvas::map::Thing,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let Some((canvas, generation)) = current_canvas(window, cx) else {
+        return false;
+    };
+    let _ = canvas.update(cx, |canvas, cx| {
+        if canvas.access_generation() == generation {
+            canvas.open_removal(thing, window, cx);
+        }
+    });
+    true
 }
 
 pub struct ChangeDialog {
@@ -354,7 +466,8 @@ pub fn open_form(
         cx,
     );
     // Opening a dialog focuses only the dialog itself.
-    if let Some(first) = dialog.read(cx).fields.first().cloned() {
+    let first = dialog.read(cx).fields.first().cloned();
+    if let Some(first) = first.filter(|_| !dialog.read(cx).destructive) {
         first.focus(window, cx);
     } else {
         // The caller says only after this what the change takes away. Someone
@@ -426,7 +539,10 @@ impl ChangeDialog {
         Self {
             canvas,
             fixed_version: false,
-            destructive: false,
+            destructive: change
+                .fields
+                .iter()
+                .any(|field| field.kind == FieldKind::Confirmation),
             cancel: cx.focus_handle(),
             title: change.title,
             intro: change.intro,
@@ -614,13 +730,38 @@ impl ChangeDialog {
         self.forget_settled(cx);
         self.problem_field = None;
         let values = self.values(cx);
-        match (self.send)(&values, cx) {
+        let canvas = self.canvas.as_ref().map(|(canvas, _)| canvas.clone());
+        if canvas.is_some() {
+            cx.default_global::<CanvasEdit>().collecting = true;
+        }
+        let mut sent = (self.send)(&values, cx);
+        if let Some(canvas) = canvas {
+            let captured = std::mem::take(cx.default_global::<CanvasEdit>());
+            if let Some(edit) = captured.edit {
+                match canvas.update(cx, |canvas, cx| match edit {
+                    Captured::Service(edit) => canvas.stage_service_edit(edit, cx),
+                    Captured::Removal(removal) => canvas.stage_removal(removal, cx),
+                    Captured::Address(link) => canvas.stage_address_link(link, cx),
+                    Captured::Binding(binding) => canvas.stage_binding_edit(binding, cx),
+                }) {
+                    Ok(Ok(())) => {
+                        kit::close_dialog(window, cx);
+                        kit::announce(crate::project_canvas::text::ADDED_TO_CHANGES, cx);
+                        return;
+                    }
+                    Ok(Err(why)) => sent = Err(why),
+                    Err(_) => sent = Err(errors::NOT_SIGNED_IN),
+                }
+            }
+        }
+        match sent {
             Ok(id) => {
                 self.mutation = Some(id);
                 self.stage = Stage::Sending;
             }
             Err(wording) if self.fixed_version && wording == errors::REOPEN_CHANGED => {
                 self.stage = Stage::Stale;
+                window.focus(&self.cancel, cx);
             }
             Err(wording) => {
                 self.problem_field = wording.field;
@@ -670,6 +811,7 @@ impl ChangeDialog {
                             || wording == errors::REOPEN_CHANGED) =>
                     {
                         self.stage = Stage::Stale;
+                        window.focus(&self.cancel, cx);
                     }
                     Error::UncertainMutation(uncertain) if uncertain.can_retry() => {
                         self.stage = Stage::Uncertain(wording);

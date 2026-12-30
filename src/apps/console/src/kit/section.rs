@@ -1,13 +1,10 @@
 //! Titles, sections, and details of a thing.
 
-use super::{layout, measure, text_size};
+use super::{layout, measure};
 use gpui_kit::{
     component::{label::Label, ActiveTheme as _, StyledExt as _},
-    div,
-    prelude::FluentBuilder as _,
-    AnyElement, App, Div, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
-    Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
-    TestSupportExt as _,
+    div, App, Div, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Role,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
 };
 
 pub fn title(text: impl Into<SharedString>) -> impl IntoElement {
@@ -94,15 +91,6 @@ fn heading(title: impl Into<SharedString>, cx: &App) -> impl IntoElement {
 }
 
 /// The work, with its details at the right of it when there are any.
-pub(crate) fn beside(
-    work: impl IntoElement,
-    details: Option<AnyElement>,
-    _: &App,
-) -> impl IntoElement {
-    layout::split(work, details)
-}
-
-/// Names and their values, one pair to a row.
 pub fn fields(id: &'static str, pairs: Vec<(&'static str, String)>, cx: &App) -> impl IntoElement {
     table(id, pairs, cx)
 }
@@ -137,93 +125,6 @@ pub fn table(id: &'static str, pairs: Vec<(&'static str, String)>, cx: &App) -> 
         });
     layout::column(id, layout::Gap::Small)
         .role(Role::Table)
-        .children(rows)
-}
-
-/// A row of [`rows`].
-pub struct ListRow {
-    pub main: String,
-    pub beside: String,
-    /// What a screen reader reads for the row.
-    pub name: String,
-    /// The row in use has a tone and a dot, as in the navigation.
-    pub current: bool,
-    /// Buttons at the end of the row.
-    pub actions: Vec<gpui_kit::AnyElement>,
-}
-
-/// A list of rows, each with a main text, a quieter one below it and buttons.
-pub(crate) fn rows(
-    id: &'static str,
-    name: &'static str,
-    rows: Vec<ListRow>,
-    cx: &App,
-) -> impl IntoElement {
-    let quiet = cx.theme().muted_foreground;
-    let tone = cx.theme().sidebar_accent;
-    let dot = cx.theme().sidebar_accent_foreground;
-    let large = text_size::percent(cx) > 100;
-    let rows = rows.into_iter().enumerate().map(move |(index, row)| {
-        div()
-            .id(index)
-            .role(Role::ListItem)
-            .aria_label(SharedString::from(row.name))
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(measure::LG)
-            .px(measure::SM)
-            .py(measure::SM)
-            .rounded_md()
-            .when(row.current, |this| this.bg(tone))
-            // Larger text puts the buttons below what they are for.
-            .when(large, |this| this.flex_wrap())
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(measure::SM)
-                    .min_w_0()
-                    .when(row.current, |this| {
-                        this.child(
-                            div()
-                                .flex_none()
-                                .size(measure::NAVIGATION_MARK)
-                                .rounded_full()
-                                .bg(dot),
-                        )
-                    })
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .min_w_0()
-                            .child(Label::new(row.main).id("main"))
-                            .child(
-                                Label::new(row.beside)
-                                    .id("beside")
-                                    .text_size(measure::BODY)
-                                    .text_color(quiet),
-                            ),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .max_w_full()
-                    .when(large, |this| this.flex_wrap())
-                    .gap(measure::SM)
-                    .children(row.actions),
-            )
-    });
-    div()
-        .id(id)
-        .role(Role::List)
-        .aria_label(name)
-        .flex()
-        .flex_col()
-        .gap(measure::XS)
         .children(rows)
 }
 

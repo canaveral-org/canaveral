@@ -7,6 +7,7 @@ mod app_tile;
 mod arrows;
 pub(crate) mod bars;
 mod button;
+pub mod canvas_controls;
 mod caption;
 pub mod card;
 mod cards;
@@ -16,6 +17,7 @@ mod clipboard;
 mod colors;
 mod description;
 mod dialog;
+pub use dialog::open_centered_dialog;
 mod field;
 pub(crate) mod find;
 pub mod gauge;
@@ -34,6 +36,7 @@ mod miniature;
 mod paint;
 pub mod panel_navigation;
 mod portrait;
+pub mod review;
 pub mod ring;
 mod said;
 pub mod screen;
@@ -64,21 +67,22 @@ pub(crate) use dialog::open_dialog_with_footer;
 pub use dialog::{close_dialog, has_dialog, open_dialog};
 pub use field::Field;
 pub use layout::{height, is_low, is_narrow};
+pub(crate) use message::Removal;
 pub use message::{
     badge, health_heading, live, note, nothing_found, paragraphs, signed_out, LiveText,
 };
 pub(crate) use scroll::{focus_frame, indexed_sections, scrollbar};
 pub use scroll::{indexed_scroll, scroll_to, scrolling, scrolling_page};
 pub(crate) use scroll::{scrolling_gestures, RevealBounds};
-pub(crate) use section::{beside, row, rows, section_with};
-pub use section::{fields, group, section, table, title, wide_section, ListRow};
+pub use section::{fields, group, section, table, title, wide_section};
+pub(crate) use section::{row, section_with};
 
 pub use app_tile::{open_button, star, AppTile};
 pub use arrows::between_cards;
 pub use bars::{tabs, MainAction, Place};
 pub use cards::{
-    card, card_head, card_title, cards, empty, most_beside, person_head, project_picture, quiet,
-    quiet_line, side_panel, technical, wide_cards,
+    card, card_head, card_title, cards, empty, most_beside, panel_width, person_head,
+    project_picture, quiet, quiet_line, side_panel, technical, wide_cards,
 };
 pub(crate) use cards::{
     card_text, columns, details, disclosure, facts, large_cards, named_technical, overview, person,

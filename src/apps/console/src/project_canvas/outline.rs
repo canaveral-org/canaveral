@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use super::{
-    layout::{arrange, height, STEP},
+    layout::{arrange, height},
     map::{Answers, Map, Thing},
     places,
 };
@@ -50,7 +50,8 @@ impl Outline {
             hostnames: None,
             nodes: &[],
         });
-        let places = arrange(&map, &places::kept(&things.places));
+        let (drawing, _) = super::presentation::drawing(&map);
+        let places = arrange(&drawing, &places::kept(&things.places));
         let mut outline = Self::default();
         let mut order = BTreeMap::new();
         for (thing, block) in &map.blocks {
@@ -97,19 +98,22 @@ impl Outline {
                     outline.attention.push(item);
                 }
             }
-            let place = places[thing];
+            let Some(place) = places.get(thing) else {
+                continue;
+            };
+            let drawn = &drawing.blocks[thing];
             order.insert(*thing, outline.miniature.blocks.len());
             outline.miniature.blocks.push(MiniatureBlock {
                 name: short(*thing, block),
                 kind,
-                tone,
+                tone: drawn.state.as_ref().map_or(tone, |state| state.tone),
                 x: place.x,
                 y: place.y,
-                width: STEP,
-                height: height(block),
+                width: crate::kit::measure::CANVAS_BLOCK,
+                height: height(drawn),
             });
         }
-        outline.miniature.lines = map
+        outline.miniature.lines = drawing
             .lines
             .iter()
             .map(|line| (order[&line.from], order[&line.to]))

@@ -286,12 +286,15 @@ fn look_count(source: &str) -> usize {
     );
     let styled = names(&tokens, &["Styled"]);
     tokens
-        .windows(4)
+        .windows(5)
         .filter(|window| match window {
-            [receiver, Mark(b'.'), Word(method), Mark(b'(')] => visual_method(method) &&
-                !(matches!(method, &"left" | &"right" | &"top" | &"bottom" | &"size") &&
-                  matches!(receiver, Word(name) if name.ends_with("bounds") || *name == "viewport")),
-            [_, before, Word(name), Mark(b'(')] if paint.contains(name) => {
+            [_, Mark(b'.'), Word(method), Mark(b'('), argument] => {
+                let reads_geometry =
+                    matches!(*method, "left" | "right" | "top" | "bottom" | "size")
+                        && *argument == Mark(b')');
+                visual_method(method) && !reads_geometry
+            }
+            [_, before, Word(name), Mark(b'('), _] if paint.contains(name) => {
                 !matches!(before, Mark(b'.') | Word("fn"))
             }
             _ => false,
@@ -315,8 +318,10 @@ fn the_appearance_guard_recognises_shorthand_and_renamed_imports() {
         window.paint_path(path, colour);
         previous.size = FontUnits(1.0);
         let width = bounds.right();
+        let bottom = some_rectangle.bottom();
+        div().right(pixels(8.)).bottom_0();
     "#;
-    assert_eq!(look_count(code), 8);
+    assert_eq!(look_count(code), 11);
 }
 
 fn relative_name(path: &Path) -> String {

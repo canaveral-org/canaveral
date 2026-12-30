@@ -25,8 +25,8 @@ const LINES: u64 = 1_000;
 // An adjacent pair near the middle of the sample grid.
 const COUNTER: BlockId = BlockId(120);
 const READOUT: BlockId = BlockId(COUNTER.0 + BLOCKS / 2);
-const BLOCK_WIDTH: f32 = 240.;
-const FIRST_PORT_Y: f32 = 28.;
+const BLOCK_WIDTH: f32 = kit::measure::CANVAS_BLOCK;
+const FIRST_PORT_Y: f32 = kit::measure::CANVAS_GRID * 2.;
 const WIDTH: f32 = 1280.;
 const HEIGHT: f32 = 800.;
 const PHASES: [(&str, f32); 4] = [

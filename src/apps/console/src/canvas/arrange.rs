@@ -20,8 +20,8 @@ const BELOW: f32 = 40.;
 /// Between blocks that nothing joins.
 const APART: f32 = 60.;
 /// Around the blocks of a group, a little more than its frame takes.
-const MARGIN: f32 = 20.;
-const TOP: f32 = 40.;
+const MARGIN: f32 = 2. * GRID;
+const TOP: f32 = 3. * GRID;
 /// The width of the whole for each unit of its height, as a window has it.
 const SHAPE: f32 = 1.5;
 /// How often the order in the columns is tried again for fewer crossings.

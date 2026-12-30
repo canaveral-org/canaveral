@@ -10,7 +10,6 @@ use gpui_kit::{
 };
 
 use super::{
-    geometry::Camera,
     outline::told_apart,
     paint::OVERVIEW,
     scene::{count, Item},
@@ -165,6 +164,24 @@ impl CanvasView {
                 consider(found, kind.map_or("", |kind| kind.name));
             }
         }
+        for (part, _) in self.canvas.parts() {
+            let Some(BlockView::Known(visual)) = self.canvas.view(part, Zoom::Normal) else {
+                continue;
+            };
+            let Some(kind) = self.canvas.kind(part) else {
+                continue;
+            };
+            consider(
+                Found {
+                    item: part.into(),
+                    icon: kind.icon,
+                    label: visual.label,
+                    detail: visual.detail,
+                    within: None,
+                },
+                kind.name,
+            );
+        }
         ranked.sort_by_cached_key(|(rank, found)| (*rank, found.label.to_lowercase()));
         ranked.into_iter().map(|(_, found)| found).collect()
     }
@@ -196,7 +213,12 @@ impl CanvasView {
                 .iter()
                 .map(|found| match found.within {
                     Some((group, _)) => Item::Group(group),
-                    None => found.item,
+                    None => match found.item {
+                        Item::Block(id) => {
+                            self.scene.node_for(id).map_or(found.item, |node| node.id)
+                        }
+                        _ => found.item,
+                    },
                 })
                 .collect();
             (search.asked, search.stale) = (asked, false);
@@ -212,6 +234,15 @@ impl CanvasView {
     pub(super) fn matches(&self, item: Item) -> bool {
         let standing = self.search.as_ref().map(|search| &search.standing);
         standing.is_none_or(|standing| standing.is_empty() || standing.contains(&item))
+    }
+
+    pub(super) fn search_mark(&self) -> Option<Item> {
+        let search = self.search.as_ref()?;
+        let found = search.found.get(search.marked)?;
+        match found.item {
+            Item::Block(block) => self.scene.node_for(block).map(|node| node.id),
+            item => Some(item),
+        }
     }
 
     pub(super) fn close_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -255,16 +286,23 @@ impl CanvasView {
         if let Some((group, _)) = found.within {
             self.fold(group, false, cx);
         }
-        let Some(area) = self.scene.node(found.item).map(|node| node.area) else {
+        let node = match found.item {
+            Item::Block(id) => self.scene.node_for(id),
+            _ => self.scene.node(found.item),
+        };
+        let Some(area) = node.map(|node| node.area) else {
             if self.notice.is_none() {
                 self.refuse(Refusal::new("This block is no longer shown."));
             }
             return;
         };
-        self.select_item(Some(found.item), cx);
+        match found.item {
+            Item::Block(id) => self.select(Some(id), cx),
+            _ => self.select_item(Some(found.item), cx),
+        }
         // From far away it could be seen, but not read.
         if self.aimed().zoom < OVERVIEW {
-            self.glide_to(Camera::fitting(area, self.viewport()), cx);
+            self.glide_to(self.fitted(area), cx);
         }
     }
 

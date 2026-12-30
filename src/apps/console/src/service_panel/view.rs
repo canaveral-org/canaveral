@@ -1446,8 +1446,11 @@ impl ServicePanel {
             list_words::REMOVE,
             service,
             |this, window, cx| {
-                this.service
-                    .update(cx, |service, cx| service.remove(window, cx));
+                let thing = crate::project_canvas::map::Thing::Service(this.place.2);
+                if !screens::change_dialog::open_canvas_removal(thing, window, cx) {
+                    this.service
+                        .update(cx, |service, cx| service.remove(window, cx));
+                }
             },
             cx,
         );
