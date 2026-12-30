@@ -644,10 +644,11 @@ async fn someone_in_no_project_is_told_what_to_do(cx: &mut TestAppContext) {
 
 /// What Home reads for Ben Example: everything that runs, and the projects.
 fn answer_home(fixture: &Fixture) {
+    // How often the screens ask is not what these tests are about.
+    fixture
+        .api
+        .reply_by("listOrganisations", |_| ok(member_organisations()));
     for _ in 0..2 {
-        fixture
-            .api
-            .reply("listOrganisations", ok(member_organisations()));
         fixture.answer_projects();
         fixture.answer_empty_projects();
     }
@@ -1168,7 +1169,7 @@ async fn on_service(
         fixture.answer_projects();
     }
     let empty = || json!({ "items": [], "nextCursor": null, "watchCursor": "empty" });
-    for list in ["listVms", "listVolumes", "listDatabases"] {
+    for list in ["listVms", "listVolumes", "listDatabases", "listSecrets"] {
         fixture.api.reply_by(list, move |_| ok(empty()));
     }
     fixture.api.reply_by("listServices", move |request| {
@@ -1191,8 +1192,8 @@ async fn on_service(
     fixture
         .api
         .reply_by("getProjectCanvas", |_| ok(json!({ "places": [] })));
-    let (window, shell) = launch(cx, &fixture).await;
-    // Both the screen and its last exit can stay active while opening the dialog.
+    // Home asks where a service without a report has a place. Both the screen
+    // and its last exit can stay active while opening the dialog.
     fixture.api.reply_by("getService", |request| {
         if request.query.iter().any(|(name, _)| name == "output") {
             ok(common::api_service_output())
@@ -1200,6 +1201,7 @@ async fn on_service(
             ok(api_service())
         }
     });
+    let (window, shell) = launch(cx, &fixture).await;
     answer_service_panel(&fixture);
     for _ in 0..3 {
         fixture.api.reply("getServiceMetrics", ok(common::no_use()));

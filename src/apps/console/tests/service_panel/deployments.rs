@@ -62,7 +62,7 @@ async fn a_rollback_uses_the_kept_generation_and_preserves_run_state(cx: &mut Te
     for (operation, result) in [
         ("rollBackService", changed.clone()),
         ("getService", changed.clone()),
-        ("listServices", common::service_resources()),
+        ("listServices", listed(&changed)),
         (
             "listServiceVersions",
             json!({ "generation": 4, "versions": [], "wasReady": false }),
@@ -671,8 +671,8 @@ async fn an_open_rollback_reports_a_failed_service_read(cx: &mut TestAppContext)
     earlier(cx, window, 2);
     assert!(dialog_open(cx, window));
     let failed = || FakeResponse::problem(403, "forbidden");
-    read_again_as(cx, &fixture, [failed()]);
-    read_again_as(cx, &fixture, [failed()]);
+    read_again_as(cx, &fixture, [failed()], common::service_resources());
+    read_again_as(cx, &fixture, [failed()], common::service_resources());
     fixture.api.reply(
         "rollBackService",
         FakeResponse::problem(412, "version_conflict"),

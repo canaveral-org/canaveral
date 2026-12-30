@@ -451,9 +451,13 @@ async fn json_edit_keeps_lines_and_unknown_fields_after_a_conflict(cx: &mut Test
             .api
             .reply("getVm", FakeResponse::new(200, newer.clone()));
     }
-    fixture
-        .api
-        .reply("listVms", FakeResponse::new(200, common::vms()));
+    // The list knows of the change too.
+    let listed = |vm: &serde_json::Value| {
+        let mut vms = common::vms();
+        vms["items"][0] = vm.clone();
+        FakeResponse::new(200, vms)
+    };
+    fixture.api.reply("listVms", listed(&newer));
     click(cx, window, "submit");
     let edit = request(&fixture, "editVm");
     assert_eq!(edit.expected_version, Some(4));
@@ -497,15 +501,15 @@ async fn json_edit_keeps_lines_and_unknown_fields_after_a_conflict(cx: &mut Test
     press(cx, window, &["tab"]);
     assert_eq!(common::focused(cx, window), "Save");
     press(cx, window, &["shift-tab"]);
-    fixture
-        .api
-        .reply("editVm", FakeResponse::new(200, common::builder()));
-    fixture
-        .api
-        .reply("getVm", FakeResponse::new(200, common::builder()));
-    fixture
-        .api
-        .reply("listVms", FakeResponse::new(200, common::vms()));
+    let mut saved = newer.clone();
+    saved["version"] = json!(6);
+    saved["spec"] = changed.clone();
+    for operation in ["editVm", "getVm"] {
+        fixture
+            .api
+            .reply(operation, FakeResponse::new(200, saved.clone()));
+    }
+    fixture.api.reply("listVms", listed(&saved));
     press(cx, window, &["secondary-enter"]);
     assert_eq!(request(&fixture, "editVm").body, json!({ "spec": changed }));
     assert!(!dialog_open(cx, window));
