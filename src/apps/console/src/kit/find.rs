@@ -114,3 +114,57 @@ fn results(
         scroll,
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::{
+        test::TestWindowExt as _, AppContext as _, Context, FocusHandle, Render, TestAppContext,
+        VisualTestContext,
+    };
+
+    struct Results(FocusHandle);
+
+    impl Render for Results {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .id("test-results")
+                .role(Role::ListBox)
+                .track_focus(&self.0)
+                .child(result(
+                    0,
+                    "Example".into(),
+                    (("Project", super::super::Symbol::Projects), String::new()),
+                    true,
+                    |_, _, _| {},
+                    cx,
+                ))
+        }
+    }
+
+    #[gpui_kit::test]
+    async fn a_chosen_find_row_reports_an_active_descendant(cx: &mut TestAppContext) {
+        let (window, results) = cx
+            .update(|cx| {
+                crate::kit::init(cx);
+                gpui_kit::open_window(crate::window_options(), cx, |_, cx| {
+                    cx.new(|cx| Results(cx.focus_handle()))
+                })
+            })
+            .await
+            .unwrap();
+        VisualTestContext::from_window(window, cx).simulate_accessibility_activation();
+        cx.update_window(window, |_, window, cx| {
+            let focus = results.read(cx).0.clone();
+            window.focus(&focus, cx);
+            window.render_frame(cx);
+            let tree: serde_json::Value =
+                serde_json::from_str(&window.debug_a11y_tree_json().unwrap()).unwrap();
+            let marked = tree["active_descendant_focus"]
+                .as_str()
+                .expect("the chosen row is marked");
+            assert_eq!(tree["nodes"][marked]["aria"]["label"], "Example, Project");
+        })
+        .unwrap();
+    }
+}

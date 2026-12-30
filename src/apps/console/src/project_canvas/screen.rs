@@ -1835,7 +1835,7 @@ impl Render for ProjectCanvas {
             |frame| frame.pt_4(),
         );
         let padded = |content: AnyElement| {
-            kit::scrolling("content-below", div().px_6().pb_6().child(content))
+            kit::scrolling("content-below", div().px_4().pb_6().child(content))
         };
         // A panel that nobody sees must not go on reading.
         if !self.shows_canvas(cx) {

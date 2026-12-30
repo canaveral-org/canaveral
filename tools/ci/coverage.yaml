@@ -8779,6 +8779,17 @@ coverage:
           - window::the_frame_shares_its_grid_in_a_window_at_both_text_sizes
           - window::the_frame_menus_anchor_to_the_button_and_escape_restores_focus
           - window::the_project_menu_scrolls_at_720_by_480_with_a_fixed_footer
+          - window::the_members_project_rocket_opens_apps
+          - window::a_heading_has_room_to_wrap_at_the_largest_text_size
+          - window::find_reserves_the_scrollbar_strip_beside_results
+          - window::a_canvas_message_aligns_with_the_project_name
+          - window::an_expired_find_cache_does_not_read_in_the_background
+          - window::reopening_find_retries_a_failed_directory
+          - window::clicking_a_frame_menu_button_twice_closes_it
+          - window::cluster_menu_arrows_skip_unavailable_rows_and_keep_the_choice_on_refresh
+          - window::typing_in_find_replaces_an_explicit_choice_with_the_best_match
+          - canaveral_console::shell::find::tests::find_forgets_a_previously_read_list_when_access_is_refused
+          - canaveral_console::kit::find::tests::a_chosen_find_row_reports_an_active_descendant
           - window::a_late_project_list_cannot_reopen_a_closed_menu
           - window::the_rail_tooltip_starts_clear_of_the_icon_and_focus_ring
           - window::the_fifth_shortcut_opens_apps

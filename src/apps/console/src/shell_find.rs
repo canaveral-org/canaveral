@@ -26,6 +26,12 @@ use crate::{
 const CACHE_AGE: Duration = Duration::from_secs(60);
 const QUIET: Duration = Duration::from_millis(240);
 
+pub(super) struct FindCache {
+    started: std::time::Instant,
+    index: Entity<SearchIndex>,
+    _expiration: Task<()>,
+}
+
 impl Shell {
     pub(super) fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if kit::has_dialog(window, cx) {
@@ -37,12 +43,29 @@ impl Shell {
         }
         let now = cx.background_executor().now();
         let shell = cx.weak_entity();
-        let cached = self.find_cache.as_ref().and_then(|(started, cache)| {
-            (now.duration_since(*started) < CACHE_AGE).then(|| cache.clone())
+        let cached = self.find_cache.as_ref().and_then(|cache| {
+            (now.duration_since(cache.started) < CACHE_AGE && !cache.index.read(cx).failed)
+                .then(|| cache.index.clone())
         });
         let index = cached.unwrap_or_else(|| {
             let index = cx.new(|cx| SearchIndex::new(shell.clone(), self.audience, cx));
-            self.find_cache = Some((now, index.clone()));
+            let expiration = cx.spawn(async move |shell, cx| {
+                cx.background_executor().timer(CACHE_AGE).await;
+                let _ = shell.update(cx, |shell, _| {
+                    if shell
+                        .find_cache
+                        .as_ref()
+                        .is_some_and(|cache| cache.started == now)
+                    {
+                        shell.find_cache = None;
+                    }
+                });
+            });
+            self.find_cache = Some(FindCache {
+                started: now,
+                index: index.clone(),
+                _expiration: expiration,
+            });
             index
         });
         let find = cx.new(|cx| Find::new(shell, index, window, cx));
@@ -168,7 +191,9 @@ impl<T: Clone + Send + 'static> Read<T> {
         let known = Rc::new(RefCell::new(None));
         let latest = known.clone();
         let subscription = cx.observe(&live, move |find, live, cx| {
-            Self::remember(live.read(cx), &mut latest.borrow_mut(), cx);
+            let live = live.read(cx);
+            Self::remember(live, &mut latest.borrow_mut(), cx);
+            find.failed |= matches!(live.state(), LiveState::Failed(_));
             find.refresh(cx);
         });
         Self::remember(live.read(cx), &mut known.borrow_mut(), cx);
@@ -182,13 +207,24 @@ impl<T: Clone + Send + 'static> Read<T> {
     fn remember(live: &Live<Vec<T>>, known: &mut Option<(u64, Rc<[T]>)>, cx: &App) {
         let session = api::Session::global(cx);
         let epoch = session.read(cx).confirmed_sign_in().map(|(_, epoch)| epoch);
-        if known.as_ref().is_some_and(|(kept, _)| Some(*kept) != epoch) || live.refused() {
+        let items = live
+            .for_current_session(cx)
+            .then(|| live.state().items())
+            .flatten();
+        Self::remember_answer(known, epoch, live.refused(), items);
+    }
+
+    fn remember_answer(
+        known: &mut Option<(u64, Rc<[T]>)>,
+        epoch: Option<u64>,
+        refused: bool,
+        items: Option<&[T]>,
+    ) {
+        if refused || known.as_ref().is_some_and(|(kept, _)| Some(*kept) != epoch) {
             *known = None;
         }
-        if let Some((epoch, items)) = epoch.zip(live.state().items()) {
-            if live.for_current_session(cx) {
-                *known = Some((epoch, items.into()));
-            }
+        if let Some((epoch, items)) = epoch.zip(items) {
+            *known = Some((epoch, items.into()));
         }
     }
 
@@ -419,6 +455,7 @@ pub(super) struct SearchIndex {
     directory: Option<Directory>,
     audience: Audience,
     account: Option<(Id, u64)>,
+    failed: bool,
     _session: Subscription,
 }
 
@@ -431,6 +468,7 @@ impl SearchIndex {
             directory: None,
             audience,
             account: session.read(cx).confirmed_sign_in(),
+            failed: false,
             _session: subscription,
         };
         index.read(cx);
@@ -741,5 +779,23 @@ impl Render for Find {
             window,
             cx,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn find_forgets_a_previously_read_list_when_access_is_refused() {
+        let mut known = None;
+        Read::remember_answer(&mut known, Some(1), false, Some(&["a private project"]));
+        Read::remember_answer(&mut known, Some(1), false, None);
+        assert_eq!(
+            known.as_ref().map(|(_, rows)| rows.as_ref()),
+            Some(&["a private project"][..])
+        );
+        Read::remember_answer(&mut known, Some(1), true, None);
+        assert!(known.is_none());
     }
 }

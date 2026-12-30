@@ -987,8 +987,9 @@ pub fn heading(
         .min_h(points(CONTROL))
         .child(
             div()
-                .flex_1()
-                .min_w_0()
+                .flex_auto()
+                .flex_shrink(0.)
+                .max_w_full()
                 .truncate()
                 .child(super::title(title)),
         )

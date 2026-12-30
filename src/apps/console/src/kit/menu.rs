@@ -128,6 +128,7 @@ fn item(entry: MenuEntry) -> PopupMenuItem {
 /// A row in the frame menus. A connection has a title and an independent
 /// status, so neither the menu nor assistive technology repeats the state.
 pub struct FrameEntry {
+    pub profile: Option<String>,
     pub title: String,
     pub status: Option<&'static str>,
     pub detail: Option<String>,
@@ -135,6 +136,14 @@ pub struct FrameEntry {
 }
 
 impl FrameEntry {
+    fn same_entry(&self, other: &Self) -> bool {
+        match (&self.profile, &other.profile) {
+            (Some(one), Some(other)) => one == other,
+            (None, None) => self.title == other.title,
+            _ => false,
+        }
+    }
+
     fn label(&self) -> String {
         let mut label = self.title.clone();
         if let Some(status) = self.status {
@@ -181,14 +190,7 @@ impl FrameMenu {
         window: &mut Window,
         cx: &mut App,
     ) -> Entity<Self> {
-        let mut rows = Vec::new();
-        let mut breaks = Vec::new();
-        for section in sections.into_iter().filter(|section| !section.is_empty()) {
-            if !rows.is_empty() {
-                breaks.push(rows.len());
-            }
-            rows.extend(section);
-        }
+        let (rows, breaks) = Self::entries(sections);
         let menu = cx.new(|cx| Self {
             name,
             pinned: pinned.then(|| rows.len().saturating_sub(1)),
@@ -205,6 +207,43 @@ impl FrameMenu {
         let focus = menu.read(cx).focus.clone();
         window.focus(&focus, cx);
         menu
+    }
+
+    fn entries(sections: Vec<Vec<FrameEntry>>) -> (Vec<FrameEntry>, Vec<usize>) {
+        let mut rows = Vec::new();
+        let mut breaks = Vec::new();
+        for section in sections.into_iter().filter(|section| !section.is_empty()) {
+            if !rows.is_empty() {
+                breaks.push(rows.len());
+            }
+            rows.extend(section);
+        }
+        (rows, breaks)
+    }
+
+    pub fn replace_entries(
+        &mut self,
+        name: &'static str,
+        sections: Vec<Vec<FrameEntry>>,
+        pinned: bool,
+        choose: ChooseRow,
+        cx: &mut Context<Self>,
+    ) {
+        let (rows, breaks) = Self::entries(sections);
+        self.selected = self.selected.and_then(|index| {
+            let previous = &self.rows[index];
+            rows.iter()
+                .position(|row| !row.unavailable && row.same_entry(previous))
+        });
+        self.pinned = pinned.then(|| rows.len().saturating_sub(1));
+        self.name = name;
+        self.rows = rows;
+        self.breaks = breaks;
+        self.choose = choose;
+        if let Some(selected) = self.selected.filter(|index| Some(*index) != self.pinned) {
+            self.scroll.scroll_to_item(selected);
+        }
+        cx.notify();
     }
 
     fn key(&mut self, event: &gpui_kit::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -245,7 +284,7 @@ impl FrameMenu {
         let selected = self.selected == Some(index);
         let (ink, quiet) = (cx.theme().popover_foreground, cx.theme().muted_foreground);
         let palette = super::palette(cx);
-        div()
+        let item = div()
             .id(("frame-menu-item", index))
             .test_support()
             .role(Role::MenuItem)
@@ -263,17 +302,6 @@ impl FrameMenu {
             .px(super::points(8.))
             .py(super::points(4.))
             .rounded(px(5.))
-            .when(self.breaks.contains(&index), |row| {
-                row.relative().child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .right_0()
-                        .top_0()
-                        .h(px(1.))
-                        .bg(super::look::hsla(palette.edge)),
-                )
-            })
             .text_size(super::points(13.))
             .text_color(if row.status.is_some() || !row.unavailable {
                 ink
@@ -298,7 +326,20 @@ impl FrameMenu {
                     .hover(|style| style.bg(super::look::hsla(palette.hover)))
                     .on_click(move |_, window, cx| choose(index, window, cx))
             })
-            .a11y_disabled(row.unavailable)
+            .a11y_disabled(row.unavailable);
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .children(self.breaks.contains(&index).then(|| {
+                div()
+                    .id(("frame-menu-divider", index))
+                    .test_support()
+                    .h(px(1.))
+                    .my(super::points(4.))
+                    .bg(super::look::hsla(palette.edge))
+            }))
+            .child(item)
     }
 }
 
@@ -319,6 +360,7 @@ pub(super) fn scroll_rows(
                 .flex_col()
                 .min_h_0()
                 .max_h(height)
+                .pr(px(16.))
                 .track_scroll(scroll)
                 .overflow_y_scroll(),
         )
@@ -337,8 +379,13 @@ impl gpui_kit::Render for FrameMenu {
         };
         let available = if self.above { y } else { viewport.height - y };
         let list_end = self.pinned.unwrap_or(self.rows.len());
-        let footer = if self.pinned.is_some() {
-            super::points(32.).to_pixels(window.rem_size())
+        let footer = if let Some(index) = self.pinned {
+            let divider = if self.breaks.contains(&index) {
+                2. * gap + px(1.)
+            } else {
+                px(0.)
+            };
+            super::points(32.).to_pixels(window.rem_size()) + divider
         } else {
             px(0.)
         };
@@ -351,8 +398,12 @@ impl gpui_kit::Render for FrameMenu {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
             .on_mouse_down_out({
-                let close = self.close.clone();
-                move |_, window, cx| close(window, cx)
+                let (close, button) = (self.close.clone(), self.button);
+                move |event, window, cx| {
+                    if !button.contains(&event.position) {
+                        close(window, cx);
+                    }
+                }
             })
             .occlude()
             .flex()

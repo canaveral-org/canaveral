@@ -1262,7 +1262,10 @@ async fn the_cluster_menu_shows_the_current_state_once_and_marks_lost_projects(
             );
         }
         common::press(cx, window, &["escape"]);
-        if state == text::frame::CONNECTION_LOST {
+        if matches!(
+            state,
+            text::frame::CONNECTION_LOST | text::frame::SESSION_ENDED
+        ) {
             common::visit(
                 cx,
                 window,
@@ -1808,4 +1811,236 @@ async fn find_holds_at_most_eight_reads_in_flight(cx: &mut TestAppContext) {
     }
     settle(cx);
     assert_eq!(count(), 20);
+}
+
+fn frame_project() -> Route {
+    Route::ProjectCanvas(
+        common::LAB.parse().unwrap(),
+        common::PROJECT.parse().unwrap(),
+    )
+}
+
+fn frame_member() -> Fixture {
+    use canaveral_sdk::testing::FakeResponse;
+    let fixture = Fixture::signed_in();
+    fixture.answer_member([common::shown_apps(false), common::no_apps(&[])]);
+    fixture.api.reply_by("listOrganisations", |_| {
+        FakeResponse::new(200, common::member_organisations())
+    });
+    fixture.answer_every_read(12);
+    fixture
+}
+
+#[gpui_kit::test]
+async fn the_members_project_rocket_opens_apps(cx: &mut TestAppContext) {
+    let fixture = frame_member();
+    let (window, shell) = common::open(cx, fixture.connection()).await;
+    settle(cx);
+    common::visit(cx, window, &shell, frame_project());
+    assert_eq!(cx.update(|cx| shell.read(cx).route()), frame_project());
+    common::click(cx, window, "project-menu");
+    let items = labels(cx, window, Role::MenuItem);
+    assert!(!items.is_empty());
+    assert!(!items.iter().any(|label| label == text::frame::ALL_PROJECTS));
+    common::press(cx, window, &["escape"]);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("rocket").label(),
+            Some(Route::Dashboard.title())
+        );
+    })
+    .unwrap();
+    common::click(cx, window, "rocket");
+    assert_eq!(cx.update(|cx| shell.read(cx).route()), Route::Dashboard);
+}
+
+#[gpui_kit::test]
+async fn a_heading_has_room_to_wrap_at_the_largest_text_size(cx: &mut TestAppContext) {
+    use gpui_kit::{px, size};
+    let fixture = Fixture::signed_in();
+    fixture.answer_every_read(12);
+    let (window, shell) = common::open(cx, fixture.connection()).await;
+    settle(cx);
+    cx.update(|cx| kit::text_size::set(200, cx));
+    for (width, height) in [(720., 480.), (800., 600.)] {
+        VisualTestContext::from_window(window, cx).simulate_resize(size(px(width), px(height)));
+        common::visit(cx, window, &shell, Route::Projects);
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let heading = window.find("screen-title").bounds();
+            assert!(
+                heading.size.width >= px(150.),
+                "{width} × {height}: {heading:?}"
+            );
+        })
+        .unwrap();
+    }
+}
+
+#[gpui_kit::test]
+async fn find_reserves_the_scrollbar_strip_beside_results(cx: &mut TestAppContext) {
+    use gpui_kit::{px, size, Bounds, Pixels};
+    let fixture = Fixture::signed_in();
+    fixture.answer_every_read(12);
+    let (window, _) = common::open(cx, fixture.connection()).await;
+    settle(cx);
+    VisualTestContext::from_window(window, cx).simulate_resize(size(px(720.), px(480.)));
+    common::press(cx, window, &["secondary-k", "down", "down", "down"]);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let list: Bounds<Pixels> = window.find("find-results").bounds();
+        let results = window.find_all_by_role(Role::ListBoxOption);
+        let visible: Vec<_> = results
+            .iter()
+            .filter(|row| {
+                row.bounds().top() >= list.top() && row.bounds().bottom() <= list.bottom()
+            })
+            .collect();
+        assert!(!visible.is_empty() && visible.len() < results.len());
+        for row in visible {
+            assert!(list.right() - row.bounds().right() >= px(16.));
+        }
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn a_canvas_message_aligns_with_the_project_name(cx: &mut TestAppContext) {
+    use gpui_kit::px;
+    let fixture = frame_member();
+    let (window, shell) = common::open(cx, fixture.connection()).await;
+    settle(cx);
+    for percent in [100, 200] {
+        cx.update(|cx| kit::text_size::set(percent, cx));
+        common::visit(cx, window, &shell, frame_project());
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let project = window.find("project-name").bounds();
+            let action = window.find("go-to-apps").bounds();
+            assert_eq!(project.left(), px(64. * f32::from(percent) / 100.));
+            assert_eq!(action.left(), project.left());
+        })
+        .unwrap();
+    }
+}
+
+#[gpui_kit::test]
+async fn an_expired_find_cache_does_not_read_in_the_background(cx: &mut TestAppContext) {
+    use std::time::Duration;
+    let fixture = Fixture::signed_in();
+    let work = fixture.save_profile("workshop", "https://workshop.example");
+    fixture.sign_in_profile("workshop", &work);
+    fixture.answer_every_read(24);
+    let (window, shell) = common::open(cx, fixture.connection()).await;
+    settle(cx);
+    common::visit(cx, window, &shell, Route::Account);
+    common::press(cx, window, &["secondary-k"]);
+    common::press(cx, window, &["escape"]);
+    cx.executor().advance_clock(Duration::from_secs(300));
+    settle(cx);
+    let before = common::operations(&fixture)
+        .iter()
+        .filter(|op| *op == "listServices")
+        .count();
+    cx.update(|cx| {
+        Session::global(cx).update(cx, |session, cx| session.choose_profile("workshop", cx))
+    });
+    settle(cx);
+    let after = common::operations(&fixture)
+        .iter()
+        .filter(|op| *op == "listServices")
+        .count();
+    assert!(before > 0);
+    assert_eq!(after, before);
+}
+
+#[gpui_kit::test]
+async fn reopening_find_retries_a_failed_directory(cx: &mut TestAppContext) {
+    use canaveral_sdk::testing::FakeResponse;
+    let fixture = Fixture::signed_in();
+    fixture
+        .api
+        .reply("listServices", FakeResponse::problem(403, "forbidden"));
+    fixture.answer_every_read(20);
+    let (window, _) = common::open(cx, fixture.connection()).await;
+    settle(cx);
+    common::press(cx, window, &["secondary-k"]);
+    assert!(common::spoken(cx, window).contains(text::frame::INCOMPLETE));
+    common::press(cx, window, &["escape", "secondary-k"]);
+    assert!(!common::spoken(cx, window).contains(text::frame::INCOMPLETE));
+}
+
+#[gpui_kit::test]
+async fn clicking_a_frame_menu_button_twice_closes_it(cx: &mut TestAppContext) {
+    let (window, shell) = open(cx).await;
+    for id in ["cluster-menu", "person-menu", "project-menu"] {
+        if id == "project-menu" {
+            common::visit(cx, window, &shell, frame_project());
+        }
+        common::click(cx, window, id);
+        assert_eq!(labels(cx, window, Role::Menu).len(), 1);
+        common::click(cx, window, id);
+        assert!(labels(cx, window, Role::Menu).is_empty(), "{id}");
+    }
+}
+
+fn selected_label(cx: &mut TestAppContext, window: AnyWindowHandle, role: Role) -> String {
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window
+            .find_all_by_role(role)
+            .into_iter()
+            .find(|row| row.selected() == Some(true))
+            .and_then(|row| row.label().map(str::to_owned))
+            .unwrap()
+    })
+    .unwrap()
+}
+
+#[gpui_kit::test]
+async fn cluster_menu_arrows_skip_unavailable_rows_and_keep_the_choice_on_refresh(
+    cx: &mut TestAppContext,
+) {
+    let fixture = Fixture::signed_in();
+    fixture.save_profile("default", &fixture.api.client().origin().to_string());
+    fixture.save_profile("workshop", "https://workshop.example");
+    fixture.answer_every_read(12);
+    let (window, _) = common::open(cx, fixture.connection()).await;
+    settle(cx);
+    common::click(cx, window, "cluster-menu");
+    common::press(cx, window, &["home"]);
+    let selected = selected_label(cx, window, Role::MenuItem);
+    assert_eq!(selected, format!("workshop, {}", text::frame::SIGNED_OUT));
+    cx.update(|cx| Session::global(cx).update(cx, |_, cx| cx.notify()));
+    assert_eq!(selected_label(cx, window, Role::MenuItem), selected);
+    common::press(cx, window, &["up"]);
+    assert_eq!(selected_label(cx, window, Role::MenuItem), selected);
+    common::press(cx, window, &["down"]);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let action = window.find_by_label(text::frame::CONNECT_ANOTHER);
+        let divider = window.find(("frame-menu-divider", 2_usize)).bounds();
+        assert_eq!(action.selected(), Some(true));
+        assert_eq!(action.bounds().top() - divider.bottom(), gpui_kit::px(4.));
+        let previous = window.find_by_label(&selected).bounds();
+        assert_eq!(divider.top() - previous.bottom(), gpui_kit::px(4.));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn typing_in_find_replaces_an_explicit_choice_with_the_best_match(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_every_read(12);
+    let (window, _) = common::open(cx, fixture.connection()).await;
+    settle(cx);
+    common::press(cx, window, &["secondary-k"]);
+    type_find(cx, window, "example");
+    let best = selected_label(cx, window, Role::ListBoxOption);
+    // The sample returns the same project names for two organisations.
+    common::press(cx, window, &["down", "down"]);
+    assert_ne!(selected_label(cx, window, Role::ListBoxOption), best);
+    type_find(cx, window, " ");
+    assert_eq!(selected_label(cx, window, Role::ListBoxOption), best);
 }

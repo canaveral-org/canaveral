@@ -170,7 +170,7 @@ pub struct Shell {
     frame_menu_from: Option<FocusHandle>,
     menu_refresh: Option<Subscription>,
     find_volume: Option<Subscription>,
-    find_cache: Option<(std::time::Instant, Entity<find::SearchIndex>)>,
+    find_cache: Option<find::FindCache>,
     /// One for each place in the side bar.
     places: Vec<FocusHandle>,
     /// One for each screen that a tab leads to, in the order of the places.
@@ -697,14 +697,15 @@ impl Shell {
     fn top_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let compact = bars::narrow_bar(window, cx);
         let in_project = self.route().project_scope().is_some();
-        let destination = if in_project {
-            Route::Projects
-        } else if self.audience == Audience::Members {
+        let may_choose_projects = self.audience.may_visit(Route::Projects);
+        let destination = if !may_choose_projects {
             Route::Dashboard
+        } else if in_project {
+            Route::Projects
         } else {
             Route::Home
         };
-        let name = if in_project {
+        let name = if destination == Route::Projects {
             text::frame::ALL_PROJECTS
         } else {
             destination.title()

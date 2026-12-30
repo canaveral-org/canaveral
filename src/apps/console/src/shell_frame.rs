@@ -117,12 +117,31 @@ impl Shell {
         self.frame_menu_from.as_ref() == Some(focus) && self.frame_menu.is_some()
     }
 
+    fn toggle_frame_menu(
+        &mut self,
+        button: &FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.menu_from(button) {
+            return false;
+        }
+        self.frame_menu = None;
+        self.menu_refresh = None;
+        window.focus(button, cx);
+        cx.notify();
+        true
+    }
+
     fn open_cluster(
         &mut self,
         button: &Bounds<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.toggle_frame_menu(&self.cluster.clone(), window, cx) {
+            return;
+        }
         self.menu_refresh = None;
         self.show_cluster(*button, window, cx);
         let button = *button;
@@ -163,6 +182,7 @@ impl Shell {
                 let detail = (title != row.title()).then(|| row.title().to_owned());
                 (
                     FrameEntry {
+                        profile: Some(row.name.clone()),
                         title: title.into(),
                         status: Some(status),
                         detail,
@@ -201,6 +221,9 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.toggle_frame_menu(&self.person_menu.clone(), window, cx) {
+            return;
+        }
         self.menu_refresh = None;
         let session = self.session.read(cx);
         let mut choices = vec![
@@ -244,6 +267,9 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.toggle_frame_menu(&self.project_menu.clone(), window, cx) {
+            return;
+        }
         let choice = ProjectChoice::shared(cx);
         choice.update(cx, |choice, cx| {
             choice.choose_organisation(organisation, cx)
@@ -307,14 +333,26 @@ impl Shell {
             entries.push(entry(status, Some("")));
             choices.push(Choice::Unavailable);
         }
+        let may_choose_projects = self.audience.may_visit(Route::Projects);
+        let mut sections = Vec::new();
+        if entries.is_empty() && !may_choose_projects {
+            entries.push(entry(frame::NO_OTHER_PROJECTS, Some("")));
+            choices.push(Choice::Unavailable);
+        }
+        sections.push(entries);
+        if may_choose_projects {
+            sections.push(vec![entry(frame::ALL_PROJECTS, None)]);
+            choices.push(Choice::Route(Route::Projects));
+        }
         self.open_frame_menu(
-            frame::ALL_PROJECTS,
+            if may_choose_projects {
+                frame::ALL_PROJECTS
+            } else {
+                frame::PROJECT_MENU
+            },
             self.project_menu.clone(),
-            vec![entries, vec![entry(frame::ALL_PROJECTS, None)]],
-            choices
-                .into_iter()
-                .chain([Choice::Route(Route::Projects)])
-                .collect(),
+            sections,
+            choices,
             at,
             window,
             cx,
@@ -365,7 +403,26 @@ impl Shell {
         let shell = cx.weak_entity();
         let close_shell = shell.clone();
         let above = restore == self.person_menu;
-        let pinned = restore == self.project_menu;
+        let pinned = restore == self.project_menu && self.audience.may_visit(Route::Projects);
+        let choose = std::rc::Rc::new(move |index, window: &mut Window, cx: &mut App| {
+            let _ = shell.update(cx, |shell, cx| {
+                shell.frame_menu = None;
+                shell.menu_refresh = None;
+                window.focus(&restore_on_choose, cx);
+                if let Some(choice) = choices.get(index) {
+                    shell.frame_choice(choice, window, cx);
+                }
+                cx.notify();
+            });
+        });
+        if self.menu_from(&restore) {
+            if let Some(menu) = &self.frame_menu {
+                menu.update(cx, |menu, cx| {
+                    menu.replace_entries(label, sections, pinned, choose, cx)
+                });
+            }
+            return;
+        }
         self.frame_menu_from = Some(restore.clone());
         self.frame_menu = Some(FrameMenu::open(
             label,
@@ -373,17 +430,7 @@ impl Shell {
             pinned,
             at,
             above,
-            std::rc::Rc::new(move |index, window, cx| {
-                let _ = shell.update(cx, |shell, cx| {
-                    shell.frame_menu = None;
-                    shell.menu_refresh = None;
-                    window.focus(&restore_on_choose, cx);
-                    if let Some(choice) = choices.get(index) {
-                        shell.frame_choice(choice, window, cx);
-                    }
-                    cx.notify();
-                });
-            }),
+            choose,
             std::rc::Rc::new(move |window, cx| {
                 let _ = close_shell.update(cx, |shell, cx| {
                     if shell.frame_menu.take().is_some() {
@@ -453,6 +500,7 @@ enum Choice {
 
 fn entry(label: impl Into<String>, unavailable: Option<&'static str>) -> FrameEntry {
     FrameEntry {
+        profile: None,
         title: label.into(),
         status: unavailable.filter(|reason| !reason.is_empty()),
         detail: None,
