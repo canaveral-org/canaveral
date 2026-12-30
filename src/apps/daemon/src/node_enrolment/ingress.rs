@@ -29,6 +29,7 @@ pub(super) enum Request {
     },
     TunnelCapability {
         nonce: Uuid,
+        controller: NodeActor,
     },
     Certificate {
         nonce: Uuid,
@@ -44,7 +45,7 @@ impl Request {
     pub(super) fn nonce(&self) -> Uuid {
         match self {
             Self::Snapshot { nonce, .. }
-            | Self::TunnelCapability { nonce }
+            | Self::TunnelCapability { nonce, .. }
             | Self::Certificate { nonce, .. }
             | Self::Withdrawn { nonce, .. } => *nonce,
         }
@@ -486,7 +487,10 @@ where
         // Counted from the last answer: a slow gate preparation must not also
         // postpone the refresh that has to replace its short admission window.
         let next = (answered + cadence).max(tokio::time::Instant::now() + SHORTEST_PAUSE);
-        fetcher.run(next, contact).await;
+        if tunnels_enabled {
+            tunnel_support.begin(tokio::time::Instant::now(), contact);
+        }
+        tunnel_support.during(fetcher.run(next, contact)).await;
         flush_withdrawal_acks(&file, &mut journal, contact).await?;
         if !tunnels_enabled {
             if let Some(directory) = tunnel_node::directory() {
@@ -501,22 +505,6 @@ where
             continue;
         };
         let serves_https = announcement.made();
-        if tunnels_enabled && tunnel_support.should_probe(tokio::time::Instant::now()) {
-            let probe = tokio::time::timeout(
-                Duration::from_millis(150),
-                contact(Request::TunnelCapability {
-                    nonce: Uuid::new_v4(),
-                }),
-            )
-            .await;
-            tunnel_support.probed(
-                tokio::time::Instant::now(),
-                probe
-                    .ok()
-                    .and_then(Result::ok)
-                    .map(|reply| reply.controller),
-            );
-        }
         let connector_ready = if tunnels_enabled && tunnel_support.supported() {
             let answer = tunnel_node::ready().await;
             connector_health.observe(tokio::time::Instant::now(), answer)
@@ -534,10 +522,10 @@ where
             connector_ready,
         };
         let mut reply = contact(request.clone()).await;
-        if connector_ready.is_some() && reply.is_err() {
-            // The route may have changed controllers between the probe and
-            // this request. Refresh direct ingress without the extension.
-            tunnel_support.probed(tokio::time::Instant::now(), None);
+        if connector_ready.is_some() && matches!(reply, Err(Failure::Local(UNANSWERED))) {
+            // An older control closes the stream on a request containing an
+            // extension. A plain reply from the same capable control says
+            // nothing about its tunnel grants, so keep the previous horizon.
             if let Request::Snapshot {
                 observations,
                 challenge_ack,
@@ -545,7 +533,7 @@ where
                 ..
             } = request
             {
-                reply = contact(Request::Snapshot {
+                let plain = contact(Request::Snapshot {
                     nonce: Uuid::new_v4(),
                     observations,
                     challenge_ack,
@@ -553,6 +541,12 @@ where
                     connector_ready: None,
                 })
                 .await;
+                if plain
+                    .as_ref()
+                    .is_ok_and(|reply| !tunnel_support.supported_by(reply.controller))
+                {
+                    reply = plain;
+                }
             }
         }
         answered = tokio::time::Instant::now();
@@ -665,9 +659,7 @@ where
         projection.publications.retain(held);
         projection.hostname_upstreams.retain(held);
         if let Some(tunnel) = &mut projection.tunnel {
-            let origins = tunnel.origins.len();
             tunnel.origins.retain(|origin| held(&origin.upstream));
-            tunnel.connect &= tunnel.origins.len() == origins;
         }
         // Platform preparation can block without extending the old engine horizon.
         let Ok(mut prepared) = platform.prepare(&projection, horizon, &bound).await else {
@@ -689,7 +681,15 @@ where
                         generation: origin.upstream.generation,
                     })
                     .collect::<Vec<_>>();
-                ((grant.intent, grant.until, projection.clock), expected)
+                (
+                    (
+                        grant.intent,
+                        grant.token_revision,
+                        grant.until,
+                        projection.clock,
+                    ),
+                    expected,
+                )
             });
         let Ok(report) = engine
             .reconcile_with_tunnels(horizon, projection, prepared, origins)
@@ -698,7 +698,7 @@ where
             continue;
         };
         if let (Some((scope, expected)), Some(token)) = (connector, token) {
-            if tunnel_node::all_origins_listening(&report, &expected) {
+            if tunnel_node::any_origin_listening(&report, &expected) {
                 tunnel_node::renew(horizon, Some(scope), Some(token)).await;
             } else {
                 tunnel_node::stop().await;
@@ -1331,6 +1331,7 @@ mod tests {
     fn an_assigned_tunnel_keeps_the_normal_ingress_refresh_cadence() {
         let projection = IngressProjection {
             tunnel: Some(canaveral_domain::tunnel::TunnelNodeGrant {
+                token_revision: 1,
                 intent: Uuid::from_u128(1),
                 until: 30,
                 origins: Vec::new(),

@@ -197,6 +197,7 @@ struct Fixture {
     generation: u64,
     node: NodeActor,
     operator: Actor,
+    operator_token: Zeroizing<String>,
     owner: Actor,
     dns: Dns,
     wrapping: WrappingKey,
@@ -293,9 +294,8 @@ impl Fixture {
             .await,
             Applied::Resource(_)
         ));
-        let verifier = CredentialKind::Session
-            .verifier(&CredentialKind::Session.generate().unwrap())
-            .unwrap();
+        let operator_token = Zeroizing::new(CredentialKind::Session.generate().unwrap());
+        let verifier = CredentialKind::Session.verifier(&operator_token).unwrap();
         assert!(matches!(
             write(
                 &store,
@@ -466,6 +466,7 @@ impl Fixture {
             identity,
             node,
             operator,
+            operator_token,
             route,
             generation,
             owner,

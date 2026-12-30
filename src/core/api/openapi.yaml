@@ -314,6 +314,7 @@ components:
                   - tunnel_provider_missing
                   - tunnel_provider_in_use
                   - tunnel_scope_changed
+                  - tunnel_delegation_conflict
                   - hostname_proof_stale
                   - hostname_limit
                   - hostname_connection_limit
@@ -3180,6 +3181,7 @@ components:
       - tunnel_provider_missing
       - tunnel_provider_in_use
       - tunnel_scope_changed
+      - tunnel_delegation_conflict
       - hostname_proof_stale
       - hostname_limit
       - hostname_connection_limit

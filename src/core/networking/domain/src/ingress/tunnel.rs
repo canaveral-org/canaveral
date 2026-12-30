@@ -11,6 +11,7 @@ pub const MAX_TUNNEL_DELEGATIONS: usize = 256;
 pub const TUNNEL_CLEANUP_RECHECK: u64 = 30;
 /// Time reserved for a provider operation dispatched by an earlier worker.
 pub const TUNNEL_DISPATCH_SECONDS: u64 = 30;
+pub const MAX_PROVIDER_RETRY_SECONDS: u64 = 600;
 pub const TUNNEL_STOP_GRACE: u64 = 5;
 pub const TUNNEL_WORKER_POLL_SECONDS: u64 = 2;
 pub const TUNNEL_CONNECTOR_LEASE_SECONDS: u64 = 40;
@@ -108,6 +109,8 @@ pub struct TunnelHandle {
     pub intent: Uuid,
     pub id: Option<String>,
     pub token: Option<WrappedHostnameKey>,
+    #[serde(default)]
+    pub token_revision: Version,
     pub empty_since: Option<Timestamp>,
     pub checked_absent: bool,
 }
@@ -153,6 +156,8 @@ pub struct TunnelOriginGrant {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TunnelNodeGrant {
     pub intent: Uuid,
+    #[serde(default)]
+    pub token_revision: Version,
     pub until: Timestamp,
     pub origins: Vec<TunnelOriginGrant>,
     #[serde(default)]
@@ -268,16 +273,21 @@ pub struct TunnelState {
 }
 
 impl TunnelState {
-    pub fn origins_ready(&self, node: NodeActor, now: Timestamp) -> bool {
-        self.origin_reports.iter().any(|report| {
-            report.node == node
-                && now < report.until
-                && self
-                    .publications
-                    .iter()
-                    .filter(|item| item.withdrawing_since.is_none() && !item.dns_conflict)
-                    .all(|item| report.origins.contains(&item.intent))
-        })
+    /// The report exists only while this node proves at least one private
+    /// socket is listening. Its list contains the individual healthy names.
+    fn origin_report(&self, node: NodeActor, now: Timestamp) -> Option<&TunnelOriginReport> {
+        self.origin_reports
+            .iter()
+            .find(|report| report.node == node && now < report.until)
+    }
+
+    pub fn origins_listening(&self, node: NodeActor, now: Timestamp) -> bool {
+        self.origin_report(node, now).is_some()
+    }
+
+    pub fn origin_ready(&self, node: NodeActor, origin: Uuid, now: Timestamp) -> bool {
+        self.origin_report(node, now)
+            .is_some_and(|report| report.origins.contains(&origin))
     }
 
     /// An eligible node already authorized for the token can renew while the
@@ -287,11 +297,21 @@ impl TunnelState {
     }
 
     pub fn connector_serves(&self, connector: &TunnelConnector, now: Timestamp) -> bool {
-        self.can_deliver_token(connector.node)
+        self.tunnel
+            .as_ref()
+            .is_some_and(|handle| handle.token.is_some())
+            && self.can_deliver_token(connector.node)
             && connector.ready
             && !connector.stopping
             && now < connector.until
-            && self.origins_ready(connector.node, now)
+            && self.origins_listening(connector.node, now)
+    }
+
+    pub fn publication_ready(&self, origin: Uuid, now: Timestamp) -> bool {
+        self.routes.iter().any(|route| route.origin == origin)
+            && self.connectors.iter().any(|node| {
+                self.connector_serves(node, now) && self.origin_ready(node.node, origin, now)
+            })
     }
 
     pub fn desired_routes(&self) -> Vec<TunnelRoute> {
@@ -351,11 +371,7 @@ impl TunnelState {
             if row.withdrawing_since.is_none()
                 && tunnel.id.is_some()
                 && row.dns_id.is_none()
-                && (row.dns_conflict
-                    || self
-                        .connectors
-                        .iter()
-                        .any(|node| self.connector_serves(node, now)))
+                && (row.dns_conflict || self.publication_ready(row.intent, now))
             {
                 return Some(TunnelEffect::EnsureDns {
                     publication: row.intent,

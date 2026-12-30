@@ -30,7 +30,7 @@ struct StandIn {
     rotation: Option<[u8; 32]>,
     rotations: usize,
     lose: Option<Method>,
-    limited: bool,
+    retry_after: Option<u64>,
     readonly: bool,
     created: usize,
     calls: Vec<String>,
@@ -126,11 +126,11 @@ async fn simulate(
     if parts.headers["authorization"].as_bytes() != format!("Bearer {KEY}").as_bytes() {
         return reject(StatusCode::UNAUTHORIZED);
     }
-    if std::mem::take(&mut state.limited) {
+    if let Some(seconds) = state.retry_after.take() {
         let mut response = reject(StatusCode::TOO_MANY_REQUESTS);
         response
             .headers_mut()
-            .insert("retry-after", "19".parse().unwrap());
+            .insert("retry-after", seconds.to_string().parse().unwrap());
         return response;
     }
     if state.readonly && method != Method::GET {
@@ -144,7 +144,7 @@ async fn simulate(
         if path == format!("/accounts/{ACCOUNT}/tokens/verify") || path == "/user/tokens/verify" {
             json!({ "status": "active" })
         } else if path == format!("/zones/{ZONE}") {
-            json!({ "name": "example.com" })
+            json!({ "name": "example.com", "account": { "id": ACCOUNT } })
         } else if path == tunnels && method == Method::GET {
             json!(state
                 .tunnel
@@ -347,15 +347,17 @@ async fn reports_retry_and_key_actions_and_waits_for_connections() {
     let provider = &fixture.provider;
     provider.check_key().await.unwrap();
     let mut tunnel = intent();
-    fixture.change(|state| state.limited = true);
-    assert_eq!(
-        provider
-            .ensure_tunnel(&tunnel)
-            .await
-            .unwrap_err()
-            .retry_after(),
-        Some(std::time::Duration::from_secs(19))
-    );
+    for (header, expected) in [(19, 19), (u64::MAX, 600)] {
+        fixture.change(|state| state.retry_after = Some(header));
+        assert_eq!(
+            provider
+                .ensure_tunnel(&tunnel)
+                .await
+                .unwrap_err()
+                .retry_after(),
+            Some(std::time::Duration::from_secs(expected))
+        );
+    }
     fixture.change(|state| state.readonly = true);
     let error = provider.ensure_tunnel(&tunnel).await.unwrap_err();
     assert_eq!(error, Error::KeyDenied);

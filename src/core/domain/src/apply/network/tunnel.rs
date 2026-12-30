@@ -2,9 +2,10 @@ use super::*;
 use crate::tunnel::{
     TunnelConnector, TunnelDispatch, TunnelEffect, TunnelEffectResult, TunnelHandle,
     TunnelHostnameStatus, TunnelMutation, TunnelNodeGrant, TunnelOriginGrant, TunnelOriginReport,
-    TunnelPublication, TunnelQuery, TunnelState, TunnelStatus, TunnelWait, MAX_TUNNEL_DELEGATIONS,
-    MAX_TUNNEL_HOSTNAMES, TUNNEL_CLEANUP_RECHECK, TUNNEL_CONNECTOR_LEASE_SECONDS,
-    TUNNEL_DISPATCH_SECONDS, TUNNEL_STOP_GRACE,
+    TunnelPublication, TunnelQuery, TunnelState, TunnelStatus, TunnelWait,
+    MAX_PROVIDER_RETRY_SECONDS, MAX_TUNNEL_DELEGATIONS, MAX_TUNNEL_HOSTNAMES,
+    TUNNEL_CLEANUP_RECHECK, TUNNEL_CONNECTOR_LEASE_SECONDS, TUNNEL_DISPATCH_SECONDS,
+    TUNNEL_STOP_GRACE,
 };
 
 pub(super) fn state(reader: &impl Reader) -> StorageResult<TunnelState> {
@@ -79,7 +80,9 @@ fn route_status(
     let ready = row
         .connectors
         .iter()
-        .filter(|node| row.connector_serves(node, now))
+        .filter(|node| {
+            row.connector_serves(node, now) && row.origin_ready(node.node, publication.intent, now)
+        })
         .count();
     let reason = if publication.withdrawing_since.is_some() {
         TunnelWait::Withdrawing
@@ -96,10 +99,11 @@ fn route_status(
     {
         TunnelWait::TokenPending
     } else if ready == 0
-        && row
-            .connectors
-            .iter()
-            .any(|node| !node.stopping && now < node.until && !row.origins_ready(node.node, now))
+        && row.connectors.iter().any(|node| {
+            !node.stopping
+                && now < node.until
+                && !row.origin_ready(node.node, publication.intent, now)
+        })
     {
         TunnelWait::OriginPending
     } else if ready == 0 {
@@ -167,6 +171,20 @@ fn claim_fits(
         && row.connectors.iter().all(|connector| {
             connector.stopping || now >= connector.until || candidates.contains(&connector.node)
         }))
+}
+
+fn delegated(
+    delegations: &[crate::tunnel::TunnelDelegation],
+    project: ProjectScope,
+    name: &str,
+) -> bool {
+    let mut exact = delegations
+        .iter()
+        .filter(|grant| !grant.suffix && grant.name == name);
+    if let Some(grant) = exact.next() {
+        return exact.next().is_none() && grant.project == project;
+    }
+    delegations.iter().any(|grant| grant.allows(project, name))
 }
 
 pub(super) fn read(reader: &impl Reader, identity: Identity, query: TunnelQuery) -> Decision<View> {
@@ -314,8 +332,10 @@ pub(super) fn prepare(
                     publication.retry_at = 0;
                 }
             }
-            row.issue = None;
-            row.retry_at = 0;
+            if row.issue != Some(TunnelWait::ProviderRateLimited) {
+                row.issue = None;
+                row.retry_at = 0;
+            }
         }
         Delegate {
             delegation,
@@ -332,6 +352,20 @@ pub(super) fn prepare(
             {
                 return Err(ErrorCode::HostnameInvalid.into());
             }
+            if *allowed && !delegation.suffix {
+                let granted_elsewhere = row.delegations.iter().any(|grant| {
+                    !grant.suffix
+                        && grant.name == delegation.name
+                        && grant.project != delegation.project
+                });
+                let published_elsewhere = row.publications.iter().any(|publication| {
+                    publication.hostname == delegation.name
+                        && publication.route.collection.project() != Some(delegation.project)
+                });
+                if granted_elsewhere || published_elsewhere {
+                    return Err(ErrorCode::TunnelDelegationConflict.into());
+                }
+            }
             match row.delegations.binary_search(delegation) {
                 Ok(index) if !allowed => {
                     row.delegations.remove(index);
@@ -344,11 +378,7 @@ pub(super) fn prepare(
             }
             for publication in &mut row.publications {
                 let project = ingress::route_project(publication.route)?;
-                if !row
-                    .delegations
-                    .iter()
-                    .any(|grant| grant.allows(project, &publication.hostname))
-                {
+                if !delegated(&row.delegations, project, &publication.hostname) {
                     publication.withdrawing_since.get_or_insert(now);
                     publication.retry_at = 0;
                 }
@@ -381,11 +411,7 @@ pub(super) fn prepare(
             {
                 return Err(ErrorCode::HostnameInvalid.into());
             }
-            if !row
-                .delegations
-                .iter()
-                .any(|grant| grant.allows(project, &hostname))
-            {
+            if !delegated(&row.delegations, project, &hostname) {
                 return Err(ErrorCode::TunnelHostnameNotDelegated.into());
             }
             if hostname::holds_route(reader, *route)? || row.publication(*route).is_some() {
@@ -441,6 +467,7 @@ pub(super) fn prepare(
                 intent: *intent,
                 id: None,
                 token: None,
+                token_revision: 0,
                 empty_since: None,
                 checked_absent: false,
             });
@@ -536,7 +563,7 @@ pub(super) fn prepare(
                     .publications
                     .iter_mut()
                     .find(|row| row.intent == *publication)
-                    .ok_or(StoreError::Corrupt)?;
+                    .ok_or(ErrorCode::IngressClaimStale)?;
                 item.dns_target = row.tunnel.as_ref().and_then(|tunnel| tunnel.id.clone());
             }
             row.effect = Some(effect.clone());
@@ -664,7 +691,7 @@ fn complete(
     use TunnelEffect as Effect;
     use TunnelEffectResult as Result;
     let effect = row.effect.clone().ok_or(ErrorCode::IngressClaimStale)?;
-    let tunnel = row.tunnel.as_mut().ok_or(StoreError::Corrupt)?;
+    let tunnel = row.tunnel.as_mut().ok_or(ErrorCode::IngressClaimStale)?;
     if matches!(result, Result::MissingTunnel) {
         if !matches!(
             effect,
@@ -683,6 +710,7 @@ fn complete(
         row.origin_reports.clear();
         for connector in &mut row.connectors {
             connector.ready = false;
+            connector.stopping = true;
         }
         for item in &mut row.publications {
             if item.dns_id.is_some() && item.dns_target.is_none() {
@@ -696,13 +724,18 @@ fn complete(
     }
     if let Result::Failed { reason, retry_at } = result {
         let retry = (*retry_at).max(now.saturating_add(1));
+        if *reason == TunnelWait::ProviderRateLimited {
+            row.issue = Some(*reason);
+            row.retry_at = retry.min(now.saturating_add(MAX_PROVIDER_RETRY_SECONDS));
+            return Ok(());
+        }
         match effect {
             Effect::EnsureDns { publication } | Effect::RemoveDns { publication } => {
                 let item = row
                     .publications
                     .iter_mut()
                     .find(|row| row.intent == publication)
-                    .ok_or(StoreError::Corrupt)?;
+                    .ok_or(ErrorCode::IngressClaimStale)?;
                 item.issue = Some(*reason);
                 item.retry_at = match reason {
                     TunnelWait::DnsOccupied => {
@@ -730,6 +763,7 @@ fn complete(
         }
         (Effect::FetchToken | Effect::RotateToken, Result::Token { token }) if token.is_valid() => {
             tunnel.token = Some(token.clone());
+            tunnel.token_revision = row.effect_number;
             row.token_holders.clear();
             row.rotate_token = false;
             for connector in &mut row.connectors {
@@ -742,23 +776,30 @@ fn complete(
                 .publications
                 .iter_mut()
                 .find(|row| row.intent == publication)
-                .ok_or(StoreError::Corrupt)?;
+                .ok_or(ErrorCode::IngressClaimStale)?;
             item.dns_id = Some(id.clone());
             item.dns_conflict = false;
             item.issue = None;
             item.retry_at = 0;
         }
-        (Effect::EnsureDns { publication }, Result::Done)
-            if row
+        (Effect::EnsureDns { publication }, Result::Done) => {
+            let item = row
                 .publications
-                .iter()
-                .any(|item| item.intent == publication && item.withdrawing_since.is_some()) => {}
+                .iter_mut()
+                .find(|row| row.intent == publication)
+                .ok_or(ErrorCode::IngressClaimStale)?;
+            if item.withdrawing_since.is_none() && item.dns_conflict {
+                item.dns_conflict = false;
+                item.issue = None;
+                item.retry_at = 0;
+            }
+        }
         (Effect::RemoveDns { publication }, Result::Done) => {
             let index = row
                 .publications
                 .iter()
                 .position(|row| row.intent == publication)
-                .ok_or(StoreError::Corrupt)?;
+                .ok_or(ErrorCode::IngressClaimStale)?;
             let item = &mut row.publications[index];
             item.dns_id = None;
             item.issue = None;
@@ -785,7 +826,7 @@ fn complete(
             }
         }
         (Effect::RemoveTunnel, Result::Done) => {
-            let since = tunnel.empty_since.ok_or(StoreError::Corrupt)?;
+            let since = tunnel.empty_since.ok_or(ErrorCode::IngressClaimStale)?;
             if tunnel.checked_absent && now >= since.saturating_add(TUNNEL_CLEANUP_RECHECK) {
                 row.tunnel = None;
                 row.connectors.clear();
@@ -898,12 +939,16 @@ fn sync_claims(
 }
 
 pub(super) fn serves(row: &TunnelState, route: Object, node: NodeActor, now: Timestamp) -> bool {
-    row.publication(route).is_some_and(|publication| {
-        publication.withdrawing_since.is_none() && !publication.dns_conflict
-    }) && row
-        .connectors
-        .iter()
-        .any(|connector| connector.node == node && !connector.stopping && now < connector.until)
+    row.tunnel
+        .as_ref()
+        .is_some_and(|handle| handle.token.is_some())
+        && row.publication(route).is_some_and(|publication| {
+            publication.withdrawing_since.is_none() && !publication.dns_conflict
+        })
+        && row
+            .connectors
+            .iter()
+            .any(|connector| connector.node == node && !connector.stopping && now < connector.until)
 }
 
 pub(super) fn binding_ended(
@@ -969,19 +1014,17 @@ pub(super) fn project(
         return Ok(None);
     };
     let until = row.connectors[index].until.min(grant_deadline);
-    let intent = row
+    let Some(handle) = row
         .tunnel
         .as_ref()
-        .filter(|handle| handle.token.is_some())
-        .ok_or(StoreError::Corrupt)?
-        .intent;
+        .filter(|handle| handle.token.is_some() && now < until)
+    else {
+        return Ok(None);
+    };
+    let (intent, token_revision) = (handle.intent, handle.token_revision);
     let mut origins = Vec::new();
     let mut observed_origins = Vec::new();
-    let expected_origins = row
-        .publications
-        .iter()
-        .filter(|item| item.withdrawing_since.is_none() && !item.dns_conflict)
-        .count();
+    let mut listening = false;
     let hostname_connections = hostname::limits(reader)?.hostname_connections_per_node;
     for publication in &mut row.publications {
         let project = ingress::route_project(publication.route)?;
@@ -1002,13 +1045,15 @@ pub(super) fn project(
             continue;
         };
         hostname::https::authorize(reader, plan, publication.route, host.actor, now, until)?;
-        if !upstream.backends.is_empty()
-            && matches!(
-                reported.get(&publication.generation),
-                Some(IngressRuntimeState::Listening)
-            )
-        {
-            observed_origins.push(publication.intent);
+        match reported.get(&publication.generation) {
+            Some(IngressRuntimeState::Listening) => {
+                listening = true;
+                if !upstream.backends.is_empty() {
+                    observed_origins.push(publication.intent);
+                }
+            }
+            Some(IngressRuntimeState::NoReadyReplica) => listening = true,
+            _ => {}
         }
         origins.push(TunnelOriginGrant {
             hostname: publication.hostname.clone(),
@@ -1017,27 +1062,56 @@ pub(super) fn project(
             hostname_connections,
         });
     }
-    let all_origins_ready = expected_origins > 0 && observed_origins.len() == expected_origins;
-    let connect = all_origins_ready && row.can_deliver_token(host.actor);
+    let connect = listening && row.can_deliver_token(host.actor);
+    let mut changed = row.connectors[index].ready != (ready && connect);
     if connect {
         if let Err(index) = row.token_holders.binary_search(&host.actor) {
             row.token_holders.insert(index, host.actor);
+            changed = true;
         }
     }
     row.connectors[index].ready = ready && connect;
-    row.origin_reports
-        .retain(|report| report.node != host.actor && now < report.until);
-    if all_origins_ready {
-        row.origin_reports.push(TunnelOriginReport {
-            node: host.actor,
-            until: until.min(now.saturating_add(6)),
-            origins: observed_origins,
-        });
-        row.origin_reports.sort_by_key(|report| report.node);
+    let reports = row.origin_reports.len();
+    row.origin_reports.retain(|report| now < report.until);
+    changed |= reports != row.origin_reports.len();
+    let report = TunnelOriginReport {
+        node: host.actor,
+        until: until.min(now.saturating_add(6)),
+        origins: observed_origins,
+    };
+    match (
+        row.origin_reports
+            .binary_search_by_key(&host.actor, |report| report.node),
+        listening,
+    ) {
+        (Ok(index), true) => {
+            let previous = &mut row.origin_reports[index];
+            // Renew while there is still time for another refresh. Repeated
+            // observations inside that window need no new record revision.
+            if previous.origins != report.origins
+                || previous.until > report.until
+                || (previous.until < report.until && previous.until <= now.saturating_add(3))
+            {
+                *previous = report;
+                changed = true;
+            }
+        }
+        (Ok(index), false) => {
+            row.origin_reports.remove(index);
+            changed = true;
+        }
+        (Err(index), true) => {
+            row.origin_reports.insert(index, report);
+            changed = true;
+        }
+        (Err(_), false) => {}
     }
-    save(plan, row)?;
+    if changed {
+        save(plan, row)?;
+    }
     Ok(Some(TunnelNodeGrant {
         intent,
+        token_revision,
         until,
         origins,
         connect,
@@ -1056,9 +1130,16 @@ fn reader_node_lost(reader: &impl Reader, node: NodeActor) -> StorageResult<bool
 pub(super) fn maintain(tx: &mut impl Transaction, now: Timestamp) -> StorageResult<()> {
     let mut row = state(tx)?;
     let mut changed = false;
+    for connector in &mut row.connectors {
+        if !connector.stopping && reader_node_lost(tx, connector.node)? {
+            connector.stopping = true;
+            connector.ready = false;
+            changed = true;
+        }
+    }
     for node in &row.token_holders {
         if reader_node_lost(tx, *node)? {
-            changed = !row.rotate_token;
+            changed |= !row.rotate_token;
             row.rotate_token = true;
             break;
         }

@@ -609,6 +609,7 @@ fn tunnel_origin_uses_the_same_healthy_replica_grants_and_withdrawal() {
             RecordKey::TunnelState,
             Record::TunnelState(Box::new(TunnelState {
                 tunnel: Some(TunnelHandle {
+                    token_revision: 1,
                     intent,
                     id: Some("ee74bb5d-d5a8-4573-b9a0-81d819709132".into()),
                     token: Some(WrappedHostnameKey {

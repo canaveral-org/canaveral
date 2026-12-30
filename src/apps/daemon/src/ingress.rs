@@ -661,6 +661,10 @@ impl Policy {
         })
     }
 
+    fn accepts(&self, clock: &dyn Clock, key: StreamKey) -> bool {
+        self.permits(clock, key) && self.gate_live(clock, key.route, key.backend.permit, true)
+    }
+
     fn listener(&self, clock: &dyn Clock, key: ListenerKey) -> bool {
         self.publications.get(&key.route).is_some_and(|plan| {
             plan.generation == key.generation

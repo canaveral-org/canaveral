@@ -14,6 +14,8 @@ pub(in crate::node_enrolment) enum Update {
     Stop,
     Run {
         intent: Uuid,
+        #[serde(default)]
+        token_revision: Version,
         boot: Uuid,
         deadline_nanos: u64,
         token: super::super::ingress::TunnelToken,
@@ -70,8 +72,31 @@ impl Drop for Local {
     }
 }
 
+trait ConnectorProcess {
+    fn start(
+        &mut self,
+        token: ConnectorToken,
+        deadline: Instant,
+    ) -> impl std::future::Future<Output = std::io::Result<()>> + Send;
+
+    fn stop(
+        &mut self,
+        deadline: Instant,
+    ) -> impl std::future::Future<Output = std::io::Result<()>> + Send;
+}
+
+impl ConnectorProcess for Connector {
+    async fn start(&mut self, token: ConnectorToken, deadline: Instant) -> std::io::Result<()> {
+        Connector::start(self, token, deadline).await
+    }
+
+    async fn stop(&mut self, deadline: Instant) -> std::io::Result<()> {
+        Connector::stop(self, deadline).await
+    }
+}
+
 async fn run(
-    mut connector: Connector,
+    mut connector: impl ConnectorProcess,
     clock: BootClock,
     mut updates: watch::Receiver<Option<Update>>,
 ) {
@@ -84,9 +109,9 @@ async fn run(
                 if result.is_err() { break; }
                 let update = updates.borrow_and_update();
                 lease = match &*update {
-                    Some(Update::Run { intent, boot, deadline_nanos, token }) => {
+                    Some(Update::Run { intent, token_revision, boot, deadline_nanos, token }) => {
                         let valid = valid(&clock, *boot, *deadline_nanos);
-                        valid.then(|| (*intent, *boot, *deadline_nanos, token.0.clone()))
+                        valid.then(|| ((*intent, *token_revision), *boot, *deadline_nanos, token.0.clone()))
                     }
                     _ => None,
                 };
@@ -101,13 +126,13 @@ async fn run(
             lease = None;
         }
         match &lease {
-            Some((intent, _, _, token)) if running != Some(*intent) => {
+            Some((credential, _, _, token)) if running != Some(*credential) => {
                 let Ok(token) = ConnectorToken::new(token.clone()) else {
                     lease = None;
                     continue;
                 };
                 if connector.start(token, deadline).await.is_ok() {
-                    running = Some(*intent);
+                    running = Some(*credential);
                 }
             }
             None if running.is_some() && connector.stop(deadline).await.is_ok() => {
@@ -128,4 +153,60 @@ fn valid(clock: &BootClock, boot: Uuid, deadline_nanos: u64) -> bool {
                 left != 0 && left <= canaveral_domain::INGRESS_GRANT_SECONDS * 1_000_000_000
             })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::sync::mpsc;
+
+    struct StandIn(mpsc::UnboundedSender<bool>);
+
+    impl ConnectorProcess for StandIn {
+        async fn start(&mut self, token: ConnectorToken, _: Instant) -> std::io::Result<()> {
+            self.0
+                .send(token.as_secret_bytes() == b"fixture-new")
+                .unwrap();
+            Ok(())
+        }
+
+        async fn stop(&mut self, _: Instant) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_connector_restarts_for_a_new_token_on_the_same_tunnel() {
+        let clock = BootClock::open().unwrap();
+        let (boot, now) = clock.sample_non_decreasing().unwrap();
+        let (updates, receiver) = watch::channel(None);
+        let (starts, mut started) = mpsc::unbounded_channel();
+        let task = tokio::spawn(run(StandIn(starts), clock, receiver));
+        let change = |token_revision, token: &str| Update::Run {
+            intent: Uuid::from_u128(1),
+            token_revision,
+            boot,
+            deadline_nanos: now.0 + 10_000_000_000,
+            token: super::super::super::ingress::TunnelToken(zeroize::Zeroizing::new(token.into())),
+        };
+        updates.send_replace(Some(change(1, "fixture-old")));
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(2), started.recv())
+                .await
+                .unwrap(),
+            Some(false)
+        );
+        updates.send_replace(Some(change(1, "fixture-old")));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(started.try_recv().is_err());
+        updates.send_replace(Some(change(2, "fixture-new")));
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(2), started.recv())
+                .await
+                .unwrap(),
+            Some(true)
+        );
+        drop(updates);
+        task.await.unwrap();
+    }
 }

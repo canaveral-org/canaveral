@@ -99,6 +99,7 @@ async fn unix_origin_checks_host_streams_and_closes_upgrades_before_withdrawal_a
         let origin = crate::tunnel::Origin::new(origin_id).unwrap();
         let path = dir.path().join(origin.filename());
         projection.tunnel = Some(canaveral_domain::tunnel::TunnelNodeGrant {
+            token_revision: 1,
             intent: Uuid::new_v4(),
             until: projection.grant_deadline,
             connect: true,
@@ -362,6 +363,99 @@ async fn tunnel_waits_for_the_next_snapshot_while_the_node_lease_lives() {
                 .await;
         });
         assert!(header(&mut client).await.starts_with("HTTP/1.1 200 "));
+        backend.abort();
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn an_unready_origin_does_not_interrupt_an_existing_origin() {
+    tokio::time::timeout(LIMIT, async {
+        const UNREADY: &str = "unready.example.com";
+        let dir = tempfile::tempdir().unwrap();
+        let directory = directory(dir.path(), rustix::process::geteuid().as_raw());
+        let backend = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (node, _, clock, horizon, mut projection) = fixture(443);
+        let mut upstream = projection.publications.pop().unwrap();
+        upstream.backends[0].port = backend.local_addr().unwrap().port();
+        let backend = tokio::spawn(async move {
+            while let Ok((stream, _)) = backend.accept().await {
+                tokio::spawn(async move {
+                    let _ = http1::Builder::new()
+                        .serve_connection(TokioIo::new(stream), service_fn(replica))
+                        .await;
+                });
+            }
+        });
+        let healthy_origin = crate::tunnel::Origin::new(Uuid::new_v4()).unwrap();
+        let unready_origin = crate::tunnel::Origin::new(Uuid::new_v4()).unwrap();
+        let healthy = || grants_for(&upstream, NAME, 301, &healthy_origin);
+        let unready = || {
+            let mut grant = grants_for(&upstream, UNREADY, 302, &unready_origin);
+            grant.upstream.backends.clear();
+            grant
+        };
+        let engine = Engine::spawn_with_tunnel(
+            node,
+            clock,
+            Arc::new(TestConnector),
+            Box::new(HttpWorker::new(Arc::new(Certificates::default()))),
+            directory,
+        )
+        .unwrap();
+        let apply = async |projection, grants| {
+            engine
+                .reconcile_with_tunnels(
+                    horizon,
+                    projection,
+                    PreparedPorts {
+                        ports: Vec::new(),
+                        gates: gates(
+                            &[healthy().upstream.route, unready().upstream.route],
+                            horizon,
+                        ),
+                        address_in_use: BTreeSet::new(),
+                    },
+                    grants,
+                )
+                .await
+                .unwrap()
+        };
+        apply(projection.clone(), vec![healthy()]).await;
+        let mut client = BufReader::new(
+            UnixStream::connect(dir.path().join(healthy_origin.filename()))
+                .await
+                .unwrap(),
+        );
+        let visit = async |client: &mut BufReader<UnixStream>, name| {
+            client
+                .write_all(format!("GET / HTTP/1.1\r\nHost: {name}\r\n\r\n").as_bytes())
+                .await
+                .unwrap();
+            header(client).await
+        };
+        assert!(visit(&mut client, NAME).await.starts_with("HTTP/1.1 200 "));
+
+        projection.revision += 1;
+        let report = apply(projection.clone(), vec![healthy(), unready()]).await;
+        assert!(report
+            .hostnames
+            .contains(&(healthy().listener(), IngressRuntimeState::Listening)));
+        assert!(report
+            .hostnames
+            .contains(&(unready().listener(), IngressRuntimeState::NoReadyReplica)));
+        let unready_path = dir.path().join(unready_origin.filename());
+        let mut waiting = BufReader::new(UnixStream::connect(&unready_path).await.unwrap());
+        assert!(visit(&mut waiting, UNREADY)
+            .await
+            .starts_with("HTTP/1.1 503 "));
+        assert!(visit(&mut client, NAME).await.starts_with("HTTP/1.1 200 "));
+
+        projection.revision += 1;
+        apply(projection, vec![healthy()]).await;
+        assert!(UnixStream::connect(unready_path).await.is_err());
+        assert!(visit(&mut client, NAME).await.starts_with("HTTP/1.1 200 "));
         backend.abort();
     })
     .await

@@ -409,6 +409,7 @@ errors! {
     TunnelProviderInUse => ("tunnel_provider_in_use", 409, "Withdraw the hostnames using the provider before removing it"),
     TunnelScopeChanged => ("tunnel_scope_changed", 409, "Use a replacement key for the same provider account and zone"),
     TunnelHostnameNotDelegated => ("tunnel_hostname_not_delegated", 403, "Ask an installation operator to delegate this hostname to the project"),
+    TunnelDelegationConflict => ("tunnel_delegation_conflict", 409, "Another project already publishes this hostname or holds its exact delegation"),
     HostnameUnavailable => ("hostname_unavailable", 409, "The hostname is unavailable"),
     HostnameProofStale => ("hostname_proof_stale", 409, "Fresh DNS proof for this hostname generation is required"),
     HostnameLimit => ("hostname_limit", 409, "Project hostname limit reached"),

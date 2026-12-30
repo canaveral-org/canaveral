@@ -356,6 +356,8 @@ pub enum ErrorCode {
     SystemImageInUse,
     /// `system_image_quota`
     SystemImageQuota,
+    /// `tunnel_delegation_conflict`
+    TunnelDelegationConflict,
     /// `tunnel_hostname_not_delegated`
     TunnelHostnameNotDelegated,
     /// `tunnel_provider_configuration_invalid`
@@ -600,6 +602,7 @@ impl ErrorCode {
         Self::StaleIncarnation,
         Self::SystemImageInUse,
         Self::SystemImageQuota,
+        Self::TunnelDelegationConflict,
         Self::TunnelHostnameNotDelegated,
         Self::TunnelProviderConfigurationInvalid,
         Self::TunnelProviderInUse,
@@ -810,6 +813,7 @@ impl ErrorCode {
             Self::StaleIncarnation => "stale_incarnation",
             Self::SystemImageInUse => "system_image_in_use",
             Self::SystemImageQuota => "system_image_quota",
+            Self::TunnelDelegationConflict => "tunnel_delegation_conflict",
             Self::TunnelHostnameNotDelegated => "tunnel_hostname_not_delegated",
             Self::TunnelProviderConfigurationInvalid => "tunnel_provider_configuration_invalid",
             Self::TunnelProviderInUse => "tunnel_provider_in_use",
@@ -1023,6 +1027,7 @@ impl From<&str> for ErrorCode {
             "stale_incarnation" => Self::StaleIncarnation,
             "system_image_in_use" => Self::SystemImageInUse,
             "system_image_quota" => Self::SystemImageQuota,
+            "tunnel_delegation_conflict" => Self::TunnelDelegationConflict,
             "tunnel_hostname_not_delegated" => Self::TunnelHostnameNotDelegated,
             "tunnel_provider_configuration_invalid" => Self::TunnelProviderConfigurationInvalid,
             "tunnel_provider_in_use" => Self::TunnelProviderInUse,

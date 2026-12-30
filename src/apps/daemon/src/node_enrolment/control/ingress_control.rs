@@ -242,7 +242,7 @@ async fn deliver_token(
     };
     if !row.can_deliver_token(recipient)
         || !candidates.contains(&recipient)
-        || !row.origins_ready(recipient, clock)
+        || !row.origins_listening(recipient, clock)
         || clock >= grant.until
         || !row
             .connectors
@@ -251,7 +251,9 @@ async fn deliver_token(
     {
         return None;
     }
-    let handle = row.tunnel.filter(|handle| handle.intent == grant.intent)?;
+    let handle = row.tunnel.filter(|handle| {
+        handle.intent == grant.intent && handle.token_revision == grant.token_revision
+    })?;
     let wrapping = private_file::hostname_wrapping_key(file).ok()?;
     let wrapping = wrapping.check(store).await.ok()?;
     let mut bytes = wrapping

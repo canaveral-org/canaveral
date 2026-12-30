@@ -6,17 +6,21 @@ use crate::{
     },
     tunnel::{
         cloudflare::tests::{Fixture as ProviderFixture, ACCOUNT, KEY, ZONE},
+        credentials::{Custody, Installation, Seal},
         reconcile::poll,
         Origin,
     },
 };
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use canaveral_domain::{
-    tunnel::{TunnelAccount, TunnelDelegation, TunnelKeyKind, TunnelMutation, TunnelProvider},
+    tunnel::{
+        TunnelAccount, TunnelDelegation, TunnelEffect, TunnelEffectResult, TunnelKeyKind,
+        TunnelMutation, TunnelProvider, TunnelQuery, TunnelState,
+    },
     IngressObservations, IngressRuntimeState, NodeBudgets, NodeTenancy, PermanentObservation,
     PermanentObservationState, PermanentRunUpdate, PermanentWork, PlacementTime, PublicControlCa,
     RegistryBlob, RegistryImageDescriptor, RegistryPlatform, RegistryRepository, RemotePlacement,
-    ReplicaReport, ReplicaState, Resources, SERVICE_FEATURES,
+    ReplicaReport, ReplicaState, Resources, Version, SERVICE_FEATURES,
 };
 use std::{io, net::Ipv4Addr, pin::Pin};
 use tokio::{
@@ -33,6 +37,165 @@ impl ingress::Clock for FixedClock {
 }
 
 struct LocalReplica;
+
+fn fixture_wrapping() -> Result<WrappingKey, ErrorCode> {
+    Ok(WrappingKey::from_bytes(&Zeroizing::new([2; 32])))
+}
+
+async fn tunnel_state(store: &SqliteStore) -> Box<TunnelState> {
+    let view = store
+        .read(Query {
+            actor: Actor::Internal,
+            at: 0,
+            kind: QueryKind::Tunnel(TunnelQuery::Work),
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    let View::TunnelState(row) = view.value else {
+        panic!("expected committed tunnel state");
+    };
+    row
+}
+
+struct LoopbackCustody {
+    installation: Installation<fn() -> Result<WrappingKey, ErrorCode>>,
+    provider: ProviderFixture,
+}
+
+impl Custody for LoopbackCustody {
+    fn verify<'a>(
+        &'a self,
+        account: TunnelAccount,
+        key: Zeroizing<String>,
+    ) -> Pin<Box<dyn Future<Output = Result<(), ErrorCode>> + Send + 'a>> {
+        Box::pin(async move {
+            self.provider
+                .client(&account, key)
+                .map_err(|_| ErrorCode::TunnelProviderConfigurationInvalid)?
+                .check_scope(&account.zone_name)
+                .await
+                .map_err(|_| ErrorCode::TunnelProviderKeyDenied)
+        })
+    }
+
+    fn seal<'a>(
+        &'a self,
+        account: TunnelAccount,
+        id: Uuid,
+        revision: Version,
+        secret: &'a [u8],
+    ) -> Seal<'a> {
+        self.installation.seal(account, id, revision, secret)
+    }
+}
+
+#[tokio::test]
+async fn configure_tunnel_through_http_seals_the_provider_key() {
+    use crate::api::{ApiConfig, ApiPorts, CapabilityPorts};
+
+    let Fixture {
+        store,
+        operator_token,
+        node,
+        wrapping,
+        directory,
+        ..
+    } = Fixture::start().await;
+    let store = Arc::new(store);
+    let checked = wrapping
+        .check_or_register(&store, leader(&store).await)
+        .await
+        .unwrap();
+    let provider = ProviderFixture::up().await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let mut diagnostics =
+        crate::Diagnostics::sqlite(&store, false, std::time::Instant::now(), node.incarnation);
+    diagnostics.tunnel_credentials = Some(Arc::new(LoopbackCustody {
+        installation: Installation {
+            store: store.clone(),
+            key: fixture_wrapping,
+        },
+        provider,
+    }));
+    let (shutdown, watch) = tokio::sync::watch::channel(());
+    let router = crate::api::build(
+        ApiPorts {
+            store: store.clone(),
+            diagnostics: Some(diagnostics),
+            capabilities: CapabilityPorts::Refusing,
+        },
+        ApiConfig {
+            origin: origin.clone(),
+            secure: false,
+            limits: crate::Limits::default(),
+            change_signal: crate::ChangeSignal::default(),
+        },
+        Some(watch),
+    )
+    .await
+    .unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let path = format!("{origin}/api/v1/installation/tunnel");
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(8))
+        .build()
+        .unwrap();
+    let operation = Uuid::new_v4();
+    let response = client
+        .put(&path)
+        .bearer_auth(operator_token.as_str())
+        .header("Operation-Id", operation.to_string())
+        .json(&serde_json::json!({
+            "account": {
+                "accountId": ACCOUNT, "zoneId": ZONE, "zoneName": "example.com", "keyKind": "account"
+            },
+            "key": KEY,
+            "expectedRevision": 0
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 204);
+    let row = tunnel_state(&store).await;
+    let provider = row.provider.unwrap();
+    assert_eq!(provider.credential, operation);
+    let restored = checked
+        .open_tunnel_secret(operation, false, &provider.key)
+        .unwrap();
+    assert!(restored.as_slice() == KEY.as_bytes());
+    assert!(checked
+        .open_tunnel_secret(operation, true, &provider.key)
+        .is_err());
+    let status = client
+        .get(&path)
+        .bearer_auth(operator_token.as_str())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(status.status().as_u16(), 200);
+    assert!(!status.text().await.unwrap().contains(KEY));
+
+    drop(client);
+    shutdown.send_replace(());
+    server.abort();
+    let _ = server.await;
+    let store = tokio::time::timeout(Duration::from_secs(5), async move {
+        let mut store = store;
+        loop {
+            match Arc::try_unwrap(store) {
+                Ok(store) => break store,
+                Err(shared) => store = shared,
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the API must release the replicated store on shutdown");
+    store.shutdown().await.unwrap();
+    drop(directory);
+}
 
 impl ingress::Connector for LocalReplica {
     fn connect<'a>(
@@ -399,6 +562,22 @@ async fn leader_worker_opens_custody_and_configures_a_live_unix_origin() {
             let applied = write(&fixture.store, actor, None, Mutation::Tunnel { command }).await;
             assert_eq!(applied, Applied::Empty);
         }
+        assert_eq!(
+            write(
+                &fixture.store,
+                fixture.owner,
+                None,
+                Mutation::Tunnel {
+                    command: TunnelMutation::Claim {
+                        route,
+                        route_generation: 1,
+                        intent: Uuid::new_v4(),
+                    },
+                },
+            )
+            .await,
+            Applied::Rejected(ErrorCode::HostnameAlreadyClaimed),
+        );
         let worker = Uuid::new_v4();
         let wrapping = || Ok(WrappingKey::from_bytes(&Zeroizing::new([2; 32])));
         assert!(project(&fixture, identity_revision, None)
@@ -548,6 +727,15 @@ async fn leader_worker_opens_custody_and_configures_a_live_unix_origin() {
         assert!(can_connect.tunnel.unwrap().connect);
         let ready = project(&fixture, identity_revision, Some((true, generation))).await;
         assert!(ready.tunnel.unwrap().connect);
+        let revision = tunnel_state(&fixture.store).await.revision;
+        assert!(
+            project(&fixture, identity_revision, Some((true, generation)))
+                .await
+                .tunnel
+                .unwrap()
+                .connect
+        );
+        assert_eq!(tunnel_state(&fixture.store).await.revision, revision);
         for _ in 0..2 {
             poll(&fixture.store, worker, &wrapping, |account, key| {
                 provider.client(account, key)
@@ -595,6 +783,56 @@ async fn leader_worker_opens_custody_and_configures_a_live_unix_origin() {
         reconcile(withdrawn).await;
         assert!(UnixStream::connect(path).await.is_err());
         server.abort();
+        let row = tunnel_state(&fixture.store).await;
+        assert!(row.connectors.iter().any(|connector| !connector.stopping));
+        let commit = async |command| {
+            let receipt = fixture
+                .store
+                .propose_leader_command(
+                    leader(&fixture.store).await,
+                    Command::V2(CommandV2 {
+                        actor: Actor::Internal,
+                        at: 0,
+                        operation: None,
+                        if_match: None,
+                        mutation: Mutation::Tunnel { command },
+                    }),
+                )
+                .await
+                .unwrap();
+            assert_eq!(receipt.outcome, Outcome::V1(Applied::Empty));
+        };
+        commit(TunnelMutation::Begin {
+            expected_revision: row.revision,
+            effect: TunnelEffect::SetRoutes { routes: Vec::new() },
+            worker,
+        })
+        .await;
+        let dispatched = tunnel_state(&fixture.store).await;
+        commit(TunnelMutation::Complete {
+            expected_revision: dispatched.effect_number,
+            worker,
+            result: TunnelEffectResult::MissingTunnel,
+        })
+        .await;
+        let missing = tunnel_state(&fixture.store).await;
+        assert!(missing.connectors.iter().all(|node| node.stopping));
+        assert!(missing.tunnel.as_ref().unwrap().token.is_none());
+        assert!(
+            project(&fixture, identity_revision, Some((true, generation)))
+                .await
+                .tunnel
+                .is_none()
+        );
+        let fixture = fixture.restart().await;
+        leader(&fixture.store).await;
+        assert!(tunnel_state(&fixture.store)
+            .await
+            .tunnel
+            .as_ref()
+            .unwrap()
+            .token
+            .is_none());
         fixture.store.shutdown().await.unwrap();
     })
     .await

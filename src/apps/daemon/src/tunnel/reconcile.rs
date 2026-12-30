@@ -197,9 +197,12 @@ pub(crate) async fn poll<P: Provider>(
         Ok(mut bytes) => match String::from_utf8(std::mem::take(&mut *bytes)) {
             Ok(raw) => match provider_client(&provider.account, Zeroizing::new(raw)) {
                 Ok(client) => effect_result(
-                    tokio::time::timeout(DISPATCH_TIMEOUT, perform(&client, &row, &effect, &key))
-                        .await
-                        .unwrap_or(Err(Error::Unavailable)),
+                    tokio::time::timeout(
+                        DISPATCH_TIMEOUT,
+                        perform(&client, &row, &effect, &key, now),
+                    )
+                    .await
+                    .unwrap_or(Err(Error::Unavailable)),
                     now,
                 ),
                 Err(error) => effect_result(Err(error), now),
@@ -256,6 +259,7 @@ async fn perform(
     row: &TunnelState,
     effect: &TunnelEffect,
     key: &CheckedWrappingKey<'_>,
+    now: Timestamp,
 ) -> Result<TunnelEffectResult, Error> {
     use TunnelEffect::*;
     use TunnelEffectResult as Result;
@@ -294,28 +298,41 @@ async fn perform(
             Result::Done
         }
         EnsureDns { publication } | RemoveDns { publication } => {
-            let row = row
+            let hostname = row
                 .publications
                 .iter()
                 .find(|row| row.intent == *publication)
                 .ok_or(Error::InvalidConfiguration)?;
             let record = Intent {
-                nonce: row.intent,
-                id: row.dns_id.clone(),
+                nonce: hostname.intent,
+                id: hostname.dns_id.clone(),
             };
             if matches!(effect, EnsureDns { .. }) {
-                if row.withdrawing_since.is_some() {
+                if hostname.withdrawing_since.is_some() {
                     return Ok(Result::Done);
                 }
-                Result::Dns {
-                    id: provider.ensure_dns(&tunnel, &record, &row.hostname).await?,
+                if hostname.dns_conflict {
+                    provider
+                        .find_dns(&tunnel, &record, &hostname.hostname)
+                        .await?
+                        .map_or(Result::Done, |id| Result::Dns { id })
+                } else if row.publication_ready(hostname.intent, now) {
+                    Result::Dns {
+                        id: provider
+                            .ensure_dns(&tunnel, &record, &hostname.hostname)
+                            .await?,
+                    }
+                } else {
+                    Result::Done
                 }
             } else {
                 let target = Intent {
                     nonce: tunnel.nonce,
-                    id: row.dns_target.clone().or_else(|| tunnel.id.clone()),
+                    id: hostname.dns_target.clone().or_else(|| tunnel.id.clone()),
                 };
-                provider.remove_dns(&target, &record, &row.hostname).await?;
+                provider
+                    .remove_dns(&target, &record, &hostname.hostname)
+                    .await?;
                 Result::Done
             }
         }

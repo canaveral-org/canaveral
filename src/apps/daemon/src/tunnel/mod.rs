@@ -135,6 +135,13 @@ pub trait Provider: Send + Sync {
         record: &Intent,
         hostname: &str,
     ) -> impl Future<Output = Result<String, Error>> + Send;
+    /// Look up the exact name and verify ownership without creating a record.
+    fn find_dns(
+        &self,
+        tunnel: &Intent,
+        record: &Intent,
+        hostname: &str,
+    ) -> impl Future<Output = Result<Option<String>, Error>> + Send;
     fn remove_dns(
         &self,
         tunnel: &Intent,

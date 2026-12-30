@@ -350,6 +350,18 @@ impl Provider for Cloudflare {
         }
     }
 
+    async fn find_dns(
+        &self,
+        tunnel: &Intent,
+        record: &Intent,
+        hostname: &str,
+    ) -> Result<Option<String>, Error> {
+        check_zone(hostname, &self.zone_name().await?)?;
+        let tunnel = self.require_tunnel(tunnel).await?;
+        let records = self.named_records(hostname).await?;
+        existing_dns(&records, record, &marker(record)?, &target(tunnel.id))
+    }
+
     async fn remove_dns(
         &self,
         tunnel: &Intent,

@@ -55,6 +55,7 @@ fn stored(seed: u64) -> MemoryTransaction {
                 intent: INTENT,
                 id: None,
                 token: None,
+                token_revision: 0,
                 empty_since: None,
                 checked_absent: false,
             }),
@@ -369,6 +370,65 @@ fn tunnel_delegation_has_a_label_boundary_and_provider_scope_cannot_change() {
 }
 
 #[test]
+fn an_exact_delegation_reserves_the_hostname_for_its_project() {
+    let mut tx = stored(41);
+    let other = ProjectScope {
+        project_id: Uuid::from_u128(27),
+        ..PROJECT
+    };
+    for project in [PROJECT, other] {
+        tx.put(
+            RecordKey::Subject(Subject::Object(obj(
+                Collection::Projects {
+                    organisation_id: project.organisation_id,
+                },
+                project.project_id,
+            ))),
+            Record::Resource(Resource::Project(Project {
+                id: project.project_id,
+                project,
+                name: "Fixture project".into(),
+                created_at: 1,
+                version: 1,
+            })),
+        )
+        .unwrap();
+    }
+    let suffix = TunnelDelegation {
+        project: PROJECT,
+        name: "example.com".into(),
+        suffix: true,
+    };
+    let exact = |name: &str| TunnelDelegation {
+        project: other,
+        name: name.into(),
+        suffix: false,
+    };
+    let grant = |tx: &mut MemoryTransaction, delegation| {
+        step(
+            tx,
+            100,
+            TunnelMutation::Delegate {
+                delegation,
+                allowed: true,
+            },
+            None,
+        )
+    };
+    assert!(grant(&mut tx, suffix).is_ok());
+    assert!(matches!(
+        grant(&mut tx, exact(NAME)),
+        Err(Failure::Rejected(ErrorCode::TunnelDelegationConflict))
+    ));
+    let reserved = "reserved.example.com";
+    assert!(grant(&mut tx, exact(reserved)).is_ok());
+    let row = state(&tx).unwrap();
+    assert!(delegated(&row.delegations, other, reserved));
+    assert!(!delegated(&row.delegations, PROJECT, reserved));
+    assert!(delegated(&row.delegations, PROJECT, NAME));
+}
+
+#[test]
 fn failed_dns_cleanup_does_not_delay_another_publication() {
     let tx = stored(41);
     let mut row = state(&tx).unwrap();
@@ -424,7 +484,24 @@ fn failed_dns_cleanup_does_not_delay_another_publication() {
             publication: other.intent
         }),
     );
-    assert_eq!(row.next_effect(130), Some(cleanup));
+    assert_eq!(row.next_effect(130), Some(cleanup.clone()));
+    row.effect = Some(cleanup.clone());
+    complete(
+        &tx,
+        &mut row,
+        &mut Plan::new(Applied::Empty),
+        130,
+        154,
+        &TunnelEffectResult::Failed {
+            reason: TunnelWait::ProviderRateLimited,
+            retry_at: u64::MAX,
+        },
+    )
+    .ok()
+    .unwrap();
+    assert_eq!(row.issue, Some(TunnelWait::ProviderRateLimited));
+    assert_eq!(row.next_effect(729), None);
+    assert_eq!(row.next_effect(730), Some(cleanup));
 }
 
 #[test]
@@ -519,6 +596,7 @@ fn a_missing_tunnel_is_recreated_and_its_dns_target_is_retained_for_cleanup() {
 fn an_incompatible_organisation_cannot_displace_live_connectors() {
     let mut tx = stored(41);
     let mut row = state(&tx).unwrap();
+    row.tunnel.as_mut().unwrap().token = Some(key());
     let actor = NodeActor {
         node_id: FIRST,
         incarnation: 1,
@@ -560,6 +638,7 @@ fn one_listening_node_cannot_cover_for_a_second_connector() {
     let mut other = row.publications[0].clone();
     other.intent = SECOND;
     other.hostname = "other.example.com".into();
+    other.dns_id = None;
     row.publications.push(other);
     row.routes = row.desired_routes();
     row.connectors = [FIRST, SECOND]
@@ -587,13 +666,22 @@ fn one_listening_node_cannot_cover_for_a_second_connector() {
     ];
     assert_eq!(
         route_status(&row, &row.publications[0], 102).reason,
-        TunnelWait::OnlyOneConnector
-    );
-    row.origin_reports[1].origins.push(SECOND);
-    assert_eq!(
-        route_status(&row, &row.publications[0], 102).reason,
         TunnelWait::Active
     );
+    assert_eq!(
+        row.next_effect(102),
+        Some(TunnelEffect::EnsureDns {
+            publication: SECOND
+        })
+    );
+    row.origin_reports[0]
+        .origins
+        .retain(|origin| *origin != SECOND);
+    assert_eq!(
+        route_status(&row, &row.publications[1], 102).reason,
+        TunnelWait::OriginPending
+    );
+    assert_eq!(row.next_effect(102), None);
     row.rotate_token = true;
     row.token_holders = vec![row.connectors[0].node];
     assert!(!row.can_deliver_token(row.connectors[1].node));
@@ -673,6 +761,39 @@ fn a_fenced_connector_leaves_the_survivor_serving_until_its_lease_ends() {
     .ok()
     .unwrap();
     let [failed, survivor] = nodes;
+    let survivor_host = ports::find_ingress_host(&tx, survivor.node_id)
+        .unwrap()
+        .unwrap();
+    let mut ineligible = survivor_host;
+    ineligible.tenancy = NodeTenancy::Dedicated {
+        organisation_id: Uuid::from_u128(999),
+    };
+    assert!(matches!(
+        project(
+            &tx,
+            &mut Plan::new(Applied::Empty),
+            &ineligible,
+            101,
+            125,
+            Some(true),
+            &[(41, IngressRuntimeState::Listening)].into(),
+            &ports::FakeEndpoints::default(),
+        ),
+        Ok(Some(grant)) if !grant.connect && grant.origins.is_empty()
+    ));
+    assert!(matches!(
+        project(
+            &tx,
+            &mut Plan::new(Applied::Empty),
+            &survivor_host,
+            100 + TUNNEL_CONNECTOR_LEASE_SECONDS,
+            200,
+            Some(true),
+            &[(41, IngressRuntimeState::Listening)].into(),
+            &ports::FakeEndpoints::default(),
+        ),
+        Ok(None)
+    ));
     let mut serving = Plan::new(Applied::Empty);
     hostname::https::authorize(&tx, &mut serving, ROUTE, failed, 100, 125)
         .ok()
@@ -713,12 +834,27 @@ fn a_fenced_connector_leaves_the_survivor_serving_until_its_lease_ends() {
     let until = 101 + TUNNEL_CONNECTOR_LEASE_SECONDS;
     assert!(serves(&row, ROUTE, survivor, until - 1));
     assert!(!serves(&row, ROUTE, survivor, until));
+    let withdrawn = |tx: &MemoryTransaction| {
+        hostname::claim(tx, ROUTE)
+            .unwrap()
+            .unwrap()
+            .nodes
+            .iter()
+            .find(|binding| binding.node == failed)
+            .is_none_or(|binding| binding.withdrawn)
+    };
+    assert!(!withdrawn(&tx));
+    maintain(&mut tx, 124).unwrap();
+    assert!(!withdrawn(&tx));
+    maintain(&mut tx, 125).unwrap();
+    assert!(withdrawn(&tx));
 }
 
 #[test]
 fn an_inactive_organisation_releases_the_connector_from_serving_its_names() {
     let mut tx = stored(41);
     let mut row = state(&tx).unwrap();
+    row.tunnel.as_mut().unwrap().token = Some(key());
     let node = NodeActor {
         node_id: FIRST,
         incarnation: 1,

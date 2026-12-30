@@ -1814,6 +1814,10 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "The project has not been given this hostname.",
             "Choose a hostname the project was given, or ask the installation operator.",
         ),
+        TunnelDelegationConflict => w(
+            "Another project publishes this hostname or holds its exact delegation.",
+            "Wait for that project to release the hostname, or choose another name.",
+        ),
         TunnelProviderConfigurationInvalid => w(
             "The tunnel provider account or zone could not be verified.",
             "Check the account and zone for the provider key.",

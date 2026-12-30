@@ -1,6 +1,9 @@
 use super::*;
 use canaverald::ingress::{TunnelDirectory, TunnelGrant};
+use std::{future::Future, pin::Pin};
 use tokio::time::Instant;
+
+const CAPABILITY_RETRY: Duration = Duration::from_secs(1);
 
 pub(super) fn directory() -> Option<TunnelDirectory> {
     #[cfg(target_os = "linux")]
@@ -13,18 +16,20 @@ pub(super) fn directory() -> Option<TunnelDirectory> {
 }
 
 /// Negotiate this extension independently of direct ingress snapshots.
-pub(super) struct ProtocolSupport {
+pub(super) struct ProtocolSupport<Fut> {
     controller: Option<NodeActor>,
     supported: bool,
     probe_at: Instant,
+    pending: Option<Pin<Box<Fut>>>,
 }
 
-impl ProtocolSupport {
+impl<Fut: Future<Output = Result<Reply, Failure>>> ProtocolSupport<Fut> {
     pub(super) fn new() -> Self {
         Self {
             controller: None,
             supported: false,
             probe_at: Instant::now(),
+            pending: None,
         }
     }
 
@@ -33,20 +38,51 @@ impl ProtocolSupport {
             self.controller = Some(controller);
             self.supported = false;
             self.probe_at = now;
+            self.pending = None;
         }
     }
 
-    pub(super) fn should_probe(&self, now: Instant) -> bool {
-        self.controller.is_some() && now >= self.probe_at
+    pub(super) fn begin(&mut self, now: Instant, contact: &mut impl FnMut(Request) -> Fut) {
+        if let Some(controller) = self
+            .controller
+            .filter(|_| !self.supported && self.pending.is_none() && now >= self.probe_at)
+        {
+            self.pending = Some(Box::pin(contact(Request::TunnelCapability {
+                nonce: Uuid::new_v4(),
+                controller,
+            })));
+        }
     }
 
-    pub(super) fn probed(&mut self, now: Instant, controller: Option<NodeActor>) {
-        self.supported = controller.is_some() && controller == self.controller;
-        self.probe_at = now + Duration::from_secs(30);
+    /// Keep a probe in progress across refreshes so it has the normal node
+    /// request deadline without delaying a snapshot or certificate fetch.
+    pub(super) async fn during(&mut self, work: impl Future<Output = ()>) {
+        let Some(probe) = &mut self.pending else {
+            return work.await;
+        };
+        tokio::pin!(work);
+        tokio::select! {
+            reply = probe => {
+                self.pending = None;
+                let controller = reply.ok().map(|reply| reply.controller);
+                self.probed(Instant::now(), controller);
+                work.await;
+            }
+            () = &mut work => {}
+        }
+    }
+
+    fn probed(&mut self, now: Instant, controller: Option<NodeActor>) {
+        self.supported |= controller.is_some() && controller == self.controller;
+        self.probe_at = now + CAPABILITY_RETRY;
     }
 
     pub(super) fn supported(&self) -> bool {
         self.supported
+    }
+
+    pub(super) fn supported_by(&self, controller: NodeActor) -> bool {
+        self.supported && self.controller == Some(controller)
     }
 }
 
@@ -83,22 +119,22 @@ pub(super) fn origins(projection: &IngressProjection) -> Vec<TunnelGrant> {
 }
 
 /// Check the result of the current preparation before running the connector.
-pub(super) fn all_origins_listening(report: &Report, expected: &[IngressRetirement]) -> bool {
-    !expected.is_empty()
-        && expected.iter().all(|listener| {
-            report
-                .hostnames
-                .contains(&(*listener, IngressRuntimeState::Listening))
-        })
+pub(super) fn any_origin_listening(report: &Report, expected: &[IngressRetirement]) -> bool {
+    report.hostnames.iter().any(|(listener, state)| {
+        matches!(
+            state,
+            IngressRuntimeState::Listening | IngressRuntimeState::NoReadyReplica
+        ) && expected.contains(listener)
+    })
 }
 
 pub(super) async fn renew(
     horizon: Horizon,
-    scope: Option<(Uuid, Timestamp, Timestamp)>,
+    scope: Option<(Uuid, Version, Timestamp, Timestamp)>,
     token: Option<TunnelToken>,
 ) {
     #[cfg(target_os = "linux")]
-    if let (Some((intent, until, clock)), Some(token)) = (scope, token) {
+    if let (Some((intent, token_revision, until, clock)), Some(token)) = (scope, token) {
         use executor::tunnel::Update;
         let span = canaveral_domain::tunnel::connector_span(clock, until);
         let deadline_nanos = horizon
@@ -107,6 +143,7 @@ pub(super) async fn renew(
             .min(horizon.lease_deadline_nanos);
         let _ = executor::tunnel_call(Some(Update::Run {
             intent,
+            token_revision,
             boot: horizon.boot,
             deadline_nanos,
             token,
@@ -121,10 +158,9 @@ pub(super) async fn renew(
 mod tests {
     use super::*;
 
-    #[test]
-    fn connector_status_requires_a_probe_of_the_current_controller() {
-        let start = Instant::now();
-        let first = NodeActor {
+    #[tokio::test(start_paused = true)]
+    async fn tunnel_capability_survives_slow_and_unanswered_voters() {
+        let current = NodeActor {
             node_id: Uuid::from_u128(1),
             incarnation: 1,
         };
@@ -132,21 +168,65 @@ mod tests {
             node_id: Uuid::from_u128(2),
             incarnation: 1,
         };
-        let mut support = ProtocolSupport::new();
-        assert!(!support.should_probe(start));
-        assert!(!support.supported());
-        support.observed(first, start);
-        assert!(support.should_probe(start));
-        support.probed(start, None);
-        assert!(!support.supported());
-        assert!(!support.should_probe(start));
-        support.probed(start, Some(first));
-        assert!(support.supported());
-        support.observed(other, start);
-        assert!(support.should_probe(start));
-        assert!(!support.supported());
-        support.probed(start, Some(first));
-        assert!(!support.supported());
+        for silent_first in [false, true] {
+            let mut support = ProtocolSupport::new();
+            let start = Instant::now();
+            let mut contact = |request| async move {
+                let Request::TunnelCapability { nonce, controller } = request else {
+                    panic!("expected a capability probe");
+                };
+                assert_eq!(controller, current);
+                let voters = if silent_first {
+                    [other, current]
+                } else {
+                    [current, other]
+                };
+                member::first_voter(&voters, member::NEXT_VOTER, |&voter| async move {
+                    if voter == other {
+                        return std::future::pending().await;
+                    }
+                    if !silent_first {
+                        tokio::time::sleep(Duration::from_millis(250)).await;
+                    }
+                    Ok(Reply {
+                        nonce,
+                        recipient: SubjectId {
+                            installation_id: Uuid::from_u128(3),
+                            node_id: Uuid::from_u128(4),
+                            incarnation: 1,
+                        },
+                        controller,
+                        projection: None,
+                        mesh_revision: None,
+                        certificate: None,
+                        tunnel_token: None,
+                    })
+                })
+                .await
+            };
+            support.begin(start, &mut contact);
+            assert!(support.pending.is_none());
+            support.observed(current, start);
+            support.probed(start, None);
+            support.begin(start, &mut contact);
+            assert!(support.pending.is_none());
+            tokio::time::advance(CAPABILITY_RETRY).await;
+            support.begin(Instant::now(), &mut contact);
+            support
+                .during(tokio::time::sleep(Duration::from_millis(160)))
+                .await;
+            assert!(!support.supported());
+            support
+                .during(tokio::time::sleep(Duration::from_millis(160)))
+                .await;
+            assert!(support.supported_by(current));
+            support.probed(Instant::now(), None);
+            assert!(support.supported_by(current));
+            support.observed(other, Instant::now());
+            assert!(!support.supported());
+            support.probed(Instant::now(), Some(current));
+            assert!(!support.supported());
+        }
     }
 
     #[test]
