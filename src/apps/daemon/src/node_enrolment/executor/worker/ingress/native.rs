@@ -1623,6 +1623,7 @@ fn describe(request: &ControlRequest) -> String {
         ControlRequest::Withdrawn { withdrawal, .. } => {
             format!("a withdrawal acknowledgement for {withdrawal:?}")
         }
+        ControlRequest::TunnelCapability { .. } => "a tunnel capability probe".to_owned(),
         ControlRequest::Certificate { listener, .. } => {
             format!("a certificate request for {listener:?}")
         }
@@ -1986,6 +1987,7 @@ async fn revocation_trial(with_vm: bool) {
             projection: Some(Box::new(projection)),
             mesh_revision: Some(mesh_revision),
             certificate: None,
+            tunnel_token: None,
         })
     };
 

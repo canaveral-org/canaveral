@@ -320,10 +320,8 @@ impl TunnelState {
         }
         let tunnel = self.tunnel.as_ref()?;
         let desired = self.desired_routes();
-        if tunnel.id.is_none() {
-            if !desired.is_empty() {
-                return Some(TunnelEffect::EnsureTunnel);
-            }
+        if tunnel.id.is_none() && !desired.is_empty() {
+            return Some(TunnelEffect::EnsureTunnel);
         }
         if self.rotate_token && tunnel.id.is_some() && tunnel.token.is_some() {
             return Some(TunnelEffect::RotateToken);

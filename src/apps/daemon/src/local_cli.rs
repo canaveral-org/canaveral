@@ -385,6 +385,9 @@ mod tests {
                 .into_iter()
                 .filter(|_| cfg!(feature = "installer")),
         );
+        if cfg!(target_os = "linux") {
+            expected.push("install-tunnel-connector");
+        }
         assert_eq!(
             commands
                 .into_iter()

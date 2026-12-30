@@ -1810,6 +1810,30 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "Use the existing claim.",
         ),
         HostnameUnavailable => w("That hostname is not available.", "Use another hostname."),
+        TunnelHostnameNotDelegated => w(
+            "The project has not been given this hostname.",
+            "Choose a hostname the project was given, or ask the installation operator.",
+        ),
+        TunnelProviderConfigurationInvalid => w(
+            "The tunnel provider account or zone could not be verified.",
+            "Check the account and zone for the provider key.",
+        ),
+        TunnelProviderInUse => w(
+            "The tunnel provider still has hostnames or cleanup in progress.",
+            "Withdraw any remaining hostnames and wait for cleanup to finish.",
+        ),
+        TunnelProviderKeyDenied => w(
+            "The tunnel provider rejected this key.",
+            "Use an active key with tunnel edit, DNS edit, and zone read access.",
+        ),
+        TunnelProviderMissing => w(
+            "The installation has no tunnel provider configured.",
+            "Ask the installation operator to configure a tunnel provider.",
+        ),
+        TunnelScopeChanged => w(
+            "The replacement key is for a different provider account or zone.",
+            "Use a key for the account and zone already configured.",
+        ),
         HostnameProofStale => w(
             "The DNS proof for this hostname is out of date.",
             "Check the DNS record, then verify the hostname again.",
