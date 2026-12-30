@@ -747,7 +747,7 @@ async fn two_drafts_do_not_put_a_service_on_two_machines(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
-async fn a_draft_goes_when_someone_else_takes_its_folder(cx: &mut TestAppContext) {
+async fn a_draft_can_be_taken_back_when_someone_else_takes_its_folder(cx: &mut TestAppContext) {
     let mut drawing = Drawing::new(cx, |shop, _| {
         shop.free_volume();
     })
@@ -761,9 +761,16 @@ async fn a_draft_goes_when_someone_else_takes_its_folder(cx: &mut TestAppContext
     drawing.shop.answer(&drawing.fixture);
     reload(cx, &drawing.screen);
     let tree = drawing.says(cx);
-    let why = "A change of api was taken back. Another volume is in this folder already.";
+    let why = "Another volume is in this folder already.";
     assert!(tree.contains(why), "{tree}");
-    assert!(!tree.contains(WAITS), "{tree}");
+    assert!(tree.contains(WAITS), "{tree}");
+    assert_eq!(drawing.lines(cx), [ConnectionState::Real]);
+    click(cx, drawing.window, "review");
+    let tree = drawing.says(cx);
+    assert!(tree.contains(why), "{tree}");
+    assert!(tree.contains("in /data."), "{tree}");
+    click(cx, drawing.window, ("take-back-draft", 0usize));
+    assert!(!drawing.says(cx).contains(WAITS));
     assert_eq!(drawing.lines(cx), [ConnectionState::Real]);
 }
 
@@ -806,12 +813,12 @@ async fn a_draft_stays_with_its_container_when_others_come_before_it(cx: &mut Te
         tree.contains("The container for it is not there any more."),
         "{tree}"
     );
-    assert!(!tree.contains(WAITS), "{tree}");
+    assert!(tree.contains(WAITS), "{tree}");
     assert_eq!(drawing.edits().len(), 1);
 }
 
 #[gpui_kit::test]
-async fn a_draft_goes_when_someone_else_takes_the_volume(cx: &mut TestAppContext) {
+async fn a_draft_waits_when_someone_else_takes_the_volume(cx: &mut TestAppContext) {
     let mut drawing = Drawing::new(cx, |shop, _| {
         shop.service("web", 1);
         shop.runs_on(1, NODE_TWO);
@@ -830,21 +837,14 @@ async fn a_draft_goes_when_someone_else_takes_the_volume(cx: &mut TestAppContext
         };
         service.label
     });
-    let (taker, loser) = match drawn.as_str() {
-        "api" => (1, "api"),
-        _ => (0, "web"),
-    };
+    let taker = usize::from(drawn == "api");
     let volumes = json!([{ "id": drawing.volume, "destination": "/files" }]);
     drawing.shop.attach(taker, volumes);
     drawing.shop.answer(&drawing.fixture);
     reload(cx, &drawing.screen);
     let tree = drawing.says(cx);
-    assert!(
-        tree.contains(&format!("A change of {loser} was taken back.")),
-        "{tree}"
-    );
     assert!(tree.contains("already uses this volume"), "{tree}");
-    assert!(!tree.contains(WAITS), "{tree}");
+    assert!(tree.contains(WAITS), "{tree}");
     assert_eq!(drawing.lines(cx), [ConnectionState::Real]);
     assert!(drawing.edits().is_empty());
 }

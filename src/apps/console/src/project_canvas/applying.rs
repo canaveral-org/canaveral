@@ -12,15 +12,20 @@ use canaveral_sdk::{
 };
 use gpui_kit::{
     div, AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Styled as _, Subscription, WeakEntity, Window,
+    ParentElement as _, Render, Role, StatefulInteractiveElement as _, Styled as _, Subscription,
+    WeakEntity, Window,
 };
 
 use super::{
+    addresses::{self, AddressLink, Draft as AddressDraft, State as AddressState},
     attach,
     changes::{self, Change, Changes, Ends, Folder},
+    links::{Bindings, State as BindingState},
     map::{Map, Thing},
     provider::{self, ProjectBlocks},
+    removals::{Draft as RemovalDraft, Removal, State as RemovalState},
     screen::ProjectCanvas,
+    service_edits::{EditDraft, EditState, ServiceEdit},
     text as words,
 };
 use crate::{
@@ -38,6 +43,12 @@ use crate::{
 #[derive(Default)]
 pub struct Waiting {
     changes: Changes,
+    pub(super) bindings: Bindings,
+    pub(super) addresses: BTreeMap<Id, AddressDraft>,
+    service_edits: BTreeMap<u64, EditDraft>,
+    next_edit: u64,
+    pub(super) removals: BTreeMap<Thing, RemovalDraft>,
+    pub(super) deploy_removals: bool,
     /// The edit of each service that was sent.
     sent: BTreeMap<Id, MutationId>,
     /// The version that an edit gave a service, until the project was read
@@ -49,6 +60,43 @@ pub struct Waiting {
     kept: Option<Option<String>>,
 }
 
+#[derive(Clone, Copy, Debug)]
+enum ReviewDraft {
+    New(Id),
+    Volume(Ends),
+    Database(Id),
+    Address(Id),
+    Settings(u64),
+    Removal(Thing),
+}
+
+struct ReviewLine {
+    what: String,
+    draft: Option<ReviewDraft>,
+    conflict: Option<String>,
+    reason: Option<String>,
+}
+
+impl ReviewLine {
+    fn note(what: String) -> Self {
+        Self {
+            what,
+            draft: None,
+            conflict: None,
+            reason: None,
+        }
+    }
+
+    fn draft(what: String, draft: ReviewDraft) -> Self {
+        Self {
+            what,
+            draft: Some(draft),
+            conflict: None,
+            reason: None,
+        }
+    }
+}
+
 impl Waiting {
     /// Whether a line to this volume waits, or is on its way.
     pub(super) fn attaches(&self, volume: Id) -> bool {
@@ -58,7 +106,7 @@ impl Waiting {
 
 impl ProjectCanvas {
     /// Changes what is on the canvas, once it is drawn.
-    fn on_blocks<R>(
+    pub(super) fn on_blocks<R>(
         &self,
         cx: &mut App,
         change: impl FnOnce(&ProjectBlocks, &mut Canvas) -> R,
@@ -69,9 +117,81 @@ impl ProjectCanvas {
         }))
     }
 
-    fn service_of(&self, service: Id) -> Option<&ServiceResource> {
+    pub(super) fn service_of(&self, service: Id) -> Option<&ServiceResource> {
         let services = &self.known_things()?.services;
         services.iter().find(|known| known.id == service)
+    }
+
+    pub(crate) fn stage_service_edit(
+        &mut self,
+        edit: ServiceEdit,
+        cx: &mut Context<Self>,
+    ) -> Result<(), Wording> {
+        let (organisation, project, service) = edit.place;
+        if self.project_place() != (organisation, project) || !self.can_change(cx) {
+            return Err(errors::SERVICE_CHANGE_FOR_ADMINS);
+        }
+        let map = self.map(cx);
+        if let Some(manager) = map.managed.get(&Thing::Service(service)) {
+            return Err(words::refused(&Refusal::new(words::changed_there(manager))));
+        }
+        if edit.fields.is_empty() {
+            return Err(errors::SERVICE_NOT_CHANGED);
+        }
+        self.add_service_edit(edit);
+        self.draw(cx);
+        Ok(())
+    }
+
+    fn add_service_edit(&mut self, edit: ServiceEdit) {
+        self.waiting.service_edits.retain(|_, earlier| {
+            if earlier.edit.place == edit.place && !earlier.busy() {
+                edit.supersede(&mut earlier.edit);
+            }
+            !earlier.edit.fields.is_empty()
+        });
+        let id = self.waiting.next_edit;
+        self.waiting.next_edit += 1;
+        self.waiting.service_edits.insert(
+            id,
+            EditDraft {
+                edit,
+                state: EditState::Draft,
+            },
+        );
+    }
+
+    fn follow_service_edits(&mut self) {
+        let Some(things) = self.known_things() else {
+            return;
+        };
+        let changes: Vec<_> = self
+            .waiting
+            .service_edits
+            .iter()
+            .filter_map(|(&id, draft)| {
+                if matches!(draft.state, EditState::Sent) {
+                    return None;
+                }
+                let Some(spec) = things.specs.get(&draft.edit.place.2) else {
+                    return Some((id, Some(EditState::Failed(words::NOTHING_TO_CHANGE.into()))));
+                };
+                if draft.edit.same(spec) {
+                    Some((id, None))
+                } else if draft.edit.conflicts(spec) {
+                    Some((id, Some(EditState::Conflict)))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        for (id, state) in changes {
+            if let Some(state) = state {
+                self.waiting.service_edits.get_mut(&id).unwrap().state = state;
+            } else {
+                self.waiting.service_edits.remove(&id);
+            }
+        }
     }
 
     /// Someone drew a line, which is a change once its folder is known.
@@ -81,6 +201,9 @@ impl ProjectCanvas {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.stage_database_line(line, cx) || self.choose_address_port(line, window, cx) {
+            return;
+        }
         let ends = self.on_blocks(cx, |blocks, canvas| blocks.drafted(line, canvas));
         let Some(ends) = ends.flatten() else {
             return;
@@ -116,6 +239,7 @@ impl ProjectCanvas {
 
     /// Someone took a line away, or took a change back on the canvas.
     pub(super) fn redrawn(&mut self, cx: &mut Context<Self>) {
+        self.database_lines_changed(cx);
         let drawn = self.on_blocks(cx, |blocks, canvas| {
             (blocks.changed(canvas), blocks.removed(canvas))
         });
@@ -129,6 +253,16 @@ impl ProjectCanvas {
                 changes.add(line, Change::Detach);
             }
         }
+        let fresh: Vec<_> = changes
+            .all()
+            .into_iter()
+            .filter(|(line, change)| *change == Change::Detach && changes.baseline(*line).is_none())
+            .map(|(line, _)| line)
+            .collect();
+        for line in fresh {
+            let current = self.volume_mount(line);
+            self.waiting.changes.rebase(line, current);
+        }
         self.draw(cx);
     }
 
@@ -140,7 +274,12 @@ impl ProjectCanvas {
 
     /// Whether anything is not applied yet.
     pub(super) fn has_waiting(&self) -> bool {
-        !self.waiting.changes.is_empty() || self.adding.added().next().is_some()
+        !self.waiting.changes.is_empty()
+            || !self.waiting.bindings.drafts.is_empty()
+            || !self.waiting.addresses.is_empty()
+            || !self.waiting.service_edits.is_empty()
+            || !self.waiting.removals.is_empty()
+            || self.adding.added().next().is_some()
     }
 
     pub(super) fn mark_waiting(&self, map: &mut Map) {
@@ -151,6 +290,9 @@ impl ProjectCanvas {
                 .of(id)
                 .into_iter()
                 .filter(|(volume, change)| {
+                    if self.waiting.changes.conflict((id, *volume)).is_some() {
+                        return true;
+                    }
                     let attached = map.lines.contains(&provider::line((id, *volume)));
                     attached != matches!(change, Change::Attach(_))
                 })
@@ -168,7 +310,94 @@ impl ProjectCanvas {
                 });
             } else {
                 block.decorate().change = Some(crate::canvas::BlockChange {
-                    label: words::draft_changes(waiting),
+                    label: if self
+                        .waiting
+                        .changes
+                        .lines(id)
+                        .into_iter()
+                        .any(|line| self.waiting.changes.conflict(line).is_some())
+                    {
+                        words::DRAFT_CONFLICT.into()
+                    } else {
+                        words::draft_changes(waiting)
+                    },
+                    icon: "icons/pencil.svg",
+                });
+            }
+        }
+        for draft in self.waiting.bindings.drafts.values() {
+            let Some(block) = map.blocks.get_mut(&Thing::Database(draft.binding.database)) else {
+                continue;
+            };
+            if draft.busy() {
+                block.state = Some(crate::canvas::BlockState {
+                    tone: crate::canvas::Tone::Busy,
+                    text: words::APPLYING.into(),
+                });
+            } else {
+                let label = if matches!(draft.state, BindingState::Conflict(_)) {
+                    words::DRAFT_CONFLICT.into()
+                } else {
+                    words::draft_changes(1)
+                };
+                block.decorate().change = Some(crate::canvas::BlockChange {
+                    label,
+                    icon: "icons/pencil.svg",
+                });
+            }
+        }
+        for draft in self.waiting.service_edits.values() {
+            let Some(block) = map.blocks.get_mut(&Thing::Service(draft.edit.place.2)) else {
+                continue;
+            };
+            if draft.busy() {
+                if self
+                    .known_things()
+                    .and_then(|things| things.specs.get(&draft.edit.place.2))
+                    .is_some_and(|spec| draft.edit.same(spec))
+                {
+                    continue;
+                }
+                block.state = Some(crate::canvas::BlockState {
+                    tone: crate::canvas::Tone::Busy,
+                    text: words::APPLYING.into(),
+                });
+            } else {
+                let label = if matches!(draft.state, EditState::Conflict) {
+                    words::DRAFT_CONFLICT
+                } else if draft.edit.describes_variables() {
+                    words::DRAFT_VARIABLES
+                } else {
+                    words::DRAFT_SETTINGS
+                };
+                block.decorate().change = Some(crate::canvas::BlockChange {
+                    label: label.into(),
+                    icon: "icons/pencil.svg",
+                });
+            }
+        }
+        for (&address, draft) in &self.waiting.addresses {
+            let thing = Thing::Route(address);
+            let Some(block) = map.blocks.get_mut(&thing) else {
+                continue;
+            };
+            block.decorate().change = Some(crate::canvas::BlockChange {
+                label: if matches!(draft.state, AddressState::Conflict(_)) {
+                    words::DRAFT_CONFLICT.into()
+                } else {
+                    words::ADDRESS_CHANGE.into()
+                },
+                icon: "icons/pencil.svg",
+            });
+        }
+        for (&thing, draft) in &self.waiting.removals {
+            if let Some(block) = map.blocks.get_mut(&thing) {
+                block.decorate().change = Some(crate::canvas::BlockChange {
+                    label: if matches!(draft.state, RemovalState::Conflict) {
+                        words::DRAFT_CONFLICT.into()
+                    } else {
+                        words::DRAFT_REMOVAL.into()
+                    },
                     icon: "icons/pencil.svg",
                 });
             }
@@ -193,12 +422,29 @@ impl ProjectCanvas {
                 self.withdraw(line, cx);
             }
         }
+        let bindings: Vec<_> = self.waiting.bindings.drafts.keys().copied().collect();
+        for database in bindings {
+            self.take_back_binding(database, cx);
+        }
+        let before = self.waiting.service_edits.len();
+        self.waiting.service_edits.retain(|_, draft| draft.busy());
+        if self.waiting.service_edits.len() != before {
+            self.draw(cx);
+        }
+        let removals: Vec<_> = self.waiting.removals.keys().copied().collect();
+        let addresses: Vec<_> = self.waiting.addresses.keys().copied().collect();
+        for address in addresses {
+            self.take_back_address(address, cx);
+        }
+        for thing in removals {
+            self.take_back_removal(thing, cx);
+        }
         cx.notify();
     }
 
     /// Finds the changes that waited here before, once it is known what the
     /// project has.
-    fn find_changes(&mut self, cx: &App) {
+    pub(super) fn find_changes(&mut self, cx: &App) {
         let known = self.known_things().is_some() && !self.is_lost();
         let Some(account) = self.owner(cx).filter(|_| known) else {
             return;
@@ -208,9 +454,55 @@ impl ProjectCanvas {
         }
         let (_, project) = self.project_place();
         let kept = Session::global(cx).read(cx).last_drafts(account, project);
+        if let Some((things, saved)) = self.known_things().zip(kept.as_deref()) {
+            let existing: BTreeSet<_> = things.services.iter().map(|one| one.id).collect();
+            self.adding.restore(saved, |id| existing.contains(&id));
+        }
         self.waiting
             .changes
             .read(kept.as_deref().unwrap_or_default());
+        self.waiting
+            .bindings
+            .read(kept.as_deref().unwrap_or_default());
+        let place = self.project_place();
+        for edit in kept
+            .as_deref()
+            .into_iter()
+            .flat_map(str::lines)
+            .filter_map(ServiceEdit::read)
+        {
+            if (edit.place.0, edit.place.1) == place {
+                self.add_service_edit(edit);
+            }
+        }
+        for removal in kept
+            .as_deref()
+            .into_iter()
+            .flat_map(str::lines)
+            .filter_map(|line| Removal::read(line, place))
+        {
+            self.waiting.removals.insert(
+                removal.thing,
+                RemovalDraft {
+                    removal,
+                    state: RemovalState::Draft,
+                },
+            );
+        }
+        for link in kept
+            .as_deref()
+            .into_iter()
+            .flat_map(str::lines)
+            .filter_map(AddressLink::read)
+        {
+            self.waiting.addresses.insert(
+                link.address,
+                AddressDraft {
+                    link,
+                    state: AddressState::Draft,
+                },
+            );
+        }
         self.waiting.kept = Some(kept);
     }
 
@@ -219,7 +511,24 @@ impl ProjectCanvas {
         let Some(account) = self.owner(cx) else {
             return;
         };
-        let written = self.waiting.changes.written();
+        let mut written = self.waiting.changes.written().unwrap_or_default();
+        self.adding.keep(&mut written, cx);
+        self.waiting.bindings.write(&mut written);
+        for draft in self.waiting.addresses.values() {
+            written.push_str(&draft.link.written());
+        }
+        for record in self
+            .waiting
+            .service_edits
+            .values()
+            .filter_map(|draft| draft.edit.written())
+        {
+            written.push_str(&record);
+        }
+        for draft in self.waiting.removals.values() {
+            written.push_str(&draft.removal.written());
+        }
+        let written = (!written.is_empty()).then_some(written);
         let kept = &mut self.waiting.kept;
         if kept.as_ref().is_some_and(|kept| *kept != written) {
             let (_, project) = self.project_place();
@@ -232,7 +541,10 @@ impl ProjectCanvas {
     /// Makes the canvas and the changes agree after the project was read: what
     /// is as it was wanted is no change any more, and the rest is drawn.
     pub(super) fn draw_changes(&mut self, map: &Map, cx: &mut Context<Self>) {
-        self.find_changes(cx);
+        self.follow_bindings(cx);
+        self.follow_addresses(cx);
+        self.follow_service_edits();
+        self.follow_removals(cx);
         let mut over: Vec<_> = Vec::new();
         let mut applied = false;
         for (service, landed) in self.waiting.landed.clone() {
@@ -245,14 +557,28 @@ impl ProjectCanvas {
         }
         let mut changes = std::mem::take(&mut self.waiting.changes);
         let wanted = changes.all();
-        let mut impossible = Vec::new();
         for (line, change) in &wanted {
             let ends = provider::line(*line);
             let attach = matches!(change, Change::Attach(_));
-            if map.lines.contains(&ends) == attach {
+            let current = self.volume_mount(*line);
+            let done = match change {
+                Change::Attach(folder) => current.as_ref() == Some(folder),
+                Change::Detach => !map.lines.contains(&ends),
+            };
+            if done && changes.conflict(*line).is_none() {
                 changes.remove(*line);
                 over.push(*line);
-            } else if !self.waiting.sent.contains_key(&line.0) {
+            } else if changes.ready(*line) {
+                if current.as_ref() != changes.baseline(*line) {
+                    if let Some(current) = &current {
+                        changes.mark_conflict(
+                            *line,
+                            words::current_mount(&current.path, &current.container),
+                        );
+                        over.push(*line);
+                        continue;
+                    }
+                }
                 // Someone else may have changed what it needs meanwhile.
                 let answers = [ends.from, ends.to].map(|end| match attach {
                     true => map.joins.get(&end)?.as_ref().err(),
@@ -261,9 +587,8 @@ impl ProjectCanvas {
                 let answers = answers.into_iter().flatten().map(Refusal::new);
                 let folder = self.bad_folder(line.0, change, &changes);
                 if let Some(why) = answers.chain(folder).next() {
-                    changes.remove(*line);
+                    changes.mark_conflict(*line, why.reason);
                     over.push(*line);
-                    impossible.push((*line, why));
                 }
             }
         }
@@ -276,7 +601,9 @@ impl ProjectCanvas {
             let drawn = blocks.changed(canvas);
             for (line, change) in wanted {
                 // While nothing answers, nothing can be asked either.
-                if lost || drawn.contains(&line) || !changes.has(line) {
+                let already_real = map.lines.contains(&provider::line(line))
+                    && matches!(change, Change::Attach(_));
+                if lost || drawn.contains(&line) || !changes.ready(line) || already_real {
                     continue;
                 }
                 if let Err(why) = blocks.draft(line, &change, canvas) {
@@ -291,13 +618,34 @@ impl ProjectCanvas {
         if applied && self.is_applied() {
             kit::announce(words::APPLIED, cx);
         }
-        for (line, why) in impossible.into_iter().chain(refused.into_iter().flatten()) {
-            self.waiting.changes.remove(line);
-            let name = self.service_name(line.0);
-            self.waiting
-                .dropped
-                .push(words::dropped(&name, &why.reason));
+        for (line, why) in refused.into_iter().flatten() {
+            self.waiting.changes.mark_conflict(line, why.reason);
         }
+    }
+
+    fn volume_mount(&self, (service, volume): Ends) -> Option<Folder> {
+        self.service_of(service)?
+            .spec
+            .workload
+            .config
+            .containers
+            .iter()
+            .find_map(|container| {
+                let mount = container.volumes.iter().find(|mount| mount.id == volume)?;
+                Some(Folder {
+                    container: container.name.clone(),
+                    path: mount.destination.clone().unwrap_or_default(),
+                })
+            })
+    }
+
+    fn keep_my_volume(&mut self, line: Ends, cx: &mut Context<Self>) {
+        if self.waiting.changes.conflict(line).is_none() {
+            return;
+        }
+        let current = self.volume_mount(line);
+        self.waiting.changes.rebase(line, current);
+        self.draw(cx);
     }
 
     /// Why the folder of a change cannot be had any more.
@@ -314,7 +662,7 @@ impl ProjectCanvas {
     /// machine that can run it.
     fn misplaced(&self, id: Id, drawn: Option<Id>) -> Option<String> {
         let (things, service) = (self.known_things()?, self.service_of(id)?);
-        let changes = self.waiting.changes.of(id).into_iter();
+        let changes = self.waiting.changes.sendable(id);
         let attached = changes.filter(|(_, change)| matches!(change, Change::Attach(_)));
         let mut volumes: BTreeSet<_> = attached.map(|(volume, _)| volume).collect();
         volumes.extend(drawn);
@@ -401,8 +749,10 @@ impl ProjectCanvas {
 
     fn apply_unavailable(&self, cx: &App) -> Option<&'static str> {
         self.change_unavailable(cx).or_else(|| {
-            (!self.waiting.changes.services().is_empty() && !self.databases_current(cx))
-                .then_some(words::VOLUME_DATABASE_UNKNOWN)
+            ((!self.waiting.changes.services().is_empty()
+                || !self.waiting.bindings.drafts.is_empty())
+                && !self.databases_current(cx))
+            .then_some(words::VOLUME_DATABASE_UNKNOWN)
         })
     }
 
@@ -417,7 +767,16 @@ impl ProjectCanvas {
                 self.make(id, cx);
             }
         }
-        for service in self.waiting.changes.services() {
+        self.follow_service_edits();
+        let mut services = self.waiting.changes.ready_services();
+        services.extend(
+            self.waiting
+                .service_edits
+                .values()
+                .filter(|draft| matches!(draft.state, EditState::Draft | EditState::Failed(_)))
+                .map(|draft| draft.edit.place.2),
+        );
+        for service in services {
             let on_its_way = self.waiting.sent.contains_key(&service)
                 || self.waiting.landed.contains_key(&service);
             if on_its_way {
@@ -427,6 +786,16 @@ impl ProjectCanvas {
                 Ok(id) => {
                     self.waiting.sent.insert(service, id);
                     self.waiting.changes.send(service);
+                    for draft in self
+                        .waiting
+                        .service_edits
+                        .values_mut()
+                        .filter(|draft| draft.edit.place.2 == service)
+                    {
+                        if matches!(draft.state, EditState::Draft | EditState::Failed(_)) {
+                            draft.state = EditState::Sent;
+                        }
+                    }
                 }
                 Err(why) => {
                     let why = words::not_applied(&self.service_name(service), &why);
@@ -434,6 +803,9 @@ impl ProjectCanvas {
                 }
             }
         }
+        self.deploy_bindings(cx);
+        self.deploy_addresses(cx);
+        self.deploy_removals(cx);
         cx.notify();
     }
 
@@ -444,19 +816,21 @@ impl ProjectCanvas {
         let spec = things.specs.get(&service).ok_or_else(gone)?.clone();
         // One that was taken back may have made room for another.
         let waiting = &self.waiting.changes;
-        for (_, change) in waiting.of(service) {
+        for (_, change) in waiting.sendable(service) {
             if let Some(why) = self.bad_folder(service, change, waiting) {
                 return Err(words::refused(&why));
             }
         }
-        if let Some(why) = self.misplaced(service, None) {
-            return Err(words::refused(&Refusal::new(why)));
+        if waiting.sendable(service).next().is_some() {
+            if let Some(why) = self.misplaced(service, None) {
+                return Err(words::refused(&Refusal::new(why)));
+            }
         }
         let handed = self.on_blocks(cx, |blocks, canvas| blocks.submit(service, canvas));
         handed
             .unwrap_or(Ok(()))
             .map_err(|why| words::refused(&why))?;
-        let changes = self.waiting.changes.of(service).into_iter();
+        let changes = self.waiting.changes.sendable(service);
         let changes: Vec<_> = changes
             .map(|(volume, change)| match change {
                 Change::Attach(folder) => {
@@ -472,12 +846,32 @@ impl ProjectCanvas {
         };
         let (organisation, project) = self.project_place();
         let place = (organisation, project, service);
-        api::change_volumes(place, version, &spec, &changes, reload, cx)
+        let mut edited = spec.clone();
+        for draft in self.waiting.service_edits.values().filter(|draft| {
+            draft.edit.place.2 == service
+                && matches!(draft.state, EditState::Draft | EditState::Failed(_))
+        }) {
+            draft
+                .edit
+                .apply(&mut edited)
+                .ok_or(errors::REOPEN_CHANGED)?;
+        }
+        api::change_canvas_service(place, version, (&spec, &edited), &changes, reload, cx)
     }
 
     /// The edit of a service did not happen as far as anyone knows, so its
     /// lines are drafts again.
     fn failed(&mut self, service: Id, why: &str, cx: &mut Context<Self>) {
+        for draft in self
+            .waiting
+            .service_edits
+            .values_mut()
+            .filter(|draft| draft.edit.place.2 == service)
+        {
+            if !matches!(draft.state, EditState::Conflict) {
+                draft.state = EditState::Failed(why.into());
+            }
+        }
         let lines = self.waiting.changes.fail(service, why);
         self.on_blocks(cx, |blocks, canvas| {
             for line in lines {
@@ -489,6 +883,9 @@ impl ProjectCanvas {
 
     /// Follows the edits that are on their way.
     pub(super) fn settle_changes(&mut self, cx: &mut Context<Self>) {
+        self.settle_bindings(cx);
+        self.settle_addresses(cx);
+        self.settle_removals(cx);
         let mutations = Mutations::global(cx);
         let mut unknown = false;
         for (service, id) in self.waiting.sent.clone() {
@@ -516,6 +913,16 @@ impl ProjectCanvas {
             match outcome {
                 Ok(version) => {
                     self.waiting.landed.insert(service, version);
+                    for draft in self
+                        .waiting
+                        .service_edits
+                        .values_mut()
+                        .filter(|draft| draft.edit.place.2 == service)
+                    {
+                        if matches!(draft.state, EditState::Sent) {
+                            draft.state = EditState::Reading;
+                        }
+                    }
                 }
                 Err(why) => self.failed(service, &why, cx),
             }
@@ -568,7 +975,50 @@ impl ProjectCanvas {
             for id in waiting.sent.into_values() {
                 mutations.let_go(id);
             }
+            for draft in waiting.bindings.drafts.into_values() {
+                if let BindingState::Sent(id) = draft.state {
+                    mutations.let_go(id);
+                }
+            }
+            for draft in waiting.addresses.into_values() {
+                if let AddressState::Sent(id) = draft.state {
+                    mutations.let_go(id);
+                }
+            }
+            for draft in waiting.removals.into_values() {
+                if let RemovalState::Sent(id) = draft.state {
+                    mutations.let_go(id);
+                }
+            }
         });
+    }
+
+    pub(super) fn removal_waits_for_change(&self, thing: Thing, map: &Map) -> bool {
+        match thing {
+            Thing::Database(id) => self
+                .waiting
+                .bindings
+                .drafts
+                .get(&id)
+                .is_some_and(|draft| draft.binding.removes()),
+            Thing::Service(id) => {
+                self.waiting.sent.contains_key(&id) || self.waiting.landed.contains_key(&id)
+            }
+            Thing::Volume(id) => map.lines.iter().any(|line| {
+                if line.to != thing {
+                    return false;
+                }
+                let Thing::Service(service) = line.from else {
+                    return false;
+                };
+                self.waiting
+                    .changes
+                    .of(service)
+                    .into_iter()
+                    .any(|(volume, change)| volume == id && *change == Change::Detach)
+            }),
+            _ => false,
+        }
     }
 
     /// Whether nothing is left to apply, and nothing of it went wrong.
@@ -589,7 +1039,12 @@ impl ProjectCanvas {
     }
 
     pub(super) fn floating_changes(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let count = self.waiting.changes.len() + self.adding.added().count();
+        let count = self.waiting.changes.len()
+            + self.adding.added().count()
+            + self.waiting.bindings.drafts.len()
+            + self.waiting.addresses.len()
+            + self.waiting.service_edits.len()
+            + self.waiting.removals.len();
         if count == 0 {
             return (!self.waiting.dropped.is_empty()).then(|| {
                 kit::column("canvas-waiting", kit::Gap::Small)
@@ -602,7 +1057,21 @@ impl ProjectCanvas {
                     .into_any_element()
             });
         }
-        let sending = self.waiting.changes.is_sending() || self.adding.is_sending();
+        let sending = self.waiting.changes.is_sending()
+            || self.adding.is_sending()
+            || self
+                .waiting
+                .bindings
+                .drafts
+                .values()
+                .any(|draft| draft.busy())
+            || self
+                .waiting
+                .service_edits
+                .values()
+                .any(|draft| draft.busy())
+            || self.waiting.removals.values().any(|draft| draft.busy())
+            || self.waiting.addresses.values().any(|draft| draft.busy());
         let ready = !sending && self.apply_unavailable(cx).is_none();
         let title = if sending {
             words::APPLYING.into()
@@ -620,8 +1089,49 @@ impl ProjectCanvas {
         });
         let mut notices: Vec<_> = self.adding.failures().map(str::to_owned).collect();
         for service in self.waiting.changes.services() {
+            notices.extend(
+                self.waiting
+                    .changes
+                    .lines(service)
+                    .into_iter()
+                    .filter_map(|line| self.waiting.changes.conflict(line).map(str::to_owned)),
+            );
             notices.extend(self.waiting.changes.failure(service).map(str::to_owned));
         }
+        notices.extend(self.waiting.bindings.drafts.values().filter_map(
+            |draft| match &draft.state {
+                BindingState::Failed(why) => Some(why.clone()),
+                BindingState::Conflict(_) => Some(words::DRAFT_CONFLICT.into()),
+                _ => None,
+            },
+        ));
+        notices.extend(self.waiting.service_edits.values().filter_map(
+            |draft| match &draft.state {
+                EditState::Failed(why) => Some(why.clone()),
+                EditState::Conflict => Some(words::DRAFT_CONFLICT.into()),
+                _ => None,
+            },
+        ));
+        notices.extend(
+            self.waiting
+                .removals
+                .values()
+                .filter_map(|draft| match &draft.state {
+                    RemovalState::Failed(why) => Some(why.clone()),
+                    RemovalState::Conflict => Some(words::DRAFT_CONFLICT.into()),
+                    _ => None,
+                }),
+        );
+        notices.extend(
+            self.waiting
+                .addresses
+                .values()
+                .filter_map(|draft| match &draft.state {
+                    AddressState::Failed(why) => Some(why.clone()),
+                    AddressState::Conflict(_) => Some(words::DRAFT_CONFLICT.into()),
+                    _ => None,
+                }),
+        );
         notices.extend(self.waiting.dropped.iter().cloned());
         let announce = [title.clone(), words::waiting(count)]
             .into_iter()
@@ -646,53 +1156,207 @@ impl ProjectCanvas {
     }
 
     /// What happens to each service, in words.
-    fn plan(&self, cx: &App) -> Vec<(String, Vec<String>)> {
+    fn plan(&self, cx: &App) -> Vec<(String, Vec<ReviewLine>)> {
         let map = self.map(cx);
-        let label = |volume| {
-            let block = map.blocks.get(&Thing::Volume(volume));
-            block.map_or_else(|| words::VOLUME.into(), |block| block.label.clone())
+        let label = |thing| {
+            map.blocks
+                .get(&thing)
+                .map_or_else(|| words::what(thing).into(), |block| block.label.clone())
         };
+        let mut plan = BTreeMap::<Id, Vec<ReviewLine>>::new();
         let changes = &self.waiting.changes;
-        let services = changes.services().into_iter();
-        let planned = self.adding.added().map(|id| {
+        for id in self.adding.added() {
             let block = map.blocks.get(&Thing::Service(id));
             let image = block.and_then(|block| block.detail.as_deref());
-            let texts = match self.adding.described(id, cx) {
-                Ok(entry) => vec![words::creates(image, entry.copies)],
-                Err(why) => vec![words::not_ready(&why)],
+            let about = match self.adding.described(id, cx) {
+                Ok(entry) => words::creates(image, entry.copies),
+                Err(why) => words::not_ready(&why),
             };
-            (self.service_name(id), texts)
-        });
-        let edited = services.map(|id| {
+            plan.entry(id)
+                .or_default()
+                .push(ReviewLine::draft(about, ReviewDraft::New(id)));
+        }
+        for id in changes.services() {
             let service = self.service_of(id);
             let config = service.map(|service| &service.spec.workload.config);
             let several = config.is_some_and(|config| config.containers.len() > 1);
-            let mut texts: Vec<_> = changes
-                .of(id)
-                .into_iter()
-                .map(|(volume, change)| match change {
+            let texts = plan.entry(id).or_default();
+            texts.extend(changes.of(id).into_iter().map(|(volume, change)| {
+                let volume_name = label(Thing::Volume(volume));
+                let what = match change {
                     Change::Attach(folder) => {
                         let inside = several.then_some(folder.container.as_str());
-                        words::attaches(&label(volume), &folder.path, inside)
+                        words::attaches(&volume_name, &folder.path, inside)
                     }
-                    Change::Detach => words::detaches(&label(volume)),
-                })
-                .collect();
+                    Change::Detach => words::detaches(&volume_name),
+                };
+                let line = (id, volume);
+                let mut row = ReviewLine::draft(what, ReviewDraft::Volume(line));
+                row.conflict = changes.conflict(line).map(str::to_owned);
+                row.reason = changes.failure_for(line).map(str::to_owned);
+                if changes.saving(line) {
+                    row.draft = None;
+                }
+                row
+            }));
             let stopped = config.is_some_and(|config| config.stopped == Some(true));
-            texts.push(if stopped {
+            texts.push(ReviewLine::note(if stopped {
                 words::STAYS_STOPPED.into()
             } else {
                 words::RESTARTS.into()
-            });
+            }));
             if service.is_some_and(|service| self.follows(service)) {
-                texts.push(FOLLOWS.into());
+                texts.push(ReviewLine::note(FOLLOWS.into()));
             }
             if service.is_some_and(|service| self.strays(service)) {
-                texts.push(words::MAY_STRAY.into());
+                texts.push(ReviewLine::note(words::MAY_STRAY.into()));
             }
-            (self.service_name(id), texts)
-        });
-        planned.chain(edited).collect()
+        }
+        for draft in self.waiting.bindings.drafts.values() {
+            let binding = draft.binding;
+            let Some(service) = binding.service.or(binding.before) else {
+                continue;
+            };
+            let database = label(Thing::Database(binding.database));
+            let what = if binding.removes() {
+                words::loses_database(&database)
+            } else {
+                words::gets_database(&database)
+            };
+            let mut row = ReviewLine::draft(what, ReviewDraft::Database(binding.database));
+            if let BindingState::Conflict(other) = draft.state {
+                row.conflict = Some(words::database_now(
+                    &database,
+                    other.map(|id| label(Thing::Service(id))),
+                ));
+            }
+            if let BindingState::Failed(why) = &draft.state {
+                row.reason = Some(why.clone());
+            }
+            if draft.busy() {
+                row.draft = None;
+            }
+            plan.entry(service).or_default().push(row);
+        }
+        for (&id, draft) in &self.waiting.addresses {
+            let (service, port) = draft.link.destination();
+            let address = label(Thing::Route(id));
+            let to = words::address_destination(&label(Thing::Service(service)), port);
+            let mut row = ReviewLine::draft(
+                words::sends_address(&address, &to),
+                ReviewDraft::Address(id),
+            );
+            if let AddressState::Conflict(other) = &draft.state {
+                let to = addresses::destination(other, |id| label(Thing::Service(id)));
+                row.conflict = Some(words::current_address(&address, &to));
+            }
+            if let AddressState::Failed(why) = &draft.state {
+                row.reason = Some(why.clone());
+            }
+            if draft.busy() {
+                row.draft = None;
+            }
+            plan.entry(service).or_default().push(row);
+        }
+        for (&id, draft) in &self.waiting.service_edits {
+            let summary = if draft.edit.describes_variables() {
+                words::DRAFT_VARIABLES
+            } else {
+                words::DRAFT_SETTINGS
+            };
+            let mut row = ReviewLine::draft(summary.into(), ReviewDraft::Settings(id));
+            if matches!(draft.state, EditState::Conflict) {
+                row.conflict = self
+                    .known_things()
+                    .and_then(|things| {
+                        draft
+                            .edit
+                            .review_conflict(things.specs.get(&draft.edit.place.2)?)
+                    })
+                    .or_else(|| Some(words::DRAFT_CONFLICT.into()));
+            }
+            if let EditState::Failed(why) = &draft.state {
+                row.reason = Some(why.clone());
+            }
+            if draft.busy() {
+                row.draft = None;
+            }
+            plan.entry(draft.edit.place.2).or_default().push(row);
+        }
+        let mut other = Vec::new();
+        for (&thing, draft) in &self.waiting.removals {
+            let effect = words::removal_effect(thing);
+            let mut row = ReviewLine::draft(effect.into(), ReviewDraft::Removal(thing));
+            if matches!(draft.state, RemovalState::Conflict) {
+                row.conflict = Some(words::DRAFT_CONFLICT.into());
+            }
+            if let RemovalState::Failed(why) = &draft.state {
+                row.reason = Some(why.clone());
+            }
+            if draft.busy() {
+                row.draft = None;
+            }
+            if let Thing::Service(id) = thing {
+                plan.entry(id).or_default().push(row);
+            } else {
+                other.push((label(thing), vec![row]));
+            }
+        }
+        let mut plan: Vec<_> = plan.into_iter().collect();
+        plan.sort_by_key(|(id, _)| (!self.adding.has(*id), *id));
+        plan.into_iter()
+            .map(|(id, rows)| (label(Thing::Service(id)), rows))
+            .chain(other)
+            .collect()
+    }
+
+    fn take_back(&mut self, draft: ReviewDraft, cx: &mut Context<Self>) {
+        match draft {
+            ReviewDraft::New(id) if !self.waiting.sent.contains_key(&id) => {
+                self.adding.take_back(id);
+                self.draw(cx);
+            }
+            ReviewDraft::Volume(ends) if !self.waiting.sent.contains_key(&ends.0) => {
+                self.withdraw(ends, cx);
+            }
+            ReviewDraft::Database(id) => self.take_back_binding(id, cx),
+            ReviewDraft::Address(id) => self.take_back_address(id, cx),
+            ReviewDraft::Settings(id) => {
+                if self
+                    .waiting
+                    .service_edits
+                    .get(&id)
+                    .is_some_and(|draft| !draft.busy())
+                {
+                    self.waiting.service_edits.remove(&id);
+                    self.draw(cx);
+                }
+            }
+            ReviewDraft::Removal(thing) => self.take_back_removal(thing, cx),
+            _ => {}
+        }
+    }
+
+    fn keep_my_settings(&mut self, id: u64, cx: &mut Context<Self>) {
+        let Some(draft) = self
+            .waiting
+            .service_edits
+            .get(&id)
+            .filter(|draft| matches!(draft.state, EditState::Conflict))
+        else {
+            return;
+        };
+        let Some(spec) = self
+            .known_things()
+            .and_then(|things| things.specs.get(&draft.edit.place.2))
+            .cloned()
+        else {
+            return;
+        };
+        let draft = self.waiting.service_edits.get_mut(&id).unwrap();
+        draft.edit.keep_mine(&spec);
+        draft.state = EditState::Draft;
+        self.draw(cx);
     }
 }
 
@@ -741,10 +1405,59 @@ impl Render for Review {
             let canvas = canvas.read(cx);
             (canvas.plan(cx), canvas.apply_unavailable(cx))
         });
-        let services = plan.into_iter().enumerate().map(|(index, (name, texts))| {
-            let texts: Vec<_> = std::iter::once(name).chain(texts).collect();
-            let texts = kit::paragraphs("changes", texts, cx);
-            div().id(("service", index)).child(texts)
+        let services = plan.into_iter().enumerate().map(|(index, (name, lines))| {
+            let rows = lines.into_iter().enumerate().map(|(row, line)| {
+                let what = line.what;
+                let texts = std::iter::once(what.clone())
+                    .chain(line.conflict.clone())
+                    .chain(line.reason)
+                    .collect();
+                let actions = line.draft.map(|draft| {
+                    let take_back = self.canvas.clone();
+                    let resolve = self.canvas.clone();
+                    let mine = line.conflict.is_some().then(|| {
+                        kit::action(
+                            ("keep-mine", row),
+                            words::KEEP_MY_DRAFT,
+                            None,
+                            unavailable.is_none(),
+                            move |_, _, cx| {
+                                let _ = resolve.update(cx, |canvas, cx| match draft {
+                                    ReviewDraft::Database(id) => canvas.keep_my_binding(id, cx),
+                                    ReviewDraft::Volume(line) => canvas.keep_my_volume(line, cx),
+                                    ReviewDraft::Address(id) => canvas.keep_my_address(id, cx),
+                                    ReviewDraft::Settings(id) => canvas.keep_my_settings(id, cx),
+                                    ReviewDraft::Removal(thing) => {
+                                        canvas.keep_my_removal(thing, cx)
+                                    }
+                                    _ => {}
+                                });
+                            },
+                        )
+                    });
+                    kit::line("draft-actions", kit::Gap::Small)
+                        .children(mine)
+                        .child(kit::action(
+                            ("take-back-draft", row),
+                            words::TAKE_BACK,
+                            Some(words::take_back_one(&what)),
+                            unavailable.is_none(),
+                            move |_, _, cx| {
+                                let _ =
+                                    take_back.update(cx, |canvas, cx| canvas.take_back(draft, cx));
+                            },
+                        ))
+                });
+                div()
+                    .id(row)
+                    .child(kit::paragraphs("changes", texts, cx))
+                    .children(actions)
+            });
+            kit::column(("service", index), kit::Gap::Small)
+                .role(Role::Group)
+                .aria_label(name.clone())
+                .child(kit::title(name))
+                .children(rows)
         });
         div()
             .flex()

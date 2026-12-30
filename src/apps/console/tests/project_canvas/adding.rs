@@ -12,7 +12,7 @@ use gpui_kit::{
 use serde_json::json;
 
 use super::{
-    common::{found_image, retype, value},
+    common::{found_image, retype, value, ADA},
     *,
 };
 
@@ -768,6 +768,47 @@ async fn a_made_service_keeps_its_spot_when_an_older_reading_comes(cx: &mut Test
     shop.answer(&fixture);
     reload(cx, &screen);
     assert_eq!(positions(cx, &screen), shown);
+}
+
+#[gpui_kit::test]
+async fn a_safe_new_service_draft_is_restored_after_leaving_the_project(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(3);
+    let (window, shell, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    cx.update(|cx| Session::global(cx).update(cx, |session, _| session.follow_places()));
+    plan(cx, &fixture, window, &screen, "blog");
+    add(cx, window);
+    let file = fixture
+        .folder()
+        .join("profiles/default")
+        .join(format!("console-drafts-{ADA}-{PROJECT}"));
+    let saved = std::fs::read_to_string(&file).unwrap();
+    assert!(saved.starts_with("new-service "));
+    assert!(saved.contains("blog"));
+    assert!(volume_changes(&fixture, "createService").is_empty());
+
+    let other = Route::ProjectCanvas(parsed(LAB), parsed(&id(0x9b, 2)));
+    for route in [other, canvas_route()] {
+        answer_again(&fixture, &shop);
+        visit(cx, window, &shell, route);
+    }
+    let fresh = cx.update(|cx| {
+        shell
+            .read(cx)
+            .screens()
+            .project_canvas(parsed(LAB), parsed(PROJECT))
+            .unwrap()
+            .clone()
+    });
+    assert_ne!(screen.entity_id(), fresh.entity_id());
+    assert!(spoken(cx, window).contains("not applied yet"));
+    let answer = fixture.api.reply_later("createService");
+    apply(cx, window);
+    shop.create(&fixture, answer);
+    settle(cx);
+    assert_eq!(volume_changes(&fixture, "createService").len(), 1);
+    assert!(!spoken(cx, window).contains("not applied yet"));
+    assert!(!file.exists());
 }
 
 #[gpui_kit::test]

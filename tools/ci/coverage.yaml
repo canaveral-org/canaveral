@@ -21071,6 +21071,9 @@ coverage:
           - project_canvas::changing::a_drawn_line_becomes_real_once_it_is_applied
           - project_canvas::changing::an_expired_answer_to_an_old_canvas_edit_cannot_end_a_new_session
           - project_canvas::changing::the_changes_are_reviewed_in_the_middle_of_the_window
+          - project_canvas::databases::a_database_line_waits_for_deploy_and_can_be_taken_back
+          - project_canvas::internet_settings_from_the_panel_wait_for_canvas_deploy
+          - canaveral_console::project_canvas::service_edits::tests::a_saved_panel_draft_keeps_typed_settings_and_omits_variable_values
           - project_canvas::changing::an_applied_edit_does_not_touch_the_next_draft
           - project_canvas::changing::a_line_without_a_folder_goes_away
           - project_canvas::changing::a_refused_edit_leaves_the_line_as_a_draft
@@ -21087,9 +21090,9 @@ coverage:
           - project_canvas::changing::a_line_is_not_refused_for_what_is_wrong_with_another
           - project_canvas::changing::a_draft_is_not_sent_once_its_service_keeps_data_elsewhere
           - project_canvas::changing::two_drafts_do_not_put_a_service_on_two_machines
-          - project_canvas::changing::a_draft_goes_when_someone_else_takes_its_folder
+          - project_canvas::changing::a_draft_can_be_taken_back_when_someone_else_takes_its_folder
           - project_canvas::changing::a_draft_stays_with_its_container_when_others_come_before_it
-          - project_canvas::changing::a_draft_goes_when_someone_else_takes_the_volume
+          - project_canvas::changing::a_draft_waits_when_someone_else_takes_the_volume
           - canaveral_console::project_canvas::changes::tests::the_changes_of_one_service_go_and_fail_together
           - canaveral_console::project_canvas::changes::tests::a_failed_edit_leaves_what_was_drawn_since_alone
           - canaveral_console::project_canvas::changes::tests::a_change_goes_with_its_line
@@ -21120,6 +21123,7 @@ coverage:
           - project_canvas::changing::losing_access_blocks_apply_and_keeps_the_local_draft
           - project_canvas::a_selected_service_has_its_panel_beside_the_canvas
           - project_canvas::a_selected_address_is_there_to_copy_and_opens
+          - project_canvas::a_public_address_waits_for_deploy_with_its_chosen_port
           - project_canvas::a_selected_volume_says_how_full_it_is_and_grows
           - project_canvas::a_selected_volume_gets_another_name
           - project_canvas::a_volume_is_removed_only_while_nothing_uses_it
@@ -21165,6 +21169,7 @@ coverage:
           - project_canvas::adding::the_coming_block_can_be_moved_before_its_service_is_made
           - project_canvas::adding::the_place_of_a_made_service_is_saved_with_the_others
           - project_canvas::adding::a_planned_service_waits_with_the_other_changes
+          - project_canvas::adding::a_safe_new_service_draft_is_restored_after_leaving_the_project
           - project_canvas::adding::a_planned_service_is_changed_and_taken_back
           - project_canvas::adding::a_lost_answer_never_makes_a_planned_service_twice
           - project_canvas::adding::what_changed_after_a_lost_answer_is_not_called_made

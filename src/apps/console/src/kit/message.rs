@@ -50,7 +50,7 @@ pub fn badge(id: &'static str, text: &'static str, cx: &App) -> impl IntoElement
             .child(text),
     )
 }
-use crate::model::{live::LiveState, text::TRY_AGAIN};
+use crate::model::{errors, live::LiveState, text::TRY_AGAIN};
 use gpui_kit::{
     component::{label::Label, ActiveTheme as _},
     div,
@@ -145,4 +145,28 @@ pub fn note(id: &'static str, texts: Vec<String>, cx: &App) -> impl IntoElement 
         .rounded(measure::CARD_CORNER)
         .bg(cx.theme().muted)
         .child(paragraphs("text", texts, cx))
+}
+
+/// What a destructive confirmation names, and the consequences of agreeing.
+pub(crate) struct Removal {
+    pub name: String,
+    pub lost: String,
+    pub kept: Option<&'static str>,
+}
+
+impl Removal {
+    pub(crate) const FIELD: &'static str = "Type the name to confirm";
+
+    pub(crate) fn confirmed(name: &str, typed: &str) -> Result<(), errors::Wording> {
+        (typed.trim() == name)
+            .then_some(())
+            .ok_or(errors::REMOVAL_NAME_DIFFERS)
+    }
+
+    pub(crate) fn words(self) -> Vec<String> {
+        [Some(self.name), Some(self.lost), self.kept.map(Into::into)]
+            .into_iter()
+            .flatten()
+            .collect()
+    }
 }

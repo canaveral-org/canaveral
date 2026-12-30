@@ -449,7 +449,7 @@ impl Canvas {
                 if !provider.offers(id, Action::ConnectFrom) {
                     return None;
                 }
-                provider.connection(id, port, port.kind)
+                provider.starts_connection(id, port)
             })
             .unwrap_or_else(|refusal| Some(Err(refusal)))
     }

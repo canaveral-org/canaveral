@@ -46,7 +46,29 @@ pub const DATABASE_SERVICE_UNKNOWN: &str = "Connected service unknown";
 pub const DATABASE_VOLUME: &str = "Data volume";
 pub const DATA_FOR: &str = "Holds data for";
 pub const DATABASE_DATA: &str = "This volume holds a database’s data. Manage it in Storage.";
-pub const DATABASE_LINE: &str = "Open Storage to change which service the database connects to.";
+pub const DRAFT_CONFLICT: &str = "Someone else changed this while it was waiting.";
+pub const KEEP_MY_DRAFT: &str = "Keep my draft";
+pub const DRAFT_SETTINGS: &str = "Changes service settings.";
+pub const DRAFT_VARIABLES: &str = "Changes service variables.";
+
+pub fn gets_database(name: &str) -> String {
+    format!("Connects to {name}.")
+}
+
+pub fn loses_database(name: &str) -> String {
+    format!("Disconnects from {name}.")
+}
+
+pub fn database_now(name: &str, service: Option<String>) -> String {
+    match service {
+        Some(service) => format!("{name} is now connected to {service}."),
+        None => format!("{name} is now disconnected."),
+    }
+}
+
+pub fn take_back_one(what: &str) -> String {
+    format!("Take back this draft. {what}")
+}
 pub const OPEN_STORAGE: &str = "Open in Storage";
 pub const NEW_BLOCK: &str = "New";
 pub const NO_PLACE: &str = "No saved place";
@@ -137,6 +159,61 @@ pub fn nodes(ids: &BTreeSet<Id>, known: &[Node]) -> Option<String> {
 pub const ATTACH: &str = "Attach a volume";
 pub const CONTAINER: &str = "Container";
 pub const ADD_TO_CHANGES: &str = "Add to the changes";
+pub const ADDED_TO_CHANGES: &str = "Added to the changes.";
+pub const REMOVE_DRAFT: &str = "Remove from the project";
+pub const REMOVAL_WAITS: &str = "The removal waits until you deploy the changes.";
+pub const VOLUME_REMOVAL: &str = "The volume and its data will be removed.";
+pub const DATABASE_REMOVAL: &str = "The database and its data will be removed.";
+pub const SERVICE_REMOVAL: &str = "The service and its copies will be removed.";
+pub const ADDRESS_REMOVAL: &str = "The public address will stop serving traffic.";
+pub const VM_REMOVAL: &str = "The virtual machine and its copies will be removed.";
+pub const DRAFT_REMOVAL: &str = "Will be removed.";
+pub const INTERNET_ALLOWED: &str = "Allow internet access";
+pub const INTERNET_BLOCKED: &str = "Block internet access";
+pub const SERVICE_STOPPED: &str = "Keep the service stopped";
+pub const SERVICE_RUNNING: &str = "Run the service";
+
+pub fn desired_copies(count: u64) -> String {
+    format!("Run {count} copies")
+}
+
+pub fn changed_setting(mine: &str, theirs: &str) -> String {
+    format!("My draft is {mine}. The project currently says {theirs}.")
+}
+
+pub fn removal_effect(thing: Thing) -> &'static str {
+    match thing {
+        Thing::Volume(_) => VOLUME_REMOVAL,
+        Thing::Database(_) => DATABASE_REMOVAL,
+        Thing::Secret(_) => "The secret and its value will be removed.",
+        Thing::Service(_) => SERVICE_REMOVAL,
+        Thing::Route(_) => ADDRESS_REMOVAL,
+        Thing::Vm(_) => VM_REMOVAL,
+    }
+}
+pub const CHOOSE_ADDRESS_PORT: &str = "Choose where this address sends traffic";
+pub const ADDRESS_WAITS: &str = "The address keeps its current destination until you deploy.";
+pub const SERVICE_HAS_NO_PORT: &str = "This service has no port that the address can use.";
+pub const ADDRESS_CHANGE: &str = "Destination will change.";
+
+pub fn address_destination(service: &str, port: &str) -> String {
+    format!("{service}, port {port}")
+}
+
+pub fn current_mount(path: &str, container: &str) -> String {
+    if path.is_empty() {
+        return format!("The volume is now mounted in {container}.");
+    }
+    format!("The volume is now mounted at {path} in {container}.")
+}
+
+pub fn sends_address(address: &str, to: &str) -> String {
+    format!("{address} will send traffic to {to}.")
+}
+
+pub fn current_address(address: &str, to: &str) -> String {
+    format!("{address} currently sends traffic to {to}.")
+}
 pub const CANCEL: &str = "Cancel";
 pub const REVIEW: &str = "Review changes";
 pub const APPLY: &str = "Apply";
@@ -255,11 +332,6 @@ pub const MAY_STRAY: &str =
 
 pub const TWO_MACHINES: &str =
     "All volumes of a service have to be on one machine, and another change gives it one elsewhere.";
-
-/// A change that is not possible any more.
-pub fn dropped(service: &str, why: &str) -> String {
-    format!("A change of {service} was taken back. {why}")
-}
 
 /// What the canvas refuses, as what the API refuses is worded.
 pub fn refused(why: &Refusal) -> Wording {

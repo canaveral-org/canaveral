@@ -20,8 +20,8 @@ use super::{
 use crate::canvas::{
     Action, BlockColor, BlockId, BlockKind, BlockPosition, BlockVisual, Canvas, Command,
     ConnectionId, ConnectionRequest, ConnectionState, Direction, Endpoint, Port, PortType,
-    Provider, Refusal, RegistrationError, Registry, RemovalState, RemovalSubmissionId, Side,
-    SubmissionId, Zoom,
+    Provider, Refusal, RegistrationError, Registry, RemovalDraftId, RemovalState,
+    RemovalSubmissionId, Side, SubmissionId, Zoom,
 };
 use crate::model::look::Kind;
 
@@ -61,8 +61,8 @@ const DATA_FOR: &str = "holds database data";
 
 static ROUTE_PORTS: &[Port] = &[port(SENDS, Side::Right, TRAFFIC, Direction::Output)];
 static SERVICE_PORTS: &[Port] = &[
-    port(RECEIVES, Side::Left, TRAFFIC, Direction::Input),
     port(KEEPS, Side::Right, STORAGE, Direction::Output),
+    port(RECEIVES, Side::Left, TRAFFIC, Direction::Input),
     port(READS, Side::Right, SECRETS, Direction::Output),
     port(USES_DB, Side::Right, DATABASES, Direction::Output),
 ];
@@ -155,12 +155,13 @@ impl Provider for Things {
             return matches!(action, Action::Look | Action::Open | Action::Move);
         }
         match action {
-            Action::Change | Action::Remove => map.managed.contains_key(&thing),
+            Action::Change => map.managed.contains_key(&thing),
+            Action::Remove => true,
             Action::ConnectFrom | Action::ConnectTo => {
                 map.managed.contains_key(&thing)
                     || matches!(
                         thing,
-                        Thing::Service(_) | Thing::Volume(_) | Thing::Database(_)
+                        Thing::Route(_) | Thing::Service(_) | Thing::Volume(_) | Thing::Database(_)
                     )
             }
             _ => true,
@@ -201,12 +202,16 @@ impl Provider for Things {
                 Thing::Secret(_) => Err(Refusal::new(text::SECRET_NOT_OPENED)),
                 _ => Ok(()),
             },
-            Action::Change | Action::Remove => return None,
+            Action::Change => return None,
             _ if stale.is_some() => stale.map_or(Ok(()), |why| Err(Refusal::new(why))),
+            Action::Remove => Ok(()),
             Action::Move => Ok(()),
             Action::ConnectFrom | Action::ConnectTo => {
-                if matches!(thing, Thing::Database(_)) {
-                    Err(Refusal::new(text::DATABASE_LINE))
+                if matches!(
+                    thing,
+                    Thing::Route(_) | Thing::Database(_) | Thing::Service(_)
+                ) {
+                    Ok(())
                 } else {
                     refused(map.joins.get(&thing)?.as_ref().err())
                 }
@@ -216,19 +221,36 @@ impl Provider for Things {
                 Thing::Route(_) => Err(Refusal::new(text::LINE_OF_ADDRESS)),
                 Thing::Vm(_) => Err(Refusal::new(text::LINE_OF_VM)),
                 Thing::Secret(_) => Err(Refusal::new(text::LINE_OF_SECRET)),
-                Thing::Database(_) => Err(Refusal::new(text::DATABASE_LINE)),
+                Thing::Database(_) => refused(map.fixed.get(&thing)),
                 Thing::Service(_) | Thing::Volume(_) => refused(map.fixed.get(&thing)),
             },
         })
     }
 
-    fn connection(&self, _: BlockId, port: &Port, _: PortType) -> Option<Result<(), Refusal>> {
+    fn connection(&self, block: BlockId, port: &Port, _: PortType) -> Option<Result<(), Refusal>> {
+        let thing = *self.0.things.borrow().get(&block)?;
+        let map = self.0.map.borrow();
         Some(match port.kind {
-            STORAGE => Ok(()),
-            DATABASES => Err(Refusal::new(text::DATABASE_LINE)),
+            STORAGE => map
+                .joins
+                .get(&thing)?
+                .as_ref()
+                .map(|_| ())
+                .map_err(Refusal::new),
+            DATABASES | TRAFFIC => map
+                .fixed
+                .get(&thing)
+                .map_or(Ok(()), |why| Err(Refusal::new(why))),
             DATA => Err(Refusal::new(text::DATABASE_DATA)),
             _ => Err(Refusal::new(text::SENT_FROM_ADDRESS)),
         })
+    }
+
+    fn starts_connection(&self, block: BlockId, port: &Port) -> Option<Result<(), Refusal>> {
+        if port.kind == TRAFFIC && port.direction == Direction::Input {
+            return None;
+        }
+        self.connection(block, port, port.kind)
     }
 
     /// The edit of the service makes it, and says what came of it.
@@ -487,9 +509,132 @@ impl ProjectBlocks {
 
     /// The line that is drawn here and is not real yet.
     fn waiting(&self, line: Line, canvas: &Canvas) -> Option<ConnectionId> {
+        if matches!(line.to, Thing::Database(_)) || matches!(line.from, Thing::Route(_)) {
+            return self.binding_connection(line, canvas);
+        }
         let ends = ends(line)?;
         let mut waiting = self.drafts(canvas);
         waiting.find_map(|(id, of)| (of == ends).then_some(id))
+    }
+
+    pub(super) fn binding_line(&self, id: ConnectionId, canvas: &Canvas) -> Option<Line> {
+        let (_, connection) = canvas.visible_connections().find(|(line, _)| *line == id)?;
+        let ends = (
+            self.thing(connection.start.block)?,
+            self.thing(connection.end.block)?,
+        );
+        let (service, database) = match ends {
+            (service @ Thing::Service(_), database @ Thing::Database(_))
+            | (database @ Thing::Database(_), service @ Thing::Service(_)) => (service, database),
+            _ => return None,
+        };
+        Some(Line {
+            from: service,
+            to: database,
+        })
+    }
+
+    pub(super) fn address_line(&self, id: ConnectionId, canvas: &Canvas) -> Option<Line> {
+        let (_, connection) = canvas.visible_connections().find(|(line, _)| *line == id)?;
+        let from = self.thing(connection.start.block)?;
+        let to = self.thing(connection.end.block)?;
+        matches!((from, to), (Thing::Route(_), Thing::Service(_))).then_some(Line { from, to })
+    }
+
+    fn binding_connection(&self, line: Line, canvas: &Canvas) -> Option<ConnectionId> {
+        let from = self.block(line.from)?;
+        let to = self.block(line.to)?;
+        canvas.visible_connections().find_map(|(id, connection)| {
+            let pair = (connection.start.block, connection.end.block);
+            (connection.state != ConnectionState::Real
+                && (pair == (from, to) || pair == (to, from)))
+                .then_some(id)
+        })
+    }
+
+    pub(super) fn binding_removal(&self, line: Line, canvas: &Canvas) -> Option<RemovalDraftId> {
+        let id = self.lines.get(&line)?;
+        canvas
+            .removals()
+            .find_map(|(removed, of, _)| (of == *id).then_some(removed))
+    }
+
+    pub(super) fn removed_bindings(&self, canvas: &Canvas) -> Vec<Line> {
+        self.lines
+            .iter()
+            .filter_map(|(&line, _)| {
+                matches!(line.to, Thing::Database(_))
+                    .then(|| self.binding_removal(line, canvas).map(|_| line))
+                    .flatten()
+            })
+            .collect()
+    }
+
+    pub(super) fn stage_binding(
+        &self,
+        line: Line,
+        removes: bool,
+        canvas: &mut Canvas,
+    ) -> Result<(), Refusal> {
+        if removes {
+            if self.binding_removal(line, canvas).is_none() {
+                let id = self
+                    .lines
+                    .get(&line)
+                    .ok_or_else(|| Refusal::new(text::NOTHING_TO_CHANGE))?;
+                canvas.draft_removal(*id)?;
+            }
+        } else if self.binding_connection(line, canvas).is_none() {
+            if self.block(line.from).is_none() || self.block(line.to).is_none() {
+                return Err(Refusal::new(text::NOTHING_TO_CHANGE));
+            }
+            let (from, to) = self.endpoints(line);
+            canvas.draft_connection(from, to)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn has_binding(&self, line: Line, removes: bool, canvas: &Canvas) -> bool {
+        if removes {
+            self.binding_removal(line, canvas).is_some()
+        } else {
+            self.binding_connection(line, canvas).is_some()
+        }
+    }
+
+    pub(super) fn send_binding(
+        &self,
+        line: Line,
+        removes: bool,
+        canvas: &mut Canvas,
+    ) -> Result<(), Refusal> {
+        let gone = || Refusal::new(text::NOTHING_TO_CHANGE);
+        if removes {
+            canvas.submit_removal(self.binding_removal(line, canvas).ok_or_else(gone)?)
+        } else {
+            canvas.submit_connection(self.binding_connection(line, canvas).ok_or_else(gone)?)
+        }
+    }
+
+    pub(super) fn withdraw_binding(&self, line: Line, removes: bool, canvas: &mut Canvas) {
+        if removes {
+            let Some(draft) = self.binding_removal(line, canvas) else {
+                return;
+            };
+            if let Some(sent) = self
+                .lines
+                .get(&line)
+                .and_then(|id| self.known.removing.borrow_mut().remove(id))
+            {
+                let _ = canvas.finish_removal(sent, Err(Refusal::new(text::NOTHING_TO_CHANGE)));
+            }
+            let _ = canvas.discard_removal(draft);
+        } else if let Some(id) = self.binding_connection(line, canvas) {
+            if let Some(sent) = self.known.sent.borrow_mut().remove(&id) {
+                let _ = canvas.finish_connection(sent, Err(Refusal::new(text::NOTHING_TO_CHANGE)));
+            }
+            let _ = canvas.discard_connection(id);
+        }
     }
 
     /// Every line that is drawn and not real yet.

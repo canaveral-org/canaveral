@@ -762,6 +762,12 @@ pub const DATABASE_NAME_DIFFERS: Wording = w(
     "Type its name exactly as it is shown, or close the dialog to keep it.",
 );
 
+/// An irreversible deletion without the name of the thing being deleted.
+pub const REMOVAL_NAME_DIFFERS: Wording = w(
+    "That name does not match.",
+    "Type its name exactly as it is shown, or close the dialog to keep it.",
+);
+
 /// The deletion of a database that a service is connected to.
 pub const DATABASE_CONNECTED: Wording = w(
     "A service is still connected to this database.",

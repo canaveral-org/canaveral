@@ -7,17 +7,21 @@
 //! [`screen`] shows it.
 
 mod adding;
+pub(crate) mod addresses;
 mod applying;
 mod attach;
 mod changes;
 mod details;
 pub mod layout;
+mod links;
 pub mod map;
 pub mod outline;
 mod places;
 mod presentation;
 pub mod provider;
+pub(crate) mod removals;
 pub mod screen;
+pub(crate) mod service_edits;
 pub(crate) mod text;
 
 #[cfg(test)]

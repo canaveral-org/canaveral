@@ -50,11 +50,7 @@ async fn database_blocks_show_only_saved_connections_and_reuse_storage(cx: &mut 
             block: cache,
             port: "connected to".into(),
         };
-        assert!(canvas
-            .check_connection(&from, &to)
-            .unwrap_err()
-            .reason
-            .contains("Open Storage"));
+        assert!(canvas.check_connection(&from, &to).is_ok());
     });
     let tree = spoken(cx, window);
     for text in ["PostgreSQL", "Running", "SQLite", "Holds data for: orders"] {
@@ -104,6 +100,65 @@ async fn database_blocks_show_only_saved_connections_and_reuse_storage(cx: &mut 
             .count(),
         1
     );
+}
+
+#[gpui_kit::test]
+async fn a_database_line_waits_for_deploy_and_can_be_taken_back(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(3).with_databases();
+    let mut cache = common::served_orders("running", "running", None);
+    cache["id"] = json!(common::CACHE);
+    cache["spec"]["name"] = json!("cache");
+    shop.databases[1] = cache;
+    let listed = FakeResponse::new(200, json!({ "items": shop.services, "nextCursor": null }));
+    fixture
+        .api
+        .reply_by("listServices", move |_| listed.clone());
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    let database = Thing::Database(parsed(common::CACHE));
+    let draw = |cx: &mut TestAppContext| {
+        cx.update_window(window, |_, window, cx| {
+            let view = screen.read(cx).view().unwrap();
+            window.focus(&view.focus_handle(cx), cx);
+        })
+        .unwrap();
+        choose(cx, window, &screen, database);
+        press(cx, window, &["c", "left", "enter"]);
+        assert!(spoken(cx, window).contains("1 change is not applied yet."));
+    };
+    draw(cx);
+    assert!(volume_changes(&fixture, "bindDatabase").is_empty());
+    click(cx, window, "review");
+    let tree = spoken(cx, window);
+    assert!(tree.contains("Connects to cache."), "{tree}");
+    click(cx, window, ("take-back-draft", 0usize));
+    assert!(!spoken(cx, window).contains("not applied yet"));
+    assert!(volume_changes(&fixture, "bindDatabase").is_empty());
+
+    draw(cx);
+    let service = shop.services[0]["id"].clone();
+    let version = shop.databases[1]["version"].as_u64().unwrap();
+    shop.databases[1]["version"] = json!(version + 1);
+    shop.databases[1]["serviceId"] = service.clone();
+    shop.answer(&fixture);
+    shop.answer(&fixture);
+    fixture.api.reply(
+        "bindDatabase",
+        FakeResponse::new(200, shop.databases[1].clone()),
+    );
+    click(cx, window, "canvas-deploy");
+    let requests = volume_changes(&fixture, "bindDatabase");
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].expected_version, Some(version));
+    assert_eq!(requests[0].body["serviceId"], service);
+    let view = cx.update(|cx| screen.read(cx).view().unwrap().clone());
+    cx.update(|cx| {
+        assert!(view
+            .read(cx)
+            .canvas()
+            .visible_connections()
+            .all(|(_, line)| line.state == ConnectionState::Real));
+    });
 }
 
 #[gpui_kit::test]

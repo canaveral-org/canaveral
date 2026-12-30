@@ -439,6 +439,56 @@ async fn a_selected_address_is_there_to_copy_and_opens(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
+async fn a_public_address_waits_for_deploy_with_its_chosen_port(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(3);
+    let service = shop.services[0]["id"].clone();
+    let route = &mut shop.routes[0];
+    let id = parsed(route["id"].as_str().unwrap());
+    route["spec"]["workload"]["config"]["backend"] = json!({
+        "kind": "environment", "requestId": PROJECT, "port": 8000,
+    });
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    choose(cx, window, &screen, Thing::Route(id));
+    cx.update_window(window, |_, window, cx| {
+        let view = screen.read(cx).view().unwrap();
+        window.focus(&view.focus_handle(cx), cx);
+    })
+    .unwrap();
+    press(cx, window, &["c", "right", "enter"]);
+    let dialog = spoken(cx, window);
+    assert!(
+        dialog.contains("Choose where this address sends traffic"),
+        "{dialog}"
+    );
+    assert!(dialog.contains("http"), "{dialog}");
+    click(cx, window, "submit");
+    assert!(volume_changes(&fixture, "editRoute").is_empty());
+    click(cx, window, "review");
+    let review = spoken(cx, window);
+    assert!(review.contains("port http"), "{review}");
+    assert!(review.contains("will send traffic"), "{review}");
+    click(cx, window, "not-yet");
+
+    shop.routes[0]["version"] = json!(2);
+    let wanted = json!({ "kind": "service", "serviceId": service, "port": "http" });
+    shop.routes[0]["spec"]["workload"]["config"]["backend"] = wanted.clone();
+    fixture
+        .api
+        .reply("editRoute", FakeResponse::new(200, shop.routes[0].clone()));
+    shop.answer(&fixture);
+    deploy(cx, window);
+    let writes = volume_changes(&fixture, "editRoute");
+    assert_eq!(writes.len(), 1);
+    assert_eq!(writes[0].expected_version, Some(1));
+    assert_eq!(
+        writes[0].body["spec"]["workload"]["config"]["backend"],
+        wanted
+    );
+    assert!(!spoken(cx, window).contains("change is not applied yet"));
+}
+
+#[gpui_kit::test]
 async fn the_menu_of_a_block_has_only_what_works(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     fixture.api.reply("listProjectMembers", admin());
@@ -456,9 +506,8 @@ async fn the_menu_of_a_block_has_only_what_works(cx: &mut TestAppContext) {
         spoken(cx, window)
     };
     let tree = menu(cx, address);
-    for text in ["Change…", "Draw a line", "Remove…"] {
-        assert!(!tree.contains(text), "still has {text}: {tree}");
-    }
+    assert!(!tree.contains("Change…"), "{tree}");
+    assert!(tree.contains("Remove…"), "{tree}");
     // The entry after the one that opens it.
     press(cx, window, &["down", "down", "enter"]);
     let copied = cx.read_from_clipboard().and_then(|item| item.text());
@@ -649,6 +698,10 @@ async fn a_volume_is_removed_only_while_nothing_uses_it(cx: &mut TestAppContext)
         assert!(tree.contains(text), "lacks {text}: {tree}");
     }
     assert_eq!(common::focused(cx, window), "Cancel");
+    click(cx, window, "submit");
+    assert!(spoken(cx, window).contains(errors::REMOVAL_NAME_DIFFERS.what.as_ref()));
+    assert!(volume_changes(&fixture, "deleteVolume").is_empty());
+    type_name_to_remove(cx, window, "search-data");
 
     // Someone gives it to a service, which saves more in it, and takes it away
     // again. What the dialog says goes with it is no longer true.
@@ -669,12 +722,13 @@ async fn a_volume_is_removed_only_while_nothing_uses_it(cx: &mut TestAppContext)
     click(cx, window, "submit");
     refused(cx);
     press(cx, window, &["enter"]);
-    assert!(!common::dialog_open(cx, window));
+    assert!(!common::dialog_open(cx, window), "{}", spoken(cx, window));
     assert!(volume_changes(&fixture, "deleteVolume").is_empty());
 
     click(cx, window, "remove");
     let tree = spoken(cx, window);
     assert!(tree.contains("It had 39 GB in it"), "{tree}");
+    type_name_to_remove(cx, window, "search-data");
     // The same, unseen: only the version tells.
     shop.volumes[1]["version"] = json!(12);
     shop.answer(&fixture);
@@ -684,21 +738,43 @@ async fn a_volume_is_removed_only_while_nothing_uses_it(cx: &mut TestAppContext)
 
     click(cx, window, "cancel");
     click(cx, window, "remove");
+    type_name_to_remove(cx, window, "search-data");
+    click(cx, window, "submit");
+    assert!(!common::dialog_open(cx, window));
+    assert!(volume_changes(&fixture, "deleteVolume").is_empty());
     let held = FakeResponse::problem(409, "volume_referenced");
     fixture.api.reply("deleteVolume", held);
-    click(cx, window, "submit");
+    deploy(cx, window);
     let tree = spoken(cx, window);
     assert!(tree.contains("still has this volume"), "{tree}");
     let removed = shop.volumes.remove(1);
     let removed = FakeResponse::new(202, removed);
     fixture.api.reply("deleteVolume", removed);
     shop.answer(&fixture);
-    click(cx, window, "submit");
+    deploy(cx, window);
     let removals = volume_changes(&fixture, "deleteVolume");
     assert_eq!(removals.len(), 2);
     assert_eq!(removals[1].expected_version, Some(12));
     let tree = spoken(cx, window);
     assert!(!tree.contains("search-data"), "{tree}");
+}
+
+fn type_name_to_remove(cx: &mut TestAppContext, window: AnyWindowHandle, name: &str) {
+    for _ in 0..4 {
+        if common::focused(cx, window) == "Type the name to confirm" {
+            cx.update_window(window, |_, window, cx| window.input(name, cx))
+                .unwrap();
+            return;
+        }
+        press(cx, window, &["tab"]);
+    }
+    panic!("the confirmation field is not reachable");
+}
+
+fn deploy(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    click(cx, window, "review");
+    click(cx, window, "apply");
+    settle(cx);
 }
 
 #[gpui_kit::test]
@@ -1325,6 +1401,39 @@ async fn returning_to_a_project_keeps_logs_open_without_reading_before_access(
     assert!(spoken(cx, window).contains("Log lines"));
     settle(cx);
     assert_eq!(volume_changes(&fixture, "getServiceLogs").len(), 2);
+}
+
+#[gpui_kit::test]
+async fn internet_settings_from_the_panel_wait_for_canvas_deploy(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(3);
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    shop.answer_panel(&fixture, 0);
+    choose(cx, window, &screen, web());
+    click(cx, window, "Settings");
+    click(cx, window, ElementId::named_usize("setting-link", 2));
+    click(cx, window, "change");
+    click(cx, window, "change-internet");
+    click(cx, window, "submit");
+    assert!(volume_changes(&fixture, "editService").is_empty());
+    let tree = spoken(cx, window);
+    assert!(tree.contains("1 change is not applied yet."), "{tree}");
+    click(cx, window, "review");
+    assert!(spoken(cx, window).contains("Changes service settings."));
+
+    shop.services[0]["version"] = json!(2);
+    shop.services[0]["spec"]["workload"]["config"]["internetAccess"] = json!(true);
+    shop.answer(&fixture);
+    shop.answer_panel(&fixture, 0);
+    fixture.api.reply(
+        "editService",
+        FakeResponse::new(200, shop.services[0].clone()),
+    );
+    click(cx, window, "apply");
+    let sent = volume_changes(&fixture, "editService");
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].expected_version, Some(1));
+    assert_eq!(sent[0].body["spec"], shop.services[0]["spec"]);
 }
 
 #[gpui_kit::test]

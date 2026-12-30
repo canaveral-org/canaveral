@@ -937,10 +937,9 @@ fn only_what_works_may_be_done_with_a_block() {
         refused(text::SECRET_NOT_OPENED)
     );
     assert_eq!(answer(&canvas, secret, Action::Move), Ok(()));
-    for action in [Action::Change, Action::Remove] {
-        assert!(answer(&canvas, service, action).is_err());
-        assert!(answer(&canvas, volume, action).is_err());
-        assert!(answer(&canvas, secret, action).is_err());
+    for thing in [service, volume, secret] {
+        assert!(answer(&canvas, thing, Action::Change).is_err());
+        assert_eq!(answer(&canvas, thing, Action::Remove), Ok(()));
     }
     // The line of an address stays, and the address says why.
     let route = Thing::Route(id(1, 1));

@@ -134,9 +134,19 @@ async fn only_a_secret_that_no_service_uses_is_deleted(cx: &mut TestAppContext) 
     // Someone gave it to a service meanwhile.
     click(cx, window, "delete");
     expect(&spoken(cx, window), &["mail-key", words::DELETE_INTRO]);
+    click(cx, window, "submit");
+    expect(
+        &spoken(cx, window),
+        &[errors::REMOVAL_NAME_DIFFERS.what.as_ref()],
+    );
+    assert!(sent(&fixture, "deleteSecret").is_empty());
+    type_name_to_remove(cx, window, "mail-key");
     let used = FakeResponse::problem(409, "secret_in_use");
     fixture.api.reply("deleteSecret", used);
     click(cx, window, "submit");
+    assert!(!common::dialog_open(cx, window));
+    assert!(sent(&fixture, "deleteSecret").is_empty());
+    deploy(cx, window);
     expect(
         &spoken(cx, window),
         &["A service still uses this secret.", "mail-key"],
@@ -147,7 +157,7 @@ async fn only_a_secret_that_no_service_uses_is_deleted(cx: &mut TestAppContext) 
         .reply("deleteSecret", FakeResponse::new(204, Value::Null));
     shop.secrets.pop();
     shop.answer(&fixture);
-    click(cx, window, "submit");
+    deploy(cx, window);
     settle(cx);
     let deletes = sent(&fixture, "deleteSecret");
     assert_eq!(deletes.len(), 2);

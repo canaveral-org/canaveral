@@ -815,7 +815,7 @@ impl ProjectCanvas {
         self.draw(cx);
     }
 
-    fn databases(&self) -> Option<&[DatabaseResource]> {
+    pub(super) fn databases(&self) -> Option<&[DatabaseResource]> {
         self.known_databases.as_deref()
     }
 
@@ -881,6 +881,9 @@ impl ProjectCanvas {
     pub(super) fn draw(&mut self, cx: &mut Context<Self>) {
         let unavailable = self.change_unavailable(cx);
         let allowed = self.can_change(cx);
+        if allowed {
+            self.find_changes(cx);
+        }
         if let Some((_, panel)) = &self.panel {
             panel.update(cx, |panel, cx| {
                 panel.set_change_unavailable(unavailable, cx)
@@ -1035,10 +1038,20 @@ impl ProjectCanvas {
                 self.follow_selection(cx);
                 cx.notify();
             }
-            // A block itself may not be changed here yet: it refuses it.
+            CanvasEvent::Remove(block) => {
+                if let Some(thing) = drawn.blocks.thing(*block) {
+                    if let Thing::Service(id) = thing {
+                        if self.adding.is_added(id) && self.can_change(cx) {
+                            self.adding.take_back(id);
+                            self.draw(cx);
+                            return;
+                        }
+                    }
+                    self.open_removal(thing, window, cx);
+                }
+            }
             CanvasEvent::Folded { .. }
             | CanvasEvent::Change(_)
-            | CanvasEvent::Remove(_)
             | CanvasEvent::BlockCommand { .. }
             | CanvasEvent::Command { .. } => cx.notify(),
         }
@@ -1414,7 +1427,7 @@ impl ProjectCanvas {
         let removes = volumes::removes(volume, used);
         if removes || manager.is_some() || database || unknown {
             let spoken = volume_words::named(volume_words::REMOVE, name);
-            let remove = screens::volume::remove;
+            let remove = super::removals::open_volume_removal;
             buttons.push(button("remove", volume_words::REMOVE, spoken, remove, true));
         }
         let in_use =
@@ -1428,7 +1441,7 @@ impl ProjectCanvas {
 
     /// Whether something names a volume, or is about to: the edit of a service
     /// does not ask whether the volume is still there.
-    fn uses(&self, volume: Id, things: &ProjectThings) -> bool {
+    pub(super) fn uses(&self, volume: Id, things: &ProjectThings) -> bool {
         uses_volume(volume, &things.services, &things.vms) || self.waiting.attaches(volume)
     }
 
@@ -1599,10 +1612,8 @@ impl ProjectCanvas {
         let replace = kit::action("replace", words, label(words), self.can_change(cx), replace);
         let mut actions = vec![replace.into_any_element()];
         if readers.is_empty() {
-            let name = secret.name.clone();
             let delete = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                let (name, reload) = (name.clone(), reload.clone());
-                screens::secrets::delete(place, version, name, reload, window, cx);
+                screens::change_dialog::open_canvas_removal(Thing::Secret(id), window, cx);
             };
             let words = secret_words::DELETE;
             let delete = kit::action("delete", words, label(words), self.can_change(cx), delete);

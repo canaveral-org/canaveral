@@ -286,6 +286,12 @@ pub trait Provider {
         None
     }
 
+    /// Whether a gesture can start here. Some ports only accept a line drawn
+    /// from its owner at the other end.
+    fn starts_connection(&self, block: BlockId, port: &Port) -> Option<Result<(), Refusal>> {
+        self.connection(block, port, port.kind)
+    }
+
     /// An accepted request is busy until the provider reports its outcome.
     fn submit_connection(&self, _request: ConnectionRequest<'_>) -> Result<(), Refusal> {
         Err(Refusal::new("This provider cannot submit a connection."))
