@@ -2,10 +2,10 @@
 
 use canaveral_sdk::types::ServiceReplicaLogsState;
 use gpui_kit::{
-    base::A11yDisabledExt as _, div, list, px, AnyElement, App, AppContext as _, Context, Entity,
-    EventEmitter, FollowMode, HighlightStyle, InteractiveElement as _, IntoElement, KeyDownEvent,
-    ListAlignment, ListOffset, ListState, ParentElement, Pixels, Render, Role, SharedString,
-    StatefulInteractiveElement, Styled, StyledText, TestSupportExt as _, UnderlineStyle, Window,
+    div, px, AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FollowMode,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ListAlignment, ListOffset, ListState,
+    ParentElement, Pixels, Render, Role, StatefulInteractiveElement, Styled, TestSupportExt as _,
+    Window,
 };
 use jiff::tz::TimeZone;
 
@@ -15,7 +15,7 @@ use crate::{
         Place,
     },
     kit::{
-        self,
+        self, log_view,
         search::{SearchField, SearchKey},
         Pick,
     },
@@ -466,54 +466,17 @@ impl LogView {
                         .join(", "),
                     line.text,
                 );
-                let header = header.into_iter().map(|part| div().min_w_0().child(part));
-                let marks = self
-                    .applied
-                    .highlights(&line.text)
-                    .into_iter()
-                    .map(|range| {
-                        (
-                            range,
-                            HighlightStyle {
-                                underline: Some(UnderlineStyle {
-                                    thickness: px(1.5),
-                                    ..Default::default()
-                                }),
-                                ..Default::default()
-                            },
-                        )
-                    });
-                let text =
-                    StyledText::new(SharedString::from(line.text.as_ref())).with_highlights(marks);
-                row_element
-                    .aria_label(label)
-                    .border_l_2()
-                    .border_color(if line.error {
-                        super::view::hsla(kit::palette(cx).danger)
-                    } else {
-                        gpui_kit::transparent_black()
-                    })
-                    .pl(px(6.))
-                    .text_color(kit::colors(cx).ink)
-                    .pr(px(14.))
-                    .py(px(if self.compact { 2. } else { 4. }))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap_x(kit::points(8.))
-                            .text_color(kit::colors(cx).quiet)
-                            .children(header),
-                    )
-                    .child(
-                        div()
-                            .w_full()
-                            .min_w_0()
-                            .whitespace_normal()
-                            .font_family(kit::theme::mono(cx))
-                            .child(text),
-                    )
-                    .into_any_element()
+                log_view::Line {
+                    id: ("log-row", key.2 as usize).into(),
+                    label,
+                    time: log_view::clock(row.millis, &self.zone),
+                    service: None,
+                    source: header.into_iter().skip(1).collect(),
+                    text: line.text.as_ref().into(),
+                    matches: self.applied.highlights(&line.text),
+                    error: line.error,
+                }
+                .render(self.compact, cx)
             }
         }
     }
@@ -629,18 +592,7 @@ impl Render for LogView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.compact = kit::is_low(window, cx);
         self.search.set_compact(self.compact);
-        let space = px(if self.compact { 4. } else { 8. });
-        let frame = div()
-            .id("logs")
-            .test_support()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .min_w_0()
-            .gap(px(if self.compact { 2. } else { 10. }))
-            .text_size(kit::points(13.))
-            .line_height(kit::points(if self.compact { 14. } else { 17. }));
+        let frame = log_view::frame(self.compact).id("logs").test_support();
         if !self.authorized(cx) {
             return frame;
         }
@@ -714,80 +666,58 @@ impl Render for LogView {
             },
             cx,
         );
-        let tools = div()
-            .flex()
-            .items_center()
-            .flex_wrap()
-            .gap(space)
-            .child(
-                div()
-                    .flex()
-                    .flex_grow(1.)
-                    .flex_shrink(1.)
-                    // The choices go to a second row before the words of the
-                    // search are cut off.
-                    .flex_basis(kit::points(280.))
-                    .min_w(kit::points(if self.compact { 190. } else { 160. }))
-                    .items_center()
-                    .gap(space)
-                    .child(div().flex_1().min_w_0().child(search))
-                    .child(kit::action_sized(
-                        "copy-logs",
-                        words::COPY,
-                        Some(words::COPY_LINES.into()),
-                        shown > 0,
-                        self.compact,
-                        cx.listener(|this, _, _, cx| this.copy(cx)),
-                    )),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .max_w_full()
-                    .items_center()
-                    .gap(px(4.))
-                    .children(pick(
-                        self.compact,
-                        ("log-copy", words::COPIES, words::ALL_COPIES),
-                        copies,
-                        self.filter.copy.as_ref(),
-                        |copy| words::copy(*copy),
-                        |filter, value| filter.copy = value,
-                        cx,
-                    ))
-                    .children(pick(
-                        self.compact,
-                        ("log-container", words::CONTAINERS, words::ALL_CONTAINERS),
-                        containers,
-                        self.filter.container.as_ref(),
-                        Clone::clone,
-                        |filter, value| filter.container = value,
-                        cx,
-                    )),
-            );
+        let copy = kit::action_sized(
+            "copy-logs",
+            if self.compact {
+                crate::model::text::COPY_LOGS_COMPACT
+            } else {
+                words::COPY
+            },
+            Some(words::COPY_LINES.into()),
+            shown > 0,
+            self.compact,
+            cx.listener(|this, _, _, cx| this.copy(cx)),
+        );
+        let tools = log_view::toolbar(
+            self.compact,
+            search,
+            [
+                copy.into_any_element(),
+                log_view::follow(&self.list, self.compact).into_any_element(),
+            ],
+            [
+                pick(
+                    self.compact,
+                    ("log-copy", words::COPIES, words::ALL_COPIES),
+                    copies,
+                    self.filter.copy.as_ref(),
+                    |copy| words::copy(*copy),
+                    |filter, value| filter.copy = value,
+                    cx,
+                ),
+                pick(
+                    self.compact,
+                    ("log-container", words::CONTAINERS, words::ALL_CONTAINERS),
+                    containers,
+                    self.filter.container.as_ref(),
+                    Clone::clone,
+                    |filter, value| filter.container = value,
+                    cx,
+                ),
+            ]
+            .into_iter()
+            .flatten(),
+        );
         let view = cx.entity();
-        let body = div()
-            .size_full()
-            .child(
-                list(self.list.clone(), move |index, _, cx| {
-                    view.read(cx).row(index, cx)
-                })
-                .size_full(),
-            )
-            .child(kit::scrollbar("log-scrollbar", &self.list));
-        let body = div()
-            .id("log-lines")
-            .test_support()
-            .track_focus(&self.focus)
-            .role(Role::List)
-            .aria_label(words::LINES)
-            .on_key_down(cx.listener(|this, key, _, cx| this.key(key, cx)))
-            .flex_1()
-            .min_h_0()
-            .min_w_0()
-            .child(kit::focus_frame(body, &self.focus, window, cx))
-            .a11y_disabled(false);
+        let body = log_view::lines(
+            ("log-lines", words::LINES),
+            &self.list,
+            &self.focus,
+            move |index, _, cx| view.read(cx).row(index, cx),
+            cx.listener(|this, key, _, cx| this.key(key, cx)),
+            window,
+            cx,
+        );
         let bar = div()
             .flex()
             .flex_wrap()
