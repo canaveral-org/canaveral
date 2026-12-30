@@ -1308,7 +1308,10 @@ async fn priority_notice_is_withdrawn_when_an_unrelated_lease_frees_room() {
         image_source: ImageSource::Installation,
         architecture: "aarch64".into(),
         workload_kind: WorkloadKind::General,
-        resources: SLOT,
+        resources: Resources {
+            disk_bytes: SLOT.disk_bytes / 2,
+            ..SLOT
+        },
         duration_seconds: 300,
         access: Default::default(),
         priority: 0,
@@ -1358,10 +1361,6 @@ async fn priority_notice_is_withdrawn_when_an_unrelated_lease_frees_room() {
             project,
             52,
             EphemeralSpec {
-                resources: Resources {
-                    disk_bytes: 0,
-                    ..SLOT
-                },
                 level: Some(high_level),
                 ..spec
             },
