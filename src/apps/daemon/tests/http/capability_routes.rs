@@ -228,6 +228,7 @@ async fn submit_lease(f: &Fixture, request_id: Uuid, cpu: u64) {
     let mut spec = ephemeral_spec();
     spec.resources.cpu_millicores = cpu;
     spec.priority = 0;
+    spec.level = Some(PriorityLevels::default().defaults[&LevelKind::Sandbox]);
     proposal(
         &f.s,
         key,
@@ -1254,6 +1255,29 @@ async fn notice_preemption(f: &Fixture, lease: &EphemeralLease) -> u64 {
         .value
     else {
         panic!("missing local node")
+    };
+    // Transient test nodes start with no disk or RAM in their inventory.
+    let mut inventory = host.inventory;
+    inventory.reported_at = inventory.reported_at.max(time()) + 1;
+    inventory.memory_bytes = 1 << 30;
+    inventory.disk = Some(DiskInventory {
+        total_bytes: 1 << 30,
+        available_bytes: 1 << 30,
+    });
+    let Applied::Resource(Resource::Node(host)) = proposal(
+        &f.s,
+        Actor::Node(lease.node),
+        Mutation::ReportInventory {
+            node_id: lease.node.node_id,
+            incarnation: lease.node.incarnation,
+            inventory,
+        },
+        None,
+        time(),
+    )
+    .await
+    else {
+        panic!("the fixture did not report its capacity")
     };
     // A real Linux offer needs whole cores, mebibytes and sectors.
     // The existing lease uses some of the single offered core.

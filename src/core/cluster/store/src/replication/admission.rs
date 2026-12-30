@@ -158,6 +158,8 @@ mod tests {
             | "admit_offered_ephemeral"
             | "admit_resumed_ephemeral"
             | "expire_ephemeral"
+            | "schedule_priority_preemption"
+            | "schedule_permanent_preemption"
             | "notice_ephemeral_preemption"
             | "cancel_ephemeral_preemption"
             | "finish_ephemeral_preemption"
