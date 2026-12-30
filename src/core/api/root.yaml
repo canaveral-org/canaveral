@@ -7,10 +7,12 @@ info:
     except for empty results and the WebSocket upgrade. Errors use RFC 9457
     problem details. Use Operation-Id on control plane mutations and preserve it
     across retries. Target mutations use their capability request number. Browser cookie mutations require the configured
-    Origin. A request with a Canaveral-Account header is refused as
-    unauthenticated unless its session belongs to the account with that ID,
-    so a browser tab never acts for the person who signed in in another one.
-    A foreign object and a missing object have the same problem body.
+    Origin. A request can name the account that it is meant for, by its ID, in
+    an optional Canaveral-Account header. A WebSocket upgrade can offer the
+    subprotocol canaveral.account.<ID> as well, which the server never selects.
+    A session of another account, or a project key, is then refused like a
+    missing one, so a browser tab never acts for a person who signed in in
+    another tab. A foreign object and a missing object have the same problem body.
     Resource ETags are quoted versions. For lists, nextCursor resumes the same
     collection. watchCursor is the page's change checkpoint where applicable.
     Deadlines and expiry use the installation clock, anchored at bootstrap

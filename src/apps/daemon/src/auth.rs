@@ -25,6 +25,8 @@ pub(crate) const COOKIE: &str = "cnv_session";
 /// The account that a request is meant for. The tabs of a browser share one
 /// cookie, so a page cannot know whose it is by the time a request leaves.
 const ACCOUNT: &str = "canaveral-account";
+/// The same for a WebSocket, which a browser gives no headers but these.
+const ACCOUNT_PROTOCOL: &str = "canaveral.account.";
 
 pub(crate) struct Credentials {
     pub actor: Actor,
@@ -78,17 +80,28 @@ pub(crate) async fn named_account<S: Store>(
     headers: &HeaderMap,
     source: IpAddr,
 ) -> ApiResult<()> {
-    let Some(named) = single_header(headers, ACCOUNT, ErrorCode::InvalidRequest)? else {
+    let header = single_header(headers, ACCOUNT, ErrorCode::InvalidRequest)?;
+    let offered = headers
+        .get_all(header::SEC_WEBSOCKET_PROTOCOL)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .filter_map(|protocol| protocol.trim().strip_prefix(ACCOUNT_PROTOCOL));
+    let named = header
+        .into_iter()
+        .chain(offered)
+        .map(|account| Uuid::parse_str(account).map_err(|_| ErrorCode::InvalidRequest))
+        .collect::<Result<BTreeSet<_>, _>>()?;
+    if named.is_empty() {
         return Ok(());
-    };
-    let named = Uuid::parse_str(named).map_err(|_| ErrorCode::InvalidRequest)?;
+    }
     let actor = authenticate(headers)?.actor;
     state.unknown_callers.require(state, source, actor).await?;
     match state.read(actor, QueryKind::Session).await {
         Ok(Versioned {
             value: View::Session(session),
             ..
-        }) if session.account_id == named => Ok(()),
+        }) if named.iter().all(|account| *account == session.account_id) => Ok(()),
         Err(error) if error.0 != ErrorCode::Forbidden => Err(error),
         // Someone else's session, or a project key, which has no account.
         _ => Err(ErrorCode::Unauthenticated.into()),

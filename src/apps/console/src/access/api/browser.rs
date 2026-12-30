@@ -67,16 +67,20 @@ impl Connection {
     }
 }
 
-/// Removes what is kept for anyone but `account`.
-fn keep_only(account: Option<Id>) {
-    let account = account.map(|account| account.to_string());
-    for name in KEPT.into_iter().flat_map(browser::names) {
-        let own = account.as_ref().is_some_and(|account| {
-            let text = browser::read(name.as_ref());
-            name.contains(account) || text.is_some_and(|text| text.starts_with(account))
-        });
-        if !own {
-            browser::remove(name.as_ref());
+/// Removes what is kept for the accounts that `goes` picks. The account comes
+/// after the start of the name, or else first in the text.
+fn forget(goes: impl Fn(Option<Id>) -> bool) {
+    for start in KEPT {
+        for name in browser::names(start) {
+            let text = browser::read(name.as_ref()).unwrap_or_default();
+            let of = if start.ends_with('-') {
+                name[start.len()..].get(..36)
+            } else {
+                text.split(' ').next()
+            };
+            if goes(of.and_then(|of| of.parse().ok())) {
+                browser::remove(name.as_ref());
+            }
         }
     }
 }
@@ -90,9 +94,11 @@ fn mark(account: Option<Id>) -> String {
 }
 
 fn signed_in(account: Id) -> String {
-    keep_only(Some(account));
     browser::write(ACCOUNT.as_ref(), &account.to_string());
-    mark(Some(account))
+    // Before what others left goes, so that their tabs keep nothing after it.
+    let sign_in = mark(Some(account));
+    forget(|of| of != Some(account));
+    sign_in
 }
 
 impl Session {
@@ -196,11 +202,11 @@ impl Session {
             match client.sign_out().await {
                 Err(error) if error.code() != Some(&ErrorCode::Unauthenticated) => Err(error),
                 _ => {
-                    // Whoever signed in since has their own things here.
+                    // Someone else can have signed in since.
                     if own.is_some() && own == browser::read(SIGN_IN.as_ref()) {
-                        keep_only(None);
                         mark(None);
                     }
+                    forget(|of| of == Some(account));
                     Ok(())
                 }
             }

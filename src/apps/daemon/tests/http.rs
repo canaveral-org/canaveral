@@ -3979,6 +3979,28 @@ async fn a_request_that_names_an_account_is_only_for_its_session() {
     refused.code(ErrorCode::Unauthenticated);
     read(&own).await.assert_status(200);
 
+    // A browser gives a WebSocket no headers of its own, only subprotocols.
+    let watch = |account: &str| {
+        let mut request = format!("ws{}/api/v1/watch?scope=installation", &server.base[4..])
+            .into_client_request()
+            .unwrap();
+        let protocols = format!("{PROTOCOL}, canaveral.account.{account}");
+        for (name, value) in [
+            ("sec-websocket-protocol", protocols.as_str()),
+            ("cookie", cookie),
+            ("origin", server.base.as_str()),
+        ] {
+            request.headers_mut().insert(name, value.parse().unwrap());
+        }
+        connect_async(request)
+    };
+    let (mut own_watch, response) = watch(&own).await.unwrap();
+    assert_eq!(response.headers()["sec-websocket-protocol"], PROTOCOL);
+    assert_eq!(frame(&mut own_watch).await["type"], "checkpoint");
+    let (mut other_watch, _) = watch(&other).await.unwrap();
+    assert_eq!(frame(&mut other_watch).await["code"], "unauthenticated");
+    assert!(watch("someone").await.is_err());
+
     // A project key belongs to no account.
     let project = f.project_path();
     let request = server

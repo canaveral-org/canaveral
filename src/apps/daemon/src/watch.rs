@@ -264,10 +264,20 @@ pub(crate) async fn upgrade<S: Store + 'static>(
     if let Ok(known) = timeout_at(deadline, known).await {
         known?;
     }
+    let named = auth::named_account(&state, &parts.headers, source);
+    let actor = match timeout_at(deadline, named).await {
+        Ok(Ok(())) => Ok(actor),
+        // The stream says so itself, as to anyone without a session.
+        Ok(Err(error)) if error.0 == ErrorCode::Unauthenticated => Ok(Actor::Anonymous),
+        Ok(Err(error)) if error.0 != ErrorCode::Unavailable => return Err(error),
+        Ok(Err(_)) | Err(_) => Err(WatchRefusal::StoreUnavailable),
+    };
     let changes = state.config.change_signal.subscribe();
-    let access = match timeout_at(deadline, prepare_access(&state, actor, scope, cursor)).await {
-        Ok(access) => access,
-        Err(_) => Err(WatchRefusal::StoreUnavailable),
+    let access = match actor {
+        Ok(actor) => timeout_at(deadline, prepare_access(&state, actor, scope, cursor))
+            .await
+            .unwrap_or(Err(WatchRefusal::StoreUnavailable)),
+        Err(refusal) => Err(refusal),
     };
     let (admission, refused) = if let Ok(access) = &access {
         let mut admission = state.watch_limits.take()?;

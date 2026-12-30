@@ -143,8 +143,7 @@ impl Credentials {
 
     /// [`Self::browser_session`], but only while it is of this account. The
     /// tabs of a browser share the cookie, so another person can have signed in
-    /// since. The API then refuses each request, also one that is sent again. A
-    /// WebSocket cannot say whom it is for, so it only follows.
+    /// since. The API then refuses each request, also one that is sent again.
     #[cfg(target_arch = "wasm32")]
     pub fn browser_session_of(account: Uuid) -> Self {
         Self {

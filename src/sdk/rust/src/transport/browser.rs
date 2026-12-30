@@ -122,8 +122,12 @@ impl Http {
                     "browser WebSockets require a cookie session and cannot send custom headers",
             }));
         }
-        let socket = HttpSocket::open(&request.url(&self.socket_base), protocol, max_message_bytes)
-            .map_err(failed)?;
+        let protocols = Array::of1(&protocol.into());
+        if let Some(account) = request.account {
+            protocols.push(&format!("canaveral.account.{account}").into());
+        }
+        let url = request.url(&self.socket_base);
+        let socket = HttpSocket::open(&url, &protocols, max_message_bytes).map_err(failed)?;
         within(self.timeout, poll_fn(|cx| socket.poll_open(cx)))
             .await
             .map_err(failed)?;
@@ -222,8 +226,9 @@ pub(crate) struct HttpSocket {
 }
 
 impl HttpSocket {
-    fn open(url: &str, protocol: &str, limit: usize) -> Result<Self, Error> {
-        let socket = WebSocket::new_with_str(url, protocol).map_err(|_| TransportError::ended())?;
+    fn open(url: &str, protocols: &Array, limit: usize) -> Result<Self, Error> {
+        let socket = WebSocket::new_with_str_sequence(url, protocols)
+            .map_err(|_| TransportError::ended())?;
         socket.set_binary_type(BinaryType::Arraybuffer);
         let incoming = Rc::new(RefCell::new(Incoming::default()));
         let waker = Rc::new(AtomicWaker::new());

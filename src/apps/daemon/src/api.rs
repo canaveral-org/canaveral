@@ -865,12 +865,12 @@ async fn dispatch<S: Store + 'static>(
             error
         }
     };
-    auth::named_account(&state, &parts.headers, source(&parts.extensions))
-        .await
-        .map_err(hide)?;
     if matches!(endpoint, Endpoint::Watch) {
         return watch::upgrade(state, parts).await;
     }
+    auth::named_account(&state, &parts.headers, source(&parts.extensions))
+        .await
+        .map_err(hide)?;
     if matches!(
         endpoint,
         Endpoint::ServiceConnection | Endpoint::VmConnection(_)
