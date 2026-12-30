@@ -437,11 +437,10 @@ release_does_not_restore_rejected_version() {
   printf 'second_rollback_exit=%s refusal=not_found history_unchanged=1 v1_still_serving=1' "$status"
 }
 
-witness_new_leader() {
-  # The restarted node may win the election again, so only a new term counts.
+witness_new_leader() { # SURVIVING_VOTER OLD_SLOT OLD_TERM
   local known slot term
   read -r known slot term <<<"$(witness_leader_state "$1")"
-  [[ $known == known && $slot == guest-* && $term =~ ^[0-9]+$ ]] && (( term > $2 )) || return 1
+  [[ $known == known && $slot == guest-* && $slot != "$2" && $term =~ ^[0-9]+$ ]] && (( term > $3 )) || return 1
   printf '%s %s %s\n' "$known" "$slot" "$term"
 }
 
@@ -451,13 +450,15 @@ release_steps_remaining() {
     (.services | length) - .result.position | select(. > 0)'
 }
 
-release_restart_leader() {
+release_replace_leader() {
   local voter=$1 initial state slot term address before after installer status=0 probe elected remaining
   initial=$(witness_leader_state "$voter")
   read -r state slot term <<<"$initial"
-  [[ $state == known && $slot =~ ^guest-[1-6]$ && $term =~ ^[0-9]+$ ]] || return 1
+  [[ $state == known && $slot =~ ^guest-[1-3]$ && $term =~ ^[0-9]+$ ]] || return 1
   address=$(awk -v line="${slot#guest-}" 'NR == line {print $1; exit}' "$CVL_TEST_TMP/nodes.tsv")
-  [[ -n $address ]] || return 1
+  # The stopped node cannot report who replaced it.
+  voter=$(awk -v line="${slot#guest-}" 'NR <= 3 && NR != line {print $1; exit}' "$CVL_TEST_TMP/nodes.tsv")
+  [[ -n $address && -n $voter ]] || return 1
   before=$(witness_daemon_starts) || return
   release_cli apply "$scratch/v2.json" --yes >"$scratch/restart-release.json" 2>"$scratch/restart-release.log" &
   installer=$!
@@ -471,8 +472,11 @@ release_restart_leader() {
   ) >"$scratch/restart-api-probe" &
   probe=$!
   scenario_children+=("$probe")
-  timeout 30 "$CVL_SSH" "$address" sudo -n systemctl restart canaveral-core.service </dev/null || status=$?
-  elected=$(wait_for 40 witness_new_leader "$voter" "$term") || status=1
+  # A restarted leader can win again. Keep it off until another node leads,
+  # and start it again even when none does.
+  timeout 30 "$CVL_SSH" "$address" sudo -n systemctl stop canaveral-core.service </dev/null || status=$?
+  if (( status == 0 )); then elected=$(wait_for 20 witness_new_leader "$voter" "$slot" "$term") || status=1; fi
+  timeout 30 "$CVL_SSH" "$address" sudo -n systemctl start canaveral-core.service </dev/null || status=1
   if (( status == 0 )); then remaining=$(wait_for 10 release_steps_remaining 5) || status=1; fi
   touch "$scratch/restart-probes-ended"
   wait "$probe"
@@ -488,8 +492,8 @@ release_restart_leader() {
     ($1 != $2) != (NR == restarted) {bad=1}
     END {exit (NR != 6 || bad)}
   ' || return
-  printf 'restarted_leader=%s previous_term=%s steps_remaining_at_election=%s release_completed=1 ' "$slot" "$term" "$remaining"
-  witness_leader_event after_restart "$elected"
+  printf 'stopped_leader=%s previous_term=%s steps_remaining_at_election=%s release_completed=1 ' "$slot" "$term" "$remaining"
+  witness_leader_event after_stop "$elected"
 }
 
 partial_release_file() {
@@ -565,6 +569,45 @@ release_replaces_an_install_with_rollback() {
   printf 'replaced_release=5 replacement_release=6 restored_from=2'
 }
 
+# What one container host runs, as "WEB WORKER OTHER". Only the worker mounts
+# /data. Every listed task counts, also one that is starting or stopping.
+release_tasks() {
+  timeout 10 "$CVL_SSH" "$1" sudo -n bash -euc '
+    ctr=$(find /var/lib/canaveral-containers -name ctr -type f -print -quit)
+    [[ -x $ctr ]]
+    ctl=("$ctr" --address /run/canaveral-containerd/containerd.sock)
+    web=0 worker=0 other=0
+    all=$("${ctl[@]}" namespaces list -q)
+    for ns in $all; do
+      tasks=$("${ctl[@]}" -n "$ns" tasks list)
+      while read -r task pid _; do
+        if [[ -z $task || $task == TASK ]]; then continue; fi
+        if awk "\$5 == \"/data\" {found=1} END {exit !found}" "/proc/$pid/mountinfo" 2>/dev/null; then
+          worker=$((worker + 1))
+        elif tr "\0" " " 2>/dev/null <"/proc/$pid/cmdline" | grep -Eq "httpd -f -p 8080 -h /tmp/www $"; then
+          web=$((web + 1))
+        else
+          other=$((other + 1))
+        fi
+      done <<<"$tasks"
+    done
+    printf "%d %d %d\n" "$web" "$worker" "$other"
+  ' </dev/null
+}
+
+# The other task is the witness app. A second one could be a copy that starts.
+release_runs_hand_changes() {
+  local address slot=0 host counts=''
+  while read -r address _; do
+    slot=$((slot + 1))
+    if ((slot <= 3)); then continue; fi
+    host=$(release_tasks "$address") && [[ $host =~ ^[0-9]+\ [0-9]+\ [0-9]+$ ]] || return 1
+    counts+=$host$'\n'
+  done <"$CVL_TEST_TMP/nodes.tsv"
+  awk 'NF {hosts++; web+=$1; worker+=$2; other+=$3}
+    END {exit !(hosts == 3 && web == 2 && worker == 0 && other == 1)}' <<<"$counts"
+}
+
 release_keeps_hand_changes() {
   local result
   printf '{"workload":{"config":{"replicas":2}}}
@@ -576,7 +619,9 @@ release_keeps_hand_changes() {
   cli service show web | jq -e '.spec.workload.config.replicas == 2' >/dev/null || return
   cli service show worker | jq -e '.spec.workload.config.stopped == true' >/dev/null || return
   release_live_digests "$digest_v1" || return
-  printf 'web_copies=2 worker_stopped=1 both_v1=1'
+  # Look again after a pause, so a copy that starts late is seen too.
+  wait_for 30 release_runs_hand_changes && sleep 5 && release_runs_hand_changes || return
+  printf 'web_copies=2 worker_stopped=1 both_v1=1 running_web=2 running_worker=0'
 }
 
 scenario() {
@@ -645,10 +690,10 @@ scenario() {
   scenario_children=("${scenario_children[0]}")
   check 'another app and all six daemons keep serving' witness_measurement || true
   check 'a second default rollback keeps the rejected version out' with_release_history release_does_not_restore_rejected_version || true
-  if check 'restarting the leader during install leaves control driving the release' with_release_history release_restart_leader "$voter"; then
+  if check 'another leader takes over during install and finishes the release' with_release_history release_replace_leader "$voter"; then
     check 'copy count and service stopped by hand survive rollback' with_release_history release_keeps_hand_changes || true
   else
-    skip_check 'copy count and service stopped by hand survive rollback' 'the leader restart install did not complete'
+    skip_check 'copy count and service stopped by hand survive rollback' 'the install under another leader did not complete'
   fi
   local release_diagnostic_stack=partial
   if check 'rollback restores the newest good version after the second service fails' with_release_history release_rolls_back_after_second_service_fails; then

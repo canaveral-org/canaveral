@@ -231,6 +231,144 @@ test('release continuity requires successful samples from the second app, API an
   assert.equal(measure(clean, control, 'ok\n').status, 1);
 });
 
+test('a release leader change counts only when another node leads in a later term', t => {
+  const tmp = mkdtempSync(join(tmpdir(), 'cvl-release-new-leader-'));
+  t.after(() => rmSync(tmp, {recursive: true, force: true}));
+  const script = fileURLToPath(new URL('./group-L.sh', import.meta.url));
+  writeFileSync(join(tmp, 'nodes.tsv'), 'first a\nsecond b\nthird c\nfourth d\nfifth e\nsixth f\n');
+  // The fake cluster elects NEXT once the leader LED has stopped.
+  const replace = (led, next, stop = 0) => {
+    writeFileSync(join(tmp, 'events'), '');
+    const run = spawnSync('bash', ['-uc', `
+      source "$1"
+      export CVL_TEST_TMP=$2
+      scratch=$2 led=$3 next=$4 stop=$5 CVL_SSH=fixture_ssh scenario_children=()
+      rm -f "$scratch/stopped" "$scratch/restart-probes-ended"
+      timeout() { shift; "$@"; }
+      sleep() { /bin/sleep .01; }
+      wait_for() { local n; for n in 1 2 3; do shift $((n == 1)); if "$@"; then return; fi; done; return 1; }
+      fixture_ssh() {
+        printf '%s %s\n' "$1" "$5" >>"$scratch/events"
+        if [[ $5 == stop ]]; then touch "$scratch/stopped"; return "$stop"; fi
+      }
+      witness_leader_state() {
+        if [[ -e $scratch/stopped ]]; then
+          printf 'report %s\n' "$1" >>"$scratch/events"
+          printf '%s\n' "$next"
+        else printf '%s\n' "$led"; fi
+      }
+      witness_daemon_starts() {
+        local n
+        for n in 1 2 3 4 5 6; do
+          if [[ -e $scratch/stopped && $led == *guest-$n* ]]; then echo 99; else echo "$n"; fi
+        done
+      }
+      witness_api_probe() { printf 'ok\n'; }
+      release_started() { :; }
+      release_steps_remaining() { echo 1; }
+      release_cli() { echo '{"complete":true,"release":{"number":5,"result":{"state":"installed"}}}'; }
+      release_replace_leader first
+    `, 'bash', script, tmp, led, next, String(stop)], {encoding: 'utf8', timeout: 20_000});
+    return {...run, events: [...new Set(readFileSync(join(tmp, 'events'), 'utf8').trim().split('\n'))]};
+  };
+  const first = replace('known guest-1 4', 'known guest-2 5');
+  assert.equal(first.status, 0, first.stderr);
+  assert.match(first.stdout, /stopped_leader=guest-1 previous_term=4 .*leader_after_stop\(.*node=guest-2,term=5\)/);
+  assert.deepEqual(first.events, ['first stop', 'report second', 'first start']);
+  const second = replace('known guest-2 4', 'known guest-3 5');
+  assert.equal(second.status, 0, second.stderr);
+  assert.deepEqual(second.events, ['second stop', 'report first', 'second start']);
+  for (const next of ['known guest-1 5', 'known guest-2 4', 'unknown - -', 'unavailable - -']) {
+    const same = replace('known guest-1 4', next);
+    assert.equal(same.status, 1, next);
+    assert.equal(same.events.at(-1), 'first start', 'the old leader comes back after a failure');
+  }
+  assert.equal(replace('known guest-1 4', 'known guest-2 5', 124).status, 1);
+});
+
+test('hand changes count only when exactly the chosen copies run on the hosts', t => {
+  const tmp = mkdtempSync(join(tmpdir(), 'cvl-release-tasks-'));
+  t.after(() => rmSync(tmp, {recursive: true, force: true}));
+  const bin = join(tmp, 'bin');
+  mkdirSync(bin);
+  const script = join(tmp, 'group-L.sh');
+  writeFileSync(script, readFileSync(new URL('./group-L.sh', import.meta.url), 'utf8')
+    .replaceAll('"/proc/$pid/', `"${tmp}/proc/$pid/`));
+  writeFileSync(join(tmp, 'nodes.tsv'), 'n1 a\nn2 b\nn3 c\nn4 d\nn5 e\nn6 f\n');
+  const executable = (name, body) => writeFileSync(join(bin, name), '#!/usr/bin/env bash\n' + body, {mode: 0o700});
+  executable('sudo', 'shift; exec "$@"\n');
+  executable('find', 'printf "%s\\n" "$FIXTURE/bin/ctr"\n');
+  executable('ctr', 'if [[ $3 == namespaces ]]; then echo org; else echo "TASK PID STATUS"; cat "$FIXTURE/$HOST"; fi\n');
+  executable('ssh', 'export HOST=$1; shift; [[ -e $FIXTURE/$HOST ]] || exit 255; exec "$@"\n');
+  const task = (pid, args, mount) => {
+    mkdirSync(join(tmp, 'proc', pid), {recursive: true});
+    writeFileSync(join(tmp, 'proc', pid, 'cmdline'), args.join('\0') + '\0');
+    writeFileSync(join(tmp, 'proc', pid, 'mountinfo'), '1 2 0:1 / / rw - overlay overlay rw\n' +
+      (mount ? '3 1 0:2 /notes /data rw - ext4 disk rw\n' : ''));
+  };
+  const httpd = root => ['httpd', '-f', '-p', '8080', '-h', root];
+  for (const pid of ['11', '12', '13']) task(pid, httpd('/tmp/www'));
+  task('21', httpd('/www'), true);
+  task('31', httpd('/www'));
+  task('41', ['/bin/sh', '-ec', 'mkdir -p /tmp/www; exec httpd -f -p 8080 -h /tmp/www']);
+  const runs = (...hosts) => {
+    hosts.forEach((pids, index) => {
+      const file = join(tmp, 'n' + (index + 4));
+      rmSync(file, {force: true});
+      if (pids) writeFileSync(file, pids.map(pid => 'copy-' + pid + ' ' + pid + ' RUNNING\n').join(''));
+    });
+    return spawnSync('bash', ['-uc', 'source "$1"; release_runs_hand_changes', 'bash', script], {encoding: 'utf8',
+      env: {...process.env, FIXTURE: tmp, CVL_TEST_TMP: tmp, CVL_SSH: join(bin, 'ssh'), PATH: bin + ':' + process.env.PATH}});
+  };
+  const exact = runs(['11'], ['12', '31'], []);
+  assert.equal(exact.status, 0, exact.stderr);
+  assert.equal(runs(['11'], ['12', '31'], ['13']).status, 1, 'a third web copy');
+  assert.equal(runs(['11'], ['12', '31'], ['21']).status, 1, 'the stopped worker');
+  assert.equal(runs(['11'], ['12', '21'], []).status, 1, 'the worker in place of the witness');
+  assert.equal(runs(['11'], ['12', '31'], ['41']).status, 1, 'a copy that starts');
+  assert.equal(runs(['11'], ['12', '31'], ['51']).status, 1, 'a task that cannot be read');
+  assert.equal(runs(['11'], ['31'], []).status, 1, 'a missing web copy');
+  assert.equal(runs(['11'], ['12', '31'], null).status, 1, 'a host that does not answer');
+});
+
+test('a refused address move passes only while the source keeps serving', t => {
+  const tmp = mkdtempSync(join(tmpdir(), 'cvl-refused-move-'));
+  t.after(() => rmSync(tmp, {recursive: true, force: true}));
+  const group = readFileSync(new URL('./group-M.sh', import.meta.url), 'utf8');
+  const functions = [/^source_still_serves\(\) \{[\s\S]+?^\}/m, /^  live_move_refused\(\) \{[\s\S]+?^  \}/m]
+    .map(pattern => group.match(pattern)?.[0]);
+  assert.ok(functions.every(Boolean));
+  const run = (values = {}) => {
+    rmSync(join(tmp, 'pages'), {force: true});
+    return spawnSync('bash', ['-uc', `
+      scratch=$1 public_address=fixed initial_mac=source initial_serial=serial route=route generation=3 lost_node=n4
+      sudo() { return "$FLUSH"; }
+      sleep() { :; }
+      capture_move() { return "$MOVE"; }
+      move_report() { printf 'cli_exit=%s' "$1"; }
+      error_code() { printf '%s' "$PROBLEM"; }
+      recovery_page() { [[ $1 == fixed ]] && echo page >>"$scratch/pages" && (( $(wc -l <"$scratch/pages") <= PAGES )); }
+      neighbour_is() { [[ $1 == "$MAC" ]]; }
+      fixed_serial() { printf '%s' "$SERIAL"; }
+      retry_read() { "$@"; }
+      hostname_cli() { [[ $* == 'status route' ]] && printf '%s\n' "$HOSTNAME_STATUS"; }
+      touch "$scratch/move.error"
+      ${functions.join('\n')}
+      live_move_refused
+    `, 'bash', tmp], {encoding: 'utf8', env: {...process.env, FLUSH: '0', MOVE: '5', PAGES: '5', MAC: 'source',
+      PROBLEM: 'hostname_address_source_unconfirmed', SERIAL: 'serial',
+      HOSTNAME_STATUS: '{"nodes":["n4"],"generation":3}', ...values}});
+  };
+  const kept = run();
+  assert.equal(kept.status, 0, kept.stderr);
+  assert.equal(kept.stdout, 'cli_exit=5 source_samples=5 source_serves=1');
+  for (const values of [{MOVE: '0'}, {PROBLEM: 'unavailable'}, {FLUSH: '1'}, {PAGES: '0'}, {PAGES: '4'}, {MAC: 'target'},
+    {SERIAL: ''}, {HOSTNAME_STATUS: ''}, {HOSTNAME_STATUS: '{"nodes":["n5"],"generation":3}'},
+    {HOSTNAME_STATUS: '{"nodes":["n4"],"generation":4}'}]) {
+    assert.notEqual(run(values).status, 0, JSON.stringify(values));
+  }
+});
+
 test('three-node summary distinguishes observed checks from checks never reached', async () => {
   const { summarize } = await import('./summary.mjs');
   const summary = summarize([

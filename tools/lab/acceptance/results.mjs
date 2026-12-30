@@ -46,7 +46,7 @@ const checks = {
     'the same volume keeps its data across the releases and rollback',
     'another app and all six daemons keep serving',
     'a second default rollback keeps the rejected version out',
-    'restarting the leader during install leaves control driving the release',
+    'another leader takes over during install and finishes the release',
     'copy count and service stopped by hand survive rollback',
     'rollback restores the newest good version after the second service fails',
     'rollback replaces a running release'],

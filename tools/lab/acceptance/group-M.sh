@@ -64,6 +64,21 @@ ready_placement() {
   done | jq -ces 'add'
 }
 
+# The refused move must leave the source alone. Every sample has to pass.
+source_still_serves() {
+  local sample
+  # Ask the network again who owns the address.
+  sudo -n ip neigh flush to "$public_address" dev cvlacc0 || return
+  for sample in 1 2 3 4 5; do
+    recovery_page "$public_address" && neighbour_is "$initial_mac" &&
+      [[ $(fixed_serial) == "$initial_serial" ]] || return 1
+    retry_read hostname_cli status "$route" | jq -e --arg node "$lost_node" --argjson generation "$generation" \
+      '.nodes == [$node] and .generation == $generation' >/dev/null || return 1
+    sleep 2
+  done
+  printf ' source_samples=%d source_serves=1' "$sample"
+}
+
 wait_for_spread() {
   placement=$(ready_placement) &&
     jq -e '(.web | map(.node) | unique | length) >= 2 and
@@ -139,7 +154,8 @@ scenario() {
     local result=0
     capture_move || result=$?
     move_report "$result"
-    [[ $result == 5 && $(error_code <"$scratch/move.error") == hostname_address_source_unconfirmed ]]
+    [[ $result == 5 && $(error_code <"$scratch/move.error") == hostname_address_source_unconfirmed ]] &&
+      source_still_serves
   }
   if ! check 'a live source keeps its address' live_move_refused; then
     skip_check 'the same address serves after confirmed host loss' 'the live-source refusal was not proven'

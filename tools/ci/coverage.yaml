@@ -1318,16 +1318,22 @@ coverage:
     checks:
       - job: core/lab-linux
         tests:
-          - "lab::stack release measurements require traffic and two ready copies throughout"
+          - "lab::stack release measurements require traffic and three ready copies throughout"
           - "lab::release node list reports a refusal, a timeout and an incomplete page without retries"
           - "lab::release leader samples report guest slots and timestamps for observed changes"
           - "lab::release continuity requires successful samples from the second app, API and six daemons"
+          - "lab::a release leader change counts only when another node leads in a later term"
+          - "lab::hand changes count only when exactly the chosen copies run on the hosts"
+          - "lab::a refused address move passes only while the source keeps serving"
       - job: core/lab-macos
         tests:
-          - "lab::stack release measurements require traffic and two ready copies throughout"
+          - "lab::stack release measurements require traffic and three ready copies throughout"
           - "lab::release node list reports a refusal, a timeout and an incomplete page without retries"
           - "lab::release leader samples report guest slots and timestamps for observed changes"
           - "lab::release continuity requires successful samples from the second app, API and six daemons"
+          - "lab::a release leader change counts only when another node leads in a later term"
+          - "lab::hand changes count only when exactly the chosen copies run on the hosts"
+          - "lab::a refused address move passes only while the source keeps serving"
 
   - capabilities:
       - feature:lab_installed_secrets_key_retirement
