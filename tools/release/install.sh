@@ -2,7 +2,7 @@
 # Install canaverald and the canaveral CLI from a published Canaveral release.
 #
 #   version=X.Y.Z  # Use the exact version, including any -rc.N suffix.
-#   curl -fsSLo install.sh "https://github.com/canaveralorg/canaveral/releases/download/v$version/install.sh" &&
+#   curl -fsSLo install.sh "https://github.com/canaveral-org/canaveral/releases/download/v$version/install.sh" &&
 #     sh install.sh --version "$version"
 #   sh install.sh --uninstall-cli
 #
@@ -33,7 +33,7 @@
 # already root or to run the installer without one.
 set -eu
 
-releases=${CANAVERAL_RELEASES_URL:-https://github.com/canaveralorg/canaveral/releases}
+releases=${CANAVERAL_RELEASES_URL:-https://github.com/canaveral-org/canaveral/releases}
 prefix=${CANAVERAL_PREFIX:-/usr/local}
 version=
 checksum_only=
@@ -448,7 +448,7 @@ if [ -z "$checksum_only" ]; then
   # RC1 is the only core release signed before the repository transfer.
   case $version in
     0.10.0-rc.1) repository=seventwo-studio/canaveral ;;
-    *) repository=canaveralorg/canaveral ;;
+    *) repository=canaveral-org/canaveral ;;
   esac
   cosign verify-blob --bundle "$work/SHA256SUMS.sigstore.json" \
     --certificate-identity "https://github.com/$repository/.github/workflows/release.yaml@refs/tags/v$version" \
