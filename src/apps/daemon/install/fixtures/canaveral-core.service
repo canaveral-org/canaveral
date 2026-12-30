@@ -13,6 +13,7 @@ StateDirectory=canaveral-core
 StateDirectoryMode=0700
 RuntimeDirectory=canaveral-core
 RuntimeDirectoryMode=0700
+ReadWritePaths=-/run/canaveral-tunnel/origin
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes

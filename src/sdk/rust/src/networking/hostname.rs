@@ -1,6 +1,6 @@
 //! What a hostname waits for, in words.
 
-use canaveral_sdk::types::{
+use crate::types::{
     HostnameCertificateStatusFailureReason as Failure,
     HostnameCertificateStatusState as Certificate, HostnameNodeStatusReason as Node, HostnameState,
     HostnameStatus, HostnameVerificationResult as Proof,
@@ -8,7 +8,7 @@ use canaveral_sdk::types::{
 
 /// One sentence for the proof, one for the certificate and one for each node.
 /// `now` is in Unix seconds.
-pub(super) fn explain(status: &HostnameStatus, now: u64) -> Vec<String> {
+pub fn explain_hostname(status: &HostnameStatus, now: u64) -> Vec<String> {
     match status.state {
         HostnameState::Released => return vec!["The hostname is withdrawn.".into()],
         HostnameState::Withdrawing => {
@@ -224,7 +224,7 @@ mod tests {
 
     #[test]
     fn hostname_status_says_what_it_waits_for_and_what_to_do() {
-        let pending = explain(
+        let pending = explain_hostname(
             &status(json!({
                 "state": "pending",
                 "nodeStatus": [{ "nodeId": NODE, "reason": "verification_required" }],
@@ -236,7 +236,7 @@ mod tests {
             ["The hostname is not verified yet. Add a TXT record _canaveral.www.example.com with the value canaveral-v1=example, then run verify."]
         );
 
-        let failed = explain(
+        let failed = explain_hostname(
             &status(json!({
                 "state": "verified",
                 "certificate": {
@@ -253,7 +253,7 @@ mod tests {
         );
 
         let rechecked = |result: &str| {
-            explain(
+            explain_hostname(
                 &status(json!({
                     "verification": {
                         "result": result, "observedAt": 100, "generation": 2,
@@ -282,14 +282,14 @@ mod tests {
         );
 
         assert_eq!(
-            explain(&status(json!({})), 0),
+            explain_hostname(&status(json!({})), 0),
             [
                 "The certificate is ready.".to_owned(),
                 format!("Node {NODE}: serves the hostname."),
             ]
         );
         assert_eq!(
-            explain(&status(json!({ "state": "released" })), 0),
+            explain_hostname(&status(json!({ "state": "released" })), 0),
             ["The hostname is withdrawn."]
         );
     }

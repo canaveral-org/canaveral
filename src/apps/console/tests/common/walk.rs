@@ -178,7 +178,7 @@ impl Tree {
     }
 
     /// What a person can use now: the whole window, or the dialog on top.
-    fn usable(&self) -> Vec<&Node> {
+    pub fn usable(&self) -> Vec<&Node> {
         match self.dialog() {
             None => self.nodes.iter().collect(),
             Some(dialog) => {

@@ -457,7 +457,7 @@ components:
                   status:
                     const: 426
                   code:
-                    enum: [upgrade_required]
+                    enum: [upgrade_required, client_device_required]
     Problem502:
       description: Target capability I/O failed, or the service did not accept the connection
       content:

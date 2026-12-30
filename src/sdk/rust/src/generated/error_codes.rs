@@ -54,6 +54,16 @@ pub enum ErrorCode {
     ClientConnectionRefused,
     /// `client_copy_lost`
     ClientCopyLost,
+    /// `client_device_limit`
+    ClientDeviceLimit,
+    /// `client_device_required`
+    ClientDeviceRequired,
+    /// `client_device_revoked`
+    ClientDeviceRevoked,
+    /// `client_device_sign_in`
+    ClientDeviceSignIn,
+    /// `client_history_unavailable`
+    ClientHistoryUnavailable,
     /// `client_host_unreachable`
     ClientHostUnreachable,
     /// `client_no_healthy_copy`
@@ -310,6 +320,12 @@ pub enum ErrorCode {
     RecoveryKeyNonceUsed,
     /// `recovery_key_signature_invalid`
     RecoveryKeySignatureInvalid,
+    /// `renewal_leader_off`
+    RenewalLeaderOff,
+    /// `renewal_promises_draining`
+    RenewalPromisesDraining,
+    /// `renewal_voter_mode_unknown`
+    RenewalVoterModeUnknown,
     /// `request_timeout`
     RequestTimeout,
     /// `reservation_limit_exceeded`
@@ -356,6 +372,26 @@ pub enum ErrorCode {
     SystemImageInUse,
     /// `system_image_quota`
     SystemImageQuota,
+    /// `tunnel_connector_conflict`
+    TunnelConnectorConflict,
+    /// `tunnel_delegation_conflict`
+    TunnelDelegationConflict,
+    /// `tunnel_hostname_not_delegated`
+    TunnelHostnameNotDelegated,
+    /// `tunnel_no_eligible_node`
+    TunnelNoEligibleNode,
+    /// `tunnel_organisation_inactive`
+    TunnelOrganisationInactive,
+    /// `tunnel_provider_configuration_invalid`
+    TunnelProviderConfigurationInvalid,
+    /// `tunnel_provider_in_use`
+    TunnelProviderInUse,
+    /// `tunnel_provider_key_denied`
+    TunnelProviderKeyDenied,
+    /// `tunnel_provider_missing`
+    TunnelProviderMissing,
+    /// `tunnel_scope_changed`
+    TunnelScopeChanged,
     /// `unauthenticated`
     Unauthenticated,
     /// `unavailable`
@@ -437,6 +473,11 @@ impl ErrorCode {
         Self::ClientConnectionLimit,
         Self::ClientConnectionRefused,
         Self::ClientCopyLost,
+        Self::ClientDeviceLimit,
+        Self::ClientDeviceRequired,
+        Self::ClientDeviceRevoked,
+        Self::ClientDeviceSignIn,
+        Self::ClientHistoryUnavailable,
         Self::ClientHostUnreachable,
         Self::ClientNoHealthyCopy,
         Self::ClientPortClosed,
@@ -565,6 +606,9 @@ impl ErrorCode {
         Self::ReceiptQuotaExceeded,
         Self::RecoveryKeyNonceUsed,
         Self::RecoveryKeySignatureInvalid,
+        Self::RenewalLeaderOff,
+        Self::RenewalPromisesDraining,
+        Self::RenewalVoterModeUnknown,
         Self::RequestTimeout,
         Self::ReservationLimitExceeded,
         Self::RoleHasReservations,
@@ -588,6 +632,16 @@ impl ErrorCode {
         Self::StaleIncarnation,
         Self::SystemImageInUse,
         Self::SystemImageQuota,
+        Self::TunnelConnectorConflict,
+        Self::TunnelDelegationConflict,
+        Self::TunnelHostnameNotDelegated,
+        Self::TunnelNoEligibleNode,
+        Self::TunnelOrganisationInactive,
+        Self::TunnelProviderConfigurationInvalid,
+        Self::TunnelProviderInUse,
+        Self::TunnelProviderKeyDenied,
+        Self::TunnelProviderMissing,
+        Self::TunnelScopeChanged,
         Self::Unauthenticated,
         Self::Unavailable,
         Self::UnsupportedMediaType,
@@ -641,6 +695,11 @@ impl ErrorCode {
             Self::ClientConnectionLimit => "client_connection_limit",
             Self::ClientConnectionRefused => "client_connection_refused",
             Self::ClientCopyLost => "client_copy_lost",
+            Self::ClientDeviceLimit => "client_device_limit",
+            Self::ClientDeviceRequired => "client_device_required",
+            Self::ClientDeviceRevoked => "client_device_revoked",
+            Self::ClientDeviceSignIn => "client_device_sign_in",
+            Self::ClientHistoryUnavailable => "client_history_unavailable",
             Self::ClientHostUnreachable => "client_host_unreachable",
             Self::ClientNoHealthyCopy => "client_no_healthy_copy",
             Self::ClientPortClosed => "client_port_closed",
@@ -769,6 +828,9 @@ impl ErrorCode {
             Self::ReceiptQuotaExceeded => "receipt_quota_exceeded",
             Self::RecoveryKeyNonceUsed => "recovery_key_nonce_used",
             Self::RecoveryKeySignatureInvalid => "recovery_key_signature_invalid",
+            Self::RenewalLeaderOff => "renewal_leader_off",
+            Self::RenewalPromisesDraining => "renewal_promises_draining",
+            Self::RenewalVoterModeUnknown => "renewal_voter_mode_unknown",
             Self::RequestTimeout => "request_timeout",
             Self::ReservationLimitExceeded => "reservation_limit_exceeded",
             Self::RoleHasReservations => "role_has_reservations",
@@ -792,6 +854,16 @@ impl ErrorCode {
             Self::StaleIncarnation => "stale_incarnation",
             Self::SystemImageInUse => "system_image_in_use",
             Self::SystemImageQuota => "system_image_quota",
+            Self::TunnelConnectorConflict => "tunnel_connector_conflict",
+            Self::TunnelDelegationConflict => "tunnel_delegation_conflict",
+            Self::TunnelHostnameNotDelegated => "tunnel_hostname_not_delegated",
+            Self::TunnelNoEligibleNode => "tunnel_no_eligible_node",
+            Self::TunnelOrganisationInactive => "tunnel_organisation_inactive",
+            Self::TunnelProviderConfigurationInvalid => "tunnel_provider_configuration_invalid",
+            Self::TunnelProviderInUse => "tunnel_provider_in_use",
+            Self::TunnelProviderKeyDenied => "tunnel_provider_key_denied",
+            Self::TunnelProviderMissing => "tunnel_provider_missing",
+            Self::TunnelScopeChanged => "tunnel_scope_changed",
             Self::Unauthenticated => "unauthenticated",
             Self::Unavailable => "unavailable",
             Self::UnsupportedMediaType => "unsupported_media_type",
@@ -848,6 +920,11 @@ impl From<&str> for ErrorCode {
             "client_connection_limit" => Self::ClientConnectionLimit,
             "client_connection_refused" => Self::ClientConnectionRefused,
             "client_copy_lost" => Self::ClientCopyLost,
+            "client_device_limit" => Self::ClientDeviceLimit,
+            "client_device_required" => Self::ClientDeviceRequired,
+            "client_device_revoked" => Self::ClientDeviceRevoked,
+            "client_device_sign_in" => Self::ClientDeviceSignIn,
+            "client_history_unavailable" => Self::ClientHistoryUnavailable,
             "client_host_unreachable" => Self::ClientHostUnreachable,
             "client_no_healthy_copy" => Self::ClientNoHealthyCopy,
             "client_port_closed" => Self::ClientPortClosed,
@@ -976,6 +1053,9 @@ impl From<&str> for ErrorCode {
             "receipt_quota_exceeded" => Self::ReceiptQuotaExceeded,
             "recovery_key_nonce_used" => Self::RecoveryKeyNonceUsed,
             "recovery_key_signature_invalid" => Self::RecoveryKeySignatureInvalid,
+            "renewal_leader_off" => Self::RenewalLeaderOff,
+            "renewal_promises_draining" => Self::RenewalPromisesDraining,
+            "renewal_voter_mode_unknown" => Self::RenewalVoterModeUnknown,
             "request_timeout" => Self::RequestTimeout,
             "reservation_limit_exceeded" => Self::ReservationLimitExceeded,
             "role_has_reservations" => Self::RoleHasReservations,
@@ -999,6 +1079,16 @@ impl From<&str> for ErrorCode {
             "stale_incarnation" => Self::StaleIncarnation,
             "system_image_in_use" => Self::SystemImageInUse,
             "system_image_quota" => Self::SystemImageQuota,
+            "tunnel_connector_conflict" => Self::TunnelConnectorConflict,
+            "tunnel_delegation_conflict" => Self::TunnelDelegationConflict,
+            "tunnel_hostname_not_delegated" => Self::TunnelHostnameNotDelegated,
+            "tunnel_no_eligible_node" => Self::TunnelNoEligibleNode,
+            "tunnel_organisation_inactive" => Self::TunnelOrganisationInactive,
+            "tunnel_provider_configuration_invalid" => Self::TunnelProviderConfigurationInvalid,
+            "tunnel_provider_in_use" => Self::TunnelProviderInUse,
+            "tunnel_provider_key_denied" => Self::TunnelProviderKeyDenied,
+            "tunnel_provider_missing" => Self::TunnelProviderMissing,
+            "tunnel_scope_changed" => Self::TunnelScopeChanged,
             "unauthenticated" => Self::Unauthenticated,
             "unavailable" => Self::Unavailable,
             "unsupported_media_type" => Self::UnsupportedMediaType,

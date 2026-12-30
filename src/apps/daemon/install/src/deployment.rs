@@ -156,7 +156,11 @@ impl Deployment {
                 "renewal and lab loss timing require replicated control with enrolment",
             ));
         }
-        if *protected_host_failover == Some(true) && *ordinary_renewal != Some(true) {
+        if *protected_host_failover == Some(true)
+            && (*ordinary_renewal == Some(false)
+                || replication_bind.is_none()
+                || enrolment_bind.is_none())
+        {
             return Err(Error::Invalid(
                 "protected host failover requires ordinary renewal",
             ));

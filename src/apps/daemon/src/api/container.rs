@@ -12,7 +12,7 @@ mod connect;
 mod image;
 mod logs;
 mod metrics;
-mod output;
+pub(super) mod output;
 mod restart;
 mod unwritable;
 

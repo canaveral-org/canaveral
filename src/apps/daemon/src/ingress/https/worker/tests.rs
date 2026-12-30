@@ -245,6 +245,7 @@ impl Fixture {
                 hostname_connections: 40,
                 project_connections: 40,
             }],
+            tunnel: None,
             hostname_upstreams: vec![IngressPublication {
                 route: listener.route,
                 generation: 1,

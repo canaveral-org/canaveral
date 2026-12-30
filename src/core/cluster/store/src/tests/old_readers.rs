@@ -3,9 +3,10 @@
 use super::epoch::set_fixture_epoch;
 use super::*;
 use crate::format::{
-    before_client_ports, before_hostname_backends, before_secrets_rotation as before_gate,
-    before_service_inputs, before_service_stop, before_volume_destinations, before_volume_names,
-    ALPN, RAFT_FORMAT, SCHEMA_VERSION, SNAPSHOT_FORMAT, VM_DISPATCH_ALPN,
+    before_client_ports, before_hostname_backends, before_service_inputs,
+    before_service_rollouts as before_gate, before_service_stop, before_startup, before_tunnels,
+    before_volume_destinations, before_volume_names, ALPN, RAFT_FORMAT, SCHEMA_VERSION,
+    SNAPSHOT_FORMAT, VM_DISPATCH_ALPN,
 };
 use std::io::{Read, Seek};
 
@@ -17,24 +18,25 @@ const PROJECT: ProjectScope = ProjectScope {
 /// What a binary from before the gate does with a store's schema: the same
 /// check as this build's, against its own newest schema.
 fn earlier_binary_opens(version: u32) -> Result<(), OpenError> {
-    database::require_supported_schema(version, before_gate::SCHEMA_VERSION)
+    database::require_supported_schema(version, before_tunnels::SCHEMA_VERSION)
 }
 
 /// What a binary from before the gate does with a snapshot or an offered
 /// protocol: it accepts only its exact marker and its own ALPNs.
 fn earlier_binary_installs(image: &[u8]) -> bool {
-    image.starts_with(before_gate::SNAPSHOT_FORMAT.as_bytes())
+    image.starts_with(before_tunnels::SNAPSHOT_FORMAT.as_bytes())
 }
 
 fn earlier_binary_negotiates(offered: &[u8]) -> bool {
-    offered == before_gate::ALPN || offered == before_gate::VM_DISPATCH_ALPN
+    offered == before_tunnels::ALPN || offered == before_tunnels::VM_DISPATCH_ALPN
 }
 
 #[test]
 fn the_formats_change_together_at_the_old_reader_gate() {
-    const { assert!(SCHEMA_VERSION > before_gate::SCHEMA_VERSION) };
-    assert_ne!(SNAPSHOT_FORMAT, before_gate::SNAPSHOT_FORMAT);
-    assert_eq!(SNAPSHOT_FORMAT.len(), before_gate::SNAPSHOT_FORMAT.len());
+    assert_eq!(SCHEMA_VERSION, 101);
+    const { assert!(SCHEMA_VERSION > before_tunnels::SCHEMA_VERSION) };
+    assert_ne!(SNAPSHOT_FORMAT, before_tunnels::SNAPSHOT_FORMAT);
+    assert_eq!(SNAPSHOT_FORMAT.len(), before_tunnels::SNAPSHOT_FORMAT.len());
     for offered in [ALPN, VM_DISPATCH_ALPN] {
         assert!(!earlier_binary_negotiates(offered));
     }
@@ -44,7 +46,7 @@ fn the_formats_change_together_at_the_old_reader_gate() {
         earlier_binary_opens(SCHEMA_VERSION),
         Err(OpenError::NewerSchema {
             found: SCHEMA_VERSION,
-            supported: before_gate::SCHEMA_VERSION,
+            supported: before_tunnels::SCHEMA_VERSION,
         })
     );
 }
@@ -151,7 +153,7 @@ async fn service_folder_and_command_edits_replay_the_rule_of_the_original_entry(
         |service| service.containers[0].command = Some(vec!["server".into()]),
     ];
     for change in changes {
-        service_edits_replay("settings", before_gate::SCHEMA_VERSION, change).await;
+        service_edits_replay("settings", before_startup::SCHEMA_VERSION, change).await;
     }
 }
 

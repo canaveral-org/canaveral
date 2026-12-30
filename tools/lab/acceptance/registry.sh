@@ -37,6 +37,17 @@ else
   printf 'closed\n'
 fi
 CGI
+# A page that needs the API of the same app. It is part of the image, because a
+# container cannot run a program that it wrote itself.
+cat >"$world/root/www/cgi-bin/page" <<'CGI'
+#!/bin/sh
+if body=$(/bin/busybox wget -q -T 2 -O - http://api.cvl:8080/backend 2>/tmp/page-error); then
+  printf 'Content-Type: text/plain\r\n\r\n%s\n' "$body"
+else
+  printf 'Status: 502 Bad Gateway\r\nContent-Type: text/plain\r\n\r\n'
+  cat /tmp/page-error
+fi
+CGI
 chmod 0755 "$world/root/www/cgi-bin/"*
 chmod 0755 "$world/root/www" "$world/root/www/cgi-bin" "$world/root/bin"
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj '/CN=Canaveral test authority' \

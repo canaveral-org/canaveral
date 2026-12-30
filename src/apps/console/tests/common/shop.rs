@@ -406,6 +406,7 @@ impl Shop {
 
     /// Answers the reads of the panel of one service, which are its own.
     pub fn answer_panel(&self, fixture: &Fixture, service: usize) {
+        fixture.answer_empty_history();
         let service = &self.services[service];
         let copies = service["observed"].as_array().expect("a list of copies");
         // One that is not well is read again for what its copies wrote.

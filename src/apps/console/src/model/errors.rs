@@ -507,6 +507,17 @@ pub fn describe_service_change(error: &Error) -> Wording {
     }
 }
 
+/// Refusals of a rollback, including a newer service and an expired version.
+pub fn describe_service_rollback(error: &Error) -> Wording {
+    match error.code() {
+        Some(ErrorCode::PermanentManagementConflict) => w(
+            "Who manages this service is not settled.",
+            "Settle its management before going back.",
+        ),
+        _ => describe_service_change(error),
+    }
+}
+
 /// Someone who may not change the secrets of a project.
 pub const SECRETS_FOR_ADMINS: Wording = w(
     "Only admins of this project change its secrets.",
@@ -962,6 +973,16 @@ pub fn describe_service_output(error: &Error) -> Wording {
     }
 }
 
+pub fn describe_service_history(error: &Error) -> Wording {
+    match error.code() {
+        Some(ErrorCode::Forbidden) => w(
+            "Only admins of this project can read earlier deployments.",
+            "Ask a project admin to read them.",
+        ),
+        _ => describe(error),
+    }
+}
+
 /// The text for the screen of a borrowed simulator that ended or did not open.
 pub fn describe_simulator_screen(error: &Error) -> Wording {
     match error.code() {
@@ -1058,6 +1079,9 @@ pub fn describe(error: &Error) -> Wording {
             TRY_AGAIN,
         ),
         // The SDK refused to send it, so the Console asked for something wrong.
+        Error::InvalidRequest {
+            reason: "This control node does not support devices yet. Finish updating the control nodes, then connect again.",
+        } => w("This control node does not support client devices yet.", "Finish updating the control nodes, then connect again."),
         Error::InvalidRequest { .. } => w(
             "The Console could not send this request.",
             "This is a fault in the Console. Report it with what you were doing.",
@@ -1329,6 +1353,18 @@ fn known(code: &ErrorCode) -> Option<Wording> {
         ControlLeaderRequired | VoterRequired | ControlLeaderAddressUnavailable => w(
             "This node cannot take the request: another control node leads the installation.",
             "Connect to the leading control node, or try again in a moment.",
+        ),
+        RenewalLeaderOff => w(
+            "The leading control node has ordinary renewal turned off.",
+            "Enable ordinary renewal on that node or transfer control to an enabled voter.",
+        ),
+        RenewalVoterModeUnknown => w(
+            "The installation could not check a control voter's renewal setting.",
+            "Upgrade that voter if it runs an older release. Make sure it is online, then retry the voter change.",
+        ),
+        RenewalPromisesDraining => w(
+            "Existing renewal promises still protect running work.",
+            "Wait for the promises to expire, then try the voter change again.",
         ),
         LossRetentionFull => w(
             "The installation is holding too much unconfirmed state to accept changes.",
@@ -1810,6 +1846,46 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "Use the existing claim.",
         ),
         HostnameUnavailable => w("That hostname is not available.", "Use another hostname."),
+        TunnelHostnameNotDelegated => w(
+            "The project has not been given this hostname.",
+            "Choose a hostname the project was given, or ask the installation operator.",
+        ),
+        TunnelDelegationConflict => w(
+            "Another project publishes this hostname or holds its exact delegation.",
+            "Wait for that project to release the hostname, or choose another name.",
+        ),
+        TunnelOrganisationInactive => w(
+            "The project's organisation is inactive.",
+            "Ask an installation operator to reactivate the organisation.",
+        ),
+        TunnelNoEligibleNode => w(
+            "No eligible Linux ingress node can serve this organisation.",
+            "Ask an installation operator to make an ingress node available to the organisation.",
+        ),
+        TunnelConnectorConflict => w(
+            "The connector nodes cannot serve this project alongside the published hostnames.",
+            "Ask an installation operator to make the connector nodes eligible for all affected projects.",
+        ),
+        TunnelProviderConfigurationInvalid => w(
+            "The tunnel provider account or zone could not be verified.",
+            "Check the account and zone for the provider key.",
+        ),
+        TunnelProviderInUse => w(
+            "The tunnel provider still has hostnames or cleanup in progress.",
+            "Withdraw any remaining hostnames and wait for cleanup to finish.",
+        ),
+        TunnelProviderKeyDenied => w(
+            "The tunnel provider rejected this key.",
+            "Use an active key with tunnel edit, DNS edit, and zone read access.",
+        ),
+        TunnelProviderMissing => w(
+            "The installation has no tunnel provider configured.",
+            "Ask the installation operator to configure a tunnel provider.",
+        ),
+        TunnelScopeChanged => w(
+            "The replacement key is for a different provider account or zone.",
+            "Use a key for the account and zone already configured.",
+        ),
         HostnameProofStale => w(
             "The DNS proof for this hostname is out of date.",
             "Check the DNS record, then verify the hostname again.",
@@ -1900,6 +1976,11 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "Choose a value within the limits, or ask the operator to change them.",
         ),
         // Connecting to a service from this computer.
+        ClientDeviceRequired => w("This connection requires a client device.", "Update the Console and try again."),
+        ClientDeviceLimit => w("This account has reached its client device limit.", "Remove a device first."),
+        ClientDeviceSignIn => w("This device needs a fresh sign-in.", "Sign in again before connecting."),
+        ClientDeviceRevoked => w("This device can no longer connect.", "Sign in again to enrol this device."),
+        ClientHistoryUnavailable => w("The control node cannot record this connection.", "Try again or ask an operator to check the connection journal."),
         ClientPortClosed => w(
             "This port is not open to computers outside the cluster.",
             "Ask an admin of the project to open it in the service's ports.",

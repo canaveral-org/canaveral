@@ -14,6 +14,40 @@ use crate::validate::{self, Check, Invalid, Num, Validate};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AbandonedTunnel {
+    pub records: Vec<AbandonedTunnelRecordsItem>,
+    #[serde(deserialize_with = "validate::present")]
+    pub tunnel_id: Option<String>,
+}
+
+impl Validate for AbandonedTunnel {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.records.validate().map_err(|e| e.within("records"))?;
+        self.tunnel_id.validate().map_err(|e| e.within("tunnelId"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AbandonedTunnelRecordsItem {
+    pub hostname: String,
+    #[serde(deserialize_with = "validate::present")]
+    pub id: Option<String>,
+    pub intent: Id,
+}
+
+impl Validate for AbandonedTunnelRecordsItem {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.hostname.validate().map_err(|e| e.within("hostname"))?;
+        self.id.validate().map_err(|e| e.within("id"))?;
+        self.intent.validate().map_err(|e| e.within("intent"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AccessibilityAct {
     pub action: String,
     pub node: String,
@@ -2911,6 +2945,189 @@ impl Validate for ClaimHostname {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ClientDevice {
+    pub created_at: u64,
+    pub expires_at: u64,
+    pub id: Id,
+    pub last_used_at: u64,
+    pub name: String,
+    pub platform: String,
+}
+
+impl Validate for ClientDevice {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.created_at, "createdAt", &[Check::Minimum(Num::Int(0))])?;
+        self.created_at.validate().map_err(|e| e.within("createdAt"))?;
+        validate::field(&self.expires_at, "expiresAt", &[Check::Minimum(Num::Int(0))])?;
+        self.expires_at.validate().map_err(|e| e.within("expiresAt"))?;
+        self.id.validate().map_err(|e| e.within("id"))?;
+        validate::field(&self.last_used_at, "lastUsedAt", &[Check::Minimum(Num::Int(0))])?;
+        self.last_used_at.validate().map_err(|e| e.within("lastUsedAt"))?;
+        validate::field(&self.name, "name", &[Check::MinLength(1), Check::MaxLength(64)])?;
+        self.name.validate().map_err(|e| e.within("name"))?;
+        validate::field(&self.platform, "platform", &[Check::MinLength(1), Check::MaxLength(64)])?;
+        self.platform.validate().map_err(|e| e.within("platform"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ClientDeviceList {
+    pub items: Vec<ClientDevice>,
+}
+
+impl Validate for ClientDeviceList {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.items, "items", &[Check::MaxItems(32)])?;
+        self.items.validate().map_err(|e| e.within("items"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ClientDeviceRegistration {
+    pub name: String,
+    pub new_registration: bool,
+    pub platform: String,
+    pub token: String,
+}
+
+impl Validate for ClientDeviceRegistration {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.name, "name", &[Check::MinLength(1), Check::MaxLength(64)])?;
+        self.name.validate().map_err(|e| e.within("name"))?;
+        self.new_registration.validate().map_err(|e| e.within("newRegistration"))?;
+        validate::field(&self.platform, "platform", &[Check::MinLength(1), Check::MaxLength(64)])?;
+        self.platform.validate().map_err(|e| e.within("platform"))?;
+        validate::field(&self.token, "token", &[Check::MinLength(54), Check::MaxLength(54), Check::Pattern("^cnv_device_[A-Za-z0-9_-]{43}$")])?;
+        self.token.validate().map_err(|e| e.within("token"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ClientHistoryPage {
+    pub history_truncated: bool,
+    pub items: Vec<ClientHistoryRow>,
+    #[serde(deserialize_with = "validate::present")]
+    pub next_before: Option<ClientHistoryPosition>,
+}
+
+impl Validate for ClientHistoryPage {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.history_truncated.validate().map_err(|e| e.within("historyTruncated"))?;
+        self.items.validate().map_err(|e| e.within("items"))?;
+        self.next_before.validate().map_err(|e| e.within("nextBefore"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ClientHistoryPosition {
+    pub at: u64,
+    pub id: Id,
+}
+
+impl Validate for ClientHistoryPosition {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.at, "at", &[Check::Minimum(Num::Int(0))])?;
+        self.at.validate().map_err(|e| e.within("at"))?;
+        self.id.validate().map_err(|e| e.within("id"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ClientHistoryRow {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attempts: Option<u64>,
+    pub bytes_from_client: u64,
+    pub bytes_to_client: u64,
+    #[serde(deserialize_with = "validate::present")]
+    pub device_id: Option<Id>,
+    #[serde(deserialize_with = "validate::present")]
+    pub end_reason: Option<String>,
+    #[serde(deserialize_with = "validate::present")]
+    pub ended_at: Option<u64>,
+    pub id: Id,
+    pub port: String,
+    pub principal: ClientHistoryRowPrincipal,
+    pub project: ProjectScope,
+    pub service_id: Id,
+    pub started_at: u64,
+}
+
+impl Validate for ClientHistoryRow {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.attempts, "attempts", &[Check::Minimum(Num::Int(1))])?;
+        self.attempts.validate().map_err(|e| e.within("attempts"))?;
+        validate::field(&self.bytes_from_client, "bytesFromClient", &[Check::Minimum(Num::Int(0))])?;
+        self.bytes_from_client.validate().map_err(|e| e.within("bytesFromClient"))?;
+        validate::field(&self.bytes_to_client, "bytesToClient", &[Check::Minimum(Num::Int(0))])?;
+        self.bytes_to_client.validate().map_err(|e| e.within("bytesToClient"))?;
+        self.device_id.validate().map_err(|e| e.within("deviceId"))?;
+        self.end_reason.validate().map_err(|e| e.within("endReason"))?;
+        validate::field(&self.ended_at, "endedAt", &[Check::Minimum(Num::Int(0))])?;
+        self.ended_at.validate().map_err(|e| e.within("endedAt"))?;
+        self.id.validate().map_err(|e| e.within("id"))?;
+        self.port.validate().map_err(|e| e.within("port"))?;
+        self.principal.validate().map_err(|e| e.within("principal"))?;
+        self.project.validate().map_err(|e| e.within("project"))?;
+        self.service_id.validate().map_err(|e| e.within("serviceId"))?;
+        validate::field(&self.started_at, "startedAt", &[Check::Minimum(Num::Int(0))])?;
+        self.started_at.validate().map_err(|e| e.within("startedAt"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ClientHistoryRowPrincipal {
+    pub id: Id,
+    pub kind: ClientHistoryRowPrincipalKind,
+}
+
+impl Validate for ClientHistoryRowPrincipal {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.id.validate().map_err(|e| e.within("id"))?;
+        self.kind.validate().map_err(|e| e.within("kind"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum ClientHistoryRowPrincipalKind {
+    #[serde(rename = "account")]
+    Account,
+    #[serde(rename = "project_key")]
+    ProjectKey,
+}
+
+impl ClientHistoryRowPrincipalKind {
+    pub const ALL: &'static [Self] = &[Self::Account, Self::ProjectKey];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Account => "account",
+            Self::ProjectKey => "project_key",
+        }
+    }
+}
+
+impl Validate for ClientHistoryRowPrincipalKind {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CommandId {
     pub command: CapabilityHandle,
 }
@@ -3024,6 +3241,25 @@ impl CommandStatusState {
 
 impl Validate for CommandStatusState {
     fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ConfigureTunnelInput {
+    pub account: TunnelAccount,
+    pub expected_revision: u64,
+    pub key: String,
+}
+
+impl Validate for ConfigureTunnelInput {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.account.validate().map_err(|e| e.within("account"))?;
+        validate::field(&self.expected_revision, "expectedRevision", &[Check::Minimum(Num::Int(0))])?;
+        self.expected_revision.validate().map_err(|e| e.within("expectedRevision"))?;
+        validate::field(&self.key, "key", &[Check::MinLength(1), Check::MaxLength(4096)])?;
+        self.key.validate().map_err(|e| e.within("key"))?;
         Ok(())
     }
 }
@@ -5670,10 +5906,26 @@ pub enum ErrorCode {
     HostnameVerificationLimited,
     #[serde(rename = "hostname_invalid")]
     HostnameInvalid,
+    #[serde(rename = "tunnel_provider_configuration_invalid")]
+    TunnelProviderConfigurationInvalid,
     #[serde(rename = "hostname_already_claimed")]
     HostnameAlreadyClaimed,
     #[serde(rename = "hostname_unavailable")]
     HostnameUnavailable,
+    #[serde(rename = "tunnel_provider_missing")]
+    TunnelProviderMissing,
+    #[serde(rename = "tunnel_provider_in_use")]
+    TunnelProviderInUse,
+    #[serde(rename = "tunnel_scope_changed")]
+    TunnelScopeChanged,
+    #[serde(rename = "tunnel_delegation_conflict")]
+    TunnelDelegationConflict,
+    #[serde(rename = "tunnel_organisation_inactive")]
+    TunnelOrganisationInactive,
+    #[serde(rename = "tunnel_no_eligible_node")]
+    TunnelNoEligibleNode,
+    #[serde(rename = "tunnel_connector_conflict")]
+    TunnelConnectorConflict,
     #[serde(rename = "hostname_proof_stale")]
     HostnameProofStale,
     #[serde(rename = "hostname_limit")]
@@ -5712,6 +5964,10 @@ pub enum ErrorCode {
     IngressAddressDenied,
     #[serde(rename = "ingress_port_not_delegated")]
     IngressPortNotDelegated,
+    #[serde(rename = "tunnel_provider_key_denied")]
+    TunnelProviderKeyDenied,
+    #[serde(rename = "tunnel_hostname_not_delegated")]
+    TunnelHostnameNotDelegated,
     #[serde(rename = "ingress_port_taken")]
     IngressPortTaken,
     #[serde(rename = "ingress_route_limit")]
@@ -5862,6 +6118,12 @@ pub enum ErrorCode {
     OperationConflict,
     #[serde(rename = "control_membership_required")]
     ControlMembershipRequired,
+    #[serde(rename = "renewal_leader_off")]
+    RenewalLeaderOff,
+    #[serde(rename = "renewal_voter_mode_unknown")]
+    RenewalVoterModeUnknown,
+    #[serde(rename = "renewal_promises_draining")]
+    RenewalPromisesDraining,
     #[serde(rename = "control_checkpoint_required")]
     ControlCheckpointRequired,
     #[serde(rename = "control_leaf_key_inactive")]
@@ -6018,6 +6280,16 @@ pub enum ErrorCode {
     PriorityLevelNotAllowed,
     #[serde(rename = "client_port_closed")]
     ClientPortClosed,
+    #[serde(rename = "client_history_unavailable")]
+    ClientHistoryUnavailable,
+    #[serde(rename = "client_device_limit")]
+    ClientDeviceLimit,
+    #[serde(rename = "client_device_required")]
+    ClientDeviceRequired,
+    #[serde(rename = "client_device_sign_in")]
+    ClientDeviceSignIn,
+    #[serde(rename = "client_device_revoked")]
+    ClientDeviceRevoked,
     #[serde(rename = "client_no_healthy_copy")]
     ClientNoHealthyCopy,
     #[serde(rename = "client_host_unreachable")]
@@ -6065,7 +6337,7 @@ pub enum ErrorCode {
 }
 
 impl ErrorCode {
-    pub const ALL: &'static [Self] = &[Self::HostnameReserved, Self::HostnameVerificationLimited, Self::HostnameInvalid, Self::HostnameAlreadyClaimed, Self::HostnameUnavailable, Self::HostnameProofStale, Self::HostnameLimit, Self::HostnameConnectionLimit, Self::HostnameProjectOrderLimit, Self::HostnameInstallationOrderLimit, Self::HostnameOrderNotDue, Self::HostnameOrderTransition, Self::HostnameOrderPending, Self::SharedWebListenerRequired, Self::SharedWebListenerInUse, Self::IngressInvalid, Self::IngressAlreadyPublished, Self::IngressRefreshRateTooLow, Self::IngressWildcardAddress, Self::IngressLoopbackAddress, Self::IngressMeshAddress, Self::IngressProjectAddress, Self::IngressAddressDenied, Self::IngressPortNotDelegated, Self::IngressPortTaken, Self::IngressRouteLimit, Self::IngressListenerLimit, Self::IngressAttachmentUnavailable, Self::HostProjectNetworkLimit, Self::ProjectHostAddressesExhausted, Self::ProjectHostSlicesExhausted, Self::ProjectNetworkPoolExhausted, Self::ProjectNetworkCleanupPending, Self::IngressNodeUnavailable, Self::IngressPlatformUnavailable, Self::IngressWithdrawalPending, Self::IngressClaimStale, Self::VolumeSizeInvalid, Self::VolumeShrink, Self::VolumeNameTaken, Self::VolumeTopologyUnsupported, Self::VolumeQuota, Self::VolumeContribution, Self::VolumeReferenced, Self::VolumeNotReady, Self::VolumeWriterBusy, Self::VolumeDetachHeld, Self::VolumeMoving, Self::VolumeMoveRefused, Self::VolumeMoveFinished, Self::VolumeReportStale, Self::VolumeReportAuthority, Self::SystemImageQuota, Self::SystemImageInUse, Self::VolumeSnapshotInProgress, Self::VolumeSnapshotInUse, Self::VolumeSnapshotNotReady, Self::VolumeSnapshotUnsupported, Self::SecretQuota, Self::SecretInUse, Self::SecretUnresolved, Self::SecretsSingleControl, Self::SecretsKeyUnavailable, Self::SecretsKeyChanging, Self::LeaseKeyAlreadyIssued, Self::LeaseKeyClaimRaced, Self::CapabilityNotFound, Self::CapabilityUnsupported, Self::CapabilityUnavailable, Self::CapabilityRemote, Self::CapabilityBusy, Self::CapabilityLeaseEnded, Self::CapabilityChannelLost, Self::CapabilityPublishUncertain, Self::SshHostKeyChanged, Self::InvalidPath, Self::PermissionDenied, Self::Conflict, Self::LimitExceeded, Self::DisplaySizeExceeded, Self::IntegrityMismatch, Self::Cancelled, Self::DeadlineExceeded, Self::Io, Self::SettingUnknown, Self::SettingLevel, Self::SettingType, Self::SettingOutOfRange, Self::SettingOutsideLimits, Self::InvalidRequest, Self::Unauthenticated, Self::InvalidCredentials, Self::Forbidden, Self::OriginRejected, Self::NotFound, Self::MethodNotAllowed, Self::RequestTimeout, Self::OperationConflict, Self::ControlMembershipRequired, Self::ControlCheckpointRequired, Self::ControlLeafKeyInactive, Self::AlreadyExists, Self::FirstOwnerSetupComplete, Self::ParentNotEmpty, Self::MembershipFanoutExceeded, Self::LastOwner, Self::LastAdmin, Self::AppLimit, Self::AppTargetInvalid, Self::LastOperator, Self::CursorExpired, Self::VersionConflict, Self::PayloadTooLarge, Self::UnsupportedMediaType, Self::UpgradeRequired, Self::PreconditionRequired, Self::ImageNameInvalid, Self::ImageNotFound, Self::ImageAccessDenied, Self::ImageUnsupported, Self::ImageRegistryUnavailable, Self::ReceiptQuotaExceeded, Self::RateLimited, Self::CertificateChangeForbidden, Self::RecoveryKeySignatureInvalid, Self::RecoveryKeyNonceUsed, Self::NodeIdentityInUse, Self::UntrustedCertificateIssuer, Self::RoleHasReservations, Self::AssignmentAlreadyReserved, Self::ReservationLimitExceeded, Self::StaleIncarnation, Self::LastControlNode, Self::NodeHasReservations, Self::NodeHasDirectReservations, Self::NodeNotActive, Self::NoEligibleNode, Self::NodeAffinityMismatch, Self::NodeExcluded, Self::NodeFenced, Self::NodeDraining, Self::NodeOverCommitted, Self::NodeTenancyMismatch, Self::PlatformMismatch, Self::MacosGuestLimit, Self::PreemptionRequired, Self::NoRole, Self::ArchitectureMismatch, Self::InsufficientCpu, Self::InsufficientMemory, Self::InsufficientDisk, Self::InsufficientGpuMemory, Self::InsufficientFailoverReserve, Self::FailoverReserveOccupied, Self::BudgetCpuExceeded, Self::BudgetMemoryExceeded, Self::BudgetDiskExceeded, Self::BudgetGpuMemoryExceeded, Self::InvalidFailoverReserve, Self::PermanentQuota, Self::PermanentBusy, Self::PermanentManagementConflict, Self::PermanentReportAuthority, Self::PermanentReportStale, Self::PermanentPlacementStale, Self::ServiceVersionNotKept, Self::ServiceVersionVolumeMissing, Self::EphemeralIntentConflict, Self::EphemeralTransition, Self::EphemeralPauseUnsupported, Self::EphemeralPausedDiskFull, Self::EphemeralQuota, Self::EphemeralClockUnavailable, Self::ServiceClockUnavailable, Self::HostnameWrappingKeyUnavailable, Self::PriorityLevelNotAllowed, Self::ClientPortClosed, Self::ClientNoHealthyCopy, Self::ClientHostUnreachable, Self::ClientCopyLost, Self::ClientConnectionRefused, Self::ClientConnectionLimit, Self::EphemeralPolicyDenied, Self::EphemeralUnsatisfiable, Self::EphemeralAdmissionChanged, Self::Internal, Self::ModelInUse, Self::ModelRemoving, Self::ModelUnresolved, Self::ModelNotFound, Self::ModelPublisherUnavailable, Self::Unavailable, Self::VoterRequired, Self::MeshFenceCapacity, Self::LossRetentionFull, Self::ControlQuorumUnavailable, Self::ControlLeaderRequired, Self::ControlLeaderAddressUnavailable, Self::EnrolmentUnavailable];
+    pub const ALL: &'static [Self] = &[Self::HostnameReserved, Self::HostnameVerificationLimited, Self::HostnameInvalid, Self::TunnelProviderConfigurationInvalid, Self::HostnameAlreadyClaimed, Self::HostnameUnavailable, Self::TunnelProviderMissing, Self::TunnelProviderInUse, Self::TunnelScopeChanged, Self::TunnelDelegationConflict, Self::TunnelOrganisationInactive, Self::TunnelNoEligibleNode, Self::TunnelConnectorConflict, Self::HostnameProofStale, Self::HostnameLimit, Self::HostnameConnectionLimit, Self::HostnameProjectOrderLimit, Self::HostnameInstallationOrderLimit, Self::HostnameOrderNotDue, Self::HostnameOrderTransition, Self::HostnameOrderPending, Self::SharedWebListenerRequired, Self::SharedWebListenerInUse, Self::IngressInvalid, Self::IngressAlreadyPublished, Self::IngressRefreshRateTooLow, Self::IngressWildcardAddress, Self::IngressLoopbackAddress, Self::IngressMeshAddress, Self::IngressProjectAddress, Self::IngressAddressDenied, Self::IngressPortNotDelegated, Self::TunnelProviderKeyDenied, Self::TunnelHostnameNotDelegated, Self::IngressPortTaken, Self::IngressRouteLimit, Self::IngressListenerLimit, Self::IngressAttachmentUnavailable, Self::HostProjectNetworkLimit, Self::ProjectHostAddressesExhausted, Self::ProjectHostSlicesExhausted, Self::ProjectNetworkPoolExhausted, Self::ProjectNetworkCleanupPending, Self::IngressNodeUnavailable, Self::IngressPlatformUnavailable, Self::IngressWithdrawalPending, Self::IngressClaimStale, Self::VolumeSizeInvalid, Self::VolumeShrink, Self::VolumeNameTaken, Self::VolumeTopologyUnsupported, Self::VolumeQuota, Self::VolumeContribution, Self::VolumeReferenced, Self::VolumeNotReady, Self::VolumeWriterBusy, Self::VolumeDetachHeld, Self::VolumeMoving, Self::VolumeMoveRefused, Self::VolumeMoveFinished, Self::VolumeReportStale, Self::VolumeReportAuthority, Self::SystemImageQuota, Self::SystemImageInUse, Self::VolumeSnapshotInProgress, Self::VolumeSnapshotInUse, Self::VolumeSnapshotNotReady, Self::VolumeSnapshotUnsupported, Self::SecretQuota, Self::SecretInUse, Self::SecretUnresolved, Self::SecretsSingleControl, Self::SecretsKeyUnavailable, Self::SecretsKeyChanging, Self::LeaseKeyAlreadyIssued, Self::LeaseKeyClaimRaced, Self::CapabilityNotFound, Self::CapabilityUnsupported, Self::CapabilityUnavailable, Self::CapabilityRemote, Self::CapabilityBusy, Self::CapabilityLeaseEnded, Self::CapabilityChannelLost, Self::CapabilityPublishUncertain, Self::SshHostKeyChanged, Self::InvalidPath, Self::PermissionDenied, Self::Conflict, Self::LimitExceeded, Self::DisplaySizeExceeded, Self::IntegrityMismatch, Self::Cancelled, Self::DeadlineExceeded, Self::Io, Self::SettingUnknown, Self::SettingLevel, Self::SettingType, Self::SettingOutOfRange, Self::SettingOutsideLimits, Self::InvalidRequest, Self::Unauthenticated, Self::InvalidCredentials, Self::Forbidden, Self::OriginRejected, Self::NotFound, Self::MethodNotAllowed, Self::RequestTimeout, Self::OperationConflict, Self::ControlMembershipRequired, Self::RenewalLeaderOff, Self::RenewalVoterModeUnknown, Self::RenewalPromisesDraining, Self::ControlCheckpointRequired, Self::ControlLeafKeyInactive, Self::AlreadyExists, Self::FirstOwnerSetupComplete, Self::ParentNotEmpty, Self::MembershipFanoutExceeded, Self::LastOwner, Self::LastAdmin, Self::AppLimit, Self::AppTargetInvalid, Self::LastOperator, Self::CursorExpired, Self::VersionConflict, Self::PayloadTooLarge, Self::UnsupportedMediaType, Self::UpgradeRequired, Self::PreconditionRequired, Self::ImageNameInvalid, Self::ImageNotFound, Self::ImageAccessDenied, Self::ImageUnsupported, Self::ImageRegistryUnavailable, Self::ReceiptQuotaExceeded, Self::RateLimited, Self::CertificateChangeForbidden, Self::RecoveryKeySignatureInvalid, Self::RecoveryKeyNonceUsed, Self::NodeIdentityInUse, Self::UntrustedCertificateIssuer, Self::RoleHasReservations, Self::AssignmentAlreadyReserved, Self::ReservationLimitExceeded, Self::StaleIncarnation, Self::LastControlNode, Self::NodeHasReservations, Self::NodeHasDirectReservations, Self::NodeNotActive, Self::NoEligibleNode, Self::NodeAffinityMismatch, Self::NodeExcluded, Self::NodeFenced, Self::NodeDraining, Self::NodeOverCommitted, Self::NodeTenancyMismatch, Self::PlatformMismatch, Self::MacosGuestLimit, Self::PreemptionRequired, Self::NoRole, Self::ArchitectureMismatch, Self::InsufficientCpu, Self::InsufficientMemory, Self::InsufficientDisk, Self::InsufficientGpuMemory, Self::InsufficientFailoverReserve, Self::FailoverReserveOccupied, Self::BudgetCpuExceeded, Self::BudgetMemoryExceeded, Self::BudgetDiskExceeded, Self::BudgetGpuMemoryExceeded, Self::InvalidFailoverReserve, Self::PermanentQuota, Self::PermanentBusy, Self::PermanentManagementConflict, Self::PermanentReportAuthority, Self::PermanentReportStale, Self::PermanentPlacementStale, Self::ServiceVersionNotKept, Self::ServiceVersionVolumeMissing, Self::EphemeralIntentConflict, Self::EphemeralTransition, Self::EphemeralPauseUnsupported, Self::EphemeralPausedDiskFull, Self::EphemeralQuota, Self::EphemeralClockUnavailable, Self::ServiceClockUnavailable, Self::HostnameWrappingKeyUnavailable, Self::PriorityLevelNotAllowed, Self::ClientPortClosed, Self::ClientHistoryUnavailable, Self::ClientDeviceLimit, Self::ClientDeviceRequired, Self::ClientDeviceSignIn, Self::ClientDeviceRevoked, Self::ClientNoHealthyCopy, Self::ClientHostUnreachable, Self::ClientCopyLost, Self::ClientConnectionRefused, Self::ClientConnectionLimit, Self::EphemeralPolicyDenied, Self::EphemeralUnsatisfiable, Self::EphemeralAdmissionChanged, Self::Internal, Self::ModelInUse, Self::ModelRemoving, Self::ModelUnresolved, Self::ModelNotFound, Self::ModelPublisherUnavailable, Self::Unavailable, Self::VoterRequired, Self::MeshFenceCapacity, Self::LossRetentionFull, Self::ControlQuorumUnavailable, Self::ControlLeaderRequired, Self::ControlLeaderAddressUnavailable, Self::EnrolmentUnavailable];
 
     /// The value on the wire.
     pub fn as_str(self) -> &'static str {
@@ -6073,8 +6345,16 @@ impl ErrorCode {
             Self::HostnameReserved => "hostname_reserved",
             Self::HostnameVerificationLimited => "hostname_verification_limited",
             Self::HostnameInvalid => "hostname_invalid",
+            Self::TunnelProviderConfigurationInvalid => "tunnel_provider_configuration_invalid",
             Self::HostnameAlreadyClaimed => "hostname_already_claimed",
             Self::HostnameUnavailable => "hostname_unavailable",
+            Self::TunnelProviderMissing => "tunnel_provider_missing",
+            Self::TunnelProviderInUse => "tunnel_provider_in_use",
+            Self::TunnelScopeChanged => "tunnel_scope_changed",
+            Self::TunnelDelegationConflict => "tunnel_delegation_conflict",
+            Self::TunnelOrganisationInactive => "tunnel_organisation_inactive",
+            Self::TunnelNoEligibleNode => "tunnel_no_eligible_node",
+            Self::TunnelConnectorConflict => "tunnel_connector_conflict",
             Self::HostnameProofStale => "hostname_proof_stale",
             Self::HostnameLimit => "hostname_limit",
             Self::HostnameConnectionLimit => "hostname_connection_limit",
@@ -6094,6 +6374,8 @@ impl ErrorCode {
             Self::IngressProjectAddress => "ingress_project_address",
             Self::IngressAddressDenied => "ingress_address_denied",
             Self::IngressPortNotDelegated => "ingress_port_not_delegated",
+            Self::TunnelProviderKeyDenied => "tunnel_provider_key_denied",
+            Self::TunnelHostnameNotDelegated => "tunnel_hostname_not_delegated",
             Self::IngressPortTaken => "ingress_port_taken",
             Self::IngressRouteLimit => "ingress_route_limit",
             Self::IngressListenerLimit => "ingress_listener_limit",
@@ -6169,6 +6451,9 @@ impl ErrorCode {
             Self::RequestTimeout => "request_timeout",
             Self::OperationConflict => "operation_conflict",
             Self::ControlMembershipRequired => "control_membership_required",
+            Self::RenewalLeaderOff => "renewal_leader_off",
+            Self::RenewalVoterModeUnknown => "renewal_voter_mode_unknown",
+            Self::RenewalPromisesDraining => "renewal_promises_draining",
             Self::ControlCheckpointRequired => "control_checkpoint_required",
             Self::ControlLeafKeyInactive => "control_leaf_key_inactive",
             Self::AlreadyExists => "already_exists",
@@ -6247,6 +6532,11 @@ impl ErrorCode {
             Self::HostnameWrappingKeyUnavailable => "hostname_wrapping_key_unavailable",
             Self::PriorityLevelNotAllowed => "priority_level_not_allowed",
             Self::ClientPortClosed => "client_port_closed",
+            Self::ClientHistoryUnavailable => "client_history_unavailable",
+            Self::ClientDeviceLimit => "client_device_limit",
+            Self::ClientDeviceRequired => "client_device_required",
+            Self::ClientDeviceSignIn => "client_device_sign_in",
+            Self::ClientDeviceRevoked => "client_device_revoked",
             Self::ClientNoHealthyCopy => "client_no_healthy_copy",
             Self::ClientHostUnreachable => "client_host_unreachable",
             Self::ClientCopyLost => "client_copy_lost",
@@ -8217,6 +8507,121 @@ impl Validate for MaintenanceBlocker {
         self.node_id.validate().map_err(|e| e.within("nodeId"))?;
         self.reason.validate().map_err(|e| e.within("reason"))?;
         self.work.validate().map_err(|e| e.within("work"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ManagedTunnelStatus {
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "validate::absent_or_null")]
+    pub account: Option<Option<TunnelAccount>>,
+    pub connectors: Vec<ManagedTunnelStatusConnectorsItem>,
+    pub delegations: Vec<ManagedTunnelStatusDelegationsItem>,
+    pub hostnames: Vec<ManagedTunnelStatusHostnamesItem>,
+    pub https_ends_at_provider: bool,
+    pub key_revision: u64,
+    pub security_notice: String,
+}
+
+impl Validate for ManagedTunnelStatus {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.account.validate().map_err(|e| e.within("account"))?;
+        self.connectors.validate().map_err(|e| e.within("connectors"))?;
+        self.delegations.validate().map_err(|e| e.within("delegations"))?;
+        self.hostnames.validate().map_err(|e| e.within("hostnames"))?;
+        self.https_ends_at_provider.validate().map_err(|e| e.within("httpsEndsAtProvider"))?;
+        validate::field(&self.key_revision, "keyRevision", &[Check::Minimum(Num::Int(0))])?;
+        self.key_revision.validate().map_err(|e| e.within("keyRevision"))?;
+        self.security_notice.validate().map_err(|e| e.within("securityNotice"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ManagedTunnelStatusConnectorsItem {
+    pub node: ManagedTunnelStatusConnectorsItemNode,
+    pub ready: bool,
+    pub stopping: bool,
+    pub until: u64,
+}
+
+impl Validate for ManagedTunnelStatusConnectorsItem {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.node.validate().map_err(|e| e.within("node"))?;
+        self.ready.validate().map_err(|e| e.within("ready"))?;
+        self.stopping.validate().map_err(|e| e.within("stopping"))?;
+        validate::field(&self.until, "until", &[Check::Minimum(Num::Int(0))])?;
+        self.until.validate().map_err(|e| e.within("until"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ManagedTunnelStatusConnectorsItemNode {
+    pub incarnation: u64,
+    pub node_id: Id,
+}
+
+impl Validate for ManagedTunnelStatusConnectorsItemNode {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.incarnation, "incarnation", &[Check::Minimum(Num::Int(1))])?;
+        self.incarnation.validate().map_err(|e| e.within("incarnation"))?;
+        self.node_id.validate().map_err(|e| e.within("nodeId"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ManagedTunnelStatusDelegationsItem {
+    pub name: String,
+    pub project: ManagedTunnelStatusDelegationsItemProject,
+    pub suffix: bool,
+}
+
+impl Validate for ManagedTunnelStatusDelegationsItem {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.name.validate().map_err(|e| e.within("name"))?;
+        self.project.validate().map_err(|e| e.within("project"))?;
+        self.suffix.validate().map_err(|e| e.within("suffix"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ManagedTunnelStatusDelegationsItemProject {
+    pub organisation_id: Id,
+    pub project_id: Id,
+}
+
+impl Validate for ManagedTunnelStatusDelegationsItemProject {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ManagedTunnelStatusHostnamesItem {
+    pub generation: u64,
+    pub hostname: String,
+    pub reason: TunnelWait,
+    pub route_id: Id,
+}
+
+impl Validate for ManagedTunnelStatusHostnamesItem {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.generation, "generation", &[Check::Minimum(Num::Int(1))])?;
+        self.generation.validate().map_err(|e| e.within("generation"))?;
+        self.hostname.validate().map_err(|e| e.within("hostname"))?;
+        self.reason.validate().map_err(|e| e.within("reason"))?;
+        self.route_id.validate().map_err(|e| e.within("routeId"))?;
         Ok(())
     }
 }
@@ -11202,10 +11607,14 @@ pub enum PermanentConditionType {
     Stopped,
     #[serde(rename = "placement_blocked")]
     PlacementBlocked,
+    #[serde(rename = "changing")]
+    Changing,
+    #[serde(rename = "renewal_unavailable")]
+    RenewalUnavailable,
 }
 
 impl PermanentConditionType {
-    pub const ALL: &'static [Self] = &[Self::ReferenceUnresolved, Self::VolumeNotReady, Self::VolumeWriterBusy, Self::VolumeDetachHeld, Self::PublicationPending, Self::ReadinessPending, Self::NotReady, Self::HostUncertain, Self::ManagementDrift, Self::DeletionPending, Self::ScalingDown, Self::Stopping, Self::Stopped, Self::PlacementBlocked];
+    pub const ALL: &'static [Self] = &[Self::ReferenceUnresolved, Self::VolumeNotReady, Self::VolumeWriterBusy, Self::VolumeDetachHeld, Self::PublicationPending, Self::ReadinessPending, Self::NotReady, Self::HostUncertain, Self::ManagementDrift, Self::DeletionPending, Self::ScalingDown, Self::Stopping, Self::Stopped, Self::PlacementBlocked, Self::Changing, Self::RenewalUnavailable];
 
     /// The value on the wire.
     pub fn as_str(self) -> &'static str {
@@ -11224,6 +11633,8 @@ impl PermanentConditionType {
             Self::Stopping => "stopping",
             Self::Stopped => "stopped",
             Self::PlacementBlocked => "placement_blocked",
+            Self::Changing => "changing",
+            Self::RenewalUnavailable => "renewal_unavailable",
         }
     }
 }
@@ -12219,10 +12630,16 @@ pub enum PlacementBlockReason {
     ImagesUnresolved,
     #[serde(rename = "volume_unavailable")]
     VolumeUnavailable,
+    #[serde(rename = "ordinary_renewal_disabled")]
+    OrdinaryRenewalDisabled,
+    #[serde(rename = "ordinary_renewal_waiting_for_voters")]
+    OrdinaryRenewalWaitingForVoters,
+    #[serde(rename = "ordinary_renewal_requires_replication")]
+    OrdinaryRenewalRequiresReplication,
 }
 
 impl PlacementBlockReason {
-    pub const ALL: &'static [Self] = &[Self::NoEligibleHost, Self::TenancyNotDedicated, Self::PlatformUnsupported, Self::RoleMissing, Self::HostJoining, Self::HostRemoved, Self::HostFenced, Self::HostDraining, Self::HostNotEnrolled, Self::HostOutdated, Self::MeshAdmissionMissing, Self::InternetAccessUnavailable, Self::ProjectNetworkPoolExhausted, Self::ProjectHostSlicesExhausted, Self::ProjectHostAddressesExhausted, Self::HostProjectNetworkLimit, Self::ProjectNetworkCleanupPending, Self::VolumeHostMismatch, Self::ModelNotReady, Self::CapacityHeld, Self::ArchitectureMismatch, Self::InsufficientBudget, Self::ImageSourceNotAllowed, Self::ImagesUnresolved, Self::VolumeUnavailable];
+    pub const ALL: &'static [Self] = &[Self::NoEligibleHost, Self::TenancyNotDedicated, Self::PlatformUnsupported, Self::RoleMissing, Self::HostJoining, Self::HostRemoved, Self::HostFenced, Self::HostDraining, Self::HostNotEnrolled, Self::HostOutdated, Self::MeshAdmissionMissing, Self::InternetAccessUnavailable, Self::ProjectNetworkPoolExhausted, Self::ProjectHostSlicesExhausted, Self::ProjectHostAddressesExhausted, Self::HostProjectNetworkLimit, Self::ProjectNetworkCleanupPending, Self::VolumeHostMismatch, Self::ModelNotReady, Self::CapacityHeld, Self::ArchitectureMismatch, Self::InsufficientBudget, Self::ImageSourceNotAllowed, Self::ImagesUnresolved, Self::VolumeUnavailable, Self::OrdinaryRenewalDisabled, Self::OrdinaryRenewalWaitingForVoters, Self::OrdinaryRenewalRequiresReplication];
 
     /// The value on the wire.
     pub fn as_str(self) -> &'static str {
@@ -12252,6 +12669,9 @@ impl PlacementBlockReason {
             Self::ImageSourceNotAllowed => "image_source_not_allowed",
             Self::ImagesUnresolved => "images_unresolved",
             Self::VolumeUnavailable => "volume_unavailable",
+            Self::OrdinaryRenewalDisabled => "ordinary_renewal_disabled",
+            Self::OrdinaryRenewalWaitingForVoters => "ordinary_renewal_waiting_for_voters",
+            Self::OrdinaryRenewalRequiresReplication => "ordinary_renewal_requires_replication",
         }
     }
 }
@@ -13279,6 +13699,20 @@ impl Validate for PublicNodeIdentity {
         self.mesh_public_key.validate().map_err(|e| e.within("meshPublicKey"))?;
         validate::field(&self.revision, "revision", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
         self.revision.validate().map_err(|e| e.within("revision"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PublishTunneledHostnameInput {
+    pub route_generation: u64,
+}
+
+impl Validate for PublishTunneledHostnameInput {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.route_generation, "routeGeneration", &[Check::Minimum(Num::Int(1))])?;
+        self.route_generation.validate().map_err(|e| e.within("routeGeneration"))?;
         Ok(())
     }
 }
@@ -16124,6 +16558,144 @@ impl Validate for TransferReady {
     fn validate(&self) -> Result<(), Invalid> {
         self.manifest.validate().map_err(|e| e.within("manifest"))?;
         self.transfer.validate().map_err(|e| e.within("transfer"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TunnelAccount {
+    pub account_id: String,
+    pub key_kind: TunnelAccountKeyKind,
+    pub zone_id: String,
+    pub zone_name: String,
+}
+
+impl Validate for TunnelAccount {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.account_id, "accountId", &[Check::Pattern("^[a-f0-9]{32}$")])?;
+        self.account_id.validate().map_err(|e| e.within("accountId"))?;
+        self.key_kind.validate().map_err(|e| e.within("keyKind"))?;
+        validate::field(&self.zone_id, "zoneId", &[Check::Pattern("^[a-f0-9]{32}$")])?;
+        self.zone_id.validate().map_err(|e| e.within("zoneId"))?;
+        validate::field(&self.zone_name, "zoneName", &[Check::MaxLength(253)])?;
+        self.zone_name.validate().map_err(|e| e.within("zoneName"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum TunnelAccountKeyKind {
+    #[serde(rename = "user")]
+    User,
+    #[serde(rename = "account")]
+    Account,
+}
+
+impl TunnelAccountKeyKind {
+    pub const ALL: &'static [Self] = &[Self::User, Self::Account];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Account => "account",
+        }
+    }
+}
+
+impl Validate for TunnelAccountKeyKind {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TunnelDelegationInput {
+    pub allowed: bool,
+    pub name: String,
+    pub organisation_id: Id,
+    pub project_id: Id,
+    pub suffix: bool,
+}
+
+impl Validate for TunnelDelegationInput {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.allowed.validate().map_err(|e| e.within("allowed"))?;
+        validate::field(&self.name, "name", &[Check::MaxLength(253)])?;
+        self.name.validate().map_err(|e| e.within("name"))?;
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        self.suffix.validate().map_err(|e| e.within("suffix"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum TunnelWait {
+    #[serde(rename = "tunnel_pending")]
+    TunnelPending,
+    #[serde(rename = "token_pending")]
+    TokenPending,
+    #[serde(rename = "connector_pending")]
+    ConnectorPending,
+    #[serde(rename = "only_one_connector")]
+    OnlyOneConnector,
+    #[serde(rename = "origin_pending")]
+    OriginPending,
+    #[serde(rename = "routes_pending")]
+    RoutesPending,
+    #[serde(rename = "dns_pending")]
+    DnsPending,
+    #[serde(rename = "dns_occupied")]
+    DnsOccupied,
+    #[serde(rename = "provider_unavailable")]
+    ProviderUnavailable,
+    #[serde(rename = "provider_rate_limited")]
+    ProviderRateLimited,
+    #[serde(rename = "provider_key_denied")]
+    ProviderKeyDenied,
+    #[serde(rename = "provider_ownership_changed")]
+    ProviderOwnershipChanged,
+    #[serde(rename = "provider_configuration_invalid")]
+    ProviderConfigurationInvalid,
+    #[serde(rename = "secret_unavailable")]
+    SecretUnavailable,
+    #[serde(rename = "withdrawing")]
+    Withdrawing,
+    #[serde(rename = "active")]
+    Active,
+}
+
+impl TunnelWait {
+    pub const ALL: &'static [Self] = &[Self::TunnelPending, Self::TokenPending, Self::ConnectorPending, Self::OnlyOneConnector, Self::OriginPending, Self::RoutesPending, Self::DnsPending, Self::DnsOccupied, Self::ProviderUnavailable, Self::ProviderRateLimited, Self::ProviderKeyDenied, Self::ProviderOwnershipChanged, Self::ProviderConfigurationInvalid, Self::SecretUnavailable, Self::Withdrawing, Self::Active];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::TunnelPending => "tunnel_pending",
+            Self::TokenPending => "token_pending",
+            Self::ConnectorPending => "connector_pending",
+            Self::OnlyOneConnector => "only_one_connector",
+            Self::OriginPending => "origin_pending",
+            Self::RoutesPending => "routes_pending",
+            Self::DnsPending => "dns_pending",
+            Self::DnsOccupied => "dns_occupied",
+            Self::ProviderUnavailable => "provider_unavailable",
+            Self::ProviderRateLimited => "provider_rate_limited",
+            Self::ProviderKeyDenied => "provider_key_denied",
+            Self::ProviderOwnershipChanged => "provider_ownership_changed",
+            Self::ProviderConfigurationInvalid => "provider_configuration_invalid",
+            Self::SecretUnavailable => "secret_unavailable",
+            Self::Withdrawing => "withdrawing",
+            Self::Active => "active",
+        }
+    }
+}
+
+impl Validate for TunnelWait {
+    fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
 }

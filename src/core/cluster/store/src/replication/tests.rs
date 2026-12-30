@@ -1,4 +1,5 @@
 use super::*;
+mod automatic_renewal;
 mod grant_recovery;
 mod kept_machine;
 mod learner_catch_up;
@@ -297,6 +298,8 @@ impl ConsensusGate for ObserveAllow {}
 #[derive(Default)]
 struct TestGate {
     seal_key: StateLock<Option<Vec<u8>>>,
+    renewal_off: AtomicBool,
+    automatic_renewal: AtomicBool,
     postpone_uniform: AtomicBool,
     postpone_joint: AtomicBool,
     postpone_campaign: AtomicBool,
@@ -335,8 +338,28 @@ struct TestGate {
 }
 
 impl ConsensusGate for TestGate {
+    fn ordinary_renewal_enabled(&self) -> bool {
+        self.automatic_ordinary_renewal()
+    }
+
+    fn automatic_ordinary_renewal(&self) -> bool {
+        self.automatic_renewal.load(Ordering::Acquire) && !self.renewal_off.load(Ordering::Acquire)
+    }
+
+    fn ordinary_renewal_opted_out(&self) -> bool {
+        self.automatic_renewal.load(Ordering::Acquire) && self.renewal_off.load(Ordering::Acquire)
+    }
+
     fn lease_aware_membership(&self) -> bool {
-        self.seal_key.lock().unwrap().is_some()
+        self.automatic_ordinary_renewal() || self.requires_membership_seal()
+    }
+
+    fn requires_membership_seal(&self) -> bool {
+        !self.renewal_off.load(Ordering::Acquire) && self.seal_key.lock().unwrap().is_some()
+    }
+
+    fn allows_unpinned_membership(&self) -> bool {
+        self.renewal_off.load(Ordering::Acquire) || self.lease_aware_membership()
     }
 
     fn sign_membership_seal(&self, message: &[u8]) -> Option<Vec<u8>> {
@@ -354,6 +377,7 @@ impl ConsensusGate for TestGate {
             Command::V2(command) if matches!(command.mutation,
                 canaveral_domain::Mutation::SignIn { session_id, .. } if session_id == Uuid::from_u128(6_200)
             ) || matches!(command.mutation, canaveral_domain::Mutation::RenewProtectedExecution { .. })
+              || matches!(&command.mutation, canaveral_domain::Mutation::Tunnel { command } if command.internal())
         )
     }
 
@@ -699,6 +723,13 @@ impl ConsensusGate for TestGate {
                 | canaveral_domain::Mutation::AdvanceClock { .. }
         ) {
             assert_eq!(outcome, &Outcome::V1(canaveral_domain::Applied::Empty));
+        } else if matches!(body.mutation, canaveral_domain::Mutation::Tunnel { .. }) {
+            assert_eq!(
+                outcome,
+                &Outcome::V1(canaveral_domain::Applied::Rejected(
+                    canaveral_domain::ErrorCode::IngressClaimStale,
+                ))
+            );
         } else if !matches!(
             body.mutation,
             canaveral_domain::Mutation::RenewProtectedExecution { .. }
@@ -4536,6 +4567,16 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
             CommandRules::FenceRemovedEphemerals,
         ),
         (
+            serde_json::json!({"service_steps": {"command": bare}}),
+            None,
+            CommandRules::ServiceSteps,
+        ),
+        (
+            serde_json::json!({"service_steps": {"forwarded_by": peer_value, "command": bare}}),
+            Some(peer),
+            CommandRules::ServiceSteps,
+        ),
+        (
             serde_json::json!({"paused_settings": {"command": bare}}),
             None,
             CommandRules::PausedSettings,
@@ -4554,6 +4595,16 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
             serde_json::json!({"priority_preemption": {"forwarded_by": peer_value, "command": bare}}),
             Some(peer),
             CommandRules::PriorityPreemption,
+        ),
+        (
+            serde_json::json!({"service_rollouts": {"command": bare}}),
+            None,
+            CommandRules::ServiceRollouts,
+        ),
+        (
+            serde_json::json!({"service_rollouts": {"forwarded_by": peer_value, "command": bare}}),
+            Some(peer),
+            CommandRules::ServiceRollouts,
         ),
         (
             serde_json::json!({"service_history": {"command": bare}}),
@@ -5787,6 +5838,13 @@ async fn deferred_vote_returns_a_higher_same_term_leader() {
 pub(super) struct Pause {
     entered: Arc<tokio::sync::Notify>,
     resume: Arc<tokio::sync::Notify>,
+}
+
+impl Pause {
+    pub(super) fn block(self) {
+        self.entered.notify_one();
+        tokio::runtime::Handle::current().block_on(self.resume.notified());
+    }
 }
 
 pub(super) async fn pause(slot: &StateLock<Option<Pause>>) {
@@ -7048,41 +7106,23 @@ async fn uncommitted_membership_fork_never_yields_trust_evidence() {
 
 #[tokio::test(start_paused = true)]
 async fn abort_releases_a_stalled_membership_intent() {
-    let group = Group::start_group(246, 1, GateMode::Test, true).await;
+    let group = Group::start_config(246, 3, 2, GateMode::Test, true).await;
     let leader = group.node(0);
     let revision = leader.view().await.unwrap().committed.revision.unwrap();
-    let peer = Peer {
-        identity: PeerIdentity {
-            node_id: Uuid::from_u128(350),
-            ..group.identities[0]
-        },
-        addresses: Vec::new(),
-    };
-    let grant = MembershipIntent {
-        operation_id: Uuid::from_u128(600),
-        expected_revision: revision,
-        change: MembershipChange::AddLearner {
-            peer: peer.clone(),
-            ca: control_ca(1),
-            leaf_spki: Some(fresh_leaf_pin()),
-            endpoints: Vec::new(),
-        },
-    };
-    leader.prepare_membership(grant.clone()).await.unwrap();
-    leader
-        .apply_membership(grant.operation_id, revision)
-        .await
-        .unwrap();
-    let revision = leader.view().await.unwrap().committed.revision.unwrap();
+    let peer = group.peer(2);
     let promotion = MembershipIntent {
         operation_id: Uuid::from_u128(601),
         expected_revision: revision,
         change: MembershipChange::Transition {
-            voters: BTreeSet::from([group.id(0), peer.identity.node_id]),
+            voters: group.ids(&[0, 1, 2]),
             departing: Default::default(),
         },
     };
     let prepared = leader.prepare_membership(promotion.clone()).await.unwrap();
+    // Prepare saw a compatible voter. Lose its progress response before
+    // applying so that this already committed intent can still be aborted.
+    group.network.cut(group.id(0), group.id(2), true);
+    group.network.cut(group.id(2), group.id(0), true);
     assert_eq!(
         leader
             .apply_membership(promotion.operation_id, revision)
@@ -7115,6 +7155,8 @@ async fn abort_releases_a_stalled_membership_intent() {
             .await,
         Ok(receipt)
     );
+    group.network.cut(group.id(0), group.id(2), false);
+    group.network.cut(group.id(2), group.id(0), false);
     let removal = MembershipIntent {
         operation_id: Uuid::from_u128(602),
         expected_revision: revision,
@@ -14413,5 +14455,58 @@ async fn protected_renewal_across_a_leader_change_applies_at_most_once() {
         .unwrap();
     assert_ne!(reply.data, Some(Applied::Empty.into()));
     assert_eq!(protected_ledger_last(restored).await, once);
+    group.close().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn tunnel_effect_commands_require_the_current_consensus_leader() {
+    use canaveral_domain::{
+        tunnel::{TunnelEffect, TunnelMutation},
+        Actor, Applied, CommandV2, ErrorCode, Mutation,
+    };
+    let mut group = Group::start(review_seed(621), 3).await;
+    let stale = group.node(0).leader_command_authority().await.unwrap();
+    let command = Command::V2(CommandV2 {
+        actor: Actor::Internal,
+        at: 0,
+        if_match: None,
+        operation: None,
+        mutation: Mutation::Tunnel {
+            command: TunnelMutation::Begin {
+                expected_revision: 0,
+                effect: TunnelEffect::EnsureTunnel,
+                worker: Uuid::from_u128(621),
+            },
+        },
+    });
+    let outcome = Applied::Rejected(ErrorCode::IngressClaimStale).into();
+    assert_eq!(
+        group.node(0).propose(command.clone()).await.unwrap(),
+        rejected_leader_command()
+    );
+    assert_eq!(
+        group
+            .node(0)
+            .propose_leader_command(stale, command.clone())
+            .await
+            .unwrap()
+            .outcome,
+        outcome
+    );
+    group.stop(0).await;
+    let leader = group.node(group.leader(0).await);
+    assert!(leader
+        .propose_leader_command(stale, command.clone())
+        .await
+        .is_err());
+    let current = leader.leader_command_authority().await.unwrap();
+    assert_eq!(
+        leader
+            .propose_leader_command(current, command)
+            .await
+            .unwrap()
+            .outcome,
+        outcome
+    );
     group.close().await;
 }

@@ -27,6 +27,8 @@ canaveral-sdk = { path = "../../sdk/rust", features = ["local-port", "stored-cre
 serde_json = "1"
 # The type of a picture that GPUI draws, and how one arrives. GPUI brings this version.
 image = { version = "0.25", default-features = false, features = ["png"] }
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
+icu_properties = { version = "2", default-features = false, features = ["compiled_data"] }
 # Formats the local times of log lines. GPUI brings this version too.
 jiff = "0.2"
 # Checks the signature and the digest of an update. The SDK's TLS uses it too.
@@ -55,6 +57,8 @@ canaveral-sdk = { path = "../../sdk/rust", features = ["stored-credentials", "te
 gpui-kit = { version = "~1.0", features = ["test-support"] }
 # The images of `examples/snapshot`. GPUI returns this version.
 image = { version = "0.25", default-features = false, features = ["png"] }
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
+icu_properties = { version = "2", default-features = false, features = ["compiled_data"] }
 
 [[test]]
 name = "snapshot"

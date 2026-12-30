@@ -203,7 +203,7 @@ impl MemberState {
 
     /// This member once for each voter, with only that voter's addresses, in
     /// the order it contacts them.
-    fn for_each_voter(&self) -> Vec<Self> {
+    pub(super) fn for_each_voter(&self) -> Vec<Self> {
         let voter = |address: &SocketAddr| {
             let known = &self.checkpoint.as_ref()?.endpoints;
             known
@@ -889,9 +889,10 @@ async fn verify_update(
 fn tells(failure: &Failure) -> u8 {
     match failure {
         Failure::Api(_) => 0,
-        Failure::Local(CONTROL_ENDPOINT_UNREACHABLE) => 1,
-        Failure::Local(CONTROL_TLS_INCOMPLETE) | Failure::Network => 2,
-        _ => 3,
+        Failure::Local(canaverald::CONTAINER_RENEWAL_DISABLED) => 1,
+        Failure::Local(CONTROL_ENDPOINT_UNREACHABLE) => 2,
+        Failure::Local(CONTROL_TLS_INCOMPLETE) | Failure::Network => 3,
+        _ => 4,
     }
 }
 
@@ -910,14 +911,14 @@ where
 
 /// How long a voter may take to answer a read before the next one is asked as
 /// well. A name in a container waits for that read.
-const NEXT_VOTER: Duration = Duration::from_millis(300);
+pub(super) const NEXT_VOTER: Duration = Duration::from_millis(300);
 /// An early report waits this long after the last one. Control refuses two
 /// within five seconds, by the clock of whichever voter receives them.
 const REPORT_SPACING: Duration = Duration::from_secs(6);
 
 /// Like [`any_voter`], but also asks the next voter once one takes longer than
 /// `patience`, and takes the first answer.
-async fn first_voter<'a, V, T, F>(
+pub(super) async fn first_voter<'a, V, T, F>(
     voters: &'a [V],
     patience: Duration,
     mut ask: impl FnMut(&'a V) -> F,
@@ -2191,6 +2192,10 @@ pub(super) async fn contact_ingress(
         ingress::Request::Certificate { listener, .. } => Some(listener),
         _ => None,
     };
+    let capability_controller = match request {
+        ingress::Request::TunnelCapability { controller, .. } => Some(controller),
+        _ => None,
+    };
 
     let anchor = state.checkpoint.as_ref().ok_or_else(crypto_error)?;
     let voters = state.for_each_voter();
@@ -2209,6 +2214,9 @@ pub(super) async fn contact_ingress(
                 &voter.authorities,
                 Some(anchor),
             )?;
+            if capability_controller.is_some_and(|controller| controller != serving) {
+                return Err(Failure::Api(ErrorCode::Unavailable));
+            }
             match ingress::exchange(&mut stream, request).await? {
                 Reply::Rejected { code } => Err(Failure::Api(code)),
                 Reply::IngressV1 { reply }
@@ -2467,10 +2475,10 @@ pub(super) async fn report_system(
 
 /// Connect to control with this node's certificate, for work beside the
 /// daemon's own that reads the enrolment from disk.
-#[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
 pub(super) async fn connect_as(
     state: &MemberState,
     expected: SubjectId,
+    endpoints: &[SocketAddr],
 ) -> Result<tokio_rustls::client::TlsStream<TcpStream>, Failure> {
     let (subject, key) = state.local_identity()?;
     if subject != expected {
@@ -2479,12 +2487,7 @@ pub(super) async fn connect_as(
     let Phase::Active { certificate } = &state.phase else {
         return Err(crypto_error());
     };
-    let stream = connect(
-        &state.endpoints,
-        &state.authorities,
-        Some((&key, certificate)),
-    )
-    .await?;
+    let stream = connect(endpoints, &state.authorities, Some((&key, certificate))).await?;
     pinned_voter(
         &stream,
         state.installation_id,
@@ -2871,16 +2874,24 @@ where
     let per_endpoint = DEADLINE / count;
     tokio::time::timeout(DEADLINE, async {
         let mut uncertain = Failure::Network;
+        let mut renewal_refused = false;
         for &endpoint in endpoints {
             match tokio::time::timeout(per_endpoint, exchange(endpoint)).await {
                 Err(_) => uncertain = Failure::Network,
                 Ok(Err(failure @ (Failure::Network | Failure::Api(ErrorCode::Unavailable)))) => {
                     uncertain = failure;
                 }
+                Ok(Err(Failure::Local(canaverald::CONTAINER_RENEWAL_DISABLED))) => {
+                    renewal_refused = true
+                }
                 Ok(outcome) => return outcome,
             }
         }
-        Err(uncertain)
+        if renewal_refused {
+            Err(local(canaverald::CONTAINER_RENEWAL_DISABLED))
+        } else {
+            Err(uncertain)
+        }
     })
     .await
     .map_err(|_| Failure::Network)?
@@ -3417,6 +3428,12 @@ async fn exchange_placement(
             Reply::PlacementV1 {
                 reply: reply @ placement::Reply::Reported { .. },
             } if report => Ok(reply),
+            Reply::RenewalRefused {
+                reason: renewal::Refused::Disabled,
+                ..
+            } if claim.is_some() || vm.is_some() => {
+                Err(local(canaverald::CONTAINER_RENEWAL_DISABLED))
+            }
             Reply::Rejected { code } => Err(Failure::Api(code)),
             _ => Err(crypto_error()),
         }
@@ -3810,7 +3827,7 @@ mod tests {
             attempted.borrow_mut().push(address);
             async move {
                 match address.port() {
-                    1001 => Err(Failure::Api(ErrorCode::Unavailable)),
+                    1001 => Err(local(canaverald::CONTAINER_RENEWAL_DISABLED)),
                     1002 => std::future::pending().await,
                     _ => Ok(address),
                 }

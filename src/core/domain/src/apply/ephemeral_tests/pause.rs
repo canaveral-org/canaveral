@@ -687,6 +687,53 @@ fn paused_settings_extend_existing_deadlines_and_apply_shorter_times_to_new_paus
 }
 
 #[test]
+fn paused_reports_keep_their_retention_rule_when_service_rollouts_are_available() {
+    use crate::settings::{SettingsPlace, PAUSED_MICROVM_RETENTION};
+
+    let day = 86_400;
+    for (rules, retention_days) in [
+        (CommandRules::ServiceSteps, 14),
+        (CommandRules::PausedSettings, 1),
+        (CommandRules::CURRENT, 1),
+    ] {
+        let mut world = World::new();
+        world.setting(
+            world.operator,
+            SettingsPlace::Cluster,
+            1,
+            &PAUSED_MICROVM_RETENTION,
+            Some(1),
+            None,
+        );
+        world.ready(1, size(100, 100));
+        state(world.pause(world.owner, 1), EphemeralState::Pausing);
+        let at = now(&world.tx);
+        let report = command(
+            HOST_ACTOR,
+            world.op + 1,
+            None,
+            Mutation::PausedEphemeral {
+                project: PROJECT,
+                request_id: id(1),
+                generation: world.request(1).generation,
+                lease_id: world.lease(1).id,
+                files_missing: false,
+            },
+        );
+        apply_under(&mut world.tx, Command::V2(report), rules).unwrap();
+        assert_eq!(world.request(1).state, EphemeralState::Paused);
+        assert_eq!(
+            world.lease(1).kept_until,
+            issuer_deadline(at, retention_days * day)
+        );
+        assert_eq!(
+            world.lease(1).paused_since,
+            (retention_days == 1).then_some(at)
+        );
+    }
+}
+
+#[test]
 fn a_machine_disk_setting_governs_new_pauses_without_dropping_existing_files() {
     use crate::settings::{SettingLimits, SettingsPlace, PAUSED_MICROVM_DISK_BUDGET};
 

@@ -183,7 +183,7 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
             std::slice::from_ref(node_id),
         ),
         // Network describes these through `network::access` above.
-        ClaimHostname { .. } | VerifyHostname { .. } | WithdrawHostname { .. } => {
+        Tunnel { .. } | ClaimHostname { .. } | VerifyHostname { .. } | WithdrawHostname { .. } => {
             return Err(StoreError::Corrupt.into())
         }
         AuthorizeHostnameServing { route, .. } => {
@@ -796,6 +796,43 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
         }
         SignIn { session_id, .. } => (route(OperationId::SignIn), Target::Public, &[session_id]),
         SignOut => (route(OperationId::SignOut), Target::Public, &[]),
+        BindClientDevice { proof, .. } => (
+            route(OperationId::BindClientDevice),
+            Target::Public,
+            &[proof.id],
+        ),
+        RemoveClientDevice {
+            account_id: Some(account),
+            device_id,
+        } => (
+            route(OperationId::RemoveAccountClientDevice),
+            Target::Public,
+            &[account, device_id],
+        ),
+        RemoveClientDevice {
+            account_id: None,
+            device_id,
+        } => (
+            route(OperationId::RemoveClientDevice),
+            Target::Public,
+            &[device_id],
+        ),
+        RecordClientHistory { .. } => {
+            return Ok(Access {
+                action: Action::Internal,
+                target: Target::Public,
+                method: None,
+                path: String::new(),
+            })
+        }
+        UseClientDevice { .. } => {
+            return Ok(Access {
+                action: route(OperationId::GetMe).action(),
+                target: Target::Public,
+                method: None,
+                path: String::new(),
+            })
+        }
     };
     let action = if route == operation::route(OperationId::SignIn) {
         Action::Internal
@@ -839,6 +876,7 @@ pub(super) fn prepare_under(
             time,
             action,
             secret_files,
+            service_steps,
         } => container::placement::prepare(
             reader,
             &environment::Quota,
@@ -846,6 +884,7 @@ pub(super) fn prepare_under(
             identity,
             command,
             *secret_files,
+            *service_steps,
             *controller,
             *time,
             action,
@@ -1070,6 +1109,12 @@ pub(super) fn prepare_under(
         | Mutation::SignOut
         | Mutation::EditMe { .. }
         | Mutation::ChangePassword { .. } => identity::session::prepare(reader, identity, command),
+        Mutation::BindClientDevice { .. }
+        | Mutation::UseClientDevice { .. }
+        | Mutation::RemoveClientDevice { .. } => {
+            identity::client_devices::prepare(reader, identity, command)
+        }
+        Mutation::RecordClientHistory { .. } => identity::client_history::prepare(reader, command),
         Mutation::InviteOperator { .. } | Mutation::RemoveOperator { .. } => {
             identity::operator::prepare(reader, identity, command)
         }

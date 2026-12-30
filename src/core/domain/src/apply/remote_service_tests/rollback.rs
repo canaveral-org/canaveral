@@ -1,6 +1,6 @@
 //! A service keeps the settings that an edit replaced and can go back to them.
 
-use super::stop::{drive, edit, report, running, start, stop, work};
+use super::stop::{drive, edit, report, runnable, running, start, stop, work};
 use super::*;
 use crate::{ServiceChange, ServiceChangeActor, ServiceVersions, MAX_SERVICE_VERSIONS};
 
@@ -96,15 +96,23 @@ fn a_bad_release_goes_back_to_the_settings_and_images_that_worked() {
         Some(ServiceChangeActor::Person { .. })
     ));
 
-    // The registry is never asked again: `drive` fails if control wants to.
     let back = resource_reply(go_back(&mut tx, owner, object, 60, 1));
     assert_eq!((back.generation, &back.spec), (3, &good));
     assert_eq!(pinned(&tx, object), Some(images()));
     assert_eq!(generations(&tx, owner, object), [2, 1]);
     drive(&mut tx, object);
+    assert_eq!([0, 1, 2].map(|replica| work(&tx, object, replica)), works);
+    assert!(works.iter().all(|&work| runnable(&tx, work)));
+    assert!(versions(&tx, owner, object).change.was_ready);
+
+    // The registry is never asked again: `drive` fails if control wants to.
+    stop(&mut tx, owner, object, 61);
+    drive(&mut tx, object);
     for ended in works {
         report(&mut tx, ended, 3, RemoteResult::Absent);
     }
+    drive(&mut tx, object);
+    start(&mut tx, owner, object, 62);
     drive(&mut tx, object);
     // They ended together, so the hosts first remove the project's network.
     for host in [HOST, SECOND] {
@@ -113,7 +121,7 @@ fn a_bad_release_goes_back_to_the_settings_and_images_that_worked() {
     drive(&mut tx, object);
     for replica in 0..3 {
         let work = work(&tx, object, replica);
-        assert_eq!(work.permit.generation, 3);
+        assert_eq!(work.permit.generation, 3, "a stop makes no version");
         report(&mut tx, work, 1, RemoteResult::Accepted);
         report(&mut tx, work, 2, RemoteResult::Started);
     }

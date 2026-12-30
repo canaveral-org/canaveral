@@ -231,7 +231,9 @@ pub(crate) const LEGACY_FOREIGN_WRITES: &[ForeignWrite] = &[
 pub(crate) fn key_owner(key: &RecordKey) -> Owner {
     use RecordKey as K;
     match key {
-        K::HostnameLimits
+        K::TunnelState
+        | K::TunnelPlatform(_)
+        | K::HostnameLimits
         | K::SharedWebListeners(_)
         | K::SharedWebPort(_)
         | K::HostnameClaim(_)
@@ -295,9 +297,11 @@ pub(crate) fn key_owner(key: &RecordKey) -> Owner {
         | K::VolumeOperationSequence(_)
         | K::VolumeSnapshotData(_)
         | K::VolumeSnapshotActive(_) => Owner::Storage,
-        K::RemoteProgress(..) | K::ServiceHealth(_) | K::ServiceMoves(_) | K::ServiceHistory(_) => {
-            Owner::Container
-        }
+        K::RemoteProgress(..)
+        | K::ServiceHealth(_)
+        | K::ServiceMoves(_)
+        | K::ServiceHistory(_)
+        | K::ServiceRollout(_) => Owner::Container,
         K::CapacityLedger(_)
         | K::AssignmentNode(_)
         | K::PermanentUsage(_)
@@ -359,6 +363,10 @@ pub(crate) fn key_owner(key: &RecordKey) -> Owner {
         | K::OrganisationRevision(_)
         | K::Session(_)
         | K::SessionId(..)
+        | K::ClientDevices(_)
+        | K::ClientDeviceBinding(..)
+        | K::ClientHistoryIndex(_)
+        | K::ClientHistoryRow(..)
         | K::SessionCutoff(_)
         | K::BootstrapSetup
         | K::ProjectKey(_)
@@ -373,7 +381,9 @@ pub(crate) fn key_owner(key: &RecordKey) -> Owner {
         | K::ProtectedHostFailover
         | K::PruneQueue(_)
         | K::SchedulerMaintenance
-        | K::SchedulerPruneQueue(_) => Owner::Foundation,
+        | K::SchedulerPruneQueue(_)
+        | K::ClientHistoryMaintenance
+        | K::ClientHistoryPruneQueue(_) => Owner::Foundation,
     }
 }
 
@@ -451,7 +461,8 @@ fn by_kind(object: &Object) -> Owner {
 pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
     use Mutation as M;
     match mutation {
-        M::SetHostnameLimits { .. }
+        M::Tunnel { .. }
+        | M::SetHostnameLimits { .. }
         | M::SetSharedWebListeners { .. }
         | M::ClaimHostname { .. }
         | M::VerifyHostname { .. }
@@ -597,6 +608,10 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::AcceptSetup { .. }
         | M::SignIn { .. }
         | M::SignOut
+        | M::BindClientDevice { .. }
+        | M::UseClientDevice { .. }
+        | M::RemoveClientDevice { .. }
+        | M::RecordClientHistory { .. }
         | M::PlaceCanvasBlocks { .. }
         | M::RefreshOperatorSetup { .. }
         | M::IssueLeaseKey { .. } => Owner::Identity,

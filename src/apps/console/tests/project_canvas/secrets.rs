@@ -84,6 +84,8 @@ async fn a_new_value_from_a_service_is_known_on_the_canvas_at_once(cx: &mut Test
     let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
     shop.answer_panel(&fixture, 0);
     choose(cx, window, &screen, web());
+    fixture.answer_databases();
+    click(cx, window, "Variables");
     let mut give = |cx: &mut TestAppContext, version: u64| {
         spoken(cx, window);
         cx.update_window(window, |_, window, cx| window.input("made up value", cx))

@@ -11,12 +11,14 @@
 //! [`progress`] and [`health`]. The keys and encodings are the stored ones,
 //! so rows and snapshots are unchanged.
 
+pub(in crate::apply) mod change;
 pub(in crate::apply) mod history;
 pub(in crate::apply) mod images;
 pub(in crate::apply) mod moves;
 pub(in crate::apply) mod placement;
 pub(in crate::apply) mod readiness;
 pub(in crate::apply) mod restart;
+pub(in crate::apply) mod rollout;
 
 use crate::apply::scope::{OwnedKey, Owner, OwnerView, Staged};
 use crate::apply::*;
@@ -60,6 +62,7 @@ container_value!(u16 => ServiceReplicaSpan);
 container_value!(RemoteProgress => RemoteProgress);
 container_value!(ServiceHistory => ServiceHistory);
 container_value!(ServiceMoves => ServiceMoves);
+container_value!(ServiceRollout => ServiceRollout);
 
 impl ContainerValue for Health {
     fn decode(record: Record) -> StorageResult<Self> {
@@ -154,6 +157,10 @@ container_key!(
 container_key!(
     /// The extra copies and withdrawn slots of a service on the move.
     MovesKey(object: Object) => ServiceMoves, ServiceMoves
+);
+container_key!(
+    /// The slots of a service that still run earlier settings.
+    RolloutKey(object: Object) => ServiceRollout, ServiceRollout
 );
 
 /// Container's typed read and staging port for one service's by-kind
@@ -262,6 +269,21 @@ impl ServiceView {
         let value = (moves != ServiceMoves::default()).then_some(moves);
         Staged::new(MovesKey(self.object), value)
     }
+
+    /// The slots that still run earlier settings.
+    pub(in crate::apply) fn rollout(self, view: &OwnerView<'_>) -> StorageResult<ServiceRollout> {
+        Ok(view
+            .get(&RolloutKey(self.object))?
+            .flatten()
+            .unwrap_or_default())
+    }
+
+    /// Stages which slots still run earlier settings; an empty value prunes
+    /// the row.
+    pub(in crate::apply) fn stage_rollout(self, rollout: ServiceRollout) -> Staged {
+        let value = (rollout != ServiceRollout::default()).then_some(rollout);
+        Staged::new(RolloutKey(self.object), value)
+    }
 }
 
 /// One replica slot's remote placement progress. Container owns it for
@@ -340,6 +362,8 @@ mod tests {
             standins: BTreeMap::from([(
                 31,
                 StandIn {
+                    replaces: None,
+                    yielded: None,
                     home: 1,
                     generation: 2,
                     reason: MoveReason::Drain,
@@ -347,6 +371,7 @@ mod tests {
                 },
             )]),
             withdrawn: BTreeMap::new(),
+            trials: BTreeMap::new(),
         };
         let writes = [
             view.runs(None),

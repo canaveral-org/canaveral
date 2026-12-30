@@ -57,7 +57,7 @@ fn lab_settings() -> (ResolvedServe, SocketAddr) {
     );
     assert_eq!(address.port(), 7444);
     let resolved = ResolvedServe::resolve(Settings::default(), config, paths).unwrap();
-    assert!(resolved.control && !resolved.host && resolved.ordinary_renewal.enabled());
+    assert!(resolved.control && !resolved.host && resolved.ordinary_renewal == Some(true));
     assert_eq!(resolved.state, Path::new("/var/lib/canaveral-core"));
     assert_eq!(resolved.runtime, Path::new("/run/canaveral-core"));
     let owner = rustix::process::geteuid().as_raw();

@@ -1219,3 +1219,39 @@ fn the_scheduler_keeps_default_app_database_and_vm_reservations() {
         ledger
     );
 }
+
+#[test]
+fn an_extra_copy_of_a_change_waits_for_a_higher_priority_app() {
+    let mut cluster = moves::Cluster::new(&[HOST], 2);
+    let first = cluster.service();
+    let project = first.collection.project().unwrap();
+    let second = second_app(&mut cluster.tx, cluster.owner, first, 16);
+    pin(&mut cluster.tx, second);
+    // Both apps need the last 32 millicores on the host.
+    budget(&mut cluster.tx, 96);
+    let chosen = choose(project, LevelKind::App, first.id, Some(LOW));
+    assert_eq!(cluster.command(cluster.owner, None, chosen), Applied::Empty);
+    let edited = resource_reply(cluster.edit(serde_json::json!({"name": "new-settings"})));
+    cluster.step(RemotePlacement::ResolveImages {
+        object: first,
+        generation: edited.generation,
+        images: Some(images()),
+        failure: None,
+    });
+    let next = cluster.next_move(first).unwrap();
+    assert!(matches!(next, ServiceMove::StartNew { .. }));
+    cluster.step(RemotePlacement::Move {
+        object: first,
+        next,
+    });
+    let replica = *cluster.moves().standins.keys().next().unwrap();
+    let turn = QueryKind::PlacementTurn {
+        object: first,
+        replica,
+        time: SAMPLE,
+        observed_at: AT,
+        tried: Vec::new(),
+    };
+    let next = read_as(&cluster.tx, Actor::Node(CONTROL), turn).unwrap();
+    assert_eq!(next, View::PlacementTurn(Some((second, 0))));
+}

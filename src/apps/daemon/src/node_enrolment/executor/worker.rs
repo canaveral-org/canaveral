@@ -297,6 +297,7 @@ const RATE_LIMIT_PAUSE: Duration = Duration::from_millis(500);
 struct Host {
     state_dir: PathBuf,
     config: PathBuf,
+    status_directory: Option<PathBuf>,
     identity: member::host_trust::Identity,
     offers: Arc<Offers>,
     queue: Queue,
@@ -865,6 +866,11 @@ impl Worker {
         let host = Host {
             state_dir: self.state_dir,
             config: self.config,
+            status_directory: self
+                .socket
+                .as_deref()
+                .and_then(Path::parent)
+                .map(Path::to_path_buf),
             identity,
             offers: Arc::new(Offers {
                 served,
@@ -1899,13 +1905,25 @@ impl Host {
                 ))
             })
             .inspect_err(|error| {
+                let disabled = matches!(
+                    error,
+                    Failure::Local(canaverald::CONTAINER_RENEWAL_DISABLED)
+                );
+                if let Some(directory) = self.status_directory.as_deref().filter(|_| disabled) {
+                    crate::local_status::report_executor_renewal_refusal(directory);
+                }
                 let field = match error {
                     Failure::Api(ErrorCode::InvalidRequest) => "admission",
                     Failure::Api(ErrorCode::PermanentReportAuthority) => "claim.work",
                     _ => "",
                 };
                 tracing::warn!(
-                    condition = "host_executor_execution_held",
+                    condition = if disabled {
+                        "ordinary_renewal_disabled"
+                    } else {
+                        "host_executor_execution_held"
+                    },
+                    service = %work.object.id,
                     request = "authorize",
                     path = "placement_v1/authorize",
                     field,

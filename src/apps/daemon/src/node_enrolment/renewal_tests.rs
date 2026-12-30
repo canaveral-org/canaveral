@@ -125,6 +125,30 @@ pub(in crate::node_enrolment) async fn heartbeat_tls() -> HeartbeatTls {
     }
 }
 
+/// A second TLS identity for a simulator line fixture. The line protocol is
+/// scripted by the test, so this listener only needs to identify itself.
+pub(in crate::node_enrolment) fn add_line_voter(
+    checkpoint: &mut Checkpoint,
+    address: SocketAddr,
+) -> (Uuid, tokio_rustls::TlsAcceptor) {
+    let node = NodeActor {
+        node_id: Uuid::new_v4(),
+        incarnation: 1,
+    };
+    let ca = Authority::generate(node, checkpoint.installation_id).unwrap();
+    let config = rustls::ServerConfig::builder_with_provider(provider())
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .unwrap()
+        .with_no_client_auth()
+        .with_cert_resolver(Arc::new(rustls::sign::SingleCertAndKey::from(
+            ca.server_key().unwrap(),
+        )));
+    checkpoint.voter_sets[0].insert(node.node_id);
+    checkpoint.authorities.insert(node.node_id, ca.certificate);
+    checkpoint.endpoints.insert(node.node_id, vec![address]);
+    (node.node_id, Arc::new(config).into())
+}
+
 impl RenewalFixture {
     async fn start() -> Self {
         Self::start_with_compaction(CompactionOptions::default()).await
@@ -2322,6 +2346,7 @@ async fn ingress_snapshot_uses_authenticated_ingress_node_over_mtls() {
                     observations: IngressObservations::default(),
                     challenge_ack: None,
                     serves_https: false,
+                    connector_ready: None,
                 },
             )
             .await

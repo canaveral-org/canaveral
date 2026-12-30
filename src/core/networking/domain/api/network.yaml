@@ -885,8 +885,401 @@ paths:
         "429": {$ref: '#/components/responses/Problem429'}
         "500": {$ref: '#/components/responses/Problem500'}
         "503": {$ref: '#/components/responses/Problem503'}
+  /installation/tunnel:
+    get:
+      operationId: getTunnel
+      x-domain-binding: "QueryKind::Tunnel(Operator)"
+      summary: Read the tunnel provider, delegated names and status
+      description: Visitor HTTPS ends at the provider, which can read the traffic.
+      x-authorization:
+        - action: configure_ingress
+          actors: [operator]
+          scope: installation
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ManagedTunnelStatus"}
+        "400": {$ref: "#/components/responses/Problem400"}
+        "401": {$ref: "#/components/responses/Problem401"}
+        "403": {$ref: "#/components/responses/Problem403"}
+        "404": {$ref: "#/components/responses/Problem404"}
+        "405": {$ref: "#/components/responses/Problem405"}
+        "408": {$ref: "#/components/responses/Problem408"}
+        "409": {$ref: "#/components/responses/Problem409"}
+        "410": {$ref: "#/components/responses/Problem410"}
+        "412": {$ref: "#/components/responses/Problem412"}
+        "413": {$ref: "#/components/responses/Problem413"}
+        "415": {$ref: "#/components/responses/Problem415"}
+        "428": {$ref: "#/components/responses/Problem428"}
+        "429": {$ref: "#/components/responses/Problem429"}
+        "500": {$ref: "#/components/responses/Problem500"}
+        "503": {$ref: "#/components/responses/Problem503"}
+    put:
+      operationId: configureTunnel
+      x-domain-binding: "Mutation::Tunnel"
+      summary: Configure the Cloudflare Tunnel provider or replace its API token
+      description: Visitor HTTPS ends at the provider, which can read the traffic.
+      x-authorization:
+        - action: configure_ingress
+          actors: [operator]
+          scope: installation
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - {$ref: "#/components/parameters/OperationId"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ConfigureTunnelInput"}
+      responses:
+        "204": {description: Accepted}
+        "400": {$ref: "#/components/responses/Problem400"}
+        "401": {$ref: "#/components/responses/Problem401"}
+        "403": {$ref: "#/components/responses/Problem403"}
+        "404": {$ref: "#/components/responses/Problem404"}
+        "405": {$ref: "#/components/responses/Problem405"}
+        "408": {$ref: "#/components/responses/Problem408"}
+        "409": {$ref: "#/components/responses/Problem409"}
+        "410": {$ref: "#/components/responses/Problem410"}
+        "412": {$ref: "#/components/responses/Problem412"}
+        "413": {$ref: "#/components/responses/Problem413"}
+        "415": {$ref: "#/components/responses/Problem415"}
+        "428": {$ref: "#/components/responses/Problem428"}
+        "429": {$ref: "#/components/responses/Problem429"}
+        "500": {$ref: "#/components/responses/Problem500"}
+        "503": {$ref: "#/components/responses/Problem503"}
+    delete:
+      operationId: removeTunnelProvider
+      x-domain-binding: "Mutation::Tunnel"
+      summary: Remove a tunnel provider
+      x-authorization:
+        - action: configure_ingress
+          actors: [operator]
+          scope: installation
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - {$ref: "#/components/parameters/OperationId"}
+        - {$ref: "#/components/parameters/IfMatch"}
+        - name: leaveProviderRecords
+          in: query
+          required: false
+          description: Stop publishing locally and give up ownership of provider resources without deleting them.
+          schema: {type: boolean}
+      responses:
+        "200":
+          description: Provider resources that can remain
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AbandonedTunnel"}
+        "204": {description: Accepted}
+        "400": {$ref: "#/components/responses/Problem400"}
+        "401": {$ref: "#/components/responses/Problem401"}
+        "403": {$ref: "#/components/responses/Problem403"}
+        "404": {$ref: "#/components/responses/Problem404"}
+        "405": {$ref: "#/components/responses/Problem405"}
+        "408": {$ref: "#/components/responses/Problem408"}
+        "409": {$ref: "#/components/responses/Problem409"}
+        "410": {$ref: "#/components/responses/Problem410"}
+        "412": {$ref: "#/components/responses/Problem412"}
+        "413": {$ref: "#/components/responses/Problem413"}
+        "415": {$ref: "#/components/responses/Problem415"}
+        "428": {$ref: "#/components/responses/Problem428"}
+        "429": {$ref: "#/components/responses/Problem429"}
+        "500": {$ref: "#/components/responses/Problem500"}
+        "503": {$ref: "#/components/responses/Problem503"}
+  /installation/tunnel/delegations:
+    put:
+      operationId: setTunnelDelegation
+      x-domain-binding: "Mutation::Tunnel"
+      summary: Grant or revoke a tunnel hostname or suffix for a project
+      x-authorization:
+        - action: configure_ingress
+          actors: [operator]
+          scope: installation
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - {$ref: "#/components/parameters/OperationId"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/TunnelDelegationInput"}
+      responses:
+        "204": {description: Accepted}
+        "400": {$ref: "#/components/responses/Problem400"}
+        "401": {$ref: "#/components/responses/Problem401"}
+        "403": {$ref: "#/components/responses/Problem403"}
+        "404": {$ref: "#/components/responses/Problem404"}
+        "405": {$ref: "#/components/responses/Problem405"}
+        "408": {$ref: "#/components/responses/Problem408"}
+        "409": {$ref: "#/components/responses/Problem409"}
+        "410": {$ref: "#/components/responses/Problem410"}
+        "412": {$ref: "#/components/responses/Problem412"}
+        "413": {$ref: "#/components/responses/Problem413"}
+        "415": {$ref: "#/components/responses/Problem415"}
+        "428": {$ref: "#/components/responses/Problem428"}
+        "429": {$ref: "#/components/responses/Problem429"}
+        "500": {$ref: "#/components/responses/Problem500"}
+        "503": {$ref: "#/components/responses/Problem503"}
+  /organisations/{organisationId}/projects/{projectId}/routes/{resourceId}/tunnel:
+    parameters:
+      - {$ref: "#/components/parameters/organisationId"}
+      - {in: path, name: projectId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+      - {in: path, name: resourceId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+    get:
+      operationId: getTunneledHostname
+      x-domain-binding: "QueryKind::Tunnel(Publication)"
+      summary: Read the tunnel publication status of a route
+      description: Visitor HTTPS ends at the provider, which can read the traffic.
+      x-authorization:
+        - action: read_permanent
+          actors: [project_admin, project_key]
+          scope: project
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+        - projectKey: []
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ManagedTunnelStatus"}
+          headers:
+            ETag:
+              required: true
+              description: Publication claim generation.
+              schema: {type: string, pattern: '^"[1-9][0-9]*"$'}
+        "400": {$ref: "#/components/responses/Problem400"}
+        "401": {$ref: "#/components/responses/Problem401"}
+        "403": {$ref: "#/components/responses/Problem403"}
+        "404": {$ref: "#/components/responses/Problem404"}
+        "405": {$ref: "#/components/responses/Problem405"}
+        "408": {$ref: "#/components/responses/Problem408"}
+        "409": {$ref: "#/components/responses/Problem409"}
+        "410": {$ref: "#/components/responses/Problem410"}
+        "412": {$ref: "#/components/responses/Problem412"}
+        "413": {$ref: "#/components/responses/Problem413"}
+        "415": {$ref: "#/components/responses/Problem415"}
+        "428": {$ref: "#/components/responses/Problem428"}
+        "429": {$ref: "#/components/responses/Problem429"}
+        "500": {$ref: "#/components/responses/Problem500"}
+        "503": {$ref: "#/components/responses/Problem503"}
+    put:
+      operationId: publishTunneledHostname
+      x-domain-binding: "Mutation::Tunnel"
+      summary: Publish a public HTTPS route through the tunnel
+      description: Visitor HTTPS ends at the provider, which can read the traffic.
+      x-authorization:
+        - action: publish_ingress
+          actors: [project_admin]
+          scope: project
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - {$ref: "#/components/parameters/OperationId"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/PublishTunneledHostnameInput"}
+      responses:
+        "204": {description: Accepted}
+        "400": {$ref: "#/components/responses/Problem400"}
+        "401": {$ref: "#/components/responses/Problem401"}
+        "403": {$ref: "#/components/responses/Problem403"}
+        "404": {$ref: "#/components/responses/Problem404"}
+        "405": {$ref: "#/components/responses/Problem405"}
+        "408": {$ref: "#/components/responses/Problem408"}
+        "409": {$ref: "#/components/responses/Problem409"}
+        "410": {$ref: "#/components/responses/Problem410"}
+        "412": {$ref: "#/components/responses/Problem412"}
+        "413": {$ref: "#/components/responses/Problem413"}
+        "415": {$ref: "#/components/responses/Problem415"}
+        "428": {$ref: "#/components/responses/Problem428"}
+        "429": {$ref: "#/components/responses/Problem429"}
+        "500": {$ref: "#/components/responses/Problem500"}
+        "503": {$ref: "#/components/responses/Problem503"}
+    delete:
+      operationId: withdrawTunneledHostname
+      x-domain-binding: "Mutation::Tunnel"
+      summary: Withdraw the tunnel publication of a route
+      x-authorization:
+        - action: publish_ingress
+          actors: [project_admin]
+          scope: project
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - {$ref: "#/components/parameters/OperationId"}
+        - {$ref: "#/components/parameters/IfMatch"}
+      responses:
+        "204": {description: Accepted}
+        "400": {$ref: "#/components/responses/Problem400"}
+        "401": {$ref: "#/components/responses/Problem401"}
+        "403": {$ref: "#/components/responses/Problem403"}
+        "404": {$ref: "#/components/responses/Problem404"}
+        "405": {$ref: "#/components/responses/Problem405"}
+        "408": {$ref: "#/components/responses/Problem408"}
+        "409": {$ref: "#/components/responses/Problem409"}
+        "410": {$ref: "#/components/responses/Problem410"}
+        "412": {$ref: "#/components/responses/Problem412"}
+        "413": {$ref: "#/components/responses/Problem413"}
+        "415": {$ref: "#/components/responses/Problem415"}
+        "428": {$ref: "#/components/responses/Problem428"}
+        "429": {$ref: "#/components/responses/Problem429"}
+        "500": {$ref: "#/components/responses/Problem500"}
+        "503": {$ref: "#/components/responses/Problem503"}
 components:
   schemas:
+    TunnelAccount:
+      type: object
+      additionalProperties: false
+      required: [accountId, zoneId, zoneName, keyKind]
+      properties:
+        accountId: {type: string, pattern: '^[a-f0-9]{32}$'}
+        zoneId: {type: string, pattern: '^[a-f0-9]{32}$'}
+        zoneName: {type: string, maxLength: 253}
+        keyKind: {type: string, enum: [user, account]}
+    ConfigureTunnelInput:
+      type: object
+      additionalProperties: false
+      required: [account, expectedRevision, key]
+      properties:
+        account: {$ref: "#/components/schemas/TunnelAccount"}
+        expectedRevision: {type: integer, minimum: 0}
+        key: {type: string, minLength: 1, maxLength: 4096, writeOnly: true}
+    TunnelDelegationInput:
+      type: object
+      additionalProperties: false
+      required: [organisationId, projectId, name, suffix, allowed]
+      properties:
+        organisationId: {$ref: "#/components/schemas/Id"}
+        projectId: {$ref: "#/components/schemas/Id"}
+        name: {type: string, maxLength: 253}
+        suffix: {type: boolean}
+        allowed: {type: boolean}
+    PublishTunneledHostnameInput:
+      type: object
+      additionalProperties: false
+      required: [routeGeneration]
+      properties:
+        routeGeneration: {type: integer, minimum: 1}
+    AbandonedTunnel:
+      type: object
+      additionalProperties: false
+      required: [tunnelId, records]
+      properties:
+        tunnelId: {type: [string, "null"]}
+        records:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [hostname, id, intent]
+            properties:
+              hostname: {type: string}
+              id: {type: [string, "null"]}
+              intent: {$ref: "#/components/schemas/Id"}
+    ManagedTunnelStatus:
+      type: object
+      additionalProperties: false
+      required: [httpsEndsAtProvider, keyRevision, securityNotice, hostnames, connectors, delegations]
+      properties:
+        account: {anyOf: [{$ref: "#/components/schemas/TunnelAccount"}, {type: "null"}]}
+        httpsEndsAtProvider: {type: boolean}
+        securityNotice: {type: string}
+        keyRevision: {type: integer, minimum: 0}
+        hostnames:
+          type: array
+          items:
+            type: object
+            required: [hostname, routeId, generation, reason]
+            properties:
+              hostname: {type: string}
+              routeId: {$ref: "#/components/schemas/Id"}
+              generation: {type: integer, minimum: 1}
+              reason: {$ref: "#/components/schemas/TunnelWait"}
+        connectors:
+          type: array
+          items:
+            type: object
+            required: [node, until, ready, stopping]
+            properties:
+              node:
+                type: object
+                required: [nodeId, incarnation]
+                properties:
+                  nodeId: {$ref: "#/components/schemas/Id"}
+                  incarnation: {type: integer, minimum: 1}
+              until: {type: integer, minimum: 0}
+              ready: {type: boolean}
+              stopping: {type: boolean}
+        delegations:
+          type: array
+          items:
+            type: object
+            required: [project, name, suffix]
+            properties:
+              project:
+                type: object
+                required: [organisationId, projectId]
+                properties:
+                  organisationId: {$ref: "#/components/schemas/Id"}
+                  projectId: {$ref: "#/components/schemas/Id"}
+              name: {type: string}
+              suffix: {type: boolean}
+    TunnelWait:
+      type: string
+      description: |
+        The hostname's publication state or the reason that publication has paused.
+
+        - `tunnel_pending` means the provider tunnel is being created.
+        - `token_pending` means Canaveral is waiting for the connector token.
+        - `connector_pending` means no eligible connector is ready yet.
+        - `only_one_connector` means one connector is serving the hostname.
+        - `origin_pending` means no private ingress origin for this hostname is ready.
+        - `routes_pending` means the provider has yet to confirm the hostname's route.
+        - `dns_pending` means the provider has yet to confirm the DNS record.
+        - `dns_occupied` means a DNS record already exists at this name. Canaveral preserves existing records. Remove or rename the record before publishing can continue.
+        - `provider_unavailable` means the provider API did not answer successfully.
+        - `provider_rate_limited` means the provider has asked Canaveral to wait before retrying.
+        - `provider_key_denied` means the provider refused the configured key or its permissions.
+        - `provider_ownership_changed` means a previously managed provider object no longer matches Canaveral's recorded ownership.
+        - `provider_configuration_invalid` means the configured account or zone could not be used.
+        - `secret_unavailable` means control could not open the provider key or connector token.
+        - `withdrawing` means local access is closing or provider cleanup is still underway.
+        - `active` means the hostname is serving through two ready connectors.
+      enum:
+        - tunnel_pending
+        - token_pending
+        - connector_pending
+        - only_one_connector
+        - origin_pending
+        - routes_pending
+        - dns_pending
+        - dns_occupied
+        - provider_unavailable
+        - provider_rate_limited
+        - provider_key_denied
+        - provider_ownership_changed
+        - provider_configuration_invalid
+        - secret_unavailable
+        - withdrawing
+        - active
     PermanentRouteConfig:
       type: object
       required: [ listener, backend, audience ]

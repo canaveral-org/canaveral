@@ -318,9 +318,20 @@ async fn detail_titles_keep_their_name_only_for_the_same_read_scope(cx: &mut Tes
     let builder = BUILDER.parse().unwrap();
     let web = WEB.parse().unwrap();
     let service = SERVICE.parse().unwrap();
+    let healthy = common::healthy_service();
+    fixture
+        .api
+        .reply("getService", FakeResponse::new(200, healthy.clone()));
     fixture.api.reply(
-        "getService",
-        FakeResponse::new(200, common::healthy_service()),
+        "listServiceVersions",
+        FakeResponse::new(
+            200,
+            serde_json::json!({ "generation": healthy["generation"], "wasReady": true, "versions": [] }),
+        ),
+    );
+    fixture.api.reply(
+        "listProjectMembers",
+        FakeResponse::new(200, common::project_members()),
     );
     fixture.api.reply(
         "getServiceMetrics",
@@ -359,7 +370,7 @@ async fn detail_titles_keep_their_name_only_for_the_same_read_scope(cx: &mut Tes
             Route::Service(lab, project, service),
             "getService",
             "example-api",
-            common::healthy_service(),
+            healthy,
         ),
         (
             Route::RouteDetail(lab, project, web),
