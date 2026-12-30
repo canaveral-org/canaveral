@@ -16,6 +16,7 @@ mod choice;
 mod clipboard;
 mod colors;
 mod description;
+pub(crate) mod detail_panel;
 mod dialog;
 pub use dialog::open_centered_dialog;
 mod field;

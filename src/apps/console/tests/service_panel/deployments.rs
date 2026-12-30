@@ -37,15 +37,13 @@ async fn a_rollback_uses_the_kept_generation_and_preserves_run_state(cx: &mut Te
     let tree = said(cx, window);
     expect(
         &tree,
-        &[
-            "Active",
-            "Ada Example",
-            "Time not known",
-            "Person not known",
-            words::ROLLBACK_VOLUME_GONE,
-        ],
+        &["Active", "Ada Example", words::ROLLBACK_VOLUME_GONE],
     );
     assert!(tree.find("example/web:2.0") < tree.find("example/web:1.0"));
+    assert!(
+        !tree.contains("Time not known") && !tree.contains("Person not known"),
+        "{tree}"
+    );
     earlier(cx, window, 1);
     assert!(!dialog_open(cx, window));
     earlier(cx, window, 2);
@@ -290,7 +288,7 @@ async fn restored_ports_and_restart_are_explained_for_one_copy(cx: &mut TestAppC
         .api
         .reply("listServiceVersions", FakeResponse::new(200, history));
     let (window, _) = beside(cx, &fixture, service).await;
-    expect(&said(cx, window), &[words::NEVER_READY]);
+    expect(&said(cx, window), &[words::NEVER_WORKED]);
     earlier(cx, window, 2);
     expect(
         &said(cx, window),
@@ -501,30 +499,54 @@ async fn the_panel_chrome_and_first_address_share_the_content_edges(cx: &mut Tes
         FakeResponse::new(200, versions(&service)),
     );
     let (window, _) = beside(cx, &fixture, service).await;
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        let panel = window.find("service-panel").bounds();
-        let name = window.find("name").bounds();
-        let tab = window.find("Deployments").bounds();
-        let heading = window.within("addresses").find("title").bounds();
-        let first = ElementId::named_usize("address", 0);
-        let address = window.find(first.clone()).bounds();
-        let copy = window.within(first).find("copy").bounds();
-        let close = window.find("close").bounds();
-        let near = |a: gpui_kit::Pixels, b: gpui_kit::Pixels| {
-            assert!(a <= b + px(1.) && b <= a + px(1.), "{a:?} vs {b:?}");
-        };
-        near(name.left(), panel.left() + px(24.));
-        for left in [tab.left(), address.left(), heading.left()] {
-            near(left, name.left());
-        }
-        let logs = window.find("active-logs").bounds();
-        let rollback = window.find(ElementId::named_usize("roll-back", 2)).bounds();
-        for right in [copy.right(), logs.right(), rollback.right()] {
-            near(right, close.right());
-        }
-    })
-    .unwrap();
+    for percent in [100, 200] {
+        let factor = f32::from(percent) / 100.;
+        cx.update(|cx| canaveral_console::kit::text_size::set(percent, cx));
+        VisualTestContext::from_window(window, cx)
+            .simulate_resize(size(px(800. * factor), px(720. * factor)));
+        settle(cx);
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let panel = window.find("service-panel").bounds();
+            let kind = window.find("panel-kind").bounds();
+            let name = window.find("name").bounds();
+            let tab = window.find("Deployments").bounds();
+            let tabs = window.find("service-views").bounds();
+            let address = window.find(ElementId::named_usize("address", 0)).bounds();
+            let card = window.find("active-version").bounds();
+            let badge = window
+                .within("active-version")
+                .find("version-badge")
+                .bounds();
+            let earlier = window.within(ElementId::named_usize("earlier-version", 2));
+            let previous_badge = earlier.find("version-badge").bounds();
+            let actions = window
+                .within("active-version")
+                .find("version-actions")
+                .bounds();
+            let summary = window.find("address-summary").bounds();
+            let close = window.find("close").bounds();
+            let spacing = |points| px(points * f32::from(percent) / 100.);
+            let near = |a: gpui_kit::Pixels, b: gpui_kit::Pixels| {
+                assert!((a - b).abs() <= px(1.), "{percent}%: {a:?} vs {b:?}");
+            };
+            near(kind.left(), panel.left() + spacing(24.));
+            near(name.left(), kind.right() + spacing(12.));
+            near(kind.center().y, name.center().y);
+            near(kind.center().y, close.center().y);
+            for left in [tab.left(), address.left(), card.left()] {
+                near(left, kind.left());
+            }
+            near(address.top(), tabs.bottom() + spacing(16.));
+            near(card.right(), panel.right() - spacing(24.));
+            near(summary.right(), card.right());
+            near(badge.left(), card.left() + spacing(12.));
+            near(previous_badge.left(), badge.left());
+            near(previous_badge.size.width, badge.size.width);
+            near(actions.right(), card.right() - spacing(12.));
+        })
+        .unwrap();
+    }
 }
 
 #[gpui_kit::test]

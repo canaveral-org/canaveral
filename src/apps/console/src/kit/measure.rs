@@ -1,7 +1,7 @@
 //! The Console's sizes at 100%. Space and type grow with the text. Edges and
 //! corners belong to the surface and keep their size.
 
-use gpui_kit::{px, rems, Pixels, Rems};
+use gpui_kit::{px, rems, App, Pixels, Rems};
 
 pub(super) const REM: f32 = 16.;
 pub(super) const MONOSPACE: f32 = 12.5;
@@ -28,6 +28,17 @@ pub const ICON_SMALL: Rems = scaled(12.);
 pub const ICON_LARGE: Rems = scaled(20.);
 pub const SIDEBAR: Rems = scaled(208.);
 pub const PANEL: Rems = scaled(520.);
+pub(super) const PANEL_HEAD_TOP: Rems = scaled(20.);
+pub(super) const PANEL_HEAD_BOTTOM: Rems = scaled(14.);
+pub(super) fn rem_size(cx: &App) -> Pixels {
+    px(REM * f32::from(super::text_size::percent(cx)) / 100.)
+}
+pub(super) const VERSION_BADGE: Rems = scaled(68.);
+pub(super) const VERSION_EDGE_TINT: f32 = 0.35;
+pub(super) const VERSION_BADGE_TINT: f32 = 0.4;
+pub(super) const VERSION_GROUND_TINT: f32 = 0.065;
+pub(super) const HIDDEN: f32 = 0.;
+pub(super) const VISIBLE: f32 = 1.;
 pub const CANVAS_BLOCK: f32 = 208.;
 pub const CANVAS_GRID: f32 = 16.;
 pub const CANVAS_ROOMY_WIDTH: f32 = 1600.;

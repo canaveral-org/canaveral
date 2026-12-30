@@ -292,6 +292,13 @@ pub fn render_parts(snapshot: &Snapshot) -> Result<RgbaImage> {
     cx.capture_screenshot(window)
 }
 
+fn reference_image(tag: &str) -> serde_json::Value {
+    serde_json::json!({
+        "registry": "docker.io", "repository": "example/web", "tag": tag,
+        "digest": format!("sha256:{}", "a".repeat(64)),
+    })
+}
+
 pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
     let reference = snapshot
         .steps
@@ -383,14 +390,22 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
     }
     let canvas_service = matches!(snapshot.route, Route::ProjectCanvas(..)) && !snapshot.panel;
     if canvas_service && !shop.services.is_empty() {
-        shop.services[0]["generation"] = serde_json::json!(3);
+        let generation = if reference { 4 } else { 3 };
+        shop.services[0]["generation"] = serde_json::json!(generation);
         for copy in shop.services[0]["observed"]
             .as_array_mut()
             .into_iter()
             .flatten()
         {
-            copy["generation"] = serde_json::json!(3);
+            copy["generation"] = serde_json::json!(generation);
         }
+    }
+    if reference {
+        let config = &mut shop.services[0]["spec"]["workload"]["config"];
+        config["containers"][0]["image"] = reference_image("2.8.0");
+        config["containers"][0]["healthCheck"] = serde_json::json!({
+            "port": "http", "intervalSeconds": 10, "timeoutSeconds": 3, "failureThreshold": 3,
+        });
     }
     let answers = || {
         if canvas_service && !shop.services.is_empty() {
@@ -429,15 +444,63 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
         if canvas_service {
             earlier["workload"]["config"]["containers"][0]["volumes"] = serde_json::json!([]);
         }
-        fixture.api.reply("listServiceVersions", FakeResponse::new(200, serde_json::json!({
-            "generation": service["generation"], "wasReady": true, "changedAt": 1_798_403_412,
-            "changedBy": { "kind": "person", "accountId": fixture::ADA, "displayName": "Ada Example" },
-            "versions": [{
-                "generation": 2, "spec": earlier, "wasReady": true, "missingVolumes": [],
-                "changedAt": 1_798_403_012,
-                "changedBy": { "kind": "person", "accountId": fixture::ADA, "displayName": "Ada Example" },
-            }]
-        })));
+        let ada = serde_json::json!({
+            "kind": "person", "accountId": fixture::ADA, "displayName": "Ada Example"
+        });
+        let (changed, versions) = if reference {
+            let now = canaveral_console::model::format::now();
+            let version = |generation, tag, changed, actor| {
+                let mut spec = earlier.clone();
+                spec["workload"]["config"]["containers"][0]["image"] = reference_image(tag);
+                if generation == 2 {
+                    spec["workload"]["config"]["replicas"] = serde_json::json!(2);
+                }
+                serde_json::json!({
+                    "generation": generation, "spec": spec, "wasReady": true, "missingVolumes": [],
+                    "changedAt": changed, "changedBy": actor,
+                })
+            };
+            (
+                now.saturating_sub(12 * 60),
+                vec![
+                    version(3, "2.7.3", now.saturating_sub(86_400), ada.clone()),
+                    version(
+                        2,
+                        "2.7.2",
+                        now.saturating_sub(3 * 86_400),
+                        serde_json::json!({
+                            "kind": "person", "accountId": fixture::ADA, "displayName": "Sam Example"
+                        }),
+                    ),
+                    version(
+                        1,
+                        "2.6.0",
+                        now.saturating_sub(7 * 86_400),
+                        serde_json::json!({
+                            "kind": "project_key", "keyId": fixture::PROJECT
+                        }),
+                    ),
+                ],
+            )
+        } else {
+            (
+                1_798_403_412,
+                vec![serde_json::json!({
+                    "generation": 2, "spec": earlier, "wasReady": true, "missingVolumes": [],
+                    "changedAt": 1_798_403_012, "changedBy": ada,
+                })],
+            )
+        };
+        fixture.api.reply(
+            "listServiceVersions",
+            FakeResponse::new(
+                200,
+                serde_json::json!({
+                    "generation": service["generation"], "wasReady": true, "changedAt": changed,
+                    "changedBy": ada, "versions": versions,
+                }),
+            ),
+        );
     }
     if snapshot
         .steps
