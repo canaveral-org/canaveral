@@ -196,7 +196,7 @@ impl Fixture {
             signal,
             address,
             server,
-            journal_directory: journal_directory,
+            journal_directory,
         }
     }
 
