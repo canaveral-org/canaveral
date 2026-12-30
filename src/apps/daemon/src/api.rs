@@ -290,6 +290,7 @@ enum Endpoint {
     NodeIdentity,
     NodePlacement,
     NodeDefaults,
+    Plugins,
     Settings,
     NodeSettings,
     ProjectSettings,

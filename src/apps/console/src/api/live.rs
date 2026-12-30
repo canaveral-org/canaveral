@@ -62,9 +62,12 @@ mod project_canvas;
 pub(super) use project_canvas::read_places;
 pub use project_canvas::{project_places, project_things, reload_things, ProjectThings};
 
+#[path = "../cluster/api/plugins.rs"]
+mod plugins;
 #[path = "../cluster/api/settings.rs"]
 mod settings;
 
+pub use plugins::{known_plugins, plugins};
 pub use settings::{change_setting, setting_changes, settings};
 
 pub(super) type Answer<T> = Pin<Box<dyn Future<Output = Result<T, Error>> + Send>>;

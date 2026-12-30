@@ -857,6 +857,7 @@ mod tests {
         "openapi.json",
         "operators",
         "placement",
+        "plugins",
         "priority",
         "priority-levels",
         "role-changes",

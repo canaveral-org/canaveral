@@ -1325,6 +1325,41 @@ paths:
         "429": {"$ref":"#/components/responses/Problem429"}
         "500": {"$ref":"#/components/responses/Problem500"}
         "503": {"$ref":"#/components/responses/Problem503"}
+  /plugins:
+    get:
+      operationId: listPlugins
+      x-domain-binding: "Static::Plugins"
+      summary: List what can be plugged in
+      description: |-
+        Everything that the answering node can plug in, such as the kinds of databases, with what each needs, offers and cannot do. The list belongs to the build: nodes that run different versions can answer differently while the cluster is updated.
+
+        A client offers what is in this list instead of a list of its own. It ignores a word that it does not know.
+      x-authorization:
+        - action: read_me
+          actors:
+            - operator
+            - organisation_owner
+            - project_admin
+            - member
+            - foreign_organisation_owner
+          scope: visible
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PluginList'}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
   /installation/settings:
     get:
       operationId: listSettings
@@ -2621,6 +2656,93 @@ components:
         limits:
           description: Only for a cluster, on a number that projects or machines can change too.
           $ref: '#/components/schemas/SettingLimits'
+    PluginList:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          description: Ordered by name.
+          type: array
+          items: {$ref: '#/components/schemas/Plugin'}
+    PluginName:
+      type: string
+      description: How stored data names a plugin, for ever. A name that a client does not know is shown as it is.
+      pattern: ^[a-z0-9_]{1,64}$
+    PluginRoom:
+      type: object
+      additionalProperties: false
+      required: [cpuMillicores, memoryBytes, sizeBytes]
+      properties:
+        cpuMillicores: {type: integer, minimum: 1, maximum: 9007199254740991}
+        memoryBytes: {type: integer, minimum: 1, maximum: 9007199254740991}
+        sizeBytes:
+          type: integer
+          minimum: 1
+          maximum: 9007199254740991
+          description: Disk space for its data.
+    Plugin:
+      type: object
+      additionalProperties: false
+      required: [name, title, summary, group, longestName, endpoints, actions, cannot]
+      properties:
+        name: {$ref: '#/components/schemas/PluginName'}
+        title:
+          type: string
+          minLength: 1
+          description: What people call it.
+        summary:
+          type: string
+          minLength: 1
+          description: One sentence for a person who chooses.
+        group:
+          type: string
+          description: The part of the API that offers it, such as `database`.
+        version:
+          type: string
+          description: The version of the server that Canaveral runs for it. Absent when it has no server.
+        longestName:
+          type: integer
+          minimum: 1
+          maximum: 63
+          description: The most characters that the name of something made with it may have.
+        capacity:
+          type: object
+          description: The room it takes. Absent when it runs nothing of its own.
+          additionalProperties: false
+          required: [least, usual]
+          properties:
+            least: {$ref: '#/components/schemas/PluginRoom'}
+            usual:
+              description: What it gets when a request does not choose.
+              $ref: '#/components/schemas/PluginRoom'
+        endpoints:
+          type: array
+          description: What others can reach on it.
+          items:
+            type: object
+            additionalProperties: false
+            required: [name, speaks, port]
+            properties:
+              name: {type: string}
+              speaks:
+                type: string
+                description: What is spoken there. Whoever needs it asks for this word.
+              port: {type: integer, minimum: 1, maximum: 65535}
+        actions:
+          type: array
+          description: What can be asked of it, such as `stop`.
+          items: {type: string}
+        cannot:
+          type: array
+          description: What it cannot do, with the reason for a person.
+          items:
+            type: object
+            additionalProperties: false
+            required: [action, reason]
+            properties:
+              action: {type: string}
+              reason: {type: string}
     SettingKey:
       type: string
       pattern: ^[a-z0-9_.]{1,64}$

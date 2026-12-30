@@ -3220,6 +3220,29 @@ pub fn register_list_own_client_history<R: Registrar + ?Sized>(registrar: &mut R
     registrar.add(operation(OperationId::ListOwnClientHistory), call);
 }
 
+/// `listPlugins`: GET /plugins.
+pub trait ListPlugins: Send + Sync {
+    fn list_plugins(&self, cx: &Context, params: ListPluginsParams) -> impl Future<Output = Result<ListPluginsResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `listPlugins`: decodes and validates its parameters, calls it and encodes the result.
+pub fn register_list_plugins<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl ListPlugins + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.list_plugins(&cx, params).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::ListPlugins), call);
+}
+
 /// `listProjectClientHistory`: GET /organisations/{organisationId}/projects/{projectId}/client-connections.
 pub trait ListProjectClientHistory: Send + Sync {
     fn list_project_client_history(&self, cx: &Context, params: ListProjectClientHistoryParams) -> impl Future<Output = Result<ListProjectClientHistoryResponse, Problem>> + Send;
@@ -5560,9 +5583,9 @@ pub fn register_access<R: Registrar + ?Sized, H: AccessApi + 'static>(registrar:
 
 /// Every `cluster` operation the API registers: implement each trait and
 /// pass the handler to [`register_cluster`].
-pub trait ClusterApi: ChangeNodeSetting + ChangeProjectSetting + ChangeSetting + CreateJoinToken + EditInstallation + EditNode + ExplainPlacement + GetControlSet + GetInstallation + GetInstallationDiagnostics + GetJoinMaterial + GetNode + GetNodeDefaults + GetNodeHardware + GetNodeMaintenance + GetNodeMetrics + GetNodeNetwork + GetNodeSystem + GetNodeUsage + GetPriorityLevels + GetProjectPriority + GetProjectWorkQueue + GetRecoveryKey + GetWorkQueue + GoBackNodeSystem + KeepNodeNetwork + ListJoinTokens + ListNodeMetrics + ListNodeServices + ListNodeSettings + ListNodes + ListProjectSettingChanges + ListProjectSettings + ListSettingChanges + ListSettings + ManageControlMembership + ReadNodeLog + RegisterRecoveryKey + RemoveNode + RestartNode + RestartNodeService + RevokeJoinToken + RotateNodeIdentity + RotateRecoveryKey + SetNodeDefaults + SetNodeNetwork + SetNodePlacement + SetNodeUpdateSettings + SetPriorityLevels + SetProjectPriorityMaximum + SetWorkPriority + ShutDownNode + UpdateNodeSystem {}
+pub trait ClusterApi: ChangeNodeSetting + ChangeProjectSetting + ChangeSetting + CreateJoinToken + EditInstallation + EditNode + ExplainPlacement + GetControlSet + GetInstallation + GetInstallationDiagnostics + GetJoinMaterial + GetNode + GetNodeDefaults + GetNodeHardware + GetNodeMaintenance + GetNodeMetrics + GetNodeNetwork + GetNodeSystem + GetNodeUsage + GetPriorityLevels + GetProjectPriority + GetProjectWorkQueue + GetRecoveryKey + GetWorkQueue + GoBackNodeSystem + KeepNodeNetwork + ListJoinTokens + ListNodeMetrics + ListNodeServices + ListNodeSettings + ListNodes + ListPlugins + ListProjectSettingChanges + ListProjectSettings + ListSettingChanges + ListSettings + ManageControlMembership + ReadNodeLog + RegisterRecoveryKey + RemoveNode + RestartNode + RestartNodeService + RevokeJoinToken + RotateNodeIdentity + RotateRecoveryKey + SetNodeDefaults + SetNodeNetwork + SetNodePlacement + SetNodeUpdateSettings + SetPriorityLevels + SetProjectPriorityMaximum + SetWorkPriority + ShutDownNode + UpdateNodeSystem {}
 
-impl<T: ?Sized + ChangeNodeSetting + ChangeProjectSetting + ChangeSetting + CreateJoinToken + EditInstallation + EditNode + ExplainPlacement + GetControlSet + GetInstallation + GetInstallationDiagnostics + GetJoinMaterial + GetNode + GetNodeDefaults + GetNodeHardware + GetNodeMaintenance + GetNodeMetrics + GetNodeNetwork + GetNodeSystem + GetNodeUsage + GetPriorityLevels + GetProjectPriority + GetProjectWorkQueue + GetRecoveryKey + GetWorkQueue + GoBackNodeSystem + KeepNodeNetwork + ListJoinTokens + ListNodeMetrics + ListNodeServices + ListNodeSettings + ListNodes + ListProjectSettingChanges + ListProjectSettings + ListSettingChanges + ListSettings + ManageControlMembership + ReadNodeLog + RegisterRecoveryKey + RemoveNode + RestartNode + RestartNodeService + RevokeJoinToken + RotateNodeIdentity + RotateRecoveryKey + SetNodeDefaults + SetNodeNetwork + SetNodePlacement + SetNodeUpdateSettings + SetPriorityLevels + SetProjectPriorityMaximum + SetWorkPriority + ShutDownNode + UpdateNodeSystem> ClusterApi for T {}
+impl<T: ?Sized + ChangeNodeSetting + ChangeProjectSetting + ChangeSetting + CreateJoinToken + EditInstallation + EditNode + ExplainPlacement + GetControlSet + GetInstallation + GetInstallationDiagnostics + GetJoinMaterial + GetNode + GetNodeDefaults + GetNodeHardware + GetNodeMaintenance + GetNodeMetrics + GetNodeNetwork + GetNodeSystem + GetNodeUsage + GetPriorityLevels + GetProjectPriority + GetProjectWorkQueue + GetRecoveryKey + GetWorkQueue + GoBackNodeSystem + KeepNodeNetwork + ListJoinTokens + ListNodeMetrics + ListNodeServices + ListNodeSettings + ListNodes + ListPlugins + ListProjectSettingChanges + ListProjectSettings + ListSettingChanges + ListSettings + ManageControlMembership + ReadNodeLog + RegisterRecoveryKey + RemoveNode + RestartNode + RestartNodeService + RevokeJoinToken + RotateNodeIdentity + RotateRecoveryKey + SetNodeDefaults + SetNodeNetwork + SetNodePlacement + SetNodeUpdateSettings + SetPriorityLevels + SetProjectPriorityMaximum + SetWorkPriority + ShutDownNode + UpdateNodeSystem> ClusterApi for T {}
 
 /// Registers every `cluster` operation of `handler`.
 pub fn register_cluster<R: Registrar + ?Sized, H: ClusterApi + 'static>(registrar: &mut R, handler: Arc<H>) {
@@ -5597,6 +5620,7 @@ pub fn register_cluster<R: Registrar + ?Sized, H: ClusterApi + 'static>(registra
     register_list_node_services(registrar, Arc::clone(&handler));
     register_list_node_settings(registrar, Arc::clone(&handler));
     register_list_nodes(registrar, Arc::clone(&handler));
+    register_list_plugins(registrar, Arc::clone(&handler));
     register_list_project_setting_changes(registrar, Arc::clone(&handler));
     register_list_project_settings(registrar, Arc::clone(&handler));
     register_list_setting_changes(registrar, Arc::clone(&handler));

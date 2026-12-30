@@ -139,7 +139,7 @@ fn database_requests_validate_engine_names_and_nullable_service_ids() {
     ] {
         refused::<CreateDatabaseRequest>(json!({"name": name, "engine": "sqlite"}));
     }
-    refused::<CreateDatabaseRequest>(json!({"name": "db", "engine": "mysql"}));
+    refused::<CreateDatabaseRequest>(json!({"name": "db", "engine": "Not a plugin"}));
 
     for service_id in [Value::Null, json!("00000000-0000-4000-8000-000000000001")] {
         let body = json!({"serviceId": service_id});

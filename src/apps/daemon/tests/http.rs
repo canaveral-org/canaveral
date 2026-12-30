@@ -8652,6 +8652,8 @@ async fn database_cli_connects_and_disconnects_the_project_service() {
     let disconnected = invoke(call(&["disconnect", &object, "--version", "2"])).await;
     assert_eq!(disconnected["version"], 3);
     assert_eq!(disconnected["serviceId"], Value::Null);
+    let plugins = invoke(vec!["plugins".into()]).await;
+    assert_eq!(plugins["items"][0]["group"], "database");
 
     // A PostgreSQL database gets a server on a node that can hold it.
     let host = seed_database_host(&f).await.node_id.to_string();
@@ -8790,6 +8792,49 @@ async fn seed_database_host(f: &Fixture) -> NodeActor {
     )
     .await;
     host
+}
+
+#[tokio::test]
+async fn plugins_are_listed_and_only_a_listed_engine_makes_a_database() {
+    let f = Fixture::build().await;
+    let server = f.serve().await;
+    let owner = f.auth("project_admin");
+    let reply = server
+        .send(Method::GET, "/plugins", owner, None, None)
+        .await;
+    reply.assert_status(200);
+    let list = reply.json();
+    let listed: Vec<_> = list["items"].as_array().unwrap().iter().collect();
+    let built: Vec<_> = canaveral_plugins::registry().iter().collect();
+    assert_eq!(listed.len(), built.len());
+    for (index, (item, plugin)) in listed.iter().zip(built).enumerate() {
+        assert_eq!(item["name"], plugin.name);
+        assert_eq!(item["title"], plugin.title);
+        let served = item["capacity"].is_object();
+        assert_eq!(served, plugin.server.is_some());
+        // Without a machine, only one that needs a server is refused.
+        let path = format!(
+            "{}/databases/{}",
+            f.project_path(),
+            id(6090 + index as u128)
+        );
+        let body = json!({"name": format!("db-{index}"), "engine": plugin.name});
+        let made = server
+            .send(Method::PUT, &path, owner, Some(body), None)
+            .await;
+        if served {
+            made.code(ErrorCode::NoEligibleNode);
+        } else {
+            made.assert_status(201);
+        }
+    }
+    let path = format!("{}/databases/{}", f.project_path(), id(6099));
+    let unknown = json!({"name": "other", "engine": "not_plugged_in"});
+    server
+        .send(Method::PUT, &path, owner, Some(unknown), None)
+        .await
+        .code(ErrorCode::InvalidRequest);
+    server.stop().await;
 }
 
 #[tokio::test]

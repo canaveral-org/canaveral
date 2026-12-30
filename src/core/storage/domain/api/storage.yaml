@@ -338,7 +338,7 @@ paths:
       operationId: createDatabase
       x-domain-binding: "Mutation::CreateDatabase"
       summary: Create a database
-      description: Creates the database without a service binding. A PostgreSQL database gets a server with its own disk space on one node and starts. An SQLite database is only recorded.
+      description: Creates the database without a service binding. When listPlugins gives its engine a capacity, it gets a server with its own disk space on one node and starts. Otherwise it is only recorded.
       x-authorization:
         - action: write_database
           actors: [project_admin]
@@ -478,7 +478,7 @@ paths:
       operationId: setDatabaseRunning
       x-domain-binding: "Mutation::SetDatabaseRunning"
       summary: Start or stop a database
-      description: A stopped database keeps its data and disk space and gives back its memory and CPU. Starting a PostgreSQL database that was only declared gives it a server.
+      description: A stopped database keeps its data and disk space and gives back its memory and CPU. Starting a database that was only declared gives it a server when its engine has one.
       x-authorization:
         - action: write_database
           actors: [project_admin]
@@ -1793,7 +1793,8 @@ components:
             - type: "null"
     DatabaseEngine:
       type: string
-      enum: [postgresql, sqlite]
+      description: The name of a plugin in the group `database` of listPlugins.
+      pattern: ^[a-z0-9_]{1,64}$
     DatabaseSpec:
       type: object
       additionalProperties: false
@@ -1808,7 +1809,7 @@ components:
         server: {$ref: '#/components/schemas/DatabaseServer'}
     DatabaseServer:
       type: object
-      description: What the server of a PostgreSQL database may use. Absent in a request selects 10 GiB of disk, 512 MiB of memory and half a CPU on any suitable node.
+      description: What the server of a database may use, for an engine that has one. Absent in a request selects the engine's usual capacity in listPlugins, on any suitable node.
       additionalProperties: false
       required: [sizeBytes, cpuMillicores, memoryBytes]
       properties:

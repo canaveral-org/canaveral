@@ -143,8 +143,27 @@ coverage:
           - boundaries::a stale ownerCrates entry fails
           - boundaries::an adapter depending on the coordinator fails unless excepted, and the exception only shrinks
   - capabilities:
+      - feature:placement-needs-and-abilities
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain_cluster::needs::tests::every_machine_takes_exactly_what_it_took_before
+          - canaveral_domain_cluster::needs::tests::every_request_makes_sense_exactly_when_it_did_before
+          - canaveral_domain_cluster::needs::tests::a_mac_leaves_to_linux_what_only_linux_can_do
+          - canaveral_domain_cluster::needs::tests::only_macos_guests_are_counted
+  - capabilities:
+      - api:listPlugins
+      - cli:plugins
       - feature:plugins
     checks:
+      - job: core/foundation
+        tests:
+          - http::openapi_conformance
+          - http::tenant_matrix
+          - http::plugins_are_listed_and_only_a_listed_engine_makes_a_database
+          - http::database_cli_connects_and_disconnects_the_project_service
+          - canaverald::api::cluster::plugins::tests::a_plugin_that_was_never_named_here_is_listed_in_full
+          - canaveral-bin::cli::database::tests::what_is_left_out_is_the_usual_amount_of_the_engine
       - job: core/foundation-store
         tests:
           - canaveral_plugin::name::tests::a_name_of_an_unknown_plugin_is_kept_unchanged

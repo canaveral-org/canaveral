@@ -3045,6 +3045,17 @@ impl Validate for ListOwnClientHistoryParams {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ListPluginsParams {
+}
+
+impl Validate for ListPluginsParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ListProjectClientHistoryParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub before_id: Option<Id>,
@@ -9958,6 +9969,29 @@ pub enum ExplainPlacementResponse {
 }
 
 impl ExplainPlacementResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
+/// The successes of `listPlugins`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ListPluginsResponse {
+    /// 200
+    Ok(PluginList),
+}
+
+impl ListPluginsResponse {
     /// The HTTP status.
     pub fn status(&self) -> u16 {
         match self {

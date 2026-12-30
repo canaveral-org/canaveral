@@ -755,11 +755,15 @@ pub const DATABASE_NAME_INVALID: Wording = w(
     "Enter a name such as orders or app-cache.",
 );
 
-/// A PostgreSQL name that leaves no room for the name of its server.
-pub const DATABASE_NAME_LONG: Wording = w(
-    "The name of a PostgreSQL database is at most 60 characters.",
-    "Enter a shorter name.",
-);
+/// A name that is longer than an engine can take, such as one that leaves no
+/// room for the name of its server.
+pub fn database_name_long(engine: &str, longest: u64) -> Wording {
+    Wording {
+        field: None,
+        what: format!("The name of a {engine} database is at most {longest} characters.").into(),
+        then: "Enter a shorter name.".into(),
+    }
+}
 
 /// An irreversible deletion without the name of the thing being deleted.
 pub const REMOVAL_NAME_DIFFERS: Wording = w(
@@ -798,10 +802,7 @@ pub const READER_MISSING: Wording = w(
 );
 
 /// A new database without an engine.
-pub const ENGINE_MISSING: Wording = w(
-    "A database needs an engine.",
-    "Choose PostgreSQL or SQLite.",
-);
+pub const ENGINE_MISSING: Wording = w("A database needs an engine.", "Choose one of the list.");
 
 /// A connection without a service chosen.
 pub const SERVICE_MISSING: Wording = w(

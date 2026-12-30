@@ -3,17 +3,23 @@
 //! start, stop, delete, connect and disconnect one.
 
 use canaveral_sdk::types::{
-    DatabaseEngine, DatabaseResource, DatabaseStatusPhase, Id, PlacementBlockReason,
+    DatabaseResource, DatabaseStatusPhase, Id, PlacementBlockReason, Plugin,
 };
 
-use crate::model::{databases::ServiceName, format, look::Tone, text::permanent::block_reason};
+use crate::model::{
+    databases::{engines, ServiceName},
+    format,
+    look::Tone,
+    text::permanent::block_reason,
+};
 
 pub const LIST: &str = "Databases";
 pub const LOADING: &str = "Loading databases…";
 pub const DATABASE_GONE: &str = "This database is no longer listed in the project.";
 /// Said while the project has no volume either.
 pub const EMPTY: &str = "Nothing is stored here yet";
-pub const EMPTY_THEN: &str = "New database makes a PostgreSQL or SQLite database. Volumes, where services keep their files, show here too.";
+pub const EMPTY_THEN: &str =
+    "New database makes one. Volumes, where services keep their files, show here too.";
 pub const REFRESH_NAME: &str = "Read the databases, volumes and services again";
 pub const WRITE_REFUSED: &str = "Only project admins can change this database.";
 pub const SERVICE_REQUIRED: &str = "A service must be available before you can connect it.";
@@ -26,8 +32,25 @@ pub const SERVICES_LOADING: &str = "Loading the project's services…";
 pub const NO_SERVICE: &str = "This project has no service to connect a database to.";
 
 pub const NEW: &str = "New database";
+/// Said instead of the introduction while no engine can be offered.
+pub const NO_ENGINES: &str = "This installation has not said which databases it can make. Close this and try again, or update the installation if it is older than this Console.";
+
 /// Said before a database is created.
-pub const NEW_INTRO: &str = "A managed database of this project. A PostgreSQL database gets 10 GB of disk space on one machine and starts right away. It starts without a connection; connect it to a service once it is created. A project that holds a database cannot be deleted.";
+pub const NEW_INTRO: &str = "A managed database of this project. It starts without a connection; connect it to a service once it is created. A project that holds a database cannot be deleted.";
+
+/// What a new database takes, for each engine that has a server.
+pub fn new_note(plugins: &[Plugin]) -> Vec<String> {
+    if engines(plugins).next().is_none() {
+        return vec![NO_ENGINES.into()];
+    }
+    engines(plugins)
+        .filter_map(|engine| {
+            let size = format::bytes(engine.capacity.as_ref()?.usual.size_bytes);
+            let title = &engine.title;
+            Some(format!("A {title} database gets {size} of disk space on one machine and starts right away."))
+        })
+        .collect()
+}
 pub const DATABASE_NAME: &str = "Name: lowercase letters, digits and hyphens";
 pub const ENGINE: &str = "Engine";
 pub const CREATE: &str = "Create";
@@ -46,8 +69,9 @@ pub const DISCONNECT_INTRO: &str =
 pub const START: &str = "Start";
 pub const START_TITLE: &str = "Start the database";
 pub const START_INTRO: &str = "The database starts on its machine with the data it had.";
+
 /// For one that was saved before Canaveral ran servers.
-pub const START_FIRST: &str = "This database has never run, so it holds no data yet. It gets a server with 10 GB of disk space on one machine and starts right away.";
+pub const START_FIRST: &str = "This database has never run, so it holds no data yet. It gets a server on one machine and starts right away.";
 
 pub const STOP: &str = "Stop";
 pub const STOP_TITLE: &str = "Stop the database";
@@ -67,22 +91,26 @@ pub fn start_intro(database: &DatabaseResource) -> &'static str {
     }
 }
 
-/// The words of an engine, as the form and the list show it.
-pub fn engine(engine: &DatabaseEngine) -> String {
-    match engine {
-        DatabaseEngine::Postgresql => "PostgreSQL".into(),
-        DatabaseEngine::Sqlite => "SQLite".into(),
-        DatabaseEngine::Unknown(other) => format!("Other engine ({other})"),
-    }
+/// The disk space that a database takes when it is started for the first time.
+pub fn start_note(database: &DatabaseResource, plugins: &[Plugin]) -> Option<String> {
+    let engine = engines(plugins).find(|engine| engine.name == database.spec.engine)?;
+    let size = engine.capacity.as_ref()?.usual.size_bytes;
+    let first = database.runtime.is_none();
+    first.then(|| format!("It takes {} of disk space.", format::bytes(size)))
+}
+
+/// What people call an engine, or its stored name when the installation does
+/// not list it.
+pub fn engine<'a>(name: &'a str, plugins: &'a [Plugin]) -> &'a str {
+    engines(plugins)
+        .find(|engine| engine.name == name)
+        .map_or(name, |engine| &engine.title)
 }
 
 /// The engines that the form offers, in order.
-pub const ENGINES: [DatabaseEngine; 2] = [DatabaseEngine::Postgresql, DatabaseEngine::Sqlite];
-
-pub fn engine_options() -> Vec<(String, String)> {
-    ENGINES
-        .iter()
-        .map(|option| (format!("engine-{}", option.as_str()), engine(option)))
+pub fn engine_options(plugins: &[Plugin]) -> Vec<(String, String)> {
+    engines(plugins)
+        .map(|engine| (format!("engine-{}", engine.name), engine.title.clone()))
         .collect()
 }
 
@@ -206,11 +234,11 @@ fn reason(reason: &str) -> Option<String> {
 }
 
 /// The engine of a database, with the version of its server.
-pub fn version(database: &DatabaseResource) -> String {
-    let engine = engine(&database.spec.engine);
+pub fn version(database: &DatabaseResource, plugins: &[Plugin]) -> String {
+    let engine = engine(&database.spec.engine, plugins);
     match &database.runtime {
         Some(runtime) => format!("{engine} {}", runtime.engine_version),
-        None => engine,
+        None => engine.into(),
     }
 }
 
@@ -236,10 +264,14 @@ pub fn disk(database: &DatabaseResource) -> Option<Disk> {
 }
 
 /// What the row of a database shows below its name.
-pub fn row_detail(database: &DatabaseResource, services: Option<&[ServiceName]>) -> String {
+pub fn row_detail(
+    database: &DatabaseResource,
+    services: Option<&[ServiceName]>,
+    plugins: &[Plugin],
+) -> String {
     let connection = connection(database, services);
     let parts = [
-        Some(version(database)),
+        Some(version(database, plugins)),
         server(database).map(|(_, server)| server),
         Some(connection),
         disk(database).map(|disk| match disk {
@@ -251,8 +283,13 @@ pub fn row_detail(database: &DatabaseResource, services: Option<&[ServiceName]>)
 }
 
 /// What a screen reader reads for the row of a database.
-pub fn row_name(database: &DatabaseResource, services: Option<&[ServiceName]>) -> String {
-    format!("{}, {}", database.spec.name, row_detail(database, services))
+pub fn row_name(
+    database: &DatabaseResource,
+    services: Option<&[ServiceName]>,
+    plugins: &[Plugin],
+) -> String {
+    let detail = row_detail(database, services, plugins);
+    format!("{}, {detail}", database.spec.name)
 }
 
 /// The name for a screen reader of an action on one database, such as
@@ -269,6 +306,12 @@ mod tests {
         ProjectScope,
     };
 
+    use crate::model::databases::test_engines;
+
+    fn row_detail(database: &DatabaseResource, services: Option<&[ServiceName]>) -> String {
+        super::row_detail(database, services, &test_engines())
+    }
+
     const SERVICE_ID: &str = "2c000000-0000-4000-8000-000000000001";
 
     fn database(service: Option<&str>) -> DatabaseResource {
@@ -281,7 +324,7 @@ mod tests {
             },
             service_id: service.map(|id| id.parse().unwrap()),
             spec: DatabaseSpec {
-                engine: DatabaseEngine::Postgresql,
+                engine: "test_server".into(),
                 name: "orders".into(),
                 server: None,
             },
@@ -306,14 +349,14 @@ mod tests {
         use DatabaseStatusPhase as Phase;
         assert_eq!(
             shown(Phase::Running, Some("orders-db.cvl")),
-            "PostgreSQL, Running at orders-db.cvl, Not connected"
+            "Test Server, Running at orders-db.cvl, Not connected"
         );
         assert_eq!(
             shown(Phase::Stopped, None),
-            "PostgreSQL, Stopped, Not connected"
+            "Test Server, Stopped, Not connected"
         );
         // A database that was only declared has nothing that runs.
-        assert_eq!(shown(Phase::Declared, None), "PostgreSQL, Not connected");
+        assert_eq!(shown(Phase::Declared, None), "Test Server, Not connected");
     }
 
     #[test]
@@ -337,16 +380,16 @@ mod tests {
         use DatabaseStatusPhase as Phase;
         assert_eq!(
             shown(Phase::Starting, "insufficient_budget"),
-            "PostgreSQL 18.7, Starting (no machine has enough room left), Not connected"
+            "Test Server 18.7, Starting (no machine has enough room left), Not connected"
         );
         assert_eq!(
             shown(Phase::NotReady, "host_unreachable"),
-            "PostgreSQL 18.7, Not ready (its machine is out of reach), Not connected"
+            "Test Server 18.7, Not ready (its machine is out of reach), Not connected"
         );
         // A reason without words of its own is still shown.
         assert_eq!(
             shown(Phase::NotReady, "something_new"),
-            "PostgreSQL 18.7, Not ready (something new), Not connected"
+            "Test Server 18.7, Not ready (something new), Not connected"
         );
         // An ordinary start, stop or deletion needs no reason.
         for (phase, reason, words) in [
@@ -356,9 +399,23 @@ mod tests {
         ] {
             assert_eq!(
                 shown(phase, reason),
-                format!("PostgreSQL 18.7, {words}, Not connected")
+                format!("Test Server 18.7, {words}, Not connected")
             );
         }
+    }
+
+    #[test]
+    fn what_a_new_database_takes_comes_from_its_engine() {
+        assert_eq!(
+            new_note(&test_engines()),
+            ["A Test Server database gets 10 GB of disk space on one machine and starts right away."]
+        );
+        assert_eq!(new_note(&[]), [NO_ENGINES]);
+        let mut database = database(None);
+        let first = start_note(&database, &test_engines());
+        assert_eq!(first.as_deref(), Some("It takes 10 GB of disk space."));
+        database.spec.engine = "test_file".into();
+        assert_eq!(start_note(&database, &test_engines()), None);
     }
 
     #[test]
@@ -366,7 +423,10 @@ mod tests {
         let mut database = database(None);
         for (length, offered) in [(60, Some(true)), (61, None)] {
             database.spec.name = "a".repeat(length);
-            assert_eq!(crate::model::databases::can_run(&database), offered);
+            assert_eq!(
+                crate::model::databases::can_run(&database, &test_engines()),
+                offered
+            );
         }
     }
 
@@ -404,12 +464,16 @@ mod tests {
             volumes: Vec::new(),
         }];
         assert_eq!(
-            row_name(&database(Some(SERVICE_ID)), Some(&services)),
-            "orders, PostgreSQL, Connected to Example API"
+            row_name(
+                &database(Some(SERVICE_ID)),
+                Some(&services),
+                &test_engines()
+            ),
+            "orders, Test Server, Connected to Example API"
         );
         assert_eq!(
             row_detail(&database(None), Some(&services)),
-            "PostgreSQL, Not connected"
+            "Test Server, Not connected"
         );
         // Before the services are read, and for one that is not listed, the
         // ID stands in for the name, and nothing is made up.
@@ -432,16 +496,15 @@ mod tests {
             Ok(format!("Service {SERVICE_ID}"))
         );
         assert_eq!(shown(None, None), Err(NOT_CONNECTED));
-        assert_eq!(engine(&DatabaseEngine::Sqlite), "SQLite");
+        assert_eq!(engine("test_file", &test_engines()), "Test File");
+        // One that is not in the list shows by its stored name.
+        assert_eq!(engine("test_newer", &test_engines()), "test_newer");
+        assert_eq!(engine("test_other", &test_engines()), "test_other");
         assert_eq!(
-            engine(&DatabaseEngine::Unknown("valkey".into())),
-            "Other engine (valkey)"
-        );
-        assert_eq!(
-            engine_options(),
+            engine_options(&test_engines()),
             vec![
-                ("engine-postgresql".into(), "PostgreSQL".into()),
-                ("engine-sqlite".into(), "SQLite".into())
+                ("engine-test_server".into(), "Test Server".into()),
+                ("engine-test_file".into(), "Test File".into())
             ]
         );
     }

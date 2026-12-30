@@ -599,6 +599,10 @@ async fn a_database_is_created_from_the_form(cx: &mut TestAppContext) {
     // Before anything is created, the dialog says what it takes.
     let tree = spoken(cx, window);
     assert!(tree.contains(words::NEW_INTRO), "{tree}");
+    assert!(
+        tree.contains("A PostgreSQL database gets 10 GB of disk space"),
+        "{tree}"
+    );
     let name = cx.update(|cx| new.read(cx).fields()[0].clone());
 
     // A name that is not a DNS label is refused before anything is sent.
@@ -904,6 +908,7 @@ async fn a_database_from_before_servers_is_started_for_the_first_time(cx: &mut T
     );
     let tree = spoken(cx, window);
     assert!(tree.contains(words::START_FIRST), "{tree}");
+    assert!(tree.contains("It takes 10 GB of disk space."), "{tree}");
     let starting = common::served_orders("running", "starting", Some(SERVICE));
     fixture.api.reply(
         "setDatabaseRunning",

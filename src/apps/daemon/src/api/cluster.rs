@@ -10,6 +10,7 @@
 
 mod direct;
 mod metrics;
+mod plugins;
 pub(super) mod system;
 
 pub use direct::machine_router;
@@ -78,6 +79,7 @@ pub(super) const BINDINGS: &[Binding] = &[
     (OperationId::RemoveNode, Endpoint::RemoveNode),
     (OperationId::GetNodeDefaults, Endpoint::NodeDefaults),
     (OperationId::SetNodeDefaults, Endpoint::NodeDefaults),
+    (OperationId::ListPlugins, Endpoint::Plugins),
     (OperationId::ListSettings, Endpoint::Settings),
     (OperationId::ChangeSetting, Endpoint::Settings),
     (OperationId::ListNodeSettings, Endpoint::NodeSettings),
@@ -188,6 +190,11 @@ pub(super) async fn query<S: Store>(
         | Endpoint::NodeHardware
         | Endpoint::NodeNetwork => {
             Read::Response(system::look(state, endpoint, actor, ids, query).await?)
+        }
+        Endpoint::Plugins => {
+            // For whoever may read their own account, as getOpenApi.
+            state.read(actor, QueryKind::Me).await?;
+            Read::Response(plugins::list())
         }
         Endpoint::JoinMaterial => Read::Query(QueryKind::JoinMaterial),
         Endpoint::Diagnostics => Read::Response(diagnostics::get(state, actor).await?),

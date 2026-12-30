@@ -59,6 +59,8 @@ mod output;
 mod overview;
 #[path = "compute/permanent.rs"]
 mod permanent;
+#[path = "cluster/plugins.rs"]
+mod plugins;
 #[path = "cluster/priority.rs"]
 mod priority;
 #[path = "cluster/recovery_key.rs"]
@@ -193,6 +195,8 @@ enum Operation {
         #[command(subcommand)]
         command: settings::Settings,
     },
+    /// List what can be plugged in, such as the kinds of databases.
+    Plugins,
     /// Install Canaveral OS on a machine.
     Os {
         #[command(subcommand)]
@@ -470,6 +474,7 @@ impl Args {
             } => command.listing(project.is_some()),
             Operation::Project { command, .. } => command.listing(),
             Operation::App { command, .. } => command.listing(),
+            Operation::Plugins => Some(&plugins::PLUGINS),
             Operation::Database { command, .. } => command.listing(),
             Operation::Volume { command, .. } => return command.view(),
             Operation::Secret { command, .. } => command.listing(),
@@ -1439,6 +1444,7 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
         Operation::NodeDefaults { command } => command.run(&api).await?,
         Operation::JoinToken { command } => command.run(&api).await?,
         Operation::Settings { command } => command.run(&api).await?,
+        Operation::Plugins => plugins::list(&api).await?,
         Operation::Setup {
             credential_file,
             password_file,

@@ -6,9 +6,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use canaveral_sdk::types::{
     DatabaseResource, HostnameStatus, Id, IngressStatus, Node, PermanentManager,
-    PermanentRouteConfigBackend, PermanentRouteConfigListener, PermanentState, RouteResource,
-    SecretResource, ServiceResource, ServiceVolumeRef, VmResource, VolumePlacement, VolumeResource,
-    VolumeState,
+    PermanentRouteConfigBackend, PermanentRouteConfigListener, PermanentState, Plugin,
+    RouteResource, SecretResource, ServiceResource, ServiceVolumeRef, VmResource, VolumePlacement,
+    VolumeResource, VolumeState,
 };
 
 use super::text;
@@ -52,6 +52,8 @@ pub struct Answers<'a> {
     pub volumes: &'a [VolumeResource],
     pub databases: &'a [DatabaseResource],
     pub databases_unknown: bool,
+    /// What can be plugged in, for what people call it.
+    pub plugins: &'a [Plugin],
     pub routes: &'a [RouteResource],
     /// Their names. The API never gives a value.
     pub secrets: &'a [SecretResource],
@@ -160,7 +162,7 @@ impl Map {
             map.secret(secret, &answers);
         }
         for database in answers.databases {
-            map.database(database);
+            map.database(database, answers.plugins);
         }
         for route in answers.routes {
             let address = Address::of(route);
@@ -377,7 +379,7 @@ impl Map {
         self.managed(thing, &volume.managed_by);
     }
 
-    fn database(&mut self, database: &DatabaseResource) {
+    fn database(&mut self, database: &DatabaseResource, plugins: &[Plugin]) {
         let thing = Thing::Database(database.id);
         let state = databases::server_phase(database)
             .map(|(tone, text)| BlockState { tone, text })
@@ -418,7 +420,7 @@ impl Map {
             thing,
             BlockVisual {
                 label: database.spec.name.clone(),
-                detail: Some(databases::engine(&database.spec.engine)),
+                detail: Some(databases::engine(&database.spec.engine, plugins).into()),
                 state: Some(state),
                 rows,
                 ..Default::default()
