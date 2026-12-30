@@ -74,6 +74,8 @@ pub(super) const CHART_WIDTH: Rems = scaled(160.);
 pub(super) const CHART_LABEL_LINES: usize = 2;
 pub(super) const CHART_LABEL_LINE: Rems = scaled(18.);
 pub(super) const CHART_LABEL: Rems = Rems(CHART_LABEL_LINE.0 * CHART_LABEL_LINES as f32);
+pub(super) const CHART_VALUE_LINE: Rems = scaled(20.);
+pub(super) const CHART_SCALE_LINE: Rems = scaled(18.);
 
 pub(super) const WIDE_WINDOW: f32 = 900.;
 pub(super) const LOW_WINDOW: f32 = 400.;
@@ -101,6 +103,8 @@ pub(super) const COPY_DOT: Rems = scaled(9.);
 pub(super) const TICK_HEIGHT: Rems = scaled(10.);
 pub(super) const AXIS_TICK: Rems = scaled(18.);
 pub(super) const PLOT_HEIGHT: Rems = scaled(56.);
+pub(super) const CHART_HEIGHT: Rems =
+    Rems(CHART_LABEL.0 + CHART_VALUE_LINE.0 + PLOT_HEIGHT.0 + CHART_SCALE_LINE.0 + 2. * SM.0);
 pub(super) const HISTORY_MARK_WIDTH: Rems = scaled(36.);
 pub(super) const OUTLINE_HEIGHT: Rems = scaled(88.);
 pub(super) const OUTLINE_WIDTH: Rems = scaled(232.);

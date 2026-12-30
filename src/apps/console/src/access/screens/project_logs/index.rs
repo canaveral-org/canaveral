@@ -35,18 +35,23 @@ impl Index {
         self.unread.clear();
     }
 
-    pub fn replace(&mut self, mut keys: Vec<LineKey>, list: &ListState) {
+    pub fn replace(&mut self, mut keys: Vec<LineKey>, list: &ListState, prefix: usize) {
         keys.sort_unstable();
         let offset = list.logical_scroll_top();
         let next = self
             .keys
-            .get(offset.item_ix)
+            .get(
+                offset
+                    .item_ix
+                    .checked_sub(prefix)
+                    .unwrap_or(self.keys.len()),
+            )
             .and_then(|key| keys.binary_search(key).ok());
-        list.splice(0..self.keys.len(), keys.len());
+        list.splice(prefix..prefix + self.keys.len(), keys.len());
         self.keys = keys;
         if let Some(index) = next.filter(|_| !list.is_following_tail()) {
             list.scroll_to(ListOffset {
-                item_ix: index,
+                item_ix: prefix + index,
                 ..offset
             });
         }
@@ -60,6 +65,7 @@ impl Index {
         page: &PageChanges,
         shows: impl Fn(&Row) -> bool,
         list: &ListState,
+        prefix: usize,
     ) {
         let mut edits = BTreeMap::<usize, RowEdit>::new();
         for &(key, _) in &page.evicted {
@@ -94,7 +100,7 @@ impl Index {
         // Updating the view from the end preserves the measurements and anchor
         // of every row between edits, even when logs from readers interleave.
         for edit in splices.into_iter().rev() {
-            list.splice(edit.start..edit.end, edit.insert.len());
+            list.splice(prefix + edit.start..prefix + edit.end, edit.insert.len());
         }
         if following {
             list.set_follow_mode(FollowMode::Tail);
@@ -178,6 +184,7 @@ mod tests {
         index.replace(
             vec![one(1), two(2), one(3), two(4), one(5), two(6), one(7)],
             &list,
+            0,
         );
         index.unread.extend([one(1), one(5)]);
         let mut history = History::default();
@@ -211,6 +218,7 @@ mod tests {
             },
             |_| true,
             &list,
+            0,
         );
         assert_eq!(
             index.keys,

@@ -49,7 +49,7 @@ pub struct ProjectLogs {
     list: ListState,
     focus: FocusHandle,
     index: Index,
-    notes: Vec<String>,
+    notes: log_view::Notices,
     zone: jiff::tz::TimeZone,
     readers: BTreeMap<Id, Reader>,
     _observing: [Subscription; 2],
@@ -137,7 +137,7 @@ impl ProjectLogs {
             list,
             focus: cx.focus_handle().tab_stop(true),
             index: Index::default(),
-            notes: Vec::new(),
+            notes: log_view::Notices::default(),
             zone: jiff::tz::TimeZone::system(),
             readers: BTreeMap::new(),
         }
@@ -216,6 +216,7 @@ impl ProjectLogs {
                 &reader.changes,
                 |row| shows(row, name_matches, query),
                 &self.list,
+                self.notes.inline_len(),
             );
         }
         if reader.changes.provenance_changed {
@@ -236,7 +237,8 @@ impl ProjectLogs {
                 shows(row, name_matches, &self.query).then_some(LineKey::new(service, key))
             }));
         }
-        self.index.replace(keys, &self.list);
+        self.index
+            .replace(keys, &self.list, self.notes.inline_len());
     }
 
     fn choices(
@@ -318,8 +320,13 @@ impl ProjectLogs {
             .into_any_element()
     }
 
-    fn notices(&self, cx: &App) -> Vec<String> {
-        let mut notes = Vec::new();
+    fn notices(&self, cx: &App) -> (Vec<String>, String) {
+        let mut silent = Vec::new();
+        let mut machines = BTreeSet::new();
+        let mut unnamed = 0;
+        let mut sources = Vec::new();
+        let mut missing = Vec::new();
+        let mut trimmed = Vec::new();
         for read in self.readers.values() {
             let reader = read.reader.read(cx);
             if !reader.authorized(cx) {
@@ -331,24 +338,53 @@ impl ProjectLogs {
                 ReadState::Refused => Some(words::LOGS_REFUSED.into()),
                 ReadState::Missing => Some(words::LOGS_MISSING.into()),
             };
-            notes.extend(note.map(|note| words::log_line(&read.name, &note)));
+            missing.extend(note.map(|note| words::log_line(&read.name, &note)));
             for (&number, copy) in &reader.history.copies {
                 if let Some(state) = copy
                     .state
                     .as_ref()
                     .filter(|state| **state != ServiceReplicaLogsState::Available)
                 {
-                    notes.push(words::log_line(
-                        &read.name,
-                        &log_words::state(number, state, None),
-                    ));
+                    let message =
+                        words::log_line(&read.name, &log_words::state(number, state, None));
+                    if *state == ServiceReplicaLogsState::HostUnreachable {
+                        silent.push(message);
+                        if let Some(machine) = copy.machine {
+                            machines.insert(machine);
+                        } else {
+                            unnamed += 1;
+                        }
+                        sources.push(words::log_source(&read.name, number + 1));
+                    } else {
+                        missing.push(message);
+                    }
                 }
             }
             if reader.history.trimmed {
-                notes.push(words::log_line(&read.name, log_words::TRIMMED));
+                trimmed.push(words::log_line(&read.name, log_words::TRIMMED));
             }
         }
-        notes
+        let count = silent.len() + missing.len() + trimmed.len();
+        let summary = match count {
+            0 => String::new(),
+            1 => silent
+                .first()
+                .or_else(|| missing.first())
+                .or_else(|| trimmed.first())
+                .unwrap()
+                .clone(),
+            _ => words::log_notices(
+                machines.len(),
+                unnamed,
+                &sources,
+                missing.len(),
+                trimmed.len(),
+            ),
+        };
+        (
+            silent.into_iter().chain(missing).chain(trimmed).collect(),
+            summary,
+        )
     }
 
     fn footer_text(&self, cx: &App) -> Option<String> {
@@ -367,7 +403,10 @@ impl ProjectLogs {
         } else if !self.query.is_empty() {
             Some(words::no_logs_match(self.search.value(cx).trim()))
         } else {
-            self.notes.is_empty().then(|| words::LOGS_EMPTY.into())
+            self.notes
+                .words()
+                .is_empty()
+                .then(|| words::LOGS_EMPTY.into())
         }
     }
 
@@ -382,8 +421,9 @@ impl ProjectLogs {
         if self.list.is_following_tail() {
             self.index.mark_seen();
         }
-        self.notes = self.notices(cx);
         let compact = kit::is_low(window, cx);
+        let (notes, summary) = self.notices(cx);
+        self.notes.update(notes, compact, &self.list);
         self.search.set_compact(compact);
         let search = self.search.render(
             |this, key, window, cx| {
@@ -416,6 +456,7 @@ impl ProjectLogs {
                     .map(|(name, key, row)| words::log_line(name, &this.entry_text(key, row)));
                 let text = this
                     .notes
+                    .words()
                     .iter()
                     .cloned()
                     .chain(entries)
@@ -448,16 +489,11 @@ impl ProjectLogs {
                 ],
                 [],
             ))
-            .children((!self.notes.is_empty()).then(|| log_view::notices(&self.notes, cx)))
-            .child(kit::announcement(
-                "project-log-notices",
-                self.notes
-                    .iter()
-                    .take(3)
-                    .map(String::as_str)
-                    .collect::<Vec<_>>()
-                    .join(" "),
-            ))
+            .children(
+                (self.notes.inline_len() == 0 && !self.notes.words().is_empty())
+                    .then(|| self.notes.above(cx)),
+            )
+            .child(kit::announcement("project-log-notices", summary))
             .children(paused)
             .children(empty.map(|text| kit::quiet_line("project-log-empty", text, cx)))
             .child(log_view::lines(
@@ -507,6 +543,9 @@ impl ProjectLogs {
     }
 
     fn row(&self, index: usize, compact: bool, cx: &App) -> AnyElement {
+        let Some(index) = index.checked_sub(self.notes.inline_len()) else {
+            return self.notes.row(index, cx);
+        };
         let Some((name, key, row)) = self
             .index
             .keys
@@ -567,7 +606,7 @@ impl Render for ProjectLogs {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.session.read(cx).state().me().is_none() {
             self.readers.clear();
-            self.notes.clear();
+            self.notes.update(Vec::new(), false, &self.list);
             self.rebuild(cx);
             return super::signed_out(&self.session, cx);
         }
@@ -596,7 +635,7 @@ impl Render for ProjectLogs {
                 .into_any_element();
         }
         self.readers.clear();
-        self.notes.clear();
+        self.notes.update(Vec::new(), false, &self.list);
         if !self.index.keys.is_empty() {
             self.rebuild(cx);
         }

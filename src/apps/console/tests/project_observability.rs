@@ -508,8 +508,161 @@ async fn project_log_gap_notices_wrap_in_the_smallest_window(cx: &mut TestAppCon
     );
 }
 
+async fn project_log_keeps_room_for_output(cx: &mut TestAppContext, silent: u64) {
+    use gpui_kit::Role;
+    use std::collections::BTreeSet;
+
+    let fixture = Fixture::signed_in();
+    listed(&fixture, 1);
+    let at = 1_798_500_000_000;
+    let line = common::log_line(at, "web", "stdout", "A whole line in the project log");
+    let mut copies = vec![common::log_copy(
+        0,
+        NODE_ONE,
+        "available",
+        vec![common::log_run(1, vec![line])],
+    )];
+    for copy in 1..=silent {
+        let id = format!("cc000000-0000-4000-8000-{copy:012}");
+        copies.push(common::log_copy(copy, &id, "host_unreachable", vec![]));
+    }
+    fixture.api.reply_by("getServiceLogs", move |_| {
+        FakeResponse::new(200, common::log_page("short", false, copies.clone()))
+    });
+    let (window, shell) = sign_in(cx, &fixture).await;
+    cx.update(|cx| canaveral_console::kit::text_size::set(200, cx));
+    VisualTestContext::from_window(window, cx).simulate_resize(size(px(720.), px(480.)));
+    visit(cx, window, &shell, logs());
+    cx.update_window(window, |_, window, cx| {
+        for _ in 0..60 {
+            window.render_frame(cx);
+            if window.find("project-log-lines").focused() == Some(true) {
+                return;
+            }
+            window.press("tab", cx);
+        }
+        panic!("the log must be in the Tab order");
+    })
+    .unwrap();
+    press(cx, window, &["end"]);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let viewport = window.find("project-log-lines").bounds();
+        let line = window
+            .find_all_by_role(Role::ListItem)
+            .into_iter()
+            .find(|row| {
+                row.label()
+                    .is_some_and(|label| label.contains("A whole line in the project log"))
+            })
+            .expect("a log row is visible at the end");
+        assert!(line.visible());
+        assert!(viewport.size.height > px(0.));
+        assert!(
+            viewport.top() <= line.bounds().top() && line.bounds().bottom() <= viewport.bottom(),
+            "{viewport:?} {:?}",
+            line.bounds()
+        );
+    })
+    .unwrap();
+    if silent > 1 {
+        let tree = spoken(cx, window);
+        assert!(
+            tree.contains(&format!(
+                "{silent} machines send no lines for worker-0 copy 2"
+            )),
+            "{tree}"
+        );
+    }
+    press(cx, window, &["home"]);
+    let mut read = BTreeSet::new();
+    for _ in 0..=silent * 4 {
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let viewport = window.find("project-log-lines").bounds();
+            for row in window.find_all_by_role(Role::ListItem) {
+                let Some(label) = row.label() else { continue };
+                if label.contains("Its machine does not answer")
+                    && viewport.contains(&row.bounds().center())
+                {
+                    read.insert(label.to_owned());
+                }
+            }
+        })
+        .unwrap();
+        if read.len() == silent as usize {
+            break;
+        }
+        press(cx, window, &["down"]);
+    }
+    assert_eq!(read.len(), silent as usize, "read {read:?}");
+}
+
+#[gpui_kit::test]
+async fn a_short_project_log_keeps_one_notice_and_a_whole_line_reachable(cx: &mut TestAppContext) {
+    project_log_keeps_room_for_output(cx, 1).await;
+}
+
+#[gpui_kit::test]
+async fn a_short_project_log_keeps_five_notices_and_a_whole_line_reachable(
+    cx: &mut TestAppContext,
+) {
+    project_log_keeps_room_for_output(cx, 5).await;
+}
+
 fn charts() -> Route {
     Route::ProjectCharts(LAB.parse().unwrap(), PROJECT.parse().unwrap())
+}
+
+#[gpui_kit::test]
+async fn unread_failed_and_refused_charts_do_not_describe_measurements(cx: &mut TestAppContext) {
+    use canaveral_console::model::{errors, text::projects as words};
+    use canaveral_sdk::ErrorCode;
+
+    let fixture = Fixture::signed_in();
+    listed(&fixture, 1);
+    let reading = fixture.api.reply_later("getServiceMetrics");
+    let (window, shell) = sign_in(cx, &fixture).await;
+    cx.update_window(window, |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.go_to(charts(), window, cx));
+        window.render_frame(cx);
+    })
+    .unwrap();
+    for _ in 0..200 {
+        cx.run_until_parked();
+        if count(&fixture, "getServiceMetrics") > 0 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(count(&fixture, "getServiceMetrics"), 1);
+    let check = |cx: &mut TestAppContext, expected: &str| {
+        let tree = spoken(cx, window);
+        assert!(
+            tree.contains("worker-0") && tree.contains(expected),
+            "{tree}"
+        );
+        for fake in [
+            "Processor",
+            "Memory",
+            "Network received",
+            "Network sent",
+            "An hour ago",
+        ] {
+            assert!(!tree.contains(fake), "{fake}: {tree}");
+        }
+    };
+    check(cx, words::USE_LOADING);
+    reading.send(FakeResponse::problem(503, "unavailable"));
+    settle(cx);
+    check(cx, "Try again");
+    fixture.api.reply(
+        "getServiceMetrics",
+        FakeResponse::problem(403, "permission_denied"),
+    );
+    click(cx, window, "reload");
+    settle(cx);
+    check(cx, errors::code(&ErrorCode::PermissionDenied).what.as_ref());
 }
 
 fn fail_services(fixture: &Fixture, cx: &mut TestAppContext) {

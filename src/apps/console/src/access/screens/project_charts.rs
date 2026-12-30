@@ -4,8 +4,8 @@ use std::{cmp::Reverse, collections::BTreeMap};
 
 use canaveral_sdk::types::{Id, ServiceResource};
 use gpui_kit::{
-    base::ElementExt as _, div, prelude::FluentBuilder as _, AnyElement, App, Context, ElementId,
-    Entity, IntoElement, ParentElement as _, Render, Styled as _, Subscription, Window,
+    base::ElementExt as _, div, AnyElement, App, Context, ElementId, Entity, IntoElement,
+    ParentElement as _, Render, Styled as _, Subscription, Window,
 };
 
 use crate::{
@@ -207,24 +207,21 @@ impl ProjectCharts {
             .and_then(|read| read.usage.read(cx).state().loaded())
             .or(old)
             .filter(|usage| usage.is_known());
-        let blank = Usage::default();
-        // The layout of every measure is present before any data is read.
-        let plots = div().relative().child(
-            div()
-                .when(data.is_none(), |grid| grid.invisible())
-                .child(content(data.unwrap_or(&blank))),
-        );
-        let details = if let Some(old) = old.filter(|usage| usage.is_known()) {
-            let last = crate::model::format::moment(old.as_of());
-            plots
-                .child(kit::quiet_line(
-                    "last-measurements",
-                    chart_words::no_newer(&last),
-                    cx,
-                ))
-                .child(details)
-        } else {
-            plots.children(data.is_none().then(|| kit::waiting_for_chart(details)))
+        let details = match (data, old) {
+            (Some(usage), Some(old)) => {
+                let last = crate::model::format::moment(old.as_of());
+                kit::column("last-charts", Gap::Small)
+                    .child(content(usage))
+                    .child(kit::quiet_line(
+                        "last-measurements",
+                        chart_words::no_newer(&last),
+                        cx,
+                    ))
+                    .child(details)
+                    .into_any_element()
+            }
+            (Some(usage), None) => content(usage),
+            (None, _) => kit::waiting_for_chart(4, details).into_any_element(),
         };
         kit::card(
             ElementId::Name(format!("charts-{}", service.id).into()),
@@ -232,7 +229,7 @@ impl ProjectCharts {
             None,
             vec![
                 description.head("service-state", cx).into_any_element(),
-                details.into_any_element(),
+                details,
             ],
         )
         .into_any_element()

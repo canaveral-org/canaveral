@@ -292,14 +292,65 @@ pub fn notice(
         .into_any_element()
 }
 
-/// A few notices above the log, where they stay in sight while it follows output.
+/// A few notices can stay put above the log. When space is tight, they scroll
+/// before its output and leave the viewport for reading the lines.
+#[derive(Default)]
+pub(crate) struct Notices {
+    words: Vec<String>,
+    inline: usize,
+}
+
+impl Notices {
+    pub(crate) fn inline_len(&self) -> usize {
+        self.inline
+    }
+
+    pub(crate) fn words(&self) -> &[String] {
+        &self.words
+    }
+
+    pub(crate) fn update(&mut self, words: Vec<String>, little_room: bool, list: &ListState) {
+        let inline = if little_room || words.len() > 3 {
+            words.len()
+        } else {
+            0
+        };
+        if self.inline != inline {
+            let following = list.is_following_tail();
+            list.splice(0..self.inline, inline);
+            if following {
+                list.set_follow_mode(FollowMode::Tail);
+            }
+        } else if inline != 0 && self.words != words {
+            list.remeasure_items(0..inline);
+        }
+        self.words = words;
+        self.inline = inline;
+    }
+
+    pub(crate) fn above(&self, cx: &App) -> impl IntoElement {
+        notices(&self.words[self.inline..], cx)
+    }
+
+    pub(crate) fn row(&self, index: usize, cx: &App) -> AnyElement {
+        notice(
+            ("log-note", index),
+            self.words[index].clone(),
+            None,
+            false,
+            cx,
+        )
+    }
+}
+
+/// A stack of notices already selected for the room above the output.
 pub(crate) fn notices(notes: &[String], cx: &App) -> impl IntoElement {
     div()
         .w_full()
         .min_w_0()
         .flex_none()
         .text_color(colors(cx).quiet)
-        .children(notes.iter().take(3).enumerate().map(|(index, note)| {
+        .children(notes.iter().enumerate().map(|(index, note)| {
             super::spoken(
                 ("log-note", index),
                 note.clone(),

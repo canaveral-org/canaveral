@@ -114,6 +114,44 @@ pub fn log_line(service: &str, body: &str) -> String {
     format!("{service}  {body}")
 }
 
+pub(crate) fn log_source(service: &str, copy: u64) -> String {
+    format!("{service} copy {copy}")
+}
+
+pub(crate) fn log_notices(
+    machines: usize,
+    unnamed: usize,
+    sources: &[String],
+    missing: usize,
+    trimmed: usize,
+) -> String {
+    let mut clauses = Vec::new();
+    if !sources.is_empty() {
+        let copies = sources.join(", ");
+        let silent = match (machines, unnamed) {
+            (1, 0) => format!("one machine sends no lines for {copies}"),
+            (machines, 0) => format!("{machines} machines send no lines for {copies}"),
+            _ if sources.len() == 1 => format!("the machine for {copies} sends no lines"),
+            _ => format!(
+                "machines send no lines for {} copies: {copies}",
+                sources.len()
+            ),
+        };
+        clauses.push(silent);
+    }
+    if missing > 0 {
+        let noun = if missing == 1 { "notice" } else { "notices" };
+        clauses.push(format!("{missing} {noun} about missing or unread lines"));
+    }
+    if trimmed > 0 {
+        clauses.push("older lines were removed".into());
+    }
+    let summary = clauses.join(", and ");
+    let mut letters = summary.chars();
+    let first = letters.next().into_iter().flat_map(char::to_uppercase);
+    format!("{}.", first.chain(letters).collect::<String>())
+}
+
 pub const PROJECT_LOADING: &str = "Loading the project…";
 pub const PROJECT_ID: &str = "Project ID";
 pub const ORGANISATION_ID: &str = "Organisation ID";
