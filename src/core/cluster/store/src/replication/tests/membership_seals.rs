@@ -769,7 +769,7 @@ async fn unsealed_promotion_refusals_do_not_append_a_membership_intent() {
     group.network.cut(group.id(0), group.id(2), true);
     assert_eq!(
         leader.prepare_membership(intent).await,
-        Err(MembershipError::RenewalVoterModeUnknown),
+        Err(MembershipError::RenewalVoterModeUnknown(group.id(2))),
     );
     assert!(leader.read_control_state().await.unwrap().pending.is_none());
     let write = crate::tests::command(
@@ -787,5 +787,37 @@ async fn unsealed_promotion_refusals_do_not_append_a_membership_intent() {
         leader.propose(write).await.unwrap(),
         canaveral_domain::Outcome::V1(canaveral_domain::Applied::Resource(_))
     ));
+    group.close().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn unsealed_removal_is_refused_before_storing_an_intent_with_old_voters() {
+    let group = Group::start_group(review_seed(595), 3, GateMode::Test, true).await;
+    group.gates[0]
+        .automatic_renewal
+        .store(true, Ordering::Release);
+    for index in [1, 2] {
+        group.network.set_legacy_renewal_peer(group.id(index));
+    }
+    let leader = group.node(0);
+    let revision = leader.view().await.unwrap().committed.revision.unwrap();
+    let intent = MembershipIntent {
+        operation_id: Uuid::from_u128(65_020),
+        expected_revision: revision,
+        change: MembershipChange::Transition {
+            voters: group.ids(&[0, 1]),
+            departing: [(group.id(2), DepartingVoter::Remove)].into(),
+        },
+    };
+    assert_eq!(
+        leader.prepare_membership(intent).await,
+        Err(MembershipError::RenewalVoterModeUnknown(group.id(1)))
+    );
+    let control = leader.read_control_state().await.unwrap();
+    assert!(control.pending.is_none());
+    assert_eq!(
+        leader.view().await.unwrap().committed.revision,
+        Some(revision)
+    );
     group.close().await;
 }

@@ -275,7 +275,7 @@ errors! {
     ControlMembershipRequired => ("control_membership_required", 409, "Change control authority through membership"),
     ControlCheckpointRequired => ("control_checkpoint_required", 409, "Archive the required control checkpoint before applying"),
     RenewalLeaderOff => ("renewal_leader_off", 409, "Enable sealed renewal on the leader or turn it off on the voter that requires seals"),
-    RenewalVoterModeUnknown => ("renewal_voter_mode_unknown", 503, "A control voter's renewal mode could not be verified"),
+    RenewalVoterModeUnknown => ("renewal_voter_mode_unknown", 503, "Verify the control voters are online and upgraded before changing the voter set"),
     RenewalPromisesDraining => ("renewal_promises_draining", 409, "Existing renewal promises must expire before changing control voters"),
     ControlLeafKeyInactive => ("control_leaf_key_inactive", 409, "The replacement control key is inactive"),
     AlreadyExists => ("already_exists", 409, "Resource already exists"),

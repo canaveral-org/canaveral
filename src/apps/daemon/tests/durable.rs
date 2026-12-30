@@ -3069,7 +3069,7 @@ async fn grow_three_daemons(order: Option<[usize; 3]>) {
 
         // Each successful sample consumes an operation receipt. Sample new writes
         // more slowly than attempts on the same operation during a refusal.
-        const WRITE_INTERVAL: Duration = Duration::from_millis(500);
+        const WRITE_INTERVAL: Duration = Duration::from_millis(300);
         const RETRY_INTERVAL: Duration = Duration::from_millis(100);
         const MAX_WRITE_REFUSAL: Duration = Duration::from_secs(1);
         let write = |address: SocketAddr,
@@ -3134,8 +3134,14 @@ async fn grow_three_daemons(order: Option<[usize; 3]>) {
                     })
                     .await
                     .expect("control did not accept a write during the renewal rollout");
+                    let elapsed = started.elapsed();
                     if refused {
-                        longest = longest.max(started.elapsed());
+                        longest = longest.max(elapsed);
+                    } else {
+                        assert!(
+                            elapsed <= MAX_WRITE_REFUSAL,
+                            "write stalled for {elapsed:?}"
+                        );
                     }
                     if finished {
                         return (longest, refusals);
@@ -3245,16 +3251,17 @@ async fn grow_three_daemons(order: Option<[usize; 3]>) {
                         .iter()
                         .position(|voter| voter != &before["nodeId"] && voter != departing)
                         .unwrap();
-                    let probe = rollout_probe_account(client, live[leader], token).await;
-                    let prepared = follow(
-                        live.clone(),
-                        op,
-                        json!({"action":"prepare","expectedRevision":expected,"change":change}),
-                    )
-                    .await;
-                    assert_eq!(prepared.status(), 200, "{}", prepared.text().await.unwrap());
+                    let follower_probe = rollout_probe_account(client, live[leader], token).await;
+                    let leader_probe = rollout_probe_account(client, live[leader], token).await;
                     let settled = Rc::new(Cell::new(false));
                     let transition = async {
+                        let prepared = follow(
+                            live.clone(),
+                            op,
+                            json!({"action":"prepare","expectedRevision":expected,"change":change}),
+                        )
+                        .await;
+                        assert_eq!(prepared.status(), 200, "{}", prepared.text().await.unwrap());
                         finalize(live.clone(), op, expected, false).await;
                         let final_index = control_set(live[leader]).await["current"]["index"]
                             .as_u64()
@@ -3264,11 +3271,12 @@ async fn grow_three_daemons(order: Option<[usize; 3]>) {
                         wait_for_rollout_frontier(works[follower], &before, final_index).await;
                         settled.set(true);
                     };
-                    // Sample both voters that stay, including when the first node leads.
-                    let ((), (forwarded, follower_refusals), (direct, leader_refusals)) = tokio::join!(
-                        transition,
-                        write(live[follower], settled.clone(), Some(probe.clone())),
-                        write(live[leader], settled.clone(), Some(probe))
+                    // Both writers start before prepare. Use separate receipt budgets.
+                    let ((forwarded, follower_refusals), (direct, leader_refusals), ()) = tokio::join!(
+                        biased;
+                        write(live[follower], settled.clone(), Some(follower_probe)),
+                        write(live[leader], settled.clone(), Some(leader_probe)),
+                        transition
                     );
                     let after = control_set(live[0]).await;
                     assert!(after["pending"].is_null(), "{after}");

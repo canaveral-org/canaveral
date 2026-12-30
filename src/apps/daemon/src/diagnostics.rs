@@ -10,7 +10,7 @@ use axum::{
 };
 use canaveral_domain::{
     operator_decision, Action, Actor, ControlSetConfirmation, ErrorCode, JoinMaterial, NodeState,
-    QueryKind, StorageResult, Store, View,
+    QueryKind, Resource, StorageResult, Store, View,
 };
 use canaveral_store::{
     replication::{
@@ -381,6 +381,17 @@ pub(crate) async fn membership<S: Store>(
                         "Container services or VMs would stop while {machine} leads, because the other machines do not know its address. A control node needs one while they run. Announce it with an UpdateEndpoints change, or with control-request --enrolment-address for a node that the cluster has not admitted yet."
                     ),
                 })
+            } else if let Some(voter) = refusal.renewal_voter {
+                let found = state
+                    .read(Actor::Internal, QueryKind::LocalNode { node_id: voter })
+                    .await;
+                let machine = match found.map(|node| node.value) {
+                    Ok(View::Resource(Resource::Node(node))) => format!("{} ({voter})", node.name),
+                    _ => voter.to_string(),
+                };
+                ApiError::from(refusal.code).with_detail(format!(
+                    "Control voter {machine} did not report its renewal mode. Upgrade it if it runs an older release, then make sure it is reachable before retrying."
+                ))
             } else if let Some(slow) = refusal.slow {
                 ApiError::from(refusal.code).with_detail(format!(
                     "{} takes {} ms to store a change, and with {} ms or more it cannot vote. If it was unreachable a moment ago, try again in two minutes. Otherwise give it a faster disk or connection, or choose another machine.",

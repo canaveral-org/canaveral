@@ -2214,18 +2214,23 @@ impl Replication {
                     passive.insert(id);
                 }
                 None if !before.contains(&id) => {
-                    return Err(MembershipError::RenewalVoterModeUnknown)
+                    return Err(MembershipError::RenewalVoterModeUnknown(id))
                 }
                 None => {}
             }
         }
-        if old
+        for voters in old
             .get_joint_config()
             .iter()
             .chain(proposed.get_joint_config())
-            .any(|voters| voters.intersection(&passive).count() <= voters.len() / 2)
         {
-            return Err(MembershipError::RenewalVoterModeUnknown);
+            if voters.intersection(&passive).count() <= voters.len() / 2 {
+                let voter = voters
+                    .difference(&passive)
+                    .next()
+                    .ok_or(MembershipError::Unavailable)?;
+                return Err(MembershipError::RenewalVoterModeUnknown(*voter));
+            }
         }
         Ok(())
     }

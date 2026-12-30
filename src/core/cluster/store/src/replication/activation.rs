@@ -26,7 +26,7 @@ use uuid::Uuid;
 
 const HISTORY: usize = 8;
 
-#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 struct DatabaseFile {
     device: u64,
     inode: u64,
@@ -41,6 +41,17 @@ impl DatabaseFile {
             inode: metadata.ino(),
             created: metadata.created().ok(),
         })
+    }
+    fn same_file(&self, current: &Self) -> bool {
+        // Device numbers can change when the same filesystem is remounted.
+        // Without creation time, keep the device check to distinguish
+        // equal inode numbers on different filesystems.
+        self.inode == current.inode
+            && match (self.created, current.created) {
+                (Some(previous), Some(now)) => previous == now,
+                (None, None) => self.device == current.device,
+                _ => false,
+            }
     }
 }
 
@@ -59,15 +70,13 @@ fn witness_path(db: &Database) -> PathBuf {
 
 fn read(db: &Database, owner: super::PeerIdentity) -> io::Result<Witness> {
     let database = DatabaseFile::read(db)?;
-    match File::open(witness_path(db)) {
-        Ok(file) => {
-            let witness = serde_json::from_reader::<_, Witness>(file.take(8 * 1024))?;
-            if witness.owner == owner && witness.database == database {
-                return Ok(witness);
-            }
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error),
+    let witness = File::open(witness_path(db))
+        .ok()
+        .and_then(|file| serde_json::from_reader::<_, Witness>(file.take(8 * 1024)).ok());
+    if let Some(witness) =
+        witness.filter(|witness| witness.owner == owner && witness.database.same_file(&database))
+    {
+        return Ok(witness);
     }
     Ok(Witness {
         owner,
@@ -177,6 +186,10 @@ impl Replication {
         let mut enabled = BTreeSet::from([self.local.node_id]);
         let mut reachable = enabled.clone();
         let mut witnessed = continuing || witnesses(local);
+        let mut durable = BTreeSet::new();
+        if local.activated == Some(revision) {
+            durable.insert(self.local.node_id);
+        }
         while !(majority(&committed, &enabled) && witnessed) && (continue_only || enabled != voters)
         {
             let Some((id, response)) = responses.next().await else {
@@ -188,6 +201,9 @@ impl Replication {
                 }
                 if eligible(mode, revision) {
                     enabled.insert(id);
+                    if mode.activated == Some(revision) {
+                        durable.insert(id);
+                    }
                 }
                 witnessed |= witnesses(mode);
             }
@@ -205,7 +221,9 @@ impl Replication {
         if self.command_authority().await? != authority {
             return Ok(false);
         }
-        if !continuing {
+        if !continuing || !majority(&committed, &durable) {
+            // A continuing leader also restores missing proof when the
+            // voters that answered no longer carry a durable majority.
             let retry = || {
                 if continue_only {
                     Err(unavailable())
@@ -213,8 +231,11 @@ impl Replication {
                     Ok(false)
                 }
             };
-            if !self.remember_activation(self.local, authority).await? {
-                return retry();
+            if !durable.contains(&self.local.node_id) {
+                if !self.remember_activation(self.local, authority).await? {
+                    return retry();
+                }
+                durable.insert(self.local.node_id);
             }
             let mut replies = peers
                 .into_iter()
@@ -232,7 +253,6 @@ impl Replication {
                     .then_some(id)
                 })
                 .collect::<FuturesUnordered<_>>();
-            let mut durable = BTreeSet::from([self.local.node_id]);
             while !majority(&committed, &durable) {
                 let Some(reply) = replies.next().await else {
                     return retry();
@@ -413,5 +433,38 @@ impl Replication {
             })
             .await
             .map_err(crate::raft::io_error)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn database_identity_accepts_a_remount_without_accepting_a_copy() {
+        let saved = DatabaseFile {
+            device: 1,
+            inode: 23,
+            created: Some(SystemTime::UNIX_EPOCH),
+        };
+        let mut current = saved.clone();
+        current.device = 2;
+        assert!(saved.same_file(&current));
+        current.inode += 1;
+        assert!(!saved.same_file(&current));
+        current.inode = saved.inode;
+        current.created = current
+            .created
+            .map(|old| old + std::time::Duration::from_secs(1));
+        assert!(!saved.same_file(&current));
+
+        let mut saved = saved;
+        saved.created = None;
+        current.created = None;
+        assert!(!saved.same_file(&current));
+        current.device = saved.device;
+        assert!(saved.same_file(&current));
+        current.inode += 1;
+        assert!(!saved.same_file(&current));
     }
 }

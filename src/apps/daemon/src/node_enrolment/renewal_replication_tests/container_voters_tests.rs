@@ -40,6 +40,21 @@ use canaverald::{
 const EPOCH: AuthorityEpoch = AuthorityEpoch::BOOTSTRAP;
 const PATIENCE: Duration = Duration::from_secs(45);
 
+/// A clock query can briefly return no value. A sample is only a way to
+/// observe the lease timeline, whose progress is asserted separately.
+async fn sample_clock(clock: &BootClock) -> (Uuid, ss::Instant) {
+    tokio::time::timeout(PATIENCE, async {
+        loop {
+            if let Some(sample) = clock.sample_non_decreasing() {
+                return sample;
+            }
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .expect("no native boot clock sample")
+}
+
 /// A container and its host's half of the lease, as the container worker holds
 /// them. The memory driver stands in for the container runtime. `member` is
 /// the daemon's, and `executor` is what a separate account may use of it.
@@ -79,8 +94,8 @@ impl Container<'_> {
         report.inventory.armed().unwrap().deadline.due.0
     }
 
-    fn heartbeat(&mut self) -> Heartbeat {
-        self.advance_to(self.clock.sample().unwrap().1 .0);
+    async fn heartbeat(&mut self) -> Heartbeat {
+        self.advance_to(sample_clock(&self.clock).await.1 .0);
         self.binding.renewal_client().record_request(None).unwrap()
     }
 
@@ -175,7 +190,7 @@ impl Container<'_> {
         let due = self.due();
         tokio::time::timeout(PATIENCE, async {
             loop {
-                let heartbeat = self.heartbeat();
+                let heartbeat = self.heartbeat().await;
                 let reply = member::submit_heartbeat(
                     &self.executor.member().unwrap(),
                     self.key,
@@ -205,8 +220,8 @@ impl Container<'_> {
     /// Keep moving the real lease past the deadline set before an outage.
     async fn renew_past_original_deadline(&mut self, step: &str) {
         let original = self.due();
-        let until = self.clock.sample().unwrap().1 .0 + LEASE_DURATION_NS + 1_000_000_000;
-        while self.clock.sample().unwrap().1 .0 < until {
+        let until = sample_clock(&self.clock).await.1 .0 + LEASE_DURATION_NS + 1_000_000_000;
+        while sample_clock(&self.clock).await.1 .0 < until {
             self.renew(step).await;
             tokio::time::sleep(Duration::from_secs(8)).await;
         }
@@ -314,7 +329,7 @@ impl Container<'_> {
         let member = self.executor.member().unwrap();
         let roster = self.trust.configuration().roster;
         let (spec, images) = fixture_service("api");
-        let (boot, now) = self.clock.sample().unwrap();
+        let (boot, now) = sample_clock(&self.clock).await;
         let claim = || first_placement::Claim {
             nonce: Uuid::new_v4(),
             work,
@@ -428,7 +443,7 @@ impl Container<'_> {
 
     /// One voter's own final answer to this container.
     async fn ask(&mut self, voter: &TestVoter, endpoint: SocketAddr) -> Reply {
-        let heartbeat = self.heartbeat();
+        let heartbeat = self.heartbeat().await;
         let (_, certificate) = self.member.pins();
         let client = (self.key, certificate.unwrap());
         let mut attempt = None;
@@ -453,13 +468,14 @@ impl Container<'_> {
     }
 }
 
-fn voter_options(options: ReplicationOptions, voter: &TestVoter) -> ReplicationOptions {
+fn voter_options(
+    options: ReplicationOptions,
+    voter: &TestVoter,
+    feature: OrdinaryRenewal,
+) -> ReplicationOptions {
     let key = key_from_base64(&voter.ca.private_key).unwrap();
     ReplicationOptions {
-        gate: Arc::new(
-            ControlRenewalGate::new(OrdinaryRenewal::LeaseAware, EPOCH)
-                .with_seal_key(Arc::new(key)),
-        ),
+        gate: Arc::new(ControlRenewalGate::new(feature, EPOCH).with_seal_key(Arc::new(key))),
         ..options
     }
 }
@@ -576,7 +592,7 @@ async fn container_lease_through_voter_changes(feature: OrdinaryRenewal) {
     let mut options = Vec::new();
     for voter in &voters {
         let base = voter.options(&network, &voters[0], feature).await;
-        options.push(voter_options(base, voter));
+        options.push(voter_options(base, voter, feature));
     }
     let mut options = options.into_iter();
     let first = voters[0].subject;
@@ -701,7 +717,7 @@ async fn container_lease_through_voter_changes(feature: OrdinaryRenewal) {
         )
         .unwrap();
     let clock = BootClock::open().unwrap();
-    let (boot, now) = clock.sample().unwrap();
+    let (boot, now) = sample_clock(&clock).await;
     let driver = Arc::new(MemoryDriver::new(first.installation_id));
     driver.advance(Duration::from_nanos(now.0));
     let prepared = driver
@@ -960,7 +976,7 @@ async fn container_lease_through_voter_changes(feature: OrdinaryRenewal) {
             let grant = renewal::grant(
                 store,
                 &three,
-                container.heartbeat(),
+                container.heartbeat().await,
                 (&voters[old].ca.certificate, &voters[old].ca.private_key),
                 renewal::Attempt::new(term, false),
                 &lane,
@@ -1003,7 +1019,7 @@ async fn container_lease_through_voter_changes(feature: OrdinaryRenewal) {
             let store = SqliteStore::open_replicated(
                 voters[follower].path(),
                 marker,
-                voter_options(options, &voters[follower]),
+                voter_options(options, &voters[follower], mode),
             )
             .await
             .unwrap();
@@ -1104,7 +1120,7 @@ async fn container_lease_through_voter_changes(feature: OrdinaryRenewal) {
         let voter = &voters[index];
         let reply = container.ask(voter, endpoints[index]).await;
         assert!(!matches!(reply, Reply::Renewal { .. }));
-        let mut heartbeat = container.heartbeat();
+        let mut heartbeat = container.heartbeat().await;
         assert!(rogue_grant(voter, heartbeat, &current).is_none());
         heartbeat.policy = former.policy(LeaseDuration(LEASE_DURATION_NS));
         let grant = rogue_grant(voter, heartbeat, &former).unwrap();
@@ -1152,7 +1168,11 @@ async fn public_dns_settings_reach_the_executor_and_survive_a_control_outage() {
     let feature = OrdinaryRenewal::LeaseAware;
     let first = voter.subject;
     let endpoint = voter.address();
-    let options = voter_options(voter.options(&network, &voter, feature).await, &voter);
+    let options = voter_options(
+        voter.options(&network, &voter, feature).await,
+        &voter,
+        feature,
+    );
     let store = Arc::new(
         SqliteStore::create_replicated(
             voter.path(),

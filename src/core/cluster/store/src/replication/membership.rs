@@ -142,7 +142,7 @@ pub enum MembershipError {
     CheckpointRequired(LogPosition),
     LeafKeyInactive,
     RenewalLeaderOff,
-    RenewalVoterModeUnknown,
+    RenewalVoterModeUnknown(Uuid),
     RenewalPromisesDraining,
 }
 
@@ -1258,8 +1258,7 @@ impl SqliteStore {
         }
         control::check_pin_change(&old, &state, &intent.change)?;
         let (_, proposed) = control::next_config(&old, &intent.change, cluster.local)?;
-        if old.voter_ids().collect::<BTreeSet<_>>() != proposed.voter_ids().collect::<BTreeSet<_>>()
-        {
+        if old.get_joint_config() != proposed.get_joint_config() {
             cluster.check_renewal_promotions(&old, &proposed).await?;
         }
         cluster.check_membership_policy(

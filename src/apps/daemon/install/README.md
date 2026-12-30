@@ -102,8 +102,8 @@ Upgrade one control voter at a time. Wait for it to rejoin and catch up
 before restarting the next one. With `ordinary_renewal` unset, renewal first
 starts when every voter has enabled it and applied the current voter set.
 After activation an enabled majority can continue renewing, including
-after a leadership change. Existing membership and control writes can
-continue during a mixed-version upgrade.
+after a leadership change. Ordinary control writes can continue during a
+mixed-version upgrade. Upgrade all voters before changing the voter set.
 
 Setting `ordinary_renewal` to `false` opts that machine out after restart.
 Set it on every control machine to disable renewal across the cluster.

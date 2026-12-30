@@ -1336,7 +1336,7 @@ fn known(code: &ErrorCode) -> Option<Wording> {
         ),
         RenewalVoterModeUnknown => w(
             "The installation could not check a control voter's renewal setting.",
-            "Bring that voter online or wait for it to finish starting, then try the voter change again.",
+            "Upgrade that voter if it runs an older release. Make sure it is online, then retry the voter change.",
         ),
         RenewalPromisesDraining => w(
             "Existing renewal promises still protect running work.",

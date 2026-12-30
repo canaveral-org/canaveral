@@ -89,6 +89,14 @@ async fn renewal_witness_survives_reopen_but_does_not_follow_a_file_copy() {
     let recorded = super::super::activation::latest(&group.node(0).database, owner)
         .unwrap()
         .unwrap();
+    let mut before: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&witness).unwrap()).unwrap();
+    // With birth time, a device number change does not change file identity.
+    if !before["database"]["created"].is_null() {
+        let device = before["database"]["device"].as_u64().unwrap();
+        before["database"]["device"] = serde_json::json!(device ^ 1);
+        std::fs::write(&witness, serde_json::to_vec(&before).unwrap()).unwrap();
+    }
     // Open using the same options as a gate unaware of automatic renewal.
     group.gates[0]
         .automatic_renewal
@@ -186,4 +194,29 @@ async fn renewal_witnesses_survive_removing_or_replacing_a_dead_voter() {
         assert!(ready(group.node(leader)).await.unwrap());
         group.close().await;
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn renewal_replaces_an_unreadable_witness_while_its_leader_is_live() {
+    let group = Group::start_group(9615, 2, GateMode::Test, true).await;
+    automatic(&group);
+    assert!(ready(group.node(0)).await.unwrap());
+    let voter = group.node(1);
+    let owner = group.identities[1];
+    let recorded = super::super::activation::latest(&voter.database, owner)
+        .unwrap()
+        .unwrap();
+    let mut file = group.path(1).into_os_string();
+    file.push("-renewal-activation");
+    std::fs::write(std::path::PathBuf::from(file), b"unreadable witness").unwrap();
+    assert_eq!(
+        super::super::activation::latest(&voter.database, owner).unwrap(),
+        None
+    );
+    assert!(ready(group.node(0)).await.unwrap());
+    assert_eq!(
+        super::super::activation::latest(&voter.database, owner).unwrap(),
+        Some(recorded)
+    );
+    group.close().await;
 }

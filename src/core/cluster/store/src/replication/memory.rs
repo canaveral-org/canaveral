@@ -48,6 +48,8 @@ struct Links {
     latency: HashMap<Direction, Duration>,
     #[cfg(test)]
     without_entries: HashSet<Direction>,
+    #[cfg(test)]
+    legacy_renewal: HashSet<Uuid>,
 }
 
 #[cfg(test)]
@@ -95,6 +97,12 @@ impl MemoryNetwork {
         } else {
             network.legacy.remove(&node);
         }
+    }
+
+    /// Model a voter that still serves Raft but cannot answer the new mode query.
+    #[cfg(test)]
+    pub(super) fn set_legacy_renewal_peer(&self, node: Uuid) {
+        self.0.network.lock().unwrap().legacy_renewal.insert(node);
     }
 
     pub fn cut(&self, from: Uuid, to: Uuid, cut: bool) {
@@ -346,6 +354,12 @@ impl SendMemory {
         }
         #[cfg(test)]
         if links.without_entries.contains(&self.direction) && carries_entries(frame) {
+            return Some(FaultAction::Drop);
+        }
+        #[cfg(test)]
+        if links.legacy_renewal.contains(&self.direction.0)
+            && wire::is_reply_to(frame, b"RenewalMode")
+        {
             return Some(FaultAction::Drop);
         }
         if let Some(rules) = links.rules.get_mut(&self.direction) {
