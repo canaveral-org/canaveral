@@ -105,10 +105,17 @@ impl ProjectCanvas {
                         .flatten()
                         .any(|db| db.id == id && db.runtime.is_some())
                     && things.volumes.iter().any(|volume| {
-                        volume.id == id && volumes::removes(volume, self.uses(id, things))
+                        volume.id == id
+                            && (volumes::removes(volume, self.uses(id, things))
+                                || (volumes::changes(volume)
+                                    && volume.drift.is_none()
+                                    && self.uses_will_be_released(thing, cx)))
                     })
             }
-            Thing::Secret(id) => secrets::readers_of(id, &things.services).is_empty(),
+            Thing::Secret(id) => {
+                secrets::readers_of(id, &things.services).is_empty()
+                    || self.uses_will_be_released(thing, cx)
+            }
             Thing::Database(_) => self.databases_current(cx),
             _ => self.removal_version(thing).is_some(),
         }
@@ -223,7 +230,15 @@ impl ProjectCanvas {
         if let Some(manager) = self.map(cx).managed.get(&removal.thing) {
             return Err(text::refused(&Refusal::new(text::changed_there(manager))));
         }
-        self.waiting.deploy_removals.remove(&removal.thing);
+        if self
+            .waiting
+            .removals
+            .get(&removal.thing)
+            .is_some_and(Draft::busy)
+        {
+            return Err(errors::REOPEN_CHANGED);
+        }
+        self.removal_taken_back(removal.thing, cx);
         self.waiting.removals.insert(
             removal.thing,
             Draft {
@@ -244,7 +259,7 @@ impl ProjectCanvas {
             .is_some_and(|draft| !draft.busy())
         {
             self.waiting.removals.remove(&thing);
-            self.waiting.deploy_removals.remove(&thing);
+            self.removal_taken_back(thing, cx);
             self.draw(cx);
         }
     }
@@ -290,58 +305,20 @@ impl ProjectCanvas {
             let draft = self.waiting.removals.get_mut(&thing).unwrap();
             if version.is_none() && !matches!(draft.state, State::Sent(_)) {
                 self.waiting.removals.remove(&thing);
-                self.waiting.deploy_removals.remove(&thing);
             } else if version != Some(draft.removal.version) && !draft.busy() {
                 draft.state = State::Conflict;
-                self.waiting.deploy_removals.remove(&thing);
             }
-        }
-        if !self.waiting.deploy_removals.is_empty() {
-            self.send_removals(cx);
         }
     }
 
-    pub(super) fn deploy_removals(&mut self, cx: &mut Context<Self>) {
-        for (&thing, draft) in &mut self.waiting.removals {
-            if matches!(draft.state, State::Failed(_)) {
-                draft.state = State::Draft;
-            }
-            if matches!(draft.state, State::Draft) {
-                self.waiting.deploy_removals.insert(thing);
-            }
+    pub(super) fn deploy_removal(&mut self, thing: Thing, cx: &mut Context<Self>) {
+        let removal = self.waiting.removals[&thing].removal;
+        let sent = self.send_removal(removal, cx);
+        if let Err(why) = &sent {
+            self.removal_failed(thing, &why.what, cx);
         }
-        self.follow_removals(cx);
-    }
-
-    fn send_removals(&mut self, cx: &mut Context<Self>) {
-        if !self.can_change(cx) {
-            return;
-        }
-        let map = self.map(cx);
-        let pending: Vec<_> = self
-            .waiting
-            .removals
-            .values()
-            .filter(|draft| {
-                matches!(draft.state, State::Draft)
-                    && self.waiting.deploy_removals.contains(&draft.removal.thing)
-            })
-            .map(|draft| draft.removal)
-            .collect();
-        for removal in pending {
-            let thing = removal.thing;
-            if matches!(thing, Thing::Database(_) | Thing::Volume(_)) && !self.databases_current(cx)
-            {
-                continue;
-            }
-            if self.removal_waits_for_change(thing, &map) {
-                continue;
-            }
-            self.waiting.deploy_removals.remove(&thing);
-            let sent = self.send_removal(removal, cx);
-            let draft = self.waiting.removals.get_mut(&thing).unwrap();
-            draft.state = sent.map_or_else(|why| State::Failed(why.what.to_string()), State::Sent);
-        }
+        let draft = self.waiting.removals.get_mut(&thing).unwrap();
+        draft.state = sent.map_or_else(|why| State::Failed(why.what.to_string()), State::Sent);
     }
 
     fn send_removal(
@@ -351,6 +328,14 @@ impl ProjectCanvas {
     ) -> Result<MutationId, Wording> {
         if self.removal_version(removal.thing) != Some(removal.version) {
             return Err(errors::REOPEN_CHANGED);
+        }
+        if let Thing::Volume(id) = removal.thing {
+            let volume = self
+                .known_things()
+                .and_then(|things| things.volumes.iter().find(|volume| volume.id == id));
+            if volume.is_none_or(|volume| !volumes::removes(volume, false)) {
+                return Err(text::refused(&Refusal::new(volume_words::IN_USE)));
+            }
         }
         let (organisation, project) = removal.place;
         let things = self.things().downgrade();
@@ -396,15 +381,21 @@ impl ProjectCanvas {
         }
     }
 
-    pub(super) fn settle_removals(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn settle_removals(&mut self, cx: &mut Context<Self>) -> bool {
         let mutations = Mutations::global(cx);
         let mut changed = false;
+        let mut uncertain = false;
+        let mut failed = Vec::new();
         for draft in self.waiting.removals.values_mut() {
             let State::Sent(id) = draft.state else {
                 continue;
             };
             draft.state = match mutations.read(cx).state(id) {
                 Some(MutationState::Sending) => continue,
+                Some(MutationState::Failed(error)) if errors::answer_was_lost(error) => {
+                    uncertain = true;
+                    State::Failed(text::ANSWER_LOST.into())
+                }
                 Some(MutationState::Failed(error)) => {
                     let describe = match draft.removal.thing {
                         Thing::Service(_) => errors::describe_service_removal,
@@ -417,11 +408,18 @@ impl ProjectCanvas {
                 }
                 _ => State::Reading,
             };
+            if let State::Failed(why) = &draft.state {
+                failed.push((draft.removal.thing, why.clone()));
+            }
             mutations.update(cx, |mutations, _| mutations.forget(id));
             changed = true;
+        }
+        for (thing, why) in failed {
+            self.removal_failed(thing, &why, cx);
         }
         if changed {
             self.draw(cx);
         }
+        uncertain
     }
 }

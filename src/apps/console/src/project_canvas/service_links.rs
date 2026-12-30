@@ -22,7 +22,7 @@ fn host_for(name: &str) -> String {
     format!("{name}.cvl")
 }
 
-fn service_name(host: &str) -> Option<&str> {
+pub(super) fn service_name(host: &str) -> Option<&str> {
     host.strip_suffix(".cvl")
         .or_else(|| host.strip_suffix(".cnv"))
 }
@@ -73,7 +73,7 @@ impl LinkSetting {
         }
     }
 
-    fn current<'a>(&self, spec: &'a Value) -> Option<&'a str> {
+    pub(super) fn current<'a>(&self, spec: &'a Value) -> Option<&'a str> {
         let (_, container) = self.container(spec)?;
         container
             .get("environment")?
@@ -96,7 +96,7 @@ impl LinkSetting {
         self.current(spec) == self.wanted()
     }
 
-    fn wanted(&self) -> Option<&str> {
+    pub(super) fn wanted(&self) -> Option<&str> {
         (!self.removes).then_some(self.host.as_str())
     }
 

@@ -145,6 +145,10 @@ impl Adding {
         planned.any(|planned| planned.stage == Stage::Sending)
     }
 
+    pub fn awaiting(&self) -> bool {
+        self.planned.values().any(|planned| planned.stage.is_made())
+    }
+
     /// The blocks that are on the canvas and not in the project.
     pub fn blocks(&self) -> impl Iterator<Item = (Id, &BlockVisual)> {
         let shown = |id: &Id, planned: &Planned| planned.added || self.open == Some(*id);

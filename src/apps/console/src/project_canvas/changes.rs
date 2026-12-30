@@ -239,9 +239,10 @@ impl Changes {
     }
 
     /// The edit of this service is on its way.
-    pub fn send(&mut self, service: Id) {
+    pub fn send(&mut self, service: Id, include: impl Fn(Id) -> bool) {
         let lines: Vec<_> = self
             .sendable(service)
+            .filter(|(volume, _)| include(*volume))
             .map(|(volume, _)| (service, volume))
             .collect();
         self.set(&lines, &Stage::Sending);
@@ -468,7 +469,7 @@ mod tests {
         let of_api = [(id(11), &at("/data")), (id(12), &Change::Detach)];
         assert_eq!(changes.of(api), of_api);
 
-        changes.send(api);
+        changes.send(api, |_| true);
         assert!(changes.is_sending());
         changes.fail(api, "Refused.");
         assert!(!changes.is_sending());
@@ -481,7 +482,7 @@ mod tests {
         changes.add((api, id(12)), Change::Detach);
         assert_eq!(changes.failure(api), None);
         assert_eq!(changes.applied(api), [], "nothing was sent");
-        changes.send(api);
+        changes.send(api, |_| true);
         // Drawn while the edit is on its way, so it is not in it.
         changes.add((api, id(14)), at("/later"));
         assert_eq!(changes.applied(api), [(api, id(11)), (api, id(12))]);
@@ -493,7 +494,7 @@ mod tests {
     fn a_failed_edit_leaves_what_was_drawn_since_alone() {
         let mut changes = Changes::default();
         changes.add((id(1), id(11)), at("/data"));
-        changes.send(id(1));
+        changes.send(id(1), |_| true);
         changes.add((id(1), id(12)), at("/files"));
         let failed = changes.fail(id(1), "Refused.");
         assert_eq!(failed, [(id(1), id(11))]);
@@ -537,7 +538,7 @@ mod tests {
         changes.add((id(1), id(12)), Change::Detach);
         changes.add((id(2), id(13)), at("/files"));
         // An edit that is on its way may still fail.
-        changes.send(id(1));
+        changes.send(id(1), |_| true);
         let written = changes.written().unwrap();
         let mut again = Changes::default();
         again.read(&written);

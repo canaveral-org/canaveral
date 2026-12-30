@@ -8,6 +8,11 @@ use canaveral_sdk::{
     stored::StoreError, CertificateProblem, ConfigError, Error, ErrorCode, LinkError,
 };
 
+/// The server may have received this change, but its answer was lost.
+pub(crate) fn answer_was_lost(error: &Error) -> bool {
+    matches!(error, Error::UncertainMutation(_))
+}
+
 /// What happened, and what the person can do about it.
 #[derive(Clone, Debug)]
 pub struct Wording {

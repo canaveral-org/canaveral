@@ -73,6 +73,14 @@ pub(super) struct Bindings {
 }
 
 impl Bindings {
+    pub(super) fn armed(&self, id: Id) -> bool {
+        self.applying.contains(&id)
+    }
+
+    pub(super) fn disarm(&mut self) {
+        self.applying.clear();
+    }
+
     pub fn add(&mut self, binding: Binding) {
         if binding.before == binding.service {
             return;
@@ -295,6 +303,7 @@ impl ProjectCanvas {
         };
         let binding = draft.binding;
         self.waiting.bindings.remove(database);
+        self.release_taken_back(Thing::Database(database), cx);
         if let Some(line) = binding.line() {
             self.on_blocks(cx, |blocks, canvas| {
                 blocks.withdraw_binding(line, binding.removes(), canvas)
@@ -381,14 +390,27 @@ impl ProjectCanvas {
                 let _ = blocks.stage_binding(line, removes, canvas);
             }
         });
-        if !self.waiting.bindings.applying.is_empty() {
-            self.send_bindings(cx);
-        }
     }
 
-    pub(super) fn deploy_bindings(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn deploy_bindings(&mut self) {
+        let active: Vec<_> = self
+            .waiting
+            .bindings
+            .drafts
+            .values()
+            .map(|draft| draft.binding)
+            .filter(|binding| {
+                binding.removes()
+                    || (!self.removing(Thing::Database(binding.database))
+                        && binding
+                            .service
+                            .is_none_or(|service| !self.removing(Thing::Service(service))))
+            })
+            .map(|binding| binding.database)
+            .collect();
         let bindings = &mut self.waiting.bindings;
-        for (&database, draft) in &mut bindings.drafts {
+        for database in active {
+            let draft = bindings.drafts.get_mut(&database).unwrap();
             if matches!(draft.state, State::Failed(_)) {
                 draft.state = State::Waiting;
             }
@@ -396,10 +418,12 @@ impl ProjectCanvas {
                 bindings.applying.insert(database);
             }
         }
-        self.follow_bindings(cx);
     }
 
-    fn send_bindings(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn continue_bindings(&mut self, cx: &mut Context<Self>) {
+        if !self.databases_current(cx) {
+            return;
+        }
         let ready: Vec<_> = self
             .waiting
             .bindings
@@ -425,6 +449,7 @@ impl ProjectCanvas {
             let next = match self.send_binding(binding, cx) {
                 Ok((id, previous)) => State::Sent(id, previous),
                 Err(why) => {
+                    self.release_failed(Thing::Database(binding.database), &why, cx);
                     if let Some(line) = binding.line() {
                         self.on_blocks(cx, |blocks, canvas| {
                             blocks.withdraw_binding(line, binding.removes(), canvas);
@@ -477,15 +502,20 @@ impl ProjectCanvas {
         .map_err(|why| why.what.to_string())
     }
 
-    pub(super) fn settle_bindings(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn settle_bindings(&mut self, cx: &mut Context<Self>) -> bool {
         let mutations = Mutations::global(cx);
         let mut settled = Vec::new();
+        let mut uncertain = false;
         for draft in self.waiting.bindings.drafts.values_mut() {
             let State::Sent(id, previous) = draft.state else {
                 continue;
             };
             let outcome = match mutations.read(cx).state(id) {
                 Some(MutationState::Sending) => continue,
+                Some(MutationState::Failed(error)) if errors::answer_was_lost(error) => {
+                    uncertain = true;
+                    Err(text::ANSWER_LOST.into())
+                }
                 Some(MutationState::Failed(error)) => Err(errors::describe(error).what.to_string()),
                 Some(MutationState::Done(answer)) => Ok(answer["version"].as_u64()),
                 _ => Ok(None),
@@ -501,7 +531,12 @@ impl ProjectCanvas {
             settled.push((draft.binding, outcome));
         }
         if settled.is_empty() {
-            return;
+            return false;
+        }
+        for (binding, answer) in &settled {
+            if let Err(why) = answer {
+                self.release_failed(Thing::Database(binding.database), why, cx);
+            }
         }
         self.on_blocks(cx, |blocks, canvas| {
             for (binding, answer) in settled {
@@ -513,5 +548,6 @@ impl ProjectCanvas {
             }
         });
         self.draw(cx);
+        uncertain
     }
 }

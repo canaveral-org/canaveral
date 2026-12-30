@@ -607,6 +607,7 @@ impl ProjectCanvas {
                 LiveState::Failed(_) | LiveState::Loading | LiveState::SignedOut => None,
             };
             if self.admin == Some(true) && admin == Some(false) {
+                self.cancel_deploy();
                 self.keep_changes(cx);
                 self.access_generation += 1;
                 self.close_dialogs = true;
@@ -651,6 +652,10 @@ impl ProjectCanvas {
 
     fn read(&mut self, cx: &mut Context<Self>) {
         let things = self.things.read(cx);
+        let finished = matches!(
+            things.state(),
+            LiveState::Loaded(_) | LiveState::Empty | LiveState::Failed(_)
+        );
         match things.state() {
             LiveState::Loaded(things) => {
                 self.known = Some((things.clone(), now()));
@@ -668,6 +673,9 @@ impl ProjectCanvas {
             _ => {}
         }
         self.draw(cx);
+        if finished {
+            self.deploy_read(false, cx);
+        }
     }
 
     /// Takes in what members report. A read that fails says nothing new.
@@ -835,8 +843,13 @@ impl ProjectCanvas {
     }
 
     fn read_databases(&mut self, cx: &mut Context<Self>) {
+        let mut finished = false;
         if let Some((databases, _)) = &self.databases {
             let databases = databases.read(cx);
+            finished = matches!(
+                databases.state(),
+                LiveState::Loaded(_) | LiveState::Empty | LiveState::Failed(_)
+            );
             match databases.state() {
                 _ if !databases.for_current_session(cx) => {}
                 LiveState::Loaded(items) => self.known_databases = Some(items.clone()),
@@ -846,6 +859,9 @@ impl ProjectCanvas {
             }
         }
         self.draw(cx);
+        if finished {
+            self.deploy_read(true, cx);
+        }
     }
 
     pub(super) fn databases(&self) -> Option<&[DatabaseResource]> {
@@ -1485,7 +1501,10 @@ impl ProjectCanvas {
                 false,
             ));
         }
-        let removes = volumes::removes(volume, used);
+        let removes = volumes::removes(volume, used)
+            || (volumes::changes(volume)
+                && volume.drift.is_none()
+                && self.uses_will_be_released(Thing::Volume(id), cx));
         if removes || manager.is_some() || database || unknown {
             let spoken = volume_words::named(volume_words::REMOVE, name);
             let remove = super::removals::open_volume_removal;
@@ -1579,13 +1598,7 @@ impl ProjectCanvas {
             panel.set_change_unavailable(change_unavailable, cx);
             panel.set_database_volumes(data_volumes, cx);
         });
-        div()
-            .flex_none()
-            .when(full, |view| view.w_full())
-            .when(!full, |view| view.w(kit::points(service_panel::WIDTH)))
-            .h_full()
-            .child(panel.clone())
-            .into_any_element()
+        kit::canvas_controls::beside_panel(panel.clone(), full)
     }
 
     fn form_panel(&self, low: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -1672,7 +1685,8 @@ impl ProjectCanvas {
         let words = secret_words::REPLACE;
         let replace = kit::action("replace", words, label(words), self.can_change(cx), replace);
         let mut actions = vec![replace.into_any_element()];
-        if readers.is_empty() {
+        let removes = readers.is_empty() || self.uses_will_be_released(Thing::Secret(id), cx);
+        if removes {
             let delete = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
                 screens::change_dialog::open_canvas_removal(Thing::Secret(id), window, cx);
             };
@@ -1680,8 +1694,8 @@ impl ProjectCanvas {
             let delete = kit::action("delete", words, label(words), self.can_change(cx), delete);
             actions.push(delete.into_any_element());
         }
-        let later = (!readers.is_empty())
-            .then(|| details::quiet("delete-later", secret_words::DELETE_LATER, cx));
+        let later =
+            (!removes).then(|| details::quiet("delete-later", secret_words::DELETE_LATER, cx));
         let part = div()
             .flex()
             .flex_col()
@@ -1781,16 +1795,7 @@ impl ProjectCanvas {
         let canvas = cx.weak_entity();
         let close = move |window: &mut Window, cx: &mut App| Self::close(&canvas, window, cx);
         let panel = kit::side_panel("details", shown.label.clone(), close, parts, cx);
-        Some(
-            div()
-                .flex()
-                .flex_none()
-                .when(narrow, |panel| panel.w_full())
-                .when(!narrow, |panel| panel.max_w(kit::most_beside()))
-                .h_full()
-                .child(panel)
-                .into_any_element(),
-        )
+        Some(kit::canvas_controls::beside_panel(panel, narrow))
     }
 
     fn managed_version(&self, thing: Thing) -> Option<(u64, bool)> {

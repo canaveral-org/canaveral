@@ -39,6 +39,18 @@ pub(crate) fn detail_panel(contents: AnyElement, narrow: bool, compact_logs: boo
         .into_any_element()
 }
 
+pub(crate) fn beside_panel(contents: impl IntoElement, narrow: bool) -> AnyElement {
+    div()
+        .flex()
+        .flex_none()
+        .min_w_0()
+        .h_full()
+        .when(narrow, |panel| panel.w_full())
+        .when(!narrow, |panel| panel.w(measure::PANEL))
+        .child(contents)
+        .into_any_element()
+}
+
 pub(crate) fn content_below(contents: AnyElement) -> impl IntoElement {
     super::scrolling(
         "content-below",

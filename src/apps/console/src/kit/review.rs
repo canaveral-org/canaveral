@@ -49,9 +49,28 @@ pub(crate) fn group(
 pub(crate) fn change(
     index: usize,
     texts: Vec<String>,
+    path: Option<&str>,
     actions: Vec<AnyElement>,
     cx: &App,
 ) -> impl IntoElement {
+    let sentence = if let Some((path, first)) = path.zip(texts.first()) {
+        let unbroken = path.replace('/', "/\u{2060}");
+        div()
+            .flex()
+            .flex_col()
+            .gap(measure::XS)
+            .child(
+                div()
+                    .id("review-path")
+                    .role(Role::Label)
+                    .aria_label(first.clone())
+                    .child(first.replacen(path, &unbroken, 1)),
+            )
+            .children((texts.len() > 1).then(|| paragraphs("changes", texts[1..].to_vec(), cx)))
+            .into_any_element()
+    } else {
+        paragraphs("changes", texts, cx).into_any_element()
+    };
     line(("review-row", index), Gap::Small)
         .test_support()
         .justify_between()
@@ -67,7 +86,7 @@ pub(crate) fn change(
                 .max_w_full()
                 .flex_grow_1()
                 .flex_basis(measure::REVIEW_SENTENCE)
-                .child(paragraphs("changes", texts, cx)),
+                .child(sentence),
         )
         .when(!actions.is_empty(), |row| {
             row.child(

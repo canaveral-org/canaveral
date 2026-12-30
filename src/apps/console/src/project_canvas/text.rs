@@ -181,6 +181,35 @@ pub fn changed_setting(mine: &str, theirs: &str) -> String {
     format!("My draft is {mine}. The project currently says {theirs}.")
 }
 
+pub fn changed_variable(
+    container: &str,
+    variable: &str,
+    values: Option<(Option<&str>, Option<&str>)>,
+) -> String {
+    let subject = format!("{container}: {variable}");
+    match values {
+        Some((mine, theirs)) => {
+            let mine = mine.unwrap_or("not set");
+            let theirs = theirs.unwrap_or("not set");
+            format!("{subject}. My draft is {mine}. The project currently says {theirs}.")
+        }
+        None => format!("{subject} differs from the value in your draft."),
+    }
+}
+
+pub const VALUE_NOT_KEPT: &str = "The value was not kept. Fill it in again.";
+pub const ANSWER_LOST: &str = "The answer was lost. The project is being read again.";
+pub const EARLIER_WORK_PENDING: &str = "Earlier work on this has not finished.";
+pub const TAKE_THEIRS: &str = "Take theirs";
+pub const KEEP_MINE: &str = "Keep mine";
+pub const DEPLOY_AGAIN: &str = "Deploy again";
+pub const LET_GO_FIRST: &str = "A change that lets go of it must be confirmed first.";
+pub const TAKEN_BACK: &str = "The change that lets go of it was taken back.";
+
+pub fn removal_stays(name: &str, user: &str, reason: &str) -> String {
+    format!("{name} stays: {user} still uses it. {reason}")
+}
+
 pub fn removal_effect(thing: Thing) -> &'static str {
     match thing {
         Thing::Volume(_) => VOLUME_REMOVAL,
@@ -213,10 +242,6 @@ pub fn address_setting(name: &str, host: &str, removes: bool) -> String {
         return format!("Remove {name}, which points to {host}.");
     }
     format!("Set {name} to {host}.")
-}
-
-pub fn address_setting_changed(name: &str) -> String {
-    format!("The setting {name} already has another value in the project.")
 }
 
 pub fn address_destination(service: &str, port: &str) -> String {

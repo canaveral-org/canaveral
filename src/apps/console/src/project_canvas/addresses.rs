@@ -234,6 +234,7 @@ impl ProjectCanvas {
         };
         let line = draft.link.line();
         self.waiting.addresses.remove(&address);
+        self.release_taken_back(Thing::Route(address), cx);
         self.on_blocks(cx, |blocks, canvas| {
             blocks.withdraw_binding(line, false, canvas)
         });
@@ -298,13 +299,21 @@ impl ProjectCanvas {
             .waiting
             .addresses
             .values()
-            .filter(|draft| matches!(draft.state, State::Draft | State::Failed(_)))
+            .filter(|draft| {
+                matches!(draft.state, State::Draft | State::Failed(_))
+                    && !self.removing(Thing::Route(draft.link.address))
+                    && !self.removing(Thing::Service(draft.link.destination().0))
+            })
             .map(|draft| draft.link.clone())
             .collect();
         for link in links {
-            let state = self
-                .send_address_link(&link, cx)
-                .map_or_else(|why| State::Failed(why.what.to_string()), State::Sent);
+            let state = match self.send_address_link(&link, cx) {
+                Ok(id) => State::Sent(id),
+                Err(why) => {
+                    self.release_failed(Thing::Route(link.address), &why.what, cx);
+                    State::Failed(why.what.to_string())
+                }
+            };
             self.waiting.addresses.get_mut(&link.address).unwrap().state = state;
         }
     }
@@ -344,25 +353,38 @@ impl ProjectCanvas {
         )
     }
 
-    pub(super) fn settle_addresses(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn settle_addresses(&mut self, cx: &mut Context<Self>) -> bool {
         let mutations = Mutations::global(cx);
         let mut changed = false;
+        let mut uncertain = false;
+        let mut failed = Vec::new();
         for draft in self.waiting.addresses.values_mut() {
             let State::Sent(id) = draft.state else {
                 continue;
             };
             draft.state = match mutations.read(cx).state(id) {
                 Some(MutationState::Sending) => continue,
+                Some(MutationState::Failed(error)) if errors::answer_was_lost(error) => {
+                    uncertain = true;
+                    State::Failed(text::ANSWER_LOST.into())
+                }
                 Some(MutationState::Failed(error)) => {
                     State::Failed(errors::describe_change(error).what.to_string())
                 }
                 _ => State::Reading,
             };
+            if let State::Failed(why) = &draft.state {
+                failed.push((draft.link.address, why.clone()));
+            }
             mutations.update(cx, |mutations, _| mutations.forget(id));
             changed = true;
+        }
+        for (id, why) in failed {
+            self.release_failed(Thing::Route(id), &why, cx);
         }
         if changed {
             self.draw(cx);
         }
+        uncertain
     }
 }

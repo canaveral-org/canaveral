@@ -839,8 +839,15 @@ impl ProjectBlocks {
 
     /// Hands the changes of a service over. The canvas asks once more whether
     /// each is possible, and keeps them busy until the project shows them.
-    pub fn submit(&self, service: Id, canvas: &mut Canvas) -> Result<(), Refusal> {
-        let ours = |(id, (of, _)): (ConnectionId, Ends)| (of == service).then_some(id);
+    pub fn submit(
+        &self,
+        service: Id,
+        volumes: &BTreeSet<Id>,
+        canvas: &mut Canvas,
+    ) -> Result<(), Refusal> {
+        let ours = |(id, (of, volume)): (ConnectionId, Ends)| {
+            (of == service && volumes.contains(&volume)).then_some(id)
+        };
         let drafts: Vec<_> = self.drafts(canvas).filter_map(ours).collect();
         for id in drafts {
             canvas.submit_connection(id)?;
@@ -851,7 +858,7 @@ impl ProjectBlocks {
             **state == RemovalState::Draft
                 && line
                     .and_then(|(line, _)| ends(*line))
-                    .is_some_and(|(of, _)| of == service)
+                    .is_some_and(|(of, volume)| of == service && volumes.contains(&volume))
         });
         for id in removals.map(|(id, ..)| id).collect::<Vec<_>>() {
             canvas.submit_removal(id)?;
