@@ -184,26 +184,11 @@ impl Line {
         });
         let text = StyledText::new(self.text).with_highlights(marks);
         let quiet = colors(cx).quiet;
-        div()
-            .id(self.id)
-            .test_support()
-            .role(Role::ListItem)
-            .aria_label(self.label)
+        let provenance = div()
             .flex()
-            .items_start()
-            .min_w_0()
-            .w_full()
+            .flex_none()
             .gap(measure::SM)
-            .border_l_2()
-            .border_color(if self.error {
-                super::mark::color(crate::model::look::Tone::Danger, cx)
-            } else {
-                gpui_kit::transparent_black()
-            })
-            .pl(measure::DENSE_INSET)
-            .pr(measure::BODY)
-            .py(if compact { measure::XXS } else { measure::XS })
-            .text_color(colors(cx).ink)
+            .max_w_full()
             .child(
                 div()
                     .id("log-time")
@@ -218,7 +203,7 @@ impl Line {
                 div()
                     .id("log-service")
                     .test_support()
-                    .flex_none()
+                    .min_w_0()
                     .w(if compact {
                         measure::LOG_SERVICE
                     } else {
@@ -227,12 +212,36 @@ impl Line {
                     .truncate()
                     .font_semibold()
                     .child(service)
-            }))
+            }));
+        div()
+            .id(self.id)
+            .test_support()
+            .role(Role::ListItem)
+            .aria_label(self.label)
+            .flex()
+            .flex_wrap()
+            .items_start()
+            .min_w_0()
+            .w_full()
+            .gap_x(measure::SM)
+            .gap_y(measure::XXS)
+            .border_l_2()
+            .border_color(if self.error {
+                super::mark::color(crate::model::look::Tone::Danger, cx)
+            } else {
+                gpui_kit::transparent_black()
+            })
+            .pl(measure::DENSE_INSET)
+            .pr(measure::LOG_MESSAGE_INSET)
+            .py(if compact { measure::XXS } else { measure::XS })
+            .text_color(colors(cx).ink)
+            .child(provenance)
             .child(
                 div()
                     .id("log-text")
                     .test_support()
                     .flex_1()
+                    .flex_basis(measure::LOG_BODY_MIN)
                     .min_w_0()
                     .children((!self.source.is_empty()).then(|| {
                         div()

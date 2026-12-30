@@ -559,6 +559,10 @@ async fn project_log_keeps_room_for_output(cx: &mut TestAppContext, silent: u64)
         assert!(line.visible());
         assert!(viewport.size.height > px(0.));
         assert!(
+            window.find("log-service").bounds().bottom() <= window.find("log-text").bounds().top(),
+            "the message uses the full width in a short log"
+        );
+        assert!(
             viewport.top() <= line.bounds().top() && line.bounds().bottom() <= viewport.bottom(),
             "{viewport:?} {:?}",
             line.bounds()
