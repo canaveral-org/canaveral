@@ -207,6 +207,15 @@ impl Scheduler {
         } else {
             admit(control, actor).await?
         };
+        if expired > 0
+            || matches!(
+                admission,
+                Admission::Admitted | Admission::Noticed | Admission::Resumed
+            )
+        {
+            // The queue or its reservations changed since a resume was refused.
+            self.resume_backoffs.clear();
+        }
         Ok(Iteration {
             examined: page.examined,
             expired,

@@ -254,8 +254,8 @@ async fn the_replicated_scheduler_applies_priority_holds_under_the_new_rule() {
     let store = group.node(0);
     let (node, project, legacy, mut spec) = seed_ephemeral_queue(store).await;
     let host = Actor::Node(node);
-    // Replace the legacy numeric request with one explicitly at Low to
-    // exercise the shipped unload policy for sandboxes.
+    // Replace the legacy numeric request with one that selects the current
+    // sandbox default, so the test exercises the shipped level policy.
     let pending = next_admission(store, node).await.unwrap();
     assert_eq!(pending.request_id, legacy);
     done(

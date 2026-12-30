@@ -1007,19 +1007,10 @@ async fn a_refused_resume_waits_before_proposing_the_same_request_again() {
     // Let another request take both CPUs after the expiry read, while there
     // is still disk for the paused environment.
     fixture.slot.cpu_millicores *= 2;
+    fixture.offers[0].largest = fixture.slot;
     let other = fixture.enqueue(project, 51).await;
-    fixture.offer_for(other).await;
+    let expected = fixture.offer_for(other).await;
     let actor = Actor::Node(NODE);
-    let View::EphemeralAdmission(Some(expected)) = read(
-        &fixture,
-        actor,
-        QueryKind::PlanOfferedEphemeral(fixture.offers()),
-    )
-    .await
-    .unwrap() else {
-        panic!("no competing admission");
-    };
-    assert_eq!(expected.request_id, other.request_id);
     let competing_lease = Uuid::new_v4();
     *fixture.before_commit.get_mut().unwrap() = Some(command(
         actor,
