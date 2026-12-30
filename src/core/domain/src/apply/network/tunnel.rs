@@ -142,6 +142,15 @@ fn connector_hosts(
         .map(|item| ingress::route_project(item.route))
         .collect::<Decision<Vec<_>>>()?;
     projects.extend(incoming);
+    eligible_hosts(reader, &projects, now, incoming.is_none())
+}
+
+fn eligible_hosts(
+    reader: &impl Reader,
+    projects: &[ProjectScope],
+    now: Timestamp,
+    require_connector: bool,
+) -> Decision<Vec<NodeActor>> {
     if projects.is_empty() {
         return Ok(Vec::new());
     }
@@ -150,7 +159,7 @@ fn connector_hosts(
         if projects.iter().all(|project| host.eligible(*project))
             && reader.get(&RecordKey::IngressFence(host.actor))?.is_none()
             && !crate::protected_host_suspect(reader, host.actor)?
-            && (incoming.is_some()
+            && (!require_connector
                 || matches!(reader.get(&RecordKey::TunnelPlatform(host.actor))?,
                 Some(Record::ExecutionRevision(until)) if now < until))
         {
@@ -160,17 +169,28 @@ fn connector_hosts(
     Ok(nodes)
 }
 
-fn claim_fits(
+fn admit_claim(
     reader: &impl Reader,
     row: &TunnelState,
     project: ProjectScope,
     now: Timestamp,
-) -> Decision<bool> {
+) -> Decision<()> {
+    if !ports::organisation_active(reader, project.organisation_id)? {
+        return Err(ErrorCode::TunnelOrganisationInactive.into());
+    }
     let candidates = connector_hosts(reader, row, Some(project), now)?;
-    Ok(!candidates.is_empty()
+    if !candidates.is_empty()
         && row.connectors.iter().all(|connector| {
             connector.stopping || now >= connector.until || candidates.contains(&connector.node)
-        }))
+        })
+    {
+        return Ok(());
+    }
+    if eligible_hosts(reader, &[project], now, false)?.is_empty() {
+        Err(ErrorCode::TunnelNoEligibleNode.into())
+    } else {
+        Err(ErrorCode::TunnelConnectorConflict.into())
+    }
 }
 
 fn delegated(
@@ -437,12 +457,7 @@ pub(super) fn prepare(
             {
                 return Err(ErrorCode::HostnameUnavailable.into());
             }
-            if !ports::organisation_active(reader, project.organisation_id)? {
-                return Err(ErrorCode::IngressNodeUnavailable.into());
-            }
-            if !claim_fits(reader, &row, project, now)? {
-                return Err(ErrorCode::IngressNodeUnavailable.into());
-            }
+            admit_claim(reader, &row, project, now)?;
             // Finish uncertain deletion before creating any replacement.
             if row
                 .tunnel

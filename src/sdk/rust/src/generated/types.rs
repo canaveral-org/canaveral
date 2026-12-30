@@ -5349,7 +5349,7 @@ pub struct ManagedTunnelStatusHostnamesItem {
     #[serde(rename = "hostname")]
     pub hostname: String,
     #[serde(rename = "reason")]
-    pub reason: String,
+    pub reason: TunnelWait,
     #[serde(rename = "routeId")]
     pub route_id: Id,
 }
@@ -11142,6 +11142,27 @@ impl Fits for TunnelDelegationInput {
     }
 }
 
+string_enum! {
+    TunnelWait {
+        TunnelPending => "tunnel_pending",
+        TokenPending => "token_pending",
+        ConnectorPending => "connector_pending",
+        OnlyOneConnector => "only_one_connector",
+        OriginPending => "origin_pending",
+        RoutesPending => "routes_pending",
+        DnsPending => "dns_pending",
+        DnsOccupied => "dns_occupied",
+        ProviderUnavailable => "provider_unavailable",
+        ProviderRateLimited => "provider_rate_limited",
+        ProviderKeyDenied => "provider_key_denied",
+        ProviderOwnershipChanged => "provider_ownership_changed",
+        ProviderConfigurationInvalid => "provider_configuration_invalid",
+        SecretUnavailable => "secret_unavailable",
+        Withdrawing => "withdrawing",
+        Active => "active",
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct UnwritableFolder {
     #[serde(rename = "folder")]
@@ -13136,6 +13157,7 @@ pub fn round_trip(
         "TunnelAccount" => again::<TunnelAccount>(value),
         "TunnelAccountKeyKind" => again::<TunnelAccountKeyKind>(value),
         "TunnelDelegationInput" => again::<TunnelDelegationInput>(value),
+        "TunnelWait" => again::<TunnelWait>(value),
         "UnwritableFolder" => again::<UnwritableFolder>(value),
         "Version" => again::<Version>(value),
         "VmPage" => again::<VmPage>(value),

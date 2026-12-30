@@ -29,7 +29,7 @@ fn key() -> WrappedHostnameKey {
 fn stored(seed: u64) -> MemoryTransaction {
     let mut tx = MemoryTransaction::default();
     let mut plan = Plan::new(Applied::Empty);
-    organisation(&mut tx, OrganisationState::Active);
+    organisation(&mut tx, PROJECT.organisation_id, OrganisationState::Active);
     hostname::create_tunnel(&tx, &mut plan, ROUTE, 1, NAME.into(), seed)
         .ok()
         .unwrap();
@@ -81,8 +81,7 @@ fn stored(seed: u64) -> MemoryTransaction {
     tx
 }
 
-fn organisation(tx: &mut MemoryTransaction, state: OrganisationState) {
-    let id = PROJECT.organisation_id;
+fn organisation(tx: &mut MemoryTransaction, id: Uuid, state: OrganisationState) {
     tx.put(
         RecordKey::Subject(Subject::Object(obj(Collection::Organisations, id))),
         Record::Resource(Resource::Organisation(Organisation {
@@ -603,10 +602,33 @@ fn a_missing_tunnel_is_recreated_and_its_dns_target_is_retained_for_cleanup() {
 }
 
 #[test]
-fn an_incompatible_organisation_cannot_displace_live_connectors() {
+fn tunnel_claim_admission_distinguishes_inactive_ineligible_and_conflicting() {
+    let assert_refusal = |outcome: Decision<()>, expected, title| {
+        let Err(Failure::Rejected(code)) = outcome else {
+            panic!("expected a tunnel publication refusal");
+        };
+        assert_eq!(code, expected);
+        assert_eq!(code.title(), title);
+    };
     let mut tx = stored(41);
     let mut row = state(&tx).unwrap();
     row.tunnel.as_mut().unwrap().token = Some(key());
+    organisation(
+        &mut tx,
+        PROJECT.organisation_id,
+        OrganisationState::Disabled,
+    );
+    assert_refusal(
+        admit_claim(&tx, &row, PROJECT, 100),
+        ErrorCode::TunnelOrganisationInactive,
+        "The project's organisation is inactive. Ask an installation operator to reactivate it",
+    );
+    organisation(&mut tx, PROJECT.organisation_id, OrganisationState::Active);
+    assert_refusal(
+        admit_claim(&tx, &row, PROJECT, 100),
+        ErrorCode::TunnelNoEligibleNode,
+        "No eligible Linux ingress node can serve this organisation",
+    );
     let actor = NodeActor {
         node_id: FIRST,
         incarnation: 1,
@@ -633,8 +655,30 @@ fn an_incompatible_organisation_cannot_displace_live_connectors() {
         organisation_id: SECOND,
         ..PROJECT
     };
-    assert!(matches!(claim_fits(&tx, &row, PROJECT, 100), Ok(true)));
-    assert!(matches!(claim_fits(&tx, &row, other, 100), Ok(false)));
+    assert!(admit_claim(&tx, &row, PROJECT, 100).is_ok());
+    organisation(&mut tx, other.organisation_id, OrganisationState::Active);
+    let other_actor = NodeActor {
+        node_id: Uuid::from_u128(22),
+        incarnation: 1,
+    };
+    let mut node = crate::apply::cluster_tests::node(other_actor, false);
+    node.inventory.platform = HostPlatform::Linux;
+    node.cluster.state = NodeState::Active;
+    node.cluster.roles.host.insert(HostRole::Ingress);
+    node.cluster.tenancy = NodeTenancy::Dedicated {
+        organisation_id: other.organisation_id,
+    };
+    tx.put(
+        RecordKey::Subject(Subject::Object(obj(Collection::Nodes, other_actor.node_id))),
+        Record::Resource(Resource::Node(node)),
+    )
+    .unwrap();
+    assert!(admit_claim(&tx, &TunnelState::default(), other, 100).is_ok());
+    assert_refusal(
+        admit_claim(&tx, &row, other, 100),
+        ErrorCode::TunnelConnectorConflict,
+        "The connector nodes cannot serve this project alongside the published hostnames",
+    );
     assert!(serves(&row, ROUTE, actor, 100));
 }
 
@@ -1061,7 +1105,11 @@ fn an_inactive_organisation_releases_the_connector_from_serving_its_names() {
     assert!(serves(&row, ROUTE, node, 100));
     tx.put(RecordKey::TunnelState, Record::TunnelState(Box::new(row)))
         .unwrap();
-    organisation(&mut tx, OrganisationState::Disabled);
+    organisation(
+        &mut tx,
+        PROJECT.organisation_id,
+        OrganisationState::Disabled,
+    );
     maintain(&mut tx, 101).unwrap();
     let row = state(&tx).unwrap();
     assert_eq!(row.publications[0].withdrawing_since, Some(101));

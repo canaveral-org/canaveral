@@ -13,6 +13,8 @@ mod error;
 mod error_code;
 mod generated;
 mod generated_support;
+#[path = "networking/hostname.rs"]
+mod hostname;
 #[path = "cluster/join.rs"]
 mod join;
 #[path = "access/link.rs"]
@@ -39,6 +41,8 @@ mod stream;
 #[cfg(feature = "testing")]
 pub mod testing;
 mod transport;
+#[path = "networking/tunnel.rs"]
+mod tunnel;
 mod watch;
 
 pub use capability::{
@@ -57,6 +61,7 @@ pub use error_code::ErrorCode;
 pub use generated::options::*;
 /// The wire types of the API, generated from its contract.
 pub use generated::types;
+pub use hostname::explain_hostname;
 pub use join::{compose_join_string, ControlAuthority, JoinMaterial, JoinStringError};
 pub use link::{ConnectionLink, LinkError};
 #[cfg(feature = "local-port")]

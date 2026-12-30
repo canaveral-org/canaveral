@@ -1818,6 +1818,18 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "Another project publishes this hostname or holds its exact delegation.",
             "Wait for that project to release the hostname, or choose another name.",
         ),
+        TunnelOrganisationInactive => w(
+            "The project's organisation is inactive.",
+            "Ask an installation operator to reactivate the organisation.",
+        ),
+        TunnelNoEligibleNode => w(
+            "No eligible Linux ingress node can serve this organisation.",
+            "Ask an installation operator to make an ingress node available to the organisation.",
+        ),
+        TunnelConnectorConflict => w(
+            "The connector nodes cannot serve this project alongside the published hostnames.",
+            "Ask an installation operator to make the connector nodes eligible for all affected projects.",
+        ),
         TunnelProviderConfigurationInvalid => w(
             "The tunnel provider account or zone could not be verified.",
             "Check the account and zone for the provider key.",

@@ -17,7 +17,6 @@ use std::{
 };
 use uuid::Uuid;
 
-mod hostname;
 mod tunnel;
 
 #[derive(Subcommand)]
@@ -192,6 +191,13 @@ impl Command {
                 ..
             }
         );
+        let tunnel_status = matches!(
+            &self,
+            Self::Project {
+                command: Project::Tunnel(tunnel::Project::Status { .. }),
+                ..
+            }
+        );
         // A command without a place does not read the scope.
         let scope = match self.place() {
             Some(place) => place.resolve(api).await?,
@@ -208,8 +214,11 @@ impl Command {
                 let now = SystemTime::now()
                     .duration_since(UNIX_EPOCH)
                     .map_or(0, |now| now.as_secs());
-                value["summary"] = json!(hostname::explain(&seen, now));
+                value["summary"] = json!(canaveral_sdk::explain_hostname(&seen, now));
             }
+        }
+        if tunnel_status {
+            tunnel::summarize(&mut value);
         }
         Ok(value)
     }

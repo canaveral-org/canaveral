@@ -356,10 +356,16 @@ pub enum ErrorCode {
     SystemImageInUse,
     /// `system_image_quota`
     SystemImageQuota,
+    /// `tunnel_connector_conflict`
+    TunnelConnectorConflict,
     /// `tunnel_delegation_conflict`
     TunnelDelegationConflict,
     /// `tunnel_hostname_not_delegated`
     TunnelHostnameNotDelegated,
+    /// `tunnel_no_eligible_node`
+    TunnelNoEligibleNode,
+    /// `tunnel_organisation_inactive`
+    TunnelOrganisationInactive,
     /// `tunnel_provider_configuration_invalid`
     TunnelProviderConfigurationInvalid,
     /// `tunnel_provider_in_use`
@@ -602,8 +608,11 @@ impl ErrorCode {
         Self::StaleIncarnation,
         Self::SystemImageInUse,
         Self::SystemImageQuota,
+        Self::TunnelConnectorConflict,
         Self::TunnelDelegationConflict,
         Self::TunnelHostnameNotDelegated,
+        Self::TunnelNoEligibleNode,
+        Self::TunnelOrganisationInactive,
         Self::TunnelProviderConfigurationInvalid,
         Self::TunnelProviderInUse,
         Self::TunnelProviderKeyDenied,
@@ -813,8 +822,11 @@ impl ErrorCode {
             Self::StaleIncarnation => "stale_incarnation",
             Self::SystemImageInUse => "system_image_in_use",
             Self::SystemImageQuota => "system_image_quota",
+            Self::TunnelConnectorConflict => "tunnel_connector_conflict",
             Self::TunnelDelegationConflict => "tunnel_delegation_conflict",
             Self::TunnelHostnameNotDelegated => "tunnel_hostname_not_delegated",
+            Self::TunnelNoEligibleNode => "tunnel_no_eligible_node",
+            Self::TunnelOrganisationInactive => "tunnel_organisation_inactive",
             Self::TunnelProviderConfigurationInvalid => "tunnel_provider_configuration_invalid",
             Self::TunnelProviderInUse => "tunnel_provider_in_use",
             Self::TunnelProviderKeyDenied => "tunnel_provider_key_denied",
@@ -1027,8 +1039,11 @@ impl From<&str> for ErrorCode {
             "stale_incarnation" => Self::StaleIncarnation,
             "system_image_in_use" => Self::SystemImageInUse,
             "system_image_quota" => Self::SystemImageQuota,
+            "tunnel_connector_conflict" => Self::TunnelConnectorConflict,
             "tunnel_delegation_conflict" => Self::TunnelDelegationConflict,
             "tunnel_hostname_not_delegated" => Self::TunnelHostnameNotDelegated,
+            "tunnel_no_eligible_node" => Self::TunnelNoEligibleNode,
+            "tunnel_organisation_inactive" => Self::TunnelOrganisationInactive,
             "tunnel_provider_configuration_invalid" => Self::TunnelProviderConfigurationInvalid,
             "tunnel_provider_in_use" => Self::TunnelProviderInUse,
             "tunnel_provider_key_denied" => Self::TunnelProviderKeyDenied,

@@ -733,3 +733,33 @@ fn tunnel_origin_uses_the_same_healthy_replica_grants_and_withdrawal() {
         .withdrawals
         .contains(&IngressRetirement { route, generation }));
 }
+
+#[test]
+fn tunnel_observations_cannot_report_replicas_missing_for_direct_ingress() {
+    let mut published = published();
+    let generation = published.generation;
+    let projection = published.projection();
+    assert!(projection
+        .publications
+        .iter()
+        .any(|route| { route.generation == generation && !route.backends.is_empty() }));
+    let identity_revision = fixture_node(&published.tx, HOST).cluster.identity.revision;
+    let outcome = propose(
+        &mut published,
+        Actor::Node(HOST),
+        None,
+        Mutation::IssueIngressProjection {
+            node: HOST,
+            identity_revision,
+            observations: IngressObservations([(NoReadyReplica, vec![generation])].into()),
+            challenge_ack: None,
+            serves_https: true,
+            connector_ready: Some(false),
+        },
+    );
+    assert!(matches!(outcome, Applied::IngressProjection(_)));
+    assert!(matches!(
+        published.tx.get(&RecordKey::IngressReportedStates(HOST)).unwrap(),
+        Some(Record::IngressReportedStates(states)) if states.is_empty()
+    ));
+}

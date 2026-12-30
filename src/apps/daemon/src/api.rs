@@ -1038,15 +1038,6 @@ async fn dispatch<S: Store + 'static>(
                 let detail = network::tunnel_removal_detail(&state, actor).await?;
                 return Ok(error.with_detail(detail));
             }
-            Err(error)
-                if matches!(endpoint, Endpoint::TunnelPublication)
-                    && expected == Method::PUT
-                    && error.0 == ErrorCode::IngressNodeUnavailable =>
-            {
-                return Ok(error.with_detail(
-                    "The connector nodes cannot serve this project alongside the published hostnames.".into(),
-                ));
-            }
             outcome => outcome?,
         }
     };

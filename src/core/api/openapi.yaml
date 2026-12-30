@@ -315,6 +315,9 @@ components:
                   - tunnel_provider_in_use
                   - tunnel_scope_changed
                   - tunnel_delegation_conflict
+                  - tunnel_organisation_inactive
+                  - tunnel_no_eligible_node
+                  - tunnel_connector_conflict
                   - hostname_proof_stale
                   - hostname_limit
                   - hostname_connection_limit
@@ -3182,6 +3185,9 @@ components:
       - tunnel_provider_in_use
       - tunnel_scope_changed
       - tunnel_delegation_conflict
+      - tunnel_organisation_inactive
+      - tunnel_no_eligible_node
+      - tunnel_connector_conflict
       - hostname_proof_stale
       - hostname_limit
       - hostname_connection_limit
@@ -4571,7 +4577,7 @@ components:
               hostname:
                 type: string
               reason:
-                type: string
+                $ref: '#/components/schemas/TunnelWait'
               routeId:
                 $ref: '#/components/schemas/Id'
             required:
@@ -9574,6 +9580,44 @@ components:
       - suffix
       - allowed
       type: object
+    TunnelWait:
+      description: |
+        The hostname's publication state or the reason that publication has paused.
+
+        - `tunnel_pending` means the provider tunnel is being created.
+        - `token_pending` means Canaveral is waiting for the connector token.
+        - `connector_pending` means no eligible connector is ready yet.
+        - `only_one_connector` means one connector is serving the hostname.
+        - `origin_pending` means no private ingress origin for this hostname is ready.
+        - `routes_pending` means the provider has yet to confirm the hostname's route.
+        - `dns_pending` means the provider has yet to confirm the DNS record.
+        - `dns_occupied` means a DNS record already exists at this name. Canaveral preserves existing records. Remove or rename the record before publishing can continue.
+        - `provider_unavailable` means the provider API did not answer successfully.
+        - `provider_rate_limited` means the provider has asked Canaveral to wait before retrying.
+        - `provider_key_denied` means the provider refused the configured key or its permissions.
+        - `provider_ownership_changed` means a previously managed provider object no longer matches Canaveral's recorded ownership.
+        - `provider_configuration_invalid` means the configured account or zone could not be used.
+        - `secret_unavailable` means control could not open the provider key or connector token.
+        - `withdrawing` means local access is closing or provider cleanup is still underway.
+        - `active` means the hostname is serving through two ready connectors.
+      enum:
+      - tunnel_pending
+      - token_pending
+      - connector_pending
+      - only_one_connector
+      - origin_pending
+      - routes_pending
+      - dns_pending
+      - dns_occupied
+      - provider_unavailable
+      - provider_rate_limited
+      - provider_key_denied
+      - provider_ownership_changed
+      - provider_configuration_invalid
+      - secret_unavailable
+      - withdrawing
+      - active
+      type: string
     UnwritableFolder:
       properties:
         folder:

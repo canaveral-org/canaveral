@@ -52,7 +52,7 @@ pub(in crate::cli) enum Project {
         #[arg(long)]
         generation: u64,
     },
-    /// Show what this name is waiting for.
+    /// Show what this hostname is waiting for, with a summary in words.
     Status { route: Uuid },
     /// Close serving access and delete the owned DNS record.
     Withdraw {
@@ -151,5 +151,41 @@ impl Project {
                 .withdraw_tunneled_hostname(org, project, route, generation)
                 .untyped(),
         }
+    }
+}
+
+pub(super) fn summarize(value: &mut Value) {
+    let Some(names) = value.get("hostnames").and_then(Value::as_array) else {
+        return;
+    };
+    let summary: Vec<_> = names
+        .iter()
+        .filter_map(|name| {
+            let hostname = name.get("hostname")?.as_str()?;
+            let reason = serde_json::from_value::<canaveral_sdk::types::TunnelWait>(
+                name.get("reason")?.clone(),
+            )
+            .ok()?;
+            Some(format!("Tunnel for {hostname}. {}", reason.explanation()))
+        })
+        .collect();
+    value["summary"] = json!(summary);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tunnel_status_names_the_dns_collision_and_keeps_its_code() {
+        let mut status = json!({
+            "hostnames": [{ "hostname": "app.example.com", "reason": "dns_occupied" }]
+        });
+        summarize(&mut status);
+        assert_eq!(status["hostnames"][0]["reason"], "dns_occupied");
+        let explanation = status["summary"][0].as_str().unwrap();
+        assert!(explanation.contains("app.example.com"));
+        assert!(explanation.contains("preserves existing records"));
+        assert!(explanation.contains("Remove or rename"));
     }
 }
