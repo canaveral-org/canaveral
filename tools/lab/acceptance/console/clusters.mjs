@@ -1,19 +1,20 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { cli, connect, credentials, enterLink, go, OWNER, requireConsole, signIn, stateDirectory } from './accounts.mjs';
-import { installTrialPackage } from './package.mjs';
+import { installCompatibilityPackage } from './package.mjs';
 import { ConsoleError, TrialError, until } from './desktop.mjs';
-import { exact, expiredLink, operationIds } from './steps.mjs';
+import { contains, exact, expiredLink, operationIds } from './steps.mjs';
+import { screenFixture, stageRequest } from './screens.mjs';
 
 const ui = {
   connect: 'Connect to a cluster',
+  link: 'Connection link',
   switcher: /^Cluster connection,/,
   add: /^Connect to another\b/,
   connection: 'Connection',
-  accountArea: 'Account',
-  previousAccountShortcut: 'ctrl+6',
   installation: 'Installation',
   projects: 'Projects',
+  previousProjectsShortcut: 'ctrl+2',
   project: /^Open project Trial Project\b/,
   nodes: 'Cluster',
   signIn: 'Sign in',
@@ -24,8 +25,12 @@ const ui = {
   forgetNamed: /^Remove .+ from this computer$/,
   keepsRunning: /the cluster itself keeps running/i,
   deleteCluster: /^(?:Delete|Destroy) (?:this )?cluster$/i,
-  older: /installation is older than the Console/i,
-  newer: /installation can do more than the Console knows/i,
+  settings: 'Settings',
+  missingSettings: /(?:older than the Console.*Settings|(?:does not have|does not work with it:) Settings)/i,
+  queue: 'Queue',
+  request: /^Open request .*trial\/sandbox\b/i,
+  requestDetail: 'Ephemeral request',
+  refused: /\bRefused\b/i,
 };
 
 const names = ['Trial Current', 'Trial Previous'];
@@ -61,9 +66,7 @@ async function noAccess(desk, cluster) {
 export async function clusters(desk, check) {
   const controls = names.map((_, index) => credentials(index));
   const [current, previous] = controls;
-  const contracts = controls.map(control => operationIds(JSON.parse(readFileSync(join(control.root, 'openapi.json'), 'utf8'))));
-  const currentOnly = [...contracts[0]].filter(operation => !contracts[1].has(operation));
-  if (!currentOnly.includes('getSecretsKey')) throw new TrialError('The two installed binary contracts did not have the selected API difference');
+  const contracts = controls.map(control => JSON.parse(readFileSync(join(control.root, 'openapi.json'), 'utf8')));
 
   await check('304-1', () => ({ status: 'not run', reason: 'Cluster creation waits for CVRL-207. The Linux runner also cannot exercise the first-use Mac flow.' }));
 
@@ -78,6 +81,11 @@ export async function clusters(desk, check) {
     await desk.waitFor(places[0], /landmark/);
 
     await switcher(desk, ui.add);
+    await desk.waitFor(ui.connection, /landmark/);
+    const opensLink = await until('The cluster menu did not open the link form', () => desk.has(ui.link),
+      { seconds: 3 }).catch(() => false);
+    const menuPicture = opensLink ? null : await desk.capture('clusters-link-form-closed', ui.connection);
+    if (!opensLink) await desk.press(ui.connect);
     await connect(desk, previous, { title: names[1], alreadyOpen: true });
     await login(desk, previous);
     await visit(desk, places[1]);
@@ -92,8 +100,10 @@ export async function clusters(desk, check) {
     }
     switching = true;
     return {
-      status: 'passed', picture: await desk.capture('clusters-switch', places[1]),
-      reason: 'Switched both ways from the upper-left control. Each signed-in installation returned to its own screen.',
+      status: opensLink ? 'passed' : 'failed', cause: opensLink ? 'trial' : 'console',
+      picture: menuPicture ?? await desk.capture('clusters-switch', places[1]),
+      reason: (opensLink ? '' : 'Connect to another leaves the link form closed. ') +
+        'After both links were saved, switching both ways from the upper left restored each installation’s screen.',
     };
   });
   await check('296-1', () => ({
@@ -161,33 +171,59 @@ export async function clusters(desk, check) {
   });
 
   await check('300-6', async () => {
+    const [newApi, oldApi] = contracts.map(operationIds);
+    const pauseAtEnd = schema => Object.hasOwn(schema.components.schemas.EphemeralSpec.properties, 'pauseAtEnd');
+    if (!newApi.has('listSettings') || oldApi.has('listSettings') || !pauseAtEnd(contracts[0]) || pauseAtEnd(contracts[1])) {
+      throw new TrialError('The installed API contracts did not have the selected setting and request differences');
+    }
     const observed = [];
     for (const [index, revision] of ['current', 'previous'].entries()) {
       const control = controls[1 - index];
       await desk.inFreshHome(async () => {
-        installTrialPackage(revision);
+        if (revision === 'previous') installCompatibilityPackage();
         await desk.launch();
         await connect(desk, control, { title: names[1 - index] });
         await login(desk, control);
         await desk.close();
         await desk.launch();
-        if (revision === 'current') await visit(desk, ui.connection);
-        else {
-          await desk.key(ui.previousAccountShortcut);
-          await desk.waitFor(ui.accountArea, /landmark/);
-          await desk.click(ui.connection, /button|tab/);
-          await desk.waitFor(ui.connection, /landmark/);
+        let view;
+        try {
+          if (revision === 'current') {
+            view = ui.settings;
+            await visit(desk, view);
+            await desk.waitFor(ui.missingSettings);
+            await visit(desk, ui.projects);
+            await desk.waitFor(ui.project, /button/);
+          } else {
+            view = ui.requestDetail;
+            const request = stageRequest(desk, screenFixture(desk).project, { pauseAtEnd: true });
+            if (request.spec?.pauseAtEnd !== true || request.state !== 'refused') {
+              throw new TrialError('The current installation did not return the expected request and its newer field');
+            }
+            await desk.key(ui.previousProjectsShortcut);
+            await desk.waitFor(ui.projects, /landmark/);
+            await desk.click(ui.queue, /button|tab/);
+            await desk.waitFor(ui.queue, /landmark/);
+            await desk.press(ui.request);
+            await desk.waitFor(view, /landmark/);
+            await desk.waitFor(contains(request.spec.image));
+            await desk.waitFor(ui.refused);
+          }
+          observed.push({ revision, picture: await desk.capture(`clusters-${revision}-compatibility`) });
+        } catch (error) {
+          const picture = await desk.capture(`clusters-${revision}-compatibility-failed`).catch(() => null);
+          const reason = error instanceof ConsoleError || error instanceof TrialError ? error.message : 'Unexpected trial error';
+          observed.push({ revision, picture, reason, cause: error instanceof ConsoleError ? 'console' : 'trial' });
         }
-        const notice = index === 0 ? ui.older : ui.newer;
-        const explained = await until('No compatibility notice', () => desk.has(notice), { seconds: 5 }).catch(() => false);
-        const picture = await desk.capture(`clusters-${revision}-console`, ui.connection);
-        observed.push({ revision, explained, picture });
       });
     }
-    if (observed.some(item => !item.explained)) {
-      throw new ConsoleError(`The ${observed.filter(item => !item.explained).map(item => item.revision).join(' and ')} Console signed in across an API difference but did not explain it on Connection`);
-    }
-    return { status: 'not run', picture: observed[0].picture,
-      reason: 'Both installed Linux versions described the other API version. The Mac acceptance check remains pending.' };
+    const failed = observed.filter(item => item.reason);
+    return {
+      status: failed.length ? 'failed' : 'passed',
+      cause: failed.some(item => item.cause === 'console') ? 'console' : 'trial',
+      picture: (failed.length ? failed : observed).find(item => item.picture)?.picture ?? null,
+      reason: failed.length ? failed.map(item => `${item.revision} Console: ${item.reason}`).join('. ')
+        : 'The newer Console explained that the old installation lacks Settings and kept Projects usable. The older Console read a real request and displayed its refusal despite the extra pause-at-end field.',
+    };
   });
 }

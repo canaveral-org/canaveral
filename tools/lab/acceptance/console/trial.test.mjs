@@ -5,6 +5,7 @@ import { canCapture, sayNames, sayOpen } from './privacy.mjs';
 import { groups, looksThemes, matrix, table } from './results.mjs';
 import { chooseResult, command, ConsoleError, contrastRatio, exact, expiredLink, horizontalOverflow, isResult, openServiceTab, operationIds, tabTo, TrialError, typeVerified } from './steps.mjs';
 import { routeVariants, screens, serviceTabs, unexpectedActions } from './screens-inventory.mjs';
+import { outageObservation } from './trouble-inventory.mjs';
 
 const result = (display, status, extra = {}) => ({
   group: 'screens', box: '296-2', display, status, cause: 'console',
@@ -45,6 +46,18 @@ test('Console visual probes use WCAG luminance and recognize horizontal overflow
   assert.equal(horizontalOverflow([400, 40, 350, 30], 720), true);
   assert.equal(horizontalOverflow([400, 40, 320, 30], 720), false);
   assert.equal(horizontalOverflow([-2147483648, -2147483648, 320, 30], 720), false);
+});
+
+test('Console outage grades cached data only when its own screen marks its age', () => {
+  const cached = ['Open project Trial Project'];
+  assert.equal(outageObservation('Projects', cached, cached), 'unmarked');
+  assert.equal(outageObservation('Projects', cached, [...cached, 'The Console could not reach the installation.']), 'unmarked');
+  assert.equal(outageObservation('Projects', cached, [
+    ...cached, 'The Console could not reach the installation.', 'Last read at 08:15.',
+  ]), 'aged');
+  assert.equal(outageObservation('Projects', cached, ['The Console could not reach the installation.']), 'cleared');
+  assert.equal(outageObservation('Project', cached, ['Loading…']), 'unverified');
+  assert.equal(outageObservation('Appearance', [], ['Dark']), 'local');
 });
 
 test('Console cluster trial keeps the link shape and compares operations by ID', () => {

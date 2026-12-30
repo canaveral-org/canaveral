@@ -19,6 +19,8 @@ env:
   TRIAL: tools/lab/acceptance/console
   # Prior Console and daemon sources, before the project secrets key endpoints.
   TRIAL_PREVIOUS_REVISION: 910943187b13db732da5e4b0d72873e3fdddd228
+  # This installed API predates cluster settings and ephemeral pause-at-end.
+  TRIAL_COMPAT_REVISION: 0c523d32227335ce06fc00d825597bc2b58e4d1a
   CARGO_BUILD_JOBS: '5'
   CARGO_INCREMENTAL: '0'
 jobs:
@@ -36,6 +38,8 @@ jobs:
       group: ${{ steps.matrix.outputs.group }}
       previous-core: ${{ steps.matrix.outputs.previous-core }}
       build-previous-core: ${{ steps.matrix.outputs.build-previous-core }}
+      compat-packages: ${{ steps.matrix.outputs.compat-packages }}
+      build-compat-packages: ${{ steps.matrix.outputs.build-compat-packages }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -55,18 +59,22 @@ jobs:
           built=$(sed -n 's/^Console-Built-By: //p' <<<"$trailers")
           built=${built:-$(cat "$TRIAL/built-by" 2>/dev/null || true)}
           previous_core=$(sed -n 's/^Console-Previous-Core: //p' <<<"$trailers")
+          compat_packages=$(sed -n 's/^Console-Compat-Packages: //p' <<<"$trailers")
           [[ -z $built || $built =~ ^[0-9]+$ ]]
           [[ -z $previous_core || $previous_core =~ ^[0-9]+$ ]]
+          [[ -z $compat_packages || $compat_packages =~ ^[0-9]+$ ]]
           {
             echo "run=${built:-$GITHUB_RUN_ID}"
             echo "reuse=$([[ -n $built ]] && echo true || echo false)"
             echo "group=$selection"
             echo "matrix=$matrix"
             echo "core=$(jq 'any(.include[]; .ready and .controls > 0)' <<<"$matrix")"
-            echo "package=$(jq 'any(.include[]; .ready and (.group == "upgrade" or .group == "clusters"))' <<<"$matrix")"
+            echo "package=$(jq 'any(.include[]; .ready and .group == "upgrade")' <<<"$matrix")"
             echo "build=$(jq 'any(.include[]; .ready)' <<<"$matrix")"
             echo "previous-core=${previous_core:-$GITHUB_RUN_ID}"
             echo "build-previous-core=$(jq --arg previous "$previous_core" '$previous == "" and any(.include[]; .ready and .group == "clusters")' <<<"$matrix")"
+            echo "compat-packages=${compat_packages:-$GITHUB_RUN_ID}"
+            echo "build-compat-packages=$(jq --arg compat "$compat_packages" '$compat == "" and any(.include[]; .ready and .group == "clusters")' <<<"$matrix")"
           } >>"$GITHUB_OUTPUT"
   binaries:
     needs: select
@@ -107,20 +115,25 @@ jobs:
         if: needs.select.outputs.build-previous-core == 'true'
         run: |
           export PATH="$HOME/.cargo/bin:$PATH"
-          git switch --quiet --detach "$TRIAL_PREVIOUS_REVISION"
-          cargo build --locked -j 5 -p canaverald --features lab-acme-authority
-          strip --strip-debug target/debug/canaverald
+          git switch --quiet --detach "$TRIAL_COMPAT_REVISION"
+          cargo build --locked -j 5 -p canaverald -p canaveral-cli --features lab-acme-authority
+          strip --strip-debug target/debug/{canaverald,canaveral}
           install -m 0755 target/debug/canaverald "$RUNNER_TEMP/canaverald-previous"
+          install -m 0755 target/debug/canaveral "$RUNNER_TEMP/canaveral-previous"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: needs.select.outputs.build-previous-core == 'true'
         with:
           name: console-acceptance-previous-core
-          path: ${{ runner.temp }}/canaverald-previous
+          path: |
+            ${{ runner.temp }}/canaverald-previous
+            ${{ runner.temp }}/canaveral-previous
           retention-days: 1
           if-no-files-found: error
   packages:
     needs: select
-    if: needs.select.outputs.build == 'true' && needs.select.outputs.reuse != 'true'
+    if: >-
+      (needs.select.outputs.build == 'true' && needs.select.outputs.reuse != 'true') ||
+      needs.select.outputs.build-compat-packages == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 24
     steps:
@@ -139,13 +152,23 @@ jobs:
           (cd src/apps/console && rustup toolchain install)
       - name: Build the installed Console packages
         env:
+          BUILD_CURRENT: ${{ needs.select.outputs.reuse != 'true' }}
           BUILD_PREVIOUS: ${{ needs.select.outputs.package }}
+          BUILD_COMPAT: ${{ needs.select.outputs.build-compat-packages }}
           CARGO_TARGET_DIR: ${{ runner.temp }}/console-target
         run: bash "$TRIAL/build-packages.sh"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: needs.select.outputs.reuse != 'true'
         with:
           name: console-acceptance-packages
           path: ${{ runner.temp }}/cvl-console-packages
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: needs.select.outputs.build-compat-packages == 'true'
+        with:
+          name: console-acceptance-compat-package
+          path: ${{ runner.temp }}/cvl-console-compat
           retention-days: 1
           if-no-files-found: error
   desktop:
@@ -191,6 +214,13 @@ jobs:
           path: ${{ runner.temp }}
           run-id: ${{ needs.select.outputs.previous-core }}
           github-token: ${{ github.token }}
+      - if: matrix.group == 'clusters'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: console-acceptance-compat-package
+          path: ${{ runner.temp }}/cvl-console-packages/compat
+          run-id: ${{ needs.select.outputs.compat-packages }}
+          github-token: ${{ github.token }}
       - name: Prepare the desktop and installed software
         env:
           CVL_DESK_PACKAGES: ${{ runner.temp }}/cvl-console-packages
@@ -208,7 +238,9 @@ jobs:
           if [[ $CVL_CONTROL_NODES != 0 ]]; then
             apt install -y --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils busybox-static acl libcap2-bin
             tar -C "$RUNNER_TEMP" -xf "$RUNNER_TEMP/cvl-console-binaries.tar"
-            if [[ $CVL_CHOICE == clusters ]]; then chmod +x "$RUNNER_TEMP/canaverald-previous"; fi
+            if [[ $CVL_CHOICE == clusters ]]; then
+              chmod +x "$RUNNER_TEMP"/{canaverald,canaveral}-previous
+            fi
             if [[ $CVL_CHOICE != upgrade ]]; then
               apt install -y --no-install-recommends "$CVL_DESK_PACKAGES"/current/*.deb
             fi

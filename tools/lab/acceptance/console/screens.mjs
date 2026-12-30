@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { cli, connect, credentials, go, OWNER, requireConsole, signIn } from './accounts.mjs';
 import { ConsoleError, NotRun, TrialError, until } from './desktop.mjs';
 import { flat, sayNames } from './privacy.mjs';
-import { exact, openServiceTab } from './steps.mjs';
+import { contains, exact, openServiceTab } from './steps.mjs';
 import { screens as inventory, screenControls as ui, serviceTabs, unexpectedActions } from './screens-inventory.mjs';
 
 export const listRoutes = [
@@ -75,7 +75,7 @@ async function renameAccount(desk, fixtureCLI) {
   await desk.fill(ui.name, name);
   await desk.press(ui.save);
   await until('The CLI did not observe the Console account rename', () => fixtureCLI('whoami').account.displayName === name);
-  await desk.waitFor(exact(name));
+  await desk.waitFor(contains(name));
 }
 
 async function removeDatabase(desk, project, openDatabase) {
@@ -188,13 +188,13 @@ function stageVm(desk, project) {
   return project('vm', 'show', id);
 }
 
-function stageRequest(desk, project) {
+export function stageRequest(desk, project, options = {}) {
   const id = randomUUID();
   const spec = writeSpec(desk, 'ephemeral', {
     kind: 'linux_sandbox', workloadKind: 'general',
     image: 'trial/sandbox', imageSource: 'installation', architecture: 'aarch64',
     resources: { cpuMillicores: 1000, memoryBytes: 1073741824, diskBytes: 1073741824, gpuMemoryBytes: 0 },
-    durationSeconds: 3600, access: [], priority: 1, preemptible: false,
+    durationSeconds: 3600, access: [], priority: 1, preemptible: false, ...options,
   });
   project('environment', 'request', id, '--spec', spec);
   return project('environment', 'show', id);
@@ -268,7 +268,7 @@ export function detailVisitors(desk, { fixtureCLI, project }) {
     Ephemeral: async () => {
       const request = project('environment', 'list').items[0] ?? stageRequest(desk, project);
       await openRow('Queue', ui.request);
-      await desk.waitFor(exact(request.spec.image));
+      await desk.waitFor(contains(request.spec.image));
       if (request.lease == null) await desk.waitFor(ui.noLease);
     },
     RouteDetail: async () => {
@@ -278,7 +278,9 @@ export function detailVisitors(desk, { fixtureCLI, project }) {
     },
     Database: async () => {
       const data = project('database', 'list').items[0] ?? stageDatabase(project);
-      await openRow('Databases', ui.database, data.spec.name);
+      const name = data.spec.name;
+      await go(desk, `${name}, Trial Project`, name);
+      await desk.waitFor(contains(name));
     },
   };
 }
@@ -339,7 +341,7 @@ export async function screens(desk, check) {
       if (fixture[route]) {
         const name = fixture[route]();
         if (!name) throw new TrialError(`The CLI comparison fixture is incomplete for ${route}`);
-        await desk.waitFor(exact(name));
+        await desk.waitFor(contains(name));
         compared++;
       }
       if (emptyKinds[route]) {

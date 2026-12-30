@@ -19,7 +19,6 @@ export const screenControls = {
   vm: /^Open virtual machine trial-vm\b/,
   request: /^Open request .*trial\/sandbox\b/i,
   route: /^Open route trial-address\b/,
-  database: /^(?:Open database )?trial-data\b/,
   noLease: /request has no lease/i,
   name: /^Name$/,
   changeName: /^Change name$/,
@@ -82,7 +81,8 @@ export const screens = {
     'Add a machine', 'Cluster settings', MACHINE,
   ] },
   Placement: { title: 'Placement', actions: [
-    'Explain', 'Try again', 'Permanent', 'Ephemeral', /^(?:What it is|Processor|How long it runs|Organisation|Project|Machine), /,
+    'Explain', 'Try again', 'Permanent', 'Ephemeral', 'As if another machine had just failed',
+    /^(?:What it is|Processor|How long it runs|Organisation|Project|Machine), /,
   ] },
   Settings: { title: 'Settings', actions: ['Edit', 'Save', 'Restore default', 'Try again', /^(?:Change|Use our default): /] },
   Projects: { title: 'Projects', actions: ['New project', 'All projects', /^Open project /, 'Try again'] },
@@ -98,11 +98,13 @@ export const screens = {
   Service: { title: 'Service', actions: [
     ...serviceTabs, 'Stop', 'Start', 'Restart', 'Remove', 'Roll back', 'Change size', 'Change ports and health check',
     'Edit as JSON', 'Change', TECHNICAL, 'Turn on', 'Turn off', 'Show to members', 'Try again',
+    'View logs', /^Copy [^ :]+:\d+$/,
   ] },
   NewService: { title: 'New service', actions: ['Look up', 'Create service', 'Cancel', 'Try again'] },
   VirtualMachines: { title: 'Virtual machines', actions: ['New virtual machine', 'New from JSON', 'Try again', /^Open virtual machine /] },
   Vm: { title: 'Virtual machine', actions: [
     'Start', 'Stop', 'Restart', 'Remove', 'Delete', 'Edit', 'Edit as JSON', 'Open screen', 'Try again',
+    /^Edit .+$/, 'Change management',
   ] },
   Queue: { title: 'Queue', actions: ['Try again', TECHNICAL, /^Open request /] },
   Ephemeral: { title: 'Ephemeral request', actions: [
@@ -110,7 +112,7 @@ export const screens = {
   ] },
   Routes: { title: 'Routes', actions: ['New route', 'New from JSON', 'Try again', /^Open route /] },
   RouteDetail: { title: 'Route', actions: [
-    'Edit', 'Edit as JSON', 'Delete', 'Remove', 'Try again', 'Check again',
+    'Edit', 'Edit as JSON', 'Delete', 'Remove', 'Try again', 'Check again', /^Edit .+$/, 'Change management',
     'Claim hostname', 'Verify', 'Withdraw hostname', 'Publish', 'Withdraw publication',
   ] },
   Databases: { title: 'Databases', actions: [

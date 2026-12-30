@@ -15,8 +15,10 @@ for address in "${controls[@]}"; do
   stage="$CVL_TEST_TMP/control-${address##*.}"
   mkdir -m 0700 "$stage"
   daemon=$CVL_DAEMON
+  client=$CVL_CLI
   if [[ $CVL_CHOICE == clusters && $address == "${controls[1]}" ]]; then
     daemon="${RUNNER_TEMP:?}/canaverald-previous"
+    client="$RUNNER_TEMP/canaveral-previous"
   fi
   openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
     -subj "/CN=$address" -keyout "$stage/server.key" -out "$stage/server.csr" 2>/dev/null
@@ -59,7 +61,7 @@ for address in "${controls[@]}"; do
   bash "$CVL_MASK" <"$stage/setup"
   bash "$CVL_MASK" <"$stage/password"
   cli() {
-    "$CVL_CLI" --output json --api "$origin" --ca-cert "$ca" --session-file "$stage/session.json" "$@"
+    "$client" --output json --api "$origin" --ca-cert "$ca" --session-file "$stage/session.json" "$@"
   }
   cli setup --credential-file "$stage/setup" --password-file "$stage/password" \
     --recovery-key-file "$stage/recovery" --display-name 'Trial Operator' | jq -er .id >"$stage/account"

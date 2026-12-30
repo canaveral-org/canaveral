@@ -66,9 +66,11 @@ async function desktopContrast(desk) {
 async function textSize(desk, size) {
   const file = join(stateDirectory(desk), 'console-text-size');
   const chosen = () => existsSync(file) && Number(readFileSync(file, 'utf8').trim());
-  if (chosen() === size || (!chosen() && size === 100)) return;
-  await desk.key('ctrl+0');
-  await until('The Console did not restore its 100% text size', () => chosen() === 100, { seconds: 5 });
+  if ((chosen() || 100) === size) return;
+  if (chosen() > 100) {
+    await desk.key('ctrl+0');
+    await until('The Console did not restore its 100% text size', () => chosen() === 100, { seconds: 5 });
+  }
   if (size === 100) return;
   for (const step of [110, 125, 150, 175, 200]) {
     await desk.key('ctrl+equal');

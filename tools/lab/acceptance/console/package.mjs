@@ -60,10 +60,10 @@ function packagesForUpgrade() {
   return { previous, current };
 }
 
-export function installTrialPackage(revision) {
-  const file = packagesForUpgrade()[revision];
-  if (!file) throw new TrialError('Unknown Console package revision');
-  install(file, { downgrade: revision === 'previous' });
+export function installCompatibilityPackage() {
+  const file = packageIn(join(process.env.CVL_DESK_PACKAGES, 'compat'));
+  command('dpkg', ['--compare-versions', version(file), 'ne', installedVersion()]);
+  install(file, { downgrade: true });
   if (installedVersion() !== version(file)) throw new TrialError('The requested Console package did not install');
 }
 

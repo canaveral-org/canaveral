@@ -9,7 +9,8 @@ export class TrialError extends Error {}
 export class ConsoleError extends Error {}
 export class NotRun extends Error {}
 
-export const exact = text => new RegExp(`^${text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`);
+export const contains = text => new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+export const exact = text => new RegExp(`^${contains(text).source}$`);
 
 export function expiredLink(link) {
   const earlier = link.replace(/([?&]until=)\d+(&|$)/, (_, field, rest) => field + '1' + rest);
