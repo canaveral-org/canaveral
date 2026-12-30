@@ -296,6 +296,75 @@ fn waiting_service_can_make_room_again_after_its_held_machine_is_lost() {
 }
 
 #[test]
+fn service_assignment_elsewhere_consumes_a_fenced_hold() {
+    let (mut tx, service, owner) = status_fixture(&[HOST, SECOND], 1);
+    let project = service.collection.project().unwrap();
+    let first = sandbox_offer(&mut tx, HOST, 1);
+    let second = sandbox_offer(&mut tx, SECOND, 1);
+    let victim = start_sandbox(&mut tx, owner, project, 100, NORMAL, &first);
+    let blocker = start_sandbox(&mut tx, owner, project, 110, HIGH, &second);
+    let hold = schedule_permanent(&mut tx, service, 120).unwrap();
+    assert_eq!(hold.node_id, HOST.node_id);
+    let mut fenced = fixture_node(&tx, HOST);
+    fenced.cluster.placement.fenced = true;
+    put_node(&mut tx, fenced.clone());
+    at_committed_clock(
+        &mut tx,
+        command(
+            Actor::Node(SECOND),
+            121,
+            None,
+            Mutation::FailEphemeral {
+                project,
+                request_id: blocker.id,
+                generation: blocker.generation,
+                lease_id: blocker.lease.unwrap().id,
+            },
+        ),
+    );
+    attest(&mut tx, SECOND);
+    assert_eq!(reserve_replica(&mut tx, service, 0), SECOND);
+    assert!(tx
+        .get(&RecordKey::EphemeralHold(HOST.node_id))
+        .unwrap()
+        .is_none());
+    fenced.cluster.placement.fenced = false;
+    put_node(&mut tx, fenced);
+    assert_eq!(sandbox_row(&tx, &victim).state, EphemeralState::Ready);
+    environment::check_invariants(&tx).unwrap();
+}
+
+#[test]
+fn deleting_a_waiting_service_withdraws_its_fenced_hold() {
+    let (mut tx, service, owner) = status_fixture(&[HOST], 1);
+    let project = service.collection.project().unwrap();
+    let offer = sandbox_offer(&mut tx, HOST, 1);
+    let victim = start_sandbox(&mut tx, owner, project, 100, NORMAL, &offer);
+    let hold = schedule_permanent(&mut tx, service, 120).unwrap();
+    assert_eq!(hold.node_id, HOST.node_id);
+    let mut fenced = fixture_node(&tx, HOST);
+    fenced.cluster.placement.fenced = true;
+    put_node(&mut tx, fenced);
+    let version = permanent::row(&tx, service).ok().unwrap().version;
+    let deleted = resource_reply(at_committed_clock(
+        &mut tx,
+        command(
+            owner,
+            121,
+            Some(version),
+            Mutation::DeletePermanent { object: service },
+        ),
+    ));
+    assert_eq!(deleted.state, PermanentState::Deleting);
+    assert!(tx
+        .get(&RecordKey::EphemeralHold(HOST.node_id))
+        .unwrap()
+        .is_none());
+    assert_eq!(sandbox_row(&tx, &victim).state, EphemeralState::Ready);
+    environment::check_invariants(&tx).unwrap();
+}
+
+#[test]
 fn automatic_resume_yields_to_a_higher_service_or_vm_that_can_make_room() {
     for (vm, possible) in [(false, true), (true, true), (false, false), (true, false)] {
         let (mut tx, first, owner) = status_fixture(&[HOST], 1);

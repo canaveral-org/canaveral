@@ -47,6 +47,7 @@ use records::{
 pub(super) use cleanup::{maintain, record_terminal, scan_expiry};
 #[cfg(any(test, feature = "testing"))]
 pub(super) use invariants::check_invariants;
+pub(super) use lifecycle::plan_offered_resume;
 pub(super) use lifecycle::{bind, guard, internal_command, on_node, raise_version};
 pub(super) use policy::{ceiling, read_policy};
 pub(super) use queue::{
@@ -65,7 +66,7 @@ pub(super) use lifecycle::prepare;
 // Cluster handoff: Cluster defines `mutation::PlacementHolds` and
 // `Holds` implements it, so a hold is read, consumed and fenced only through
 // that port.
-pub(super) use hold::{permanent_hold_node, Holds};
+pub(super) use hold::{permanent_hold_node, withdraw_permanent_holds, Holds};
 
 // Quota facts for Compute, Container and Identity. Environment keeps the
 // shared quota; peers read the effective policy and held usage, and Identity

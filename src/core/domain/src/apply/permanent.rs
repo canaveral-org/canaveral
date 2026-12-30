@@ -2959,6 +2959,7 @@ pub(in crate::apply) fn retire_engine(
         return Ok(None);
     };
     if value.state != PermanentState::Deleting {
+        withdraw_placement_holds(&mut plan, reader, object, value.spec.replica_count())?;
         value.state = PermanentState::Deleting;
         publish(&mut plan, object, value)?;
     }
@@ -3036,6 +3037,13 @@ fn respec(
     if count_only && !(retiring && next_count > previous_count) {
         if next_count > previous_count {
             update_quota(plan, reader, quota, project, Some(&value.spec), Some(&spec))?;
+        } else {
+            environment::withdraw_permanent_holds(
+                plan,
+                reader,
+                object,
+                next_count..previous_count,
+            )?;
         }
     } else {
         let same_shape = cluster_vm || value.spec.placement_shape() == spec.placement_shape();
@@ -3089,6 +3097,12 @@ fn respec(
         if let Some(images) = images {
             storage::pin_images(plan, object, generation, images);
         }
+        environment::withdraw_permanent_holds(
+            plan,
+            reader,
+            object,
+            (0..span).chain(standins.iter().copied()),
+        )?;
         value.generation = generation;
     }
     value.spec = spec;
@@ -3310,6 +3324,7 @@ pub(super) fn prepare_under(
                 return Ok(plan);
             }
             put_protection(&mut plan, object, Some(*class));
+            withdraw_placement_holds(&mut plan, reader, object, value.spec.replica_count())?;
             value.generation = value.generation.checked_add(1).ok_or(StoreError::Corrupt)?;
         }
         EditPermanent { manager, .. } | RollBackService { manager, .. } => {
@@ -3364,6 +3379,7 @@ pub(super) fn prepare_under(
             if value.managed_by != PermanentManager::Direct || value.drift.is_some() {
                 return Err(ErrorCode::PermanentManagementConflict.into());
             }
+            withdraw_placement_holds(&mut plan, reader, object, value.spec.replica_count())?;
             value.state = PermanentState::Deleting;
         }
         ManagePermanent { manager, .. } => {
@@ -3666,6 +3682,7 @@ pub(super) fn replace_execution(
         container::history::record(plan, reader, object, &value, None)?;
     }
     let images = storage::pinned_images(reader, object, value.generation)?;
+    withdraw_placement_holds(plan, reader, object, value.spec.replica_count())?;
     value.generation = value.generation.checked_add(1).ok_or(StoreError::Corrupt)?;
     if let Some(images) = images {
         storage::pin_images(plan, object, value.generation, images);
@@ -3674,6 +3691,16 @@ pub(super) fn replace_execution(
         .conditions
         .retain(|condition| !is_volume_condition(condition));
     publish(plan, object, value)
+}
+
+fn withdraw_placement_holds(
+    plan: &mut Plan,
+    reader: &impl Reader,
+    object: Object,
+    replicas: u16,
+) -> Decision<()> {
+    let standins = container::moves::standin_slots(reader, object)?;
+    environment::withdraw_permanent_holds(plan, reader, object, (0..replicas).chain(standins))
 }
 
 fn redact_write(plan: &mut Plan, identity: Identity) {

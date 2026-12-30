@@ -3,7 +3,7 @@
 use super::*;
 use std::cmp::Reverse;
 
-const MAX_REQUESTS: usize = 64;
+const MAX_REQUESTS_PER_LEVEL: usize = 64;
 pub(in crate::apply) const MAX_TRIALS: usize = 16_384;
 
 pub(in crate::apply) struct Scheduled {
@@ -38,13 +38,22 @@ pub(super) fn schedule(
         &nodes,
         mutation::levels::levels(reader)?,
     )?;
+    let direct_rank = direct
+        .map(|next| {
+            let value = lifecycle::live(reader, next.project, next.request_id, next.generation)?;
+            let maximum = mutation::levels::project_maximum(reader, value.project)?;
+            Ok::<_, Failure>(level_rank(&work.levels, &value.spec, maximum))
+        })
+        .transpose()?;
     let mut notes = Vec::new();
     for (entry, allowance) in work.requests() {
         let value = &entry.request;
-        if direct.is_some_and(|direct| {
-            (direct.project, direct.request_id, direct.generation)
-                == (value.project, value.id, value.generation)
-        }) {
+        if direct_rank.is_some_and(|rank| rank < entry.rank)
+            || direct.is_some_and(|direct| {
+                (direct.project, direct.request_id, direct.generation)
+                    == (value.project, value.id, value.generation)
+            })
+        {
             break;
         }
         let Some(result) = work.search(reader, entry, allowance, None)? else {
@@ -93,7 +102,7 @@ impl<'a> OfferedSearch<'a> {
     ) -> Decision<Self> {
         let offers = queue::Offers(Some(offers));
         let kept = queue::offered_kept(reader, at, nodes, offers)?;
-        let (line, _) = line(reader, None, at, MAX_REQUESTS)?;
+        let line = queue::interruption_line(reader, at, MAX_REQUESTS_PER_LEVEL)?;
         Ok(Self {
             at,
             notice_by: notice_deadline(at)?,
@@ -105,15 +114,24 @@ impl<'a> OfferedSearch<'a> {
         })
     }
 
-    /// Divide the total among represented levels, then among requests on
-    /// each level. A request can neither spend another's trials nor borrow
-    /// trials from work outside the part of the queue a caller needs to see.
+    /// Divide the total among levels with eligible requests. Both callers
+    /// use the entire search window to decide each request's allowance.
     fn requests(&self) -> impl Iterator<Item = (&queue::InLine, usize)> {
         let levels = self.line.chunk_by(|a, b| a.rank == b.rank);
-        let per_level = MAX_TRIALS / levels.clone().count().max(1);
+        let eligible = move |entry: &queue::InLine| {
+            !entry.limited && entry.request.spec.queue_deadline > self.notice_by
+        };
+        let represented = levels
+            .clone()
+            .filter(|level| level.iter().any(eligible))
+            .count();
+        let per_level = MAX_TRIALS / represented.max(1);
         levels.flat_map(move |level| {
-            let allowance = per_level / level.len();
-            level.iter().map(move |entry| (entry, allowance))
+            let peers = level.iter().filter(|entry| eligible(entry)).count();
+            let allowance = per_level / peers.max(1);
+            level
+                .iter()
+                .map(move |entry| (entry, if eligible(entry) { allowance } else { 0 }))
         })
     }
 
@@ -124,10 +142,10 @@ impl<'a> OfferedSearch<'a> {
         allowance: usize,
         resuming_on: Option<Uuid>,
     ) -> Decision<Option<Searched>> {
-        let value = &entry.request;
-        if entry.limited || value.spec.queue_deadline <= self.notice_by {
+        if allowance == 0 {
             return Ok(None);
         }
+        let value = &entry.request;
         let object = request_object(value.project, value.id);
         if let Some(reference) = records::get(reader, &TriggerKey::new(object))? {
             if resolve_hold(reader, reference, self.at)?.is_some() {

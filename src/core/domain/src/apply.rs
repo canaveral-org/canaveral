@@ -2431,6 +2431,10 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
             scheduler_control(reader, identity)?;
             View::PriorityPreemption(environment::plan_priority_preemption(reader, at, offers)?)
         }
+        QueryKind::PlanOfferedResume(ref offers) => {
+            scheduler_control(reader, identity)?;
+            View::EphemeralResume(environment::plan_offered_resume(reader, at, offers)?)
+        }
         QueryKind::EphemeralChoices {
             project,
             ref offers,

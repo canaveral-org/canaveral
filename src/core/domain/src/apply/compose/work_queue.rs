@@ -581,7 +581,8 @@ fn borrowed_waiting<R: Reader>(
             })?;
             judge.room(&hosts, true, sight)?
         };
-        let reason = if matches!(reason, WaitReason::Room | WaitReason::Machine)
+        let reason = if entry.rank + 1 < ranks.levels.levels.len()
+            && matches!(reason, WaitReason::Room | WaitReason::Machine)
             && environment::priority_preemption::search_limited(
                 judge.reader,
                 obj(

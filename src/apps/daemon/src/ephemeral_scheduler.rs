@@ -23,11 +23,6 @@ const SILENCE: Duration = Duration::from_secs(15);
 /// longer gap it was itself stopped and could not hear them.
 const STALLED: Duration = Duration::from_secs(10);
 
-// A resume can still lose room after the expiry read or yield to higher
-// work at apply time. Retry after a short delay, keeping other hosts eligible.
-const RESUME_BACKOFF: Duration = Duration::from_secs(5);
-const MAX_RESUME_BACKOFFS: usize = 64;
-
 /// What nodes last said and when they polled. Nothing here is committed.
 #[derive(Default)]
 pub struct Offers(Mutex<Observations>);
@@ -122,7 +117,6 @@ impl Observations {
 #[derive(Default)]
 pub struct Scheduler {
     expiry: EphemeralExpiryCursor,
-    resume_backoffs: BTreeMap<NodeActor, (EphemeralExpiryTarget, tokio::time::Instant)>,
 }
 
 pub trait Control: Sync {
@@ -201,21 +195,11 @@ impl Scheduler {
         };
         let (expired, retention_extended) = expire(control, actor, &page.due).await?;
         self.expiry = page.next;
-        let admission = if resume(control, actor, &page.resuming, &mut self.resume_backoffs).await?
-        {
-            Admission::Resumed
-        } else {
-            admit(control, actor).await?
+        let offers = control.offers();
+        let admission = match resume(control, actor, &offers).await? {
+            Some(outcome) => outcome,
+            None => admit(control, actor, offers).await?,
         };
-        if expired > 0
-            || matches!(
-                admission,
-                Admission::Admitted | Admission::Noticed | Admission::Resumed
-            )
-        {
-            // The queue or its reservations changed since a resume was refused.
-            self.resume_backoffs.clear();
-        }
         Ok(Iteration {
             examined: page.examined,
             expired,
@@ -267,59 +251,55 @@ async fn expire(
     Ok((expired, retention_extended))
 }
 
-/// Starts the first of `targets` again whose node takes work now.
+/// Read the same eligibility rules as apply. A race after this read
+/// restarts the scheduling step before it can admit newer work.
 async fn resume(
     control: &impl Control,
     actor: Actor,
-    targets: &[(EphemeralExpiryTarget, NodeActor)],
-    backoffs: &mut BTreeMap<NodeActor, (EphemeralExpiryTarget, tokio::time::Instant)>,
-) -> Result<bool, Failure> {
-    let now = tokio::time::Instant::now();
-    backoffs.retain(|_, (_, retry_at)| now < *retry_at);
-    if targets.is_empty() {
-        return Ok(false);
+    offers: &[EphemeralOffer],
+) -> Result<Option<Admission>, Failure> {
+    if offers.is_empty() {
+        return Ok(None);
     }
-    let offers = control.offers();
-    for (target, node) in targets
-        .iter()
-        .filter(|(_, node)| offers.iter().any(|offer| offer.node == *node))
-    {
-        if backoffs
-            .get(node)
-            .is_some_and(|(previous, _)| target == previous)
+    let View::EphemeralResume(target) = read(
+        control,
+        actor,
+        QueryKind::PlanOfferedResume(offers.to_vec()),
+    )
+    .await?
+    else {
+        return Err(StoreError::Corrupt.into());
+    };
+    let Some(target) = target else {
+        return Ok(None);
+    };
+    let resumed = Mutation::AdmitResumedEphemeral {
+        project: target.project,
+        request_id: target.request_id,
+        generation: target.generation,
+        offers: offers.to_vec(),
+    };
+    match commit(control, actor, resumed).await? {
+        Applied::Resource(Resource::Ephemeral(request))
+            if request.state == EphemeralState::Admitted =>
         {
-            continue;
+            Ok(Some(Admission::Resumed))
         }
-        let resumed = Mutation::AdmitResumedEphemeral {
-            project: target.project,
-            request_id: target.request_id,
-            generation: target.generation,
-            offers: offers.clone(),
-        };
-        match commit(control, actor, resumed).await? {
-            Applied::Resource(Resource::Ephemeral(request))
-                if request.state == EphemeralState::Admitted =>
-            {
-                return Ok(true);
-            }
-            Applied::Rejected(ErrorCode::EphemeralAdmissionChanged) => {
-                if backoffs.len() < MAX_RESUME_BACKOFFS || backoffs.contains_key(node) {
-                    backoffs.insert(
-                        *node,
-                        (*target, tokio::time::Instant::now() + RESUME_BACKOFF),
-                    );
-                }
-            }
-            Applied::Rejected(ErrorCode::EphemeralTransition | ErrorCode::NotFound) => {}
-            Applied::Rejected(code) => return Err(Failure::Rejected(code)),
-            _ => return Err(StoreError::Corrupt.into()),
-        }
+        Applied::Rejected(
+            ErrorCode::EphemeralAdmissionChanged
+            | ErrorCode::EphemeralTransition
+            | ErrorCode::NotFound,
+        ) => Ok(Some(Admission::CandidateChanged)),
+        Applied::Rejected(code) => Err(Failure::Rejected(code)),
+        _ => Err(StoreError::Corrupt.into()),
     }
-    Ok(false)
 }
 
-async fn admit(control: &impl Control, actor: Actor) -> Result<Admission, Failure> {
-    let offers = control.offers();
+async fn admit(
+    control: &impl Control,
+    actor: Actor,
+    offers: Vec<EphemeralOffer>,
+) -> Result<Admission, Failure> {
     if offers.is_empty() {
         return Ok(Admission::NoOffer);
     }

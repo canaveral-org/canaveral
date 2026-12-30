@@ -764,10 +764,7 @@ pub(in crate::apply) fn prepare(
                 Ok(plan) => plan,
                 Err(_) => return Err(ErrorCode::EphemeralAdmissionChanged.into()),
             };
-            if rules.priority_preemption()
-                && value.lease.is_some_and(|lease| lease.priority_interrupted)
-                && priority_preemption::offered_before_resume(reader, &value, at, offers)?
-            {
+            if rules.priority_preemption() && resume_yields(reader, &value, at, offers)? {
                 return Err(ErrorCode::EphemeralAdmissionChanged.into());
             }
             let before = value.held();
@@ -1328,6 +1325,38 @@ pub(super) fn resuming(
         .into_iter()
         .map(|(_, value, actor)| (value, actor))
         .collect())
+}
+
+pub(in crate::apply) fn plan_offered_resume(
+    reader: &impl Reader,
+    at: Timestamp,
+    offers: &[EphemeralOffer],
+) -> Decision<Option<EphemeralExpiryTarget>> {
+    if offers.is_empty() {
+        return Ok(None);
+    }
+    for (value, node) in resuming(reader, at)? {
+        if offers.iter().any(|offer| offer.node == node)
+            && !resume_yields(reader, &value, at, offers)?
+        {
+            return Ok(Some(EphemeralExpiryTarget {
+                project: value.project,
+                request_id: value.id,
+                generation: value.generation,
+            }));
+        }
+    }
+    Ok(None)
+}
+
+fn resume_yields(
+    reader: &impl Reader,
+    value: &EphemeralRequest,
+    at: Timestamp,
+    offers: &[EphemeralOffer],
+) -> Decision<bool> {
+    Ok(value.lease.is_some_and(|lease| lease.priority_interrupted)
+        && priority_preemption::offered_before_resume(reader, value, at, offers)?)
 }
 
 /// The assignment that gives a resuming environment its room back, or why its

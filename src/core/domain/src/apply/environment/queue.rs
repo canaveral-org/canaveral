@@ -1439,6 +1439,25 @@ pub(in crate::apply) fn line(
     at: Timestamp,
     limit: usize,
 ) -> Decision<(Vec<InLine>, bool)> {
+    ordered_line(reader, only, at, limit, false)
+}
+
+/// Bound the number of requests examined on each level independently.
+pub(super) fn interruption_line(
+    reader: &impl Reader,
+    at: Timestamp,
+    limit: usize,
+) -> Decision<Vec<InLine>> {
+    ordered_line(reader, None, at, limit, true).map(|(line, _)| line)
+}
+
+fn ordered_line(
+    reader: &impl Reader,
+    only: Option<ProjectScope>,
+    at: Timestamp,
+    limit: usize,
+    per_level: bool,
+) -> Decision<(Vec<InLine>, bool)> {
     let queue = queue(reader)?;
     let levels = mutation::levels::levels(reader)?;
     let classes = queue.waiting_classes();
@@ -1472,15 +1491,21 @@ pub(in crate::apply) fn line(
     }
     let mut line = Vec::new();
     let turn = |service: &Service| (service.work, service.active);
-    for rank in 0..levels.levels.len() {
+    let ranks = levels.levels.len().saturating_sub(usize::from(per_level));
+    for rank in 0..ranks {
+        let mut examined = 0;
         while let Some((organisation, lanes)) = organisations
             .iter_mut()
             .filter(|(_, lanes)| lanes.iter().any(|lane| lane.waits(rank)))
             .min_by_key(|(service, _)| turn(service))
         {
-            if line.len() == limit {
+            if per_level && examined == limit {
+                break;
+            }
+            if !per_level && line.len() == limit {
                 return Ok((line, true));
             }
+            examined += 1;
             let lane = lanes
                 .iter_mut()
                 .filter(|lane| lane.waits(rank))

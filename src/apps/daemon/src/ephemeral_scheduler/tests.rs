@@ -991,7 +991,7 @@ async fn a_resumed_environment_that_never_starts_is_paused_again_at_its_deadline
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_refused_resume_waits_before_proposing_the_same_request_again() {
+async fn a_refused_resume_retries_as_soon_as_room_returns_ahead_of_newer_work() {
     let mut scheduler = Scheduler::default();
     let mut fixture = Fixture::new(2).await;
     let project = fixture.project(100).await;
@@ -1004,7 +1004,7 @@ async fn a_refused_resume_waits_before_proposing_the_same_request_again() {
     let lease_id = fixture.request(target).await.1.unwrap().id;
     fixture.pause_and_resume(target, lease_id).await;
 
-    // Let another request take both CPUs after the expiry read, while there
+    // Let another request take both CPUs after the resume read, while there
     // is still disk for the paused environment.
     fixture.slot.cpu_millicores *= 2;
     fixture.offers[0].largest = fixture.slot;
@@ -1020,14 +1020,25 @@ async fn a_refused_resume_waits_before_proposing_the_same_request_again() {
             lease_id: competing_lease,
         },
     ));
-    assert_eq!(
+    assert!(matches!(
         scheduler.step(&fixture).await.unwrap().admission,
-        Admission::NoCandidate
-    );
+        Admission::CandidateChanged | Admission::NoCandidate
+    ));
     assert!(matches!(
         fixture.proposals.get_mut().unwrap().pop(),
         Some(Mutation::AdmitResumedEphemeral { request_id, .. }) if request_id == target.request_id
     ));
+    let newer = fixture.enqueue(project, 52).await;
+    tokio::time::advance(Duration::from_secs(1)).await;
+    let proposals = fixture.proposals.get_mut().unwrap().len();
+    for _ in 0..2 {
+        assert_eq!(
+            scheduler.step(&fixture).await.unwrap().admission,
+            Admission::NoCandidate
+        );
+    }
+    assert_eq!(fixture.proposals.get_mut().unwrap().len(), proposals);
+
     let failed = fixture
         .store
         .propose(command(
@@ -1047,19 +1058,12 @@ async fn a_refused_resume_waits_before_proposing_the_same_request_again() {
         Outcome::V1(Applied::Resource(_) | Applied::Recorded { .. })
     ));
 
-    tokio::time::advance(Duration::from_secs(1)).await;
-    let proposals = fixture.proposals.get_mut().unwrap().len();
-    assert_eq!(
-        scheduler.step(&fixture).await.unwrap().admission,
-        Admission::NoCandidate
-    );
-    assert_eq!(fixture.proposals.get_mut().unwrap().len(), proposals);
-    tokio::time::advance(RESUME_BACKOFF).await;
     assert_eq!(
         scheduler.step(&fixture).await.unwrap().admission,
         Admission::Resumed
     );
     assert_eq!(fixture.request(target).await.1.unwrap().id, lease_id);
+    assert_eq!(fixture.request(newer).await.0, EphemeralState::Waiting);
 }
 
 /// A node that has no place for a new microVM still offers to start its paused

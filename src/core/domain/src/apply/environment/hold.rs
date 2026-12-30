@@ -266,6 +266,19 @@ pub(super) fn withdraw_replaced_hold(
     Ok(())
 }
 
+pub(in crate::apply) fn withdraw_permanent_holds(
+    plan: &mut Plan,
+    reader: &impl Reader,
+    object: Object,
+    replicas: impl IntoIterator<Item = u16>,
+) -> Decision<()> {
+    for replica in replicas {
+        let key = PlacementKey::new(permanent_assignment(object, replica));
+        withdraw_replaced_hold(plan, reader, records::get(reader, &key)?)?;
+    }
+    Ok(())
+}
+
 /// Keep the same reservation while a committed interruption is still
 /// returning capacity. Its notice and trigger continue to name the same ID.
 pub(super) fn extend_releasing_hold(
@@ -452,7 +465,10 @@ fn assignment_hold(
             };
             match reference {
                 Some(reference) => {
-                    resolve_hold(reader, reference, at)?.filter(|hold| hold.priority_node.is_some())
+                    // This is cleanup for the request being placed. An
+                    // expired or fenced reservation no longer chooses its host.
+                    resolve_stored_hold(reader, reference)?
+                        .filter(|hold| hold.priority_node.is_some())
                 }
                 None => None,
             }

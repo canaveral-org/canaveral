@@ -5323,7 +5323,7 @@ coverage:
       - job: core/foundation
         tests:
           - canaverald::ephemeral_scheduler::tests::priority_pause_keeps_the_lease_and_resumes_it_after_the_waiter
-          - canaverald::ephemeral_scheduler::tests::a_refused_resume_waits_before_proposing_the_same_request_again
+          - canaverald::ephemeral_scheduler::tests::a_refused_resume_retries_as_soon_as_room_returns_ahead_of_newer_work
           - canaverald::ephemeral_scheduler::tests::priority_notice_is_withdrawn_when_an_unrelated_lease_frees_room
           - canaverald::compute::microvm::tests::priority_notice_leaves_the_microvm_and_disk_until_pause_is_committed
           - canaveral-bin::cli::work::tests::work_table_preserves_the_queue_order_and_explains_interruptions
@@ -5337,9 +5337,12 @@ coverage:
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::priority::a_machine_kept_for_older_work_does_not_avert_a_priority_pause
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::priority::a_machine_kept_for_older_work_is_excluded_from_pause_selection
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::priority::a_waiting_sandbox_replaces_its_fenced_hold_and_cancellation_withdraws_it
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::priority::sandbox_admission_elsewhere_consumes_a_fenced_hold
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::priority::automatic_resume_yields_to_higher_sandboxes_that_can_make_room
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::priority::an_exhausted_search_does_not_block_automatic_resume
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::priority::exhausting_a_high_search_leaves_trials_for_normal_work
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::priority::each_level_gets_a_search_past_a_full_higher_window
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::priority::lowest_and_quota_limited_requests_spend_no_search_trials
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::priority::an_older_committed_pause_counts_at_selection_and_at_the_notice_deadline
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::priority::the_highest_level_gets_search_time_before_a_lower_backlog
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::priority::identical_victims_are_grouped_and_a_limited_search_does_not_block_the_next_request
@@ -5347,6 +5350,8 @@ coverage:
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::work_queue::priority_stop_frees_only_the_needed_copy_and_keeps_its_reason
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::work_queue::service_notice_is_withdrawn_at_the_deadline_when_another_host_has_room
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::work_queue::waiting_service_can_make_room_again_after_its_held_machine_is_lost
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::work_queue::service_assignment_elsewhere_consumes_a_fenced_hold
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::work_queue::deleting_a_waiting_service_withdraws_its_fenced_hold
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::work_queue::automatic_resume_yields_to_a_higher_service_or_vm_that_can_make_room
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::work_queue::the_scheduler_keeps_default_app_database_and_vm_reservations
           - canaveral_store::replication::tests::loss_inventory::replacement::vms_of_a_lost_machine_move_by_level
@@ -10962,6 +10967,7 @@ coverage:
       - feature:ephemeral-daemon-admission-step
       - feature:ephemeral-daemon-expiry-step
       - query:ScanEphemeralExpiry
+      - query:PlanOfferedResume
       - trait:Reader.ephemeral_assignment_ids
     checks:
       - job: core/foundation

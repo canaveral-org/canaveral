@@ -429,6 +429,91 @@ fn a_waiting_sandbox_replaces_its_fenced_hold_and_cancellation_withdraws_it() {
 }
 
 #[test]
+fn sandbox_admission_elsewhere_consumes_a_fenced_hold() {
+    let mut random = [0; 8];
+    getrandom::fill(&mut random).unwrap();
+    let seed = u64::from_le_bytes(random);
+    eprintln!("fenced hold admission seed {seed}");
+    let mut rng = Rng(seed);
+    for _ in 0..6 {
+        let (mut tx, owner) = sandbox_world(1);
+        let mut host = fixture_node(&tx, HOST);
+        host.cluster.budgets.ephemeral.disk_bytes = 2 * SANDBOX[2];
+        put_node(&mut tx, host);
+        second_host(&mut tx);
+        let mut second = fixture_node(&tx, SECOND);
+        second.inventory = fixture_node(&tx, HOST).inventory;
+        put_node(&mut tx, second);
+        let [first, other] = if rng.next(2) == 0 {
+            [HOST, SECOND]
+        } else {
+            [SECOND, HOST]
+        };
+        let first_offer = offer(first, &[IMAGE]);
+        let other_offer = offer(other, &[IMAGE]);
+        submit_priority(&mut tx, owner, 1, LevelKind::Sandbox, amounts(SANDBOX));
+        ready(&mut tx, 1, first_offer.clone());
+        environment::check_invariants(&tx).unwrap();
+        submit_priority(&mut tx, owner, 2, LevelKind::App, amounts(SANDBOX));
+        let blocker = ready(&mut tx, 2, other_offer.clone());
+        environment::check_invariants(&tx).unwrap();
+        submit_priority(&mut tx, owner, 3, LevelKind::App, amounts(SANDBOX));
+        environment::check_invariants(&tx).unwrap();
+        let mut offers = vec![first_offer, other_offer];
+        if rng.next(2) == 0 {
+            offers.reverse();
+        }
+        let hold = schedule(&mut tx, 20, offers.clone()).unwrap();
+        assert_eq!(hold.node_id, first.node_id);
+        environment::check_invariants(&tx).unwrap();
+        let mut fenced = fixture_node(&tx, first);
+        fenced.cluster.placement.fenced = true;
+        put_node(&mut tx, fenced.clone());
+        environment::check_invariants(&tx).unwrap();
+        let at = now(&tx);
+        send(
+            &mut tx,
+            Actor::Node(other),
+            21,
+            at,
+            Mutation::FailEphemeral {
+                project: PROJECT,
+                request_id: id(2),
+                generation: LIVE,
+                lease_id: blocker,
+            },
+        );
+        environment::check_invariants(&tx).unwrap();
+        let expected = choose_offered(&tx, &offers).unwrap();
+        assert_eq!((expected.request_id, expected.node), (id(3), other));
+        state(
+            send(
+                &mut tx,
+                CONTROL_ACTOR,
+                22,
+                at,
+                Mutation::AdmitOfferedEphemeral {
+                    expected,
+                    lease_id: id(1003),
+                },
+            ),
+            EphemeralState::Admitted,
+        );
+        environment::check_invariants(&tx).unwrap();
+        assert_eq!(recorded_hold_id(&tx, first.node_id), None);
+        fenced.cluster.placement.fenced = false;
+        put_node(&mut tx, fenced);
+        environment::check_invariants(&tx).unwrap();
+        tick_until(&mut tx, hold.notices[0].deadline);
+        assert_eq!(
+            request_state(&tx, PROJECT, id(1)).state,
+            EphemeralState::Ready
+        );
+        environment::check_invariants(&tx).unwrap();
+    }
+}
+
+#[test]
 fn automatic_resume_yields_to_higher_sandboxes_that_can_make_room() {
     for possible in [true, false] {
         let (mut tx, owner) = sandbox_world(2);
@@ -482,6 +567,18 @@ fn automatic_resume_yields_to_higher_sandboxes_that_can_make_room() {
             LevelKind::App,
             amounts(SANDBOX.map(|part| if possible { 2 * part } else { 3 * part })),
         );
+        let View::EphemeralResume(planned) = read_as(
+            &tx,
+            CONTROL_ACTOR,
+            QueryKind::PlanOfferedResume(vec![offer.clone()]),
+        )
+        .unwrap() else {
+            panic!("missing resume decision");
+        };
+        assert_eq!(
+            planned.map(|target| target.request_id),
+            (!possible).then_some(notice.request_id)
+        );
         let resumed = send(
             &mut tx,
             CONTROL_ACTOR,
@@ -513,6 +610,18 @@ fn varied_sandboxes(
     count: u64,
     level: crate::LevelId,
 ) -> (MemoryTransaction, Actor, EphemeralOffer) {
+    let mut random = [0; 8];
+    getrandom::fill(&mut random).unwrap();
+    let seed = u64::from_le_bytes(random);
+    eprintln!("priority victim order seed {seed}");
+    varied_sandboxes_from(count, level, Rng(seed).next(count))
+}
+
+fn varied_sandboxes_from(
+    count: u64,
+    level: crate::LevelId,
+    offset: u64,
+) -> (MemoryTransaction, Actor, EphemeralOffer) {
     let (mut tx, owner) = sandbox_world(count);
     let mut host = fixture_node(&tx, HOST);
     host.inventory = inventory([32, 1 << 30, 1 << 30, 0], AT);
@@ -520,13 +629,8 @@ fn varied_sandboxes(
     put_node(&mut tx, host);
     let mut offer = offer(HOST, &[IMAGE]);
     offer.largest = amounts([8_000, 20 << 20, 8 * 512, 0]);
-    let mut random = [0; 8];
-    getrandom::fill(&mut random).unwrap();
-    let seed = u64::from_le_bytes(random);
-    eprintln!("priority victim order seed {seed}");
-    let offset = Rng(seed).next(count);
     for request in 1..=count {
-        let memory = (request + offset) % count + 1;
+        let memory = (request - 1 + offset) % count + 1;
         submit_spec(
             &mut tx,
             owner,
@@ -539,6 +643,80 @@ fn varied_sandboxes(
         ready(&mut tx, request, offer.clone());
     }
     (tx, owner, offer)
+}
+
+#[test]
+fn each_level_gets_a_search_past_a_full_higher_window() {
+    let (mut tx, owner, mut offer) = varied_sandboxes_from(16, LOW, 0);
+    for request in 17..=80 {
+        submit_priority(
+            &mut tx,
+            owner,
+            request,
+            LevelKind::App,
+            amounts([2_000, 1 << 20, 512, 0]),
+        );
+    }
+    submit_priority(&mut tx, owner, 81, LevelKind::Sandbox, amounts(SANDBOX));
+    offer.largest.cpu_millicores = SANDBOX[0];
+    let hold = schedule(&mut tx, 200, vec![offer]).unwrap();
+    assert_eq!(hold.notices.len(), 1);
+}
+
+#[test]
+fn lowest_and_quota_limited_requests_spend_no_search_trials() {
+    for over_quota in [false, true] {
+        let (mut tx, owner, mut offer) = varied_sandboxes_from(16, LOW, 0);
+        // The six largest together free 81 MiB. The host already has
+        // 44 MiB free, so every smaller set and every other set of six fails.
+        submit_priority(
+            &mut tx,
+            owner,
+            17,
+            LevelKind::App,
+            amounts([6_000, 125 << 20, 512, 0]),
+        );
+        submit_spec(
+            &mut tx,
+            owner,
+            18,
+            EphemeralSpec {
+                level: Some(if over_quota { NORMAL } else { LOW }),
+                ..priority_spec(LevelKind::Sandbox, amounts([7_000, 1 << 20, 512, 0]))
+            },
+        );
+        if over_quota {
+            let policy = EphemeralPolicy {
+                held: EphemeralCapacity {
+                    resources: amounts([22_000, 1 << 30, 1 << 30, 0]),
+                    ..EphemeralPolicy::default().held
+                },
+                ..EphemeralPolicy::default()
+            };
+            assert!(matches!(
+                send(
+                    &mut tx,
+                    owner,
+                    19,
+                    10,
+                    Mutation::SetEphemeralPolicy {
+                        scope: EphemeralScope::Project { project: PROJECT },
+                        policy,
+                    }
+                ),
+                Applied::EphemeralPolicyChanged { .. }
+            ));
+        }
+        offer.largest.memory_bytes = 125 << 20;
+        let hold = schedule(&mut tx, 20, vec![offer]).unwrap();
+        assert_eq!(
+            hold.notices
+                .iter()
+                .map(|notice| notice.request_id)
+                .collect::<Vec<_>>(),
+            (11..=16).map(id).collect::<Vec<_>>(),
+        );
+    }
 }
 
 #[test]
