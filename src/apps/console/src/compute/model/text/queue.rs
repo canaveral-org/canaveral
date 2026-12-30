@@ -60,7 +60,8 @@ pub const CANCEL_INTRO: &str =
     "The request stops waiting. It cannot be resumed; submit a new one instead.";
 pub const RENEW: &str = "Renew";
 pub const RENEW_TITLE: &str = "Renew this environment";
-pub const RENEW_INTRO: &str = "Borrow it for this much longer, within its time limit.";
+pub const RENEW_INTRO: &str =
+    "The time counts from now. It has to end later than it does now, and within its time limit.";
 pub const RENEW_SUBMIT: &str = "Renew";
 pub const LIFETIME: &str = "Lifetime from now, in seconds";
 pub const RELEASE: &str = "Give back";

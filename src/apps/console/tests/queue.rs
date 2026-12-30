@@ -386,6 +386,7 @@ async fn a_lease_is_renewed_and_released(cx: &mut TestAppContext) {
     let (window, shell) = on_request(cx, &fixture, LEASED, common::leased_request(), true).await;
     click(cx, window, "renew");
     let renew = dialog(cx, &shell, LEASED);
+    assert!(spoken(cx, window).contains("The time counts from now."));
     let lifetime = cx.update(|cx| renew.read(cx).fields()[0].clone());
     retype(cx, window, &lifetime, "soon");
     click(cx, window, "submit");
