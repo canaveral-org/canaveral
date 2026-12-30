@@ -27,6 +27,8 @@ struct StandIn {
     null_connections: bool,
     routes: Option<Value>,
     connections: usize,
+    rotation: Option<[u8; 32]>,
+    rotations: usize,
     lose: Option<Method>,
     limited: bool,
     readonly: bool,
@@ -139,6 +141,28 @@ async fn simulate(
                 return reject(StatusCode::NOT_FOUND);
             };
             tunnel.clone()
+        } else if path == managed && method == Method::PATCH {
+            let Some(tunnel) = &state.tunnel else {
+                return reject(StatusCode::NOT_FOUND);
+            };
+            let tunnel = tunnel.clone();
+            let Some(secret) = body["tunnel_secret"]
+                .as_str()
+                .and_then(|value| STANDARD.decode(value).ok())
+            else {
+                return reject(StatusCode::BAD_REQUEST);
+            };
+            if secret.len() != 32 {
+                return reject(StatusCode::BAD_REQUEST);
+            }
+            let fingerprint: [u8; 32] = ring::digest::digest(&ring::digest::SHA256, &secret)
+                .as_ref()
+                .try_into()
+                .unwrap();
+            if state.rotation.replace(fingerprint) != Some(fingerprint) {
+                state.rotations += 1;
+            }
+            tunnel
         } else if path == managed && method == Method::DELETE {
             if state.connections != 0 {
                 return reject(StatusCode::BAD_REQUEST);
@@ -449,4 +473,30 @@ async fn null_connections_allow_tunnel_removal() {
     fixture.change(|state| state.null_connections = true);
     assert!(!provider.has_connections(&tunnel).await.unwrap());
     provider.remove_tunnel(&tunnel).await.unwrap();
+}
+
+#[tokio::test]
+async fn rotation_retries_the_same_secret_and_disconnects_earlier_replicas() {
+    let fixture = Fixture::up().await;
+    let provider = &fixture.provider;
+    let mut tunnel = intent();
+    tunnel.id = Some(provider.ensure_tunnel(&tunnel).await.unwrap());
+    fixture.change(|state| {
+        state.connections = 2;
+        state.lose = Some(Method::PATCH);
+    });
+    let secret = Zeroizing::new([7; 32]);
+    assert!(matches!(
+        provider.rotate_token(&tunnel, &secret).await,
+        Err(Error::Unavailable)
+    ));
+    fixture.change(|state| {
+        assert_eq!(state.rotations, 1);
+        assert_eq!(state.connections, 2);
+    });
+    assert!(provider.rotate_token(&tunnel, &secret).await.is_ok());
+    fixture.change(|state| {
+        assert_eq!(state.rotations, 1);
+        assert_eq!(state.connections, 0);
+    });
 }

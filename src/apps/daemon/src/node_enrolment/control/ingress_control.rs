@@ -257,7 +257,9 @@ async fn deliver_token(
     let View::Clock(clock) = read(QueryKind::Clock).await.ok()?.ok()?.value else {
         return None;
     };
-    if clock >= grant.until
+    if row.rotate_token
+        || !row.origins_ready(recipient, clock)
+        || clock >= grant.until
         || !row
             .connectors
             .iter()

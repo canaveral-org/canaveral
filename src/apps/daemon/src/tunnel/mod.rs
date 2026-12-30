@@ -118,6 +118,12 @@ pub trait Provider: Send + Sync {
     fn check_key(&self) -> impl Future<Output = Result<(), Error>> + Send;
     fn ensure_tunnel(&self, intent: &Intent) -> impl Future<Output = Result<String, Error>> + Send;
     fn token(&self, tunnel: &Intent) -> impl Future<Output = Result<ConnectorToken, Error>> + Send;
+    /// Change the credential and disconnect any replicas using the earlier one.
+    fn rotate_token(
+        &self,
+        tunnel: &Intent,
+        secret: &[u8; 32],
+    ) -> impl Future<Output = Result<ConnectorToken, Error>> + Send;
     fn set_routes(
         &self,
         tunnel: &Intent,

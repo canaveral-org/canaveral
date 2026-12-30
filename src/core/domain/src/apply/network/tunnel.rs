@@ -661,12 +661,17 @@ fn complete(
     if matches!(result, Result::MissingTunnel) {
         if !matches!(
             effect,
-            Effect::SetRoutes { .. } | Effect::FetchToken | Effect::EnsureDns { .. }
+            Effect::SetRoutes { .. }
+                | Effect::FetchToken
+                | Effect::RotateToken
+                | Effect::EnsureDns { .. }
         ) {
             return Err(ErrorCode::InvalidRequest.into());
         }
         let missing = tunnel.id.take().ok_or(ErrorCode::IngressClaimStale)?;
         tunnel.token = None;
+        row.token_holders.clear();
+        row.rotate_token = false;
         row.routes.clear();
         row.origin_reports.clear();
         for connector in &mut row.connectors {
@@ -716,8 +721,13 @@ fn complete(
         (Effect::EnsureTunnel, Result::Tunnel { id }) if provider_id_valid(id) => {
             tunnel.id = Some(id.clone());
         }
-        (Effect::FetchToken, Result::Token { token }) if token.is_valid() => {
+        (Effect::FetchToken | Effect::RotateToken, Result::Token { token }) if token.is_valid() => {
             tunnel.token = Some(token.clone());
+            row.token_holders.clear();
+            row.rotate_token = false;
+            for connector in &mut row.connectors {
+                connector.ready = false;
+            }
         }
         (Effect::SetRoutes { routes }, Result::Done) => row.routes = routes,
         (Effect::EnsureDns { publication }, Result::Dns { id }) if provider_id_valid(id) => {
@@ -772,6 +782,8 @@ fn complete(
             if tunnel.checked_absent && now >= since.saturating_add(TUNNEL_CLEANUP_RECHECK) {
                 row.tunnel = None;
                 row.connectors.clear();
+                row.token_holders.clear();
+                row.rotate_token = false;
             } else {
                 tunnel.checked_absent = true;
                 tunnel.empty_since = Some(now);
@@ -998,11 +1010,17 @@ pub(super) fn project(
             hostname_connections,
         });
     }
-    let connect = expected_origins > 0 && observed_origins.len() == expected_origins;
+    let all_origins_ready = expected_origins > 0 && observed_origins.len() == expected_origins;
+    let connect = all_origins_ready && !row.rotate_token;
+    if connect {
+        if let Err(index) = row.token_holders.binary_search(&host.actor) {
+            row.token_holders.insert(index, host.actor);
+        }
+    }
     row.connectors[index].ready = ready && connect;
     row.origin_reports
         .retain(|report| report.node != host.actor && now < report.until);
-    if connect {
+    if all_origins_ready {
         row.origin_reports.push(TunnelOriginReport {
             node: host.actor,
             until: until.min(now.saturating_add(6)),
@@ -1019,10 +1037,49 @@ pub(super) fn project(
     }))
 }
 
+fn reader_node_lost(reader: &impl Reader, node: NodeActor) -> StorageResult<bool> {
+    Ok(ports::find_ingress_host(reader, node.node_id)?
+        .is_none_or(|host| host.actor != node || !host.live)
+        || reader.get(&RecordKey::IngressFence(node))?.is_some()
+        || crate::protected_host_suspect(reader, node)?)
+}
+
 /// A node that cannot acknowledge withdrawal still loses its grant at the
 /// agreed deadline. A returning node must catch up before getting a new one.
 pub(super) fn maintain(tx: &mut impl Transaction, now: Timestamp) -> StorageResult<()> {
-    let row = state(tx)?;
+    let mut row = state(tx)?;
+    let mut changed = false;
+    for node in &row.token_holders {
+        if reader_node_lost(tx, *node)? {
+            changed = !row.rotate_token;
+            row.rotate_token = true;
+            break;
+        }
+    }
+    let mut delegation_error = None;
+    row.delegations
+        .retain(|grant| match ports::require_project(tx, grant.project) {
+            Ok(()) => true,
+            Err(Failure::Rejected(ErrorCode::NotFound)) => {
+                changed = true;
+                false
+            }
+            Err(Failure::Store(error)) => {
+                delegation_error = Some(error);
+                true
+            }
+            Err(Failure::Rejected(_)) => true,
+        });
+    if let Some(error) = delegation_error {
+        return Err(error);
+    }
+    if changed {
+        row.revision = row.revision.checked_add(1).ok_or(StoreError::Corrupt)?;
+        tx.put(
+            RecordKey::TunnelState,
+            Record::TunnelState(Box::new(row.clone())),
+        )?;
+    }
     let mut remaining = maintenance::PRUNE_LIMIT;
     for publication in &row.publications {
         let Some(claim) = hostname::claim(tx, publication.route)? else {

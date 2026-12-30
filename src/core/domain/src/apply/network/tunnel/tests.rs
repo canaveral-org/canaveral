@@ -142,7 +142,7 @@ impl StandIn {
                 }
                 TunnelEffectResult::Tunnel { id: TUNNEL.into() }
             }
-            FetchToken => TunnelEffectResult::Token { token: key() },
+            FetchToken | RotateToken => TunnelEffectResult::Token { token: key() },
             SetRoutes { routes } => {
                 self.configured.clone_from(routes);
                 TunnelEffectResult::Done
@@ -519,4 +519,22 @@ fn one_listening_node_cannot_cover_for_a_second_connector() {
         route_status(&row, &row.publications[0], 120).reason,
         TunnelWait::OriginPending
     );
+}
+
+#[test]
+fn a_removed_token_holder_schedules_rotation() {
+    let mut tx = stored(41);
+    let mut row = state(&tx).unwrap();
+    row.tunnel.as_mut().unwrap().id = Some(TUNNEL.into());
+    row.tunnel.as_mut().unwrap().token = Some(key());
+    row.token_holders = vec![NodeActor {
+        node_id: FIRST,
+        incarnation: 1,
+    }];
+    tx.put(RecordKey::TunnelState, Record::TunnelState(Box::new(row)))
+        .unwrap();
+    maintain(&mut tx, 100).unwrap();
+    let row = state(&tx).unwrap();
+    assert!(row.rotate_token);
+    assert_eq!(row.next_effect(100), Some(TunnelEffect::RotateToken));
 }

@@ -234,6 +234,7 @@ pub(in crate::apply) fn fence_node(
     reader: &impl Reader,
     node: NodeActor,
 ) -> StorageResult<()> {
+    plan.put(RecordKey::TunnelPlatform(node), Record::Pruned);
     ingress::fence(plan, reader, node)
 }
 

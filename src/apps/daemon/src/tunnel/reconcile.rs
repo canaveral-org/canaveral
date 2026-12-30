@@ -267,8 +267,13 @@ async fn perform(
         EnsureTunnel => Result::Tunnel {
             id: provider.ensure_tunnel(&tunnel).await?,
         },
-        FetchToken => {
-            let token = provider.token(&tunnel).await?;
+        FetchToken | RotateToken => {
+            let token = if matches!(effect, RotateToken) {
+                let secret = key.tunnel_rotation_secret(handle.intent, row.effect_number);
+                provider.rotate_token(&tunnel, &secret).await?
+            } else {
+                provider.token(&tunnel).await?
+            };
             let token = key
                 .seal_tunnel_secret(handle.intent, true, token.as_secret_bytes())
                 .map_err(|_| Error::BadReply)?;

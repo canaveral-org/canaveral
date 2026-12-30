@@ -1,6 +1,7 @@
 //! Remote configuration for Cloudflare's named tunnels.
 
 use super::{ConnectorToken, Error, Intent, Provider, Route};
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use canaveral_domain::canonical_hostname;
 use hyper::Method;
 use serde::Deserialize;
@@ -234,6 +235,32 @@ impl Provider for Cloudflare {
                 .ok_or(Error::InvalidConfiguration),
             Err(error) => Err(error),
         }
+    }
+
+    async fn rotate_token(
+        &self,
+        tunnel: &Intent,
+        secret: &[u8; 32],
+    ) -> Result<ConnectorToken, Error> {
+        let row = self.require_tunnel(tunnel).await?;
+        let path = format!("{}/{}", self.tunnels(), row.id);
+        let b64 = Zeroizing::new(STANDARD.encode(secret));
+        let updated = self
+            .api
+            .expect::<Tunnel>(
+                Method::PATCH,
+                &path,
+                Some(json!({ "tunnel_secret": &*b64 })),
+            )
+            .await?;
+        if updated.id != row.id || updated.name != row.name || updated.deleted_at.is_some() {
+            return Err(Error::BadReply);
+        }
+        // Rotating the secret leaves existing replicas connected. None of
+        // them have the new token yet, so disconnect the earlier replicas
+        // before any node is allowed to receive it.
+        self.disconnect(tunnel).await?;
+        self.token(tunnel).await
     }
 
     async fn token(&self, tunnel: &Intent) -> Result<ConnectorToken, Error> {

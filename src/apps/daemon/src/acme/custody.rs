@@ -15,6 +15,7 @@ pub struct WrappingKey {
     cipher: LessSafeKey,
     check_tag: [u8; 32],
     tunnel_fingerprints: ring::hmac::Key,
+    tunnel_rotations: ring::hmac::Key,
 }
 
 /// A local key whose check tag matches the installation's write-once record.
@@ -35,6 +36,10 @@ impl WrappingKey {
             tunnel_fingerprints: ring::hmac::Key::new(
                 ring::hmac::HMAC_SHA256,
                 ring::hmac::sign(&key, b"canaveral-tunnel-request-fingerprint-v1").as_ref(),
+            ),
+            tunnel_rotations: ring::hmac::Key::new(
+                ring::hmac::HMAC_SHA256,
+                ring::hmac::sign(&key, b"canaveral-tunnel-connector-rotation-v1").as_ref(),
             ),
             check_tag: tag.as_ref().try_into().expect("fixed HMAC length"),
         }
@@ -185,6 +190,20 @@ impl CheckedWrappingKey<'_> {
         canaveral_domain::Fingerprint::from_keyed_tag(
             mac.sign().as_ref().try_into().expect("fixed HMAC length"),
         )
+    }
+
+    /// One secret per committed rotation. A replacement leader repeats the
+    /// same provider update if the previous reply was lost.
+    pub(crate) fn tunnel_rotation_secret(
+        &self,
+        intent: Uuid,
+        revision: u64,
+    ) -> Zeroizing<[u8; 32]> {
+        let mut input = ring::hmac::Context::with_key(&self.key.tunnel_rotations);
+        input.update(self.installation.as_bytes());
+        input.update(intent.as_bytes());
+        input.update(&revision.to_be_bytes());
+        Zeroizing::new(input.sign().as_ref().try_into().expect("fixed HMAC length"))
     }
 
     pub fn seal_tunnel_secret(

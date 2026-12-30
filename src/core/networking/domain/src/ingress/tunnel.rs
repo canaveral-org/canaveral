@@ -206,6 +206,7 @@ pub enum TunnelWait {
 pub enum TunnelEffect {
     EnsureTunnel,
     FetchToken,
+    RotateToken,
     SetRoutes { routes: Vec<TunnelRoute> },
     EnsureDns { publication: Uuid },
     RemoveDns { publication: Uuid },
@@ -254,6 +255,10 @@ pub struct TunnelState {
     pub connectors: Vec<TunnelConnector>,
     #[serde(default)]
     pub origin_reports: Vec<TunnelOriginReport>,
+    #[serde(default)]
+    pub token_holders: Vec<NodeActor>,
+    #[serde(default)]
+    pub rotate_token: bool,
     pub routes: Vec<TunnelRoute>,
     pub effect: Option<TunnelEffect>,
     pub effect_number: Version,
@@ -312,6 +317,9 @@ impl TunnelState {
             if !desired.is_empty() {
                 return Some(TunnelEffect::EnsureTunnel);
             }
+        }
+        if self.rotate_token && tunnel.id.is_some() && tunnel.token.is_some() {
+            return Some(TunnelEffect::RotateToken);
         }
         if tunnel.id.is_some() && self.routes != desired {
             return Some(TunnelEffect::SetRoutes { routes: desired });
