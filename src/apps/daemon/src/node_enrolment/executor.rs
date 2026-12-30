@@ -1310,6 +1310,9 @@ pub(super) mod tests {
             INTERNET_READY_FEATURE,
             LINUX_VM_FEATURE,
             VOLUME_MOVE_FEATURE,
+            EXECUTOR_CONTROL_CHANGE_FEATURE,
+            EXECUTOR_VOLUMES_FEATURE,
+            canaverald::CONTROL_CHANGE_FEATURE,
         ];
         for plugin in canaveral_plugins::registry().iter() {
             assert!(!SERVICE_FEATURES.contains(&plugin.name) && !others.contains(&plugin.name));

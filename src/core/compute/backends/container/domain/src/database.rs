@@ -27,9 +27,11 @@ pub struct DatabaseLaunch {
 }
 
 impl DatabaseLaunch {
-    /// The recipe of `plugin`, unless it runs no server or keeps no data.
+    /// The recipe of `plugin`, unless it runs no server or keeps no data. One
+    /// that needs something else first has none either: the recipe does not
+    /// carry that yet, so it could be placed where the need is not met.
     pub fn of(plugin: &Plugin) -> Option<Self> {
-        let server = plugin.server?;
+        let server = plugin.server.filter(|_| plugin.needs.is_empty())?;
         let Data::OneWriter { folder } = plugin.data else {
             return None;
         };

@@ -12,7 +12,7 @@ description = "SQLite for Canaveral"
 component = "plugin"
 # What no other part of Canaveral may name. See tools/ci/check-boundaries.mjs.
 # Canaveral keeps its own state in SQLite, so only the engine's name counts.
-words = ["\"sqlite\"", "engine::sqlite", "an sqlite database"]
+words = ["\"sqlite\"", "engine::sqlite", "an sqlite database", "default: sqlite", "engine: sqlite", "- sqlite"]
 
 [dependencies]
 canaveral-plugin = { path = "../../core/plugins" }

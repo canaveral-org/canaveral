@@ -428,6 +428,8 @@ mod tests {
                 offered
             );
         }
+        // An older installation lists nothing, and answers for itself.
+        assert_eq!(crate::model::databases::can_run(&database, &[]), Some(true));
     }
 
     #[test]

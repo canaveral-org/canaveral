@@ -122,15 +122,15 @@ pub fn database(
 /// start it, and nothing for one that cannot have a server or is being
 /// deleted. A database that was saved before Canaveral ran servers gets one
 /// when it is started, if its engine has one and its name leaves room for it.
+/// An older installation does not list its engines, and decides that itself.
 pub fn can_run(database: &DatabaseResource, plugins: &[Plugin]) -> Option<bool> {
     let Some(runtime) = &database.runtime else {
-        return engines(plugins)
-            .any(|engine| {
-                engine.name == database.spec.engine
-                    && engine.capacity.is_some()
-                    && database.spec.name.len() as u64 <= engine.longest_name
-            })
-            .then_some(true);
+        let known = engines(plugins).any(|engine| {
+            engine.name == database.spec.engine
+                && engine.capacity.is_some()
+                && database.spec.name.len() as u64 <= engine.longest_name
+        });
+        return (known || plugins.is_empty()).then_some(true);
     };
     match runtime.state {
         DatabaseRuntimeState::Running => Some(false),

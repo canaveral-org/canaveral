@@ -309,6 +309,8 @@ pub(super) async fn set_running<S: Store>(
         .await;
     let engine = match found.map(|found| found.value) {
         Ok(View::Resource(Resource::Database(database))) => Some(database.spec.engine),
+        // Not an answer about the database, so nothing may be chosen from it.
+        Err(error) if error.0.status() >= 500 => return Err(error),
         _ => None,
     };
     let served = |plugin: &&canaveral_plugin::Plugin| {
@@ -390,7 +392,10 @@ mod tests {
         };
         let mut compared = 0;
         for plugin in canaveral_plugins::registry().iter() {
-            if let Some(launch) = DatabaseLaunch::of(plugin) {
+            let launch = DatabaseLaunch::of(plugin);
+            let served = plugin.group == DATABASE && plugin.server.is_some();
+            assert_eq!(launch.is_some(), served, "{}", plugin.name);
+            if let Some(launch) = launch {
                 let launch = serde_json::to_value(launch).unwrap();
                 assert_eq!(recorded(plugin.name), Some(launch), "{}", plugin.name);
                 compared += 1;
