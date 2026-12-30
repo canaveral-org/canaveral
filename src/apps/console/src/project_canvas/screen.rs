@@ -2025,7 +2025,7 @@ impl Render for ProjectCanvas {
             let form = div().size_full().flex().justify_center().children(form);
             return frame
                 .child(kit::beside(form, None, cx))
-                .children(self.changes_bar(low, cx).map(|(bar, _)| bar));
+                .children(self.changes_bar(low, cx));
         }
         let view = self.canvas(window, cx);
         let focus = view.focus_handle(cx);
@@ -2046,13 +2046,14 @@ impl Render for ProjectCanvas {
         let details = self.details(low, first, window, cx);
         if panel_replaces_canvas && low {
             let canvas = cx.weak_entity();
-            let bar = waiting.map(|(bar, summary)| {
+            let bar = waiting.map(|bar| {
                 let name = self.service_name(self.narrow_service.expect("service in the panel"));
                 div()
                     .id("waiting-changes")
                     .test_support()
                     .role(Role::Group)
-                    .aria_label(words::service_with_changes(&name, &summary))
+                    // The bar says by itself what waits, so only the service here.
+                    .aria_label(name)
                     .track_focus(&self.narrow_details)
                     .on_key_down(move |event: &KeyDownEvent, window, cx| {
                         if event.keystroke.key == "escape" {
@@ -2076,10 +2077,10 @@ impl Render for ProjectCanvas {
         if panel_replaces_canvas {
             return frame
                 .child(div().flex_1().min_h_0().flex().children(details))
-                .children(waiting.map(|(bar, _)| bar));
+                .children(waiting);
         }
         frame
             .child(kit::beside(view, details, cx))
-            .children(self.changes_bar(false, cx).map(|(bar, _)| bar))
+            .children(self.changes_bar(false, cx))
     }
 }

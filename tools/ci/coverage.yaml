@@ -8900,7 +8900,7 @@ coverage:
           - accessibility::a_collapsed_group_is_one_block_for_the_keyboard
           - accessibility::a_waiting_change_keeps_the_narrow_service_panel_usable
           - accessibility::a_short_service_panel_shows_waiting_changes_before_the_tabs
-          - accessibility::the_first_focus_names_the_service_and_any_waiting_change
+          - accessibility::the_first_focus_names_the_service_and_a_waiting_change_is_said_once
           - accessibility::the_service_panel_keeps_keyboard_focus_when_waiting_changes_come_and_go
           - accessibility::every_service_tab_remains_visible_to_the_keyboard_when_text_grows
           - accessibility::every_service_tab_remains_visible_with_a_waiting_change_when_text_grows

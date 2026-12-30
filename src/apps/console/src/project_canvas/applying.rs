@@ -556,11 +556,7 @@ impl ProjectCanvas {
     }
 
     /// Said below the canvas while changes wait.
-    pub(super) fn changes_bar(
-        &self,
-        compact: bool,
-        cx: &mut Context<Self>,
-    ) -> Option<(AnyElement, String)> {
+    pub(super) fn changes_bar(&self, compact: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
         let waiting = &self.waiting;
         let count = waiting.changes.len() + self.adding.added().count();
         if count == 0 && waiting.dropped.is_empty() {
@@ -597,7 +593,6 @@ impl ProjectCanvas {
         } else {
             kit::note("changes", texts.clone(), cx).into_any_element()
         };
-        let summary = texts.join(" ");
         let bar = div()
             .flex()
             .flex_none()
@@ -606,7 +601,7 @@ impl ProjectCanvas {
             .when(compact, |bar| bar.gap_2().px_4().py_2())
             .when(!compact, |bar| bar.gap_4().px_6().py_4())
             // Said by itself, so it goes when it is not true any more.
-            .child(kit::announcement("changes-said", summary.clone()))
+            .child(kit::announcement("changes-said", texts.join(" ")))
             .children((count > 0 && !sending).then(|| {
                 div()
                     .size_2()
@@ -626,7 +621,7 @@ impl ProjectCanvas {
                 !sending,
                 cx.listener(|canvas, _, _, cx| canvas.withdraw_all(cx)),
             ));
-        Some((bar.into_any_element(), summary))
+        Some(bar.into_any_element())
     }
 
     /// What happens to each service, in words.

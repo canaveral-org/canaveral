@@ -1121,11 +1121,10 @@ fn open_selected_service(cx: &mut TestAppContext, window: AnyWindowHandle) {
 }
 
 #[gpui_kit::test]
-async fn the_first_focus_names_the_service_and_any_waiting_change(cx: &mut TestAppContext) {
-    for (waiting, role, name) in [
-        (true, "Group", "web, 1 change is not applied yet."),
-        (false, "Complementary", "web"),
-    ] {
+async fn the_first_focus_names_the_service_and_a_waiting_change_is_said_once(
+    cx: &mut TestAppContext,
+) {
+    for (waiting, role) in [(true, "Group"), (false, "Complementary")] {
         let (_fixture, window, shell) = canvas_of_shop(200, cx).await;
         if waiting {
             stage_volume_removal(cx, &shell);
@@ -1135,7 +1134,13 @@ async fn the_first_focus_names_the_service_and_any_waiting_change(cx: &mut TestA
         let focus = tree
             .focused()
             .expect("the opening focus has a screen-reader node");
-        assert_eq!((focus.role.as_str(), focus.name.as_str()), (role, name));
+        assert_eq!((focus.role.as_str(), focus.name.as_str()), (role, "web"));
+        let said = tree
+            .nodes
+            .iter()
+            .filter(|node| node.element.contains("changes-said"))
+            .count();
+        assert_eq!(said, usize::from(waiting), "the bar says what waits");
         cx.update_window(window, |_, window, _| window.remove_window())
             .unwrap();
     }
