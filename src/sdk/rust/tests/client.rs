@@ -17,6 +17,9 @@ fn credentials(kind: CredentialKind) -> Credentials {
     match kind {
         CredentialKind::ProjectKey => Credentials::project_key(token),
         CredentialKind::LeaseKey => Credentials::lease_key(token),
+        CredentialKind::ClientDevice => {
+            unreachable!("a device is not an HTTP authorization credential")
+        }
         _ => Credentials::bearer(token),
     }
     .unwrap()

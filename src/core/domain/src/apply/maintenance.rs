@@ -58,6 +58,9 @@ pub enum PruneTarget {
     Setup {
         verifier: Verifier,
     },
+    ClientHistory {
+        project: ProjectScope,
+    },
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -228,7 +231,9 @@ pub(super) fn record(
 
 fn prune(tx: &mut impl Transaction, target: PruneTarget) -> StorageResult<()> {
     match target {
-        PruneTarget::Budget { .. } => return Err(StoreError::Corrupt),
+        PruneTarget::Budget { .. } | PruneTarget::ClientHistory { .. } => {
+            return Err(StoreError::Corrupt)
+        }
         PruneTarget::HostnameEpoch {
             hostname,
             generation,
@@ -253,6 +258,7 @@ pub(super) fn advance(tx: &mut impl Transaction, timestamp: Timestamp) -> Storag
     advance_queue(tx, at, Queue::Ordinary, RECEIPT_REPLAY_WINDOW)?;
     advance_queue(tx, at, Queue::Scheduler, SCHEDULER_RECEIPT_WINDOW)?;
     advance_queue(tx, at, Queue::HostnameEpoch, HOSTNAME_PROOF_MAX_AGE + 1)?;
+    advance_queue(tx, at, Queue::ClientHistory, 24 * 60 * 60)?;
     Ok(at)
 }
 
@@ -269,6 +275,7 @@ enum Queue {
     Ordinary,
     Scheduler,
     HostnameEpoch,
+    ClientHistory,
 }
 
 impl Queue {
@@ -277,6 +284,7 @@ impl Queue {
             Self::Ordinary => RecordKey::PruneQueue(position),
             Self::Scheduler => RecordKey::SchedulerPruneQueue(position),
             Self::HostnameEpoch => RecordKey::HostnameEpochPruneQueue(position),
+            Self::ClientHistory => RecordKey::ClientHistoryPruneQueue(position),
         }
     }
 
@@ -285,6 +293,7 @@ impl Queue {
             Self::Ordinary => RecordKey::Maintenance,
             Self::Scheduler => RecordKey::SchedulerMaintenance,
             Self::HostnameEpoch => RecordKey::HostnameEpochMaintenance,
+            Self::ClientHistory => RecordKey::ClientHistoryMaintenance,
         }
     }
 }
@@ -314,7 +323,7 @@ fn advance_queue(
             return Err(StoreError::Corrupt);
         };
         // Epochs compare only committed timestamps. The proof window is inclusive.
-        let deadline = if queue == Queue::HostnameEpoch {
+        let deadline = if matches!(queue, Queue::HostnameEpoch | Queue::ClientHistory) {
             issued.checked_add(window)
         } else {
             issuer_deadline(issued, window)
@@ -336,6 +345,12 @@ fn advance_queue(
                 } else {
                     revisit.push(PruneTarget::Budget { budget });
                 }
+            }
+            target @ PruneTarget::ClientHistory { project } => {
+                if identity::client_history::prune(tx, project)? {
+                    revisit.push(target);
+                }
+                work += 1;
             }
             target => {
                 prune(tx, target)?;
@@ -359,6 +374,7 @@ pub(super) fn schedule(
     for target in targets {
         let queue = match &target {
             PruneTarget::HostnameEpoch { .. } => Queue::HostnameEpoch,
+            PruneTarget::ClientHistory { .. } => Queue::ClientHistory,
             PruneTarget::Budget { budget } if !matches!(budget, ReceiptBudget::Ordinary(_)) => {
                 Queue::Scheduler
             }

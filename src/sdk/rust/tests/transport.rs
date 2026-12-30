@@ -667,7 +667,10 @@ async fn the_fake_api_scripts_a_network_stream() {
 async fn a_service_connection_needs_no_request_and_a_refusal_is_an_api_error() {
     const CONNECT: &str = "/organisations/{o}/projects/{p}/services/{s}/ports/{port}/connect";
     let ids = [1, 2, 3].map(Uuid::from_u128);
-    let route = move |Path(path): Path<(Uuid, Uuid, Uuid, String)>, upgrade: WebSocketUpgrade| async move {
+    let route = move |Path(path): Path<(Uuid, Uuid, Uuid, String)>,
+                      headers: HeaderMap,
+                      upgrade: WebSocketUpgrade| async move {
+        assert!(headers.contains_key("canaveral-client-device"));
         assert_eq!((path.0, path.1, path.2), (ids[0], ids[1], ids[2]));
         if path.3 != "http" {
             let problem = json!({
@@ -677,7 +680,7 @@ async fn a_service_connection_needs_no_request_and_a_refusal_is_an_api_error() {
             return (StatusCode::FORBIDDEN, problem.to_string()).into_response();
         }
         upgrade
-            .protocols(["canaveral.connect.v1"])
+            .protocols(["canaveral.connect.device.v1"])
             .on_upgrade(|mut socket| async move {
                 event(&mut socket, json!({"type": "open"})).await;
                 event(&mut socket, json!({"type": "credit", "bytes": 100})).await;
@@ -692,6 +695,12 @@ async fn a_service_connection_needs_no_request_and_a_refusal_is_an_api_error() {
             })
     };
     let (client, _) = serve(Router::new().route(CONNECT, get(route)), |_| {}).await;
+    let device = canaveral_sdk::ClientDeviceCredential::new(
+        Uuid::new_v4(),
+        generate_credential(CredentialKind::ClientDevice).unwrap(),
+    )
+    .unwrap();
+    let client = client.with_client_device(device);
     let connect = |port| client.connect_service(ids[0], ids[1], ids[2], port);
     let Err(Error::Api(error)) = connect("admin").await else {
         panic!("expected a refusal");
@@ -704,4 +713,42 @@ async fn a_service_connection_needs_no_request_and_a_refusal_is_an_api_error() {
         panic!("expected a problem");
     };
     assert_eq!(error.problem.code, ErrorCode::ClientCopyLost);
+}
+
+#[tokio::test]
+async fn a_bound_device_never_falls_back_to_an_older_control_nodes_protocol() {
+    const CONNECT: &str = "/organisations/{o}/projects/{p}/services/{s}/ports/{port}/connect";
+    let route = |headers: HeaderMap| async move {
+        assert_eq!(
+            headers["sec-websocket-protocol"],
+            "canaveral.connect.device.v1"
+        );
+        assert!(headers.contains_key("canaveral-client-device"));
+        (
+            StatusCode::UPGRADE_REQUIRED,
+            axum::Json(json!({
+                "type": "about:blank",
+                "title": "WebSocket upgrade required",
+                "status": 426,
+                "code": "upgrade_required"
+            })),
+        )
+    };
+    let (client, _) = serve(Router::new().route(CONNECT, get(route)), |_| {}).await;
+    let device = canaveral_sdk::ClientDeviceCredential::new(
+        Uuid::new_v4(),
+        generate_credential(CredentialKind::ClientDevice).unwrap(),
+    )
+    .unwrap();
+    let client = client.with_client_device(device);
+    let [organisation, project, service] = [1, 2, 3].map(Uuid::from_u128);
+    let error = match client
+        .connect_service(organisation, project, service, "http")
+        .await
+    {
+        Ok(_) => panic!("a device cannot fall back to the unauthenticated protocol"),
+        Err(error) => error,
+    };
+    assert!(matches!(error, Error::InvalidRequest { reason }
+        if reason.contains("Finish updating the control nodes")));
 }

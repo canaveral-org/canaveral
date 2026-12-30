@@ -1079,6 +1079,9 @@ pub fn describe(error: &Error) -> Wording {
             TRY_AGAIN,
         ),
         // The SDK refused to send it, so the Console asked for something wrong.
+        Error::InvalidRequest {
+            reason: "This control node does not support devices yet. Finish updating the control nodes, then connect again.",
+        } => w("This control node does not support client devices yet.", "Finish updating the control nodes, then connect again."),
         Error::InvalidRequest { .. } => w(
             "The Console could not send this request.",
             "This is a fault in the Console. Report it with what you were doing.",
@@ -1921,6 +1924,11 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "Choose a value within the limits, or ask the operator to change them.",
         ),
         // Connecting to a service from this computer.
+        ClientDeviceRequired => w("This connection requires a client device.", "Update the Console and try again."),
+        ClientDeviceLimit => w("This account has reached its client device limit.", "Remove a device first."),
+        ClientDeviceSignIn => w("This device needs a fresh sign-in.", "Sign in again before connecting."),
+        ClientDeviceRevoked => w("This device can no longer connect.", "Sign in again to enrol this device."),
+        ClientHistoryUnavailable => w("The control node cannot record this connection.", "Try again or ask an operator to check the connection journal."),
         ClientPortClosed => w(
             "This port is not open to computers outside the cluster.",
             "Ask an admin of the project to open it in the service's ports.",

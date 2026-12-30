@@ -37,6 +37,8 @@ pub enum Action {
     ReadMe,
     ReadEphemeral,
     ReadPermanent,
+    /// Connection history for all people and keys in a project.
+    ReadClientHistory,
     /// Captured container output, which can carry application data.
     ReadServiceOutput,
     /// Reach a service port that is open to clients from outside the cluster.
@@ -312,6 +314,7 @@ pub fn authorise_under(
                 ..
             },
             ReadPermanent
+            | ReadClientHistory
             | ReadVolume
             | ReadDatabase
             | ManageApps

@@ -36,6 +36,9 @@ pub(super) struct Connect {
     /// organisation and the project.
     #[arg(long)]
     key_file: Option<PathBuf>,
+    /// A name for this computer when it first enrols.
+    #[arg(long, conflicts_with = "key_file")]
+    device_name: Option<String>,
 }
 
 /// The service port that a command reaches.
@@ -55,7 +58,14 @@ impl Connect {
                 .map_err(|_| crate::local("the key file does not contain a project key"))?,
             None => api.session()?,
         };
-        let client = api.client.with_credentials(credentials);
+        let client = api
+            .client
+            .with_credentials(credentials)
+            .with_client_device_store(api.store.clone());
+        let client = match self.device_name.clone() {
+            Some(name) => client.with_client_device_name(name),
+            None => client,
+        };
         let scope = self
             .place
             .resolve(api)
@@ -71,7 +81,11 @@ impl Connect {
                 failure => failure,
             })?;
         let target = self.target(&client, scope).await?;
-        let mut local = self.open(client, &target).await?;
+        let opened = self.open(client.clone(), &target).await;
+        if client.take_client_device_enrolled() && !matches!(output, Output::Json) {
+            eprintln!("Enrolled this device for private service connections.");
+        }
+        let mut local = opened?;
         let (address, name) = (local.address(), &target.name);
         match output {
             Output::Json => println!(
@@ -184,29 +198,30 @@ impl Connect {
             .containers
             .iter()
             .flat_map(|one| &one.ports);
-        let port =
-            match &self.port {
-                Some(name) => ports
-                    .find(|port| port.name == *name)
-                    .ok_or(crate::local("the service has no port with that name"))?,
-                None => {
-                    let mut open = ports.filter(|port| port.clients == Some(true));
-                    match (open.next(), open.next()) {
-                        (Some(port), None) => port,
-                        (None, _) => return Err(crate::local(
+        let port = match &self.port {
+            Some(name) => ports
+                .find(|port| port.name == *name)
+                .ok_or(crate::local("the service has no port with that name"))?,
+            None => {
+                let mut open = ports.filter(|port| port.clients == Some(true));
+                match (open.next(), open.next()) {
+                    (Some(port), None) => port,
+                    (None, _) => {
+                        return Err(crate::local(
                             "no port of this service is open to clients; set \"clients\": true \
                              on a port in the service's spec, or list it under clients in its \
                              stack file",
-                        )),
-                        (Some(_), Some(_)) => {
-                            return Err(crate::local(
-                                "several ports of this service are open to clients; name the one \
+                        ));
+                    }
+                    (Some(_), Some(_)) => {
+                        return Err(crate::local(
+                            "several ports of this service are open to clients; name the one \
                              you want after the service",
-                            ))
-                        }
+                        ));
                     }
                 }
-            };
+            }
+        };
         Ok(Target {
             address: address(service.id, &port.name),
             name: service.spec.name.clone(),
