@@ -11623,6 +11623,7 @@ paths:
       operationId: removeTunnelProvider
       parameters:
       - $ref: '#/components/parameters/OperationId'
+      - $ref: '#/components/parameters/IfMatch'
       - description: Stop publishing locally and give up ownership of provider resources without deleting them.
         in: query
         name: leaveProviderRecords

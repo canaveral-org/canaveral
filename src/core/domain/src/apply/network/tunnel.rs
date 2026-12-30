@@ -275,6 +275,13 @@ pub(super) fn prepare(
     let mut row = state(reader)?;
     let mut plan = Plan::new(Applied::Empty);
     let now = command.at;
+    if matches!(step, RemoveProvider | AbandonProvider) {
+        let provider = row
+            .provider
+            .as_ref()
+            .ok_or(ErrorCode::TunnelProviderMissing)?;
+        mutation::expect_version(provider.key_revision, command.if_match)?;
+    }
     match step {
         Configure {
             provider,

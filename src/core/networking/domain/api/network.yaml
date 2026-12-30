@@ -968,6 +968,7 @@ paths:
         - sessionBearer: []
       parameters:
         - {$ref: "#/components/parameters/OperationId"}
+        - {$ref: "#/components/parameters/IfMatch"}
         - name: leaveProviderRecords
           in: query
           required: false

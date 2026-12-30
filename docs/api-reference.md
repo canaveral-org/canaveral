@@ -6985,6 +6985,7 @@ Headers:
 | Name | Type | Required | Notes |
 | --- | --- | --- | --- |
 | `Operation-Id` | `Id` | yes | Client-chosen operation UUID. Preserve it when retrying the same intent. |
+| `If-Match` | string | yes | Strong ETag of the resource, including quotation marks. |
 
 Success: `200`: `AbandonedTunnel`; `204`: no body.
 

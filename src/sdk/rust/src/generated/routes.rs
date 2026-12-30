@@ -254,7 +254,7 @@ pub(crate) const REMOVE_TUNNEL_PROVIDER: Route = Route {
     method: "DELETE",
     path: "/installation/tunnel",
     query: &["leaveProviderRecords"],
-    versioned: false,
+    versioned: true,
     body: false,
 };
 

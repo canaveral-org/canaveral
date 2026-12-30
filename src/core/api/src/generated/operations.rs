@@ -1288,7 +1288,7 @@ pub static OPERATIONS: &[Operation] = &[
         request_body: None,
         success: &[200, 204],
         problems: &[400, 401, 403, 404, 405, 408, 409, 410, 412, 413, 415, 428, 429, 500, 503],
-        versioned: false,
+        versioned: true,
         takes_operation_id: true,
         actions: &[Action { name: "configure_ingress", actors: &["operator"], scope: "installation" }],
         binding: Some("Mutation::Tunnel"),

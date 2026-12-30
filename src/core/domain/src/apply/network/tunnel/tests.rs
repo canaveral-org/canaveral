@@ -363,7 +363,7 @@ fn tunnel_delegation_has_a_label_boundary_and_provider_scope_cannot_change() {
         Err(Failure::Rejected(ErrorCode::TunnelScopeChanged))
     ));
     assert!(matches!(
-        step(&mut tx, 100, TunnelMutation::RemoveProvider, None),
+        step(&mut tx, 100, TunnelMutation::RemoveProvider, Some(1)),
         Err(Failure::Rejected(ErrorCode::TunnelProviderInUse))
     ));
 }
@@ -439,15 +439,19 @@ fn abandoning_a_provider_releases_the_hostname_and_discloses_possible_records() 
     tx.put(RecordKey::TunnelState, Record::TunnelState(Box::new(row)))
         .unwrap();
     assert!(matches!(
-        step(&mut tx, 100, TunnelMutation::RemoveProvider, None),
+        step(&mut tx, 100, TunnelMutation::RemoveProvider, Some(1)),
         Err(Failure::Rejected(ErrorCode::TunnelProviderInUse))
     ));
 
     let command = TunnelMutation::AbandonProvider;
+    assert!(matches!(
+        step(&mut tx, 100, command.clone(), Some(2)),
+        Err(Failure::Rejected(ErrorCode::VersionConflict))
+    ));
     let body = CommandV2 {
         actor: Actor::Internal,
         at: 100,
-        if_match: None,
+        if_match: Some(1),
         operation: None,
         mutation: Mutation::Tunnel {
             command: command.clone(),
@@ -477,6 +481,10 @@ fn abandoning_a_provider_releases_the_hostname_and_discloses_possible_records() 
         tx.get(&RecordKey::HostnameOwner(NAME.into())).unwrap(),
         None
     );
+    assert!(matches!(
+        step(&mut tx, 100, TunnelMutation::RemoveProvider, Some(1)),
+        Err(Failure::Rejected(ErrorCode::TunnelProviderMissing))
+    ));
 }
 
 #[test]

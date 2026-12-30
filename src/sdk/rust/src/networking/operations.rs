@@ -50,7 +50,7 @@ crate::operations::operations! {
     ///
     /// `removeTunnelProvider`: `DELETE /installation/tunnel`
     remove_tunnel_provider: REMOVE_TUNNEL_PROVIDER
-        () query [options: RemoveTunnelProviderOptions]
+        () if_match [version] query [options: RemoveTunnelProviderOptions]
         -> serde_json::Value;
     /// Grant or revoke a tunnel hostname or suffix for a project.
     ///

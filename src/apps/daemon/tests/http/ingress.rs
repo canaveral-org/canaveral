@@ -554,10 +554,19 @@ async fn tunnel_endpoints_enforce_installation_and_project_permissions() {
         )
         .await
         .code(ErrorCode::HostnameUnavailable);
+    server
+        .send(Method::DELETE, provider_path, operator, None, None)
+        .await
+        .code(ErrorCode::PreconditionRequired);
+    server
+        .send(Method::DELETE, provider_path, operator, None, Some(2))
+        .await
+        .code(ErrorCode::VersionConflict);
     let refusal = collect(
         server
             .request(Method::DELETE, provider_path, operator)
             .header("Operation-Id", Uuid::new_v4().to_string())
+            .header("If-Match", "\"1\"")
             .send()
             .await
             .unwrap(),
@@ -573,6 +582,21 @@ async fn tunnel_endpoints_enforce_installation_and_project_permissions() {
         .send(Method::DELETE, &route, owner, None, Some(generation))
         .await
         .assert_status(204);
+    let abandoned = server
+        .send(
+            Method::DELETE,
+            "/installation/tunnel?leaveProviderRecords=true",
+            operator,
+            None,
+            Some(1),
+        )
+        .await;
+    abandoned.assert_status(200);
+    assert_eq!(abandoned.json()["records"][0]["hostname"], name);
+    server
+        .send(Method::GET, &route, owner, None, None)
+        .await
+        .code(ErrorCode::NotFound);
     server.stop().await;
 }
 
