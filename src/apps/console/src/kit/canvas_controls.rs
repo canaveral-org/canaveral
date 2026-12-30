@@ -7,8 +7,10 @@ use gpui_kit::{
         button::{Button, ButtonVariants as _},
         Disableable as _, Sizable as _,
     },
-    div, px, AnyElement, App, Bounds, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, Role, SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
+    div,
+    prelude::FluentBuilder as _,
+    px, AnyElement, App, Bounds, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
+    Role, SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
 };
 
 use super::{card, look::hsla, measure, palette, ButtonKind, OnSelect};
@@ -37,10 +39,11 @@ impl Tool {
         let on_press = self.on_press;
         Button::new(self.id)
             .ghost()
+            .small()
             .icon(self.icon)
             .tooltip(self.name)
-            .w(measure::BAR_BUTTON)
-            .h(measure::BAR_BUTTON)
+            .w(px(2. * measure::CANVAS_GRID))
+            .h(px(2. * measure::CANVAS_GRID))
             .on_click(move |_, window, cx| on_press(window, cx))
     }
 }
@@ -48,7 +51,7 @@ impl Tool {
 /// The viewport keeps its whole area. Controls take up space only where drawn.
 pub(crate) fn viewport(
     work: impl IntoElement,
-    actions: AnyElement,
+    (actions, below): (AnyElement, bool),
     changes: Option<AnyElement>,
     (tools, map_height): (Vec<Vec<Tool>>, f32),
     measured_changes: impl Fn(Bounds<Pixels>, &mut App) + 'static,
@@ -63,6 +66,7 @@ pub(crate) fn viewport(
     let tools = div()
         .id("canvas-tools")
         .test_support()
+        .occlude()
         .absolute()
         .left(px(measure::CANVAS_GRID))
         .bottom(px(measure::CANVAS_GRID
@@ -75,8 +79,10 @@ pub(crate) fn viewport(
     let actions = div()
         .id("canvas-actions")
         .test_support()
+        .occlude()
         .absolute()
-        .top(px(measure::CANVAS_GRID))
+        .when(below, |actions| actions.bottom(px(measure::CANVAS_GRID)))
+        .when(!below, |actions| actions.top(px(measure::CANVAS_GRID)))
         .right(px(measure::CANVAS_GRID))
         .child(actions);
     let changes = changes.map(|changes| {
@@ -115,6 +121,7 @@ pub(crate) fn changes(
     card::surface(cx)
         .id("canvas-changes")
         .test_support()
+        .occlude()
         .role(Role::Group)
         .aria_label(title.clone())
         .shadow_md()
