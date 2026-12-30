@@ -665,8 +665,21 @@ pub(in crate::apply) fn volume_candidate(
                     if volume.state == VolumeState::Desired && copy(reader, key)?.is_none() {
                         let can_discover = match volume.spec.placement {
                             VolumePlacement::Local { node_id } => node_id == actor.node_id,
-                            VolumePlacement::Scheduled => volume_allocation(reader, &volume)?
-                                .is_some_and(|plan| plan.node == actor),
+                            VolumePlacement::Scheduled => {
+                                match volume_allocation(reader, &volume) {
+                                    Ok(plan) => plan.is_some_and(|plan| plan.node == actor),
+                                    Err(Failure::Rejected(ErrorCode::VolumeNotReady)) => {
+                                        return Ok(View::LocalVolumeConflict {
+                                            object: key,
+                                            next: Some(Volumes {
+                                                project,
+                                                after: Some(id),
+                                            }),
+                                        });
+                                    }
+                                    Err(error) => return Err(error),
+                                }
+                            }
                             _ => false,
                         };
                         if can_discover {

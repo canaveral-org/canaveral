@@ -212,7 +212,11 @@ impl TestVoter {
         }
     }
 
-    fn address(&self) -> SocketAddr {
+    pub(super) fn fixture_directory(&self) -> &Path {
+        self.directory.path()
+    }
+
+    pub(super) fn address(&self) -> SocketAddr {
         self.listener.as_ref().unwrap().local_addr().unwrap()
     }
 
@@ -680,6 +684,25 @@ enum VoterFixture {
     PromisePair(Arc<LossVoters>),
     /// Three voters with lease-aware ordinary renewal, as `serve` runs it.
     LeaseAware(Arc<LossVoters>),
+}
+
+/// Supplies three real Raft voters for the enrolled volume transport fixture.
+pub(super) async fn volume_voters() -> (
+    Vec<TestVoter>,
+    Vec<Arc<SqliteStore>>,
+    usize,
+    Actor,
+    control_proof::Checkpoint,
+) {
+    let (voters, stores, _network, checkpoint, operator) = fixed_voters_with_clock(
+        VoterFixture::Renewal,
+        Arc::new(TokioClock),
+        tempfile::tempdir,
+    )
+    .await;
+    assert_eq!(voters.len(), 3);
+    let leader = elected(&voters, &stores, None).await;
+    (voters, stores, leader, operator, checkpoint)
 }
 
 async fn fixed_voters_with_clock(

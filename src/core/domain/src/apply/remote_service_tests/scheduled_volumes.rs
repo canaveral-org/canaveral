@@ -204,6 +204,9 @@ fn scheduled_volumes_fit_together_before_either_is_allocated() {
     let second = f.volume(1501);
     f.attach(&[first, second]);
     assert_eq!(f.plan(first).unwrap().node, SECOND);
+    assert_eq!(f.plan(second), None);
+    let plan = f.plan(first).unwrap();
+    f.allocate(first, plan);
     assert_eq!(f.plan(second).unwrap().node, SECOND);
 }
 
@@ -306,4 +309,144 @@ fn independent_scheduled_volumes_spread_across_hosts() {
     ));
     f.attach(&[second]);
     assert_eq!(f.plan(second).unwrap().node, SECOND);
+}
+
+fn add_consumer(f: &mut Fixture, id_number: u128, volumes: &[Object], arch: &str) -> Object {
+    let object = Object {
+        id: id(id_number),
+        ..f.service
+    };
+    let mut desired = f.desired.clone();
+    desired.name = format!("consumer-{id_number}");
+    let PermanentConfig::Service(service) = &mut desired.workload else {
+        unreachable!()
+    };
+    service.architecture = arch.into();
+    service.containers[0].volumes = volumes
+        .iter()
+        .map(|volume| ServiceVolumeRef {
+            id: volume.id,
+            destination: None,
+        })
+        .collect();
+    f.sequence += 1;
+    resource_reply(run(
+        &mut f.tx,
+        command(
+            f.owner,
+            f.sequence,
+            None,
+            create(object, desired, PermanentManager::Direct),
+        ),
+    ));
+    object
+}
+
+#[test]
+fn shared_volume_follows_the_other_consumers_copy_in_either_index_order() {
+    for number in [1, 9000] {
+        for shared_first in [false, true] {
+            let mut f = Fixture::new();
+            for node in [HOST, SECOND] {
+                Fixture::room(&mut f.tx, node, 12288);
+            }
+            let own = f.volume(1499);
+            let shared = f.volume(if shared_first { 1500 } else { 1501 });
+            let linked = f.volume(if shared_first { 1501 } else { 1500 });
+            f.attach(&[own]);
+            let plan = f.plan(own).unwrap();
+            assert_eq!(plan.node, HOST);
+            f.allocate(own, plan);
+
+            add_consumer(&mut f, number, &[shared, linked], "aarch64");
+            f.attach(&[own, shared]);
+            let (first, second) = if shared_first {
+                (shared, linked)
+            } else {
+                (linked, shared)
+            };
+            assert_eq!(f.plan(second), None);
+            let plan = f.plan(first).unwrap();
+            assert_eq!(plan.node, HOST);
+            f.allocate(first, plan);
+            assert_eq!(f.plan(second).unwrap().node, HOST);
+        }
+    }
+}
+
+#[test]
+fn shared_volume_orders_new_consumers_and_skips_one_that_cannot_run() {
+    for number in [1, 9000] {
+        for shared_first in [false, true] {
+            let mut f = Fixture::new();
+            let shared = f.volume(if shared_first { 1500 } else { 1501 });
+            let linked = f.volume(if shared_first { 1501 } else { 1500 });
+            add_consumer(&mut f, number, &[shared, linked], "x86_64");
+            f.attach(&[shared]);
+            let (first, second) = if shared_first {
+                (shared, linked)
+            } else {
+                (linked, shared)
+            };
+            assert_eq!(f.plan(second), None);
+            let plan = f.plan(first).unwrap();
+            assert_eq!(plan.node, HOST);
+            f.allocate(first, plan);
+            assert_eq!(f.plan(second).unwrap().node, HOST);
+        }
+    }
+}
+
+#[test]
+fn shared_volume_diagnoses_conflicting_committed_hosts() {
+    let mut f = Fixture::new();
+    let left = f.volume(1499);
+    let right = f.volume(1500);
+    let shared = f.volume(1501);
+    f.attach(&[left]);
+    let plan = f.plan(left).unwrap();
+    assert_eq!(plan.node, HOST);
+    f.allocate(left, plan);
+    let second = add_consumer(&mut f, 9000, &[right], "aarch64");
+    let plan = f.plan(right).unwrap();
+    assert_eq!(plan.node, SECOND);
+    f.allocate(right, plan);
+    let mut spec = permanent::row(&f.tx, second).ok().unwrap().spec;
+    let PermanentConfig::Service(service) = &mut spec.workload else {
+        unreachable!()
+    };
+    service.containers[0].volumes.push(ServiceVolumeRef {
+        id: shared.id,
+        destination: None,
+    });
+    edit_consumer(&mut f.tx, second, f.owner, &spec, &mut f.sequence);
+    f.attach(&[left, shared]);
+
+    assert!(matches!(
+        read_as(
+            &f.tx,
+            Actor::Node(CONTROL),
+            QueryKind::PlanVolume { object: shared }
+        ),
+        Err(ErrorCode::VolumeNotReady)
+    ));
+    let cursor = Some(LocalVolumeCursor::Volumes {
+        project: shared.collection.project().unwrap(),
+        after: Some(right.id),
+    });
+    let discovered = read_as(
+        &f.tx,
+        Actor::Node(CONTROL),
+        QueryKind::LocalVolumeCandidate { cursor },
+    )
+    .unwrap();
+    assert!(matches!(discovered, View::LocalVolumeConflict { object, .. } if object == shared));
+    assert!(matches!(
+        read_as(
+            &f.tx,
+            Actor::Node(CONTROL),
+            QueryKind::VolumeCopy { object: shared }
+        ),
+        Ok(View::VolumeCopy { copy: None, .. })
+    ));
 }

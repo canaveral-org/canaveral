@@ -2,29 +2,32 @@ use super::*;
 use container::placement::host_request;
 use mutation::cluster_view;
 use network::Gate;
+use std::collections::VecDeque;
 
-/// All copies a workload needs on one host. A committed copy, explicit pin,
-/// or snapshot source can narrow that choice before we look at host capacity.
+/// Workloads linked through shared volumes need one host. Committed
+/// copies, explicit pins and snapshot sources narrow the choice.
 #[derive(Default)]
 struct Bundle {
     host: Option<Uuid>,
     incarnation: Option<u64>,
     pending: Vec<(u64, bool)>,
+    first_scheduled: Option<Uuid>,
+    consumers: Vec<PermanentResource>,
 }
 
 impl Bundle {
-    fn require(&mut self, host: Uuid, incarnation: Option<u64>) -> bool {
+    fn require(&mut self, host: Uuid, incarnation: Option<u64>) -> Decision<()> {
         if self.host.is_some_and(|known| known != host)
             || self
                 .incarnation
                 .zip(incarnation)
                 .is_some_and(|(known, wanted)| known != wanted)
         {
-            return false;
+            return Err(ErrorCode::VolumeNotReady.into());
         }
         self.host = Some(host);
         self.incarnation = self.incarnation.or(incarnation);
-        true
+        Ok(())
     }
 
     fn accepts(&self, node: &Node) -> bool {
@@ -40,13 +43,18 @@ impl Bundle {
             return Ok(false);
         }
         if let Some(copy) = copy(reader, object)? {
-            return Ok(!copy.stale
-                && !copy.ownership_uncertain
-                && self.require(copy.node.node_id, Some(copy.node.incarnation)));
+            if copy.stale || copy.ownership_uncertain {
+                return Ok(false);
+            }
+            self.require(copy.node.node_id, Some(copy.node.incarnation))?;
+            return Ok(true);
         }
         match volume.spec.placement {
-            VolumePlacement::Scheduled => {}
-            VolumePlacement::Local { node_id } if self.require(node_id, None) => {}
+            VolumePlacement::Scheduled => {
+                let before = self.first_scheduled.unwrap_or(volume.id);
+                self.first_scheduled = Some(before.min(volume.id));
+            }
+            VolumePlacement::Local { node_id } => self.require(node_id, None)?,
             _ => return Ok(false),
         }
         if let Some(snapshot) = volume.restored_from {
@@ -55,9 +63,7 @@ impl Bundle {
             else {
                 return Ok(false);
             };
-            if !self.require(source.node.node_id, Some(source.node.incarnation)) {
-                return Ok(false);
-            }
+            self.require(source.node.node_id, Some(source.node.incarnation))?;
         }
         self.pending
             .push((volume.spec.size_bytes, volume.restored_from.is_some()));
@@ -80,20 +86,58 @@ impl Bundle {
     }
 }
 
-/// A writable volume has one holder at a time. If several workloads refer
-/// to an unused copy, use the first indexed consumer consistently.
-fn consumer(reader: &impl Reader, value: &Volume) -> Decision<Option<PermanentResource>> {
-    let Some((_, record)) = reader
-        .objects(references(value.project, value.id), None, 1)?
-        .pop()
-    else {
-        return Ok(None);
-    };
-    let Record::Grant(object) = record else {
-        return Err(StoreError::Corrupt.into());
-    };
-    let value = permanent::row(reader, object)?;
-    Ok(Some(value))
+/// Follow both sides of the project-local reference index. Read each
+/// connected volume and desired workload once even when they form cycles.
+fn bundle(reader: &impl Reader, root: &Volume) -> Decision<Option<Bundle>> {
+    let mut bundle = Bundle::default();
+    let mut pending = VecDeque::from([root.id]);
+    let mut seen_volumes = BTreeSet::from([root.id]);
+    let mut seen_consumers = BTreeSet::new();
+    while let Some(id) = pending.pop_front() {
+        let object = volume_object(root.project, id);
+        let loaded;
+        let volume = if id == root.id {
+            root
+        } else {
+            loaded = match row(reader, object) {
+                Ok(volume) => volume,
+                Err(Failure::Rejected(ErrorCode::NotFound)) => return Ok(None),
+                Err(error) => return Err(error),
+            };
+            &loaded
+        };
+        if !bundle.add(reader, object, volume)? {
+            return Ok(None);
+        }
+
+        let mut after = None;
+        loop {
+            let page = reader.objects(references(root.project, id), after, 128)?;
+            if page.is_empty() {
+                break;
+            }
+            for (index, record) in page {
+                after = Some(index.id);
+                let Record::Grant(object) = record else {
+                    return Err(StoreError::Corrupt.into());
+                };
+                if !seen_consumers.insert(object) {
+                    continue;
+                }
+                let consumer = permanent::row(reader, object)?;
+                if consumer.state != PermanentState::Desired {
+                    continue;
+                }
+                for id in consumer.spec.volume_ids() {
+                    if seen_volumes.insert(id) {
+                        pending.push_back(id);
+                    }
+                }
+                bundle.consumers.push(consumer);
+            }
+        }
+    }
+    Ok(Some(bundle))
 }
 
 fn node(reader: &impl Reader, id: Uuid) -> StorageResult<Option<Node>> {
@@ -120,35 +164,20 @@ fn live_volume_host(
 }
 
 pub(super) fn plan(reader: &impl Reader, volume: &Volume) -> Decision<Option<VolumeAllocation>> {
-    let mut bundle = Bundle::default();
-    let object = volume_object(volume.project, volume.id);
-    if !bundle.add(reader, object, volume)? {
+    let Some(bundle) = bundle(reader, volume)? else {
+        return Ok(None);
+    };
+    if bundle.first_scheduled != Some(volume.id) {
         return Ok(None);
     }
     let clock = maintenance::clock(reader)?.at;
-    let Some(consumer) = consumer(reader, volume)? else {
+    if bundle.consumers.is_empty() {
         return standalone_restore(reader, volume, clock, &bundle);
-    };
-    if consumer.state != PermanentState::Desired {
-        return Ok(None);
-    }
-    for id in consumer.spec.volume_ids() {
-        if id != volume.id {
-            let object = volume_object(volume.project, id);
-            let other = match row(reader, object) {
-                Ok(other) => other,
-                Err(Failure::Rejected(ErrorCode::NotFound)) => return Ok(None),
-                Err(error) => return Err(error),
-            };
-            if !bundle.add(reader, object, &other)? {
-                return Ok(None);
-            }
-        }
     }
 
     let best = if let Some(host) = bundle.host {
         if let Some(node) = node(reader, host)? {
-            placement(reader, volume, &consumer, &bundle, clock, &node)?
+            placement(reader, volume, &bundle, clock, &node)?
         } else {
             None
         }
@@ -165,18 +194,16 @@ pub(super) fn plan(reader: &impl Reader, volume: &Volume) -> Decision<Option<Vol
                 let Record::Resource(Resource::Node(node)) = record else {
                     continue;
                 };
-                let Some(candidate) = placement(reader, volume, &consumer, &bundle, clock, &node)?
-                else {
+                let Some(candidate) = placement(reader, volume, &bundle, clock, &node)? else {
                     continue;
                 };
-                if crate::cluster::summarize_spread(best.into_iter().chain([candidate]))
-                    == candidate.0.decision
-                {
+                if best.is_none_or(|current| better(candidate, current)) {
                     best = Some(candidate);
                 }
                 // Hosts are scanned in ID order, so no later empty host
                 // can outrank this one when it borrows no reserve.
-                if candidate.1 == 0
+                if candidate.2 == bundle.consumers.len()
+                    && candidate.1 == 0
                     && matches!(candidate.0.decision,
                         PlacementDecision::Place { borrowed, .. } if borrowed == Resources::default())
                 {
@@ -196,6 +223,7 @@ pub(super) fn plan(reader: &impl Reader, volume: &Volume) -> Decision<Option<Vol
                 },
             ..
         },
+        _,
         _,
     )) = best
     else {
@@ -239,36 +267,29 @@ fn standalone_restore(
         }))
 }
 
+fn better(
+    candidate: (NodePlacementExplanation, u16, usize),
+    current: (NodePlacementExplanation, u16, usize),
+) -> bool {
+    candidate.2 > current.2
+        || (candidate.2 == current.2
+            && crate::cluster::summarize_spread(
+                [(current.0, current.1), (candidate.0, candidate.1)].into_iter(),
+            ) == candidate.0.decision)
+}
+
 fn placement(
     reader: &impl Reader,
     volume: &Volume,
-    consumer: &PermanentResource,
     bundle: &Bundle,
     clock: u64,
     node: &Node,
-) -> Decision<Option<(NodePlacementExplanation, u16)>> {
+) -> Decision<Option<(NodePlacementExplanation, u16, usize)>> {
     if !bundle.accepts(node)
         || candidate(&ClusterReservations::reading(reader), node, volume).is_err()
     {
         return Ok(None);
     }
-    // A writable volume belongs to replica zero. Judge the workload using
-    // normal placement rules, then check its room with all pending copies.
-    let assignment = permanent_assignment(permanent::resource_object(consumer), 0);
-    let Ok(request) = host_request(
-        reader,
-        &environment::Holds,
-        node,
-        consumer,
-        assignment,
-        None,
-        clock,
-        Gate::Committed,
-        true,
-    )?
-    else {
-        return Ok(None);
-    };
     let mut ledger = cluster_view::ledger(&OwnerView::reader(reader), node.id)?;
     let revision = ledger.revision;
     let copies = ledger.volume_copies.len().try_into().unwrap_or(u16::MAX);
@@ -276,12 +297,41 @@ fn placement(
         return Ok(None);
     }
     ledger.revision = revision;
-    let explanation = crate::cluster::explain_node(
-        &request,
-        PlacementNode {
+
+    let mut best = None;
+    let mut eligible = 0;
+    for consumer in &bundle.consumers {
+        // A writable copy belongs to replica zero. A workload that cannot
+        // run here must not prevent another consumer from using the group.
+        let assignment = permanent_assignment(permanent::resource_object(consumer), 0);
+        let Ok(request) = host_request(
+            reader,
+            &environment::Holds,
             node,
-            ledger: &ledger,
-        },
-    );
-    Ok(Some((explanation, copies)))
+            consumer,
+            assignment,
+            None,
+            clock,
+            Gate::Committed,
+            true,
+        )?
+        else {
+            continue;
+        };
+        let explanation = crate::cluster::explain_node(
+            &request,
+            PlacementNode {
+                node,
+                ledger: &ledger,
+            },
+        );
+        if !matches!(explanation.decision, PlacementDecision::Place { .. }) {
+            continue;
+        }
+        eligible += 1;
+        if best.is_none_or(|current| better((explanation, copies, 0), (current, copies, 0))) {
+            best = Some(explanation);
+        }
+    }
+    Ok(best.map(|explanation| (explanation, copies, eligible)))
 }

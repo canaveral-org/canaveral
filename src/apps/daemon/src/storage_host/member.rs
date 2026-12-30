@@ -152,7 +152,8 @@ impl WorkHold {
             StorageStep::Unallocated => Some(Self::Unallocated),
             StorageStep::Elsewhere => Some(Self::Elsewhere),
             StorageStep::Held(hold) => Some(Self::Held(match hold {
-                VolumeHold::Attachment => "attachment",
+                // A healthy writer owns its attached copy and services it.
+                VolumeHold::Attachment => return None,
                 VolumeHold::Refused(_) => "engine_refused",
                 VolumeHold::Stale => "stale_copy",
                 VolumeHold::Floor => "engine_floor",
@@ -169,13 +170,18 @@ fn unavailable(_: StorageHostError) -> ErrorCode {
     ErrorCode::Unavailable
 }
 
+enum AllocationCandidate {
+    Ready(Object),
+    Conflicted(Object),
+}
+
 impl Member<'_> {
     async fn admitted(
         &self,
         store: &impl Store,
         time: PlacementTime,
         cursor: Option<LocalVolumeCursor>,
-    ) -> Result<(Option<Object>, Option<LocalVolumeCursor>), ErrorCode> {
+    ) -> Result<(Option<AllocationCandidate>, Option<LocalVolumeCursor>), ErrorCode> {
         let control = VolumeAuthority {
             node: self.controller,
         };
@@ -187,7 +193,12 @@ impl Member<'_> {
             cursor,
         };
         match control.read(store, query).await.map_err(unavailable)?? {
-            View::LocalVolumeCandidate { object, next } => Ok((object, next)),
+            View::LocalVolumeCandidate { object, next } => {
+                Ok((object.map(AllocationCandidate::Ready), next))
+            }
+            View::LocalVolumeConflict { object, next } => {
+                Ok((Some(AllocationCandidate::Conflicted(object)), next))
+            }
             _ => Err(ErrorCode::Unavailable),
         }
     }
@@ -285,21 +296,31 @@ impl Member<'_> {
             Request::Next { after } => {
                 // A worker asks for a step only after opening its own root
                 // against one consistent revision of all its floors.
-                if let Some(object) = pin {
-                    let control = VolumeAuthority {
-                        node: self.controller,
-                    };
-                    match control.allocate(store, object, self.host).await {
-                        Ok(StorageStep::Allocated { .. }) => {
-                            note(object, "allocate", None);
-                            notify();
-                        }
-                        Ok(step) => note(object, "allocate", WorkHold::step(step)),
-                        Err(error) => {
-                            note(object, "allocate", Some(WorkHold::StoreUnavailable));
-                            return Err(unavailable(error));
+                match pin {
+                    Some(AllocationCandidate::Ready(object)) => {
+                        let control = VolumeAuthority {
+                            node: self.controller,
+                        };
+                        match control.allocate(store, object, self.host).await {
+                            Ok(StorageStep::Allocated { .. }) => {
+                                note(object, "allocate", None);
+                                notify();
+                            }
+                            Ok(step) => note(object, "allocate", WorkHold::step(step)),
+                            Err(error) => {
+                                note(object, "allocate", Some(WorkHold::StoreUnavailable));
+                                return Err(unavailable(error));
+                            }
                         }
                     }
+                    Some(AllocationCandidate::Conflicted(object)) => {
+                        note(
+                            object,
+                            "allocate",
+                            Some(WorkHold::Held("conflicting_copy_hosts")),
+                        );
+                    }
+                    None => {}
                 }
                 *cursor = next;
                 after
@@ -417,6 +438,15 @@ impl Member<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_healthy_attachment_has_no_disk_warning() {
+        assert_eq!(
+            WorkHold::step(StorageStep::Held(VolumeHold::Attachment)),
+            None
+        );
+        assert!(WorkHold::step(StorageStep::Held(VolumeHold::Stale)).is_some());
+    }
 
     #[test]
     fn only_the_current_committed_copy_host_can_serve_a_scheduled_volume() {
