@@ -388,6 +388,7 @@ impl Server {
             enrolment_address: None,
             output: None,
             clients: None,
+            client_history: None,
             secrets: Some(Arc::new(secret_cases::FixtureCustody::default())),
             metrics: Arc::default(),
             systems: Arc::default(),

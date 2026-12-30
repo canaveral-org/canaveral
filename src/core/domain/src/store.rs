@@ -240,6 +240,12 @@ pub enum QueryKind {
     },
     Me,
     ClientDevices,
+    ClientHistory {
+        project: ProjectScope,
+        mine: bool,
+        before: Option<crate::ClientHistoryPosition>,
+        limit: u16,
+    },
     ClientDeviceTarget {
         object: Object,
         port: String,
@@ -561,6 +567,7 @@ pub enum View {
     ShownApps(crate::ShownApps),
     Me(Me),
     ClientDevices(Vec<crate::ClientDevice>),
+    ClientHistory(crate::ClientHistoryPage),
     ClientDeviceTarget {
         target: crate::ClientTarget,
         use_due: bool,

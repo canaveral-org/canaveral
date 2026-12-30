@@ -3074,6 +3074,52 @@ pub fn register_list_organisations<R: Registrar + ?Sized>(registrar: &mut R, han
     registrar.add(operation(OperationId::ListOrganisations), call);
 }
 
+/// `listOwnClientHistory`: GET /organisations/{organisationId}/projects/{projectId}/client-connections/mine.
+pub trait ListOwnClientHistory: Send + Sync {
+    fn list_own_client_history(&self, cx: &Context, params: ListOwnClientHistoryParams) -> impl Future<Output = Result<ListOwnClientHistoryResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `listOwnClientHistory`: decodes and validates its parameters, calls it and encodes the result.
+pub fn register_list_own_client_history<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl ListOwnClientHistory + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.list_own_client_history(&cx, params).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::ListOwnClientHistory), call);
+}
+
+/// `listProjectClientHistory`: GET /organisations/{organisationId}/projects/{projectId}/client-connections.
+pub trait ListProjectClientHistory: Send + Sync {
+    fn list_project_client_history(&self, cx: &Context, params: ListProjectClientHistoryParams) -> impl Future<Output = Result<ListProjectClientHistoryResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `listProjectClientHistory`: decodes and validates its parameters, calls it and encodes the result.
+pub fn register_list_project_client_history<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl ListProjectClientHistory + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.list_project_client_history(&cx, params).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::ListProjectClientHistory), call);
+}
+
 /// `listProjectKeys`: GET /organisations/{organisationId}/projects/{projectId}/keys.
 pub trait ListProjectKeys: Send + Sync {
     fn list_project_keys(&self, cx: &Context, params: ListProjectKeysParams) -> impl Future<Output = Result<ListProjectKeysResponse, Problem>> + Send;
@@ -5369,9 +5415,9 @@ pub fn register_foundation<R: Registrar + ?Sized, H: FoundationApi + 'static>(re
 
 /// Every `identity` operation the API registers: implement each trait and
 /// pass the handler to [`register_identity`].
-pub trait IdentityApi: BindClientDevice + ChangePassword + CreateOrganisation + CreateOrganisationMember + CreateProject + CreateProjectKey + CreateProjectMember + DeleteOrganisationMember + DeleteProject + DeleteProjectKey + DeleteProjectMember + EditMe + EditOrganisation + EditOrganisationMember + EditProject + EditProjectMember + GetMe + GetOperator + GetOrganisation + GetOrganisationMember + GetProject + GetProjectCanvas + GetProjectKey + GetProjectMember + GetSetupAudit + InviteOperator + IssueFirstOwnerSetup + IssueLeaseKey + IssueSetupCredential + ListClientDevices + ListGrantCandidates + ListOperators + ListOrganisationMembers + ListOrganisations + ListProjectKeys + ListProjectMembers + ListProjectRoleChanges + ListProjects + ListSetupAudit + PlaceCanvasBlocks + RedeemSetup + RemoveAccountClientDevice + RemoveClientDevice + RemoveOperator + SignIn + SignOut {}
+pub trait IdentityApi: BindClientDevice + ChangePassword + CreateOrganisation + CreateOrganisationMember + CreateProject + CreateProjectKey + CreateProjectMember + DeleteOrganisationMember + DeleteProject + DeleteProjectKey + DeleteProjectMember + EditMe + EditOrganisation + EditOrganisationMember + EditProject + EditProjectMember + GetMe + GetOperator + GetOrganisation + GetOrganisationMember + GetProject + GetProjectCanvas + GetProjectKey + GetProjectMember + GetSetupAudit + InviteOperator + IssueFirstOwnerSetup + IssueLeaseKey + IssueSetupCredential + ListClientDevices + ListGrantCandidates + ListOperators + ListOrganisationMembers + ListOrganisations + ListOwnClientHistory + ListProjectClientHistory + ListProjectKeys + ListProjectMembers + ListProjectRoleChanges + ListProjects + ListSetupAudit + PlaceCanvasBlocks + RedeemSetup + RemoveAccountClientDevice + RemoveClientDevice + RemoveOperator + SignIn + SignOut {}
 
-impl<T: ?Sized + BindClientDevice + ChangePassword + CreateOrganisation + CreateOrganisationMember + CreateProject + CreateProjectKey + CreateProjectMember + DeleteOrganisationMember + DeleteProject + DeleteProjectKey + DeleteProjectMember + EditMe + EditOrganisation + EditOrganisationMember + EditProject + EditProjectMember + GetMe + GetOperator + GetOrganisation + GetOrganisationMember + GetProject + GetProjectCanvas + GetProjectKey + GetProjectMember + GetSetupAudit + InviteOperator + IssueFirstOwnerSetup + IssueLeaseKey + IssueSetupCredential + ListClientDevices + ListGrantCandidates + ListOperators + ListOrganisationMembers + ListOrganisations + ListProjectKeys + ListProjectMembers + ListProjectRoleChanges + ListProjects + ListSetupAudit + PlaceCanvasBlocks + RedeemSetup + RemoveAccountClientDevice + RemoveClientDevice + RemoveOperator + SignIn + SignOut> IdentityApi for T {}
+impl<T: ?Sized + BindClientDevice + ChangePassword + CreateOrganisation + CreateOrganisationMember + CreateProject + CreateProjectKey + CreateProjectMember + DeleteOrganisationMember + DeleteProject + DeleteProjectKey + DeleteProjectMember + EditMe + EditOrganisation + EditOrganisationMember + EditProject + EditProjectMember + GetMe + GetOperator + GetOrganisation + GetOrganisationMember + GetProject + GetProjectCanvas + GetProjectKey + GetProjectMember + GetSetupAudit + InviteOperator + IssueFirstOwnerSetup + IssueLeaseKey + IssueSetupCredential + ListClientDevices + ListGrantCandidates + ListOperators + ListOrganisationMembers + ListOrganisations + ListOwnClientHistory + ListProjectClientHistory + ListProjectKeys + ListProjectMembers + ListProjectRoleChanges + ListProjects + ListSetupAudit + PlaceCanvasBlocks + RedeemSetup + RemoveAccountClientDevice + RemoveClientDevice + RemoveOperator + SignIn + SignOut> IdentityApi for T {}
 
 /// Registers every `identity` operation of `handler`.
 pub fn register_identity<R: Registrar + ?Sized, H: IdentityApi + 'static>(registrar: &mut R, handler: Arc<H>) {
@@ -5409,6 +5455,8 @@ pub fn register_identity<R: Registrar + ?Sized, H: IdentityApi + 'static>(regist
     register_list_operators(registrar, Arc::clone(&handler));
     register_list_organisation_members(registrar, Arc::clone(&handler));
     register_list_organisations(registrar, Arc::clone(&handler));
+    register_list_own_client_history(registrar, Arc::clone(&handler));
+    register_list_project_client_history(registrar, Arc::clone(&handler));
     register_list_project_keys(registrar, Arc::clone(&handler));
     register_list_project_members(registrar, Arc::clone(&handler));
     register_list_project_role_changes(registrar, Arc::clone(&handler));

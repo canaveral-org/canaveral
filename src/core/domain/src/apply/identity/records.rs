@@ -248,6 +248,32 @@ impl IdentityValue for Uuid {
     }
 }
 
+impl IdentityValue for crate::client_history::ClientHistoryIndex {
+    fn decode(record: Record) -> StorageResult<Self> {
+        match record {
+            Record::ClientHistoryIndex(index) if index.valid() => Ok(index),
+            _ => Err(StoreError::Corrupt),
+        }
+    }
+
+    fn encode(self) -> Record {
+        Record::ClientHistoryIndex(self)
+    }
+}
+
+impl IdentityValue for crate::client_history::ClientHistoryRow {
+    fn decode(record: Record) -> StorageResult<Self> {
+        match record {
+            Record::ClientHistoryRow(row) if row.valid() => Ok(row),
+            _ => Err(StoreError::Corrupt),
+        }
+    }
+
+    fn encode(self) -> Record {
+        Record::ClientHistoryRow(self)
+    }
+}
+
 /// Declares a sealed Identity key over one [`RecordKey`] variant.
 macro_rules! identity_key {
     ($(#[$doc:meta])* $name:ident($($field:ident: $inner:ty),*) => $variant:ident, $value:ty) => {
@@ -360,6 +386,12 @@ identity_key!(
 );
 identity_key!(
     ClientDeviceBindingKey(account: Uuid, session: Uuid) => ClientDeviceBinding, Uuid
+);
+identity_key!(
+    ClientHistoryIndexKey(project: ProjectScope) => ClientHistoryIndex, crate::client_history::ClientHistoryIndex
+);
+identity_key!(
+    ClientHistoryRowKey(project: ProjectScope, id: Uuid) => ClientHistoryRow, crate::client_history::ClientHistoryRow
 );
 identity_key!(
     /// The sign-ins an account's last password change left valid.

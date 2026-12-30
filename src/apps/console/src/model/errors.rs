@@ -1902,6 +1902,7 @@ fn known(code: &ErrorCode) -> Option<Wording> {
         ClientDeviceRequired => w("This connection requires a client device.", "Update the Console and try again."),
         ClientDeviceSignIn => w("This device needs a fresh sign-in.", "Sign in again before connecting."),
         ClientDeviceRevoked => w("This device can no longer connect.", "Sign in again to enrol this device."),
+        ClientHistoryUnavailable => w("The control node cannot record this connection.", "Try again or ask an operator to check the connection journal."),
         ClientPortClosed => w(
             "This port is not open to computers outside the cluster.",
             "Ask an admin of the project to open it in the service's ports.",

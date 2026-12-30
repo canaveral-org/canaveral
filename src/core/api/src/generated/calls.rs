@@ -2950,6 +2950,58 @@ impl Validate for ListOrganisationsParams {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ListOwnClientHistoryParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before_id: Option<Id>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before_time: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u64>,
+    pub organisation_id: Id,
+    pub project_id: Id,
+}
+
+impl Validate for ListOwnClientHistoryParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.before_id.validate().map_err(|e| e.within("beforeId"))?;
+        validate::field(&self.before_time, "beforeTime", &[Check::Minimum(Num::Int(0))])?;
+        self.before_time.validate().map_err(|e| e.within("beforeTime"))?;
+        validate::field(&self.limit, "limit", &[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(200))])?;
+        self.limit.validate().map_err(|e| e.within("limit"))?;
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ListProjectClientHistoryParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before_id: Option<Id>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before_time: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u64>,
+    pub organisation_id: Id,
+    pub project_id: Id,
+}
+
+impl Validate for ListProjectClientHistoryParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.before_id.validate().map_err(|e| e.within("beforeId"))?;
+        validate::field(&self.before_time, "beforeTime", &[Check::Minimum(Num::Int(0))])?;
+        self.before_time.validate().map_err(|e| e.within("beforeTime"))?;
+        validate::field(&self.limit, "limit", &[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(200))])?;
+        self.limit.validate().map_err(|e| e.within("limit"))?;
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ListProjectKeysParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cursor: Option<Cursor>,
@@ -6888,6 +6940,52 @@ impl PlaceCanvasBlocksResponse {
     pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
         match self {
             Self::NoContent => Ok(None),
+        }
+    }
+}
+
+/// The successes of `listProjectClientHistory`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ListProjectClientHistoryResponse {
+    /// 200
+    Ok(ClientHistoryPage),
+}
+
+impl ListProjectClientHistoryResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
+/// The successes of `listOwnClientHistory`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ListOwnClientHistoryResponse {
+    /// 200
+    Ok(ClientHistoryPage),
+}
+
+impl ListOwnClientHistoryResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
         }
     }
 }

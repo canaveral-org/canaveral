@@ -5683,7 +5683,7 @@ coverage:
     checks:
       - job: core/foundation
         tests:
-          - canaverald-bin::private_file::tests::node_state_directory_rejects_unsafe_ancestors_and_leaf
+          - canaverald::private_file::tests::node_state_directory_rejects_unsafe_ancestors_and_leaf
 
 
   - capabilities:
@@ -16576,6 +16576,20 @@ coverage:
         tests:
           - dashboard::a_private_app_connects_retries_reuses_and_closes_by_keyboard
   - capabilities:
+      - command:RecordClientHistory
+      - query:ClientHistory
+      - api:listProjectClientHistory
+      - api:listOwnClientHistory
+      - error:client_history_unavailable
+    checks:
+      - job: core/foundation
+        tests:
+          - canaveral_domain::apply::identity::tests::connection_history_deduplicates_closes_and_hides_other_people
+          - canaveral_domain::apply::identity::tests::an_idle_projects_client_history_is_pruned_at_the_retention_limit
+          - canaverald::api::container::connect::tests::a_failed_history_journal_refuses_before_contacting_the_service
+          - canaverald::client_history::tests::a_durable_start_survives_a_restart_and_a_late_ack_cannot_drop_the_close
+          - canaverald::client_history::tests::an_interrupted_connection_remains_auditable_and_a_bad_disk_refuses_new_work
+  - capabilities:
       - api:connectService
       - error:client_port_closed
       - error:client_no_healthy_copy
@@ -19833,7 +19847,7 @@ coverage:
           - canaverald::acme::worker::tests::worker_reports_wrapping_key_issues_and_refuses_mismatched_custody
           - canaverald::acme::worker::tests::worker_cannot_initialise_a_check_tag_over_an_unopenable_legacy_account
           - http::hostname_cases::hostname_claim_verifies_replays_hides_and_withdraws_via_http
-          - canaverald-bin::private_file::tests::hostname_wrapping_key_refuses_absent_truncated_and_exposed_files
+          - canaverald::private_file::tests::hostname_wrapping_key_refuses_absent_truncated_and_exposed_files
           - canaverald-bin::node_enrolment::control::renewal_tests::hostname_challenge_tests::hostname_challenge_is_acknowledged_by_both_advertised_nodes_over_mtls
       - job: core/foundation-store
         tests:

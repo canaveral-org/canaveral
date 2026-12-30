@@ -27,6 +27,7 @@ pub(super) use grant::{
 };
 pub(super) use prune::{bootstrap_setup_active, prune_session, prune_setup, prune_target};
 pub(super) mod client_devices;
+pub(super) mod client_history;
 pub(super) mod session;
 pub(super) mod setup;
 pub(super) mod tenant;
@@ -459,6 +460,12 @@ pub(super) fn read(
             View::LeaseKeyPrevious(lease_key::previous(reader, identity, scope)?)
         }
         QueryKind::ClientDevices => client_devices::list(reader, identity)?,
+        QueryKind::ClientHistory {
+            project,
+            mine,
+            before,
+            limit,
+        } => client_history::read(reader, identity, project, mine, before, limit)?,
         QueryKind::Me => {
             check(
                 reader,

@@ -837,6 +837,9 @@ pub enum Mutation {
         account_id: Option<Uuid>,
         device_id: Uuid,
     },
+    RecordClientHistory {
+        rows: Vec<crate::ClientHistoryRow>,
+    },
     SetEphemeralCeiling {
         organisation_id: Uuid,
         policy: EphemeralPolicy,

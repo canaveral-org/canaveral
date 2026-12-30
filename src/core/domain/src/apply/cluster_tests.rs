@@ -1990,6 +1990,7 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::BindClientDevice { .. }
         | Mutation::UseClientDevice { .. }
         | Mutation::RemoveClientDevice { .. }
+        | Mutation::RecordClientHistory { .. }
         | Mutation::ShowApp { .. }
         | Mutation::HideApp { .. }
         | Mutation::SetAppFavourite { .. }

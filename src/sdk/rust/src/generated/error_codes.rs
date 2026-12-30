@@ -60,6 +60,8 @@ pub enum ErrorCode {
     ClientDeviceRevoked,
     /// `client_device_sign_in`
     ClientDeviceSignIn,
+    /// `client_history_unavailable`
+    ClientHistoryUnavailable,
     /// `client_host_unreachable`
     ClientHostUnreachable,
     /// `client_no_healthy_copy`
@@ -444,6 +446,7 @@ impl ErrorCode {
         Self::ClientDeviceRequired,
         Self::ClientDeviceRevoked,
         Self::ClientDeviceSignIn,
+        Self::ClientHistoryUnavailable,
         Self::ClientHostUnreachable,
         Self::ClientNoHealthyCopy,
         Self::ClientPortClosed,
@@ -650,6 +653,7 @@ impl ErrorCode {
             Self::ClientDeviceRequired => "client_device_required",
             Self::ClientDeviceRevoked => "client_device_revoked",
             Self::ClientDeviceSignIn => "client_device_sign_in",
+            Self::ClientHistoryUnavailable => "client_history_unavailable",
             Self::ClientHostUnreachable => "client_host_unreachable",
             Self::ClientNoHealthyCopy => "client_no_healthy_copy",
             Self::ClientPortClosed => "client_port_closed",
@@ -859,6 +863,7 @@ impl From<&str> for ErrorCode {
             "client_device_required" => Self::ClientDeviceRequired,
             "client_device_revoked" => Self::ClientDeviceRevoked,
             "client_device_sign_in" => Self::ClientDeviceSignIn,
+            "client_history_unavailable" => Self::ClientHistoryUnavailable,
             "client_host_unreachable" => Self::ClientHostUnreachable,
             "client_no_healthy_copy" => Self::ClientNoHealthyCopy,
             "client_port_closed" => Self::ClientPortClosed,

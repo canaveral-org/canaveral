@@ -87,6 +87,14 @@ pub(super) const BINDINGS: &[Binding] = &[
     (OperationId::DeleteProjectKey, Endpoint::Key),
     (OperationId::ListGrantCandidates, Endpoint::GrantCandidates),
     (OperationId::GetMe, Endpoint::Me),
+    (
+        OperationId::ListProjectClientHistory,
+        Endpoint::ProjectClientHistory,
+    ),
+    (
+        OperationId::ListOwnClientHistory,
+        Endpoint::OwnClientHistory,
+    ),
     (OperationId::ListClientDevices, Endpoint::ClientDevices),
     (OperationId::BindClientDevice, Endpoint::ClientDevice),
     (OperationId::RemoveClientDevice, Endpoint::ClientDevice),
@@ -129,6 +137,29 @@ pub(super) async fn query<S: Store>(
     Ok(Some(match endpoint {
         Endpoint::Me => Read::Query(QueryKind::Me),
         Endpoint::ClientDevices => Read::Query(QueryKind::ClientDevices),
+        Endpoint::OwnClientHistory | Endpoint::ProjectClientHistory => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields, rename_all = "camelCase")]
+            struct Params {
+                before_time: Option<u64>,
+                before_id: Option<Uuid>,
+                #[serde(default = "page_size")]
+                limit: u16,
+            }
+            let params: Params = serde_urlencoded::from_str(query.unwrap_or_default())
+                .map_err(|_| ErrorCode::InvalidRequest)?;
+            let before = match (params.before_time, params.before_id) {
+                (Some(at), Some(id)) => Some(ClientHistoryPosition { at, id }),
+                (None, None) => None,
+                _ => return Err(ErrorCode::InvalidRequest.into()),
+            };
+            Read::Query(QueryKind::ClientHistory {
+                project: ids.project()?,
+                mine: endpoint == Endpoint::OwnClientHistory,
+                before,
+                limit: params.limit,
+            })
+        }
         Endpoint::ProjectCanvas => Read::Query(QueryKind::ProjectCanvas(ids.project()?)),
         Endpoint::GrantCandidates => {
             Read::Response(grant_candidates(state, actor, ids, query).await?)

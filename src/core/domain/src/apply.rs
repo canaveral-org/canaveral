@@ -209,6 +209,10 @@ pub enum RecordKey {
     SessionId(Uuid, Uuid),
     ClientDevices(Uuid),
     ClientDeviceBinding(Uuid, Uuid),
+    ClientHistoryIndex(ProjectScope),
+    ClientHistoryRow(ProjectScope, Uuid),
+    ClientHistoryMaintenance,
+    ClientHistoryPruneQueue(u64),
     /// The sign-ins of an account that a password change left valid.
     SessionCutoff(Uuid),
     BootstrapSetup,
@@ -524,6 +528,8 @@ pub enum Record {
     SessionCutoff(SessionCutoff),
     ClientDevices(Vec<crate::ClientDeviceRecord>),
     ClientDeviceBinding(Uuid),
+    ClientHistoryIndex(crate::ClientHistoryIndex),
+    ClientHistoryRow(crate::ClientHistoryRow),
     Setup(SetupRecord),
     PendingSetup(Verifier),
     Receipt {
@@ -1726,6 +1732,12 @@ fn apply_command(
                     generation: *generation,
                 });
             }
+            (RecordKey::ClientHistoryIndex(project), Record::ClientHistoryIndex(index))
+                if !index.positions.is_empty()
+                    && !matches!(tx.get(&key)?, Some(Record::ClientHistoryIndex(old)) if !old.positions.is_empty()) =>
+            {
+                prune_targets.push(PruneTarget::ClientHistory { project: *project });
+            }
             // Identity's setup credentials and sessions expire.
             (key, row) => prune_targets.extend(identity::prune_target(key, row)),
         }
@@ -1926,6 +1938,7 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
         | QueryKind::LeaseKeyPrevious { .. }
         | QueryKind::Me
         | QueryKind::ClientDevices
+        | QueryKind::ClientHistory { .. }
         | QueryKind::CheckSetup
         | QueryKind::Login { .. }
         | QueryKind::Session) => identity::read(reader, identity, query.actor, kind)?,

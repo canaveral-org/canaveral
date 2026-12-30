@@ -1,6 +1,6 @@
 //! Coupled persistent and replication formats.
 //!
-//! Schema 98 gates client devices.
+//! Schema 98 gates client devices and durable connection history.
 //!
 //! Schema 95 gates the effective settings and pause start time of paused
 //! microVMs. Earlier pause commands keep their original defaults.

@@ -145,6 +145,18 @@ pub fn check_snapshot_row(
         check_snapshot_ledger(ledger)?;
     }
     match (key, record) {
+        (RecordKey::ClientHistoryIndex(project), Record::ClientHistoryIndex(index))
+            if !project.project_id.is_nil()
+                && !project.organisation_id.is_nil()
+                && index.valid() => {}
+        (RecordKey::ClientHistoryIndex(_), _) | (_, Record::ClientHistoryIndex(_)) => {
+            return Err("invalid connection history index in snapshot");
+        }
+        (RecordKey::ClientHistoryRow(project, id), Record::ClientHistoryRow(row))
+            if *project == row.project && *id == row.id && row.valid() => {}
+        (RecordKey::ClientHistoryRow(..), _) | (_, Record::ClientHistoryRow(_)) => {
+            return Err("invalid connection history row in snapshot");
+        }
         (RecordKey::ClientDevices(account), Record::ClientDevices(rows))
             if !account.is_nil()
                 && !rows.is_empty()

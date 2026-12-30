@@ -241,6 +241,7 @@ fn internal_bound(
         } => (*installation_id == installation && *node_id == sender.node_id)
             .then_some(RelayAuthority::OwnNode),
         Mutation::SignIn { .. } => Some(RelayAuthority::Voter),
+        Mutation::RecordClientHistory { .. } => Some(RelayAuthority::Voter),
         _ => None,
     }
 }
@@ -283,6 +284,7 @@ fn credential_authorized(mutation: &Mutation) -> bool {
         | Mutation::BindClientDevice { .. }
         | Mutation::UseClientDevice { .. }
         | Mutation::RemoveClientDevice { .. }
+        | Mutation::RecordClientHistory { .. }
         // Clock ticks and remote placement require leader authority.
         | Mutation::AdvanceClock { .. }
         | Mutation::RemotePlacement { .. }

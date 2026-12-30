@@ -57,6 +57,22 @@ crate::operations::options! {
         /// How many lines at most, 100 when absent.
         lines: Option<u16> => "lines",
     }
+    /// The query parameters of [`CanaveralClient::list_project_client_history`](crate::CanaveralClient::list_project_client_history).
+    #[derive(Default)]
+    ListProjectClientHistoryOptions {
+        before_time: Option<u64> => "beforeTime",
+        before_id: Option<Uuid> => "beforeId",
+        /// The API defaults to `50`.
+        limit: Option<u16> => "limit",
+    }
+    /// The query parameters of [`CanaveralClient::list_own_client_history`](crate::CanaveralClient::list_own_client_history).
+    #[derive(Default)]
+    ListOwnClientHistoryOptions {
+        before_time: Option<u64> => "beforeTime",
+        before_id: Option<Uuid> => "beforeId",
+        /// The API defaults to `50`.
+        limit: Option<u16> => "limit",
+    }
     /// The query parameters of [`CanaveralClient::lookup_image`](crate::CanaveralClient::lookup_image).
     #[derive(Default)]
     LookupImageOptions {

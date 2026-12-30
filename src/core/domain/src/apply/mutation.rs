@@ -810,6 +810,14 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
             Target::Public,
             &[device_id],
         ),
+        RecordClientHistory { .. } => {
+            return Ok(Access {
+                action: Action::Internal,
+                target: Target::Public,
+                method: None,
+                path: String::new(),
+            })
+        }
         UseClientDevice { .. } => {
             return Ok(Access {
                 action: route(OperationId::GetMe).action(),
@@ -1095,6 +1103,7 @@ pub(super) fn prepare_under(
         | Mutation::RemoveClientDevice { .. } => {
             identity::client_devices::prepare(reader, identity, command)
         }
+        Mutation::RecordClientHistory { .. } => identity::client_history::prepare(reader, command),
         Mutation::InviteOperator { .. } | Mutation::RemoveOperator { .. } => {
             identity::operator::prepare(reader, identity, command)
         }

@@ -350,6 +350,8 @@ pub(crate) fn key_owner(key: &RecordKey) -> Owner {
         | K::SessionId(..)
         | K::ClientDevices(_)
         | K::ClientDeviceBinding(..)
+        | K::ClientHistoryIndex(_)
+        | K::ClientHistoryRow(..)
         | K::SessionCutoff(_)
         | K::BootstrapSetup
         | K::ProjectKey(_)
@@ -364,7 +366,9 @@ pub(crate) fn key_owner(key: &RecordKey) -> Owner {
         | K::ProtectedHostFailover
         | K::PruneQueue(_)
         | K::SchedulerMaintenance
-        | K::SchedulerPruneQueue(_) => Owner::Foundation,
+        | K::SchedulerPruneQueue(_)
+        | K::ClientHistoryMaintenance
+        | K::ClientHistoryPruneQueue(_) => Owner::Foundation,
     }
 }
 
@@ -588,6 +592,7 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::BindClientDevice { .. }
         | M::UseClientDevice { .. }
         | M::RemoveClientDevice { .. }
+        | M::RecordClientHistory { .. }
         | M::PlaceCanvasBlocks { .. }
         | M::RefreshOperatorSetup { .. }
         | M::IssueLeaseKey { .. } => Owner::Identity,

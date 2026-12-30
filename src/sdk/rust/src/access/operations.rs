@@ -7,7 +7,7 @@
 
 #![cfg_attr(rustfmt, rustfmt::skip)]
 
-use crate::generated::options::{ListGrantCandidatesOptions, ListOptions};
+use crate::generated::options::{ListGrantCandidatesOptions, ListOptions, ListOwnClientHistoryOptions, ListProjectClientHistoryOptions};
 
 crate::operations::operations! {
     /// Remove another person's device as an operator.
@@ -232,6 +232,18 @@ crate::operations::operations! {
     place_canvas_blocks: PLACE_CANVAS_BLOCKS
         (organisation_id, project_id) json [body: crate::types::ProjectCanvas]
         -> ();
+    /// List private service connections in the project as an admin.
+    ///
+    /// `listProjectClientHistory`: `GET /organisations/{organisationId}/projects/{projectId}/client-connections`
+    list_project_client_history: LIST_PROJECT_CLIENT_HISTORY
+        (organisation_id, project_id) query [options: ListProjectClientHistoryOptions]
+        -> crate::types::ClientHistoryPage;
+    /// List your private service connections in this project.
+    ///
+    /// `listOwnClientHistory`: `GET /organisations/{organisationId}/projects/{projectId}/client-connections/mine`
+    list_own_client_history: LIST_OWN_CLIENT_HISTORY
+        (organisation_id, project_id) query [options: ListOwnClientHistoryOptions]
+        -> crate::types::ClientHistoryPage;
     /// Discover a lease's target capabilities.
     ///
     /// `getCapabilities`: `GET /organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/leases/{leaseId}/capabilities`

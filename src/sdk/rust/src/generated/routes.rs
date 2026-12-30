@@ -998,6 +998,26 @@ pub(crate) const PLACE_CANVAS_BLOCKS: Route = Route {
     body: true,
 };
 
+/// `listProjectClientHistory`: `GET /organisations/{organisationId}/projects/{projectId}/client-connections`
+pub(crate) const LIST_PROJECT_CLIENT_HISTORY: Route = Route {
+    operation_id: "listProjectClientHistory",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/client-connections",
+    query: &["beforeTime", "beforeId", "limit"],
+    versioned: false,
+    body: false,
+};
+
+/// `listOwnClientHistory`: `GET /organisations/{organisationId}/projects/{projectId}/client-connections/mine`
+pub(crate) const LIST_OWN_CLIENT_HISTORY: Route = Route {
+    operation_id: "listOwnClientHistory",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/client-connections/mine",
+    query: &["beforeTime", "beforeId", "limit"],
+    versioned: false,
+    body: false,
+};
+
 /// `listDatabases`: `GET /organisations/{organisationId}/projects/{projectId}/databases`
 pub(crate) const LIST_DATABASES: Route = Route {
     operation_id: "listDatabases",
@@ -2239,6 +2259,8 @@ pub(crate) const ROUTES: &[Route] = &[
     CLEAR_APP_REPORT,
     GET_PROJECT_CANVAS,
     PLACE_CANVAS_BLOCKS,
+    LIST_PROJECT_CLIENT_HISTORY,
+    LIST_OWN_CLIENT_HISTORY,
     LIST_DATABASES,
     GET_DATABASE,
     CREATE_DATABASE,

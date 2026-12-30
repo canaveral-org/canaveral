@@ -2402,3 +2402,116 @@ fn a_device_counts_daily_use_and_needs_a_new_sign_in_after_thirty_days() {
         Ok(false)
     ));
 }
+
+#[test]
+fn connection_history_deduplicates_closes_and_hides_other_people() {
+    let mut world = world();
+    crate::apply::advance_fixture_clock(&mut world.tx, AT).unwrap();
+    let member = world.actor(Who::Member);
+    let account = world.accounts[&Who::Member];
+    let row = ClientHistoryRow {
+        id: id(6060),
+        project: PROJECT,
+        principal: ClientHistoryPrincipal::Account(account),
+        device_id: Some(id(6070)),
+        service_id: id(6080),
+        port: "http".into(),
+        started_at: AT,
+        ended_at: None,
+        bytes_from_client: 0,
+        bytes_to_client: 0,
+        end_reason: None,
+    };
+    let closed = ClientHistoryRow {
+        ended_at: Some(AT + 1),
+        bytes_from_client: 3,
+        bytes_to_client: 8,
+        end_reason: Some("completed".into()),
+        ..row.clone()
+    };
+    let second = ClientHistoryRow {
+        id: id(6061),
+        principal: ClientHistoryPrincipal::Account(world.accounts[&Who::Owner]),
+        ..row.clone()
+    };
+    let put = |world: &mut World, rows| {
+        device_command(
+            world,
+            Actor::Internal,
+            Mutation::RecordClientHistory { rows },
+            AT,
+        )
+    };
+    assert_eq!(
+        put(&mut world, vec![row.clone(), second.clone()]),
+        Applied::Empty
+    );
+    assert_eq!(put(&mut world, vec![closed.clone()]), Applied::Empty);
+    assert_eq!(put(&mut world, vec![row, closed.clone()]), Applied::Empty);
+    let query = |mine| QueryKind::ClientHistory {
+        project: PROJECT,
+        mine,
+        before: None,
+        limit: 10,
+    };
+    let View::ClientHistory(own) = read_as(&world.tx, member, query(true)).unwrap() else {
+        panic!("history page")
+    };
+    assert_eq!(own.items, vec![closed.clone()]);
+    assert!(read_as(&world.tx, member, query(false)).is_err());
+
+    let owner = world.actor(Who::Owner);
+    let View::ClientHistory(all) = read_as(&world.tx, owner, query(false)).unwrap() else {
+        panic!("history page")
+    };
+    assert_eq!(all.items, vec![second, closed]);
+    assert!(!all.history_truncated);
+}
+
+#[test]
+fn an_idle_projects_client_history_is_pruned_at_the_retention_limit() {
+    let mut world = world();
+    crate::apply::advance_fixture_clock(&mut world.tx, AT).unwrap();
+    let id = Uuid::from_u128(6200);
+    let row = ClientHistoryRow {
+        id,
+        project: PROJECT,
+        principal: ClientHistoryPrincipal::ProjectKey(KEY),
+        device_id: None,
+        service_id: Uuid::from_u128(6201),
+        port: "sql".into(),
+        started_at: AT,
+        ended_at: Some(AT),
+        bytes_from_client: 1,
+        bytes_to_client: 2,
+        end_reason: Some("completed".into()),
+    };
+    assert_eq!(
+        device_command(
+            &mut world,
+            Actor::Internal,
+            Mutation::RecordClientHistory { rows: vec![row] },
+            AT
+        ),
+        Applied::Empty,
+    );
+    let row_key = RecordKey::ClientHistoryRow(PROJECT, id);
+    assert!(matches!(
+        world.tx.get(&row_key),
+        Ok(Some(Record::ClientHistoryRow(_)))
+    ));
+    crate::apply::advance_fixture_clock(&mut world.tx, AT + CLIENT_HISTORY_DAYS).unwrap();
+    assert_eq!(world.tx.get(&row_key).unwrap(), None);
+    let Some(Record::ClientHistoryIndex(index)) = world
+        .tx
+        .get(&RecordKey::ClientHistoryIndex(PROJECT))
+        .unwrap()
+    else {
+        panic!("history retention marker")
+    };
+    assert!(index.positions.is_empty());
+    assert_eq!(
+        index.discarded_through,
+        Some(ClientHistoryPosition { at: AT, id })
+    );
+}

@@ -226,9 +226,9 @@ pub fn remove(path: &Path) -> io::Result<()> {
     }
 }
 
-pub(crate) fn hostname_wrapping_key(
+pub fn hostname_wrapping_key(
     path: &Path,
-) -> Result<canaverald::acme::WrappingKey, canaveral_domain::ErrorCode> {
+) -> Result<crate::acme::WrappingKey, canaveral_domain::ErrorCode> {
     let unavailable = |_| canaveral_domain::ErrorCode::HostnameWrappingKeyUnavailable;
     let mut file = open_owned_credential(path).map_err(unavailable)?;
     let mut bytes = zeroize::Zeroizing::new([0; 32]);
@@ -236,7 +236,7 @@ pub(crate) fn hostname_wrapping_key(
     if file.read(&mut [0]).map_err(unavailable)? != 0 {
         return Err(canaveral_domain::ErrorCode::HostnameWrappingKeyUnavailable);
     }
-    Ok(canaverald::acme::WrappingKey::from_bytes(&bytes))
+    Ok(crate::acme::WrappingKey::from_bytes(&bytes))
 }
 
 #[cfg(test)]

@@ -103,8 +103,12 @@ impl Store for Access {
         }))
     }
 
-    async fn propose(&self, _: Command) -> StorageResult<Outcome> {
-        panic!("a client connection changes no state")
+    async fn propose(&self, Command::V2(command): Command) -> StorageResult<Outcome> {
+        assert!(matches!(
+            command.mutation,
+            Mutation::RecordClientHistory { .. }
+        ));
+        Ok(Applied::Empty.into())
     }
 
     async fn changes(&self, _: Scope, _: Cursor) -> ReadResult<Batch> {
@@ -118,6 +122,7 @@ struct Fixture {
     signal: ChangeSignal,
     address: std::net::SocketAddr,
     server: tokio::task::JoinHandle<()>,
+    journal_directory: tempfile::TempDir,
 }
 
 impl Drop for Fixture {
@@ -126,7 +131,10 @@ impl Drop for Fixture {
     }
 }
 
-fn diagnostics(relay: &Arc<Relay>) -> Diagnostics<Access> {
+fn diagnostics(
+    relay: &Arc<Relay>,
+    journal: Arc<crate::client_history::Journal>,
+) -> Diagnostics<Access> {
     Diagnostics {
         incarnation: 1,
         hostname_resolver: Arc::new(crate::api::hostname::SystemResolver),
@@ -144,6 +152,7 @@ fn diagnostics(relay: &Arc<Relay>) -> Diagnostics<Access> {
         metrics: Arc::default(),
         systems: Arc::default(),
         clients: Some(Arc::clone(relay)),
+        client_history: Some(journal),
         secrets: None,
         models: None,
         offers: Arc::default(),
@@ -161,10 +170,13 @@ impl Fixture {
         let store = Arc::new(Access::new(answer));
         let relay = Arc::<Relay>::default();
         let signal = ChangeSignal::default();
+        let journal_directory = tempfile::tempdir().unwrap();
+        let journal =
+            crate::client_history::Journal::open(journal_directory.path().join("history")).unwrap();
         let router = build(
             ApiPorts {
                 store: Arc::clone(&store),
-                diagnostics: Some(diagnostics(&relay)),
+                diagnostics: Some(diagnostics(&relay, journal)),
                 capabilities: CapabilityPorts::Refusing,
             },
             ApiConfig {
@@ -184,6 +196,7 @@ impl Fixture {
             signal,
             address,
             server,
+            journal_directory: journal_directory,
         }
     }
 
@@ -627,5 +640,20 @@ async fn an_old_service_client_gets_device_upgrade_and_remote_revocation_closes_
     assert_eq!(
         fixture.refused(fixture.request()).await,
         (401, "client_device_revoked".into(), None)
+    );
+}
+
+#[tokio::test]
+async fn a_failed_history_journal_refuses_before_contacting_the_service() {
+    let fixture = Fixture::start(Ok(target(vec![copy(0)]))).await;
+    let history = fixture.journal_directory.path().join("history");
+    std::fs::remove_dir(&history).unwrap();
+    std::fs::write(&history, b"a file where the private journal should be").unwrap();
+    let refusal = timeout(Duration::from_secs(2), fixture.refused(fixture.request()))
+        .await
+        .unwrap();
+    assert_eq!(
+        (refusal.0, refusal.1.as_str()),
+        (503, "client_history_unavailable")
     );
 }

@@ -311,6 +311,8 @@ enum Endpoint {
     Key,
     Me,
     ClientDevices,
+    ProjectClientHistory,
+    OwnClientHistory,
     ClientDevice,
     AccountClientDevice,
     Password,
@@ -478,6 +480,13 @@ pub async fn build<S: Store + 'static>(
     }
     let limits = config.limits;
     let state = build_state_with_connector(ports, config, shutdown).await?;
+    if let Some(history) = state
+        .diagnostics
+        .as_ref()
+        .and_then(|local| local.client_history.clone())
+    {
+        tokio::spawn(history.flush(Arc::downgrade(&state)));
+    }
     let missing = || async { crate::ApiError::from(ErrorCode::NotFound) };
     let bound = bind(canaveral_api::OPERATIONS, BINDINGS).map_err(|unbound| {
         tracing::error!(
@@ -1304,6 +1313,7 @@ async fn get<S: Store>(
         View::ShownApps(apps) => Ok(Json(apps).into_response()),
         View::Me(me) => Ok(Json(me).into_response()),
         View::ClientDevices(items) => Ok(Json(json!({"items":items})).into_response()),
+        View::ClientHistory(page) => Ok(Json(page).into_response()),
         View::RecoveryKey(status) => Ok(Json(status).into_response()),
         View::Settings(list) => {
             let version = list.version;

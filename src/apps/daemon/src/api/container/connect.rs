@@ -185,8 +185,51 @@ pub(in crate::api) async fn upgrade<S: Store + 'static>(
         .client_connections
         .admit(target.principal, wanted.object)
         .ok_or(ErrorCode::ClientConnectionLimit)?;
+    let history = if let Way::Port(port) = &wanted.way {
+        let journal = state
+            .diagnostics
+            .as_ref()
+            .and_then(|local| local.client_history.clone())
+            .ok_or(ErrorCode::ClientHistoryUnavailable)?;
+        Some(
+            journal
+                .admit(ClientHistoryRow {
+                    id: Uuid::new_v4(),
+                    project: wanted
+                        .object
+                        .collection
+                        .project()
+                        .ok_or(ErrorCode::Internal)?,
+                    principal: match target.principal {
+                        ClientPrincipal::Account(id) => ClientHistoryPrincipal::Account(id),
+                        ClientPrincipal::ProjectKey(id) => ClientHistoryPrincipal::ProjectKey(id),
+                    },
+                    device_id: device.map(|device| device.id),
+                    service_id: wanted.object.id,
+                    port: port.clone(),
+                    started_at: now(),
+                    ended_at: None,
+                    bytes_from_client: 0,
+                    bytes_to_client: 0,
+                    end_reason: None,
+                })
+                .await
+                .map_err(|_| ErrorCode::ClientHistoryUnavailable)?,
+        )
+    } else {
+        None
+    };
     let relay = state.diagnostics.as_ref().and_then(|d| d.clients.clone());
-    let (work, tunnel) = open(relay.as_deref(), state.client_connections.turn(), &target).await?;
+    let (work, tunnel) =
+        match open(relay.as_deref(), state.client_connections.turn(), &target).await {
+            Ok(stream) => stream,
+            Err(error) => {
+                if let Some(history) = history {
+                    history.finish(0, 0, error.code()).await;
+                }
+                return Err(error.into());
+            }
+        };
     if let Some(proof) = device.filter(|_| use_due) {
         state
             .propose(CommandV2 {
@@ -221,6 +264,15 @@ pub(in crate::api) async fn upgrade<S: Store + 'static>(
                 &state, socket, tunnel, &wanted, work, changes, admitted, &counts,
             )
             .await;
+            if let Some(history) = history {
+                history
+                    .finish(
+                        counts.from_client.load(Ordering::Relaxed),
+                        counts.to_client.load(Ordering::Relaxed),
+                        end.err().map_or("completed", ErrorCode::code),
+                    )
+                    .await;
+            }
             record.closed(end);
         }))
 }
