@@ -157,7 +157,7 @@ impl Iteration {
         matches!(self.admission, Admission::Admitted | Admission::Resumed)
     }
 
-    pub fn notify_changes(&self, signal: &crate::ChangeSignal) {
+    pub fn notify_changes(&self, signal: &crate::watch::ChangeSignal) {
         if self.admitted() || self.expired > 0 || self.retention_extended > 0 {
             signal.notify();
         }
