@@ -17,7 +17,7 @@ controls=${CVL_CONTROL_NODES:-3}
 hosts=${CVL_HOST_NODES:-3}
 [[ $controls =~ ^[1-3]$ && $hosts =~ ^[0-3]$ ]] || exit 2
 if [[ $group_script == "$here/groups.sh" ]]; then
-  case "$choice" in [A-I]|guests) ;; *) exit 2 ;; esac
+  case "$choice" in [A-J]|guests) ;; *) exit 2 ;; esac
 else
   [[ $choice =~ ^[a-z][a-z-]*$ ]] || exit 2
 fi
@@ -98,6 +98,7 @@ cleanup() {
     done
     node "$here/diagnostics.mjs" "$scratch"/{registry,cluster}.log "$scratch"/group-*.log >&2
   fi
+  if [[ -s ${CVL_RENEWAL_TRACE:-} ]]; then cat "$CVL_RENEWAL_TRACE"; fi
   for pid in ${waiters[@]+"${waiters[@]}"}; do kill "$pid" 2>/dev/null; done
   for pid in ${pids[@]+"${pids[@]}"}; do kill "$pid" 2>/dev/null; done
   for pid in ${pids[@]+"${pids[@]}"}; do wait "$pid" 2>/dev/null; done
@@ -211,7 +212,7 @@ case "$choice" in A|G|H) CVL_HOST_CPUS=2 ;; esac
 cache=unsafe
 # Keep the production guest flush semantics in data, node-loss and upgrade
 # rehearsals. In G, power.sh kills QEMU while the runner stays up.
-case "$choice" in B|G|H|I) cache=writeback ;; esac
+case "$choice" in B|G|H|I|J) cache=writeback ;; esac
 slot=0
 for address in $CVL_NODES; do
   slot=$((slot + 1))
@@ -303,11 +304,13 @@ for ((slot=1; slot<=guest_count; slot++)); do
   pids+=("$!")
 done
 export CVL_PORT=19440 CVL_SESSION=$scratch/session.json
+if [[ $choice == J ]]; then export CVL_RENEWAL_TRACE=$scratch/renewal-trace.log; fi
 if [[ $cluster_script == "$here/cluster.sh" ]]; then
   ssh -i "$CVL_SSH_KEY" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
     -o "UserKnownHostsFile=$CVL_SSH_HOSTS" -o ExitOnForwardFailure=yes -N \
     -L "127.0.0.1:$CVL_PORT:127.0.0.1:$CVL_PORT" "lab@$subnet.11" >"$scratch/api-tunnel.log" 2>&1 &
   pids+=("$!")
+  export CVL_API_TUNNEL=$!
 fi
 bash "$cluster_script" >"$scratch/cluster.log" 2>&1
 printf '{"preflight":"installed cluster","status":"pass","voters":%d,"containerHosts":%d}\n' "$controls" "$hosts" >&3
