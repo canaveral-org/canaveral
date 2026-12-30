@@ -3288,6 +3288,9 @@ pub(super) fn prepare_under(
             let change = container::history::change(reader, identity, proposed_at)?;
             container::history::begin(&mut plan, object, change);
         }
+        if rules.service_steps() {
+            container::rollout::create(&mut plan, object, spec);
+        }
         redact_write(&mut plan, identity);
         return Ok(plan);
     }

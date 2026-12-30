@@ -4668,9 +4668,11 @@ async fn service_rollout_survives_snapshot_install() {
             EarlierSettings {
                 spec: *spec,
                 images: None,
+                unproven: true,
             },
         )]
         .into(),
+        unproven: true,
         settling: [(
             1,
             SettlingCopy {

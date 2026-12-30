@@ -4,8 +4,7 @@
 //! do not know which copies still run earlier settings and would stop them at once.
 //! A move records whether it uses rollout rules. A move without that flag keeps
 //! the earlier rules even when a new voter replays it. The move and rollout
-//! records also keep startup deadlines and the settings an in-place trial can
-//! restore.
+//! records also keep startup deadlines and whether a copy proved its settings.
 //!
 //! Schema 95 gates the effective settings and pause start time of paused
 //! microVMs. Earlier pause commands keep their original defaults.

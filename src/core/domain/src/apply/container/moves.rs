@@ -139,6 +139,7 @@ pub(in crate::apply) fn moving(
     let rollout = super::rollout::rollout(reader, object)?;
     if !moves(reader, object)?.standins.is_empty()
         || !rollout.kept.is_empty()
+        || rollout.unproven
         || rollout.home_trial.is_some()
     {
         return Ok(true);
@@ -400,9 +401,8 @@ pub(in crate::apply) fn retire(
 }
 
 /// Ends the extra copies that an edit from `earlier` to `value` leaves without
-/// a use. One with earlier settings that is not ready would only be waited
-/// for. A later edit, such as a start right after a stop, does not bring them
-/// back.
+/// a use. A waiting extra with proven settings can still recover. A later
+/// edit, such as a start right after a stop, does not bring retired copies back.
 pub(in crate::apply) fn end_unneeded(
     plan: &mut Plan,
     reader: &impl Reader,
@@ -420,7 +420,11 @@ pub(in crate::apply) fn end_unneeded(
     }
     for (&slot, copy) in &mut moves.standins {
         let waiting = earlier.generation != value.generation
-            && !reported_ready(earlier, slot, copy.generation);
+            && !reported_ready(earlier, slot, copy.generation)
+            && !rollout
+                .settings
+                .get(&copy.generation)
+                .is_some_and(|settings| !settings.unproven);
         if !copy.retiring && (waiting || over(value, rollout, copy)) {
             copy.retiring = true;
             changed = true;

@@ -167,6 +167,9 @@ pub struct ServiceRollout {
         deserialize_with = "by_number"
     )]
     pub settings: BTreeMap<Version, EarlierSettings>,
+    /// The current settings are awaiting their first proven copy.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unproven: bool,
     /// New copies without a health check, and since when each keeps running.
     #[serde(
         default,
@@ -221,6 +224,23 @@ pub struct EarlierSettings {
     /// The images they were resolved to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub images: Option<ServiceImages>,
+    /// No copy proved these settings before they were overtaken.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unproven: bool,
+}
+
+impl ServiceRollout {
+    /// Stores from before rolling updates have no proof marker. Keep their
+    /// settings until a replacement is ready.
+    pub fn proven(&self, generation: Version, current: Version) -> bool {
+        if generation == current {
+            !self.unproven
+        } else {
+            self.settings
+                .get(&generation)
+                .is_none_or(|settings| !settings.unproven)
+        }
+    }
 }
 
 /// The next step that moves a service off a draining host.

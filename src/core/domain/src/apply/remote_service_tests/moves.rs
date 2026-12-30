@@ -843,16 +843,19 @@ fn an_extra_copy_that_fails_for_good_does_not_stop_the_last_one() {
 #[test]
 fn a_service_with_every_slot_in_use_moves_one_copy_at_a_time() {
     for exit_status in [0, 1] {
-        let mut cluster = Cluster::new(&[HOST, SECOND, THIRD], MAX_SERVICE_REPLICAS);
+        let mut cluster = Cluster::new(&[HOST, SECOND, THIRD], MAX_SERVICE_REPLICAS - 1);
         for node in [HOST, SECOND, THIRD] {
             cluster.resize(node, 250 * u64::from(MAX_SERVICE_REPLICAS));
         }
-        cluster.settle(0);
+        cluster.run_once();
+        let applied = cluster
+            .edit(serde_json::json!({"workload": {"config": {"replicas": MAX_SERVICE_REPLICAS}}}));
+        assert!(matches!(applied, Applied::Resource(_)), "{applied:?}");
+        cluster.settle(MAX_SERVICE_REPLICAS - 1);
         assert_eq!(
             cluster.serving(cluster.service()).len(),
             usize::from(MAX_SERVICE_REPLICAS)
         );
-        cluster.run_once();
         assert!(cluster.end(5, exit_status));
         cluster.settle(MAX_SERVICE_REPLICAS - 1);
         let held = cluster.reserved(HOST);

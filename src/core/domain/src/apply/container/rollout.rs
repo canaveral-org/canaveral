@@ -160,6 +160,22 @@ fn one_by_one(
         && permanent::protection(reader, object)? == PermanentProtection::Local)
 }
 
+fn first_copy_unproven(spec: &PermanentSpec) -> ServiceRollout {
+    ServiceRollout {
+        unproven: !spec.stopped() && spec.replica_count() > 1 && spec.volume_ids().is_empty(),
+        ..ServiceRollout::default()
+    }
+}
+
+pub(in crate::apply) fn create(plan: &mut Plan, object: Object, spec: &PermanentSpec) {
+    if let Some(service) = ServiceView::of(object) {
+        let rollout = first_copy_unproven(spec);
+        if rollout.unproven {
+            plan.stage(service.stage_rollout(rollout));
+        }
+    }
+}
+
 /// Records what an edit from `earlier` to `value` leaves running: the slots
 /// that stay on earlier settings, and the extra copies that serve.
 pub(in crate::apply) fn begin(
@@ -189,20 +205,38 @@ pub(in crate::apply) fn begin(
     }
     // When a service stops, every copy ends, and a later start uses only the
     // current settings. So a stopped service keeps no slot.
-    let mut next = ServiceRollout::default();
+    let mut next = if permanent::protection(reader, object)? == PermanentProtection::Local {
+        first_copy_unproven(&value.spec)
+    } else {
+        ServiceRollout::default()
+    };
     if !earlier.spec.stopped()
         && !value.spec.stopped()
         && one_by_one(reader, object, earlier, value)?
     {
+        let mut before = before;
+        if before.unproven || before.settings.values().any(|settings| settings.unproven) {
+            let clock = maintenance::clock(reader)?.at;
+            for copy in super::readiness::ready_set(reader, object, earlier, clock)? {
+                if copy.host_eligible
+                    && proof(reader, earlier, &before, copy.work, clock)? == Proof::Given
+                {
+                    prove_settings(&mut before, copy.work.generation(), earlier.generation);
+                }
+            }
+        }
         for slot in 0..earlier.spec.replica_count().min(value.spec.replica_count()) {
             let generation = before
                 .kept
                 .get(&slot)
                 .copied()
                 .unwrap_or(earlier.generation);
-            // Where nothing runs, there is nothing to keep.
-            if permanent::report_permit(reader, object, slot)?
-                .is_some_and(|permit| permit.generation == generation)
+            // A proven generation can serve again even if this slot lost its
+            // host or is between restart attempts.
+            if (before.proven(generation, earlier.generation)
+                && !permanent::restart_suppressed(reader, object, slot, generation)?)
+                || permanent::report_permit(reader, object, slot)?
+                    .is_some_and(|permit| permit.generation == generation)
             {
                 next.kept.insert(slot, generation);
                 if let Some(seen) = before.settling.get(&slot) {
@@ -214,7 +248,8 @@ pub(in crate::apply) fn begin(
         for (slot, copy) in moves::moves(reader, object)?.standins {
             if !moves::over(earlier, &before, &copy)
                 && moves::has_home(value, &copy)
-                && moves::reported_ready(earlier, slot, copy.generation)
+                && (before.proven(copy.generation, earlier.generation)
+                    || moves::reported_ready(earlier, slot, copy.generation))
             {
                 needed.insert(copy.generation);
                 if let Some(seen) = before.settling.get(&slot) {
@@ -227,6 +262,7 @@ pub(in crate::apply) fn begin(
                 EarlierSettings {
                     spec: earlier.spec.clone(),
                     images: storage::pinned_images(reader, object, generation)?,
+                    unproven: before.unproven,
                 }
             } else {
                 before
@@ -237,6 +273,13 @@ pub(in crate::apply) fn begin(
             };
             next.settings.insert(generation, settings);
         }
+        let images = storage::current_images(&plan.view(reader), object, value.generation)?;
+        next.unproven = !next.settings.values().any(|settings| {
+            !settings.unproven
+                && permanent::same_copies(&settings.spec, &value.spec)
+                && images.is_some()
+                && settings.images == images
+        });
     }
     plan.stage(service.stage_rollout(next.clone()));
     Ok(next)
@@ -250,6 +293,14 @@ pub(in crate::apply) enum Proof {
     Running,
     /// The same, and its time is not noted yet, or it ended since.
     Unseen(SettlingCopy),
+}
+
+fn prove_settings(rollout: &mut ServiceRollout, generation: Version, current: Version) {
+    if generation == current {
+        rollout.unproven = false;
+    } else if let Some(settings) = rollout.settings.get_mut(&generation) {
+        settings.unproven = false;
+    }
 }
 
 /// Judges the ready copy `work`, which runs the current settings `value`. A
@@ -306,10 +357,16 @@ pub(in crate::apply) fn settle(
     let mut rollout = rollout(reader, object)?;
     let copy = super::readiness::ready(reader, object, slot, clock)?
         .ok_or(ErrorCode::PermanentReportStale)?;
-    let Proof::Unseen(seen) = proof(reader, value, &rollout, copy.work, clock)? else {
-        return Err(ErrorCode::PermanentReportStale.into());
-    };
-    rollout.settling.insert(slot, seen);
+    let generation = copy.work.generation();
+    match proof(reader, value, &rollout, copy.work, clock)? {
+        Proof::Unseen(seen) => {
+            rollout.settling.insert(slot, seen);
+        }
+        Proof::Given if !rollout.proven(generation, value.generation) => {
+            prove_settings(&mut rollout, generation, value.generation);
+        }
+        _ => return Err(ErrorCode::PermanentReportStale.into()),
+    }
     plan.stage(service.stage_rollout(rollout));
     Ok(())
 }
