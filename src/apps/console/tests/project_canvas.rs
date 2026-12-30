@@ -1016,6 +1016,69 @@ async fn a_move_is_saved_and_stays_while_the_project_grows(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
+async fn both_keyboard_steps_can_move_a_block_past_the_one_above_it(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(15);
+    shop.services.truncate(4);
+    shop.routes.clear();
+    shop.volumes.clear();
+    for (index, service) in shop.services.iter().enumerate() {
+        shop.places.push(json!({
+            "kind": "service", "id": service["id"],
+            "x": if index < 2 { 160 } else { 448 },
+            "y": if index % 2 == 0 { 144 } else { 152 },
+        }));
+    }
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    for (index, key) in [(1, "alt-up"), (3, "alt-shift-up")] {
+        let service = shop.services[index]["id"].as_str().unwrap();
+        let blocker = shop.services[index - 1]["id"].as_str().unwrap();
+        let thing = Thing::Service(parsed(service));
+        shop.answer_panel(&fixture, index);
+        choose(cx, window, &screen, thing);
+        let before = visible_positions(cx, &screen);
+        cx.update_window(window, |_, window, cx| {
+            let view = screen.read(cx).view().unwrap();
+            window.focus(&view.focus_handle(cx), cx);
+        })
+        .unwrap();
+        press(cx, window, &[key]);
+        let block = cx.update(|cx| {
+            let view = screen.read(cx).view().unwrap().read(cx);
+            view.canvas()
+                .block_position(view.selection().next().unwrap())
+                .unwrap()
+        });
+        assert!(block.y < 144., "{key} leaves the block at {block:?}");
+        let after = visible_positions(cx, &screen);
+        assert_eq!(before.len(), after.len());
+        assert_eq!(before.iter().filter(|at| !after.contains(at)).count(), 1);
+        let tree = spoken(cx, window);
+        assert!(
+            tree.contains(&format!("Moved to {} across, {} down.", block.x, block.y)),
+            "{tree}"
+        );
+        fixture
+            .api
+            .reply("placeCanvasBlocks", FakeResponse::new(204, Value::Null));
+        answer_places(&fixture, &json!(shop.places));
+        let mut kept = shop.places.clone();
+        kept[index]["x"] = json!(block.x as i64);
+        kept[index]["y"] = json!(block.y as i64);
+        answer_places(&fixture, &json!(kept));
+        stop_moving(cx);
+        let saved = saves(&fixture);
+        let sent = saved.last().unwrap()["places"].as_array().unwrap();
+        assert!(sent.iter().all(|entry| entry["id"] != blocker));
+        assert_eq!(
+            sent.iter().find(|entry| entry["id"] == service).unwrap(),
+            &kept[index]
+        );
+        shop.places = kept;
+    }
+}
+
+#[gpui_kit::test]
 async fn moves_that_follow_each_other_are_saved_together(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, _, screen) = on_canvas(cx, &fixture, &Shop::new(12), admin()).await;

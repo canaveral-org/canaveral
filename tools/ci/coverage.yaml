@@ -21016,6 +21016,8 @@ coverage:
           - canaveral_console::canvas::tests::view::a_drag_goes_on_from_a_new_place_and_stops_when_its_block_is_gone
           - canaveral_console::canvas::tests::view::only_what_shows_is_drawn
           - canaveral_console::canvas::tests::view::the_selected_block_stays_in_sight_when_the_view_gets_smaller
+          - canaveral_console::canvas::tests::view::closing_controls_after_revealing_a_block_keeps_the_view
+          - canaveral_console::canvas::tests::view::changing_controls_keeps_an_out_of_sight_choice_offscreen
           - canaveral_console::canvas::tests::view::a_block_is_brought_into_sight_for_the_application
           - canaveral_console::canvas::tests::view::a_port_without_a_line_shows_when_its_block_is_in_use
           - canaveral_console::canvas::tests::lines_leave_a_side_in_the_order_of_their_destinations
@@ -21139,6 +21141,7 @@ coverage:
           - project_canvas::someone_removed_from_the_project_sees_nothing_of_it
           - project_canvas::the_panel_stops_reading_when_the_list_is_shown
           - project_canvas::a_move_is_saved_and_stays_while_the_project_grows
+          - project_canvas::both_keyboard_steps_can_move_a_block_past_the_one_above_it
           - project_canvas::moves_that_follow_each_other_are_saved_together
           - project_canvas::a_move_just_before_leaving_the_project_is_saved
           - project_canvas::a_first_move_leaves_what_someone_else_arranged_since
@@ -21172,6 +21175,7 @@ coverage:
           - project_canvas::find_uses_the_project_parts_the_canvas_already_read
           - canaveral_console::canvas::paint::tests::project_blocks_paint_text_and_marks_on_the_same_grid
           - canaveral_console::canvas::paint::tests::a_block_crossing_the_free_area_edge_is_painted_whole
+          - canaveral_console::canvas::paint::tests::a_chosen_changed_block_has_an_ink_edge_and_can_show_keyboard_focus
           - project_canvas::adding::thirty_blocks_fit_around_canvas_controls
           - project_canvas::adding::a_hundred_blocks_fit_around_canvas_controls
           - project_canvas::adding::closing_the_form_keeps_what_was_typed_and_the_canvas

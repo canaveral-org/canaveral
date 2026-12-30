@@ -965,6 +965,7 @@ impl ProjectCanvas {
             let view = cx.new(|cx| {
                 let mut view = CanvasView::new(canvas, window, cx);
                 view.report_clicks = true;
+                view.resolve_vertical_overlaps = true;
                 view.start_inset(kit::measure::CANVAS_START, kit::measure::CANVAS_START);
                 view
             });

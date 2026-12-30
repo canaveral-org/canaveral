@@ -945,15 +945,18 @@ impl Pen<'_> {
         let alarm =
             state.filter(|state| small && matches!(state.tone, Tone::Warning | Tone::Danger));
         let changed = node.visual.change();
-        if current && (node.visual.draft || changed.is_some()) {
+        if (selected || current) && (node.visual.draft || changed.is_some()) {
             let outside = 2. * zoom;
             let ring = self.area(area.grown(outside));
+            let edge = if current { colors.focus } else { colors.ink };
+            #[cfg(test)]
+            tests::record(tests::Painted::Selection(ring, px(outside), edge));
             self.window.paint_quad(quad(
                 ring,
                 px(radius + outside),
                 gpui_kit::transparent_black(),
                 px(outside),
-                colors.focus,
+                edge,
                 BorderStyle::Solid,
             ));
         }

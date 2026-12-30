@@ -15,7 +15,7 @@ use gpui_kit::{
 };
 
 use super::{
-    geometry::{snap, Camera, End, Guide, Place, Rect, Route},
+    geometry::{snap, Camera, End, Guide, Place, Rect, Route, GRID},
     map::Map,
     menu::Subject,
     paint,
@@ -102,6 +102,8 @@ pub struct CanvasView {
     /// What the menu of an empty spot has for the application.
     pub(super) commands: Vec<Command>,
     pub(crate) report_clicks: bool,
+    /// With vertical overlap resolution, an upward step can land back where it started.
+    pub(crate) resolve_vertical_overlaps: bool,
 
     placed: bool,
     start_inset: Option<Place>,
@@ -248,6 +250,7 @@ impl CanvasView {
             revealing: None,
             commands: Vec::new(),
             report_clicks: false,
+            resolve_vertical_overlaps: false,
 
             placed: false,
             start_inset: None,
@@ -549,8 +552,8 @@ impl CanvasView {
             let camera = aimed.revealing(area, self.viewport());
             map(camera).map_or(camera, |map| map.uncover(area, camera))
         };
-        if self.start_inset.is_some() && self.framing == Framing::Moved && camera != aimed {
-            self.framing = Framing::First;
+        if self.start_inset.is_some() && camera != aimed {
+            self.moved_camera();
         }
         self.glide_to(camera, cx);
     }
@@ -565,17 +568,15 @@ impl CanvasView {
         if self.controls == controls {
             return;
         }
+        let visible = self.selected_in_sight(self.viewport());
         self.controls = controls;
-        if matches!(self.gesture, Gesture::Idle | Gesture::Press { .. }) {
-            if let Some(area) = self
-                .only_selected()
-                .and_then(|id| self.scene.node(id))
-                .map(|node| node.area)
-            {
-                self.reveal_area(area, cx);
-            } else if self.framing != Framing::Moved {
-                self.frame_now(cx);
-            }
+        if let Some(area) = visible {
+            self.reveal_area(area, cx);
+        } else if self.selection.is_empty()
+            && self.framing != Framing::Moved
+            && matches!(self.gesture, Gesture::Idle | Gesture::Press { .. })
+        {
+            self.frame_now(cx);
         }
     }
 
@@ -646,17 +647,19 @@ impl CanvasView {
     /// left less room. That block stays in sight if it was.
     fn keep_in_sight(&mut self, before: Place, window: &Window, cx: &mut Context<Self>) {
         let now = self.viewport();
-        let smaller = now.x < before.x || now.y < before.y;
-        if !smaller || !matches!(self.gesture, Gesture::Idle | Gesture::Press { .. }) {
-            return;
+        if now.x < before.x || now.y < before.y {
+            if let Some(area) = self.selected_in_sight(before) {
+                self.reveal_now(area, window, cx);
+            }
         }
-        let selected = self.only_selected().and_then(|id| self.scene.node(id));
-        let Some(area) = selected.map(|node| node.area) else {
-            return;
-        };
-        if area.meets(&self.aimed().shown(before)) {
-            self.reveal_now(area, window, cx);
+    }
+
+    fn selected_in_sight(&self, before: Place) -> Option<Rect> {
+        if !matches!(self.gesture, Gesture::Idle | Gesture::Press { .. }) {
+            return None;
         }
+        let area = self.scene.node(self.only_selected()?)?.area;
+        area.meets(&self.aimed().shown(before)).then_some(area)
     }
 
     /// Reveals an area while a frame is being made.
@@ -781,14 +784,24 @@ impl CanvasView {
 
     /// Gives the selected blocks a new place, as one step to undo. Returns
     /// whether they moved.
-    pub(super) fn move_selection(&mut self, by: Place, cx: &mut Context<Self>) -> bool {
+    pub(super) fn move_selection(
+        &mut self,
+        by: Place,
+        keyboard: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let moves: Vec<_> = self
             .selected_blocks()
             .filter_map(|id| {
                 let from = self.canvas.block_position(id)?;
+                let dy = if keyboard && self.resolve_vertical_overlaps && by.y < 0. {
+                    self.step_up(id, by.y)
+                } else {
+                    by.y
+                };
                 let position = BlockPosition {
                     x: from.x + by.x,
-                    y: from.y + by.y,
+                    y: from.y + dy,
                 };
                 Some((id, position))
             })
@@ -807,6 +820,32 @@ impl CanvasView {
                 false
             }
         }
+    }
+
+    fn step_up(&self, id: BlockId, by: f32) -> f32 {
+        let Some(node) = self.scene.node(Item::Block(id)) else {
+            return by;
+        };
+        let from = node.area;
+        let over = |area: Rect| {
+            self.scene
+                .nodes
+                .iter()
+                .filter(|other| !self.selection.contains(&other.id))
+                .map(|other| other.area)
+                .filter(move |other| area.x < other.right() && other.x < area.right())
+                .filter(move |other| area.y < other.bottom() && other.y < area.bottom())
+        };
+        let mut to = from.moved(point(0., by));
+        if !over(to)
+            .any(|other| other.y < from.y && (other.bottom() / GRID).ceil() * GRID == from.y)
+        {
+            return by;
+        }
+        while let Some(top) = over(to).map(|other| other.y).min_by(f32::total_cmp) {
+            to.y = ((top - from.height) / GRID).floor() * GRID;
+        }
+        to.y - from.y
     }
 
     /// Where the keys moved the selection to. The keys can have led to a

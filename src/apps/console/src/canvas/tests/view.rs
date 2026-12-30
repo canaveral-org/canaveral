@@ -8,7 +8,10 @@ use gpui_kit::{
     PlatformInput, Point, ScrollDelta, ScrollEvent, TestAppContext, Window,
 };
 
-use super::{super::view::Gesture, *};
+use super::{
+    super::{geometry::Camera, view::Gesture},
+    *,
+};
 use crate::kit;
 
 const FAR: BlockId = BlockId(9);
@@ -130,6 +133,55 @@ impl Stage {
             .filter(|line| line.removal.is_none() && line.drawn == ConnectionState::Draft);
         drafts.map(|line| line.id).collect()
     }
+}
+
+#[gpui_kit::test]
+fn closing_controls_after_revealing_a_block_keeps_the_view(cx: &mut TestAppContext) {
+    stage(cx, |stage, window, cx| {
+        let header = gpui_kit::Bounds::new(point(px(0.), px(16.)), size(px(400.), px(40.)));
+        let wider = gpui_kit::Bounds::new(point(px(0.), px(16.)), size(px(600.), px(40.)));
+        stage.view.update(cx, |view, cx| {
+            view.start_inset(64., 64.);
+            view.set_controls(header, Default::default(), cx);
+            let before = Camera {
+                origin: point(600., 300.),
+                zoom: 1.4,
+                ..Camera::default()
+            };
+            view.look(before, cx);
+            view.select(Some(COUNTER), cx);
+            let revealed = view.camera;
+            assert_ne!(revealed.origin, before.origin);
+            assert_eq!(revealed.zoom, before.zoom);
+            view.select(None, cx);
+            view.set_controls(wider, Default::default(), cx);
+            assert_eq!(view.camera, revealed);
+        });
+        window.render_frame(cx);
+    });
+}
+
+#[gpui_kit::test]
+fn changing_controls_keeps_an_out_of_sight_choice_offscreen(cx: &mut TestAppContext) {
+    stage(cx, |stage, window, cx| {
+        let header = gpui_kit::Bounds::new(point(px(0.), px(16.)), size(px(400.), px(40.)));
+        let narrower = gpui_kit::Bounds::new(point(px(0.), px(16.)), size(px(340.), px(40.)));
+        stage.view.update(cx, |view, cx| {
+            view.start_inset(64., 64.);
+            view.set_controls(header, Default::default(), cx);
+            view.select(Some(COUNTER), cx);
+            let elsewhere = Camera {
+                origin: point(600., 300.),
+                zoom: 1.4,
+                ..Camera::default()
+            };
+            view.look(elsewhere, cx);
+            view.set_controls(narrower, Default::default(), cx);
+            assert_eq!(view.camera, elsewhere);
+            assert_eq!(view.selection().collect::<Vec<_>>(), [COUNTER]);
+        });
+        window.render_frame(cx);
+    });
 }
 
 fn press(at: Point<Pixels>, modifiers: Modifiers, window: &mut Window, cx: &mut App) {

@@ -21,9 +21,73 @@ thread_local! {
 
 pub(super) enum Painted {
     Card(Bounds<Pixels>, Bounds<Pixels>),
+    Selection(Bounds<Pixels>, Pixels, Hsla),
     Text(String, Place, Hsla),
     Icon(&'static str, Place),
     Mark(Place, Tone),
+}
+
+#[gpui_kit::test]
+async fn a_chosen_changed_block_has_an_ink_edge_and_can_show_keyboard_focus(
+    cx: &mut TestAppContext,
+) {
+    let thing = Thing::Service(Id::from_u128(1));
+    let mut block = BlockVisual {
+        label: "web".into(),
+        ..BlockVisual::default()
+    };
+    block.decorate().change = Some(crate::canvas::BlockChange {
+        label: "2 changes".into(),
+        icon: "icons/bolt.svg",
+    });
+    let mut map = ProjectMap::default();
+    map.blocks.insert(thing, block);
+    cx.update(kit::init);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let (mut blocks, mut canvas) = ProjectBlocks::canvas();
+    blocks.show(map, &BTreeMap::new(), &mut canvas).unwrap();
+    let id = blocks.block(thing).unwrap();
+    let window = cx.add_window(|window, cx| CanvasView::new(canvas, window, cx));
+    let view = window.root(cx).unwrap();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        view.update(cx, |view, cx| view.select(Some(id), cx));
+        for focused in [false, true] {
+            if focused {
+                let focus = view.read(cx).focus.clone();
+                window.focus(&focus, cx);
+            }
+            PAINT.with(|trace| *trace.borrow_mut() = Some(Vec::new()));
+            window.render_frame(cx);
+            let trace = PAINT.with(|trace| trace.borrow_mut().take().unwrap());
+            let view = view.read(cx);
+            let colors = Colors::new(view.appearance(cx), cx, 0.);
+            let width = px(2. * view.camera.magnification());
+            let color = if focused { colors.focus } else { colors.ink };
+            let (ring, edge) = trace
+                .iter()
+                .find_map(|sample| match sample {
+                    Painted::Selection(ring, painted, ink) if *ink == color => {
+                        Some((ring, painted))
+                    }
+                    _ => None,
+                })
+                .expect("the changed block shows the selection outside the dashes");
+            let card = trace
+                .iter()
+                .find_map(|sample| match sample {
+                    Painted::Card(card, _) => Some(card),
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!(*edge, width);
+            assert_eq!(ring.left() + width, card.left());
+            assert_eq!(ring.right() - width, card.right());
+            assert_eq!(ring.top() + width, card.top());
+            assert_eq!(ring.bottom() - width, card.bottom());
+        }
+    })
+    .unwrap();
 }
 
 pub(super) fn record(sample: Painted) {
