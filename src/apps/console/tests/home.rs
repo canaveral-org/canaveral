@@ -171,6 +171,17 @@ async fn home_never_calls_healthy_what_it_could_not_read(cx: &mut TestAppContext
 /// It may be hours old, and Home says how everything does now.
 #[gpui_kit::test]
 async fn home_does_not_repeat_on_return_that_everything_was_healthy(cx: &mut TestAppContext) {
+    returns_while_one_list_is_slow(cx, "listServices").await;
+}
+
+#[gpui_kit::test]
+async fn home_does_not_call_healthy_on_return_what_an_old_list_of_machines_says(
+    cx: &mut TestAppContext,
+) {
+    returns_while_one_list_is_slow(cx, "listNodes").await;
+}
+
+async fn returns_while_one_list_is_slow(cx: &mut TestAppContext, list: &str) {
     let fixture = Fixture::signed_in();
     fixture.answer_quiet_health();
     fixture
@@ -190,7 +201,7 @@ async fn home_does_not_repeat_on_return_that_everything_was_healthy(cx: &mut Tes
     visit(cx, window, &shell, Route::Connection);
     cx.executor().advance_clock(Duration::from_secs(3_600));
     settle(cx);
-    let slow = fixture.api.reply_later("listServices");
+    let slow = fixture.api.reply_later(list);
     cx.update_window(window, |_, window, cx| {
         shell.update(cx, |shell, cx| shell.go_to(Route::Projects, window, cx));
         window.render_frame(cx);
@@ -206,8 +217,11 @@ async fn home_does_not_repeat_on_return_that_everything_was_healthy(cx: &mut Tes
         assert!(!tree.contains(healthy), "{tree}");
         assert!(tree.contains(text::map::WORK_LOADING), "{tree}");
     }
-    let none = json!({ "items": [], "nextCursor": null });
-    slow.send(FakeResponse::new(200, none));
+    let answer = match list {
+        "listNodes" => common::machines(2),
+        _ => json!({ "items": [], "nextCursor": null }),
+    };
+    slow.send(FakeResponse::new(200, answer));
     settle(cx);
     let tree = spoken(cx, window);
     assert!(tree.contains(healthy), "{tree}");

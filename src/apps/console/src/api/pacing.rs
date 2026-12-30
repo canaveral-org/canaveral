@@ -76,8 +76,6 @@ struct Sight {
     seen: bool,
     /// The next read is held back until a screen draws the data.
     held: bool,
-    /// The screen opened again and shows what was read before it closed.
-    returned: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -174,6 +172,8 @@ pub(super) struct Pacing {
     failed: bool,
     unsettled: bool,
     refresh: Refresh,
+    /// The screen opened again and shows what was read before it closed.
+    returned: bool,
     sight: Option<Sight>,
     /// The wait after a read that succeeded.
     pub every: Duration,
@@ -197,6 +197,7 @@ impl Pacing {
             failed: false,
             unsettled: false,
             refresh: Refresh::default(),
+            returned: false,
             sight: None,
             every: REFRESH_INTERVAL,
             report_interval: REPORT_INTERVAL,
@@ -218,6 +219,7 @@ impl Pacing {
         self.failed = false;
         self.unsettled = false;
         self.refresh = Refresh::default();
+        self.returned = false;
     }
 
     pub(super) fn only_while_seen(&mut self) {
@@ -239,7 +241,7 @@ impl Pacing {
     /// Whether a screen that opened again shows what was read before, until the
     /// read behind it answers.
     pub(super) fn catching_up(&self) -> bool {
-        self.sight.as_ref().is_some_and(|sight| sight.returned)
+        self.returned
     }
 
     /// Whether what is shown was asked for after the last own change.
@@ -273,6 +275,7 @@ impl Pacing {
         }
         if !status.visible {
             self.dirty |= reading;
+            self.returned = false;
             if let Some(sight) = &mut self.sight {
                 *sight = Sight::default();
             }
@@ -297,9 +300,7 @@ impl Pacing {
         }
         let interval = self.cadence();
         if reopened && self.due_after_absence(due, age, interval) {
-            if let Some(sight) = &mut self.sight {
-                sight.returned = age.is_some();
-            }
+            self.returned = age.is_some();
             return self.when_seen(Next::QUIET);
         }
         if self.dirty {
@@ -529,8 +530,8 @@ impl Pacing {
         }
         if let Some(sight) = &mut self.sight {
             sight.seen = false;
-            sight.returned = false;
         }
+        self.returned = false;
         let succeeded = answer.is_ok();
         self.failed = !succeeded;
         self.unsettled = succeeded && unsettled;
