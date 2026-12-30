@@ -442,9 +442,10 @@ pub(crate) fn detail_address(
                     "address-value",
                     format!("{address}. {audience}"),
                     div().truncate().child(shown),
-                )),
+                ))
+                // Below the address, which keeps the width of the row.
+                .children(closed.map(|text| super::quiet_line("address-closed", text, cx))),
         )
-        .children(closed.map(|text| super::quiet_line("address-closed", text, cx)))
         .child(
             super::button::button_kind("copy", super::ButtonKind::Quiet)
                 .xsmall()

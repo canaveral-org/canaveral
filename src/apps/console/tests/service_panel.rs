@@ -313,6 +313,18 @@ async fn a_published_port_says_when_it_takes_no_visitors(cx: &mut TestAppContext
         for text in ["Not open now", "Full, new visitors are refused"] {
             assert_eq!(count(text), usize::from(closed == Some(text)), "{tree}");
         }
+        // The words stand below the port, so that neither pushes the other out.
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let row = ElementId::named_usize("address", 1);
+            if closed.is_some() {
+                let value = window.within(row.clone()).find("address-value").bounds();
+                let words = window.within(row).find("address-closed").bounds();
+                assert!(words.top() >= value.bottom(), "{value:?} {words:?}");
+                assert_eq!(words.left(), value.left());
+            }
+        })
+        .unwrap();
         assert_eq!(copied(cx, window, 1).as_deref(), Some("5432"));
     }
 }
