@@ -795,6 +795,22 @@ async fn retire_untrusted_authority(
     }
 }
 
+const CONTROL_CA_RETRY_PAUSE: Duration = Duration::from_secs(1);
+
+async fn try_control_ca<T>(
+    retry_at: &mut Option<Instant>,
+    initialise: impl AsyncFnOnce() -> Result<Option<T>, Failure>,
+) -> Result<Option<T>, Failure> {
+    if retry_at.is_some_and(|deadline| Instant::now() < deadline) {
+        return Ok(None);
+    }
+    let result = initialise().await;
+    *retry_at = result
+        .is_err()
+        .then(|| Instant::now() + CONTROL_CA_RETRY_PAUSE);
+    result
+}
+
 pub(crate) async fn listen(
     mut listener: Listener,
     store: Arc<SqliteStore>,
@@ -811,6 +827,7 @@ pub(crate) async fn listen(
             .unwrap_or_else(|| directory.join("hostname-wrapping-key")),
     );
     let mut authority = None::<Arc<Authority>>;
+    let mut ca_retry_at = None;
     let mut server_key = None::<(Instant, Arc<rustls::sign::CertifiedKey>)>;
     let mut snapshot = None::<(Arc<Cluster>, TrustBasis, tokio_rustls::TlsAcceptor)>;
     let limits = Arc::new(Admission::default());
@@ -884,11 +901,13 @@ pub(crate) async fn listen(
                     if listener.replicated && managed.is_none() {
                         continue;
                     }
-                    let identity = if let Some(expected) = managed {
-                        managed_control_identity(&store, &current, directory, expected, signal.as_ref()).await
-                    } else {
-                        control_identity(&store, directory, true, signal.as_ref()).await
-                    };
+                    let identity = try_control_ca(&mut ca_retry_at, async || {
+                        if let Some(expected) = managed {
+                            managed_control_identity(&store, &current, directory, expected, signal.as_ref()).await
+                        } else {
+                            control_identity(&store, directory, true, signal.as_ref()).await
+                        }
+                    }).await;
                     match identity {
                         Ok(Some(ca)) => {
                             authority = Some(Arc::new(ca));
@@ -2540,6 +2559,17 @@ async fn placement_reply(
                 Err(error) => return Err(error),
             }
         }
+        placement::Request::PublicDnsResolvers { nonce } => {
+            if nonce.is_nil() {
+                return Err(Failure::Api(ErrorCode::InvalidRequest));
+            }
+            placement::Reply::PublicDnsResolvers {
+                nonce,
+                controller,
+                recipient: subject,
+                resolvers: public_dns_resolvers(store, controller, services.replicated).await?,
+            }
+        }
         placement::Request::NetworkSync {
             nonce,
             change,
@@ -2808,6 +2838,39 @@ async fn placement_reply(
         }
     };
     Ok(result)
+}
+
+async fn public_dns_resolvers(
+    store: &SqliteStore,
+    controller: NodeActor,
+    replicated: bool,
+) -> Result<Vec<std::net::Ipv4Addr>, Failure> {
+    use canaveral_domain::settings::{SettingsPlace, PUBLIC_DNS_RESOLVERS};
+    let kind = QueryKind::Settings(SettingsPlace::Cluster);
+    let view = if replicated {
+        leader_view(store, controller, kind).await?
+    } else {
+        store
+            .read(Query {
+                actor: Actor::Internal,
+                at: 0,
+                kind,
+            })
+            .await
+            .map_err(|_| Failure::Api(ErrorCode::Unavailable))?
+            .map_err(Failure::Api)?
+            .value
+    };
+    let View::Settings(list) = view else {
+        return Err(crypto_error());
+    };
+    let value = list
+        .items
+        .into_iter()
+        .find(|item| item.key == PUBLIC_DNS_RESOLVERS.key)
+        .ok_or_else(crypto_error)?
+        .value;
+    serde_json::from_value(value).map_err(|_| crypto_error())
 }
 
 /// Reads one committed state this controller holds as the leader, after
@@ -3654,6 +3717,27 @@ pub(super) mod tests {
     use super::*;
     use crate::node_enrolment::member::{connect, exchange};
     mod volume_fixture;
+
+    #[tokio::test(start_paused = true)]
+    async fn repeated_refreshes_wait_after_a_control_ca_failure() {
+        let mut retry_at = None;
+        let failure = || async { Err::<Option<()>, _>(crypto_error()) };
+        assert!(try_control_ca(&mut retry_at, failure).await.is_err());
+        for _ in 0..5 {
+            assert!(try_control_ca(&mut retry_at, failure)
+                .await
+                .unwrap()
+                .is_none());
+        }
+        tokio::time::advance(CONTROL_CA_RETRY_PAUSE).await;
+        assert_eq!(
+            try_control_ca(&mut retry_at, || async { Ok(Some(())) })
+                .await
+                .unwrap(),
+            Some(())
+        );
+        assert!(retry_at.is_none());
+    }
 
     /// The real client against control endpoints that cannot answer: a
     /// dropped path (bound, never accepting, so TCP completes and TLS never
@@ -5899,6 +5983,9 @@ pub(super) mod tests {
                     .await
                     .unwrap();
             }
+            // Each round can use two of a node's 32 placement calls. Pace
+            // rounds below that budget even when all local RPCs finish at once.
+            tokio::time::sleep(MIN_HEARTBEAT / 14).await;
         };
         let drain = |node: NodeActor, draining| async move {
             let nodes = cluster(store).await.unwrap().nodes;

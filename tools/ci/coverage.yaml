@@ -4860,6 +4860,12 @@ coverage:
           - canaveral_domain_cluster::settings::tests::all_settings_have_valid_definitions
           - canaveral_domain_cluster::settings::tests::incomplete_definitions_are_refused
   - capabilities:
+      - feature:settings-defaults-follow-upgrades
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain_cluster::settings::tests::new_defaults_reach_unset_values_without_overwriting_choices
+  - capabilities:
       - feature:machine-join-registry-defaults
     checks:
       - job: core/foundation-store
@@ -5573,6 +5579,7 @@ coverage:
       - job: core/foundation
         tests:
           - durable::enrolment_bind_failure_keeps_control_plane_ready
+          - canaverald-bin::node_enrolment::control::tests::repeated_refreshes_wait_after_a_control_ca_failure
           - canaverald-bin::node_enrolment::control::tests::tls_enrolment_recovers_lost_reply_and_rejects_other_claims
   - capabilities:
       - feature:enrolment-join-admission
@@ -8844,12 +8851,39 @@ coverage:
           - window::asking_for_more_contrast_keeps_the_place
           - canaveral_console::kit::system::tests::what_steps_back_stays_easy_to_read_with_more_contrast
           - canaveral_console::model::palette::tests::edges_are_clear_with_more_contrast
-          - canaveral_console::model::palette::tests::another_colour_gets_firmer_only_with_more_contrast
           - canaveral_console::kit::theme::tests::each_appearance_shows_its_own_palette
           - canaveral_console::kit::theme::tests::every_system_appearance_has_a_palette
           - canaveral_console::model::palette::tests::every_pair_meets_its_contrast_threshold
-          - canaveral_console::model::palette::tests::neutrals_are_warm_and_never_pure_black_or_white
+          - canaveral_console::model::palette::tests::defaults_are_neutral
           - canaveral_console::model::palette::tests::surfaces_step_darker_in_light_and_lighter_in_dark
+          - canaveral_console::model::palette::tests::accent_cannot_take_over_status_or_waiting_changes
+          - canaveral_console::model::palette::tests::the_waiting_change_orange_is_reserved
+          - canaveral_console::model::palette::tests::hard_to_read_choices_move_and_keep_their_appearance
+          - canaveral_console::model::palette::tests::a_secret_has_a_hue_that_nothing_beside_it_has
+          - canaveral_console::model::themes::tests::theme_text_round_trips_and_ignores_unknown_fields
+          - canaveral_console::model::themes::tests::malformed_fields_and_long_text_are_refused
+          - canaveral_console::model::themes::tests::removing_or_editing_a_theme_keeps_both_choices_valid
+          - appearance::the_keyboard_chooses_a_theme_for_each_system_appearance
+          - appearance::themes_can_be_made_changed_copied_and_deleted_with_keys
+          - appearance::copying_and_pasting_theme_text_validates_before_saving
+          - appearance::appearance_survives_a_restart_and_recovers_from_a_damaged_file
+          - appearance::a_failed_save_at_the_largest_text_shows_the_error_below_its_field
+          - appearance::a_second_console_sees_choices_after_its_window_becomes_active
+          - appearance::changes_that_could_not_be_saved_go_along_with_the_next_one
+          - appearance::an_edit_of_a_theme_that_changed_elsewhere_says_so_on_the_page
+          - appearance::a_kept_change_that_finds_its_theme_changed_says_so
+          - canaveral_console::model::themes::review_tests::damaged_entries_leave_the_other_themes_and_remap_the_choice
+          - canaveral_console::model::themes::review_tests::names_need_visible_text_and_cannot_change_direction
+          - canaveral_console::model::themes::review_tests::stale_edits_and_deletes_use_the_original_and_renames_keep_selection
+          - canaveral_console::model::palette::tests::built_in_actions_focus_selection_and_kinds_stay_apart_from_orange
+          - canaveral_console::model::palette::tests::orange_is_refused_even_when_contrast_moves_a_different_colour_to_it
+          - canaveral_console::kit::theme::tests::dark_fields_and_outline_buttons_keep_text_and_hints_readable
+          - canaveral_console::kit::theme::tests::native_chrome_is_forced_only_for_an_explicit_mode
+          - canaveral_console::kit::theme_store::tests::only_owned_regular_files_that_others_cannot_write_are_read
+          - canaveral_console::kit::theme_store::tests::recovery_never_replaces_an_old_backup_or_the_only_original
+          - canaveral_console::kit::theme_store::tests::competing_writes_merge_and_wait_at_most_about_a_second
+          - canaveral_console::kit::theme_store::tests::a_change_that_is_only_shown_is_never_called_saved
+          - canaveral_console::kit::hue::tests::chart_marks_keep_amber_distinct_from_warning
   - capabilities:
       - feature:console-shared-pieces
     checks:
@@ -16166,6 +16200,13 @@ coverage:
       - job: core/project-network-native
         tests: [project_network_native::internet_access_packets]
   - capabilities:
+      - feature:public-dns-resolvers-follow-live-settings
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::control::renewal_replication_tests::container_voters::public_dns_settings_reach_the_executor_and_survive_a_control_outage
+          - canaverald-bin::node_enrolment::executor::worker::internet::tests::a_new_public_dns_setting_rechecks_the_existing_link
+  - capabilities:
       - feature:host-executor-keeps-the-internet-link-only-beside-a-mesh-that-admits-it
     checks:
       - job: core/foundation
@@ -20169,6 +20210,17 @@ coverage:
     checks:
       - job: core/microvm-native
         tests: [durable::microvm_host::an_agent_edits_files_and_runs_commands_in_its_microvm]
+  - capabilities:
+      - feature:paused-microvm-settings-take-effect
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald::ephemeral_scheduler::tests::extending_retention_counts_as_a_change_and_wakes_watchers
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::pause::paused_settings_extend_existing_deadlines_and_apply_shorter_times_to_new_pauses
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::pause::a_machine_disk_setting_governs_new_pauses_without_dropping_existing_files
+          - canaveral_store::replication::tests::kept_machine::the_replicated_scheduler_extends_an_earlier_pause_using_the_chosen_setting
   - capabilities:
       - command:PauseEphemeral
       - command:PausedEphemeral

@@ -1245,6 +1245,8 @@ mod project_endpoints;
 #[cfg(test)]
 pub(super) use project_endpoints::ReadingHost;
 #[cfg(any(target_os = "linux", test))]
+pub(super) mod public_dns;
+#[cfg(any(target_os = "linux", test))]
 mod recovery;
 #[cfg(any(target_os = "linux", test))]
 mod settled;

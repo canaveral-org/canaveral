@@ -110,9 +110,7 @@ async fn upgraded_voters_agree_on_earlier_entries_and_never_adopt_an_uncommitted
         let path = group.path(index);
         assert!(!logged(&path, 820).unwrap().contains("owners_build"));
         assert!(logged(&path, 821).is_none(), "seed {seed}: voter {index}");
-        assert!(logged(&path, 822)
-            .unwrap()
-            .contains("fence_removed_ephemerals"));
+        assert!(logged(&path, 822).unwrap().contains("paused_settings"));
     }
 }
 
@@ -309,7 +307,7 @@ async fn voters_agree_on_settings_and_refuse_one_under_an_earlier_rule() {
     let entry = serde_json::to_value(Prepared::local(change(8301, 1, Some(30)))).unwrap();
     assert_eq!(
         entry.as_object().unwrap().keys().collect::<Vec<_>>(),
-        ["fence_removed_ephemerals"]
+        ["paused_settings"]
     );
     let mut last = 0;
     for (sequence, version, days) in [(8301, 1, Some(30)), (8302, 2, Some(7)), (8303, 3, None)] {

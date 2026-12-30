@@ -10,37 +10,44 @@ use socket2::{Domain, Protocol, Socket, Type};
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, SocketAddrV4, TcpStream, UdpSocket};
 use std::os::fd::AsFd;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
 /// One resolver gets this long before the next one is asked.
 const ATTEMPT: Duration = Duration::from_secs(1);
 /// All of them together stay within [`crate::forwarder::FORWARD_WINDOW`].
-pub(crate) const MAX_RESOLVERS: usize = 2;
+pub(crate) const MAX_RESOLVERS: usize = 3;
 /// The longest answer over TCP. It has to fit a socket buffer in one write.
 const MAX_ANSWER: usize = 16 * 1024;
 
 #[derive(Clone, Default)]
 pub(crate) struct Upstream {
-    pub(crate) resolvers: Vec<SocketAddrV4>,
+    pub(crate) resolvers: Arc<RwLock<Vec<SocketAddrV4>>>,
     /// The namespace and link to use instead of the caller's own namespace.
     pub(crate) link: Option<(Arc<NetNamespace>, &'static str)>,
 }
 
 impl Upstream {
+    pub(crate) fn available(&self) -> bool {
+        self.resolvers
+            .read()
+            .is_ok_and(|resolvers| !resolvers.is_empty())
+    }
+
     /// Ask the resolvers in order until one answers. Only on a thread that
     /// ends afterwards: it stays in the link's namespace.
     pub(crate) fn exchange(&self, query: &[u8], tcp: bool) -> Option<Vec<u8>> {
+        let resolvers = self.resolvers.read().ok()?.clone();
         if let Some((namespace, _)) = &self.link {
             move_into_link_name_space(namespace.0.as_fd(), Some(LinkNameSpaceType::Network))
                 .ok()?;
         }
         let mut refused = None;
-        for resolver in &self.resolvers {
+        for resolver in resolvers {
             let answer = if tcp {
-                self.ask_tcp(*resolver, query)
+                self.ask_tcp(resolver, query)
             } else {
-                self.ask_udp(*resolver, query)
+                self.ask_udp(resolver, query)
             };
             match answer {
                 // SERVFAIL and REFUSED: another resolver may know better.

@@ -1,5 +1,8 @@
 //! Coupled persistent and replication formats.
 //!
+//! Schema 95 gates the effective settings and pause start time of paused
+//! microVMs. Earlier pause commands keep their original defaults.
+//!
 //! Schema 92 records microVM start times and returns borrowed environments on
 //! forced node removal. Earlier removal commands keep their original rules.
 //!
@@ -125,7 +128,7 @@
 //! upgrade still agree. Older entries are read as they are, so the log keeps
 //! its format number.
 // Schema 98 gates provider-managed hostname state and its leader commands.
-// Versions 93 through 97 are reserved for the changes this branch follows.
+// Versions 96 and 97 are reserved for the changes this branch follows.
 pub(crate) const SCHEMA_VERSION: u32 = 98;
 pub(crate) const RAFT_FORMAT: u32 = 47;
 pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP86";
@@ -136,6 +139,14 @@ pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/74-vm-dispatch";
 
 #[cfg(test)]
 pub(crate) mod before_tunnels {
+    pub(crate) const SCHEMA_VERSION: u32 = 95;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP83";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/71";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/71-vm-dispatch";
+}
+
+#[cfg(test)]
+pub(crate) mod before_paused_settings {
     pub(crate) const SCHEMA_VERSION: u32 = 92;
     pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP80";
     pub(crate) const ALPN: &[u8] = b"canaveral-store/68";

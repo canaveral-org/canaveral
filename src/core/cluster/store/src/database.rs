@@ -1291,14 +1291,17 @@ fn migrate(
     replicated: bool,
     recovery_learner: bool,
 ) -> Result<(), OpenError> {
+    if (96..SCHEMA_VERSION).contains(&version) {
+        return Err(OpenError::InvalidSchema);
+    }
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Exclusive)
         .map_err(open_sql)?;
     // Schema IDs 10 through 37 belong to other drafts.
     // Existing stores must pass the format check before this initializer runs.
     for next in (1..=9)
-        .chain(38..=92)
-        .chain([98])
+        .chain(38..=95)
+        .chain([SCHEMA_VERSION])
         .filter(|next| *next > version)
     {
         match next {
@@ -1522,8 +1525,9 @@ fn migrate(
             // Format 90 gates the earlier settings of a service.
             // Format 91 gates environments that pause at their end.
             // Format 92 records microVM start times and gates forced lease return.
+            // Format 95 gates effective settings for paused microVMs.
             // None of them changes the SQLite tables.
-            56..=92 | 98 => {
+            56..=95 | SCHEMA_VERSION => {
                 snapshot::migrate_snapshot_format(&tx, directory)
                     .map_err(|_| OpenError::InvalidSchema)?;
             }

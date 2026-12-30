@@ -10314,6 +10314,7 @@ string_enum! {
 string_enum! {
     SettingTakesEffect {
         NewJoins => "new_joins",
+        Live => "live",
         NotUsedYet => "not_used_yet",
     }
 }

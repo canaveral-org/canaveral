@@ -47,7 +47,9 @@ struct Colors {
     quiet: Hsla,
     line: Hsla,
     dot: Hsla,
-    accent: Hsla,
+    focus: Hsla,
+    change: Hsla,
+    palette: Palette,
     warning: Hsla,
     danger: Hsla,
     healthy: Hsla,
@@ -66,8 +68,9 @@ fn mix(from: Rgba, to: Rgba, share: f32) -> Rgba {
 impl Colors {
     /// `fade` moves every colour towards the background, for blocks that do
     /// not take part.
-    fn new(appearance: Appearance, contrast: Contrast, fade: f32) -> Self {
-        let palette = Palette::of(appearance, contrast);
+    fn new(appearance: Appearance, cx: &App, fade: f32) -> Self {
+        let contrast = kit::system::contrast(cx);
+        let palette = *kit::theme::palette_for(appearance, cx);
         // With more contrast an edge and a line are as clear as the palette has
         // them, and what steps back can still be read.
         let more = contrast == Contrast::More;
@@ -100,7 +103,9 @@ impl Colors {
             )
             .into(),
             dot: mix(base(palette.control_edge), canvas, 0.6).into(),
-            accent: faded(palette.accent),
+            focus: base(palette.focus).into(),
+            change: base(palette.change).into(),
+            palette,
             warning: faded(palette.warning),
             danger: faded(palette.danger),
             healthy: faded(palette.good),
@@ -111,7 +116,7 @@ impl Colors {
         let Some(color) = node.color else {
             return self.quiet;
         };
-        let Rgb(color) = color.shown(self.appearance, self.contrast);
+        let Rgb(color) = color.shown(self.appearance, self.contrast, &self.palette);
         mix(rgb(color), self.canvas, self.fade).into()
     }
 
@@ -209,12 +214,11 @@ fn shape(text: &str, size: f32, weight: FontWeight, room: f32, window: &Window) 
 /// Draws the view into `bounds`.
 pub(super) fn paint(view: &CanvasView, bounds: Bounds<Pixels>, window: &mut Window, cx: &App) {
     let camera = view.camera;
-    let appearance = view.appearance(window);
+    let appearance = view.appearance(cx);
     let viewport = point(f32::from(bounds.size.width), f32::from(bounds.size.height));
     let shown = camera.shown(viewport);
-    let contrast = kit::system::contrast(cx);
-    let colors = Colors::new(appearance, contrast, 0.);
-    let faded = Colors::new(appearance, contrast, 0.6);
+    let colors = Colors::new(appearance, cx, 0.);
+    let faded = Colors::new(appearance, cx, 0.6);
     let scene = &view.scene;
     let moved = |id| view.moved(id);
     let connecting = match &view.gesture {
@@ -269,9 +273,10 @@ pub(super) fn paint(view: &CanvasView, bounds: Bounds<Pixels>, window: &mut Wind
             .line
             .blend(Hsla::from(pen.colors.canvas).opacity(near));
         for (route, line) in &routes {
-            let color = match line.removal {
-                Some(_) => pen.colors.tone(Tone::Danger),
-                None => color,
+            let color = match (&line.drawn, line.removal) {
+                (ConnectionState::Draft, _) => pen.colors.change,
+                (_, Some(_)) => pen.colors.tone(Tone::Danger),
+                _ => color,
             };
             pen.line(route, &line.drawn, color, 1.5, view.pulse);
         }
@@ -280,9 +285,10 @@ pub(super) fn paint(view: &CanvasView, bounds: Bounds<Pixels>, window: &mut Wind
     pen.layer(|pen| {
         for (route, line, selected) in &marked {
             let width = if *selected { 2.5 } else { 1.75 };
-            let color = match line.removal {
-                Some(_) => pen.colors.tone(Tone::Danger),
-                None => pen.colors.ink,
+            let color = match (&line.drawn, line.removal) {
+                (ConnectionState::Draft, _) => pen.colors.change,
+                (_, Some(_)) => pen.colors.tone(Tone::Danger),
+                _ => pen.colors.ink,
             };
             pen.line(route, &line.drawn, color, width, view.pulse);
         }
@@ -339,10 +345,10 @@ pub(super) fn paint(view: &CanvasView, bounds: Bounds<Pixels>, window: &mut Wind
         Gesture::Band { from, to, .. } => pen.band(Rect::between(*from, *to)),
         Gesture::Connect(connect) => {
             if let Some(route) = connect.route(scene) {
-                // The accent is for a line that can be dropped here.
+                // A line that can be dropped here uses the focus colour.
                 let color = match view.refusal_of_target() {
                     Some(_) => pen.colors.strong,
-                    None => pen.colors.accent,
+                    None => pen.colors.focus,
                 };
                 pen.line(&route, &ConnectionState::Real, color, 2., 0.);
             }
@@ -368,7 +374,7 @@ pub(super) fn paint_alone(
     window: &mut Window,
     cx: &App,
 ) {
-    let colors = Colors::new(appearance, kit::system::contrast(cx), 0.);
+    let colors = Colors::new(appearance, cx, 0.);
     let mut pen = Pen {
         scale: window.scale_factor(),
         window,
@@ -753,17 +759,19 @@ impl Pen<'_> {
         let current = touch.focused && touch.current;
         if selected || current {
             let strong = touch.focused && selected;
-            let ring = colors.ink.opacity(if strong { 0.16 } else { 0.08 });
+            let ring = colors.focus.opacity(if strong { 0.16 } else { 0.08 });
             self.fill(area.grown(4.), radius + 4., ring);
         }
         // From far away, trouble shows on the edge as well.
         let alarm =
             state.filter(|state| small && matches!(state.tone, Tone::Warning | Tone::Danger));
-        let (width, edge) = if selected {
-            (1.5, colors.ink)
+        let (width, edge) = if node.visual.draft {
+            (1.5, colors.change)
+        } else if selected || current {
+            (1.5, colors.focus)
         } else if let Some(state) = alarm {
             (1.5, colors.tone(state.tone))
-        } else if current || touch.hovered || node.visual.draft {
+        } else if touch.hovered {
             (1., colors.strong)
         } else {
             (1., colors.edge)
@@ -799,6 +807,13 @@ impl Pen<'_> {
                 BorderStyle::Solid
             },
         ));
+
+        if node.visual.draft {
+            let inset = 12. * zoom;
+            let at = point(area.right() - inset, area.y + inset);
+            let radius = (3. * zoom).max(1.5);
+            self.circle(at, radius, colors.change, 0., colors.change);
+        }
 
         let texts = node.texts.get_or_init(|| Texts::new(node, self.window));
         if small {
@@ -1036,9 +1051,9 @@ impl Pen<'_> {
             if connect.from == tip || connect.fits(tip) {
                 let halo = if target { 2.6 } else { 1.9 };
                 let strength = if target { 0.3 } else { 0.18 };
-                let glow = colors.accent.opacity(strength);
+                let glow = colors.focus.opacity(strength);
                 self.circle(at, radius * halo, glow, 0., glow);
-                self.circle(at, radius * 1.15, colors.accent, 0., colors.accent);
+                self.circle(at, radius * 1.15, colors.focus, 0., colors.focus);
                 return;
             }
         }
@@ -1093,7 +1108,7 @@ impl Pen<'_> {
 
     fn guide(&mut self, guide: Guide) {
         let (from, to) = (self.camera.to_view(guide.0), self.camera.to_view(guide.1));
-        self.straight(from, to, 0.5, self.colors.accent);
+        self.straight(from, to, 0.5, self.colors.strong);
     }
 
     /// Everything on the canvas in one corner, with the part that shows.

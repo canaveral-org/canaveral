@@ -289,6 +289,15 @@ impl Connection {
         Some(profiles.parent()?.join("console-text-size"))
     }
 
+    /// Appearance belongs to the person, alongside the size of the text.
+    pub fn appearance_file(&self) -> Option<PathBuf> {
+        Some(
+            self.text_size_file()?
+                .with_file_name("console-appearance")
+                .join("themes.json"),
+        )
+    }
+
     /// The address as it is shown, before it is checked.
     fn address(&self) -> String {
         match &self.source {

@@ -9896,7 +9896,8 @@ async fn seed_volume_recovery(f: &Fixture, volumes: &[u128]) -> NodeActor {
             previous_incarnation: None,
             name: "Fixture volume host".into(),
             inventory: NodeInventory {
-                // The services of the fixture ask for it.
+                // The services of the fixture ask for both.
+                platform: HostPlatform::Linux,
                 architecture: "aarch64".into(),
                 disk: Some(DiskInventory {
                     total_bytes: 65536,

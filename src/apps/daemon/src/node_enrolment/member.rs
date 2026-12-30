@@ -2911,6 +2911,10 @@ async fn exchange_placement(
             )),
             _ => None,
         };
+        let public_dns = match &request {
+            placement::Request::PublicDnsResolvers { nonce } => Some(*nonce),
+            _ => None,
+        };
         let network_sync = match &request {
             placement::Request::NetworkSync { nonce, .. } => Some(*nonce),
             _ => None,
@@ -3201,6 +3205,26 @@ async fn exchange_placement(
                     recipient,
                     object,
                     page,
+                })
+            }
+            Reply::PlacementV1 {
+                reply:
+                    placement::Reply::PublicDnsResolvers {
+                        nonce,
+                        controller,
+                        recipient,
+                        resolvers,
+                    },
+            } if public_dns == Some(nonce)
+                && controller == serving
+                && recipient == certificate.subject
+                && canaveral_domain::settings::valid_public_dns_resolvers(&resolvers) =>
+            {
+                Ok(placement::Reply::PublicDnsResolvers {
+                    nonce,
+                    controller,
+                    recipient,
+                    resolvers,
                 })
             }
             Reply::PlacementV1 {
