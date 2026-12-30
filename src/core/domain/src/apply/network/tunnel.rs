@@ -3,10 +3,9 @@ use crate::tunnel::{
     TunnelConnector, TunnelDispatch, TunnelEffect, TunnelEffectResult, TunnelHandle,
     TunnelHostnameStatus, TunnelMutation, TunnelNodeGrant, TunnelOriginGrant, TunnelPublication,
     TunnelQuery, TunnelState, TunnelStatus, TunnelWait, MAX_TUNNEL_DELEGATIONS,
-    MAX_TUNNEL_HOSTNAMES, TUNNEL_CLEANUP_RECHECK, TUNNEL_DISPATCH_SECONDS, TUNNEL_STOP_GRACE,
+    MAX_TUNNEL_HOSTNAMES, TUNNEL_CLEANUP_RECHECK, TUNNEL_CONNECTOR_LEASE_SECONDS,
+    TUNNEL_DISPATCH_SECONDS, TUNNEL_STOP_GRACE,
 };
-
-const CONNECTOR_LEASE_SECONDS: u64 = 20;
 
 pub(super) fn state(reader: &impl Reader) -> StorageResult<TunnelState> {
     match reader.get(&RecordKey::TunnelState)? {
@@ -693,7 +692,7 @@ fn assign(
     for connector in &mut row.connectors {
         if nodes.contains(&connector.node) {
             connector.stopping = false;
-            connector.until = now.saturating_add(CONNECTOR_LEASE_SECONDS);
+            connector.until = now.saturating_add(TUNNEL_CONNECTOR_LEASE_SECONDS);
         } else {
             connector.stopping = true;
         }
@@ -706,7 +705,7 @@ fn assign(
         {
             row.connectors.push(TunnelConnector {
                 node,
-                until: now.saturating_add(CONNECTOR_LEASE_SECONDS),
+                until: now.saturating_add(TUNNEL_CONNECTOR_LEASE_SECONDS),
                 ready: false,
                 stopping: false,
             });

@@ -35,9 +35,7 @@ pub(super) async fn renew(
     #[cfg(target_os = "linux")]
     if let (Some((intent, until, clock)), Some(token)) = (scope, token) {
         use executor::tunnel::Update;
-        let span = until
-            .saturating_sub(clock)
-            .saturating_sub(INGRESS_ACTIVATION_MARGIN_SECONDS);
+        let span = canaveral_domain::tunnel::connector_span(clock, until);
         let deadline_nanos = horizon
             .sent_nanos
             .saturating_add(span.saturating_mul(1_000_000_000))

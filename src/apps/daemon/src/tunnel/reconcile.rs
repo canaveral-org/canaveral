@@ -3,8 +3,8 @@ use super::{cloudflare::Cloudflare, Error, Intent, Origin, Provider, Route};
 use crate::acme::CheckedWrappingKey;
 use canaveral_domain::{
     tunnel::{
-        TunnelAccount, TunnelEffect, TunnelEffectResult, TunnelKeyKind, TunnelMutation,
-        TunnelQuery, TunnelState, TunnelWait,
+        connector_needs_renewal, TunnelAccount, TunnelEffect, TunnelEffectResult, TunnelKeyKind,
+        TunnelMutation, TunnelQuery, TunnelState, TunnelWait, TUNNEL_WORKER_POLL_SECONDS,
     },
     Actor, Applied, Command, CommandV2, Mutation, Outcome, Query, QueryKind, Store, Timestamp,
     View,
@@ -13,7 +13,7 @@ use canaveral_store::{replication::LeaderCommandAuthority, SqliteStore};
 use std::time::Duration;
 use zeroize::Zeroizing;
 
-const POLL: Duration = Duration::from_secs(2);
+const POLL: Duration = Duration::from_secs(TUNNEL_WORKER_POLL_SECONDS);
 const DISPATCH_TIMEOUT: Duration = Duration::from_secs(12);
 
 pub fn client(account: &TunnelAccount, key: Zeroizing<String>) -> Result<Cloudflare, Error> {
@@ -134,7 +134,7 @@ async fn poll(
         let renew = row
             .connectors
             .iter()
-            .any(|node| !node.stopping && node.until <= now.saturating_add(8));
+            .any(|node| !node.stopping && connector_needs_renewal(now, node.until));
         if nodes != wanted || renew {
             return commit(
                 store,

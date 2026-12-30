@@ -12,6 +12,25 @@ pub const TUNNEL_CLEANUP_RECHECK: u64 = 30;
 /// Time reserved for a provider operation dispatched by an earlier worker.
 pub const TUNNEL_DISPATCH_SECONDS: u64 = 30;
 pub const TUNNEL_STOP_GRACE: u64 = 5;
+pub const TUNNEL_WORKER_POLL_SECONDS: u64 = 2;
+pub const TUNNEL_CONNECTOR_LEASE_SECONDS: u64 = 40;
+
+const CONNECTOR_REFRESH_SECONDS: u64 = super::INGRESS_REFRESH_WINDOW_MILLIS.div_ceil(1_000);
+const CONNECTOR_RENEW_AT: u64 = super::INGRESS_ACTIVATION_MARGIN_SECONDS
+    + 2 * TUNNEL_WORKER_POLL_SECONDS
+    + CONNECTOR_REFRESH_SECONDS;
+
+/// Leave room for a worker poll, a node refresh, and the node's activation margin.
+pub fn connector_needs_renewal(now: Timestamp, until: Timestamp) -> bool {
+    until <= now.saturating_add(CONNECTOR_RENEW_AT)
+}
+
+/// Convert the committed connector grant to time usable by the node.
+pub fn connector_span(now: Timestamp, until: Timestamp) -> u64 {
+    until
+        .saturating_sub(now)
+        .saturating_sub(super::INGRESS_ACTIVATION_MARGIN_SECONDS)
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -388,4 +407,24 @@ pub struct TunnelHostnameStatus {
     pub route_id: Uuid,
     pub generation: Version,
     pub reason: TunnelWait,
+}
+
+#[cfg(test)]
+mod lease_tests {
+    use super::*;
+
+    #[test]
+    fn connector_renewal_remains_usable_through_each_poll_and_refresh() {
+        let mut until = TUNNEL_CONNECTOR_LEASE_SECONDS;
+        for now in 0..(4 * TUNNEL_CONNECTOR_LEASE_SECONDS) {
+            assert!(connector_span(now, until) > 0, "grant expired at {now}");
+            if now % TUNNEL_WORKER_POLL_SECONDS == 1 && connector_needs_renewal(now, until) {
+                // A node may receive this grant up to one refresh after the
+                // worker decides to renew it.
+                assert!(connector_span(now + CONNECTOR_REFRESH_SECONDS, until) > 0);
+                until = now + TUNNEL_CONNECTOR_LEASE_SECONDS;
+            }
+        }
+        assert_eq!(connector_span(until, until), 0);
+    }
 }

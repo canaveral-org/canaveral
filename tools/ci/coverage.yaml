@@ -19814,6 +19814,9 @@ coverage:
   - capabilities:
       - feature:ingress-tunnel-connector
     checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain_network::ingress::tunnel::lease_tests::connector_renewal_remains_usable_through_each_poll_and_refresh
       - job: core/foundation
         tests:
           - canaverald::tunnel::connector::tests::connector_recovers_stale_files_retries_and_replaces_the_token
