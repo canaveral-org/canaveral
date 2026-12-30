@@ -418,6 +418,7 @@ impl Parts {
                     ["Deployments", "Metrics", "Logs"],
                     0,
                     &self.tabs,
+                    kit::TabSpace::Standard,
                     |_, _, _| {},
                     cx,
                 ))

@@ -93,6 +93,7 @@ pub use menu::RowAction;
 pub use menu::{more, pick, pick_compact, pick_field, Pick};
 pub use miniature::{miniature, Picture};
 pub use said::{announce, announced, announcement, problem, Announced};
+pub use tab::TabSpace;
 pub use text_size::{in_points, points};
 
 pub use colors::colors;

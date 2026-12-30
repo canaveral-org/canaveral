@@ -948,6 +948,7 @@ pub fn tabs(name: &'static str, places: Vec<Place>, window: &Window, cx: &App) -
             place.title,
             place.current,
             &place.focus.tab_index(0).tab_stop(index == stop),
+            super::TabSpace::Standard,
             cx,
         )
         .on_click(move |_, window, cx| on_select(window, cx))

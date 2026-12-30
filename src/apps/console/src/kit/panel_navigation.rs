@@ -16,6 +16,7 @@ pub fn tabs<const N: usize>(
     labels: [&'static str; N],
     selected: usize,
     handles: &[FocusHandle; N],
+    space: super::TabSpace,
     activate: impl Fn(usize, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> AnyElement {
@@ -28,7 +29,7 @@ pub fn tabs<const N: usize>(
             .clone()
             .tab_index(0)
             .tab_stop(index == selected);
-        super::tab::tab(label, index == selected, &focus, cx)
+        super::tab::tab(label, index == selected, &focus, space, cx)
             .on_click(move |_, window, cx| {
                 window.focus(&focus, cx);
                 activate(index, window, cx);
@@ -45,7 +46,10 @@ pub fn tabs<const N: usize>(
         .flex_none()
         .flex_wrap()
         .gap_x(super::measure::XL)
-        .gap_y(super::measure::XS)
+        .gap_y(match space {
+            super::TabSpace::Standard => measure::XS,
+            super::TabSpace::Compact => measure::NONE,
+        })
         .px(super::measure::XL)
         .border_b_1()
         .border_color(edge)

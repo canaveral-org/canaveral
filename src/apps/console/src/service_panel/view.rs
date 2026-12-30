@@ -1753,6 +1753,11 @@ impl Render for ServicePanel {
             words::TAB_NAMES,
             self.tab as usize,
             &self.tabs,
+            if low {
+                kit::TabSpace::Compact
+            } else {
+                kit::TabSpace::Standard
+            },
             move |index, window, cx| {
                 let _ = panel.update(cx, |this, cx| this.activate(Tab::ALL[index], window, cx));
             },
