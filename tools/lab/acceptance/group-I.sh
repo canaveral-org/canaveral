@@ -13,6 +13,14 @@ hosts_serving() {
   local address
   for address in "${addresses[@]}"; do recovery_page "$address" || return; done
 }
+show_pages() {
+  local address
+  for address in "${addresses[@]}"; do
+    printf '%s answers ' "$address" >&2
+    curl --silent --show-error --max-time 4 --write-out ' (HTTP %{http_code})\n' --cacert "$CVL_REGISTRY/ca.pem" \
+      --resolve "recovery.example.com:443:$address" https://recovery.example.com/cgi-bin/page 2>&1 | tail -n 3 >&2 || true
+  done
+}
 same_task_counts() {
   local running placed
   running=$(task_counts) && placed=$(placed_counts_for web api) &&
@@ -97,20 +105,7 @@ scenario() {
   done
   step='deploy web and API together from a stack and publish HTTPS'
   grant_ingress
-  web_program=$(cat <<'WEB'
-mkdir -p /tmp/www/cgi-bin
-cat >/tmp/www/cgi-bin/page <<'CGI'
-#!/bin/sh
-body=$(/bin/busybox wget -q -T 2 -O - http://api.cvl:8080/backend) || {
-  printf 'Status: 502 Bad Gateway\r\nContent-Type: text/plain\r\n\r\n'
-  exit 0
-}
-printf 'Content-Type: text/plain\r\n\r\n%s\n' "$body"
-CGI
-/bin/busybox chmod 755 /tmp/www/cgi-bin/page
-exec httpd -f -p 8080 -h /tmp/www
-WEB
-)
+  web_program='exec httpd -f -p 8080 -h /www'
   api_program='mkdir -p /tmp/www; printf "api-online\n" >/tmp/www/backend; exec httpd -f -p 8080 -h /tmp/www'
   jq -cn --arg image "$CVL_IMAGE" --arg web "$web_program" --arg api "$api_program" '
     [{name:"web",copies:3,cpu:"0.2",script:$web},{name:"api",copies:2,cpu:"0.15",script:$api}] |
@@ -129,7 +124,9 @@ WEB
   wait_for 75 verified
 
   publication() {
-    wait_for 150 ready_stack && wait_for 120 hosts_serving && wait_for 30 same_task_counts || return
+    wait_for 150 ready_stack || return
+    if ! wait_for 120 hosts_serving; then show_pages; return 1; fi
+    wait_for 30 same_task_counts || return
     printf 'services=2 ready_web=3 ready_api=2 answering_addresses=3 tasks=%s' "$(task_counts)"
   }
   if ! check 'published HTTPS calls the API from the installed stack' publication; then
