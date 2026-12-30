@@ -969,19 +969,26 @@ fn project_change(
         return Ok(());
     }
     let clock = maintenance::clock(reader)?.at;
+    let can_plan = ready(reader, quota, object, value)?;
     let mut waiting = false;
+    let mut waiting_for_room = false;
     for slot in new.into_iter().chain(extra) {
-        waiting |= readiness::ready(reader, object, slot, clock)?.is_none();
+        let missing = readiness::ready(reader, object, slot, clock)?.is_none();
+        waiting |= missing;
+        if missing
+            && can_plan
+            && slot < count
+            && value_reservation(reader, permanent_assignment(object, slot))?.is_none()
+        {
+            waiting_for_room |= !matches!(
+                place(reader, holds, object, slot, value, Gate::Committed, true)?,
+                PlacementDecision::Place { .. }
+            );
+        }
     }
-    let mut condition = PermanentConditionType::Changing.condition();
-    let mut message = format!("{changed} of {count} copies have the new settings.");
-    if waiting {
-        condition.reason = "waiting_for_new_copy".into();
-        message.push_str(" No other copy stops until the newest one is healthy.");
-    } else if changed < usize::from(count)
-        && extra.is_none()
-        && ready(reader, quota, object, value)?
-    {
+    let current_extra =
+        extra.is_some_and(|slot| moves.standins[&slot].generation == value.generation);
+    if !waiting && changed < usize::from(count) && !current_extra && can_plan {
         let room = match moves::free_slot(reader, object, value)? {
             Some(slot) if permanent::quota_allows_one_more(reader, quota, value)? => {
                 matches!(
@@ -991,10 +998,16 @@ fn project_change(
             }
             _ => false,
         };
-        if !room {
-            condition.reason = "waiting_for_room".into();
-            message.push_str(" Waiting for room for one more copy so the earlier copies can stay.");
-        }
+        waiting_for_room |= !room;
+    }
+    let mut condition = PermanentConditionType::Changing.condition();
+    let mut message = format!("{changed} of {count} copies have the new settings.");
+    if waiting_for_room {
+        condition.reason = "waiting_for_room".into();
+        message.push_str(" Waiting for room for one more copy so the earlier copies can stay.");
+    } else if waiting {
+        condition.reason = "waiting_for_new_copy".into();
+        message.push_str(" No other copy stops until the newest one is healthy.");
     }
     condition.message = Some(message);
     value.conditions.push(condition);
@@ -1233,6 +1246,28 @@ fn due_move(
             Ok(true)
         };
     let reservation = |slot| value_reservation(reader, permanent_assignment(object, slot));
+    let keeps_failing = |slot| -> Decision<bool> {
+        let Some(held) = reservation(slot)? else {
+            return Ok(false);
+        };
+        let generation = generation(slot);
+        if !rollout::keeps_failing(&rollout, slot, generation, held.node, clock) {
+            return Ok(false);
+        }
+        Ok(
+            super::progress(&OwnerView::reader(reader), object, slot)?.is_some_and(|entry| {
+                entry.work.generation() == generation
+                    && matches!(
+                        entry.result,
+                        RemoteResult::Accepted
+                            | RemoteResult::Exited {
+                                exit_status: 1..,
+                                ..
+                            }
+                    )
+            }),
+        )
+    };
     let can_replace_unready = |slot| -> Decision<bool> {
         if proven(slot) {
             return Ok(false);
@@ -1328,7 +1363,7 @@ fn due_move(
             Some(change::Extra {
                 slot,
                 healthy: healthy(slot, proves)? || (new && proves && finished(slot)?),
-                proven: proven(slot),
+                protected: proven(slot) && !keeps_failing(slot)?,
                 new,
                 leaving,
             })
@@ -1403,6 +1438,50 @@ fn due_move(
                         return Ok(Some(ServiceMove::Trial { slot: replica }));
                     }
                     _ => {}
+                }
+            }
+        }
+        if !changing && rollout.home_trial.is_none() {
+            if let Some(extra) = extra.filter(|copy| copy.new && copy.healthy && !copy.leaving) {
+                if settled(extra.slot)? {
+                    let mut missing = Vec::new();
+                    for copy in &copies {
+                        if copy.healthy || copy.ended {
+                            continue;
+                        }
+                        let mut covered = false;
+                        for slot in live(MoveReason::Drain) {
+                            if moves.standins[&slot].home == copy.slot
+                                && generation(slot) == value.generation
+                                && settled(slot)?
+                                && proves(slot, &mut settle_room)?
+                            {
+                                covered = true;
+                                break;
+                            }
+                        }
+                        if !covered {
+                            missing.push(copy.slot);
+                        }
+                    }
+                    match missing.as_slice() {
+                        [] => return Ok(Some(ServiceMove::Retire { slot: extra.slot })),
+                        [home]
+                            if reservation(*home)?.is_none()
+                                && !fits_under(*home, Gate::Committed)? =>
+                        {
+                            let previous_cover = live(MoveReason::Drain)
+                                .find(|slot| moves.standins[slot].home == *home);
+                            return Ok(Some(match previous_cover {
+                                Some(slot) => ServiceMove::Retire { slot },
+                                None => ServiceMove::AdoptExtra {
+                                    slot: extra.slot,
+                                    home: *home,
+                                },
+                            }));
+                        }
+                        _ => {}
+                    }
                 }
             }
         }
@@ -1493,10 +1572,26 @@ fn due_move(
         if step.is_some() {
             return Ok(step);
         }
+        if changing && !rollout.in_place_failed {
+            for copy in &copies {
+                if copy.old
+                    && !copy.healthy
+                    && proven(copy.slot)
+                    && keeps_failing(copy.slot)?
+                    && !moves::slot(reader, object, value, copy.slot)?.withdrawn
+                    && takes_over(reader, holds, value, copy.slot, clock, gate, secret_files)?
+                {
+                    return Ok(Some(ServiceMove::TryReplace { replica: copy.slot }));
+                }
+            }
+        }
     }
     // The extra copy of a change that waits, as long as it is not ready.
-    let stuck = live(MoveReason::Change)
-        .find(|&slot| !proven(slot) && reported(slot) != Some(ReplicaState::Ready));
+    let stuck = extra
+        .filter(|copy| {
+            !copy.leaving && !copy.protected && reported(copy.slot) != Some(ReplicaState::Ready)
+        })
+        .map(|copy| copy.slot);
     if let Some(slot) = stuck {
         if let Some(held) = reservation(slot)? {
             if moves::draining(reader, held.node)? {
@@ -1683,15 +1778,6 @@ fn due_move(
                 && rollout.home_trial.is_none()
                 && ready(reader, quota, object, value)?
             {
-                let redundant = match copy.reason {
-                    MoveReason::Drain => extra.is_some_and(|extra| extra.healthy && !extra.leaving),
-                    // A change extra can give its room back only if each
-                    // desired home already has an independent serving copy.
-                    MoveReason::Change => {
-                        copy.generation != value.generation
-                            && others_stay(None, Some(slot), true, &mut settle_room)?
-                    }
-                };
                 for home in copies.iter().filter(|home| {
                     !home.old
                         && !home.healthy
@@ -1699,9 +1785,7 @@ fn due_move(
                         && (copy.reason == MoveReason::Change || copy.home == home.slot)
                 }) {
                     let replica = home.slot;
-                    if (proven(slot) && !redundant)
-                        || (copy.reason == MoveReason::Drain
-                            && copy.generation == generation(replica))
+                    if (copy.reason == MoveReason::Drain && copy.generation == generation(replica))
                         || (copy.generation != value.generation
                             && copy.yielded
                                 == Some(YieldedCopy {
@@ -1729,6 +1813,20 @@ fn due_move(
                         secret_files,
                     )? && others_stay(Some(replica), Some(slot), true, &mut settle_room)?
                     {
+                        let redundant = match copy.reason {
+                            MoveReason::Drain => {
+                                extra.is_some_and(|extra| extra.healthy && !extra.leaving)
+                            }
+                            // A change extra can give its room back only if every
+                            // desired home has an independent serving copy.
+                            MoveReason::Change => {
+                                copy.generation != value.generation
+                                    && others_stay(None, Some(slot), true, &mut settle_room)?
+                            }
+                        };
+                        if (serves || proven(slot)) && !redundant {
+                            continue;
+                        }
                         let step = if !redundant && rollout.settings.contains_key(&copy.generation)
                         {
                             ServiceMove::TryHome {
@@ -2964,6 +3062,9 @@ pub(in crate::apply) fn prepare(
                         MoveReason::Change,
                     )?;
                 }
+                ServiceMove::AdoptExtra { slot, home } => {
+                    moves::adopt_extra(&mut plan, reader, object, slot, home)?;
+                }
                 ServiceMove::Replace { replica } => {
                     rollout::replace(&mut plan, reader, object, replica)?;
                     // The copy no longer serves endpoints.
@@ -3006,6 +3107,13 @@ pub(in crate::apply) fn prepare(
                     rollout::try_home(&mut plan, reader, object, replica, settings.generation)?;
                     moves::retire(&mut plan, reader, object, cover, None)?;
                     rollout::finish(&mut plan, reader, object, cover)?;
+                    permanent::publish(&mut plan, object, value)?;
+                    plan.outcome = Applied::Empty;
+                }
+                ServiceMove::TryReplace { replica } => {
+                    let settings = permanent::slot_resource(reader, object, &value, replica)?;
+                    rollout::try_home(&mut plan, reader, object, replica, settings.generation)?;
+                    rollout::replace(&mut plan, reader, object, replica)?;
                     permanent::publish(&mut plan, object, value)?;
                     plan.outcome = Applied::Empty;
                 }
@@ -3373,6 +3481,9 @@ fn report(
                 container,
                 exit_status,
             )?;
+            if service_steps && exit_status != 0 {
+                rollout::note_failure(&mut plan, reader, work)?;
+            }
             retire_admission(&mut plan, reader, work)?;
             plan.stage(super::stage_progress(work.object, work.replica, Some(next)));
             return Ok(plan);

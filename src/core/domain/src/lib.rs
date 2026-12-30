@@ -171,9 +171,9 @@ pub use recovery_key::{
 };
 pub use remote_service::{
     EarlierSettings, HomeTrial, HomeTrialPhase, MoveReason, PlacementTime, RemoteDispatch,
-    RemotePlacement, RemoteProgress, RemoteRefusal, RemoteResult, RemoteVolumeWork, ServiceMove,
-    ServiceMoves, ServiceRollout, ServiceVolumeCopy, SettlingCopy, StandIn, StartupTrial,
-    WithdrawnSlot, YieldedCopy,
+    RemotePlacement, RemoteProgress, RemoteRefusal, RemoteResult, RemoteVolumeWork, RolloutFailure,
+    ServiceMove, ServiceMoves, ServiceRollout, ServiceVolumeCopy, SettlingCopy, StandIn,
+    StartupTrial, WithdrawnSlot, YieldedCopy,
 };
 pub use service_history::{
     KeptServiceVersion, ServiceChange, ServiceChangeActor, ServiceHistory, ServiceVersion,

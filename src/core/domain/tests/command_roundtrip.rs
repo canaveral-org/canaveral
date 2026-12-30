@@ -440,6 +440,10 @@ fn samples() -> Golden {
         }),
         remote(RemotePlacement::Move {
             object: remote_service,
+            next: ServiceMove::TryReplace { replica: 0 },
+        }),
+        remote(RemotePlacement::Move {
+            object: remote_service,
             next: ServiceMove::EndHomeTrial { replica: 0 },
         }),
         remote(RemotePlacement::Move {
@@ -457,6 +461,10 @@ fn samples() -> Golden {
         remote(RemotePlacement::Move {
             object: remote_service,
             next: ServiceMove::StartNew { home: 0 },
+        }),
+        remote(RemotePlacement::Move {
+            object: remote_service,
+            next: ServiceMove::AdoptExtra { slot: 31, home: 0 },
         }),
         remote(RemotePlacement::Move {
             object: remote_service,

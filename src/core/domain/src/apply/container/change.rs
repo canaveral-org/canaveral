@@ -27,8 +27,8 @@ pub(in crate::apply) struct Copy {
 pub(in crate::apply) struct Extra {
     pub slot: u16,
     pub healthy: bool,
-    /// At least one copy proved these settings.
-    pub proven: bool,
+    /// These proven settings can still recover on this copy.
+    pub protected: bool,
     /// It runs the new settings. After another change it may still run the
     /// ones before, and then it only serves.
     pub new: bool,
@@ -64,7 +64,7 @@ pub(in crate::apply) fn due(copies: &[Copy], extra: Option<Extra>) -> Due {
     // An overtaken extra that never proved its settings can give its room
     // back even while a desired copy is waiting to start in it.
     if let Some(extra) =
-        extra.filter(|extra| !extra.new && !extra.healthy && !extra.proven && !extra.leaving)
+        extra.filter(|extra| !extra.new && !extra.healthy && !extra.protected && !extra.leaving)
     {
         return Due::GiveUp { slot: extra.slot };
     }
@@ -125,7 +125,7 @@ mod tests {
         Some(Extra {
             slot: EXTRA,
             healthy,
-            proven: healthy,
+            protected: healthy,
             new: true,
             leaving: false,
         })
@@ -208,7 +208,7 @@ mod tests {
             Some(Extra {
                 slot: EXTRA,
                 healthy,
-                proven: healthy,
+                protected: healthy,
                 new: false,
                 leaving,
             })
@@ -232,7 +232,7 @@ mod tests {
         let extra = Extra {
             slot: EXTRA,
             healthy: false,
-            proven: false,
+            protected: false,
             new: false,
             leaving: false,
         };

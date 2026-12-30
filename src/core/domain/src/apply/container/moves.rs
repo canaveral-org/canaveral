@@ -224,6 +224,23 @@ pub(in crate::apply) fn cover(
     Ok(slot)
 }
 
+pub(in crate::apply) fn adopt_extra(
+    plan: &mut Plan,
+    reader: &impl Reader,
+    object: Object,
+    slot: u16,
+    home: u16,
+) -> Decision<()> {
+    let mut moves = moves(reader, object)?;
+    let copy = moves.standins.get_mut(&slot).ok_or(StoreError::Corrupt)?;
+    // The permit and assignment stay in the executor's existing slot.
+    copy.reason = MoveReason::Drain;
+    copy.home = home;
+    copy.yielded = None;
+    moves.trials.remove(&slot);
+    save(plan, reader, object, moves)
+}
+
 const STARTUP_GRACE: Timestamp = 90;
 const STARTUP_LIMIT: Timestamp = 240;
 

@@ -4673,6 +4673,19 @@ async fn service_rollout_survives_snapshot_install() {
         )]
         .into(),
         unproven: true,
+        failures: [(
+            1,
+            canaveral_domain::RolloutFailure {
+                generation: 41,
+                node: canaveral_domain::NodeActor {
+                    node_id: Uuid::from_u128(820),
+                    incarnation: 1,
+                },
+                count: 3,
+                last_at: AT,
+            },
+        )]
+        .into(),
         settling: [(
             1,
             SettlingCopy {

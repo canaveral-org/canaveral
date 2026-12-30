@@ -170,6 +170,13 @@ pub struct ServiceRollout {
     /// The current settings are awaiting their first proven copy.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unproven: bool,
+    /// Recent confirmed failures for a slot and its assigned settings.
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "by_number"
+    )]
+    pub failures: BTreeMap<u16, RolloutFailure>,
     /// New copies without a health check, and since when each keeps running.
     #[serde(
         default,
@@ -214,6 +221,15 @@ pub struct SettlingCopy {
     pub exits: u32,
     /// The service clock when it was first seen running.
     pub since: Timestamp,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RolloutFailure {
+    pub generation: Version,
+    pub node: NodeActor,
+    pub count: u8,
+    pub last_at: Timestamp,
 }
 
 /// Settings that a copy of a service still runs after a change.
@@ -265,6 +281,8 @@ pub enum ServiceMove {
     Trial { slot: u16 },
     /// Give a desired copy the only room available while keeping a fallback.
     TryHome { cover: u16, replica: u16 },
+    /// Try the new settings in a repeatedly failing slot's own room.
+    TryReplace { replica: u16 },
     /// Stop the attempted copy and give back its reservation.
     EndHomeTrial { replica: u16 },
     /// Every execution of the attempted copy is gone. Restore its settings.
@@ -273,6 +291,8 @@ pub enum ServiceMove {
     KeepHome { replica: u16 },
     /// After a change, start an extra copy with the new settings.
     StartNew { home: u16 },
+    /// Keep a ready change extra as the cover of a desired home without room.
+    AdoptExtra { slot: u16, home: u16 },
     /// Stop the copy in `replica`, which runs earlier settings, and start one
     /// with the new settings in its slot.
     Replace { replica: u16 },

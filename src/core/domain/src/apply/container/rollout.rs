@@ -273,6 +273,7 @@ pub(in crate::apply) fn begin(
             };
             next.settings.insert(generation, settings);
         }
+        next.failures = before.failures;
         let images = storage::current_images(&plan.view(reader), object, value.generation)?;
         next.unproven = !next.settings.values().any(|settings| {
             !settings.unproven
@@ -383,6 +384,7 @@ pub(in crate::apply) fn finish(
     let mut rollout = before.clone();
     let mut moves = moves::moves(reader, object)?;
     let ended = moves.standins.remove(&slot);
+    rollout.failures.remove(&slot);
     forget_settings(&mut rollout, &moves);
     // How long the new copies ran, once no step asks for it any more.
     if rollout.kept.is_empty() && ended.is_some_and(|copy| copy.reason == MoveReason::Change) {
@@ -442,7 +444,7 @@ pub(in crate::apply) fn try_home(
     earlier: Version,
 ) -> Decision<()> {
     let service = ServiceView::of(object).ok_or(StoreError::Corrupt)?;
-    let mut state = rollout(reader, object)?;
+    let mut state = service.rollout(&plan.view(reader))?;
     if !state.settings.contains_key(&earlier) || state.home_trial.is_some() {
         return Err(ErrorCode::PermanentReportStale.into());
     }
@@ -561,8 +563,12 @@ pub(in crate::apply) fn release(
     let Some(service) = ServiceView::of(object) else {
         return Ok(());
     };
-    let mut rollout = rollout(reader, object)?;
+    let mut rollout = service.rollout(&plan.view(reader))?;
+    let failures = rollout.failures.remove(&replica);
     if rollout.kept.remove(&replica).is_none() {
+        if failures.is_some() {
+            plan.stage(service.stage_rollout(rollout));
+        }
         return Ok(());
     }
     let moves = moves::moves(reader, object)?;
@@ -588,4 +594,53 @@ pub(in crate::apply) fn forget(plan: &mut Plan, object: Object) {
     if let Some(service) = ServiceView::of(object) {
         plan.stage(service.stage_rollout(ServiceRollout::default()));
     }
+}
+const FAILURE_QUIET: Timestamp = 90;
+const PERSISTENT_FAILURES: u8 = 3;
+
+pub(super) fn note_failure(
+    plan: &mut Plan,
+    reader: &impl Reader,
+    work: PermanentWork,
+) -> StorageResult<()> {
+    let Some(service) = ServiceView::of(work.object) else {
+        return Ok(());
+    };
+    let mut rollout = rollout(reader, work.object)?;
+    let now = maintenance::clock(reader)?.at;
+    let count = rollout
+        .failures
+        .get(&work.replica)
+        .filter(|failures| {
+            failures.node == work.node()
+                && failures.generation == work.generation()
+                && now.saturating_sub(failures.last_at) <= FAILURE_QUIET
+        })
+        .map_or(1, |failures| failures.count.saturating_add(1));
+    rollout.failures.insert(
+        work.replica,
+        RolloutFailure {
+            generation: work.generation(),
+            node: work.node(),
+            count,
+            last_at: now,
+        },
+    );
+    plan.stage(service.stage_rollout(rollout));
+    Ok(())
+}
+
+pub(super) fn keeps_failing(
+    rollout: &ServiceRollout,
+    replica: u16,
+    generation: Version,
+    node: NodeActor,
+    clock: Timestamp,
+) -> bool {
+    rollout.failures.get(&replica).is_some_and(|failures| {
+        failures.node == node
+            && failures.generation == generation
+            && failures.count >= PERSISTENT_FAILURES
+            && clock.saturating_sub(failures.last_at) <= FAILURE_QUIET
+    })
 }
