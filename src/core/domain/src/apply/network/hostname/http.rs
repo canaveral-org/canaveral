@@ -109,7 +109,9 @@ pub(in crate::apply::network) fn project(
             route,
             generation: claim.generation,
         };
-        if claim.state == HostnameState::Withdrawing {
+        if claim.state == HostnameState::Withdrawing
+            || super::super::tunnel::binding_ended(reader, route, node, clock)?
+        {
             if withdrawals.len() < usize::from(MAX_INGRESS_LISTENERS_PER_NODE)
                 && claim.nodes.iter().any(|binding| {
                     binding.node == node && !binding.withdrawn && binding.grant_deadline.is_some()

@@ -3,6 +3,7 @@ use canaverald::ingress::{Clock, Horizon, Platform, Refusal, Report};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod certificates;
+mod tunnel_node;
 use certificates::{Announcement, Fetcher};
 
 /// The controller closed the connection without an answer.
@@ -23,6 +24,12 @@ pub(super) enum Request {
         /// refuses a request that says so.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         serves_https: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        connector_ready: Option<bool>,
+    },
+    TunnelCapability {
+        nonce: Uuid,
+        controller: NodeActor,
     },
     Certificate {
         nonce: Uuid,
@@ -38,6 +45,7 @@ impl Request {
     pub(super) fn nonce(&self) -> Uuid {
         match self {
             Self::Snapshot { nonce, .. }
+            | Self::TunnelCapability { nonce, .. }
             | Self::Certificate { nonce, .. }
             | Self::Withdrawn { nonce, .. } => *nonce,
         }
@@ -56,6 +64,29 @@ pub(super) struct Reply {
     pub mesh_revision: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub certificate: Option<CertificateDelivery>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tunnel_token: Option<TunnelToken>,
+}
+
+/// Authenticated and encrypted node transport carries this one secret only
+/// while the exact connector assignment can still be activated.
+#[derive(Serialize, Deserialize)]
+#[serde(transparent)]
+pub(super) struct TunnelToken(#[serde(with = "tunnel_text")] pub(super) zeroize::Zeroizing<String>);
+
+mod tunnel_text {
+    use serde::{Deserialize, Deserializer, Serializer};
+    use zeroize::Zeroizing;
+
+    pub(super) fn serialize<S: Serializer>(value: &str, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(value)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Zeroizing<String>, D::Error> {
+        String::deserialize(deserializer).map(Zeroizing::new)
+    }
 }
 
 /// The only serializable plaintext key is carried in this mutually
@@ -105,6 +136,7 @@ impl Reply {
             && self.recipient == recipient
             && self.controller == controller
             && self.projection.is_none()
+            && self.tunnel_token.is_none()
             && self.mesh_revision.is_none()
             && self
                 .certificate
@@ -123,6 +155,12 @@ impl Reply {
             && self.recipient == recipient
             && self.controller == controller
             && self.certificate.is_none()
+            && (self.tunnel_token.is_none()
+                || self
+                    .projection
+                    .as_ref()
+                    .and_then(|projection| projection.tunnel.as_ref())
+                    .is_some_and(|grant| grant.connect))
             && self.projection.is_some() == snapshot
             && self.mesh_revision.is_some() == snapshot
             && self.projection.as_ref().is_none_or(|projection| {
@@ -337,6 +375,7 @@ fn pace(projection: &IngressProjection) -> Duration {
         hostname_http,
         hostname_https,
         hostname_upstreams,
+        tunnel,
         version: _,
         node: _,
         revision: _,
@@ -351,7 +390,8 @@ fn pace(projection: &IngressProjection) -> Duration {
         && hostname_challenges.is_empty()
         && hostname_http.is_empty()
         && hostname_https.is_empty()
-        && hostname_upstreams.is_empty();
+        && hostname_upstreams.is_empty()
+        && tunnel.is_none();
     if idle {
         refresh.max(IDLE_REFRESH)
     } else {
@@ -414,41 +454,117 @@ where
     use canaverald::ingress::{Certificates, Engine, HttpWorker};
     // Certificates stay in memory. A restart fetches them again.
     let certificates = Arc::new(Certificates::default());
-    let engine = Engine::spawn_with_https(
-        recipient.actor(),
-        clock.clone(),
-        platform.connector(),
-        Box::new(HttpWorker::new(certificates.clone())),
-    )
+    let tunnel_directory = tunnel_node::directory();
+    let mut tunnels_enabled = tunnel_directory.is_some();
+    let worker = Box::new(HttpWorker::new(certificates.clone()));
+    let engine = match tunnel_directory {
+        Some(directory) => Engine::spawn_with_tunnel(
+            recipient.actor(),
+            clock.clone(),
+            platform.connector(),
+            worker,
+            directory,
+        ),
+        None => Engine::spawn_with_https(
+            recipient.actor(),
+            clock.clone(),
+            platform.connector(),
+            worker,
+        ),
+    }
     .map_err(|_| local("could not start ingress forwarding reactor"))?;
     let mut fetcher = Fetcher::new(certificates);
     let mut announcement = Announcement::default();
     let file = directory.join("ingress-withdrawals.json");
     let (mut journal, mut created) = load_withdrawals(&file, recipient)?;
     let mut capacity_refused = false;
+    let mut connector_health = tunnel_node::ConnectorHealth::default();
+    let mut tunnel_support = tunnel_node::ProtocolSupport::new();
     let mut cadence = Duration::from_millis(INGRESS_FASTEST_REFRESH_MILLIS);
     let mut answered = tokio::time::Instant::now();
     let mut observations = IngressObservations::default();
+    let mut observation_horizon: Option<Horizon> = None;
     loop {
         // Counted from the last answer: a slow gate preparation must not also
         // postpone the refresh that has to replace its short admission window.
         let next = (answered + cadence).max(tokio::time::Instant::now() + SHORTEST_PAUSE);
-        fetcher.run(next, contact).await;
+        if tunnels_enabled {
+            tunnel_support.begin(tokio::time::Instant::now(), contact);
+        }
+        tunnel_support.during(fetcher.run(next, contact)).await;
         flush_withdrawal_acks(&file, &mut journal, contact).await?;
+        if !tunnels_enabled {
+            if let Some(directory) = tunnel_node::directory() {
+                engine
+                    .enable_tunnel(directory)
+                    .await
+                    .map_err(|_| local("ingress forwarding reactor stopped"))?;
+                tunnels_enabled = true;
+            }
+        }
         let Some((boot, sent)) = clock.sample() else {
             continue;
         };
         let serves_https = announcement.made();
+        let connector_ready = if tunnels_enabled && tunnel_support.supported() {
+            let answer = tunnel_node::ready().await;
+            connector_health.observe(tokio::time::Instant::now(), answer)
+        } else {
+            None
+        };
+        // A missed refresh does not change the listeners installed under
+        // the previous grant. Only its expiry or a new report does.
+        let mut reported = if observation_horizon
+            .is_none_or(|horizon| boot == horizon.boot && sent < horizon.lease_deadline_nanos)
+        {
+            observations.clone()
+        } else {
+            IngressObservations::default()
+        };
+        if connector_ready.is_none() {
+            reported.0.remove(&IngressRuntimeState::NoReadyReplica);
+        }
         let request = Request::Snapshot {
             nonce: Uuid::new_v4(),
-            observations: std::mem::take(&mut observations),
+            observations: reported,
             challenge_ack: engine
                 .challenge_acknowledgement()
                 .await
                 .map_err(|_| local("ingress forwarding reactor stopped"))?,
             serves_https,
+            connector_ready,
         };
-        let reply = contact(request).await;
+        let mut extended = connector_ready.is_some();
+        let mut reply = contact(request.clone()).await;
+        if connector_ready.is_some() && matches!(reply, Err(Failure::Local(UNANSWERED))) {
+            // An older control closes the stream on a request containing an
+            // extension. A plain reply from the same capable control says
+            // nothing about its tunnel grants, so keep the previous horizon.
+            if let Request::Snapshot {
+                mut observations,
+                challenge_ack,
+                serves_https,
+                ..
+            } = request
+            {
+                observations.0.remove(&IngressRuntimeState::NoReadyReplica);
+                let plain = contact(Request::Snapshot {
+                    nonce: Uuid::new_v4(),
+                    observations,
+                    challenge_ack,
+                    serves_https,
+                    connector_ready: None,
+                })
+                .await;
+                if plain
+                    .as_ref()
+                    .is_ok_and(|reply| !tunnel_support.supported_by(reply.controller))
+                {
+                    reply = plain;
+                    extended = false;
+                }
+            }
+        }
         answered = tokio::time::Instant::now();
         announcement.answered(serves_https, &reply);
         let reply = match reply {
@@ -458,10 +574,15 @@ where
                 | ErrorCode::InvalidCredentials
                 | ErrorCode::StaleIncarnation,
             )) => {
+                if tunnels_enabled {
+                    tunnel_node::stop().await;
+                }
                 engine
                     .suspend()
                     .await
                     .map_err(|_| local("ingress forwarding reactor stopped"))?;
+                observations = IngressObservations::default();
+                observation_horizon = None;
                 cadence = IDLE_REFRESH;
                 continue;
             }
@@ -471,6 +592,7 @@ where
                 continue;
             }
         };
+        tunnel_support.observed(reply.controller, answered, extended);
         let Some(mut projection) = reply.projection.map(|projection| *projection) else {
             continue;
         };
@@ -480,7 +602,12 @@ where
             projection.hostname_https.clear();
         }
         fetcher.want(&projection.hostname_https);
-        let permits_capacity = canaverald::ingress::descriptor_budget_allows(
+        let allows = if tunnels_enabled {
+            canaverald::ingress::tunnel_descriptor_budget_allows
+        } else {
+            canaverald::ingress::descriptor_budget_allows
+        };
+        let permits_capacity = allows(
             descriptor_limit,
             projection.limits.node_listeners,
             projection.limits.node_connections,
@@ -495,7 +622,15 @@ where
         if capacity_refused {
             projection.limits.node_connections = 0;
         }
-        let Ok(report) = engine.restrict(boot, sent, projection.clone()).await else {
+        let Ok(report) = engine
+            .restrict_with_tunnels(
+                boot,
+                sent,
+                projection.clone(),
+                tunnel_node::origins(&projection),
+            )
+            .await
+        else {
             continue;
         };
         let bound = report.bound;
@@ -512,6 +647,9 @@ where
                 created = true;
             }
         }
+        if tunnels_enabled && (projection.tunnel.is_none() || capacity_refused) {
+            tunnel_node::stop().await;
+        }
         if capacity_refused {
             let tcp = projection.publications.iter().map(|row| row.generation);
             let hostnames = projection.hostname_https.iter();
@@ -519,6 +657,7 @@ where
                 complete_observations(tcp.chain(hostnames.map(|row| row.listener.generation)).map(
                     |generation| (generation, IngressRuntimeState::DescriptorLimitInsufficient),
                 ));
+            observation_horizon = None;
             continue;
         }
         let Some(grant) = probe(reply.controller.node_id).await else {
@@ -538,18 +677,56 @@ where
         };
         projection.publications.retain(held);
         projection.hostname_upstreams.retain(held);
+        if let Some(tunnel) = &mut projection.tunnel {
+            tunnel.origins.retain(|origin| held(&origin.upstream));
+        }
         // Platform preparation can block without extending the old engine horizon.
         let Ok(mut prepared) = platform.prepare(&projection, horizon, &bound).await else {
             continue;
         };
         let address_in_use = std::mem::take(&mut prepared.address_in_use);
+        let origins = tunnel_node::origins(&projection);
+        let token = reply.tunnel_token;
+        let connector = projection
+            .tunnel
+            .as_ref()
+            .filter(|grant| grant.connect)
+            .map(|grant| {
+                let expected = grant
+                    .origins
+                    .iter()
+                    .map(|origin| IngressRetirement {
+                        route: origin.upstream.route,
+                        generation: origin.upstream.generation,
+                    })
+                    .collect::<Vec<_>>();
+                (
+                    (
+                        grant.intent,
+                        grant.token_revision,
+                        grant.until,
+                        projection.clock,
+                    ),
+                    expected,
+                )
+            });
         let Ok(report) = engine
-            .reconcile_prepared(horizon, projection, prepared)
+            .reconcile_with_tunnels(horizon, projection, prepared, origins)
             .await
         else {
             continue;
         };
+        if let (Some((scope, expected)), Some(token)) = (connector, token) {
+            if tunnel_node::any_origin_listening(&report, &expected) {
+                tunnel_node::renew(horizon, Some(scope), Some(token)).await;
+            } else {
+                tunnel_node::stop().await;
+            }
+        } else if tunnels_enabled {
+            tunnel_node::stop().await;
+        }
         observations = listener_observations(report, address_in_use);
+        observation_horizon = Some(horizon);
     }
 }
 
@@ -702,6 +879,7 @@ mod tests {
                 observations: listener_observations(report, BTreeSet::new()),
                 challenge_ack: Some(u64::MAX),
                 serves_https: false,
+                connector_ready: None,
             },
         };
         let frame = serde_json::to_vec(&request).unwrap();
@@ -716,6 +894,7 @@ mod tests {
                     observations: IngressObservations(states),
                     challenge_ack: Some(u64::MAX),
                     serves_https: false,
+                    connector_ready: None,
                     ..
                 },
         } = serde_json::from_slice(&frame).unwrap()
@@ -1023,6 +1202,7 @@ mod tests {
                 hostname_http: Vec::new(),
                 hostname_https: Vec::new(),
                 hostname_upstreams: Vec::new(),
+                tunnel: None,
             };
             let reply = |nonce, position, projection| Reply {
                 nonce,
@@ -1031,6 +1211,7 @@ mod tests {
                 projection: Some(Box::new(projection)),
                 mesh_revision: Some(position),
                 certificate: None,
+                tunnel_token: None,
             };
             assert!(respond
                 .send(reply(request.nonce(), 11, projection.clone()))
@@ -1100,6 +1281,7 @@ mod tests {
                     recipient,
                     controller: recipient.actor(),
                     certificate: None,
+                    tunnel_token: None,
                     mesh_revision: Some(12),
                     projection: Some(Box::new(IngressProjection {
                         revision,
@@ -1137,6 +1319,7 @@ mod tests {
             hostname_http: Vec::new(),
             hostname_https: Vec::new(),
             hostname_upstreams: Vec::new(),
+            tunnel: None,
         }
     }
 
@@ -1162,6 +1345,24 @@ mod tests {
             }],
             ..publishes_nothing()
         }
+    }
+
+    #[test]
+    fn an_assigned_tunnel_keeps_the_normal_ingress_refresh_cadence() {
+        let projection = IngressProjection {
+            tunnel: Some(canaveral_domain::tunnel::TunnelNodeGrant {
+                token_revision: 1,
+                intent: Uuid::from_u128(1),
+                until: 30,
+                origins: Vec::new(),
+                connect: false,
+            }),
+            ..publishes_nothing()
+        };
+        assert_eq!(
+            pace(&projection),
+            Duration::from_millis(projection.limits.refresh_interval_millis())
+        );
     }
 
     #[tokio::test]
@@ -1213,6 +1414,7 @@ mod tests {
             observations: IngressObservations::default(),
             challenge_ack: None,
             serves_https: false,
+            connector_ready: None,
         };
         let invalid_frames: &[(&[u8], &str)] = &[
             (b"", "could not read ingress reply length"),
@@ -1246,6 +1448,7 @@ mod tests {
             recipient: subject,
             controller,
             certificate: None,
+            tunnel_token: None,
             mesh_revision: Some(12),
             projection: Some(Box::new(IngressProjection {
                 version: INGRESS_PROJECTION_VERSION,
@@ -1262,6 +1465,7 @@ mod tests {
                 hostname_http: Vec::new(),
                 hostname_https: Vec::new(),
                 hostname_upstreams: Vec::new(),
+                tunnel: None,
             })),
         };
         assert!(reply.matches(nonce, subject, controller, true));
@@ -1299,6 +1503,7 @@ mod tests {
                 observations: IngressObservations::default(),
                 challenge_ack: None,
                 serves_https: false,
+                connector_ready: None,
             },
         })
         .unwrap();

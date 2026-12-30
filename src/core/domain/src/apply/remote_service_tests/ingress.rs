@@ -23,6 +23,7 @@ fn projected(
                 observations,
                 challenge_ack: None,
                 serves_https: false,
+                connector_ready: None,
             },
         ),
     );
@@ -260,6 +261,7 @@ fn ingress_projection_pins_named_ready_backends_and_waits_for_share_expiry() {
                     observations: IngressObservations::default(),
                     challenge_ack: None,
                     serves_https: false,
+                    connector_ready: None,
                 }
             )
         ),

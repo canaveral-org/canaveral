@@ -20,6 +20,9 @@ use std::sync::{
     Arc, Mutex,
 };
 
+#[path = "tunnel_integration.rs"]
+mod tunnel_integration;
+
 const AT: Timestamp = 100;
 const TEST_SEED: u64 = 241;
 
@@ -193,6 +196,8 @@ struct Fixture {
     route: Object,
     generation: u64,
     node: NodeActor,
+    operator: Actor,
+    operator_token: Zeroizing<String>,
     owner: Actor,
     dns: Dns,
     wrapping: WrappingKey,
@@ -289,9 +294,8 @@ impl Fixture {
             .await,
             Applied::Resource(_)
         ));
-        let verifier = CredentialKind::Session
-            .verifier(&CredentialKind::Session.generate().unwrap())
-            .unwrap();
+        let operator_token = Zeroizing::new(CredentialKind::Session.generate().unwrap());
+        let verifier = CredentialKind::Session.verifier(&operator_token).unwrap();
         assert!(matches!(
             write(
                 &store,
@@ -461,6 +465,8 @@ impl Fixture {
             store,
             identity,
             node,
+            operator,
+            operator_token,
             route,
             generation,
             owner,
@@ -603,6 +609,7 @@ impl Fixture {
                 observations: canaveral_domain::IngressObservations::default(),
                 challenge_ack,
                 serves_https: false,
+                connector_ready: None,
             },
         )
         .await

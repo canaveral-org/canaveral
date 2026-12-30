@@ -1716,7 +1716,7 @@ impl SqliteStore {
         let Some(cluster) = self.replication.as_ref() else {
             return Ok(false);
         };
-        super::timeout(cluster, cluster.qualify_automatic_renewal(authority, false)).await
+        super::timeout(cluster, cluster.shared_automatic_renewal(authority)).await
     }
 
     /// Read this replica's durable pin without Raft traffic or a clock sample.

@@ -81,6 +81,7 @@ pub(super) async fn reply(
             observations,
             challenge_ack,
             serves_https,
+            connector_ready,
             ..
         } => {
             if !store.ephemeral_clock_available().await.unwrap_or(false) {
@@ -98,6 +99,7 @@ pub(super) async fn reply(
                         observations,
                         challenge_ack,
                         serves_https,
+                        connector_ready,
                     },
                 }))
                 .await
@@ -115,6 +117,7 @@ pub(super) async fn reply(
             }
             (Some(projection), Some(index))
         }
+        ingress::Request::TunnelCapability { .. } => (None, None),
         ingress::Request::Certificate { listener, .. } => {
             if !store.ephemeral_clock_available().await.unwrap_or(false) {
                 return Err(Failure::Api(ErrorCode::ServiceClockUnavailable));
@@ -185,6 +188,14 @@ pub(super) async fn reply(
             (None, None)
         }
     };
+    let tunnel_token = match projection
+        .as_ref()
+        .and_then(|projection| projection.tunnel.as_ref())
+        .filter(|grant| grant.connect)
+    {
+        Some(grant) => deliver_token(store, services.wrapping_key_file, node, grant).await,
+        None => None,
+    };
     Ok(ingress::Reply {
         nonce,
         recipient: subject,
@@ -192,7 +203,69 @@ pub(super) async fn reply(
         mesh_revision,
         projection,
         certificate,
+        tunnel_token,
     })
+}
+
+async fn deliver_token(
+    store: &SqliteStore,
+    file: &std::path::Path,
+    recipient: NodeActor,
+    grant: &canaveral_domain::tunnel::TunnelNodeGrant,
+) -> Option<ingress::TunnelToken> {
+    use canaveral_domain::tunnel::TunnelQuery;
+    let read = |kind| {
+        store.read(Query {
+            actor: Actor::Internal,
+            at: 0,
+            kind,
+        })
+    };
+    let View::TunnelState(row) = read(QueryKind::Tunnel(TunnelQuery::Work))
+        .await
+        .ok()?
+        .ok()?
+        .value
+    else {
+        return None;
+    };
+    let View::Clock(clock) = read(QueryKind::Clock).await.ok()?.ok()?.value else {
+        return None;
+    };
+    let View::TunnelCandidates(candidates) = read(QueryKind::Tunnel(TunnelQuery::Candidates))
+        .await
+        .ok()?
+        .ok()?
+        .value
+    else {
+        return None;
+    };
+    if !row.can_deliver_token(recipient)
+        || !candidates.contains(&recipient)
+        || !row.origins_listening(recipient, clock)
+        || clock >= grant.until
+        || !row
+            .connectors
+            .iter()
+            .any(|entry| entry.node == recipient && !entry.stopping && grant.until <= entry.until)
+    {
+        return None;
+    }
+    let handle = row.tunnel.filter(|handle| {
+        handle.intent == grant.intent && handle.token_revision == grant.token_revision
+    })?;
+    let wrapping = private_file::hostname_wrapping_key(file).ok()?;
+    let wrapping = wrapping.check(store).await.ok()?;
+    let mut bytes = wrapping
+        .open_tunnel_secret(handle.intent, true, &handle.token?)
+        .ok()?;
+    match String::from_utf8(std::mem::take(&mut *bytes)) {
+        Ok(token) => Some(ingress::TunnelToken(zeroize::Zeroizing::new(token))),
+        Err(error) => {
+            let _bytes = zeroize::Zeroizing::new(error.into_bytes());
+            None
+        }
+    }
 }
 
 #[cfg(test)]

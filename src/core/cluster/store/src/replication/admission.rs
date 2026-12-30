@@ -223,6 +223,7 @@ mod tests {
             | "set_ingress_permission"
             | "publish_ingress"
             | "withdraw_ingress"
+            | "tunnel"
             | "discard_volume_copy"
             | "accept_setup"
             | "cancel_ephemeral"
@@ -549,7 +550,7 @@ mod tests {
         let learner = peer(3, 1);
         let commands = fixtures();
         let kinds: BTreeSet<_> = commands.iter().map(|(kind, _)| kind.as_str()).collect();
-        assert_eq!(kinds.len(), 161, "the fixture names every mutation kind");
+        assert_eq!(kinds.len(), 162, "the fixture names every mutation kind");
         for (kind, command) in &commands {
             let Command::V2(envelope) = command;
             let control_only = matches!(
@@ -559,7 +560,15 @@ mod tests {
                     ..
                 }
             );
-            let rule = if control_only { None } else { table(kind) };
+            let leader_only_tunnel = matches!(
+                &envelope.mutation,
+                Mutation::Tunnel { command } if command.internal()
+            );
+            let rule = if control_only || leader_only_tunnel {
+                None
+            } else {
+                table(kind)
+            };
             // The originator's own command follows the table.
             assert_eq!(
                 requirement(&from(command, voter), voter),

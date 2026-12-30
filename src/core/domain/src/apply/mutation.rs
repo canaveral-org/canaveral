@@ -183,7 +183,7 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
             std::slice::from_ref(node_id),
         ),
         // Network describes these through `network::access` above.
-        ClaimHostname { .. } | VerifyHostname { .. } | WithdrawHostname { .. } => {
+        Tunnel { .. } | ClaimHostname { .. } | VerifyHostname { .. } | WithdrawHostname { .. } => {
             return Err(StoreError::Corrupt.into())
         }
         AuthorizeHostnameServing { route, .. } => {

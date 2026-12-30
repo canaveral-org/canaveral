@@ -84,14 +84,14 @@ async fn change_bounds(store: &SqliteStore) -> (Cursor, Cursor) {
 
 #[test]
 fn golden_formats_are_the_first_release_formats() {
-    assert_eq!(crate::format::SCHEMA_VERSION, SCHEMA + 48);
+    assert_eq!(crate::format::SCHEMA_VERSION, SCHEMA + 49);
     assert_eq!(crate::format::RAFT_FORMAT, RAFT);
-    assert_eq!(crate::format::SNAPSHOT_FORMAT, "CNVSNP86");
+    assert_eq!(crate::format::SNAPSHOT_FORMAT, "CNVSNP87");
     assert_eq!(crate::format::FRAME_MAGIC, b"CNVV");
-    assert_eq!(crate::format::ALPN, b"canaveral-store/74");
+    assert_eq!(crate::format::ALPN, b"canaveral-store/75");
     assert_eq!(
         crate::format::VM_DISPATCH_ALPN,
-        b"canaveral-store/74-vm-dispatch"
+        b"canaveral-store/75-vm-dispatch"
     );
 }
 
@@ -433,6 +433,75 @@ async fn schema_upgrade_reseals_the_first_release_snapshot() {
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
         assert_eq!(version, crate::format::SCHEMA_VERSION);
+    }
+}
+
+#[tokio::test]
+async fn tunnel_upgrade_reseals_both_predecessor_databases() {
+    // Both SQLite files were written by their own revisions with
+    // first_release_store, followed by snapshot::build and a clean shutdown.
+    // Version 97: 0509f3ae07e2dd6bb14c28755f42404dc7c3f925.
+    // Version 98: 626edbb75e6cc4f6db22a3b68d03b705958df468.
+    for (name, schema, magic) in [
+        (
+            "before-service-rollouts.sqlite",
+            crate::format::before_service_rollouts::SCHEMA_VERSION,
+            crate::format::before_service_rollouts::SNAPSHOT_FORMAT,
+        ),
+        (
+            "before-tunnels.sqlite",
+            crate::format::before_tunnels::SCHEMA_VERSION,
+            crate::format::before_tunnels::SNAPSHOT_FORMAT,
+        ),
+    ] {
+        let directory = tempdir().unwrap();
+        let path = directory.path().join("store.db");
+        fs::copy(golden(name), &path).unwrap();
+        let version = |db: &rusqlite::Connection| {
+            db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
+                .unwrap()
+        };
+        let read_image = |db: &rusqlite::Connection| {
+            let mut chunks = db
+                .prepare("SELECT data FROM snapshot_chunks ORDER BY position")
+                .unwrap();
+            let mut image = Vec::new();
+            for chunk in chunks
+                .query_map([], |row| row.get::<_, Vec<u8>>(0))
+                .unwrap()
+            {
+                image.extend(chunk.unwrap());
+            }
+            image
+        };
+
+        let original = rusqlite::Connection::open(&path).unwrap();
+        assert_eq!(version(&original), schema);
+        let original_image = read_image(&original);
+        assert!(original_image.starts_with(magic.as_bytes()));
+        drop(original);
+
+        let store = SqliteStore::open(&path, options()).await.unwrap();
+        let mut current = snapshot::current(&store.database).await.unwrap().unwrap();
+        snapshot::validate(
+            &mut current.snapshot,
+            store.marker(),
+            SnapshotLimits::default(),
+        )
+        .unwrap_or_else(|error| panic!("snapshot from schema {schema}: {error}"));
+        assert_eq!(
+            read_first_release_state(&store).await,
+            load_transcript().state
+        );
+        store.shutdown().await.unwrap();
+
+        let migrated = rusqlite::Connection::open(&path).unwrap();
+        assert_eq!(version(&migrated), crate::format::SCHEMA_VERSION);
+        let mut body = original_image[..original_image.len() - 16].to_vec();
+        body[..8].copy_from_slice(crate::format::SNAPSHOT_FORMAT.as_bytes());
+        let mut expected = Vec::new();
+        sealed(&body).read_to_end(&mut expected).unwrap();
+        assert_eq!(read_image(&migrated), expected, "schema {schema}");
     }
 }
 
