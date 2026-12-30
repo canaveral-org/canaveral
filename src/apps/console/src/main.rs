@@ -18,12 +18,13 @@ fn main() {
 #[cfg(target_arch = "wasm32")]
 fn main() {}
 
-/// Starts the same Console Shell on GPUI's single-window browser platform.
+/// Starts the same Console Shell on GPUI's single-window browser platform, and
+/// calls `opened` once it shows, or with the reason why it cannot.
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen]
-pub fn start(fonts: Vec<js_sys::Uint8Array>) {
+pub fn start(fonts: Vec<js_sys::Uint8Array>, opened: js_sys::Function) {
     use canaveral_console::{api::Connection, kit, shell::Shell, window_options};
-    use gpui_kit::TaskExt as _;
+    use wasm_bindgen::JsValue;
 
     gpui_kit::platform::web_init();
     let address = web_sys::window()
@@ -37,6 +38,14 @@ pub fn start(fonts: Vec<js_sys::Uint8Array>) {
                 .expect("the page brings fonts that can be read");
             canaveral_console::init(Connection::browser(address), cx)
                 .expect("Console canvas kinds are registered");
-            gpui_kit::open_window(window_options(), cx, Shell::build).detach_and_log_err(cx);
+            let window = gpui_kit::open_window(window_options(), cx, Shell::build);
+            cx.spawn(async move |_| {
+                let problem = match window.await {
+                    Ok(_) => JsValue::NULL,
+                    Err(error) => format!("{error:#}").into(),
+                };
+                let _ = opened.call1(&JsValue::NULL, &problem);
+            })
+            .detach();
         });
 }

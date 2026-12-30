@@ -13,7 +13,7 @@ const USAGE = `Usage: node tools/release/cli.mjs <command>
   version <tag or version> [--matches-workspace]
   version --workspace
   describe --build <directory> --target <os-arch>
-  package --builds <directory> --output <new directory> --version <version> --commit <sha> --run <identifier> [--allow-test-data]
+  package --builds <directory> --output <new directory> --version <version> --commit <sha> --run <identifier> (--console-web <directory> | --allow-test-data)
   verify --assets <directory> [--version <version>] [--commit <sha>] [--allow-test-data]
   notes --from <revision> --to <revision> [--version <version> [--candidate <candidate.json>]] [--output <file>]
   gate --previous <release.json> --next <release.json> --notes <file> [--previous-tag <tag>]
@@ -50,10 +50,10 @@ const commands = {
     return JSON.stringify(describeBuild({ directory: resolve(build), target, commit: cleanCommit() }), null, 2);
   },
   package(args) {
-    const values = options(args, ['builds', 'output', 'version', 'commit', 'run'], [], ['allow-test-data']);
+    const values = options(args, ['builds', 'output', 'version', 'commit', 'run'], ['console-web'], ['allow-test-data']);
     // The SBOM, licences and notices come from this checkout.
     if (cleanCommit() !== values.commit) throw new Error(`Check out ${values.commit} to package it.`);
-    const release = packageRelease({ builds: resolve(values.builds), output: resolve(values.output), version: values.version, commit: values.commit, candidateRun: values.run, allowTestData: values['allow-test-data'], root: ROOT });
+    const release = packageRelease({ builds: resolve(values.builds), output: resolve(values.output), version: values.version, commit: values.commit, candidateRun: values.run, page: values['console-web'] && resolve(values['console-web']), allowTestData: values['allow-test-data'], root: ROOT });
     return `Packaged release ${release.version} for ${release.targets.length} targets.`;
   },
   verify(args) {

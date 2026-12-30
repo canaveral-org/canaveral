@@ -14,29 +14,12 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs, promisify } from 'node:util';
 import { gzipSync, inflateSync } from 'node:zlib';
-import { STD_NOTICES } from './assets.mjs';
 import { ASSETS, CONSOLE, EXECUTABLE, notices } from './console-app.mjs';
+import { FILES } from './console-page.mjs';
 import { ROOT } from './package.mjs';
 
 const TRIPLE = 'wasm32-unknown-unknown';
 export const WEB = join(CONSOLE, 'web');
-/** What the page consists of, beside `index.html`. */
-export const FILES = [
-  'IBMPlexMono-Regular.ttf',
-  'IBMPlexSans-Medium.ttf',
-  'IBMPlexSans-Regular.ttf',
-  'IBMPlexSans-SemiBold.ttf',
-  'LICENSE.txt',
-  'PLEX_LICENSE.txt',
-  STD_NOTICES,
-  'THIRD_PARTY_LICENSES.txt',
-  'THIRD_PARTY_NOTICES.md',
-  'console.js',
-  'console_bg.wasm',
-  'icon.svg',
-  'start.js',
-  'style.css',
-].sort();
 
 const USAGE = `Usage: node tools/release/console-web.mjs build --output <new directory>
        node tools/release/console-web.mjs check --daemon <canaverald> --browser <Chrome or Chromium>`;

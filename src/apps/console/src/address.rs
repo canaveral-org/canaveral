@@ -28,15 +28,27 @@ pub fn replace(route: Route) {
     set(route, true);
 }
 
+/// How many entries of the Console come before this one in the tab. None for a
+/// link that was just opened, which has only other pages before it.
+fn depth() -> Option<f64> {
+    window().history().ok()?.state().ok()?.as_f64()
+}
+
+/// Whether the browser's Back stays in the Console.
+pub fn has_before() -> bool {
+    depth().is_some_and(|depth| depth > 0.)
+}
+
 fn set(route: Route, replace: bool) {
     let address = format!("#/{}", route.address());
+    let depth = depth().unwrap_or(0.);
     // A browser can refuse, such as after very many. The address is then old,
     // and the Console works on.
     let _ = window().history().and_then(|history| {
         if replace {
-            history.replace_state_with_url(&JsValue::NULL, "", Some(&address))
+            history.replace_state_with_url(&JsValue::from_f64(depth), "", Some(&address))
         } else {
-            history.push_state_with_url(&JsValue::NULL, "", Some(&address))
+            history.push_state_with_url(&JsValue::from_f64(depth + 1.), "", Some(&address))
         }
     });
 }

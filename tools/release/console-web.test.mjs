@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { gunzipSync } from 'node:zlib';
-import { FILES, WEB, assemble, isOpen, lockedVersion, unpackFont } from './console-web.mjs';
+import { FILES, checkCarried, fontsOf, readPage } from './console-page.mjs';
+import { WEB, assemble, isOpen, lockedVersion, unpackFont } from './console-web.mjs';
+import { ROOT } from './package.mjs';
 
 const page = change => Object.fromEntries(FILES.map(name => [name, Buffer.from(name === change ? 'changed' : name)]));
 const temporary = t => {
@@ -36,6 +38,36 @@ test('the fonts of the browser Console unpack to whole TrueType fonts', () => {
   assert.throws(() => unpackFont(Buffer.from('OTTO')), /not a WOFF/);
 });
 
+/** Whether the font draws a character of the first Unicode plane, by its table of format 4. */
+function draws(font, code) {
+  const tables = Array.from({ length: font.readUInt16BE(4) }, (_, index) => 12 + 16 * index);
+  const cmap = font.readUInt32BE(tables.find(at => font.toString('latin1', at, at + 4) === 'cmap') + 8);
+  const at = Array.from({ length: font.readUInt16BE(cmap + 2) }, (_, index) => cmap + font.readUInt32BE(cmap + 8 + 8 * index)).find(entry => font.readUInt16BE(entry) === 4);
+  const twice = font.readUInt16BE(at + 6), field = (list, index) => at + 14 + list * twice + (list ? 2 : 0) + 2 * index;
+  for (let index = 0; index < twice / 2; index++) {
+    if (font.readUInt16BE(field(0, index)) < code) continue;
+    const start = font.readUInt16BE(field(1, index));
+    if (start > code) return false;
+    const range = font.readUInt16BE(field(3, index)), delta = font.readUInt16BE(field(2, index));
+    const glyph = range ? font.readUInt16BE(field(3, index) + range + 2 * (code - start)) : code;
+    return Boolean(glyph && (glyph + delta) & 0xffff);
+  }
+  return false;
+}
+
+test('the fonts of the browser Console have every sign in its texts', () => {
+  const source = join(WEB, '../src'), texts = readdirSync(source, { recursive: true }).filter(name => /(^|\/)text(\.rs$|\/)/.test(name) && name.endsWith('.rs'));
+  assert.ok(texts.length > 10);
+  // The desktop app alone shows this one.
+  const signs = new Set(texts.flatMap(name => [...readFileSync(join(source, name), 'utf8').replace(/^pub const FIND_MAC: .*$/m, '')]).filter(sign => sign > '~'));
+  assert.ok(signs.has('…'));
+  for (const name of readdirSync(join(WEB, 'fonts')).filter(name => name.endsWith('.woff'))) {
+    const font = unpackFont(readFileSync(join(WEB, 'fonts', name)));
+    assert.ok(draws(font, 'K'.codePointAt(0)) && !draws(font, '⌘'.codePointAt(0)), name);
+    assert.deepEqual([...signs].filter(sign => !draws(font, sign.codePointAt(0))), [], name);
+  }
+});
+
 test('the browser Console keeps its files in a folder named after them', t => {
   const root = temporary(t), index = '<script src="{{assets}}/start.js"></script><link href="{{assets}}/style.css">';
   const read = (directory, name) => gunzipSync(readFileSync(join(root, directory, `${name}.gz`))).toString();
@@ -49,6 +81,29 @@ test('the browser Console keeps its files in a folder named after them', t => {
 
   const { 'console.js': _, ...incomplete } = page();
   assert.throws(() => assemble(join(root, 'bad'), incomplete, index), /The page has/);
+});
+
+test('a daemon carries the whole browser Console or is refused', t => {
+  const root = temporary(t), directory = join(root, 'page');
+  const { assets } = assemble(directory, page(), 'index');
+  const read = readPage(directory), binary = Buffer.concat([Buffer.from('start'), ...read.values(), Buffer.from('end')]);
+  assert.deepEqual([...read.keys()], [...FILES, 'index.html']);
+  checkCarried(binary, read, 'linux-x86_64');
+  assert.throws(() => checkCarried(Buffer.from('an API only'), read, 'linux-x86_64'), /linux-x86_64 canaverald does not carry IBMPlexMono-Regular\.ttf/);
+  const other = Buffer.from(binary);
+  other[binary.indexOf(read.get('console_bg.wasm')) + 12] ^= 1;
+  assert.throws(() => checkCarried(other, read, 'macos-arm64'), /does not carry console_bg\.wasm/);
+  assert.deepEqual([...fontsOf(read)].map(([name, bytes]) => [name, bytes.toString()]), FILES.filter(name => name.endsWith('.ttf')).map(name => [name, name]));
+
+  writeFileSync(join(directory, 'other.gz'), '');
+  assert.throws(() => readPage(directory), /no whole page of the Console/);
+  rmSync(join(directory, 'other.gz'));
+  rmSync(join(directory, assets, 'console_bg.wasm.gz'));
+  assert.throws(() => readPage(directory), /no whole page of the Console/);
+  // The build script of the daemon knows the same files.
+  const script = readFileSync(join(ROOT, 'src/apps/daemon/build.rs'), 'utf8');
+  const known = /const ASSETS: \[&str; \d+\] = \[([^\]]*)\]/.exec(script)[1];
+  assert.deepEqual([...known.matchAll(/"([^"]+)"/g)].map(match => match[1]), FILES);
 });
 
 test('the page of the browser Console runs nothing of its own inline', () => {

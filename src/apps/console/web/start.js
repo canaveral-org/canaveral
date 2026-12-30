@@ -70,14 +70,14 @@ try {
     stop('This browser cannot draw the Console. Turn on hardware acceleration in its settings, or use another browser.');
   } else {
     const [fonts] = await Promise.all([Promise.all(FONTS.map(font)), initialize({ module_or_path: here('console_bg.wasm') })]);
-    // The window adds its canvas once the graphics are ready.
-    const drawn = new MutationObserver(() => {
-      if (!document.querySelector('canvas')) return;
-      drawn.disconnect();
-      if (!stopped) notice.hidden = true;
+    start(fonts, problem => {
+      if (problem) {
+        console.error(problem);
+        stop('This browser could not start the graphics of the Console. Reload, or use another browser.');
+      } else if (!stopped) {
+        notice.hidden = true;
+      }
     });
-    drawn.observe(document.body, { childList: true });
-    start(fonts);
   }
 } catch (error) {
   console.error(error);

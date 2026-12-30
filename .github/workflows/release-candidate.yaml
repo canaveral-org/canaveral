@@ -221,13 +221,17 @@ jobs:
         with:
           pattern: build-*
           path: target/downloads
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: console-web
+          path: target/console-web
       - name: Package and verify the candidate
         run: |
           mkdir -p target/builds
           for directory in target/downloads/build-*; do
             mv "$directory" "target/builds/${directory#target/downloads/build-}"
           done
-          node tools/release/cli.mjs package --builds target/builds --output target/assets \
+          node tools/release/cli.mjs package --builds target/builds --console-web target/console-web --output target/assets \
             --version "$VERSION" --commit "$GITHUB_SHA" --run "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           node tools/release/cli.mjs verify --assets target/assets --version "$VERSION" --commit "$GITHUB_SHA"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

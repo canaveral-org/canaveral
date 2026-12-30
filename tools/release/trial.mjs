@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { unpack } from './archive.mjs';
 import { TARGETS, archiveName, archiveRoot } from './assets.mjs';
+import { FILES } from './console-page.mjs';
 import { parseStateFormat, verifyRelease } from './package.mjs';
 import { compareVersions } from './version.mjs';
 
@@ -253,12 +254,14 @@ export async function runTrial({
       const get = async path => {
         const response = await fetch(new URL(path, API).href, { method: 'GET', headers: { accept: '*/*' } });
         if (response.status !== 200) throw new Error(`GET ${path} answered ${response.status}, not 200.`);
-        return response.text();
+        const text = await response.text();
+        if (!text) throw new Error(`GET ${path} answered nothing.`);
+        return text;
       };
-      const script = /<script type="module" src="(\/assets\/[0-9a-f]+\/start\.js)">/.exec(await get('/'))?.[1];
-      if (!script) throw new Error('The daemon serves a page that does not start the Console.');
-      await get(script);
-      return { script };
+      const assets = /<script type="module" src="(\/assets\/[0-9a-f]+\/)start\.js">/.exec(await get('/'))?.[1];
+      if (!assets) throw new Error('The daemon serves a page that does not start the Console.');
+      for (const name of FILES) await get(assets + name);
+      return { assets, files: FILES.length };
     });
   } finally {
     await step('uninstall', async () => {

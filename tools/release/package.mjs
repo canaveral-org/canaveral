@@ -8,11 +8,12 @@ import { fileURLToPath } from 'node:url';
 import { pack, unpack } from './archive.mjs';
 import { BINARIES, DETACHED_ASSETS, EXTRA_ASSETS, RECORD, STD_NOTICES, SUMS, TARGETS, archiveName, archiveRoot, coveredAssets, sbomName } from './assets.mjs';
 import { carrying, dependencyClosure } from './cargo.mjs';
+import { checkCarried, fontsOf, readPage } from './console-page.mjs';
 import { createLicenses } from './licenses.mjs';
 import { createSbom } from './sbom.mjs';
 import { checkFinalSigning, developerIdAuthority, machoSignature, runCommand } from './signing.mjs';
 import { check } from './schema.mjs';
-import { rustStdNotices } from './toolchain.mjs';
+import { rustStdNotices, toolchainChannel } from './toolchain.mjs';
 import { parseVersion } from './version.mjs';
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -265,10 +266,13 @@ const shippedClosure = (root, target) => carrying(dependencyClosure(root, target
  * Build the complete release directory. `builds` holds one directory per
  * target with the binaries and their build.json. Each input is read once, so
  * the recorded digests are those of the packed bytes. `stdNotices` returns
- * the standard library notices of the pinned Rust toolchain.
+ * the standard library notices of the pinned Rust toolchain. `page` is the
+ * directory of the Console for a browser, which every canaverald must carry.
  */
-export function packageRelease({ builds, output, version, commit, candidateRun, allowTestData = false, root = ROOT, extras = EXTRA_ASSETS, closureOf = target => shippedClosure(root, target), stdNotices = () => rustStdNotices(root) }) {
+export function packageRelease({ builds, output, version, commit, candidateRun, page, allowTestData = false, root = ROOT, extras = EXTRA_ASSETS, closureOf = target => shippedClosure(root, target), stdNotices = () => rustStdNotices(root) }) {
   parseVersion(version);
+  const carriedPage = page && readPage(page);
+  const fonts = carriedPage ? [...fontsOf(carriedPage)].map(([name, bytes]) => ({ name, sha256: describeFile(name, bytes).sha256 })) : [];
   const license = readRegular(join(root, 'LICENSE'));
   const notices = Buffer.concat([readRegular(join(root, 'THIRD_PARTY_NOTICES.md')), Buffer.from('\n'), readRegular(join(root, CONSOLE, 'THIRD_PARTY_NOTICES.md'))]);
   const std = stdNotices();
@@ -281,6 +285,8 @@ export function packageRelease({ builds, output, version, commit, candidateRun, 
       if (!allowTestData) throw new Error(`The ${target} build is test data.`);
       release.test_data = true;
     }
+    if (!carriedPage && !record.test_data) throw new Error('Name the page of the Console that every canaverald carries.');
+    if (carriedPage) checkCarried(files.find(file => file.name === 'canaverald').bytes, carriedPage, target);
     const closure = closureOf(target), prefix = archiveRoot(version, target) + '/';
     const archive = pack([
       ...files.map(({ name, bytes }) => ({ name: prefix + name, mode: 0o755, bytes })),
@@ -289,7 +295,7 @@ export function packageRelease({ builds, output, version, commit, candidateRun, 
       { name: prefix + 'THIRD_PARTY_LICENSES.txt', mode: 0o644, bytes: createLicenses(closure, notices.toString('utf8')) },
       { name: prefix + 'THIRD_PARTY_NOTICES.md', mode: 0o644, bytes: notices },
     ]);
-    const sbom = createSbom({ name: archiveRoot(version, target), version, binaries: record.binaries, closure, std: stdRecord });
+    const sbom = createSbom({ name: archiveRoot(version, target), version, binaries: record.binaries, closure, std: stdRecord, ...(closure.carried ? { page: { std: { version: toolchainChannel(readFileSync(join(root, CONSOLE, 'rust-toolchain.toml'), 'utf8')), notices: { name: STD_NOTICES } }, fonts } } : {}) });
     assets.set(archiveName(version, target), archive).set(sbomName(version, target), sbom);
     release.targets.push({
       os, arch,

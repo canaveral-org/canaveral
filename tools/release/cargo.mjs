@@ -68,7 +68,7 @@ export function carrying(closure, binary, carried) {
     else packages.set(key, item);
   }
   for (const root of Object.values(carried.roots)) packages.get(closure.roots[binary]).dependencies.add(root);
-  return { roots: closure.roots, packages: new Map([...packages].sort(([a], [b]) => a < b ? -1 : 1)) };
+  return { roots: closure.roots, carried: Object.values(carried.roots), packages: new Map([...packages].sort(([a], [b]) => a < b ? -1 : 1)) };
 }
 
 /** Ask Cargo for one target's closure: a release target, or a triple that has no archive of its own. Build scripts and procedural macros run at build time and are left out. `binaries` maps each binary to its package in the workspace at `root`. */

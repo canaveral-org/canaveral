@@ -6,6 +6,8 @@
 
 use std::path::Path;
 
+use wasm_bindgen::{closure::Closure, JsCast as _};
+
 /// Other programs may one day use the same address.
 const PREFIX: &str = "canaveral/";
 
@@ -31,6 +33,25 @@ pub fn remove(name: &Path) {
     if let (Some(storage), Some(key)) = (storage(), key(name)) {
         let _ = storage.remove_item(&key);
     }
+}
+
+/// Loads the page anew once another tab changes what is kept by this name.
+pub fn reload_after_change(name: &'static str) {
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let page = window.clone();
+    let changed =
+        Closure::<dyn FnMut(web_sys::StorageEvent)>::new(move |event: web_sys::StorageEvent| {
+            // Without a name, everything was removed at once.
+            let changed = event.key();
+            if changed.is_none() || changed == key(name.as_ref()) {
+                let _ = page.location().reload();
+            }
+        });
+    let _ = window.add_event_listener_with_callback("storage", changed.as_ref().unchecked_ref());
+    // The page has one window for as long as it is open.
+    changed.forget();
 }
 
 /// Removes everything whose name starts with `start`.

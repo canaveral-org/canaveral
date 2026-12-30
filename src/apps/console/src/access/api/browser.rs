@@ -17,6 +17,9 @@ const KEPT: [&str; 4] = [
     "console-moves-",
 ];
 const ACCOUNT: &str = "console-account";
+/// Another name for each sign-in. The tabs of a browser share one cookie, so
+/// a tab that was open before must not go on under the next sign-in.
+const SIGN_IN: &str = "console-sign-in";
 
 use crate::{
     bridge, browser,
@@ -88,7 +91,19 @@ impl Session {
         None
     }
 
+    /// Loads this tab anew when a person signs in or out in another one.
+    pub(in crate::api) fn follow_other_tabs() {
+        browser::reload_after_change(SIGN_IN);
+    }
+
+    /// Whether the browser still has the sign-in that this tab shows. The
+    /// browser can be late to say that another tab changed it.
+    pub(crate) fn is_current(&self) -> bool {
+        self.sign_in == browser::read(SIGN_IN.as_ref())
+    }
+
     pub fn connect(&mut self, cx: &mut Context<Self>) {
+        self.sign_in = browser::read(SIGN_IN.as_ref());
         self.refreshing = None;
         self.refresh = super::live::Refresh::default();
         self.client = None;
@@ -104,6 +119,8 @@ impl Session {
 
     pub fn sign_in(&mut self, account_id: Id, password: String, cx: &mut Context<Self>) {
         self.send(cx, false, move |client| async move {
+            // Before the cookie changes, so no other tab sends with the new one.
+            browser::remove(SIGN_IN.as_ref());
             client
                 .sign_in(
                     Uuid::new_v4(),
@@ -114,7 +131,13 @@ impl Session {
                     },
                 )
                 .await?;
-            browser::write(ACCOUNT.as_ref(), &account_id.to_string());
+            let account = account_id.to_string();
+            // A session that ended by itself left them for the same person.
+            if browser::read(ACCOUNT.as_ref()).is_some_and(|last| last != account) {
+                KEPT.into_iter().for_each(browser::remove_all);
+            }
+            browser::write(ACCOUNT.as_ref(), &account);
+            browser::write(SIGN_IN.as_ref(), &Uuid::new_v4().to_string());
             Ok(())
         });
     }
@@ -125,6 +148,7 @@ impl Session {
             match client.sign_out().await {
                 Err(error) if error.code() != Some(&ErrorCode::Unauthenticated) => Err(error),
                 _ => {
+                    browser::remove(SIGN_IN.as_ref());
                     KEPT.into_iter().for_each(browser::remove_all);
                     Ok(())
                 }

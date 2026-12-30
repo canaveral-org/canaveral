@@ -5,14 +5,19 @@ import { createHash } from 'node:crypto';
  * Describe the binaries, every package linked into them and the Rust standard
  * library. `std` is `{ version, notices: { name, sha256 } }`: the toolchain
  * version and the notices file the archive carries for it. The document has
- * no timestamp, and its serial number comes from its content, so the same
- * inputs give the same bytes.
+ * no timestamp. A program that a binary carries has a standard library of its
+ * own: `page` is `{ std, fonts }` of the Console for a browser, with its fonts
+ * as `{ name, sha256 }`. The serial number comes from the content, so the same inputs
+ * give the same bytes.
  */
-export function createSbom({ name, version, binaries, closure, std }) {
+export function createSbom({ name, version, binaries, closure, std, page }) {
   const roots = new Map(Object.entries(closure.roots).map(([binary, key]) => [key, binary]));
-  const standard = `rust-std@${std.version}`;
+  const carried = new Set(closure.carried);
+  if (carried.size && !page) throw new Error('Describe what the carried program is made of.');
+  const standard = `rust-std@${std.version}`, inside = page && `${page.std.version === std.version ? 'canaveral-console:' : ''}rust-std@${page.std.version}`;
+  const fonts = page?.fonts ?? [], own = new Set([standard, inside, ...fonts.map(font => font.name)]);
   const reference = key => {
-    if (key === standard) return key;
+    if (own.has(key)) return key;
     if (roots.has(key)) return roots.get(key);
     return closure.packages.get(key).registry ? `pkg:cargo/${key}` : key;
   };
@@ -20,7 +25,7 @@ export function createSbom({ name, version, binaries, closure, std }) {
   for (const [key, item] of closure.packages) {
     const binary = roots.get(key);
     components.push({
-      type: binary ? 'application' : 'library',
+      type: binary || carried.has(key) ? 'application' : 'library',
       'bom-ref': reference(key),
       name: binary ?? item.name,
       version: binary ? version : item.version,
@@ -30,7 +35,7 @@ export function createSbom({ name, version, binaries, closure, std }) {
       ...(item.license ? { licenses: [{ expression: item.license }] } : {}),
       ...(item.registry ? { purl: `pkg:cargo/${key}` } : {}),
     });
-    dependencies.push({ ref: reference(key), dependsOn: [...item.dependencies, ...(binary ? [standard] : [])].map(reference).sort() });
+    dependencies.push({ ref: reference(key), dependsOn: [...item.dependencies, ...(binary ? [standard] : carried.has(key) ? [inside, ...fonts.map(font => font.name)] : [])].map(reference).sort() });
   }
   // Every binary links the standard library. Its licences are those of the
   // library and the packages it vendors, collected in the notices file.
@@ -43,6 +48,19 @@ export function createSbom({ name, version, binaries, closure, std }) {
     properties: [{ name: 'canaveral:notices:sha256', value: std.notices.sha256 }],
   });
   dependencies.push({ ref: standard, dependsOn: [] });
+  if (carried.size) {
+    components.push({
+      type: 'library',
+      'bom-ref': inside,
+      name: 'rust-std',
+      version: page.std.version,
+      licenses: [{ license: { name: `Rust standard library notices in ${page.std.notices.name} of the page that canaverald serves` } }],
+    });
+    for (const font of fonts) {
+      components.push({ type: 'file', 'bom-ref': font.name, name: font.name, hashes: [{ alg: 'SHA-256', content: font.sha256 }], licenses: [{ expression: 'OFL-1.1' }] });
+    }
+    for (const ref of [inside, ...fonts.map(font => font.name)]) dependencies.push({ ref, dependsOn: [] });
+  }
   const content = {
     metadata: { component: { type: 'application', 'bom-ref': name, name: 'canaveral', version, licenses: [{ expression: 'MIT' }] } },
     components,

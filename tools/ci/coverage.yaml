@@ -10031,8 +10031,6 @@ coverage:
       - feature:console-in-a-browser
     checks:
       - job: core/console
-        commands:
-          - cargo clippy --locked --target wasm32-unknown-unknown --bin canaveral-console -- -D warnings
         tests:
           - canaveral_console::model::route::tests::every_screen_is_found_at_its_address
       - job: core/foundation

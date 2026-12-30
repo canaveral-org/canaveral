@@ -12,6 +12,7 @@ use canaveral_sdk::{Call, Error};
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, Task};
 use serde_json::Value;
 
+use super::Session;
 use crate::bridge;
 
 /// Names one change in the store.
@@ -111,7 +112,8 @@ impl Mutations {
 
     /// Sends a change that failed again, with the same operation ID and body.
     pub fn retry(&mut self, id: MutationId, cx: &mut Context<Self>) {
-        if matches!(self.state(id), Some(MutationState::Failed(_))) {
+        let current = Session::global(cx).read(cx).is_current();
+        if current && matches!(self.state(id), Some(MutationState::Failed(_))) {
             self.dispatch(id, cx);
         }
     }

@@ -552,6 +552,9 @@ pub struct Session {
     new_account: Option<Id>,
     /// Whether to keep where the person is for the next start.
     keeps_places: bool,
+    /// The sign-in of the browser that this tab shows.
+    #[cfg(target_arch = "wasm32")]
+    sign_in: Option<String>,
     /// A pasted link, until the person decides about it.
     #[cfg(not(target_arch = "wasm32"))]
     reviewing: Option<links::Reviewing>,
@@ -580,6 +583,8 @@ impl Global for SessionGlobal {}
 /// Starts the runtime, the session and the store of changes.
 pub fn init(connection: Connection, cx: &mut App) {
     bridge::init(cx);
+    #[cfg(target_arch = "wasm32")]
+    Session::follow_other_tabs();
     let session = cx.new(|cx| {
         let mut session = Session {
             state: model::Session::Connecting,
@@ -608,6 +613,8 @@ pub fn init(connection: Connection, cx: &mut App) {
             #[cfg(not(target_arch = "wasm32"))]
             new_account: None,
             keeps_places: false,
+            #[cfg(target_arch = "wasm32")]
+            sign_in: None,
             #[cfg(not(target_arch = "wasm32"))]
             reviewing: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -822,6 +829,13 @@ impl Session {
         self.state.me().map(|_| self.epoch)
     }
 
+    /// Whether this is still the sign-in to send changes with. On a computer
+    /// the credentials are those of the session itself.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn is_current(&self) -> bool {
+        true
+    }
+
     pub(crate) fn confirmed_sign_in(&self) -> Option<(Id, u64)> {
         self.confirmed_sign_in.filter(|_| !self.ending_sign_in)
     }
@@ -875,10 +889,12 @@ impl Session {
                 let delay = this.refresh.next(&answer);
                 match answer {
                     Ok(me) => {
-                        let state = model::Session::SignedIn(me);
-                        if this.state.me().is_none() {
+                        // Nothing that was read for one person is for the next.
+                        let before = this.state.me().map(|before| before.account.id);
+                        if before != Some(me.account.id) {
                             this.epoch += 1;
                         }
+                        let state = model::Session::SignedIn(me);
                         if this.state != state {
                             this.set(state, cx);
                         }

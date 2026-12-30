@@ -286,6 +286,34 @@ async fn a_draft_taken_back_without_a_connection_does_not_come_back(cx: &mut Tes
     assert!(!file.exists());
 }
 
+/// A full disk or browser must not make the next save look done.
+#[gpui_kit::test]
+async fn a_draft_that_could_not_be_kept_is_kept_at_the_next_chance(cx: &mut TestAppContext) {
+    let drawing = Drawing::new(cx, |_, _| {}).await;
+    let profile = drawing.fixture.folder().join("profiles/default");
+    let name = format!("console-drafts-{ADA}-{PROJECT}");
+    // The new text is written here first.
+    let blocked = profile.join(format!("{name}.new"));
+    fs::create_dir(&blocked).unwrap();
+    cx.update(|cx| {
+        Session::global(cx).update(cx, |session, _| session.follow_places());
+    });
+    let keep = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let session = Session::global(cx).read(cx);
+            session.keep_drafts(
+                ADA.parse().unwrap(),
+                PROJECT.parse().unwrap(),
+                Some("a draft"),
+            )
+        })
+    };
+    assert!(!keep(cx));
+    fs::remove_dir(&blocked).unwrap();
+    assert!(keep(cx));
+    assert_eq!(fs::read_to_string(profile.join(name)).unwrap(), "a draft");
+}
+
 /// Two people can use one profile, one after the other.
 #[gpui_kit::test]
 async fn what_someone_else_drew_waits_for_them_alone(cx: &mut TestAppContext) {

@@ -13,8 +13,8 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     px, AnyElement, App, AppContext as _, Bounds, ClickEvent, Div, FocusHandle, Hsla,
     InteractiveElement as _, IntoElement, KeyDownEvent, Orientation, ParentElement as _,
-    PathBuilder, Pixels, Rems, Role, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled as _, TestSupportExt as _, Window,
+    PathBuilder, Pixels, PlatformTarget, Rems, Role, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
 };
 
 use crate::model::{
@@ -1203,10 +1203,11 @@ pub fn find_button(
                 gpui_kit::component::tooltip::Tooltip::new(name.clone()).build(window, cx)
             })
     } else {
-        let hint = if cx.platform_info().is_mac() {
-            frame::FIND_MAC
-        } else {
-            frame::FIND_OTHER
+        let platform = cx.platform_info();
+        let hint = match (platform.is_mac(), platform.target) {
+            (true, PlatformTarget::Web) => frame::FIND_MAC_WEB,
+            (true, _) => frame::FIND_MAC,
+            (false, _) => frame::FIND_OTHER,
         };
         button
             .w(measure::SIDEBAR)

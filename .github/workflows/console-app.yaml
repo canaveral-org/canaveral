@@ -22,6 +22,7 @@ on:
       - tools/release/toolchain.mjs
       - tools/release/version.mjs
       - tools/release/console-deb.mjs
+      - tools/release/console-page.mjs
       - tools/release/console-web.mjs
       - tools/release/console-web.sh
   workflow_dispatch:

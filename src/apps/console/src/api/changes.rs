@@ -28,7 +28,7 @@ pub(super) fn client(cx: &App) -> Result<CanaveralClient, Wording> {
     session
         .client
         .clone()
-        .filter(|_| session.epoch().is_some())
+        .filter(|_| session.epoch().is_some() && session.is_current())
         .ok_or(errors::NOT_SIGNED_IN)
 }
 

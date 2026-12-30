@@ -9,6 +9,24 @@ use std::{
 };
 
 const FOLDER: &str = "CANAVERAL_CONSOLE_WEB";
+/// The whole page beside `index.html`, in one folder named after what is in it.
+/// `console-page.mjs` has the same list. The daemon serves nothing else.
+const ASSETS: [&str; 14] = [
+    "IBMPlexMono-Regular.ttf",
+    "IBMPlexSans-Medium.ttf",
+    "IBMPlexSans-Regular.ttf",
+    "IBMPlexSans-SemiBold.ttf",
+    "LICENSE.txt",
+    "PLEX_LICENSE.txt",
+    "RUST_STD_NOTICES.html",
+    "THIRD_PARTY_LICENSES.txt",
+    "THIRD_PARTY_NOTICES.md",
+    "console.js",
+    "console_bg.wasm",
+    "icon.svg",
+    "start.js",
+    "style.css",
+];
 
 fn files(folder: &Path, found: &mut Vec<PathBuf>) {
     let entries = fs::read_dir(folder)
@@ -23,6 +41,13 @@ fn files(folder: &Path, found: &mut Vec<PathBuf>) {
     }
 }
 
+/// The name of a file of the page after its folder, if that is where it is.
+fn asset(name: &str) -> Option<(&str, &str)> {
+    let (folder, file) = name.strip_prefix("assets/")?.split_once('/')?;
+    let hash = folder.len() == 16 && folder.bytes().all(|byte| byte.is_ascii_hexdigit());
+    hash.then_some((folder, file))
+}
+
 fn main() {
     println!("cargo::rerun-if-changed=build.rs");
     println!("cargo::rerun-if-env-changed={FOLDER}");
@@ -33,6 +58,7 @@ fn main() {
         let mut found = Vec::new();
         files(&folder, &mut found);
         found.sort();
+        let mut names = Vec::new();
         for path in found {
             let name = path.strip_prefix(&folder).expect("a file of the folder");
             let name = name.to_str().expect("a UTF-8 name");
@@ -44,10 +70,15 @@ fn main() {
                 format!("/{name}"),
                 path.to_str().expect("a UTF-8 path"),
             ));
+            names.push(name.to_owned());
         }
+        let index = names.pop();
+        let parts: Vec<_> = names.iter().map(|name| asset(name)).collect();
+        let hash = parts.first().copied().flatten().map(|(hash, _)| hash);
+        let whole = ASSETS.map(|file| hash.map(|hash| (hash, file)));
         assert!(
-            list.contains("\"/index.html\""),
-            "{FOLDER}: the folder has no page"
+            index.as_deref() == Some("index.html") && hash.is_some() && parts == whole,
+            "{FOLDER}: the folder is not a whole page of the Console"
         );
     }
     list.push(']');

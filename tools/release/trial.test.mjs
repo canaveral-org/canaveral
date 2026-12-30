@@ -11,7 +11,7 @@ import { API, INSTALLED_PATHS, RESTART, STEPS, hostTarget, runTrial } from './tr
 const COMMIT = 'b'.repeat(40), TARGET = 'linux-x86_64';
 const FORMAT = { schema: 50, raft: 47, snapshot: 'CNVSNP42' };
 const TOKEN = 'cnv_setup_' + 'A'.repeat(43), SESSION = 'cnv_session_' + 'B'.repeat(43);
-const ACCOUNT = '00000000-0000-4000-8000-000000000001', SCRIPT = '/assets/0123456789abcdef/start.js';
+const ACCOUNT = '00000000-0000-4000-8000-000000000001', PAGE = '/assets/0123456789abcdef/';
 
 function temporary(t) {
   const directory = mkdtempSync(join(tmpdir(), 'canaveral-trial-test-'));
@@ -86,8 +86,9 @@ function machine({ format = FORMAT, fail = {}, os = 'linux' } = {}) {
     requests.push({ method, url, headers, body: body && JSON.parse(body) });
     if (!host.running) throw new TypeError('fetch failed');
     const file = new URL(url).pathname;
-    if (file === '/' && !fail.page) return new Response(`<script type="module" src="${SCRIPT}"></script>`);
-    if (file === SCRIPT || file === '/') return new Response('', { status: fail.page ?? 200 });
+    if (file === '/' && !fail.page) return new Response(`<script type="module" src="${PAGE}start.js"></script>`);
+    if (file === '/') return new Response('', { status: fail.page });
+    if (file.startsWith(PAGE)) return new Response(file, { status: file === PAGE + fail.missing ? 404 : 200 });
     assert.ok(url.startsWith(API));
     const path = url.slice(API.length);
     if (method !== 'GET') assert.match(headers['operation-id'], /^[0-9a-f-]{36}$/);
@@ -198,6 +199,8 @@ test('a daemon without the Console fails the trial', async t => {
   assert.equal(record.result, 'failed');
   assert.match(record.steps.find(step => step.name === 'console').error, /GET \/ answered 404/);
   assert.equal(results(record).uninstall, 'passed');
+  const part = await runTrial(options(release(t, '0.10.0-rc.1'), machine({ fail: { missing: 'console_bg.wasm' } })));
+  assert.match(part.steps.find(step => step.name === 'console').error, /console_bg\.wasm answered 404/);
 });
 
 test('the trial fails when uninstalling leaves files behind', async t => {

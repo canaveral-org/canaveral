@@ -41,7 +41,8 @@ impl Session {
 
     #[cfg(target_arch = "wasm32")]
     fn in_profile(&self, file: &str) -> Option<PathBuf> {
-        self.keeps_places.then(|| file.into())
+        // A tab that another one signed out must not bring back what went.
+        (self.keeps_places && self.is_current()).then(|| file.into())
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -120,15 +121,18 @@ impl Session {
     }
 
     /// Keeps the changes that wait on the canvas of this project, if any do.
-    pub fn keep_drafts(&self, account: Id, project: Id, drafts: Option<&str>) {
+    /// Says whether that is done, or the next change has to try again.
+    pub fn keep_drafts(&self, account: Id, project: Id, drafts: Option<&str>) -> bool {
         let Some(file) = self.drafts(account, project) else {
-            return;
+            // There is no place to keep them at, and trying again finds none.
+            return true;
         };
         match drafts {
-            Some(drafts) => {
-                replace(&file, drafts);
+            Some(drafts) => replace(&file, drafts),
+            None => {
+                remove(&file);
+                true
             }
-            None => remove(&file),
         }
     }
 }

@@ -85,8 +85,10 @@ node tools/release/console-web.mjs check --daemon target/debug/canaverald --brow
 
 In a browser, the Console has no simulator screens, opens no private apps on
 this machine and keeps no list of installations: those need the desktop
-application. What it remembers, such as the theme and unsent changes, stays in
-that browser until you sign out or clear it.
+application. The browser keeps the screen you were on and changes you have not
+applied until you sign out or another person signs in. A session that ends by
+itself leaves them for your next sign-in. The theme, the text size and the ID
+of the last account stay after you sign out.
 
 ### See a screen without a display
 

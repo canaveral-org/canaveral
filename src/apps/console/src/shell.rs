@@ -454,7 +454,8 @@ impl Shell {
             self.history = History::new(start.parent());
             self.history.visit(start);
             #[cfg(target_arch = "wasm32")]
-            if crate::address::current() != Some(start) {
+            // A link opens without the screen above it, which Back leads to.
+            if crate::address::current() != Some(start) || !crate::address::has_before() {
                 crate::address::replace(start.parent());
                 crate::address::visit(start);
             }

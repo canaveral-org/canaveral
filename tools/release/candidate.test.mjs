@@ -367,6 +367,7 @@ test('the candidate workflow is dispatched, pinned and publishes nothing', () =>
   // Every daemon carries the page that one job built.
   assert.match(WORKFLOW, /^ {2}build:\n {4}name: .*\n {4}needs: \[plan, console-web\]$/m);
   assert.match(WORKFLOW, /name: console-web\n {10}path: target\/console-web\n[\s\S]*export CANAVERAL_CONSOLE_WEB="\$PWD\/target\/console-web"\n[\s\S]*cargo build --release/);
+  assert.match(WORKFLOW, /cli\.mjs package --builds target\/builds --console-web target\/console-web /);
   // The record is written once every trial passed and the candidate is attested.
   assert.match(WORKFLOW, /^ {2}record:\n {4}needs: \[plan, attest\]$/m);
   assert.match(WORKFLOW, /name: candidate-record\n/);

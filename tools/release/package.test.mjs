@@ -8,6 +8,8 @@ import test from 'node:test';
 import { pack, unpack } from './archive.mjs';
 import { EXTRA_ASSETS, RECORD, STD_NOTICES, SUMS, TARGETS, archiveName, coveredAssets, sbomName } from './assets.mjs';
 import { REGISTRY, carrying, combine, lockChecksums, parseTree } from './cargo.mjs';
+import { FILES, readPage } from './console-page.mjs';
+import { assemble } from './console-web.mjs';
 import { createLicenses } from './licenses.mjs';
 import { ROOT, checkPlatformFloor, checkRelease, describeBuild, elfVersionNeeds, machoMinimums, macosSignature, packageRelease, parseRecord, parseStateFormat, verifyRelease } from './package.mjs';
 import { createSbom } from './sbom.mjs';
@@ -52,6 +54,12 @@ function fixture(t, { version = VERSION } = {}) {
   const run = (output, overrides = {}) => packageRelease({ builds, output: join(root, output), version, commit: COMMIT, candidateRun: 'test-1', allowTestData: true, root, closureOf: () => closure, stdNotices: () => STD, ...overrides });
   const verify = (output, overrides = {}) => verifyRelease({ directory: join(root, output), allowTestData: true, ...overrides });
   return { root, builds, closure, run, verify };
+}
+
+/** A page of the Console with little in it. */
+function smallPage(root) {
+  assemble(join(root, 'page'), Object.fromEntries(FILES.map(name => [name, Buffer.from(name)])), 'index');
+  return join(root, 'page');
 }
 
 /** Rewrite SHA256SUMS after a change, as someone without the signing identity could. */
@@ -238,6 +246,19 @@ test('describe refuses the wrong target and build machine paths', t => {
   assert.throws(() => describeBuild({ directory, target: 'windows-arm64', commit: COMMIT }), /Unknown release target/);
 });
 
+test('a build for people carries the page of the Console', t => {
+  const { root, builds, run } = fixture(t), page = smallPage(root);
+  assert.throws(() => run('api-only', { page }), /does not carry IBMPlexMono-Regular\.ttf of the Console/);
+  for (const target of Object.keys(TARGETS)) {
+    const directory = join(builds, target), record = JSON.parse(readFileSync(join(directory, 'build.json')));
+    const bytes = Buffer.concat([readFileSync(join(directory, 'canaverald')), ...readPage(page).values()]);
+    writeFileSync(join(directory, 'canaverald'), bytes);
+    Object.assign(record.binaries.find(file => file.name === 'canaverald'), { sha256: sha256(bytes), size: bytes.length });
+    writeFileSync(join(directory, 'build.json'), JSON.stringify(record, null, 2) + '\n');
+  }
+  run('whole', { page });
+});
+
 test('the SBOM lists what is linked and where it came from', t => {
   const { closure } = fixture(t);
   const binaries = ['canaverald', 'canaveral'].map((name, index) => ({ name, sha256: String(index).repeat(64), size: 1 }));
@@ -261,11 +282,21 @@ test('the SBOM lists what the browser Console in the daemon is made of', t => {
   );
   const whole = carrying(closure, 'canaverald', page);
   const binaries = ['canaverald', 'canaveral'].map((name, index) => ({ name, sha256: String(index).repeat(64), size: 1 }));
-  const sbom = JSON.parse(createSbom({ name: 'canaveral-test', version: VERSION, binaries, closure: whole, std: STD_RECORD }));
+  assert.throws(() => createSbom({ name: 'canaveral-test', version: VERSION, binaries, closure: whole, std: STD_RECORD }), /what the carried program is made of/);
+  const parts = version => ({ std: { version, notices: { name: STD_NOTICES } }, fonts: [{ name: 'IBMPlexSans-Regular.ttf', sha256: 'f'.repeat(64) }] });
+  const make = page => JSON.parse(createSbom({ name: 'canaveral-test', version: VERSION, binaries, closure: whole, std: STD_RECORD, page }));
+  const sbom = make(parts('1.100.1')), component = ref => sbom.components.find(entry => entry['bom-ref'] === ref);
+  assert.equal(component('canaveral-console@0.3.0').type, 'application');
+  assert.match(component('rust-std@1.100.1').licenses[0].license.name, /of the page that canaverald serves/);
+  assert.deepEqual(component('IBMPlexSans-Regular.ttf').licenses, [{ expression: 'OFL-1.1' }]);
+  // Both programs may one day use one toolchain.
+  const refs = make(parts('1.99.1')).components.map(entry => entry['bom-ref']);
+  assert.equal(new Set(refs).size, refs.length);
   const edges = Object.fromEntries(sbom.dependencies.map(entry => [entry.ref, entry.dependsOn]));
   assert.ok(edges.canaverald.includes('canaveral-console@0.3.0'));
   assert.ok(!edges.canaveral.includes('canaveral-console@0.3.0'));
-  assert.deepEqual(edges['canaveral-console@0.3.0'], ['pkg:cargo/beta@2.0.0']);
+  assert.deepEqual(edges['canaveral-console@0.3.0'], ['IBMPlexSans-Regular.ttf', 'pkg:cargo/beta@2.0.0', 'rust-std@1.100.1']);
+  assert.equal(new Set(sbom.dependencies.map(entry => entry.ref)).size, sbom.components.length + 1);
   assert.deepEqual(edges['pkg:cargo/beta@2.0.0'], ['pkg:cargo/gamma@3.0.0']);
   assert.equal(new Set(sbom.components.map(entry => entry['bom-ref'])).size, sbom.components.length);
   // What it was combined from stays as it was.
@@ -467,9 +498,10 @@ test('malformed Mach-O load commands are refused', () => {
 });
 
 test('package and describe refuse binaries above the platform floors', t => {
-  const { root, builds, run } = fixture(t);
-  /** Replace one target's placeholders with a real-looking build of these binaries. */
-  const rebuild = (target, bytes) => {
+  const { root, builds, run } = fixture(t), page = smallPage(root);
+  /** Replace one target's placeholders with a real-looking build of these binaries, which carry the page. */
+  const rebuild = (target, binary) => {
+    const bytes = Buffer.concat([binary, ...readPage(page).values()]);
     const directory = join(builds, target), record = JSON.parse(readFileSync(join(directory, 'build.json'), 'utf8'));
     for (const name of ['canaverald', 'canaveral']) writeFileSync(join(directory, name), bytes);
     record.binaries = record.binaries.map(file => ({ ...file, sha256: sha256(bytes), size: bytes.length }));
@@ -479,14 +511,15 @@ test('package and describe refuse binaries above the platform floors', t => {
   rebuild('linux-x86_64', elf({ 'libc.so.6': ['GLIBC_2.36'] }));
   rebuild('linux-arm64', elf({ 'libc.so.6': ['GLIBC_2.17'] }, 183));
   rebuild('macos-arm64', macho([buildVersion(15, 0)]));
-  assert.equal(run('good', { allowTestData: false }).test_data, undefined);
+  assert.equal(run('good', { allowTestData: false, page }).test_data, undefined);
+  assert.throws(() => run('no-page', { allowTestData: false }), /Name the page of the Console/);
   rebuild('linux-arm64', elf({ 'libc.so.6': ['GLIBC_2.39'] }, 183));
-  assert.throws(() => run('glibc'), /canaverald for linux-arm64 needs glibc 2\.39/);
+  assert.throws(() => run('glibc', { page }), /canaverald for linux-arm64 needs glibc 2\.39/);
   rebuild('linux-arm64', elf({}, 183));
   rebuild('macos-arm64', macho([buildVersion(26, 0)]));
-  assert.throws(() => run('macos'), /canaverald for macos-arm64 needs macOS 26\.0/);
+  assert.throws(() => run('macos', { page }), /canaverald for macos-arm64 needs macOS 26\.0/);
   rebuild('macos-arm64', macho([UUID]));
-  assert.throws(() => run('unknown'), /has no LC_BUILD_VERSION/);
+  assert.throws(() => run('unknown', { page }), /has no LC_BUILD_VERSION/);
   for (const name of ['glibc', 'macos', 'unknown']) assert.ok(!existsSync(join(root, name)));
   // describe checks before it runs anything.
   rebuild('macos-arm64', macho([buildVersion(26, 0)]));
