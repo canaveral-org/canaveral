@@ -1129,6 +1129,7 @@ fn permanent_condition_types_match_contract() {
         Stopping,
         Stopped,
         PlacementBlocked,
+        Changing,
         RenewalUnavailable,
     ] {
         let condition = serde_json::to_value(kind.condition()).unwrap();

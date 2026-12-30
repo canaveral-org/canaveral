@@ -1675,6 +1675,8 @@ fn migrate(
             // Format 92 records microVM start times and gates forced lease return.
             // Format 95 gates effective settings for paused microVMs.
             // Format 96 gates replacement of the project secrets key.
+            // Format 97 records client devices and durable connection history.
+            // Format 98 records which service copies run earlier settings.
             // None of them changes the SQLite tables.
             56..=SCHEMA_VERSION => {
                 snapshot::migrate_snapshot_format(&tx, directory)

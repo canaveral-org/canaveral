@@ -6591,6 +6591,7 @@ components:
       - stopping
       - stopped
       - placement_blocked
+      - changing
       - renewal_unavailable
     PermanentContainer:
       properties:
@@ -6775,6 +6776,7 @@ components:
       - projectId
       type: object
     PermanentReplicaReport:
+      description: The newest report of one copy. Its generation names the settings the copy runs. A copy that a later change leaves as it is shows the current generation.
       properties:
         exits:
           maximum: 4294967295

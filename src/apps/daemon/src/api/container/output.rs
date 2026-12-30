@@ -78,6 +78,13 @@ fn running_replicas(service: &PermanentResource) -> usize {
         .count()
 }
 
+fn changing_copies(service: &PermanentResource) -> bool {
+    service
+        .conditions
+        .iter()
+        .any(|condition| condition.kind == PermanentConditionType::Changing)
+}
+
 fn has_running_renewable_work(service: &PermanentResource) -> bool {
     service.state == PermanentState::Desired
         && matches!(
@@ -85,7 +92,12 @@ fn has_running_renewable_work(service: &PermanentResource) -> bool {
             PermanentConfig::Service(_) | PermanentConfig::Vm(_)
         )
         && !service.spec.stopped()
-        && running_replicas(service) != 0
+        && (running_replicas(service) != 0
+            || (changing_copies(service)
+                && service
+                    .observed
+                    .iter()
+                    .any(|copy| copy.state == ReplicaState::Ready)))
 }
 
 fn waiting_for_renewal(service: &PermanentResource) -> bool {
@@ -112,10 +124,16 @@ fn mark_renewal_problem(
     let Some((reason, message)) = crate::container_renewal_problem(status) else {
         return;
     };
-    let kind = if waiting_for_renewal(service) {
-        PermanentConditionType::PlacementBlocked
-    } else if status == OrdinaryRenewalStatus::Disabled && has_running_renewable_work(service) {
+    let waiting = waiting_for_renewal(service);
+    // A rollout can be waiting for its first new copy while the older copies
+    // still depend on renewal. Keep the live warning beside its change status.
+    let kind = if status == OrdinaryRenewalStatus::Disabled
+        && has_running_renewable_work(service)
+        && (!waiting || changing_copies(service))
+    {
         PermanentConditionType::RenewalUnavailable
+    } else if waiting {
+        PermanentConditionType::PlacementBlocked
     } else {
         return;
     };
@@ -457,6 +475,7 @@ mod tests {
                         restart_blocked: true,
                         stranded: false,
                         restart_reserved: true,
+                        resolves_images: true,
                         refresh_service_readiness: false,
                         retiring_replica: None,
                         standin: false,
@@ -548,6 +567,35 @@ mod tests {
             .as_deref()
             .unwrap()
             .contains(&leader.to_string()));
+    }
+
+    #[tokio::test]
+    async fn a_service_replacing_running_copies_keeps_its_renewal_warning() {
+        let fixture = placed(None).await;
+        let mut service = fixture.state.store.service.clone();
+        service.observed = vec![ReplicaReport {
+            permit_id: 1,
+            replica: 0,
+            generation: service.generation,
+            sequence: 1,
+            state: ReplicaState::Ready,
+            exits: 0,
+            restarts: 0,
+            stop_evidence: None,
+        }];
+        service.generation += 1;
+        let changing = PermanentConditionType::Changing.condition();
+        service.conditions.push(changing.clone());
+        mark_renewal_problem(
+            &mut service,
+            canaveral_store::replication::OrdinaryRenewalStatus::Disabled,
+            Some(Uuid::from_u128(42)),
+        );
+        assert_eq!(
+            service.conditions[0].kind,
+            PermanentConditionType::RenewalUnavailable
+        );
+        assert!(service.conditions.contains(&changing));
     }
 
     #[tokio::test]

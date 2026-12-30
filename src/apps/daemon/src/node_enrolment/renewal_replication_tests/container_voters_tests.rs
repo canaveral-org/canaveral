@@ -962,6 +962,69 @@ async fn container_lease_through_voter_changes(feature: OrdinaryRenewal) {
     .await
     .expect("the leader takes changes beside other voters");
 
+    // Keep an offered copy on its earlier settings through a replicated edit
+    // and the election that follows. The next leader still starts its permit.
+    let execution = |replica| Query {
+        actor: Actor::Node(voters[old].subject.actor()),
+        at: crate::node_enrolment::now(),
+        kind: QueryKind::PermanentExecution {
+            object: later.object,
+            replica,
+        },
+    };
+    let View::PermanentExecution(before) =
+        stores[old].read(execution(0)).await.unwrap().unwrap().value
+    else {
+        panic!("no execution for the offered service");
+    };
+    let edit = |patch| Mutation::EditPermanent {
+        object: later.object,
+        manager: PermanentManager::Direct,
+        patch,
+    };
+    let scaled = tests::setup_write(
+        &stores[old],
+        Some(before.resource.version),
+        operator,
+        edit(serde_json::json!({"workload": {"config": {"replicas": 2}}})),
+        operation(222),
+    )
+    .await;
+    let Applied::Resource(Resource::Permanent(scaled)) = scaled else {
+        panic!("the offered service did not scale");
+    };
+    let edited = tests::setup_write(
+        &stores[old],
+        Some(scaled.version),
+        operator,
+        edit(serde_json::json!({"name": "new-api"})),
+        operation(223),
+    )
+    .await;
+    let Applied::Resource(Resource::Permanent(edited)) = edited else {
+        panic!("the service edit was not committed");
+    };
+    let position = stores[old].health().await.unwrap().last_applied.unwrap();
+    wait_applied(&stores, position).await;
+    for replica in 0..2 {
+        let View::PermanentExecution(view) = stores[old]
+            .read(execution(replica))
+            .await
+            .unwrap()
+            .unwrap()
+            .value
+        else {
+            panic!("no execution after the edit");
+        };
+        let expected = if replica == 0 {
+            later.generation()
+        } else {
+            edited.generation
+        };
+        assert_eq!(view.resource.generation, expected);
+        assert_eq!(view.permit, (replica == 0).then_some(later.permit));
+    }
+
     if automatic {
         // An unavailable quorum holds mode discovery open. That discovery
         // must never own the serial guard used by admitted grants.

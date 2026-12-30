@@ -57,6 +57,27 @@ fn combine(left: EphemeralCapacity, right: EphemeralCapacity) -> EphemeralCapaci
     }
 }
 
+/// Whether the project has room for one more copy of this service. An extra
+/// copy during a change is not charged, because it is gone afterwards, but it
+/// does not start above the limit either.
+pub(in crate::apply) fn quota_allows_one_more(
+    reader: &impl Reader,
+    quota: &impl TenantQuota,
+    value: &PermanentResource,
+) -> Decision<bool> {
+    let copy = EphemeralCapacity {
+        count: 1,
+        resources: value.spec.replica_resources(),
+    };
+    for scope in EphemeralScope::for_project(value.project) {
+        let held = combine(usage(reader, scope)?, quota.ephemeral_held(reader, scope)?);
+        if !combine(held, copy).fits(quota.limits(reader, scope)?.held) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 fn update_quota(
     plan: &mut Plan,
     reader: &impl Reader,
@@ -166,13 +187,24 @@ pub(super) fn row(reader: &impl Reader, object: Object) -> Decision<PermanentRes
 /// The service or VM as one replica slot has to run it: its settings, its
 /// generation and how many slots are wanted. Every check of a single slot
 /// reads this. The stored row stays the only value to publish.
-pub(crate) fn slot_resource<'a, R: Reader + ?Sized>(
-    _reader: &R,
-    _object: Object,
+pub(crate) fn slot_resource<'a>(
+    reader: &dyn Reader,
+    object: Object,
     value: &'a PermanentResource,
-    _replica: u16,
+    replica: u16,
 ) -> StorageResult<Cow<'a, PermanentResource>> {
-    Ok(Cow::Borrowed(value))
+    Ok(
+        match container::rollout::earlier(reader, object, value, replica)? {
+            Some((generation, earlier)) => {
+                let mut slot = value.clone();
+                slot.generation = generation;
+                slot.spec = earlier.spec;
+                slot.spec.keep_run_state(&value.spec);
+                Cow::Owned(slot)
+            }
+            None => Cow::Borrowed(value),
+        },
+    )
 }
 
 pub(super) fn report_permit(
@@ -591,6 +623,20 @@ fn conditions(value: &PermanentResource) -> Vec<PermanentCondition> {
         .into_iter()
         .map(PermanentConditionType::condition)
         .collect()
+}
+
+/// Replaces what the reports of `value` say about its readiness by what those
+/// of `serving` say.
+pub(in crate::apply) fn project_report_conditions(
+    value: &mut PermanentResource,
+    serving: &PermanentResource,
+) {
+    use PermanentConditionType::{NotReady, ReadinessPending};
+    let reported =
+        |condition: &PermanentCondition| matches!(condition.kind, NotReady | ReadinessPending);
+    value.conditions.retain(|condition| !reported(condition));
+    let shown = conditions(serving).into_iter().filter(reported);
+    value.conditions.splice(..0, shown);
 }
 
 /// Commit what an edit or a finished replica leaves retiring: `span` when
@@ -2346,8 +2392,10 @@ pub(super) fn execution(
         Some(exit) => in_place_restart_due(exit, maintenance::clock(reader)?.at),
         None => false,
     };
+    let resolves_images = container::rollout::resolves_images(reader, object, replica)?;
     Ok(PermanentExecution {
         restart_due,
+        resolves_images,
         granted_volumes: match permit {
             Some(permit)
                 if permit.node == actor && resource.spec.kind() != PermanentKind::Route =>
@@ -2924,15 +2972,12 @@ pub(in crate::apply) fn edit_engine(
     }
     let mut plan = Plan::new(Applied::Empty);
     if value.spec != spec {
-        respec(
-            &mut plan,
-            reader,
-            quota,
-            object,
-            &mut value,
+        let next = Next {
             spec,
-            NextImages::Known(images),
-        )?;
+            images: NextImages::Known(images),
+            in_steps: false,
+        };
+        respec(&mut plan, reader, quota, object, &mut value, next)?;
         publish(&mut plan, object, value)?;
     }
     Ok(plan)
@@ -2981,9 +3026,18 @@ enum NextImages {
     Restored(Option<ServiceImages>),
 }
 
+/// What a change of the settings leads to.
+struct Next {
+    spec: PermanentSpec,
+    images: NextImages,
+    /// Copies may stay on the earlier settings until their turn. Entries from
+    /// before that rule replaced every copy at once.
+    in_steps: bool,
+}
+
 /// Whether a change from `earlier` to `next` leaves the settings of each copy
 /// alone. Which ports are open to clients changes nothing that runs.
-fn same_copies(earlier: &PermanentSpec, next: &PermanentSpec) -> bool {
+pub(in crate::apply) fn same_copies(earlier: &PermanentSpec, next: &PermanentSpec) -> bool {
     let running = |spec: &PermanentSpec| {
         spec.with_replica_count(next.replica_count())
             .without_client_ports()
@@ -2999,9 +3053,13 @@ fn respec(
     quota: &impl TenantQuota,
     object: Object,
     value: &mut PermanentResource,
-    spec: PermanentSpec,
-    images: NextImages,
+    next: Next,
 ) -> Decision<()> {
+    let Next {
+        spec,
+        images,
+        in_steps,
+    } = next;
     // A service whose model is gone can still be stopped or edited.
     let known = value.spec.model_ids();
     storage::models::require(reader, spec.model_ids().difference(&known).copied())?;
@@ -3022,6 +3080,7 @@ fn respec(
     if standins.iter().any(|slot| *slot < next_count) {
         return Err(ErrorCode::PermanentBusy.into());
     }
+    let earlier = value.clone();
     let mut held = span;
     if count_only && !(retiring && next_count > previous_count) {
         if next_count > previous_count {
@@ -3049,7 +3108,11 @@ fn respec(
         }
         held = first.min(span);
         let kept = held.max(next_count);
-        value.observed.retain(|report| report.replica < kept);
+        // An extra copy may go on serving during the change.
+        let extra = in_steps && !stop;
+        value.observed.retain(|report| {
+            report.replica < kept || (extra && standins.contains(&report.replica))
+        });
         update_quota(
             plan,
             reader,
@@ -3085,7 +3148,12 @@ fn respec(
     if value.spec.kind() == PermanentKind::Service || stop {
         let span = (held > next_count).then_some(held);
         project_retiring(plan, reader, object, value, span, &standins)?;
-        container::moves::end_unneeded(plan, reader, object, value)?;
+        let rollout = if in_steps {
+            container::rollout::begin(plan, reader, object, &earlier, value)?
+        } else {
+            ServiceRollout::default()
+        };
+        container::moves::end_unneeded(plan, reader, object, &earlier, value, &rollout)?;
     }
     Ok(())
 }
@@ -3220,6 +3288,9 @@ pub(super) fn prepare_under(
             let change = container::history::change(reader, identity, proposed_at)?;
             container::history::begin(&mut plan, object, change);
         }
+        if rules.service_steps() {
+            container::rollout::create(&mut plan, object, spec);
+        }
         redact_write(&mut plan, identity);
         return Ok(plan);
     }
@@ -3300,6 +3371,8 @@ pub(super) fn prepare_under(
                 return Ok(plan);
             }
             put_protection(&mut plan, object, Some(*class));
+            // Every copy starts again under the new protection.
+            container::rollout::forget(&mut plan, object);
             value.generation = value.generation.checked_add(1).ok_or(StoreError::Corrupt)?;
         }
         EditPermanent { manager, .. } | RollBackService { manager, .. } => {
@@ -3337,11 +3410,15 @@ pub(super) fn prepare_under(
                         .transpose()?;
                     container::history::record(&mut plan, reader, object, &value, change)?;
                 }
-                let images = match restored {
-                    Some(images) => NextImages::Restored(images),
-                    None => NextImages::Known(None),
+                let next = Next {
+                    spec,
+                    images: match restored {
+                        Some(images) => NextImages::Restored(images),
+                        None => NextImages::Known(None),
+                    },
+                    in_steps: rules.service_steps(),
                 };
-                respec(&mut plan, reader, quota, object, &mut value, spec, images)?;
+                respec(&mut plan, reader, quota, object, &mut value, next)?;
                 if *manager != value.managed_by {
                     value.drift = Some(*manager);
                 }
@@ -3575,6 +3652,8 @@ pub(super) fn prepare_under(
                 Some(&value.spec.with_replica_count(remaining)),
             )?;
             value.observed.retain(|report| report.replica != *replica);
+            // A later scale-up starts this slot with the current settings.
+            container::rollout::release(&mut plan, reader, object, *replica)?;
         }
         ConfirmPermanentRemoval { .. } => {
             let span = replica_span(reader, object, &value)?;
@@ -3616,6 +3695,7 @@ pub(super) fn prepare_under(
             plan.put(reconcile_key(object), Record::Pruned);
             put_protection(&mut plan, object, None);
             storage::forget_images(&mut plan, object);
+            container::rollout::forget(&mut plan, object);
             container::history::forget(&mut plan, object);
             plan.delete(object, value.version)?;
             return Ok(plan);
@@ -3702,6 +3782,7 @@ pub(super) fn check_invariants(tx: &crate::store::MemoryTransaction) -> Result<(
     // until each one finishes, from the highest down.
     let mut spans = BTreeMap::new();
     let mut standins = BTreeMap::new();
+    let mut rollouts = BTreeMap::new();
     let mut cleanup_runs = BTreeSet::new();
     // Execution evidence: health records and the permits of tracked or
     // cleanup runs that may own them.
@@ -3716,7 +3797,15 @@ pub(super) fn check_invariants(tx: &crate::store::MemoryTransaction) -> Result<(
             (RecordKey::ServiceMoves(object), Record::ServiceMoves(moves)) => {
                 standins.insert(*object, moves.standins.clone());
             }
-            (RecordKey::ServiceReplicaSpan(_) | RecordKey::ServiceMoves(_), row) => {
+            (RecordKey::ServiceRollout(object), Record::ServiceRollout(rollout)) => {
+                rollouts.insert(*object, rollout.clone());
+            }
+            (
+                RecordKey::ServiceReplicaSpan(_)
+                | RecordKey::ServiceMoves(_)
+                | RecordKey::ServiceRollout(_),
+                row,
+            ) => {
                 return fail(format!("{key:?} holds {row:?}"));
             }
             (RecordKey::ServiceHistory(object), Record::ServiceHistory(history)) => {
@@ -3856,8 +3945,27 @@ pub(super) fn check_invariants(tx: &crate::store::MemoryTransaction) -> Result<(
             .unwrap_or_else(|| value.spec.replica_count())
     };
     for (object, copies) in &standins {
-        let homes: BTreeSet<_> = copies.values().map(|copy| copy.home).collect();
-        if homes.len() != copies.len()
+        // A change has one extra copy, whichever slot it covers. While an
+        // extra copy is moving its replacement must have the same settings.
+        let mut homes = BTreeSet::new();
+        let mut sources = BTreeSet::new();
+        let invalid = copies.values().filter(|copy| !copy.retiring).any(|copy| {
+            if let Some(source) = copy.replaces {
+                !sources.insert(source)
+                    || copies.get(&source).is_none_or(|original| {
+                        original.replaces.is_some()
+                            || original.retiring
+                            || (copy.home, copy.reason, copy.generation)
+                                != (original.home, original.reason, original.generation)
+                    })
+            } else {
+                !homes.insert(match copy.reason {
+                    MoveReason::Drain => Some(copy.home),
+                    MoveReason::Change => None,
+                })
+            }
+        });
+        if invalid
             || !resources.get(object).is_some_and(|value| {
                 copies
                     .keys()
@@ -3865,6 +3973,40 @@ pub(super) fn check_invariants(tx: &crate::store::MemoryTransaction) -> Result<(
             })
         {
             return fail(format!("{object:?} holds invalid extra copies {copies:?}"));
+        }
+    }
+    for (object, rollout) in &rollouts {
+        let kept: BTreeSet<_> = rollout
+            .kept
+            .values()
+            .copied()
+            .chain(rollout.home_trial.map(|trial| trial.earlier))
+            .collect();
+        let settings: BTreeSet<_> = rollout.settings.keys().copied().collect();
+        // An extra copy that serves can need earlier settings as well.
+        let extra: BTreeSet<_> = standins
+            .get(object)
+            .into_iter()
+            .flat_map(BTreeMap::values)
+            .map(|copy| copy.generation)
+            .collect();
+        if !settings.is_superset(&kept)
+            || !settings
+                .iter()
+                .all(|generation| kept.contains(generation) || extra.contains(generation))
+            || !resources.get(object).is_some_and(|value| {
+                settings
+                    .iter()
+                    .all(|generation| *generation < value.generation)
+                    && rollout.kept.keys().all(|slot| *slot < span(object, value))
+                    && rollout
+                        .home_trial
+                        .is_none_or(|trial| trial.replica < value.spec.replica_count())
+            })
+        {
+            return fail(format!(
+                "{object:?} holds invalid earlier settings {rollout:?}"
+            ));
         }
     }
     let extra = |object: &Object, slot: u16| {

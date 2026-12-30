@@ -5,7 +5,7 @@ use super::{database_tests::Fixture, *};
 
 const KEY: SecretsKeyId = SecretsKeyId([9; 32]);
 
-fn sealed(key: SecretsKeyId, fill: u8) -> SealedSecret {
+pub(super) fn sealed(key: SecretsKeyId, fill: u8) -> SealedSecret {
     let padded = SECRET_PADDING_BYTES;
     let mut bytes = vec![fill; SealedSecret::HEADER_BYTES + padded + SealedSecret::TAG_BYTES];
     bytes[0] = SealedSecret::FORMAT;
