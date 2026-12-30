@@ -39,6 +39,16 @@ impl Server {
             || self.node.is_some()
     }
 
+    /// The server that was chosen in full, which needs no engine to complete it.
+    fn whole(&self) -> Option<DatabaseServer> {
+        Some(DatabaseServer {
+            size_bytes: u64::from(self.disk_mib?) << 20,
+            memory_bytes: u64::from(self.memory_mib?) << 20,
+            cpu_millicores: self.cpu_millicores?.into(),
+            node_id: self.node,
+        })
+    }
+
     /// The amounts to send for a database of `engine`.
     fn of(&self, engine: Option<&Plugin>) -> Result<DatabaseServer, Failure> {
         let engine =
@@ -173,8 +183,17 @@ impl Command {
                 engine,
                 server,
             } => {
-                let server = if server.chosen() {
-                    let engine = plugins::find(api, "database", &engine).await?;
+                let server = if let Some(whole) = server.whole() {
+                    Some(whole)
+                } else if server.chosen() {
+                    let engine = match plugins::find(api, "database", &engine).await {
+                        Err(Failure::Api(refusal)) if refusal.status == 404 => {
+                            return Err(local(
+                                "this installation is older and does not say what is usual, so give --disk-mib, --memory-mib and --cpu-millicores",
+                            ))
+                        }
+                        found => found?,
+                    };
                     Some(server.of(engine.as_ref())?)
                 } else {
                     None
@@ -272,7 +291,13 @@ mod tests {
         );
         assert!(chosen.of(Some(&engine(Value::Null))).is_err());
         assert!(chosen.of(None).is_err());
-        assert!(chosen.chosen());
+        assert!(chosen.chosen() && chosen.whole().is_none());
+        chosen.memory_mib = Some(256);
+        chosen.cpu_millicores = Some(100);
+        let whole = chosen.whole().unwrap();
+        assert_eq!((whole.memory_bytes, whole.cpu_millicores), (256 << 20, 100));
+        chosen.memory_mib = None;
+        chosen.cpu_millicores = None;
         chosen.disk_mib = None;
         assert!(!chosen.chosen());
     }

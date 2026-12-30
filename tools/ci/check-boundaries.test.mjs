@@ -451,10 +451,15 @@ test('a plugin is named only in its crate, the build list and the exceptions', (
   const sources = [
     ['src/plugins/one/src/lib.rs', 'name: "one_db"'],
     ['src/plugins/src/lib.rs', 'canaveral_plugin_one_db::PLUGIN'],
-    ['src/core/api/src/generated/types.rs', 'OneDb one_db'],
+    ['src/plugins/two/src/lib.rs', 'like one_db'],
+    ['src/core/api/src/generated/types.rs', 'one_db'],
     ['src/core/domain/src/lib.rs', 'enum Engine { One_Db }\nmatch "one_db"\nother'],
   ];
-  const check = pluginNameExceptions => pluginNameViolations(words, sources, { pluginNameExceptions });
+  const check = pluginNameExceptions => pluginNameViolations(words, sources.toSpliced(2, 2), { pluginNameExceptions });
+  assert.deepEqual(pluginNameViolations(words, sources.slice(0, 4), {}), [
+    'src/core/api/src/generated/types.rs names a plugin on 1 lines, where 0 are allowed',
+    'src/plugins/two/src/lib.rs names a plugin on 1 lines, where 0 are allowed',
+  ]);
   const path = 'src/core/domain/src/lib.rs';
   assert.deepEqual(check({}), [`${path} names a plugin on 2 lines, where 0 are allowed`]);
   assert.deepEqual(check({ [path]: 2 }), []);

@@ -1015,7 +1015,7 @@ async fn dispatch<S: Store + 'static>(
         let actor = credentials.actor;
         (
             actor,
-            storage::set_running(&state, actor, &ids, request).await?,
+            storage::set_running(&state, actor, &ids, (id, if_match), request).await?,
         )
     } else if matches!(endpoint, Endpoint::HostnameVerification) {
         let actor = credentials.actor;

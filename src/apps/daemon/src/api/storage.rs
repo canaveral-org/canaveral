@@ -13,6 +13,7 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use canaveral_api::OperationId;
 use canaveral_domain::*;
 use canaveral_image_cache::models::hub::{Listing, LookupError, ModelName};
+use std::future::Future;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -293,6 +294,7 @@ pub(super) async fn set_running<S: Store>(
     state: &State<S>,
     actor: Actor,
     ids: &Ids,
+    (id, if_match): (Uuid, Option<u64>),
     request: Request,
 ) -> ApiResult<Mutation> {
     let object = Endpoint::DatabaseRunning.object(ids)?;
@@ -312,23 +314,121 @@ pub(super) async fn set_running<S: Store>(
     let served = |plugin: &&canaveral_plugin::Plugin| {
         plugin.group == DATABASE && DatabaseLaunch::of(plugin).is_some()
     };
+    let start = |plugin| {
+        let launch = DatabaseLaunch::of(plugin).ok_or(ErrorCode::InvalidRequest)?;
+        let server = usual_server(plugin)?;
+        ApiResult::Ok(Mutation::SetDatabaseRunning {
+            object,
+            start: Some(Box::new(DatabaseStart { server, launch })),
+        })
+    };
     let registry = canaveral_plugins::registry();
+    let known = engine.and_then(|engine| registry.get(engine.as_str()));
+    if let Some(plugin) = known.filter(served) {
+        return start(plugin);
+    }
+    // This may repeat a start whose database is gone by now. The operation then
+    // carried the recipe of one of these, and only that one is its receipt.
+    let starts = registry.iter().filter(served).map(start);
+    let starts = starts.collect::<ApiResult<Vec<_>>>()?;
     // Apply says in its own order why a start is refused: the caller may not,
     // the database is gone or changed, or its engine has no server. It refuses
     // the recipe of another engine, so any one brings that answer.
-    let plugin = engine
-        .and_then(|engine| registry.get(engine.as_str()))
-        .filter(served)
-        .or_else(|| registry.iter().find(served))
-        .ok_or(ErrorCode::InvalidRequest)?;
-    let launch = DatabaseLaunch::of(plugin).ok_or(ErrorCode::InvalidRequest)?;
-    Ok(Mutation::SetDatabaseRunning {
-        object,
-        start: Some(Box::new(DatabaseStart {
-            server: usual_server(plugin)?,
-            launch,
-        })),
+    the_one_sent_before(starts, |mutation| async move {
+        let fingerprint = super::input::fingerprint(&mutation, actor, if_match)?;
+        let command = CommandV2 {
+            actor,
+            at: super::now(),
+            operation: Some(Operation { id, fingerprint }),
+            if_match,
+            mutation,
+        };
+        state.replay(command).await.map(|_| ())
     })
+    .await
+}
+
+/// The mutation that the operation carried before, or else the first one.
+/// `ask` says of one that it conflicts when the operation carried another.
+async fn the_one_sent_before<Asked: Future<Output = ApiResult<()>>>(
+    mutations: Vec<Mutation>,
+    ask: impl Fn(Mutation) -> Asked,
+) -> ApiResult<Mutation> {
+    for mutation in &mutations {
+        match ask(mutation.clone()).await {
+            Err(error) if error.0 == ErrorCode::OperationConflict => {}
+            _ => return Ok(mutation.clone()),
+        }
+    }
+    Ok(mutations
+        .into_iter()
+        .next()
+        .ok_or(ErrorCode::InvalidRequest)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What clusters already store must stay what this build makes, or a
+    /// repeated request and a restart would no longer match it.
+    #[test]
+    fn a_served_plugin_has_the_recipe_that_clusters_recorded() {
+        let golden: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../core/domain/tests/command_v2.json"
+        ))
+        .unwrap();
+        let commands = golden["commands"].as_array().unwrap();
+        let recorded = |engine: &str| {
+            let mut launches = commands.iter().map(|command| {
+                let mutation = &command["command"]["mutation"];
+                (&mutation["kind"], &mutation["launch"])
+            });
+            let found = launches
+                .find(|(kind, launch)| *kind == "create_database" && launch["engine"] == engine);
+            found.map(|(_, launch)| launch.clone())
+        };
+        let mut compared = 0;
+        for plugin in canaveral_plugins::registry().iter() {
+            if let Some(launch) = DatabaseLaunch::of(plugin) {
+                let launch = serde_json::to_value(launch).unwrap();
+                assert_eq!(recorded(plugin.name), Some(launch), "{}", plugin.name);
+                compared += 1;
+            }
+        }
+        assert!(compared > 0);
+    }
+
+    #[tokio::test]
+    async fn a_repeated_start_finds_the_recipe_it_carried() {
+        let start = |number: u128| Mutation::SetDatabaseRunning {
+            object: Object {
+                collection: Collection::Databases {
+                    project: ProjectScope {
+                        organisation_id: Uuid::nil(),
+                        project_id: Uuid::nil(),
+                    },
+                },
+                id: Uuid::from_u128(number),
+            },
+            start: None,
+        };
+        let all = || vec![start(1), start(2), start(3)];
+        let conflict = || Err(ErrorCode::OperationConflict.into());
+        let found = the_one_sent_before(all(), |mutation| async move {
+            if mutation == start(2) {
+                Ok(())
+            } else {
+                conflict()
+            }
+        });
+        assert_eq!(found.await.unwrap(), start(2));
+        let none = the_one_sent_before(all(), |_| async { conflict() });
+        assert_eq!(none.await.unwrap(), start(1));
+        assert!(the_one_sent_before(vec![], |_| async { Ok(()) })
+            .await
+            .is_err());
+    }
 }
 
 async fn decode(

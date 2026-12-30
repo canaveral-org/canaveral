@@ -163,6 +163,9 @@ coverage:
           - http::plugins_are_listed_and_only_a_listed_engine_makes_a_database
           - http::database_cli_connects_and_disconnects_the_project_service
           - canaverald::api::cluster::plugins::tests::a_plugin_that_was_never_named_here_is_listed_in_full
+          - canaverald::api::storage::tests::a_served_plugin_has_the_recipe_that_clusters_recorded
+          - canaverald::api::storage::tests::a_repeated_start_finds_the_recipe_it_carried
+          - canaverald-bin::node_enrolment::executor::tests::no_plugin_has_the_name_of_another_feature
           - canaveral-bin::cli::database::tests::what_is_left_out_is_the_usual_amount_of_the_engine
       - job: core/foundation-store
         tests:
@@ -171,6 +174,7 @@ coverage:
           - canaveral_plugin::registry::tests::a_need_finds_its_provider_and_neither_plugin_knows_the_other
           - canaveral_plugin::registry::tests::two_plugins_with_one_name_are_refused
           - canaveral_plugin::registry::tests::a_plugin_that_is_not_built_in_is_not_found
+          - canaveral_plugin::registry::tests::a_name_that_stored_data_already_uses_is_refused
           - canaveral_plugin::testing::tests::the_test_plugins_keep_every_promise
           - canaveral_plugin::testing::tests::a_broken_promise_is_named
           - canaveral_plugins::tests::every_plugin_keeps_its_promises

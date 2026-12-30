@@ -1301,6 +1301,21 @@ pub(super) mod tests {
     use crate::node_enrolment::placement::Executor;
     use crate::node_enrolment::private_scratch;
 
+    /// A plugin with the name of another feature would make one mean both.
+    #[test]
+    fn no_plugin_has_the_name_of_another_feature() {
+        let others = [
+            VOLUME_SNAPSHOT_FEATURE,
+            VOLUME_SNAPSHOT_FOLLOW_FEATURE,
+            INTERNET_READY_FEATURE,
+            LINUX_VM_FEATURE,
+            VOLUME_MOVE_FEATURE,
+        ];
+        for plugin in canaveral_plugins::registry().iter() {
+            assert!(!SERVICE_FEATURES.contains(&plugin.name) && !others.contains(&plugin.name));
+        }
+    }
+
     #[test]
     fn only_a_kernel_that_traces_disks_can_follow_a_volume() {
         let disks = private_scratch();

@@ -5,10 +5,16 @@ use std::{collections::BTreeMap, fmt};
 #[derive(Debug, Default)]
 pub struct Registry(BTreeMap<&'static str, &'static Plugin>);
 
+/// Names that stored data already uses for something else. A host records the
+/// profile of an ordinary container as `standard`, where a plugin's name can
+/// also stand.
+const RESERVED: &[&str] = &["standard"];
+
 /// Why a list of plugins cannot be used.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Refused {
     InvalidName(&'static str),
+    Reserved(&'static str),
     Twice(&'static str),
 }
 
@@ -16,6 +22,7 @@ impl fmt::Display for Refused {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidName(name) => write!(out, "{name:?} is not a plugin's name"),
+            Self::Reserved(name) => write!(out, "a plugin cannot be called {name}"),
             Self::Twice(name) => write!(out, "two plugins are called {name}"),
         }
     }
@@ -29,6 +36,9 @@ impl Registry {
         for plugin in plugins {
             if !name::valid(plugin.name) {
                 return Err(Refused::InvalidName(plugin.name));
+            }
+            if RESERVED.contains(&plugin.name) {
+                return Err(Refused::Reserved(plugin.name));
             }
             if found.insert(plugin.name, *plugin).is_some() {
                 return Err(Refused::Twice(plugin.name));
@@ -117,6 +127,18 @@ mod tests {
         assert_eq!(
             Registry::new(&[&NOTES, &QUEUE, &NOTES]).unwrap_err(),
             Refused::Twice("test_notes")
+        );
+    }
+
+    #[test]
+    fn a_name_that_stored_data_already_uses_is_refused() {
+        static ORDINARY: Plugin = Plugin {
+            name: "standard",
+            ..QUEUE
+        };
+        assert_eq!(
+            Registry::new(&[&ORDINARY]).unwrap_err(),
+            Refused::Reserved("standard")
         );
     }
 

@@ -197,16 +197,30 @@ impl DatabasesScreen {
             volumes.update(cx, |live, cx| live.reload(cx));
         }
         chosen.services.update(cx, |live, cx| live.reload(cx));
+        chosen.plugins.update(cx, |live, cx| live.reload(cx));
+    }
+
+    /// Asks again what can be plugged in when that is not known.
+    fn look_for_plugins(&self, cx: &mut Context<Self>) {
+        if let Some(chosen) = &self.chosen {
+            chosen.plugins.update(cx, |live, cx| {
+                if live::known_plugins(live).is_empty() && !live.state().is_loading() {
+                    live.reload(cx);
+                }
+            });
+        }
     }
 
     /// "New database", once a project is chosen.
     pub fn main_action(this: &Entity<Self>, cx: &App) -> Option<MainAction> {
-        this.read(cx).chosen.as_ref()?;
+        let chosen = this.read(cx).chosen.as_ref()?;
+        // The form offers what the installation lists, so it waits for that.
+        let waiting = chosen.plugins.read(cx).state().is_loading();
         let this = this.clone();
         Some(MainAction {
             id: "new-database",
             label: words::NEW,
-            enabled: true,
+            enabled: !waiting,
             on_click: Rc::new(move |window, cx| {
                 this.update(cx, |this, cx| this.create(window, cx));
             }),
@@ -304,6 +318,7 @@ impl DatabasesScreen {
         };
         let (organisation, project) = chosen.key;
         let plugins = live::known_plugins(chosen.plugins.read(cx)).to_vec();
+        self.look_for_plugins(cx);
         let options = words::engine_options(&plugins);
         let note = words::new_note(&plugins);
         let reload = reload_databases(organisation, project);

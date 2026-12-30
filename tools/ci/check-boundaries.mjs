@@ -396,7 +396,7 @@ export function pluginWords(metadata, registry) {
 
 /**
  * Only a plugin's own crate and the build list know that it exists. Every
- * other source file that contains one of its words is a violation, unless
+ * other source file, also of another plugin, that contains one of its words is a violation, unless
  * `pluginNameExceptions` holds the file with exactly that number of lines. A
  * line that goes away must leave the exception too, so the list only shrinks.
  */
@@ -408,14 +408,14 @@ export function pluginNameViolations(words, sources, registry) {
       violations.push(`${directory} names no lowercase words of three or more characters for its plugin`);
     }
   }
-  const all = [...words.values()].flat();
+  const all = [...words].flatMap(([directory, list]) => list.map(word => [directory + '/', word]));
   const allowed = registry.pluginNameExceptions ?? {};
   const seen = new Set();
   for (const [path, source] of sources) {
-    if (path.startsWith(PLUGINS) || path.includes('/generated/')) continue;
+    if (path.startsWith(PLUGINS + 'src/') || path === PLUGINS + 'Cargo.toml') continue;
     const lines = source.split('\n').filter(line => {
       const lower = line.toLowerCase();
-      return all.some(word => lower.includes(word));
+      return all.some(([own, word]) => !path.startsWith(own) && lower.includes(word));
     }).length;
     if (path in allowed) seen.add(path);
     const limit = allowed[path] ?? 0;

@@ -8909,15 +8909,24 @@ async fn database_http_creates_starts_stops_and_deletes_a_server() {
     stopped.assert_status(200);
     assert_eq!(stopped.json()["runtime"]["state"], "stopped");
     assert_eq!(read().await["status"]["phase"], "stopping");
-    let started = set(true, Some(2)).await;
+    let start = || {
+        let body = json!({"running": true});
+        server.send_id(Method::PUT, &running, owner, Some(body), Some(2), id(6071))
+    };
+    let started = start().await;
     started.assert_status(200);
-    assert_eq!(started.json()["runtime"], created["runtime"]);
+    let started = started.json();
+    assert_eq!(started["runtime"], created["runtime"]);
     let deleting = server
         .send(Method::DELETE, &path, owner, None, Some(3))
         .await;
     deleting.assert_status(200);
     assert_eq!(deleting.json()["runtime"]["state"], "deleting");
     assert_eq!(read().await["status"]["phase"], "deleting");
+    // The same start again is a receipt, whatever became of the database.
+    let again = start().await;
+    again.assert_status(200);
+    assert_eq!(again.json(), started);
     server.stop().await;
 }
 
