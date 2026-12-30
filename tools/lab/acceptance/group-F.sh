@@ -48,6 +48,9 @@ setup_authority() {
         printf "127.0.1.1 %s\n" "$short_name" >>/etc/hosts
       ln -sf /etc/canaveral-core/acceptance-resolv.conf /etc/resolv.conf
       printf "nameserver 172.30.57.1\n" >/etc/canaveral-core/acceptance-resolv.conf
+      # The daemon does not run as root and must be able to read it.
+      chmod 0644 /etc/canaveral-core/acceptance-resolv.conf
+      runuser -u canaveral-core -- cat /etc/resolv.conf >/dev/null
       systemctl restart canaveral-core.service
     ' <"$wrapping" || return
     wait_for_control 60 || return
@@ -115,6 +118,7 @@ withdraw() {
 }
 verified() {
   hostname_cli verify "$route" --generation "$generation" >"$scratch/verification" &&
+    { jq -c "{state,result:.verification.result}" "$scratch/verification" >&2 || true; } &&
     jq -e '(.state == "verified" or .state == "active") and .verification.result == "matched"' "$scratch/verification" >/dev/null
 }
 page_secure() { [[ $(https_answer) == acceptance ]]; }
