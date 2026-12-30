@@ -6,6 +6,7 @@ const IMAGE: &str = "priority:1";
 
 fn priority_spec(level: LevelKind, resources: Resources) -> EphemeralSpec {
     EphemeralSpec {
+        priority: 0,
         level: Some(PriorityLevels::default().defaults[&level]),
         resources,
         ..sandbox(IMAGE)

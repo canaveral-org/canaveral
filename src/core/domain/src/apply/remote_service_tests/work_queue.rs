@@ -589,6 +589,7 @@ fn priority_stop_frees_only_the_needed_copy_and_keeps_its_reason() {
     };
     let mut delayed = tx.clone();
     maintenance::advance(&mut delayed, hold.expires_at + 1).unwrap();
+    environment::maintain(&mut delayed, hold.expires_at + 1).unwrap();
     assert_eq!(
         environment::permanent_hold_node(
             &delayed,
