@@ -8,7 +8,7 @@ pub(super) fn dispatch_refusal(
     held: &BTreeSet<Uuid>,
     assignment: Uuid,
 ) -> Option<&'static str> {
-    if active >= ACTIVE_EXECUTIONS {
+    if active >= HOST_EXECUTION_SLOTS {
         Some("host_executor_execution_capacity")
     } else if held.contains(&assignment) {
         Some("host_executor_slot_held")

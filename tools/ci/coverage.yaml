@@ -18682,6 +18682,33 @@ coverage:
         tests:
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::remote_scale_down_releases_only_after_cleanup_and_finishes_deletion
   - capabilities:
+      - feature:host-executor-slot-capacity
+      - state:RemoteRefusal.ExecutorCapacity
+      - state:RemoteRefusal.ExecutorSlotHeld
+      - trait:Reader.executor_slots
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::executor::tests::executor_slot_refusals_keep_their_reason
+          - canaverald-bin::node_enrolment::placement::tests::detailed_executor_refusals_are_acknowledged_by_an_earlier_control
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::a_host_with_eight_container_copies_has_no_place_for_a_ninth
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::container_places_spread_and_return_when_a_copy_ends
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::a_refused_container_starts_on_another_host_when_one_fits
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::a_compatible_refusal_retry_preserves_the_committed_receipt
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::refusal_rotates_to_an_empty_host_before_colocating_copies
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::moves::repeated_refusals_reach_a_host_that_already_has_a_copy
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::moves::refusal_rotation_reaches_the_host_that_another_copy_moved_to
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::a_release_installs_when_two_hosts_refuse_new_copies
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::databases::database_prefers_a_host_with_an_executor_place
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::scheduled_volumes::scheduled_volume_waits_for_an_executor_place_for_its_consumer
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stack_releases::an_update_and_rollback_record_executor_capacity_while_waiting_and_on_stop
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_rolling_extra_copy_takes_the_last_executor_place
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::work_queue::a_full_executor_never_causes_a_sandbox_to_pause
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::work_queue::cpu_preemption_can_also_free_a_full_executors_place
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::work_queue::a_pause_notice_can_wait_for_a_stopping_apps_executor_place
+  - capabilities:
       - feature:service-replica-spreading
       - feature:service-replica-replacement-spreads
     checks:

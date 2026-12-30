@@ -24,6 +24,19 @@ impl PlacementTime {
 pub enum RemoteRefusal {
     NoExecutor,
     ExecutorRefused,
+    ExecutorCapacity,
+    ExecutorSlotHeld,
+}
+
+impl RemoteRefusal {
+    pub const fn reason(self) -> &'static str {
+        match self {
+            Self::NoExecutor => "no_executor",
+            Self::ExecutorRefused => "remote_executor_refused",
+            Self::ExecutorCapacity => "host_executor_execution_capacity",
+            Self::ExecutorSlotHeld => "host_executor_slot_held",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

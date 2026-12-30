@@ -2596,7 +2596,10 @@ fn current_refusals(
         .filter(|(_, condition)| {
             matches!(
                 condition.reason.as_str(),
-                "no_executor" | "remote_executor_refused"
+                "no_executor"
+                    | "remote_executor_refused"
+                    | "host_executor_execution_capacity"
+                    | "host_executor_slot_held"
             )
         })
         .map(|(index, condition)| (index, refused_slot(condition)))

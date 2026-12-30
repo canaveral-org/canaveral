@@ -179,6 +179,7 @@ async fn a_new_list_only_voter_refuses_a_promise_for_a_pinned_target() {
                 payload: crate::raft::Payload::Normal(Prepared::LeaderConfirmation {
                     intent: predecessor.position,
                     request: Box::new(LeaderCommand {
+                        executor_slots: false,
                         authority: LeaderCommandAuthority {
                             leader: issuer,
                             term: id.committed_leader_id().term,

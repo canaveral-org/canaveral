@@ -25,6 +25,7 @@ pub(super) struct Cluster {
     pub(super) launches: BTreeMap<Version, Launch>,
     pub(super) failing_slots: BTreeMap<u16, Version>,
     pub(super) silent_hosts: BTreeSet<NodeActor>,
+    pub(super) refusing_launches: BTreeSet<NodeActor>,
     pub(super) pending_cleanup_hosts: BTreeSet<NodeActor>,
     accepted_at: BTreeMap<Version, Timestamp>,
     started_at: BTreeMap<Version, Timestamp>,
@@ -66,6 +67,7 @@ impl Cluster {
             launches: BTreeMap::new(),
             failing_slots: BTreeMap::new(),
             silent_hosts: BTreeSet::new(),
+            refusing_launches: BTreeSet::new(),
             pending_cleanup_hosts: BTreeSet::new(),
             accepted_at: BTreeMap::new(),
             started_at: BTreeMap::new(),
@@ -347,6 +349,11 @@ impl Cluster {
                     let result = match last {
                         _ if work.images.is_empty() || deleting => Some(RemoteResult::Absent),
                         None => Some(RemoteResult::Accepted),
+                        Some(RemoteResult::Accepted) if self.refusing_launches.contains(&host) => {
+                            Some(RemoteResult::Refused {
+                                reason: RemoteRefusal::ExecutorRefused,
+                            })
+                        }
                         // It never comes up, so there is nothing to report.
                         Some(RemoteResult::Accepted | RemoteResult::Downloading { .. })
                             if broken || waiting =>
@@ -584,6 +591,86 @@ impl Cluster {
         host.cluster.budgets.permanent = amounts([cpu, 0, 0, 0]);
         put_node(&mut self.tx, host);
     }
+}
+
+#[test]
+fn repeated_refusals_reach_a_host_that_already_has_a_copy() {
+    let three = [HOST, SECOND, THIRD];
+    for (hosts, accepting, replicas) in [
+        (&three[..], HOST, 2),
+        (&three[..], SECOND, 2),
+        (&three[..], THIRD, 2),
+        (&three[..], SECOND, 3),
+        (&MAX_REPLICA_HOSTS[..], MAX_REPLICA_HOSTS[4], 2),
+    ] {
+        let mut cluster = Cluster::pending(hosts, replicas);
+        for &host in hosts {
+            cluster.resize(host, 1_000);
+            if host != accepting {
+                cluster.refusing_launches.insert(host);
+            }
+        }
+        let service = cluster.service();
+        for _ in 0..20 {
+            cluster.tick(4);
+            cluster.control();
+            cluster.hosts();
+        }
+        assert_eq!(
+            cluster.serving(service),
+            (0..replicas)
+                .map(|replica| (replica, accepting))
+                .collect::<Vec<_>>(),
+            "{hosts:?}"
+        );
+    }
+}
+
+#[test]
+fn refusal_rotation_reaches_the_host_that_another_copy_moved_to() {
+    let mut cluster = Cluster::pending(&[HOST, SECOND, THIRD], 2);
+    for host in [HOST, SECOND, THIRD] {
+        cluster.resize(host, 1_000);
+    }
+    let object = cluster.service();
+    assert_eq!(place_replica(&mut cluster.tx, object, 0), HOST);
+    assert_eq!(place_replica(&mut cluster.tx, object, 1), SECOND);
+    let refuse = |cluster: &mut Cluster, node, replica| {
+        let work = dispatch(&cluster.tx, node, None).0.unwrap().work;
+        assert_eq!(work.replica, replica);
+        cluster.report(work, RemoteResult::Accepted);
+        cluster.report(
+            work,
+            RemoteResult::Refused {
+                reason: RemoteRefusal::ExecutorRefused,
+            },
+        );
+        cluster.step(RemotePlacement::Offer {
+            object,
+            replica,
+            generation: 1,
+            node,
+        });
+    };
+
+    refuse(&mut cluster, HOST, 0);
+    assert!(matches!(
+        placement(&cluster.tx, object, 0),
+        View::ServicePlacement {
+            decision: PlacementDecision::Place { node: THIRD, .. },
+            ..
+        }
+    ));
+    // The other copy retries on the previously empty candidate before slot
+    // zero commits its next placement, changing both candidates' ranks.
+    refuse(&mut cluster, SECOND, 1);
+    cluster.hosts();
+    assert_eq!(place_replica(&mut cluster.tx, object, 1), THIRD);
+    assert_eq!(place_replica(&mut cluster.tx, object, 0), SECOND);
+    refuse(&mut cluster, SECOND, 0);
+    assert_eq!(place_replica(&mut cluster.tx, object, 0), THIRD);
+    cluster.settle(0);
+    assert_eq!(cluster.serving(object), [(0, THIRD), (1, THIRD)]);
 }
 
 #[test]
@@ -937,8 +1024,8 @@ fn an_extra_copy_that_fails_for_good_does_not_stop_the_last_one() {
 #[test]
 fn a_service_with_every_slot_in_use_moves_one_copy_at_a_time() {
     for exit_status in [0, 1] {
-        let mut cluster = Cluster::new(&[HOST, SECOND, THIRD], MAX_SERVICE_REPLICAS - 1);
-        for node in [HOST, SECOND, THIRD] {
+        let mut cluster = Cluster::new(&MAX_REPLICA_HOSTS, MAX_SERVICE_REPLICAS - 1);
+        for node in MAX_REPLICA_HOSTS {
             cluster.resize(node, 250 * u64::from(MAX_SERVICE_REPLICAS));
         }
         cluster.run_once();
@@ -950,7 +1037,12 @@ fn a_service_with_every_slot_in_use_moves_one_copy_at_a_time() {
             cluster.serving(cluster.service()).len(),
             usize::from(MAX_SERVICE_REPLICAS)
         );
-        assert!(cluster.end(5, exit_status));
+        let failed_slot = cluster
+            .serving(cluster.service())
+            .into_iter()
+            .find_map(|(slot, node)| (node != HOST).then_some(slot))
+            .unwrap();
+        assert!(cluster.end(failed_slot, exit_status));
         cluster.settle(MAX_SERVICE_REPLICAS - 1);
         let held = cluster.reserved(HOST);
         assert!(held > 1);
@@ -1186,6 +1278,7 @@ fn a_service_with_a_volume_leaves_last_and_waits_for_its_host() {
         launches: BTreeMap::new(),
         failing_slots: BTreeMap::new(),
         silent_hosts: BTreeSet::new(),
+        refusing_launches: BTreeSet::new(),
         pending_cleanup_hosts: BTreeSet::new(),
         accepted_at: BTreeMap::new(),
         started_at: BTreeMap::new(),

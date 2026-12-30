@@ -1034,7 +1034,7 @@ components:
           description: The condition control is waiting on before the release can advance.
           required: [reason]
           properties:
-            reason: {type: string, enum: [starting_step, stopping_copies, moving_volume, pulling_images, starting_copy, readiness, extra_capacity, removal, restoring]}
+            reason: {type: string, enum: [starting_step, stopping_copies, moving_volume, pulling_images, starting_copy, readiness, extra_capacity, executor_capacity, executor_slot_held, removal, restoring]}
             name: {type: string}
         steps:
           type: array

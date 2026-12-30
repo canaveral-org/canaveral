@@ -630,19 +630,21 @@ fn restart_policy(policy: &PermanentRestartPolicy) -> String {
 
 /// A condition of a node that is not sure of a copy, in a sentence.
 fn uncertain(condition: &PermanentCondition) -> String {
-    let refused = matches!(
-        condition.reason.as_str(),
-        "no_executor" | "remote_executor_refused"
-    );
-    match services::subject(condition) {
-        Some((replica, _)) if refused => {
-            format!(
-                "A machine refused to start copy {}. The log of canaverald on that machine says why.",
-                number(replica)
-            )
-        }
+    match (services::subject(condition), condition.reason.as_str()) {
+        (Some((replica, _)), "host_executor_execution_capacity") => format!(
+            "The host executor had no free place for copy {}.",
+            number(replica)
+        ),
+        (Some((replica, _)), "host_executor_slot_held") => format!(
+            "The host executor still held the earlier execution of copy {}.",
+            number(replica),
+        ),
+        (Some((replica, _)), "no_executor" | "remote_executor_refused") => format!(
+            "A machine refused to start copy {}. The log of canaverald on that machine says why.",
+            number(replica)
+        ),
         // Its message has the number that the API gives the copy.
-        Some((replica, _)) => format!(
+        (Some((replica, _)), _) => format!(
             "Its machine is not sure of copy {} ({}).",
             number(replica),
             condition.reason

@@ -1304,7 +1304,7 @@ impl Default for Admission {
             members: std::sync::Mutex::default(),
             // Up to two rounds in five seconds, two RPCs per round, for
             // eight host executions and one ordinary supervisor mailbox.
-            renewals: MemberWindow::new((super::executor::ACTIVE_EXECUTIONS + 1) * 2 * 2).into(),
+            renewals: MemberWindow::new((super::executor::HOST_EXECUTION_SLOTS + 1) * 2 * 2).into(),
             checkpoints: MemberWindow::new(control_proof::RETAINED_STEPS).into(),
             mesh: std::sync::Mutex::default(),
             placement: MemberWindow::new(32).into(),

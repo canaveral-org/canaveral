@@ -473,6 +473,7 @@ fn why_blocked(reason: &str) -> String {
         VolumeHostMismatch => "its volumes are on another node",
         CapacityHeld => "the capacity it needs is held",
         ArchitectureMismatch => "no node has its architecture",
+        ExecutorCapacity => "all container executor places are in use",
         InsufficientBudget => "no node has enough of its budget free",
         ImageSourceNotAllowed => "its image source is not allowed",
         ImagesUnresolved => "its images are not resolved yet",

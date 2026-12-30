@@ -1819,7 +1819,8 @@ fn rejected_join_claims_use_equal_lookup_sequences() {
                 &mut counting,
                 &attempt,
                 CommandRules::OwnersBuild,
-                attempt.at
+                attempt.at,
+                false,
             )
             .unwrap_or_else(|error| match error {
                 Failure::Rejected(code) => Applied::Rejected(code).into(),

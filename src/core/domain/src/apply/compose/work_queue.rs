@@ -898,14 +898,15 @@ pub(in crate::apply) fn priority_preemption(
         observed_at,
         project: None,
     };
-    let Ok(hosts) = permanent_hosts(&judge, &slot, replica)? else {
+    let Ok(hosts) = eligible_permanent_hosts(&judge, &slot, replica)? else {
         return Ok(None);
     };
-    if hosts
-        .iter()
-        .any(|(node, ledger, request)| allocation(request, PlacementNode { node, ledger }).is_ok())
-    {
-        return Ok(None);
+    for (node, ledger, request) in &hosts {
+        if allocation(request, PlacementNode { node, ledger }).is_ok()
+            && placement::has_executor_slot(reader, ledger, request, Some(object), workload)?
+        {
+            return Ok(None);
+        }
     }
     let mut ranks = Ranks::new(reader)?;
     let rank = ranks.permanent(&slot)?;
@@ -925,6 +926,7 @@ pub(in crate::apply) fn priority_preemption(
             rank,
             PlacementNode { node, ledger },
             &request,
+            Some((object, workload)),
             &mut search,
         )?
         else {
@@ -978,11 +980,22 @@ pub(in crate::apply) fn permanent_before_resume(
         {
             return Ok(true);
         }
-        let Ok(hosts) = permanent_hosts(&judge, value, replica)? else {
+        let Ok(hosts) = eligible_permanent_hosts(&judge, value, replica)? else {
             return Ok(true);
         };
         for (_, _, request) in hosts {
-            if on_host(reader, at, &ranks.levels, slot_rank, host, &request, search)?.can_start() {
+            if on_host(
+                reader,
+                at,
+                &ranks.levels,
+                slot_rank,
+                host,
+                &request,
+                Some((object, permanent_assignment(object, replica))),
+                search,
+            )?
+            .can_start()
+            {
                 ahead = true;
                 return Ok(false);
             }
@@ -1032,7 +1045,7 @@ fn permanent_reason<R: Reader>(
 }
 
 /// Eligible hosts before counting room, or why this slot has no such hosts.
-fn permanent_hosts<'a, R: Reader>(
+fn eligible_permanent_hosts<'a, R: Reader>(
     judge: &'a Judge<'a, R>,
     value: &PermanentResource,
     replica: u16,
@@ -1105,4 +1118,29 @@ fn permanent_hosts<'a, R: Reader>(
         Ok(request.filter(|_| allowed))
     })?;
     Ok(Ok(hosts))
+}
+
+fn permanent_hosts<'a, R: Reader>(
+    judge: &'a Judge<'a, R>,
+    value: &PermanentResource,
+    replica: u16,
+) -> Decision<Result<Vec<Host<'a>>, Option<WaitReason>>> {
+    let hosts = match eligible_permanent_hosts(judge, value, replica)? {
+        Ok(hosts) => hosts,
+        Err(reason) => return Ok(Err(reason)),
+    };
+    let reader = judge.reader;
+    let object = permanent::resource_object(value);
+    let assignment = permanent_assignment(object, replica);
+    let had_hosts = !hosts.is_empty();
+    let mut available = Vec::new();
+    for host in hosts {
+        if placement::has_executor_slot(reader, host.1, &host.2, Some(object), assignment)? {
+            available.push(host);
+        }
+    }
+    if had_hosts && available.is_empty() {
+        return Ok(Err(Some(WaitReason::Room)));
+    }
+    Ok(Ok(available))
 }

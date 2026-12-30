@@ -88,6 +88,49 @@ fn a_change_replaces_every_copy_while_as_many_keep_serving() {
 }
 
 #[test]
+fn a_rolling_extra_copy_takes_the_last_executor_place() {
+    let mut cluster = Cluster::pending(&[HOST], 7);
+    cluster.resize(HOST, 1_000);
+    cluster.settle(0);
+    let service = cluster.service();
+    assert_eq!(cluster.reserved(HOST), 7);
+    rename(&mut cluster, "replacement");
+    for _ in 0..20 {
+        pass(
+            &mut cluster,
+            7,
+            "the replacement takes the spare executor place",
+        );
+        if cluster.reserved(HOST) == 8 {
+            break;
+        }
+    }
+    assert_eq!(cluster.reserved(HOST), 8);
+
+    let mut next = permanent::row(&cluster.tx, service).ok().unwrap().spec;
+    next.name = "another-service".into();
+    let PermanentConfig::Service(spec) = &mut next.workload else {
+        unreachable!();
+    };
+    spec.replicas = 1;
+    let another = Object {
+        id: id(77_171),
+        ..service
+    };
+    assert!(matches!(
+        container::placement::release_room(&cluster.tx, another, None, &next, &[]).ok(),
+        Some(container::placement::ReleaseRoom::ExecutorCapacity),
+    ));
+
+    cluster.settle(7);
+    assert_eq!(cluster.reserved(HOST), 7);
+    assert!(matches!(
+        container::placement::release_room(&cluster.tx, another, None, &next, &[]).ok(),
+        Some(container::placement::ReleaseRoom::Available),
+    ));
+}
+
+#[test]
 fn a_completed_change_keeps_copies_on_distinct_available_hosts() {
     for replicas in [2, 3] {
         exercises_spread_after_changes(replicas);
@@ -1604,8 +1647,8 @@ fn a_new_copy_that_ends_soon_after_its_start_replaces_nothing() {
 #[test]
 fn a_service_with_every_slot_in_use_waits_for_a_free_slot() {
     let replicas = crate::container::MAX_SERVICE_REPLICAS;
-    let mut cluster = Cluster::new(&HOSTS, replicas);
-    for host in HOSTS {
+    let mut cluster = Cluster::new(&MAX_REPLICA_HOSTS, replicas);
+    for host in MAX_REPLICA_HOSTS {
         cluster.resize(host, 250 * u64::from(replicas));
     }
     cluster.settle(0);

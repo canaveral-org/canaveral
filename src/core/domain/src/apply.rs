@@ -580,6 +580,12 @@ pub enum Record {
 /// The caller supplies one transaction/snapshot for the entire call. Results
 /// must follow the ordering documented on each method.
 pub trait Reader {
+    /// Whether this operation counts the slots of the host executor. Queries
+    /// use current rules. Applying an entry takes the rule from its envelope.
+    fn executor_slots(&self) -> bool {
+        true
+    }
+
     fn get(&self, key: &RecordKey) -> StorageResult<Option<Record>>;
 
     /// At most `limit` ephemeral lease assignment IDs in ascending UUID order,
@@ -628,6 +634,10 @@ pub trait Reader {
 }
 
 impl<T: Reader + ?Sized> Reader for &T {
+    fn executor_slots(&self) -> bool {
+        T::executor_slots(self)
+    }
+
     fn has_active_protected_execution(&self, node: NodeActor) -> StorageResult<bool> {
         T::has_active_protected_execution(self, node)
     }
@@ -671,6 +681,62 @@ impl<T: Reader + ?Sized> Reader for &T {
 
     fn change_rows(&self, after: Cursor, limit: usize) -> StorageResult<Vec<ChangeRecord>> {
         T::change_rows(self, after, limit)
+    }
+}
+
+struct EntryReader<'a, R> {
+    reader: &'a R,
+    executor_slots: bool,
+}
+
+impl<R: Reader> Reader for EntryReader<'_, R> {
+    fn executor_slots(&self) -> bool {
+        self.executor_slots
+    }
+
+    fn has_active_protected_execution(&self, node: NodeActor) -> StorageResult<bool> {
+        self.reader.has_active_protected_execution(node)
+    }
+
+    fn get(&self, key: &RecordKey) -> StorageResult<Option<Record>> {
+        self.reader.get(key)
+    }
+
+    fn ephemeral_assignment_ids(
+        &self,
+        after: Option<Uuid>,
+        limit: usize,
+    ) -> StorageResult<Vec<Uuid>> {
+        self.reader.ephemeral_assignment_ids(after, limit)
+    }
+
+    fn renewal_roster(&self) -> Option<crate::persistence::RenewalRosterEvidence> {
+        self.reader.renewal_roster()
+    }
+
+    fn objects(
+        &self,
+        collection: Collection,
+        after: Option<Uuid>,
+        limit: usize,
+    ) -> StorageResult<Vec<(Object, Record)>> {
+        self.reader.objects(collection, after, limit)
+    }
+
+    fn next_object_id(
+        &self,
+        collection: Collection,
+        after: Option<Uuid>,
+    ) -> StorageResult<Option<Uuid>> {
+        self.reader.next_object_id(collection, after)
+    }
+
+    fn change_bounds(&self) -> StorageResult<(Cursor, Cursor)> {
+        self.reader.change_bounds()
+    }
+
+    fn change_rows(&self, after: Cursor, limit: usize) -> StorageResult<Vec<ChangeRecord>> {
+        self.reader.change_rows(after, limit)
     }
 }
 
@@ -912,16 +978,20 @@ pub(crate) fn assert_invariants(tx: &crate::store::MemoryTransaction, after: &dy
 pub(crate) fn advance_fixture_clock(tx: &mut impl Transaction, at: Timestamp) -> StorageResult<()> {
     let at = at.max(maintenance::clock(tx)?.at);
     maintenance::advance(tx, at)?;
-    maintain_environment(tx, at)?;
+    maintain_environment(tx, at, true)?;
     network::maintain(tx, at)
 }
 
 /// Runs Environment's maintenance sweep and hands suspended and ended lease
 /// generations to Identity in the same transaction. A suspension withdraws
 /// the key and keeps its owner recorded. Maintenance never starts a generation.
-fn maintain_environment(tx: &mut impl Transaction, at: Timestamp) -> StorageResult<()> {
+fn maintain_environment(
+    tx: &mut impl Transaction,
+    at: Timestamp,
+    executor_slots: bool,
+) -> StorageResult<()> {
     let mut plan = Plan::new(Applied::Empty);
-    for event in environment::maintain(tx, at)? {
+    for event in environment::maintain(tx, at, executor_slots)? {
         match event {
             LeaseGeneration::Ended { object } => lease_key::remove(&mut plan, object),
             LeaseGeneration::Suspended { object } => lease_key::withdraw(&mut plan, tx, object)?,
@@ -1003,17 +1073,21 @@ pub enum CommandRules {
     /// A removed host releases ingress once its grants expire.
     FenceRemovedIngress,
     PriorityPreemption,
+    ExecutorSlots,
 }
 
 impl CommandRules {
-    pub const CURRENT: Self = Self::PriorityPreemption;
+    pub const CURRENT: Self = Self::ExecutorSlots;
 
     pub(crate) fn priority_preemption(self) -> bool {
-        self == Self::PriorityPreemption
+        matches!(self, Self::PriorityPreemption | Self::ExecutorSlots)
     }
 
     fn fence_removed_ingress(self) -> bool {
-        matches!(self, Self::FenceRemovedIngress | Self::PriorityPreemption)
+        matches!(
+            self,
+            Self::FenceRemovedIngress | Self::PriorityPreemption | Self::ExecutorSlots
+        )
     }
 
     fn service_steps(self) -> bool {
@@ -1023,6 +1097,7 @@ impl CommandRules {
                 | Self::ServiceRollouts
                 | Self::FenceRemovedIngress
                 | Self::PriorityPreemption
+                | Self::ExecutorSlots
         )
     }
 
@@ -1033,6 +1108,7 @@ impl CommandRules {
                 | Self::ServiceRollouts
                 | Self::FenceRemovedIngress
                 | Self::PriorityPreemption
+                | Self::ExecutorSlots
         )
     }
 
@@ -1045,6 +1121,7 @@ impl CommandRules {
                 | Self::ServiceRollouts
                 | Self::FenceRemovedIngress
                 | Self::PriorityPreemption
+                | Self::ExecutorSlots
         )
     }
 
@@ -1073,7 +1150,8 @@ impl CommandRules {
             | Self::ServiceSteps
             | Self::ServiceRollouts
             | Self::FenceRemovedIngress
-            | Self::PriorityPreemption => true,
+            | Self::PriorityPreemption
+            | Self::ExecutorSlots => true,
         }
     }
 
@@ -1101,7 +1179,8 @@ impl CommandRules {
             | Self::ServiceSteps
             | Self::ServiceRollouts
             | Self::FenceRemovedIngress
-            | Self::PriorityPreemption => true,
+            | Self::PriorityPreemption
+            | Self::ExecutorSlots => true,
         }
     }
 
@@ -1127,7 +1206,8 @@ impl CommandRules {
             | Self::ServiceSteps
             | Self::ServiceRollouts
             | Self::FenceRemovedIngress
-            | Self::PriorityPreemption => true,
+            | Self::PriorityPreemption
+            | Self::ExecutorSlots => true,
         }
     }
 
@@ -1156,7 +1236,8 @@ impl CommandRules {
             | Self::ServiceSteps
             | Self::ServiceRollouts
             | Self::FenceRemovedIngress
-            | Self::PriorityPreemption => true,
+            | Self::PriorityPreemption
+            | Self::ExecutorSlots => true,
         }
     }
 
@@ -1185,7 +1266,8 @@ impl CommandRules {
             | Self::ServiceSteps
             | Self::ServiceRollouts
             | Self::FenceRemovedIngress
-            | Self::PriorityPreemption => true,
+            | Self::PriorityPreemption
+            | Self::ExecutorSlots => true,
         }
     }
 
@@ -1214,7 +1296,8 @@ impl CommandRules {
             | Self::ServiceSteps
             | Self::ServiceRollouts
             | Self::FenceRemovedIngress
-            | Self::PriorityPreemption => true,
+            | Self::PriorityPreemption
+            | Self::ExecutorSlots => true,
         }
     }
 
@@ -1244,7 +1327,8 @@ impl CommandRules {
             | Self::ServiceSteps
             | Self::ServiceRollouts
             | Self::FenceRemovedIngress
-            | Self::PriorityPreemption => true,
+            | Self::PriorityPreemption
+            | Self::ExecutorSlots => true,
         }
     }
 
@@ -1273,7 +1357,8 @@ impl CommandRules {
             | Self::ServiceSteps
             | Self::ServiceRollouts
             | Self::FenceRemovedIngress
-            | Self::PriorityPreemption => true,
+            | Self::PriorityPreemption
+            | Self::ExecutorSlots => true,
         }
     }
 
@@ -1302,7 +1387,8 @@ impl CommandRules {
             | Self::ServiceSteps
             | Self::ServiceRollouts
             | Self::FenceRemovedIngress
-            | Self::PriorityPreemption => true,
+            | Self::PriorityPreemption
+            | Self::ExecutorSlots => true,
         }
     }
 
@@ -1332,7 +1418,8 @@ impl CommandRules {
             | Self::PausedSettings
             | Self::ServiceRollouts
             | Self::FenceRemovedIngress
-            | Self::PriorityPreemption => true,
+            | Self::PriorityPreemption
+            | Self::ExecutorSlots => true,
         }
     }
 
@@ -1361,7 +1448,8 @@ impl CommandRules {
             | Self::ServiceSteps
             | Self::ServiceRollouts
             | Self::FenceRemovedIngress
-            | Self::PriorityPreemption => true,
+            | Self::PriorityPreemption
+            | Self::ExecutorSlots => true,
         }
     }
 
@@ -1390,7 +1478,8 @@ impl CommandRules {
             | Self::ServiceSteps
             | Self::ServiceRollouts
             | Self::FenceRemovedIngress
-            | Self::PriorityPreemption => true,
+            | Self::PriorityPreemption
+            | Self::ExecutorSlots => true,
         }
     }
 
@@ -1419,7 +1508,8 @@ impl CommandRules {
             | Self::ServiceSteps
             | Self::ServiceRollouts
             | Self::FenceRemovedIngress
-            | Self::PriorityPreemption => true,
+            | Self::PriorityPreemption
+            | Self::ExecutorSlots => true,
         }
     }
 
@@ -1448,7 +1538,8 @@ impl CommandRules {
             | Self::ServiceSteps
             | Self::ServiceRollouts
             | Self::FenceRemovedIngress
-            | Self::PriorityPreemption => true,
+            | Self::PriorityPreemption
+            | Self::ExecutorSlots => true,
         }
     }
 
@@ -1477,7 +1568,8 @@ impl CommandRules {
             | Self::ServiceSteps
             | Self::ServiceRollouts
             | Self::FenceRemovedIngress
-            | Self::PriorityPreemption => true,
+            | Self::PriorityPreemption
+            | Self::ExecutorSlots => true,
         }
     }
 
@@ -1505,7 +1597,8 @@ impl CommandRules {
             | Self::ServiceSteps
             | Self::ServiceRollouts
             | Self::FenceRemovedIngress
-            | Self::PriorityPreemption => ProjectRules::AdminsBuild,
+            | Self::PriorityPreemption
+            | Self::ExecutorSlots => ProjectRules::AdminsBuild,
         }
     }
 }
@@ -1532,8 +1625,19 @@ pub fn apply(tx: &mut impl Transaction, command: Command) -> StorageResult<Outco
 /// same one. New proposals use [`CommandRules::CURRENT`].
 pub fn apply_under(
     tx: &mut impl Transaction,
+    command: Command,
+    rules: CommandRules,
+) -> StorageResult<Outcome> {
+    apply_under_with_executor_slots(tx, command, rules, rules == CommandRules::ExecutorSlots)
+}
+
+/// Apply the executor slot rule recorded in a leader command independently
+/// of that envelope’s earlier domain rules.
+pub fn apply_under_with_executor_slots(
+    tx: &mut impl Transaction,
     Command::V2(mut command): Command,
     rules: CommandRules,
+    executor_slots: bool,
 ) -> StorageResult<Outcome> {
     let at = maintenance::clock(tx)?.at;
     if let Mutation::AdvanceClock {
@@ -1553,7 +1657,7 @@ pub fn apply_under(
             {
                 let next = at.saturating_add(u64::from(elapsed_seconds));
                 maintenance::advance(tx, next)?;
-                maintain_environment(tx, next)?;
+                maintain_environment(tx, next, executor_slots)?;
                 network::maintain(tx, next)?;
             }
             Applied::Empty
@@ -1572,7 +1676,7 @@ pub fn apply_under(
     if !initialising {
         command.at = at;
     }
-    let decision = apply_command(tx, &command, rules, proposed_at);
+    let decision = apply_command(tx, &command, rules, proposed_at, executor_slots);
     match decision {
         Ok(outcome) => Ok(outcome),
         Err(Failure::Rejected(code)) => Ok(Applied::Rejected(code).into()),
@@ -1789,6 +1893,7 @@ fn apply_command(
     command: &CommandV2,
     rules: CommandRules,
     proposed_at: Timestamp,
+    executor_slots: bool,
 ) -> Decision<Outcome> {
     // An entry from before settings existed never carries one, so no voter
     // may change a setting that an earlier version could not.
@@ -1832,7 +1937,16 @@ fn apply_command(
     let command = normalised.as_ref().unwrap_or(command);
     let mut plan = match binding_replay {
         Some(Outcome::V1(applied)) => Plan::new(applied),
-        None => match mutation::prepare_under(tx, identity, command, rules, proposed_at) {
+        None => match mutation::prepare_under(
+            &EntryReader {
+                reader: tx,
+                executor_slots,
+            },
+            identity,
+            command,
+            rules,
+            proposed_at,
+        ) {
             Ok(plan) => plan,
             // A stale claim must leave its operation ID available for re-proposal.
             Err(

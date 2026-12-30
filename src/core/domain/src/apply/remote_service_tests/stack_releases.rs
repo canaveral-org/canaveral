@@ -1234,6 +1234,90 @@ fn ten_minutes_without_room_ends_a_release_without_stopping_the_current_copies()
 }
 
 #[test]
+fn an_update_and_rollback_record_executor_capacity_while_waiting_and_on_stop() {
+    use crate::StackReleasePendingReason::ExecutorCapacity;
+
+    for rollback in [false, true] {
+        let (mut cluster, _, next, images) = without_spare_room();
+        let object = cluster.service();
+        let project = object.collection.project().unwrap();
+        for host in [HOST, SECOND, THIRD] {
+            cluster.resize(host, 1_000);
+        }
+        if rollback {
+            let update = request_room(&mut cluster, next.clone(), images.clone());
+            assert_eq!(
+                finish(&mut cluster, update).result,
+                StackReleaseResult::Installed
+            );
+            cluster.settle(3);
+        }
+        for host in [HOST, SECOND, THIRD] {
+            occupy_executor_slots(&mut cluster.tx, host, project);
+        }
+        let before = [0, 1, 2].map(|slot| cluster.view(object, slot).permit);
+        let mut waiting = if rollback {
+            let back = release(send(
+                &mut cluster,
+                StackReleaseAction::RollBack {
+                    to: Some(1),
+                    remove: false,
+                    preview: false,
+                    confirm: true,
+                },
+            ));
+            assert_eq!(back.restored_from, Some(1));
+            step(&mut cluster, &back)
+        } else {
+            request_room(&mut cluster, next, images)
+        };
+        for _ in 0..4 {
+            if waiting
+                .steps
+                .iter()
+                .any(|step| step.action == crate::StackReleaseStepAction::WaitingForRoom)
+            {
+                break;
+            }
+            cluster.tick(1);
+            cluster.control();
+            cluster.hosts();
+            waiting = step(&mut cluster, &waiting);
+        }
+        assert!(matches!(
+            waiting.result,
+            StackReleaseResult::Installing { .. }
+        ));
+        let pending = history(&cluster)[0].pending.clone().unwrap();
+        assert_eq!(pending.reason, ExecutorCapacity, "rollback: {rollback}");
+        assert_eq!(pending.name.as_deref(), Some("fixture"));
+        for _ in 0..120 {
+            cluster.tick(5);
+            cluster.control();
+            cluster.hosts();
+        }
+        waiting = step(&mut cluster, &waiting);
+        let ended = finish(&mut cluster, waiting);
+        assert!(matches!(
+            ended.result,
+            StackReleaseResult::Stopped {
+                reason: ErrorCode::ReleaseNoRoom,
+                recovery_error: None,
+                ..
+            }
+        ));
+        assert_eq!(
+            history(&cluster)[0].pending.as_ref().unwrap().reason,
+            ExecutorCapacity
+        );
+        assert_eq!(
+            [0, 1, 2].map(|slot| cluster.view(object, slot).permit),
+            before
+        );
+    }
+}
+
+#[test]
 fn availability_changes_do_not_reset_the_progress_limit() {
     let (mut cluster, _, next, images) = without_spare_room();
     let object = cluster.service();
@@ -1390,6 +1474,43 @@ pub(super) fn drive_release_with(
         cluster.hosts();
     }
     panic!("release stalled: {release:?}");
+}
+
+#[test]
+fn a_release_installs_when_two_hosts_refuse_new_copies() {
+    let hosts = [HOST, SECOND, THIRD];
+    for replicas in [2, 3] {
+        let mut cluster = Cluster::pending(&hosts, replicas);
+        for host in hosts {
+            cluster.resize(host, 1_000);
+            report_features(&mut cluster.tx, host, &[SERVICE_IMAGE_FEATURE]);
+        }
+        cluster.settle(0);
+        let object = cluster.service();
+        assert_eq!(cluster.serving(object).len(), usize::from(replicas));
+        cluster.refusing_launches.extend([HOST, THIRD]);
+        let before = permanent::row(&cluster.tx, object).ok().unwrap();
+        let (next, _) = release_spec(before.spec, "v2", false);
+        let began = release(send(
+            &mut cluster,
+            apply_target(object.id, next.clone(), 20203),
+        ));
+        let installed = drive_pinned_release(&mut cluster, began);
+        assert_eq!(
+            installed.result,
+            StackReleaseResult::Installed,
+            "{installed:?}"
+        );
+        assert_eq!(permanent::row(&cluster.tx, object).ok().unwrap().spec, next);
+        assert_eq!(
+            cluster
+                .serving(object)
+                .iter()
+                .map(|(_, node)| *node)
+                .collect::<Vec<_>>(),
+            vec![SECOND; usize::from(replicas)]
+        );
+    }
 }
 
 #[test]
