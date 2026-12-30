@@ -134,6 +134,8 @@ pub enum StackReleasePendingReason {
     StartingCopy,
     Readiness,
     ExtraCapacity,
+    ExecutorCapacity,
+    ExecutorSlotHeld,
     Removal,
     Restoring,
 }

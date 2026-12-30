@@ -235,6 +235,15 @@ fn assign<H: PlacementHolds>(
     slot: Option<&PermanentSlot>,
 ) -> Decision<Plan> {
     let (value, ledger) = mutation::assignment_target(reader, node, expected_revision)?;
+    if !container::placement::has_executor_slot(
+        reader,
+        &ledger,
+        request,
+        slot.map(|slot| slot.object),
+        workload_id,
+    )? {
+        return Err(ErrorCode::NoEligibleNode.into());
+    }
     let slot = refusal(permanent::bind_slot(
         reader,
         &value,
@@ -384,7 +393,7 @@ fn prune_assignment(plan: &mut Plan, workload: Uuid) {
 /// Cluster releases the reservation, then Network retires the workload's
 /// project address. Network reads the committed reservation and revision,
 /// not the rows this plan prunes.
-pub(super) fn unassign(
+pub(in crate::apply) fn unassign(
     reader: &impl Reader,
     node: NodeActor,
     workload_id: Uuid,

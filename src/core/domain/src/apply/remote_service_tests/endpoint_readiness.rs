@@ -846,9 +846,9 @@ fn the_ready_set_is_in_replica_order_and_marks_an_ineligible_host() {
 
 #[test]
 fn the_ready_set_is_bounded_by_the_service_replica_limit() {
-    let (mut tx, service, _) = status_fixture(&[HOST, SECOND], MAX_SERVICE_REPLICAS);
-    // Room for every replica on the two hosts.
-    for host in [HOST, SECOND] {
+    let hosts = &MAX_REPLICA_HOSTS[..4];
+    let (mut tx, service, _) = status_fixture(hosts, MAX_SERVICE_REPLICAS);
+    for &host in hosts {
         let mut node = fixture_node(&tx, host);
         node.cluster.budgets.permanent.cpu_millicores = 1_000;
         put_node(&mut tx, node);

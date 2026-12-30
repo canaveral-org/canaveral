@@ -126,6 +126,7 @@ async fn pin_target(store: &SqliteStore, authority: LeaderCommandAuthority, targ
                 payload: Payload::Normal(Prepared::LeaderConfirmation {
                     intent: predecessor.position,
                     request: Box::new(LeaderCommand {
+                        executor_slots: false,
                         authority,
                         command: leader_test_command(),
                     }),

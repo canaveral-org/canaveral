@@ -8428,6 +8428,7 @@ string_enum! {
         CapacityHeld => "capacity_held",
         ArchitectureMismatch => "architecture_mismatch",
         InsufficientBudget => "insufficient_budget",
+        ExecutorCapacity => "executor_capacity",
         ImageSourceNotAllowed => "image_source_not_allowed",
         ImagesUnresolved => "images_unresolved",
         VolumeUnavailable => "volume_unavailable",
@@ -11108,6 +11109,8 @@ string_enum! {
         StartingCopy => "starting_copy",
         Readiness => "readiness",
         ExtraCapacity => "extra_capacity",
+        ExecutorCapacity => "executor_capacity",
+        ExecutorSlotHeld => "executor_slot_held",
         Removal => "removal",
         Restoring => "restoring",
     }

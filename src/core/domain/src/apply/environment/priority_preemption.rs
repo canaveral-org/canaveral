@@ -184,6 +184,7 @@ impl<'a> OfferedSearch<'a> {
                 entry.rank,
                 host,
                 &placement,
+                None,
                 &mut search,
             )? {
                 Room::AfterInterruption(victims) => {
@@ -364,6 +365,14 @@ pub(super) fn still_needed(
         Err(error) => return Err(error),
     };
     let mut ledger = mutation::cluster_view::ledger(&scope::OwnerView::reader(reader), node.id)?;
+    let slot = if let EphemeralPreemption::PermanentPriority {
+        object, replica, ..
+    } = &hold.trigger
+    {
+        Some((*object, permanent_assignment(*object, *replica)))
+    } else {
+        None
+    };
     // Account for capacity already on its way back, including pauses
     // committed for a request that no longer owns a hold.
     let reservations: Vec<_> = ledger.reservations.keys().copied().collect();
@@ -402,18 +411,10 @@ pub(super) fn still_needed(
         disk += replace_reservation(&mut ledger, lease.id, action);
     }
 
-    let fits = |ledger: &CapacityLedger| {
-        crate::cluster::allocation(
-            &request,
-            PlacementNode {
-                node: &node,
-                ledger,
-            },
-        )
-        .is_ok()
-    };
+    let fits =
+        |ledger: &CapacityLedger| fits_after_interruption(reader, &node, ledger, &request, slot);
     if disk > pause_disk_remaining(reader, &node, CommandRules::PriorityPreemption)?
-        || !fits(&ledger)
+        || !fits(&ledger)?
     {
         return Ok(false);
     }
@@ -421,7 +422,7 @@ pub(super) fn still_needed(
     // reservation was returned. Withdraw and let the scheduler select again.
     for (id, reservation) in original {
         let previous = ledger.reservations.insert(id, reservation);
-        if fits(&ledger) {
+        if fits(&ledger)? {
             return Ok(false);
         }
         match previous {
@@ -597,13 +598,21 @@ impl Search {
 
 struct Group {
     reservation: crate::cluster::ReservationRequest,
+    frees_executor_slot: bool,
     candidates: Vec<Candidate>,
 }
 
-fn equivalent_groups(candidates: Vec<Candidate>, ledger: &CapacityLedger) -> Vec<Group> {
+fn equivalent_groups(
+    reader: &impl Reader,
+    candidates: Vec<Candidate>,
+    ledger: &CapacityLedger,
+    count_executor: bool,
+) -> StorageResult<Vec<Group>> {
     let mut groups: Vec<Group> = Vec::new();
     for candidate in candidates {
         let mut reservation = ledger.reservations[&candidate.id].clone();
+        let frees_executor_slot = count_executor
+            && container::placement::reservation_uses_executor(reader, &reservation)?;
         // Allocation considers the reservation's shape and its charges. It
         // does not distinguish the owner or ID of two equal reservations.
         reservation.workload_id = Uuid::nil();
@@ -612,17 +621,19 @@ fn equivalent_groups(candidates: Vec<Candidate>, ledger: &CapacityLedger) -> Vec
             group.reservation == reservation
                 && group.candidates[0].rank == candidate.rank
                 && group.candidates[0].action == candidate.action
+                && group.frees_executor_slot == frees_executor_slot
         });
         if let Some(group) = equivalent {
             group.candidates.push(candidate);
         } else {
             groups.push(Group {
                 reservation,
+                frees_executor_slot,
                 candidates: vec![candidate],
             });
         }
     }
-    groups
+    Ok(groups)
 }
 
 fn combinations<'a>(
@@ -630,17 +641,17 @@ fn combinations<'a>(
     remaining: usize,
     capacity: usize,
     chosen: &mut Vec<&'a Candidate>,
-    accept: &mut impl FnMut(&[&Candidate], &mut Search) -> bool,
+    accept: &mut impl FnMut(&[&Candidate], &mut Search) -> StorageResult<bool>,
     search: &mut Search,
-) -> bool {
+) -> StorageResult<bool> {
     if search.exhausted || remaining > capacity {
-        return false;
+        return Ok(false);
     }
     if remaining == 0 {
         return accept(chosen, search);
     }
     let Some((group, rest)) = groups.split_first() else {
-        return false;
+        return Ok(false);
     };
     let following = capacity - group.candidates.len();
     let first = remaining.saturating_sub(following);
@@ -648,15 +659,15 @@ fn combinations<'a>(
     let prefix = chosen.len();
     for count in (first..=last).rev() {
         chosen.extend(group.candidates.iter().take(count));
-        if combinations(rest, remaining - count, following, chosen, accept, search) {
-            return true;
+        if combinations(rest, remaining - count, following, chosen, accept, search)? {
+            return Ok(true);
         }
         chosen.truncate(prefix);
         if search.exhausted {
             break;
         }
     }
-    false
+    Ok(false)
 }
 
 /// Keep disk reservations and row counts while simulating a pause. A stop
@@ -674,6 +685,29 @@ impl Room {
     }
 }
 
+fn fits_after_interruption(
+    reader: &impl Reader,
+    node: &Node,
+    ledger: &CapacityLedger,
+    request: &PlacementRequest,
+    slot: Option<(Object, Uuid)>,
+) -> StorageResult<bool> {
+    if crate::cluster::allocation(request, PlacementNode { node, ledger }).is_err() {
+        return Ok(false);
+    }
+    if let Some((object, assignment)) = slot {
+        return container::placement::has_executor_slot(
+            reader,
+            ledger,
+            request,
+            Some(object),
+            assignment,
+        );
+    }
+    Ok(true)
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(in crate::apply) fn on_host(
     reader: &impl Reader,
     at: Timestamp,
@@ -681,19 +715,13 @@ pub(in crate::apply) fn on_host(
     rank: usize,
     host: PlacementNode<'_>,
     request: &PlacementRequest,
+    slot: Option<(Object, Uuid)>,
     search: &mut Search,
 ) -> Decision<Room> {
-    let fits = |ledger: &CapacityLedger| {
-        crate::cluster::allocation(
-            request,
-            PlacementNode {
-                node: host.node,
-                ledger,
-            },
-        )
-        .is_ok()
-    };
-    if fits(host.ledger) {
+    let fits =
+        |ledger: &CapacityLedger| fits_after_interruption(reader, host.node, ledger, request, slot);
+    let has_resources = crate::cluster::allocation(request, host).is_ok();
+    if has_resources && fits(host.ledger)? {
         return Ok(Room::Now);
     }
     let notice_by = notice_deadline(at)?;
@@ -768,33 +796,46 @@ pub(in crate::apply) fn on_host(
         }
     }
     candidates.sort_unstable_by_key(|candidate| (Reverse(candidate.rank), candidate.id));
-    if fits(&arriving) {
+    if fits(&arriving)? {
         return Ok(Room::Returning);
+    }
+    // Executor capacity alone does not initiate a new interruption.
+    if has_resources {
+        return Ok(Room::Blocked);
     }
     let mut cleared = arriving.clone();
     for candidate in &candidates {
         candidate.replace(&mut cleared);
     }
-    if !fits(&cleared) {
+    if !fits(&cleared)? {
         return Ok(Room::Blocked);
     }
     let remaining_disk = pause_disk_remaining(reader, host.node, CommandRules::PriorityPreemption)?;
     let count = candidates.len();
-    let groups = equivalent_groups(candidates, host.ledger);
+    let count_executor = match slot {
+        Some((object, _)) => {
+            container::placement::needs_executor_slot(reader, request, Some(object))?
+        }
+        None => false,
+    };
+    let groups = equivalent_groups(reader, candidates, host.ledger, count_executor)?;
     let mut chosen = Vec::new();
     let mut accept = |set: &[&Candidate], search: &mut Search| {
         if !search.try_combination() {
-            return false;
+            return Ok(false);
         }
         let mut ledger = arriving.clone();
         let disk = set
             .iter()
             .map(|candidate| candidate.replace(&mut ledger))
             .sum::<u128>();
-        disk <= remaining_disk && fits(&ledger)
+        if disk > remaining_disk {
+            return Ok(false);
+        }
+        fits(&ledger)
     };
     for needed in 1..=count {
-        if combinations(&groups, needed, count, &mut chosen, &mut accept, search) {
+        if combinations(&groups, needed, count, &mut chosen, &mut accept, search)? {
             return Ok(Room::AfterInterruption(
                 chosen
                     .into_iter()

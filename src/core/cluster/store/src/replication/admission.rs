@@ -348,6 +348,7 @@ mod tests {
             epoch: 1,
         };
         let leader_command = Box::new(super::super::LeaderCommand {
+            executor_slots: false,
             authority: super::super::LeaderCommandAuthority {
                 leader,
                 term: 1,

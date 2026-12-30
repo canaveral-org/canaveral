@@ -376,6 +376,8 @@ fn pending_text(pending: &Value) -> Option<String> {
         "starting_copy" => "Waiting for the next copy to start.",
         "readiness" => "Waiting for copies to stay healthy.",
         "extra_capacity" => "Waiting for room for the next copy.",
+        "executor_capacity" => "Waiting for a free host executor place.",
+        "executor_slot_held" => "Waiting for the host to release the earlier execution.",
         "removal" => "Waiting for removal to finish.",
         "restoring" => "Waiting for the earlier settings to be restored.",
         _ => return None,

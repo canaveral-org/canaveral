@@ -1855,7 +1855,7 @@ fn queue_deadline_covers_two_pre_issuance_ticks() {
     tick(&mut tx, 22, 1, 1);
     assert_eq!(choose(&tx, 23).unwrap().request_id, defaulted);
     // Finish the bounded sweep at the same still-committed time.
-    maintain_environment(&mut tx, 23).unwrap();
+    maintain_environment(&mut tx, 23, true).unwrap();
 
     assert!(
         matches!(read_ephemeral(&tx, owner, PROJECT, requested), Ok(View::Resource(Resource::Ephemeral(value))) if value.state == EphemeralState::DeadlinePassed)
@@ -2068,11 +2068,11 @@ fn ephemeral_preemption_is_scoped_minimal_and_cancellable() {
         .allows(&tx, HOST.node_id, 10, id(99), &placement_request())
         .unwrap());
     let mut overdue = tx.clone();
-    maintain_environment(&mut overdue, 79).unwrap();
+    maintain_environment(&mut overdue, 79, true).unwrap();
     assert!(!environment::Holds
         .allows(&overdue, HOST.node_id, 79, id(99), &placement_request())
         .unwrap());
-    maintain_environment(&mut overdue, 80).unwrap();
+    maintain_environment(&mut overdue, 80, true).unwrap();
     assert!(environment::Holds
         .allows(&overdue, HOST.node_id, 80, id(99), &placement_request())
         .unwrap());
@@ -2311,9 +2311,9 @@ fn ephemeral_terminal_history_has_a_count_and_time_limit() {
         Err(ErrorCode::NotFound)
     );
     assert!(read_ephemeral(&tx, owner, PROJECT, id(1025)).is_ok());
-    maintain_environment(&mut tx, 86_419).unwrap();
+    maintain_environment(&mut tx, 86_419, true).unwrap();
     assert!(read_ephemeral(&tx, owner, PROJECT, id(2)).is_ok());
-    maintain_environment(&mut tx, 86_420).unwrap();
+    maintain_environment(&mut tx, 86_420, true).unwrap();
     assert_eq!(
         read_ephemeral(&tx, owner, PROJECT, id(2)),
         Err(ErrorCode::NotFound)
@@ -3635,7 +3635,7 @@ fn ephemeral_admission_treats_the_reservation_limit_as_no_room() {
     );
     assert_eq!(choose(&tx, 10), None);
     let at = maintenance::clock(&tx).unwrap().at;
-    maintain_environment(&mut tx, at + 1).unwrap();
+    maintain_environment(&mut tx, at + 1, true).unwrap();
     let View::Resource(Resource::Ephemeral(waiting)) =
         read_ephemeral(&tx, owner, PROJECT, id(2)).unwrap()
     else {

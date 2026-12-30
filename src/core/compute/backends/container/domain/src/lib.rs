@@ -48,6 +48,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 pub const MAX_SERVICE_REPLICAS: u16 = 32;
+
+/// Concurrent execution jobs in the host executor, shared by container
+/// copies and ordinary Linux VMs dispatched through that executor.
+pub const HOST_EXECUTION_SLOTS: usize = 8;
 pub const MAX_SERVICE_CONTAINERS: usize = 8;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

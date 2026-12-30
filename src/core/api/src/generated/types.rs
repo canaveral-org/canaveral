@@ -12678,6 +12678,8 @@ pub enum PlacementBlockReason {
     ArchitectureMismatch,
     #[serde(rename = "insufficient_budget")]
     InsufficientBudget,
+    #[serde(rename = "executor_capacity")]
+    ExecutorCapacity,
     #[serde(rename = "image_source_not_allowed")]
     ImageSourceNotAllowed,
     #[serde(rename = "images_unresolved")]
@@ -12693,7 +12695,7 @@ pub enum PlacementBlockReason {
 }
 
 impl PlacementBlockReason {
-    pub const ALL: &'static [Self] = &[Self::NoEligibleHost, Self::TenancyNotDedicated, Self::PlatformUnsupported, Self::RoleMissing, Self::HostJoining, Self::HostRemoved, Self::HostFenced, Self::HostDraining, Self::HostNotEnrolled, Self::HostOutdated, Self::MeshAdmissionMissing, Self::InternetAccessUnavailable, Self::ProjectNetworkPoolExhausted, Self::ProjectHostSlicesExhausted, Self::ProjectHostAddressesExhausted, Self::HostProjectNetworkLimit, Self::ProjectNetworkCleanupPending, Self::VolumeHostMismatch, Self::ModelNotReady, Self::CapacityHeld, Self::ArchitectureMismatch, Self::InsufficientBudget, Self::ImageSourceNotAllowed, Self::ImagesUnresolved, Self::VolumeUnavailable, Self::OrdinaryRenewalDisabled, Self::OrdinaryRenewalWaitingForVoters, Self::OrdinaryRenewalRequiresReplication];
+    pub const ALL: &'static [Self] = &[Self::NoEligibleHost, Self::TenancyNotDedicated, Self::PlatformUnsupported, Self::RoleMissing, Self::HostJoining, Self::HostRemoved, Self::HostFenced, Self::HostDraining, Self::HostNotEnrolled, Self::HostOutdated, Self::MeshAdmissionMissing, Self::InternetAccessUnavailable, Self::ProjectNetworkPoolExhausted, Self::ProjectHostSlicesExhausted, Self::ProjectHostAddressesExhausted, Self::HostProjectNetworkLimit, Self::ProjectNetworkCleanupPending, Self::VolumeHostMismatch, Self::ModelNotReady, Self::CapacityHeld, Self::ArchitectureMismatch, Self::InsufficientBudget, Self::ExecutorCapacity, Self::ImageSourceNotAllowed, Self::ImagesUnresolved, Self::VolumeUnavailable, Self::OrdinaryRenewalDisabled, Self::OrdinaryRenewalWaitingForVoters, Self::OrdinaryRenewalRequiresReplication];
 
     /// The value on the wire.
     pub fn as_str(self) -> &'static str {
@@ -12720,6 +12722,7 @@ impl PlacementBlockReason {
             Self::CapacityHeld => "capacity_held",
             Self::ArchitectureMismatch => "architecture_mismatch",
             Self::InsufficientBudget => "insufficient_budget",
+            Self::ExecutorCapacity => "executor_capacity",
             Self::ImageSourceNotAllowed => "image_source_not_allowed",
             Self::ImagesUnresolved => "images_unresolved",
             Self::VolumeUnavailable => "volume_unavailable",
@@ -16364,6 +16367,10 @@ pub enum StackReleasePendingReason {
     Readiness,
     #[serde(rename = "extra_capacity")]
     ExtraCapacity,
+    #[serde(rename = "executor_capacity")]
+    ExecutorCapacity,
+    #[serde(rename = "executor_slot_held")]
+    ExecutorSlotHeld,
     #[serde(rename = "removal")]
     Removal,
     #[serde(rename = "restoring")]
@@ -16371,7 +16378,7 @@ pub enum StackReleasePendingReason {
 }
 
 impl StackReleasePendingReason {
-    pub const ALL: &'static [Self] = &[Self::StartingStep, Self::StoppingCopies, Self::MovingVolume, Self::PullingImages, Self::StartingCopy, Self::Readiness, Self::ExtraCapacity, Self::Removal, Self::Restoring];
+    pub const ALL: &'static [Self] = &[Self::StartingStep, Self::StoppingCopies, Self::MovingVolume, Self::PullingImages, Self::StartingCopy, Self::Readiness, Self::ExtraCapacity, Self::ExecutorCapacity, Self::ExecutorSlotHeld, Self::Removal, Self::Restoring];
 
     /// The value on the wire.
     pub fn as_str(self) -> &'static str {
@@ -16383,6 +16390,8 @@ impl StackReleasePendingReason {
             Self::StartingCopy => "starting_copy",
             Self::Readiness => "readiness",
             Self::ExtraCapacity => "extra_capacity",
+            Self::ExecutorCapacity => "executor_capacity",
+            Self::ExecutorSlotHeld => "executor_slot_held",
             Self::Removal => "removal",
             Self::Restoring => "restoring",
         }

@@ -25,8 +25,9 @@ mod store;
 mod wire;
 
 pub use apply::{
-    apply, apply_under, ingress_limits, read_view, scan_changes, validate_setup_note, CommandRules,
-    LeaseCredential, Maintenance, ReceiptQueue, PRUNE_LIMIT, RECEIPT_QUOTA, RECEIPT_REPLAY_WINDOW,
+    apply, apply_under, apply_under_with_executor_slots, ingress_limits, read_view, scan_changes,
+    validate_setup_note, CommandRules, LeaseCredential, Maintenance, ReceiptQueue, PRUNE_LIMIT,
+    RECEIPT_QUOTA, RECEIPT_REPLAY_WINDOW,
 };
 // The record layout is public only as `canaveral_domain::persistence::*`.
 // Domain modules keep their crate-root paths.
@@ -75,6 +76,7 @@ pub use canaveral_domain_cluster::{
     LEASE_DURATION_NS, LEASE_EPOCH, MAX_API_INTEGER, MAX_MAINTENANCE_DURATION_NS,
     MAX_NODE_RESERVATIONS, MESH_ENDPOINT_PREFIX,
 };
+pub use canaveral_domain_container::HOST_EXECUTION_SLOTS;
 pub use canaveral_domain_environment::{
     BulkLeaseRefusal, EphemeralAdmission, EphemeralChoice, EphemeralHoldGrant, EphemeralImage,
     EphemeralKind, EphemeralLease, EphemeralNotice, EphemeralOffer, EphemeralPolicy,

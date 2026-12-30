@@ -7307,6 +7307,7 @@ components:
       - capacity_held
       - architecture_mismatch
       - insufficient_budget
+      - executor_capacity
       - image_source_not_allowed
       - images_unresolved
       - volume_unavailable
@@ -9480,6 +9481,8 @@ components:
               - starting_copy
               - readiness
               - extra_capacity
+              - executor_capacity
+              - executor_slot_held
               - removal
               - restoring
               type: string

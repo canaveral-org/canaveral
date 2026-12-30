@@ -4822,6 +4822,16 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
             CommandRules::PriorityPreemption,
         ),
         (
+            serde_json::json!({"executor_slots": {"command": bare}}),
+            None,
+            CommandRules::ExecutorSlots,
+        ),
+        (
+            serde_json::json!({"executor_slots": {"forwarded_by": peer_value, "command": bare}}),
+            Some(peer),
+            CommandRules::ExecutorSlots,
+        ),
+        (
             serde_json::json!({"service_rollouts": {"command": bare}}),
             None,
             CommandRules::ServiceRollouts,
@@ -4873,8 +4883,37 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
         (Prepared::proposed(command.clone(), Some(peer)), Some(peer)),
     ] {
         assert!(
-            matches!(new, Prepared::Command { forwarded_by, rules: CommandRules::PriorityPreemption, .. } if forwarded_by == origin)
+            matches!(new, Prepared::Command { forwarded_by, rules: CommandRules::ExecutorSlots, .. } if forwarded_by == origin)
         );
+    }
+    let authority = LeaderCommandAuthority {
+        leader: peer,
+        term: 4,
+        membership: Revision {
+            term: 4,
+            leader: peer.node_id,
+            index: 4,
+        },
+    };
+    for (fields, executor_slots) in [
+        (
+            serde_json::json!({"authority": authority, "command": bare}),
+            false,
+        ),
+        (
+            serde_json::json!({
+                "authority": authority, "command": bare, "executor_slots": true,
+            }),
+            true,
+        ),
+    ] {
+        let encoded = serde_json::json!({"leader_intent": fields});
+        let decoded: Prepared = serde_json::from_value(encoded.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&decoded).unwrap(), encoded);
+        assert!(matches!(
+            decoded,
+            Prepared::LeaderIntent(request) if request.executor_slots == executor_slots
+        ));
     }
     // A rule this version does not know is refused, not read as an earlier one.
     for unknown in [
@@ -8321,6 +8360,7 @@ async fn inherited_intent_cannot_authorize_a_leader_command() {
     let payload = Prepared::LeaderConfirmation {
         intent,
         request: Box::new(LeaderCommand {
+            executor_slots: false,
             authority,
             command: command.clone(),
         }),
@@ -8440,7 +8480,11 @@ async fn leader_command_can_confirm_after_an_intent_snapshot() {
     let store = group.node(0);
     let command = leader_test_command();
     let authority = store.leader_command_authority().await.unwrap();
-    let request = Box::new(LeaderCommand { authority, command });
+    let request = Box::new(LeaderCommand {
+        executor_slots: false,
+        authority,
+        command,
+    });
     let staged = store
         .raft
         .client_write(Prepared::LeaderIntent(request.clone()))
@@ -9309,6 +9353,7 @@ async fn apply_retains_identical_renewals_from_two_same_term_leaders() {
             membership: Revision::from_log_id(membership_id),
         };
         let request = Box::new(LeaderCommand {
+            executor_slots: false,
             authority,
             command: command.clone(),
         });
@@ -9755,6 +9800,7 @@ async fn leader_command_term_round(seed: u64) {
     let store = group.node(0);
     let authority = store.leader_command_authority().await.unwrap();
     let request = Box::new(LeaderCommand {
+        executor_slots: false,
         authority,
         command: leader_test_command(),
     });
@@ -9807,6 +9853,7 @@ async fn leader_command_term_round(seed: u64) {
     store
         .raft
         .client_write(Prepared::LeaderIntent(Box::new(LeaderCommand {
+            executor_slots: false,
             authority,
             command: leader_test_command(),
         })))
@@ -10103,6 +10150,7 @@ async fn invalid_pending_intent_and_archived_signature_refuse_snapshot_preflight
     store
         .raft
         .client_write(Prepared::LeaderIntent(Box::new(LeaderCommand {
+            executor_slots: false,
             authority,
             command: leader_test_command(),
         })))
@@ -11863,6 +11911,7 @@ fn loss_fixture_entries(
 ) -> [crate::raft::Entry; 3] {
     use crate::raft::{Entry, LogId, Payload};
     let request = Box::new(LeaderCommand {
+        executor_slots: false,
         authority,
         command: leader_test_command(),
     });
@@ -14677,6 +14726,7 @@ async fn protected_renewal_across_a_leader_change_applies_at_most_once() {
     let renew = sequence.renew(AT, Uuid::from_u128(0x5c0e_2001));
     let authority = store.leader_command_authority().await.unwrap();
     let request = Box::new(LeaderCommand {
+        executor_slots: false,
         authority,
         command: renew.clone(),
     });
@@ -14710,6 +14760,7 @@ async fn protected_renewal_across_a_leader_change_applies_at_most_once() {
 
     // The retry under the new leader applies once.
     let request = Box::new(LeaderCommand {
+        executor_slots: false,
         authority,
         command: renew,
     });

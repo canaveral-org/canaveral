@@ -826,6 +826,7 @@ async fn staged_loss_intent_blocks_activation() {
                 at,
                 marker,
                 LeaderCommand {
+                    executor_slots: false,
                     authority,
                     command: loss,
                 },

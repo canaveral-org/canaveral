@@ -9,7 +9,8 @@ use crate::{
     snapshot::{self, SNAPSHOT_META},
 };
 use canaveral_domain::{
-    apply_under, Applied, Command, CommandRules, ErrorCode, Outcome, StorageResult, StoreError,
+    apply_under_with_executor_slots, Applied, Command, CommandRules, ErrorCode, Outcome,
+    StorageResult, StoreError,
 };
 use futures_util::{Stream, TryStreamExt};
 use openraft::{
@@ -969,13 +970,14 @@ fn apply_domain_command(
     mut rows: Rows<'_>,
     command: Command,
     rules: CommandRules,
+    executor_slots: bool,
     loss: Option<(
         &dyn crate::replication::ConsensusGate,
         &crate::replication::LossApplyEvidence,
     )>,
 ) -> StorageResult<Outcome> {
     if !database.is_replicated() {
-        return apply_under(&mut rows, command, rules);
+        return apply_under_with_executor_slots(&mut rows, command, rules, executor_slots);
     }
     let effect = database.membership_domain_effect();
     let retirement = database
@@ -996,7 +998,7 @@ fn apply_domain_command(
     }
     let outcome = match custom {
         Some(outcome) => outcome,
-        None => apply_under(&mut rows, command, rules)?,
+        None => apply_under_with_executor_slots(&mut rows, command, rules, executor_slots)?,
     };
     if let Some(code) =
         crate::replication::node_write_rejection(tx, database.marker(), &rows, effect)?
@@ -1154,7 +1156,7 @@ impl RaftStateMachine<Types> for Backend {
                                 // only through its confirmation entry.
                                 crate::replication::rejected_leader_command()
                             } else if admitted {
-                                let outcome = apply_domain_command(&database, &tx, Rows::new(&tx, #[cfg(test)] handle.fault.as_ref()), *command, rules, None)?;
+                                let outcome = apply_domain_command(&database, &tx, Rows::new(&tx, #[cfg(test)] handle.fault.as_ref()), *command, rules, rules == CommandRules::ExecutorSlots, None)?;
                                 // Every test checks the whole ephemeral state
                                 // after each command, as the domain does.
                                 #[cfg(test)]
@@ -1239,7 +1241,7 @@ impl RaftStateMachine<Types> for Backend {
                                         let evidence = crate::replication::loss_history::apply_evidence(
                                             &tx, &database, entry.log_id, intent, &request, subject,
                                         )?;
-                                        apply_domain_command(&database, &tx, rows, request.command.clone(), LEADER_COMMAND_RULES, Some((gate.as_ref(), &evidence)))?
+                                        apply_domain_command(&database, &tx, rows, request.command.clone(), LEADER_COMMAND_RULES, request.executor_slots, Some((gate.as_ref(), &evidence)))?
                                     }
                                 } else if let Some(code) = crate::replication::renewal::retention_refusal(&tx, renewal_key)? {
                                     Applied::Rejected(code).into()
@@ -1249,7 +1251,7 @@ impl RaftStateMachine<Types> for Backend {
                                         tx.execute_batch("SAVEPOINT keyed_renewal").map_err(sql_error)?;
                                     }
                                     let mut quota_refused = false;
-                                    let mut outcome = apply_domain_command(&database, &tx, rows, request.command.clone(), LEADER_COMMAND_RULES, None)?;
+                                    let mut outcome = apply_domain_command(&database, &tx, rows, request.command.clone(), LEADER_COMMAND_RULES, request.executor_slots, None)?;
                                     if renewal && !matches!(outcome, Outcome::V1(Applied::Rejected(_))) {
                                         retained = crate::replication::renewal::applied(
                                             &tx, &database, &request,
@@ -1587,6 +1589,9 @@ struct RuleCommand {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 enum EncodedCommand {
+    ExecutorSlots {
+        executor_slots: RuleCommand,
+    },
     PriorityPreemption {
         priority_preemption: RuleCommand,
     },
@@ -1748,6 +1753,11 @@ impl From<EncodedCommand> for Prepared {
                 command: Box::new(service_clients.command),
                 forwarded_by: service_clients.forwarded_by,
                 rules: CommandRules::ServiceClients,
+            },
+            EncodedCommand::ExecutorSlots { executor_slots } => Self::Command {
+                command: Box::new(executor_slots.command),
+                forwarded_by: executor_slots.forwarded_by,
+                rules: CommandRules::ExecutorSlots,
             },
             EncodedCommand::PriorityPreemption {
                 priority_preemption,
@@ -1944,6 +1954,16 @@ impl From<Prepared> for EncodedCommand {
                 rules: CommandRules::ServiceClients,
             } => Self::ServiceClients {
                 service_clients: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::ExecutorSlots,
+            } => Self::ExecutorSlots {
+                executor_slots: RuleCommand {
                     forwarded_by,
                     command: *command,
                 },

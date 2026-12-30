@@ -2210,6 +2210,7 @@ fn prepare_signing(
             tx,
             db,
             &LeaderCommand {
+                executor_slots: false,
                 authority,
                 command: grant.command.clone(),
             },

@@ -1807,6 +1807,7 @@ components:
           capacity_held,
           architecture_mismatch,
           insufficient_budget,
+          executor_capacity,
           image_source_not_allowed,
           images_unresolved,
           volume_unavailable,

@@ -4,7 +4,9 @@
 
 use super::*;
 use crate::apply::{
-    container::placement::supported, ports::ClusterReservations, storage::database as records,
+    container::placement::{has_executor_slot, supported},
+    ports::ClusterReservations,
+    storage::database as records,
 };
 use crate::{DatabaseLaunch, DatabaseStart, DatabaseStatus, ServiceImages};
 use canaveral_domain_cluster::{explain_node, PlacementDecision, PlacementNode};
@@ -47,18 +49,20 @@ fn service_name(database: &str) -> String {
 }
 
 /// The node that gets the data: one that can run the server and hold the
-/// volume now. The node with the fewest volumes wins, then the lowest ID.
+/// volume now. Prefer a free executor place, then the fewest volumes and lowest ID.
 /// The data never moves by itself, so this is decided once.
 fn choose_node(
     reader: &impl Reader,
     project: ProjectScope,
-    id: Uuid,
+    database: Object,
     spec: &DatabaseSpec,
     server: &DatabaseServer,
     launch: &DatabaseLaunch,
 ) -> Decision<Node> {
     let cluster = ClusterReservations::reading(reader);
-    let mut best: Option<(usize, Node)> = None;
+    let mut best: Option<((bool, usize), Node)> = None;
+    let service = service_object(project, database_service_id(database));
+    let assignment = permanent_assignment(service, 0);
     let mut after = None;
     loop {
         let page = reader.objects(Collection::Nodes, after, 128)?;
@@ -79,7 +83,7 @@ fn choose_node(
             {
                 continue;
             }
-            let request = server_spec(spec, id, server, launch, architecture);
+            let request = server_spec(spec, database.id, server, launch, architecture);
             // Earlier software would not know that this is a database.
             if !supported(&node, &request, true) {
                 continue;
@@ -95,11 +99,15 @@ fn choose_node(
                     ledger: &ledger,
                 },
             );
-            let volumes = ledger.volume_copies.len();
-            if matches!(fits.decision, PlacementDecision::Place { .. })
-                && best.as_ref().is_none_or(|(fewest, _)| volumes < *fewest)
-            {
-                best = Some((volumes, node));
+            if !matches!(fits.decision, PlacementDecision::Place { .. }) {
+                continue;
+            }
+            let rank = (
+                !has_executor_slot(reader, &ledger, &request, Some(service), assignment)?,
+                ledger.volume_copies.len(),
+            );
+            if best.as_ref().is_none_or(|(current, _)| rank < *current) {
+                best = Some((rank, node));
             }
         }
     }
@@ -161,7 +169,7 @@ fn first_start(
     server: &DatabaseServer,
     launch: &DatabaseLaunch,
 ) -> Decision<(DatabaseRuntime, [(Owner, Plan); 2])> {
-    let node = choose_node(reader, project, object.id, spec, server, launch)?;
+    let node = choose_node(reader, project, object, spec, server, launch)?;
     let volume = storage::create_data(
         reader,
         volume_object(project, object.id),

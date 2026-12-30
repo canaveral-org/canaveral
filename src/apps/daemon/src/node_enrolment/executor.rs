@@ -5,7 +5,7 @@ use canaveral_supervisor::{BootClock, Instant};
 use canaverald::control_renewal::{roster_from_verified_checkpoint, AuthorityEpoch};
 use std::path::PathBuf;
 
-pub(super) const ACTIVE_EXECUTIONS: usize = 8;
+pub(super) use canaveral_domain::HOST_EXECUTION_SLOTS;
 
 const QUEUE: &str = "CANAVERAL_HOST_EXECUTOR_QUEUE";
 const SOCKET: &str = "CANAVERAL_HOST_EXECUTOR_SOCKET";
@@ -362,6 +362,16 @@ impl Queue {
 
     fn refuse(&self, intent: &Intent, condition: &str) -> Result<(), Failure> {
         let work = intent.dispatch.work;
+        let reason = match condition {
+            "host_executor_execution_capacity" => RemoteRefusal::ExecutorCapacity,
+            "host_executor_slot_held" => RemoteRefusal::ExecutorSlotHeld,
+            _ => RemoteRefusal::ExecutorRefused,
+        };
+        tracing::warn!(
+            condition,
+            permit = work.permit.id,
+            "host executor refused a launch"
+        );
         save(
             &self.path(work, "receipt"),
             &Receipt {
@@ -369,7 +379,7 @@ impl Queue {
                 generation: intent.generation,
                 boot: Uuid::nil(),
                 valid_through: Instant(0),
-                result: refused(),
+                result: RemoteResult::Refused { reason },
                 condition: Some(condition.to_owned()),
             },
             true,
@@ -1534,6 +1544,30 @@ pub(super) mod tests {
         assert_eq!(reopened.known_permits().unwrap(), [permit].into());
         assert!(reopened.queued_intents().unwrap().is_empty());
         assert!(reopened.known_permits().unwrap().is_empty());
+    }
+
+    #[test]
+    fn executor_slot_refusals_keep_their_reason() {
+        let (subject, dispatch) = fixture();
+        let directory = private_scratch();
+        let queue = Queue::open_with_clock(directory.path().join("queue"), subject, None).unwrap();
+        queue.enqueue(&dispatch).unwrap();
+        let intent = queue.intent(&dispatch).unwrap().unwrap();
+        for reason in [
+            RemoteRefusal::ExecutorCapacity,
+            RemoteRefusal::ExecutorSlotHeld,
+        ] {
+            let (stored, logged) = crate::node_enrolment::mesh::tests::conditions(|| {
+                queue.refuse(&intent, reason.reason())
+            });
+            stored.unwrap();
+            assert_eq!(logged, [("WARN".to_owned(), reason.reason().to_owned())]);
+            let receipt: Receipt = load(&queue.path(dispatch.work, "receipt"))
+                .unwrap()
+                .unwrap();
+            assert_eq!(receipt.result, RemoteResult::Refused { reason });
+            assert_eq!(receipt.condition.as_deref(), Some(reason.reason()));
+        }
     }
 
     #[test]

@@ -297,6 +297,10 @@ impl<'a> Overlay<'a> {
 }
 
 impl Reader for Overlay<'_> {
+    fn executor_slots(&self) -> bool {
+        self.reader.executor_slots()
+    }
+
     fn get(&self, key: &RecordKey) -> StorageResult<Option<Record>> {
         match self.writes.iter().rev().find(|(changed, _)| changed == key) {
             Some((_, Record::Pruned)) => Ok(None),

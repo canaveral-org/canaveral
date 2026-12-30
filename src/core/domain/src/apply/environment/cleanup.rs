@@ -155,18 +155,20 @@ pub(in crate::apply) fn record_terminal(
 pub(in crate::apply) fn maintain(
     tx: &mut impl Transaction,
     at: Timestamp,
+    executor_slots: bool,
 ) -> StorageResult<Vec<LeaseGeneration>> {
     let mut ended = Vec::new();
-    sweep(tx, at, &mut ended)?;
+    sweep(tx, at, executor_slots, &mut ended)?;
     Ok(ended)
 }
 
 fn sweep(
     tx: &mut impl Transaction,
     at: Timestamp,
+    executor_slots: bool,
     ended: &mut Vec<LeaseGeneration>,
 ) -> StorageResult<()> {
-    sweep_priority_notices(tx, at, ended)?;
+    sweep_priority_notices(tx, at, executor_slots, ended)?;
     for (entry, row) in tx.objects(Collection::EphemeralHoldDeadline, None, SWEEP_BATCH)? {
         if at < (entry.id.as_u128() >> 64) as u64 {
             break;
@@ -303,6 +305,7 @@ fn sweep(
 fn sweep_priority_notices(
     tx: &mut impl Transaction,
     at: Timestamp,
+    executor_slots: bool,
     ended: &mut Vec<LeaseGeneration>,
 ) -> StorageResult<()> {
     for (entry, row) in tx.objects(Collection::EphemeralNoticeDeadline, None, SWEEP_BATCH)? {
@@ -319,7 +322,11 @@ fn sweep_priority_notices(
         };
         if at < hold.expires_at {
             let mut plan = Plan::new(Applied::Empty);
-            lifecycle::finish_priority_notices(tx, &mut plan, reference.node, hold, at, None)
+            let reader = crate::apply::EntryReader {
+                reader: tx,
+                executor_slots,
+            };
+            lifecycle::finish_priority_notices(&reader, &mut plan, reference.node, hold, at, None)
                 .map_err(projection_failure)?;
             commit_maintenance(tx, plan, at, ended)?;
         }
