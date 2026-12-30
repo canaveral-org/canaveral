@@ -10,7 +10,7 @@ use gpui_kit::{
 
 use super::{look::hsla, palette};
 
-pub fn group(title: &'static str) -> impl IntoElement {
+pub(crate) fn group(title: &'static str) -> impl IntoElement {
     div()
         .mx(measure::SM)
         .py(measure::XS)
@@ -19,7 +19,7 @@ pub fn group(title: &'static str) -> impl IntoElement {
         .child(title)
 }
 
-pub fn result(
+pub(crate) fn result(
     index: usize,
     name: String,
     ((kind, symbol), detail): ((&'static str, super::Symbol), String),
@@ -56,7 +56,7 @@ pub fn result(
             gpui_kit::transparent_black()
         })
         .hover(|style| style.bg(hsla(palette(cx).hover)))
-        .text_sm()
+        .text_size(measure::BODY)
         .on_click(on_click)
         .child(super::bars::rail_icon("find-icon", symbol, cx))
         .child(div().flex_1().min_w_0().truncate().child(name))
@@ -67,14 +67,14 @@ pub fn result(
                 .mr(measure::SM)
                 .min_w_0()
                 .truncate()
-                .text_xs()
+                .text_size(measure::DETAIL)
                 .text_color(cx.theme().muted_foreground)
                 .child(detail),
         )
 }
 
 /// The search field, its current status and the list below it.
-pub fn panel(
+pub(crate) fn panel(
     field: impl IntoElement,
     notices: impl IntoIterator<Item = (&'static str, &'static str)>,
     (name, rows, scroll): (&'static str, Vec<AnyElement>, &ScrollHandle),

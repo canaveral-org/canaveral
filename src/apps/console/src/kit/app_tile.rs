@@ -117,7 +117,7 @@ impl AppTile {
                     .children(self.project.map(|project| {
                         Label::new(project)
                             .id("project")
-                            .text_sm()
+                            .text_size(measure::BODY)
                             .text_color(quiet)
                     })),
             )
@@ -128,7 +128,7 @@ impl AppTile {
         let notes = self.notes.into_iter().enumerate().map(|(index, note)| {
             Label::new(note)
                 .id(("note", index))
-                .text_sm()
+                .text_size(measure::BODY)
                 .text_color(quiet)
         });
         let mut parts = vec![

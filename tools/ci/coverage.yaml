@@ -8943,8 +8943,12 @@ coverage:
           - boundaries::only_the_kit_module_words_a_problem_on_a_screen
           - boundaries::only_the_kit_module_makes_something_clickable
           - boundaries::look::screens_leave_their_appearance_to_the_kit
+          - boundaries::look::screens_use_the_same_stateful_button_as_the_catalogue
+          - boundaries::look::the_appearance_guard_recognises_shorthand_and_renamed_imports
+          - boundaries::look::the_measure_guard_checks_named_shorthand_and_local_numeric_bindings
           - boundaries::look::the_kit_takes_its_sizes_from_measure
           - boundaries::look::the_catalogue_covers_the_public_parts
+          - boundaries::look::a_catalogue_label_alone_does_not_cover_a_part
   - capabilities:
       - feature:console-theme
     checks:
@@ -9196,6 +9200,7 @@ coverage:
           - settings::a_machine_changes_only_itself
           - settings::a_project_changes_only_itself
           - settings::who_may_only_see_a_project_gets_no_buttons_and_no_history
+          - settings::a_read_only_setting_wraps_its_explanation_and_opens_its_details
           - canaveral_console::api::live::settings::tests::a_setting_of_an_unknown_kind_does_not_hide_the_others
           - canaveral_console::model::settings::tests::every_kind_of_value_has_a_form_that_reads_back
           - canaveral_console::model::settings::tests::only_what_changed_is_sent
@@ -9284,6 +9289,7 @@ coverage:
           - canaveral_console::model::map::tests::a_ring_is_what_is_reserved_of_all_there_is
           - canaveral_console::model::map::tests::a_machine_without_a_budget_is_not_too_full
           - canaveral_console::model::map::tests::copies_are_on_their_machines_and_the_rest_waits
+          - canaveral_console::model::map::tests::a_service_looking_up_its_image_is_busy_on_the_map
           - canaveral_console::model::map::tests::nothing_on_a_machine_that_is_away_looks_healthy
           - canaveral_console::model::map::tests::a_virtual_machine_is_healthy_only_while_every_machine_is_there
           - canaveral_console::model::map::tests::a_machine_is_empty_only_when_nothing_can_be_there_unseen
@@ -9378,6 +9384,7 @@ coverage:
           - projects::installed::a_real_project_opens_and_follows_changes_until_it_is_deleted
           - projects::an_organisation_is_chosen_and_its_projects_are_listed
           - projects::a_card_says_what_is_in_its_project
+          - projects::four_project_cards_keep_both_the_count_and_the_problem_in_view
           - projects::databases_and_secrets_make_a_project_preview_nonempty
           - projects::a_card_says_that_its_project_could_not_be_read
           - projects::a_card_without_the_places_of_its_blocks_says_so

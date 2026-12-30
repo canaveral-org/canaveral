@@ -3,8 +3,8 @@
 //! reader reads. What is not known is drawn as unknown, never as zero.
 
 use gpui_kit::{
-    div, point, App, Bounds, ElementId, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, PathBuilder, Pixels, Point, Role, SharedString,
+    div, point, AnyElement, App, Bounds, Div, ElementId, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement as _, PathBuilder, Pixels, Point, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window,
 };
 
@@ -14,6 +14,11 @@ use crate::model::{
     look::{percent, Kind, Tone},
     text,
 };
+
+/// Keeps the plots in place behind what the screen says while it reads them.
+pub(crate) fn waiting_for_chart(details: AnyElement) -> Div {
+    div().absolute().top_0().left_0().right_0().child(details)
+}
 
 /// A chart and its scale. Every chart reserves the same room above the plot,
 /// so longer names leave the plots aligned.
@@ -69,7 +74,7 @@ pub fn meter(
         .flex_col()
         .gap(measure::SM)
         .w_full()
-        .text_xs()
+        .text_size(measure::DETAIL)
         .child(
             div()
                 .flex()
@@ -107,7 +112,7 @@ pub fn ring(
         .flex_col()
         .items_center()
         .gap(measure::SM)
-        .text_xs()
+        .text_size(measure::DETAIL)
         .child(super::ring::ring(share, 54., color, cx))
         .child(div().text_color(hsla(palette(cx).quiet)).child(name))
 }
@@ -238,14 +243,12 @@ pub fn copies(
         .children(squares)
 }
 
-/// How many there are of a kind, by its picture. What it is in says the same
-/// in words.
-pub fn count(kind: Kind, count: usize, cx: &App) -> impl IntoElement {
-    counted(Symbol::Kind(kind), count.to_string(), cx)
-}
-
 /// The same in `words`, for something that its picture alone does not tell.
-pub fn counted(symbol: Symbol, words: impl Into<SharedString>, cx: &App) -> impl IntoElement {
+pub(crate) fn counted(
+    symbol: Symbol,
+    words: impl Into<SharedString>,
+    cx: &App,
+) -> impl IntoElement {
     let quiet = hsla(palette(cx).quiet);
     let color = match symbol {
         Symbol::Kind(kind) => kind_color(kind, cx),
@@ -256,9 +259,9 @@ pub fn counted(symbol: Symbol, words: impl Into<SharedString>, cx: &App) -> impl
         .flex_none()
         .items_center()
         .gap(measure::XS)
-        .text_xs()
+        .text_size(measure::DETAIL)
         .text_color(quiet)
-        .child(symbol.icon().size_3p5().text_color(color))
+        .child(symbol.icon().size(measure::COUNT_ICON).text_color(color))
         .child(words.into())
 }
 
@@ -286,7 +289,7 @@ impl From<(String, String)> for End {
 
 /// A line from the thing on a card to what it is joined to. When that is
 /// nothing the line and its end are dashed, and `nothing` says so.
-pub fn joined(
+pub(crate) fn joined(
     kind: Kind,
     to: Option<impl Into<End>>,
     nothing: &'static str,
@@ -326,7 +329,7 @@ pub fn joined(
         .py(measure::XS)
         .px(measure::MD)
         .rounded(measure::CARD_CORNER)
-        .text_sm();
+        .text_size(measure::BODY);
     div()
         .flex()
         .items_start()

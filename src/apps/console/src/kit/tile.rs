@@ -57,7 +57,7 @@ pub fn tile(
 
 /// The tile where there is no room for its name: a square, open where nobody
 /// knows how it is, and with a mark where something is wrong.
-pub fn square(color: Hsla, tone: Tone) -> impl IntoElement {
+pub(crate) fn square(color: Hsla, tone: Tone) -> impl IntoElement {
     div()
         .flex_none()
         .flex()

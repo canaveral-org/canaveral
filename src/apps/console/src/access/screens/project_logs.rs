@@ -7,9 +7,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use canaveral_sdk::types::{Id, ServiceReplicaLogsState, ServiceResource};
 use gpui_kit::{
-    div, px, AnyElement, App, AppContext as _, Context, ElementId, Entity, FocusHandle, FollowMode,
-    IntoElement, ListAlignment, ListState, ParentElement as _, Render, SharedString, Subscription,
-    Window,
+    div, prelude::FluentBuilder as _, px, AnyElement, App, AppContext as _, Context, ElementId,
+    Entity, FocusHandle, FollowMode, IntoElement, ListAlignment, ListState, ParentElement as _,
+    Render, SharedString, Subscription, Window,
 };
 
 use crate::{
@@ -395,16 +395,18 @@ impl ProjectLogs {
             },
             cx,
         );
-        let copy = kit::action_sized(
+        let copy = kit::button_of(
             "copy-project-logs",
             if compact {
                 crate::model::text::COPY_LOGS_COMPACT
             } else {
                 words::COPY_LOGS
             },
-            Some(words::COPY_LOGS.into()),
-            !self.index.keys.is_empty(),
-            compact,
+            kit::ButtonKind::Usual,
+            kit::ButtonState::available(
+                !self.index.keys.is_empty(),
+                "No log lines are available to copy.",
+            ),
             cx.listener(|this, _, _, cx| {
                 let entries = this
                     .index
@@ -422,7 +424,9 @@ impl ProjectLogs {
                 kit::copy(&text, cx);
                 kit::announce(words::LOGS_COPIED, cx);
             }),
-        );
+        )
+        .named(words::COPY_LOGS.to_owned())
+        .when(compact, |button| button.small());
         let owner = cx.weak_entity();
         let empty = self.footer_text(cx);
         let paused = (!self.list.is_following_tail() && self.index.new_lines() > 0).then(|| {

@@ -1,6 +1,10 @@
 //! Which parts of the Console are allowed to set its appearance.
 
-use std::{collections::BTreeMap, fs, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::Path,
+};
 
 use super::files;
 
@@ -105,10 +109,23 @@ fn within(path: &Path, relative: &str) -> bool {
     path.ends_with(relative)
 }
 
+fn production(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| ext == "rs")
+        && !path
+            .components()
+            .any(|part| matches!(part.as_os_str().to_str(), Some("tests" | "test")))
+}
+
 fn visual_method(method: &str) -> bool {
-    let base = method
-        .trim_end_matches(|c: char| c.is_ascii_digit())
-        .trim_end_matches('_');
+    let base = match method.rsplit_once('_') {
+        Some((base, step))
+            if step.starts_with(|c: char| c.is_ascii_digit())
+                && step.chars().all(|c| c.is_ascii_digit() || c == 'p') =>
+        {
+            base
+        }
+        _ => method,
+    };
     matches!(
         base,
         "bg" | "fill"
@@ -161,13 +178,31 @@ fn visual_method(method: &str) -> bool {
             | "bottom"
             | "inset"
             | "flex_basis"
+            | "italic"
+            | "style"
     ) || ["rounded_", "shadow_", "font_", "border_"]
         .iter()
         .any(|prefix| method.starts_with(prefix))
-        || matches!(
-            method,
-            "text_xs" | "text_sm" | "text_base" | "text_lg" | "text_xl"
+        || method.starts_with("paint_")
+        || named_text_size(method)
+}
+
+fn named_text_size(method: &str) -> bool {
+    method.strip_prefix("text_").is_some_and(|size| {
+        matches!(
+            size.trim_start_matches(|c: char| c.is_ascii_digit()),
+            "xs" | "sm" | "base" | "lg" | "xl"
         )
+    })
+}
+
+fn names<'a>(tokens: &[Token<'a>], allowed: &[&'a str]) -> BTreeSet<&'a str> {
+    let direct = allowed.iter().copied();
+    let renamed = tokens.windows(3).filter_map(|window| match window {
+        [Word(name), Word("as"), Word(alias)] if allowed.contains(name) => Some(*alias),
+        _ => None,
+    });
+    direct.chain(renamed).collect()
 }
 
 fn visible_source(source: &str) -> &str {
@@ -177,18 +212,110 @@ fn visible_source(source: &str) -> &str {
         .map_or(source, |(production, _)| production)
 }
 
+#[test]
+fn screens_use_the_same_stateful_button_as_the_catalogue() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let owned = [
+        "access/screens",
+        "cluster/screens",
+        "dashboard/screens",
+        "networking/screens",
+        "screens",
+        "storage/screens",
+    ];
+    let mut paths = Vec::new();
+    for folder in owned {
+        super::sources(&root.join(folder), &mut paths);
+    }
+    let screens: Vec<_> = paths
+        .iter()
+        .filter(|path| production(path))
+        .map(|path| fs::read_to_string(path).unwrap())
+        .collect();
+    assert!(
+        screens.iter().any(|source| {
+            tokens(visible_source(source)).windows(5).any(|window| {
+                matches!(
+                    window,
+                    [
+                        Word("kit"),
+                        Mark(b':'),
+                        Mark(b':'),
+                        Word("button_of"),
+                        Mark(b'(')
+                    ]
+                )
+            })
+        }),
+        "a screen must use the stateful button that the catalogue draws"
+    );
+    for source in &screens {
+        for call in tokens(visible_source(source)).windows(5) {
+            assert!(
+                !matches!(
+                    call,
+                    [
+                        Word("kit"),
+                        Mark(b':'),
+                        Mark(b':'),
+                        Word(
+                            "action"
+                                | "action_sized"
+                                | "button"
+                                | "main_action"
+                                | "named_main_action"
+                                | "danger_action"
+                                | "quiet_action"
+                                | "focus_action"
+                        ),
+                        Mark(b'(')
+                    ]
+                ),
+                "use button_of for every labelled button on the shared screens"
+            );
+        }
+    }
+}
+
 fn look_count(source: &str) -> usize {
     let tokens = tokens(visible_source(source));
+    let paint = names(
+        &tokens,
+        &["points", "rems", "px", "Rems", "rgb", "rgba", "hsla"],
+    );
+    let styled = names(&tokens, &["Styled"]);
     tokens
-        .windows(3)
+        .windows(4)
         .filter(|window| match window {
-            [Mark(b'.'), Word(method), Mark(b'(')] => visual_method(method),
-            [before, Word("points" | "rems" | "px" | "rgb" | "rgba" | "hsla"), Mark(b'(')] => {
+            [receiver, Mark(b'.'), Word(method), Mark(b'(')] => visual_method(method) &&
+                !(matches!(method, &"left" | &"right" | &"top" | &"bottom" | &"size") &&
+                  matches!(receiver, Word(name) if name.ends_with("bounds") || *name == "viewport")),
+            [_, before, Word(name), Mark(b'(')] if paint.contains(name) => {
                 !matches!(before, Mark(b'.') | Word("fn"))
             }
             _ => false,
         })
         .count()
+        + tokens
+            .windows(5)
+            .filter(|window| {
+                matches!(window, [Word(qualifier), Mark(b':'), Mark(b':'), Word(method), Mark(b'(')]
+                if styled.contains(qualifier) && visual_method(method))
+            })
+            .count()
+}
+
+#[test]
+fn the_appearance_guard_recognises_shorthand_and_renamed_imports() {
+    let code = r#"
+        use gpui_kit::{px as pixels, Styled as Appearance, Rems as FontUnits};
+        div().p_1p5().text_3xl().italic().style();
+        Appearance::h(div(), pixels(8.));
+        window.paint_path(path, colour);
+        previous.size = FontUnits(1.0);
+        let width = bounds.right();
+    "#;
+    assert_eq!(look_count(code), 8);
 }
 
 fn relative_name(path: &Path) -> String {
@@ -206,7 +333,7 @@ fn outside_counts(root: &Path) -> BTreeMap<String, usize> {
         .into_iter()
         .filter_map(|file| {
             let path = file.strip_prefix(root).unwrap();
-            if path.starts_with("kit") || within(path, "canvas/paint.rs") {
+            if !production(path) || path.starts_with("kit") || within(path, "canvas/paint.rs") {
                 // The canvas painter positions and measures glyphs in its viewport.
                 return None;
             }
@@ -258,16 +385,53 @@ fn screens_leave_their_appearance_to_the_kit() {
 
 fn unnamed_sizes(text: &str) -> Vec<&str> {
     let tokens = tokens(visible_source(text));
+    let units = names(&tokens, &["points", "px", "rems", "Rems"]);
+    let numeric_bindings: BTreeSet<_> = tokens
+        .split(|token| *token == Mark(b';'))
+        .filter_map(|line| {
+            let binding = line
+                .iter()
+                .rposition(|token| matches!(token, Word("let" | "const")))?;
+            let binding = &line[binding + 1..];
+            let binding = binding.strip_prefix(&[Word("mut")]).unwrap_or(binding);
+            let [Word(name), rest @ ..] = binding else {
+                return None;
+            };
+            let equals = rest.iter().position(|token| *token == Mark(b'='))?;
+            let value = &rest[equals + 1..];
+            match value {
+                [Number] | [Mark(b'-'), Number] => Some(*name),
+                [Word("if"), ..]
+                    if value
+                        .windows(3)
+                        .any(|window| window == [Mark(b'{'), Number, Mark(b'}')]) =>
+                {
+                    Some(*name)
+                }
+                _ => None,
+            }
+        })
+        .collect();
+    let numeric = |token: &Token<'_>| {
+        matches!(token, Number) || matches!(token, Word(name) if numeric_bindings.contains(name))
+    };
     tokens
         .windows(4)
         .filter_map(|window| match window {
-            [Word(name @ ("points" | "px" | "rems")), Mark(b'('), Number, _]
-            | [Word(name @ ("points" | "px" | "rems")), Mark(b'('), Mark(b'-'), Number] => {
+            [Word(name), Mark(b'('), value, _] if units.contains(name) && numeric(value) => {
                 Some(*name)
             }
-            [Mark(b'.'), Word(method), Mark(b'('), Number] if visual_method(method) => {
+            [Word(name), Mark(b'('), Mark(b'-'), value]
+                if units.contains(name) && numeric(value) =>
+            {
+                Some(*name)
+            }
+            [Mark(b'.'), Word(method), Mark(b'('), value]
+                if sized_method(method) && numeric(value) =>
+            {
                 Some(*method)
             }
+            [Mark(b'.'), Word(method), Mark(b'('), _] if named_text_size(method) => Some(*method),
             [Mark(b'.'), Word(method), Mark(b'('), Mark(b')')]
                 if visual_method(method)
                     && method
@@ -284,10 +448,64 @@ fn unnamed_sizes(text: &str) -> Vec<&str> {
         .collect()
 }
 
+fn sized_method(method: &str) -> bool {
+    matches!(
+        method,
+        "p" | "px"
+            | "py"
+            | "pt"
+            | "pr"
+            | "pb"
+            | "pl"
+            | "m"
+            | "mx"
+            | "my"
+            | "mt"
+            | "mr"
+            | "mb"
+            | "ml"
+            | "gap"
+            | "gap_x"
+            | "gap_y"
+            | "size"
+            | "w"
+            | "h"
+            | "min_w"
+            | "min_h"
+            | "max_w"
+            | "max_h"
+            | "top"
+            | "right"
+            | "bottom"
+            | "left"
+            | "line_height"
+            | "text_size"
+            | "flex_basis"
+            | "rounded"
+    )
+}
+
+#[test]
+fn the_measure_guard_checks_named_shorthand_and_local_numeric_bindings() {
+    let code = r#"
+        use gpui_kit::px as pixels;
+        const PADDING: f32 = 8.;
+        let width = 24.;
+        let step = if compact { 4. } else { 6. };
+        div().p(pixels(PADDING)).w(width).gap(points(step)).text_2xs().py_1p5();
+        let fitted = bounds.size.width / 2.;
+        div().w(pixels(fitted)).text_size(measure::DETAIL);
+    "#;
+    assert_eq!(
+        unnamed_sizes(code),
+        ["pixels", "w", "points", "text_2xs", "py_1p5"]
+    );
+}
+
 #[test]
 fn the_kit_takes_its_sizes_from_measure() {
     let violations: Vec<_> = files(|path| {
-        path.starts_with("kit")
+        production(path) && path.starts_with("kit")
             && !within(path, "kit/measure.rs")
             // A device's remote image has its own pixel dimensions and coordinates.
             && !within(path, "kit/screen.rs")
@@ -332,53 +550,114 @@ fn public_parts(source: &str) -> Vec<&str> {
             .any(|token| {
                 matches!(
                     token,
-                    Word("IntoElement" | "AnyElement" | "Div" | "Status" | "Card" | "Pressable")
+                    Word(
+                        "IntoElement"
+                            | "AnyElement"
+                            | "Div"
+                            | "Status"
+                            | "Card"
+                            | "Pressable"
+                            | "LabeledButton"
+                    )
                 )
             });
-        if returns_a_part {
+        if returns_a_part || name == "open_dialog" {
             parts.push(name);
         }
     }
     parts
 }
 
+fn draws(sample: &str, name: &str) -> bool {
+    if name.contains([':', '.']) {
+        let call = format!("{name}(");
+        let call = tokens(&call);
+        return tokens(sample)
+            .windows(call.len())
+            .any(|window| window == call);
+    }
+    tokens(sample).windows(3).any(|window| {
+        matches!(window,
+        [Mark(b':' | b'.'), Word(called), Mark(b'(')] if *called == name)
+    })
+}
+
+#[test]
+fn a_catalogue_label_alone_does_not_cover_a_part() {
+    assert!(!draws("kit::title(\"kit::caption(\")", "caption"));
+    assert!(draws(
+        "group.child(kit::caption(id, tone, words, count, cx))",
+        "caption"
+    ));
+    assert!(!draws(
+        "kit::meter(id, name, value, reading, colour, cx)",
+        "kit::meter::meter"
+    ));
+}
+
 #[test]
 fn the_catalogue_covers_the_public_parts() {
-    let parts: std::collections::BTreeSet<_> = files(|path| path.starts_with("kit"))
-        .into_iter()
-        .flat_map(|(path, source)| {
-            let path = relative_name(&path);
-            public_parts(&source)
-                .into_iter()
-                .map(|name| format!("{path}::{name}"))
-                .collect::<Vec<_>>()
-        })
-        .collect();
+    let parts: std::collections::BTreeSet<_> =
+        files(|path| production(path) && path.starts_with("kit"))
+            .into_iter()
+            .flat_map(|(path, source)| {
+                let path = relative_name(&path);
+                public_parts(&source)
+                    .into_iter()
+                    .map(|name| format!("{path}::{name}"))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
 
     let catalogue = include_str!("../../examples/snapshot/parts.rs");
     let labels: Vec<_> = catalogue
         .lines()
         .filter_map(|line| {
-            let (_, sample) = line.split_once(", \"")?;
-            line.trim_start()
-                .starts_with("(Part::")
-                .then(|| sample.strip_suffix("\"),").unwrap())
+            let (variant, label) = line
+                .trim_start()
+                .strip_prefix("(Part::")?
+                .split_once(", \"")?;
+            Some((label.strip_suffix("\"),").unwrap(), variant))
         })
         .collect();
-    let samples: std::collections::BTreeSet<_> = labels.iter().copied().collect();
-    assert_eq!(samples.len(), labels.len(), "Give each sample its own name");
+    let labels_by_name = labels.iter().copied().collect::<BTreeMap<_, _>>();
+    assert_eq!(
+        labels.len(),
+        labels_by_name.len(),
+        "Give each sample its own name"
+    );
     let covered: BTreeMap<_, _> = include_str!("part-samples.tsv")
         .lines()
         .map(|line| line.split_once('\t').unwrap())
         .collect();
     for (part, example) in &covered {
         assert!(
-            samples.contains(example),
-            "{part} has no catalogue example named {example}"
-        );
-        assert!(
             parts.contains(*part),
             "{part} is listed but no longer public"
+        );
+        if example.starts_with("- Only a screen reader ") {
+            assert!(
+                part.starts_with("kit/said.rs::"),
+                "only nonvisual announcements use this exemption"
+            );
+            continue;
+        }
+        let (_, name) = part.split_once("::").unwrap();
+        let (example, name) = example.split_once('\t').unwrap_or((example, name));
+        let sample = if example == "Catalogue layout" {
+            catalogue.split_once("impl Render for Parts").unwrap().1
+        } else {
+            let variant = labels_by_name
+                .get(example)
+                .unwrap_or_else(|| panic!("{part} has no catalogue example named {example}"));
+            let arm = format!("Part::{variant} =>");
+            let (_, rest) = catalogue.split_once(&arm).unwrap();
+            rest.split_once("\n            Part::")
+                .map_or(rest, |(sample, _)| sample)
+        };
+        assert!(
+            draws(sample, name),
+            "{example} does not draw {part} by name"
         );
     }
     let missing: Vec<_> = parts

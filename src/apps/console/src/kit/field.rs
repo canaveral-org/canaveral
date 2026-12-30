@@ -295,7 +295,7 @@ impl Field {
         self.id
     }
 
-    pub fn render_in(&self, full: bool, cx: &App) -> impl IntoElement {
+    pub(crate) fn render_in(&self, full: bool, cx: &App) -> impl IntoElement {
         self.render_with_error(full, None, cx)
     }
 
@@ -351,7 +351,7 @@ impl Field {
             .child(
                 Label::new(self.label)
                     .id("label")
-                    .text_sm()
+                    .text_size(measure::BODY)
                     .text_color(cx.theme().muted_foreground),
             )
             .child(input)
@@ -361,14 +361,14 @@ impl Field {
                     .test_support()
                     .role(Role::Label)
                     .aria_label(error)
-                    .text_sm()
+                    .text_size(measure::BODY)
                     .text_color(cx.theme().foreground)
                     .child(error)
             }))
             .children(note.map(|note| {
                 Label::new(note)
                     .id("lines")
-                    .text_sm()
+                    .text_size(measure::BODY)
                     .text_color(cx.theme().muted_foreground)
             }))
     }

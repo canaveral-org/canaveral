@@ -16,6 +16,7 @@ use super::{
     look::Tone,
     route::Route,
     services::{self, CopyState},
+    text::services::copy_tone,
 };
 
 /// A node reports every 15 seconds. The installation counts one as gone after
@@ -492,20 +493,6 @@ fn machine(
     }
 }
 
-fn copy_tone(state: &CopyState) -> Tone {
-    match state {
-        CopyState::Healthy => Tone::Active,
-        CopyState::Starting
-        | CopyState::Waiting
-        | CopyState::Replacing
-        | CopyState::Removing
-        | CopyState::Stopping => Tone::Busy,
-        CopyState::Unhealthy | CopyState::Uncertain | CopyState::Blocked(_) => Tone::Warning,
-        CopyState::Broken | CopyState::Stopped => Tone::Danger,
-        CopyState::Unreported | CopyState::Other(_) => Tone::Idle,
-    }
-}
-
 /// What its machine said last about `vm`.
 fn last_state(vm: &VmResource) -> Option<&PermanentReplicaState> {
     let newest = vm
@@ -733,7 +720,7 @@ fn place(map: &mut ClusterMap, work: &Work, listed: bool) {
         };
         let mut here: BTreeMap<Id, (usize, Tone)> = BTreeMap::new();
         let mut unknown = (0, Tone::Active);
-        let mut waiting: Vec<(Reason, usize)> = Vec::new();
+        let mut waiting: Vec<(Reason, usize, Tone)> = Vec::new();
         for copy in services::copies(service) {
             let tone = copy_tone(&copy.state);
             let reason = match (&copy.state, copy.node) {
@@ -749,9 +736,12 @@ fn place(map: &mut ClusterMap, work: &Work, listed: bool) {
                     continue;
                 }
             };
-            match waiting.iter_mut().find(|(known, _)| *known == reason) {
-                Some((_, count)) => *count += 1,
-                None => waiting.push((reason, 1)),
+            match waiting.iter_mut().find(|(known, ..)| *known == reason) {
+                Some((_, count, worst)) => {
+                    *count += 1;
+                    *worst = (*worst).max(tone);
+                }
+                None => waiting.push((reason, 1, tone)),
             }
         }
         homes.insert(service.id, here.keys().copied().collect());
@@ -762,8 +752,8 @@ fn place(map: &mut ClusterMap, work: &Work, listed: bool) {
             map.elsewhere.push(tile(unknown.0, unknown.1));
         }
         map.waiting
-            .extend(waiting.into_iter().map(|(reason, copies)| Waiting {
-                tile: tile(copies, Tone::Warning),
+            .extend(waiting.into_iter().map(|(reason, copies, tone)| Waiting {
+                tile: tile(copies, tone),
                 reason,
             }));
     }
@@ -1380,6 +1370,29 @@ pub(crate) mod tests {
             waiting.reason,
             Reason::Blocked(PlacementBlockReason::InsufficientBudget)
         );
+    }
+
+    #[test]
+    fn a_service_looking_up_its_image_is_busy_on_the_map() {
+        let nodes = [node(ONE, "One", 1)];
+        let service = api(
+            vec![json!({ "state": "blocked", "reason": "images_unresolved" })],
+            vec![],
+            json!([]),
+        );
+        let copy = services::copies(&service).remove(0);
+        let expected = crate::model::text::services::copy_tone(&copy.state);
+        assert_eq!(expected, Tone::Busy);
+        let work = Work {
+            services: vec![service],
+            ..Work::default()
+        };
+        let map = draw(&nodes, Some(&work), 1);
+        assert_eq!(
+            map.waiting[0].reason,
+            Reason::Blocked(PlacementBlockReason::ImagesUnresolved)
+        );
+        assert_eq!(map.waiting[0].tile.tone, expected);
     }
 
     #[test]

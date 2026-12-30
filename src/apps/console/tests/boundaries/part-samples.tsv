@@ -1,91 +1,35 @@
 kit/app_tile.rs::open_button	App
 kit/app_tile.rs::star	App
 kit/app_tile.rs::with	App
-kit/bars.rs::account_button	Bar
-kit/bars.rs::bar_edge	Page
-kit/bars.rs::chart_inset	Page
-kit/bars.rs::cluster_button	Bar
-kit/bars.rs::frame	Page
-kit/bars.rs::frame_icon	Icon
-kit/bars.rs::heading	Page
-kit/bars.rs::history_button	Button
-kit/bars.rs::initials	Person
-kit/bars.rs::log_inset	Page
-kit/bars.rs::project_button	Bar
-kit/bars.rs::rail_icon	Icon
-kit/bars.rs::reveal_control	Page
-kit/bars.rs::rocket_button	Button
-kit/bars.rs::screen_heading	Page
-kit/bars.rs::screen_inset	Page
-kit/bars.rs::side_bar	Bar
-kit/bars.rs::tabs	Tabs
-kit/bars.rs::top_bar	Bar
-kit/button.rs::action	Button
-kit/button.rs::action_sized	Button
-kit/button.rs::button	Button
+kit/bars.rs::tabs	Tabs	kit::tabs
 kit/button.rs::button_of	Button
-kit/button.rs::danger_action	Button
-kit/button.rs::focus_action	Button
 kit/button.rs::icon_button	Icon
-kit/button.rs::icon_button_sized	Icon
-kit/button.rs::main_action	Button
-kit/button.rs::named_main_action	Button
-kit/button.rs::pressable	Button
-kit/button.rs::quiet_action	Button
 kit/button.rs::views	View switch
-kit/button.rs::views_sized	View switch
 kit/caption.rs::caption	State
-kit/card.rs::outline	Card
-kit/card.rs::padded	Card
-kit/card.rs::surface	Card
 kit/cards.rs::card	Card
 kit/cards.rs::card_head	Name and detail
-kit/cards.rs::card_text	Name and detail
 kit/cards.rs::card_title	Name and detail
 kit/cards.rs::cards	Grid
-kit/cards.rs::chart_head	Chart
-kit/cards.rs::columns	Grid
-kit/cards.rs::details	Details table
-kit/cards.rs::disclosure	Section
 kit/cards.rs::empty	Empty, loading, nothing found and failed
-kit/cards.rs::facts	Details table
-kit/cards.rs::large_cards	Grid
-kit/cards.rs::named_technical	Section
-kit/cards.rs::overview	Card
-kit/cards.rs::person	Person
 kit/cards.rs::person_head	Person
 kit/cards.rs::project_picture	Card
 kit/cards.rs::quiet	Note
 kit/cards.rs::quiet_line	Note
-kit/cards.rs::quiet_name	Note
 kit/cards.rs::side_panel	Side panel
-kit/cards.rs::side_panel_of	Side panel
-kit/cards.rs::small_cards	Grid
-kit/cards.rs::spoken	Name and detail
 kit/cards.rs::technical	Section
-kit/cards.rs::technical_in	Section
-kit/cards.rs::ticks	Choice
-kit/cards.rs::uneven_cards	Grid
 kit/cards.rs::wide_cards	Grid
 kit/charts.rs::chart	Chart
 kit/charts.rs::copies	Chart
-kit/charts.rs::count	Badge
-kit/charts.rs::counted	Badge
-kit/charts.rs::joined	Chart
-kit/charts.rs::meter	Meter
-kit/charts.rs::ring	Ring
+kit/charts.rs::meter	Meter	kit::meter
+kit/charts.rs::ring	Ring	kit::ring
 kit/charts.rs::sparkline	Chart
-kit/choice.rs::check	Choice
 kit/choice.rs::choice	Choice
 kit/choice.rs::choice_check	Choice
 kit/clipboard.rs::copy_button	Text to copy
-kit/description.rs::head	Name and detail
-kit/field.rs::render	Field
-kit/field.rs::render_in	Field
+kit/description.rs::head	Find
+kit/dialog.rs::open_dialog	Dialog
+kit/field.rs::render	Field	self.field.render
 kit/field.rs::render_with_error	Field
-kit/find.rs::group	Find
-kit/find.rs::panel	Find
-kit/find.rs::result	Find
 kit/gauge.rs::gauge	Ring
 kit/layout.rs::bar	Bar
 kit/layout.rs::column	Column
@@ -93,12 +37,11 @@ kit/layout.rs::line	Line
 kit/layout.rs::page	Page
 kit/layout.rs::split	Split
 kit/list_row.rs::items	Rows
-kit/list_row.rs::leading_items	Rows
 kit/log_view.rs::follow	Log
 kit/log_view.rs::frame	Log
 kit/log_view.rs::lines	Log
 kit/log_view.rs::notice	Log
-kit/log_view.rs::render	Log
+kit/log_view.rs::render	Log	output().render
 kit/log_view.rs::toolbar	Log
 kit/look.rs::status	State
 kit/look.rs::symbol_tile	Icon
@@ -106,13 +49,9 @@ kit/machine.rs::machine	Machine
 kit/machine.rs::rollup	Machine
 kit/machine.rs::summary	Machine
 kit/mark.rs::mark	State
-kit/mark.rs::mark_in	State
 kit/menu.rs::checklist	Menu
 kit/menu.rs::more	Menu
 kit/menu.rs::pick	Menu
-kit/menu.rs::pick_compact	Menu
-kit/menu.rs::pick_field	Menu
-kit/menu.rs::render	Menu
 kit/message.rs::badge	Badge
 kit/message.rs::health_heading	State
 kit/message.rs::live	Empty, loading, nothing found and failed
@@ -121,32 +60,21 @@ kit/message.rs::nothing_found	Empty, loading, nothing found and failed
 kit/message.rs::paragraphs	Note
 kit/message.rs::signed_out	Empty, loading, nothing found and failed
 kit/meter.rs::gauge_bar	Meter
-kit/meter.rs::meter	Meter
-kit/miniature.rs::miniature	Card
+kit/meter.rs::meter	Meter	kit::meter::meter
 kit/panel_navigation.rs::index	Split
 kit/panel_navigation.rs::symbol	Icon
-kit/panel_navigation.rs::tabs	Tabs
-kit/ring.rs::ring	Ring
-kit/said.rs::announced	Note
-kit/said.rs::announcement	Note
+kit/panel_navigation.rs::tabs	Tabs	kit::panel_navigation::tabs
+kit/ring.rs::ring	Ring	kit::ring::ring
+kit/said.rs::announced	- Only a screen reader announces the last global message.
+kit/said.rs::announcement	- Only a screen reader announces text updates.
 kit/said.rs::problem	Note
-kit/scroll.rs::focus_frame	Split
-kit/scroll.rs::indexed_sections	Split
-kit/scroll.rs::scrollbar	Split
-kit/scroll.rs::scrolling	Page
-kit/search.rs::render	Find
-kit/section.rs::beside	Split
+kit/scroll.rs::scrolling	Catalogue layout
+kit/search.rs::render	Find	self.search.render
 kit/section.rs::fields	Details table
 kit/section.rs::group	Section
-kit/section.rs::list	Rows
-kit/section.rs::row	Line
-kit/section.rs::rows	Rows
 kit/section.rs::section	Section
-kit/section.rs::section_with	Section
 kit/section.rs::table	Details table
 kit/section.rs::title	Heading
 kit/section.rs::wide_section	Section
-kit/tile.rs::square	Icon
 kit/tile.rs::tile	Icon
-kit/timeline.rs::limit_mark	Chart
 kit/timeline.rs::timeline	Chart

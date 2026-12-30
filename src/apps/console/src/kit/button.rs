@@ -2,7 +2,7 @@
 
 use std::{rc::Rc, sync::Arc};
 
-use super::{in_points, look, measure, palette, quiet, Icon, OnSelect, Symbol};
+use super::{in_points, look, measure, palette, Icon, OnSelect, Symbol};
 use gpui_kit::{
     base::A11yDisabledExt as _,
     component::{
@@ -32,6 +32,16 @@ pub enum ButtonState<'a> {
     Busy,
 }
 
+impl<'a> ButtonState<'a> {
+    pub fn available(available: bool, reason: &'a str) -> Self {
+        if available {
+            Self::Ready
+        } else {
+            Self::Off(reason)
+        }
+    }
+}
+
 pub(super) fn button_kind(id: impl Into<ElementId>, kind: ButtonKind) -> Button {
     let button = Button::new(id);
     match kind {
@@ -48,24 +58,84 @@ pub fn button_of(
     kind: ButtonKind,
     state: ButtonState<'_>,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    cx: &App,
-) -> impl IntoElement {
+) -> LabeledButton {
     let button = button_kind(id, kind).label(label).on_click(on_click);
-    let (button, reason) = match state {
-        ButtonState::Ready => (button, None),
-        ButtonState::Chosen => (button.selected(true), None),
-        ButtonState::Off(reason) => (
-            button
-                .disabled(true)
-                .accessibility_label(format!("{label}. {reason}")),
-            Some(reason.to_owned()),
-        ),
-        ButtonState::Busy => (button.loading(true), None),
+    let reason = match state {
+        ButtonState::Off(reason) => Some(reason.to_owned()),
+        _ => None,
     };
-    super::column("button-and-reason", super::Gap::Small)
-        .items_start()
-        .child(button)
-        .children(reason.map(|reason| quiet(reason, cx)))
+    let button = button
+        .when(matches!(state, ButtonState::Chosen), |button| {
+            button.selected(true)
+        })
+        .when(matches!(state, ButtonState::Busy), |button| {
+            button.loading(true)
+        })
+        .disabled(reason.is_some() || matches!(state, ButtonState::Busy));
+    LabeledButton {
+        button,
+        kind,
+        label,
+        name: None,
+        reason,
+    }
+}
+
+#[derive(IntoElement)]
+pub struct LabeledButton {
+    button: Button,
+    kind: ButtonKind,
+    label: &'static str,
+    name: Option<String>,
+    reason: Option<String>,
+}
+
+impl LabeledButton {
+    pub fn named(mut self, name: impl Into<Option<String>>) -> Self {
+        self.name = name.into();
+        self
+    }
+
+    pub fn focus(mut self, focus: &FocusHandle) -> Self {
+        self.button = self.button.track_focus(focus);
+        self
+    }
+
+    pub fn small(mut self) -> Self {
+        self.button = self.button.small();
+        self
+    }
+}
+
+impl RenderOnce for LabeledButton {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Self {
+            button,
+            kind,
+            label,
+            name,
+            reason,
+        } = self;
+        let name = match &reason {
+            Some(reason) => Some(format!("{}. {reason}", name.as_deref().unwrap_or(label))),
+            None => name,
+        };
+        let button = button.when_some(name, |button, name| button.accessibility_label(name));
+        let quiet = matches!(kind, ButtonKind::Quiet);
+        div()
+            .flex()
+            .flex_col()
+            .items_start()
+            .min_w_0()
+            .when(quiet, |wrapper| wrapper.ml(-measure::SM))
+            .gap(measure::XS)
+            .child(button.when(quiet, |button| button.small()))
+            .children(reason.map(|reason| {
+                super::quiet(reason, cx)
+                    .whitespace_normal()
+                    .max_w(measure::PARAGRAPH)
+            }))
+    }
 }
 
 /// A button that shows only an icon. Its name is shown on hover, and the
@@ -81,7 +151,7 @@ pub fn icon_button(
     icon_button_sized(id, icon, name, enabled, focus, false, on_click)
 }
 
-pub fn icon_button_sized(
+pub(crate) fn icon_button_sized(
     id: &'static str,
     icon: Icon,
     name: &'static str,
@@ -125,7 +195,7 @@ impl RenderOnce for Tool {
 }
 
 /// A button with words on it.
-pub fn button(
+pub(crate) fn button(
     id: &'static str,
     label: &'static str,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -141,7 +211,7 @@ pub fn button(
 /// A button with words on it, and a name of its own for a screen reader when
 /// the words alone are not enough, such as "Remove" in a list. A disabled
 /// button cannot be chosen and is not a Tab stop.
-pub fn action(
+pub(crate) fn action(
     id: impl Into<ElementId>,
     label: &'static str,
     name: Option<String>,
@@ -151,7 +221,7 @@ pub fn action(
     action_sized(id, label, name, enabled, false, on_click)
 }
 
-pub fn action_sized(
+pub(crate) fn action_sized(
     id: impl Into<ElementId>,
     label: &'static str,
     name: Option<String>,
@@ -169,45 +239,9 @@ pub fn action_sized(
     )
 }
 
-/// The same without a name of its own, for a button that code gives the focus
-/// through `focus`.
-pub fn focus_action(
-    id: impl Into<ElementId>,
-    label: &'static str,
-    enabled: bool,
-    focus: &FocusHandle,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    div().flex().child(
-        button_kind(id, ButtonKind::Usual)
-            .label(label)
-            .track_focus(focus)
-            .disabled(!enabled)
-            .on_click(on_click),
-    )
-}
-
-/// A button that is only words until someone points at it, for what is seldom
-/// done and should not be done by mistake.
-pub fn quiet_action(
-    id: impl Into<ElementId>,
-    label: &'static str,
-    enabled: bool,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    // The words, not the edge of the button, line up with the rest.
-    div().flex().ml(-measure::SM).child(
-        button_kind(id, ButtonKind::Quiet)
-            .small()
-            .label(label)
-            .disabled(!enabled)
-            .on_click(on_click),
-    )
-}
-
 /// The button for what a form is for. A form has one, and its other buttons are
 /// an [`action`].
-pub fn main_action(
+pub(crate) fn main_action(
     id: impl Into<ElementId>,
     label: &'static str,
     enabled: bool,
@@ -215,39 +249,6 @@ pub fn main_action(
 ) -> impl IntoElement {
     div().flex().child(
         button_kind(id, ButtonKind::Main)
-            .label(label)
-            .disabled(!enabled)
-            .on_click(on_click),
-    )
-}
-
-/// The same with a name of its own for a screen reader, such as on one card of
-/// several.
-pub fn named_main_action(
-    id: impl Into<ElementId>,
-    label: &'static str,
-    name: String,
-    enabled: bool,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    div().flex().child(
-        button_kind(id, ButtonKind::Main)
-            .label(label)
-            .accessibility_label(name)
-            .disabled(!enabled)
-            .on_click(on_click),
-    )
-}
-
-/// The [`main_action`] of a form that takes something away for good.
-pub fn danger_action(
-    id: impl Into<ElementId>,
-    label: &'static str,
-    enabled: bool,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    div().flex().child(
-        button_kind(id, ButtonKind::Danger)
             .label(label)
             .disabled(!enabled)
             .on_click(on_click),
@@ -256,7 +257,7 @@ pub fn danger_action(
 
 /// Makes `surface` one large button with this name, such as a card. It needs
 /// an edge, which shows the focus.
-pub fn pressable(
+pub(crate) fn pressable(
     id: impl Into<ElementId>,
     name: impl Into<SharedString>,
     surface: Div,
@@ -395,7 +396,7 @@ pub fn views<const N: usize>(
     views_sized(id, name, labels, chosen, false, on_change)
 }
 
-pub fn views_sized<const N: usize>(
+fn views_sized<const N: usize>(
     id: &'static str,
     name: &'static str,
     labels: [&'static str; N],

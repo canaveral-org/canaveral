@@ -14,7 +14,7 @@ use gpui_kit::{
 use super::{change_dialog::ChangeDialog, sending::Sending, show_app::TileEditor};
 use crate::{
     api::{self, Live, LocalPortState, LocalPorts, MutationId, Mutations, Session},
-    kit::{self, AppTile},
+    kit::{self, AppTile, ButtonKind, ButtonState},
     model::{
         apps::{self, Opening, ProjectApps, Tile},
         errors::Wording,
@@ -160,13 +160,17 @@ impl DashboardScreen {
         cx: &Context<Self>,
     ) -> AnyElement {
         let button = control(id, tile);
-        kit::action(
+        kit::button_of(
             button.clone(),
             label,
-            Some(words::on(label, &tile.app.name)),
-            self.may_send(&button),
+            ButtonKind::Usual,
+            ButtonState::available(
+                self.may_send(&button),
+                "Wait for the current app change to finish.",
+            ),
             self.on_send(button, place(tile), change, cx),
         )
+        .named(words::on(label, &tile.app.name))
         .into_any_element()
     }
 
@@ -253,17 +257,19 @@ impl DashboardScreen {
         ) {
             let port = port.to_owned();
             let app = tile.app.name.clone();
+            let name = words::on(words::DISCONNECT, &app);
             actions.push(
-                kit::action(
+                kit::button_of(
                     control("close-connection", tile),
                     words::DISCONNECT,
-                    Some(words::on(words::DISCONNECT, &app)),
-                    true,
+                    ButtonKind::Usual,
+                    ButtonState::Ready,
                     move |_, _, cx| {
                         api::close_local_port(service, &port, cx);
                         kit::announce(&format!("{app}. {}", words::DISCONNECTED), cx);
                     },
                 )
+                .named(name)
                 .into_any_element(),
             );
         }
@@ -324,11 +330,11 @@ impl DashboardScreen {
             }
             problem = editor.and_then(TileEditor::problem).cloned().or(problem);
             actions.push(
-                kit::action(
+                kit::button_of(
                     control("change", tile),
                     words::CHANGE,
-                    Some(words::on(words::CHANGE, &app.name)),
-                    true,
+                    ButtonKind::Usual,
+                    ButtonState::Ready,
                     cx.listener(move |this, _, window, cx| {
                         if !reading {
                             let editor = cx.new(|cx| TileEditor::open(place, window, cx));
@@ -338,6 +344,7 @@ impl DashboardScreen {
                         }
                     }),
                 )
+                .named(words::on(words::CHANGE, &app.name))
                 .into_any_element(),
             );
         } else if let Some(told) = words::told(app, now) {
@@ -426,7 +433,16 @@ impl DashboardScreen {
             words::AS_MEMBER
         };
         let toggle = cx.listener(move |this, _, _, cx| this.view_as_member(!as_member, cx));
-        Some(kit::action("view-as-member", label, None, true, toggle).into_any_element())
+        Some(
+            kit::button_of(
+                "view-as-member",
+                label,
+                ButtonKind::Usual,
+                ButtonState::Ready,
+                toggle,
+            )
+            .into_any_element(),
+        )
     }
 
     fn content(&self, projects: &[ProjectApps], cx: &Context<Self>) -> AnyElement {

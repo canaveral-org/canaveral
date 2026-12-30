@@ -215,6 +215,82 @@ async fn a_card_says_what_is_in_its_project(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+async fn four_project_cards_keep_both_the_count_and_the_problem_in_view(cx: &mut TestAppContext) {
+    use gpui_kit::{px, size, test::TestWindowExt as _, VisualTestContext};
+
+    let fixture = Fixture::signed_in();
+    fixture.answer_quiet_health();
+    fixture.answer_me();
+    let (window, shell) = open(cx, fixture.connection()).await;
+    settle(cx);
+    let mut projects = common::projects();
+    let items = projects["items"].as_array_mut().unwrap();
+    for (number, name) in [(3, "Example Shop"), (4, "Example Tools")] {
+        let mut project = common::project();
+        project["id"] = json!(format!("9b000000-0000-4000-8000-{number:012}"));
+        project["name"] = json!(name);
+        items.push(project);
+    }
+    fixture
+        .api
+        .reply("listProjects", FakeResponse::new(200, projects));
+    let shop = Shop::new(12);
+    fixture.api.reply_by("listServices", move |request| {
+        if request.path.contains(PROJECT) {
+            page(&shop.services)
+        } else {
+            page(&[])
+        }
+    });
+    for operation in [
+        "listRoutes",
+        "listVms",
+        "listVolumes",
+        "listDatabases",
+        "listSecrets",
+    ] {
+        fixture.api.reply_by(operation, |_| page(&[]));
+    }
+    fixture.api.reply_by("getProjectCanvas", |_| {
+        FakeResponse::new(200, json!({ "places": [] }))
+    });
+    visit(cx, window, &shell, Route::Projects);
+    for width in [1280., 1000.] {
+        VisualTestContext::from_window(window, cx).simulate_resize(size(px(width), px(900.)));
+        settle(cx);
+        let tree = spoken(cx, window);
+        for project in [
+            "Example Website",
+            "Example Docs",
+            "Example Shop",
+            "Example Tools",
+        ] {
+            assert!(tree.contains(&format!("Open project {project}")), "{tree}");
+        }
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let caption = window.find(format!("standing-{PROJECT}"));
+            let wording = caption.label().expect("the caption has its wording");
+            assert!(
+                wording.split_once(", ").is_some_and(|(count, cause)| {
+                    count.ends_with(" of 7 healthy") && cause.starts_with("mailer keeps stopping")
+                }),
+                "{width}: {wording}"
+            );
+            let cause = window
+                .within(format!("standing-{PROJECT}"))
+                .find("caption-cause");
+            assert!(
+                cause.visible() && cause.bounds().size.width > px(14.),
+                "{width}: {:?}",
+                cause.bounds()
+            );
+        })
+        .unwrap();
+    }
+}
+
+#[gpui_kit::test]
 async fn a_card_says_that_its_project_could_not_be_read(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     fixture.answer_quiet_health();

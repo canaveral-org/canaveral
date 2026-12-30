@@ -109,7 +109,7 @@ impl Menu {
         self.focus.contains_focused(window, cx)
     }
 
-    pub fn render(&self) -> impl IntoElement {
+    pub(crate) fn render(&self) -> impl IntoElement {
         let menu = anchored()
             .position(self.at)
             .snap_to_window_with_margin(measure::WINDOW_MARGIN)
@@ -131,7 +131,12 @@ fn item(entry: MenuEntry) -> PopupMenuItem {
             .flex_col()
             .py(measure::XS)
             .child(label.clone())
-            .child(div().text_xs().whitespace_normal().child(reason.clone()))
+            .child(
+                div()
+                    .text_size(measure::DETAIL)
+                    .whitespace_normal()
+                    .child(reason.clone()),
+            )
     })
     .accessibility_label(name)
     .disabled(true)
@@ -547,7 +552,10 @@ pub(super) fn row_actions(
                                 .flex_col()
                                 .child(entry.label)
                                 .children(entry.unavailable.map(|reason| {
-                                    div().text_xs().whitespace_normal().child(reason)
+                                    div()
+                                        .text_size(measure::DETAIL)
+                                        .whitespace_normal()
+                                        .child(reason)
                                 }))
                         })
                         .accessibility_label(name)
@@ -585,7 +593,7 @@ pub fn pick(
     )
 }
 
-pub fn pick_compact(
+pub(crate) fn pick_compact(
     id: &'static str,
     name: &'static str,
     options: Vec<Pick>,
@@ -603,7 +611,7 @@ pub fn pick_compact(
 }
 
 /// A [`pick`] of a form, with its name above it like a [`super::Field`].
-pub fn pick_field(
+pub(crate) fn pick_field(
     id: &'static str,
     name: &'static str,
     options: Vec<Pick>,
@@ -620,7 +628,7 @@ pub fn pick_field(
         .child(
             Label::new(name)
                 .id("label")
-                .text_sm()
+                .text_size(measure::BODY)
                 .text_color(cx.theme().muted_foreground),
         )
         .child(pick_with(button, id, name, options, selected, on_change))
@@ -676,7 +684,7 @@ fn pick_with(
                                 .flex_col()
                                 .py(measure::XS)
                                 .child(label.clone())
-                                .child(div().text_xs().child(why))
+                                .child(div().text_size(measure::DETAIL).child(why))
                         }
                     })
                     .accessibility_label(format!("{label}. {why}"))

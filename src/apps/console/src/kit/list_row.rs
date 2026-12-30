@@ -15,6 +15,7 @@ use super::{
 pub struct Item {
     id: ElementId,
     description: Description,
+    wrap_detail: bool,
     name: String,
     value: Option<(String, String)>,
     badge: Option<&'static str>,
@@ -41,6 +42,7 @@ impl Item {
         Self {
             id: id.into(),
             description,
+            wrap_detail: false,
             name,
             value: None,
             badge: None,
@@ -57,6 +59,11 @@ impl Item {
 
     pub fn state(mut self, state: Option<(Tone, String)>) -> Self {
         self.description.state = state;
+        self
+    }
+
+    pub(crate) fn wraps_detail(mut self) -> Self {
+        self.wrap_detail = true;
         self
     }
 
@@ -110,8 +117,11 @@ impl Item {
                     .child(super::card_title(self.description.name))
                     .child(
                         div()
+                            .id("row-detail")
+                            .test_support()
                             .min_w_0()
-                            .truncate()
+                            .when(self.wrap_detail, |detail| detail.whitespace_normal())
+                            .when(!self.wrap_detail, |detail| detail.truncate())
                             .text_size(measure::DETAIL)
                             .text_color(hsla(palette(cx).quiet))
                             .child(self.description.detail),
@@ -249,7 +259,7 @@ pub fn items(id: &'static str, name: &'static str, rows: Vec<Item>, cx: &App) ->
 }
 
 /// Lead with the most important items and let the rest expand in place.
-pub fn leading_items(
+pub(crate) fn leading_items(
     id: &'static str,
     name: &'static str,
     more_label: &'static str,

@@ -343,6 +343,80 @@ async fn who_may_only_see_a_project_gets_no_buttons_and_no_history(cx: &mut Test
     }
 }
 
+#[gpui_kit::test]
+async fn a_read_only_setting_wraps_its_explanation_and_opens_its_details(cx: &mut TestAppContext) {
+    use gpui_kit::{px, size, test::TestWindowExt as _, VisualTestContext};
+
+    // Both explanations are the text of the daemon catalogue.
+    let dns = "Public DNS servers that answer internet names for services with internet access. Canaveral never uses the machine's own DNS server instead.";
+    let retention = "A microVM that stays paused longer than this is removed with its files.";
+    let fixture = Fixture::signed_in();
+    fixture.answer_operator();
+    fixture.answer_projects();
+    let mut settings = common::settings();
+    settings["items"][0]["explanation"] = json!(retention);
+    settings["items"][0]["key"] = json!("paused_microvm.retention");
+    settings["items"][0]["name"] = json!("How long a paused microVM is kept");
+    let mut cluster = settings.clone();
+    settings["items"].as_array_mut().unwrap().truncate(1);
+    cluster["items"][1]["explanation"] = json!(dns);
+    cluster["items"][1]["key"] = json!("internet_access.dns_resolvers");
+    cluster["items"][1]["name"] = json!("Public DNS resolvers");
+    fixture
+        .api
+        .reply("listSettings", FakeResponse::new(200, cluster));
+    fixture.api.reply(
+        "listSettingChanges",
+        FakeResponse::new(200, common::setting_changes()),
+    );
+    fixture
+        .api
+        .reply("listProjectSettings", FakeResponse::new(200, settings));
+    fixture.api.reply(
+        "listProjectSettingChanges",
+        FakeResponse::problem(403, "forbidden"),
+    );
+    fixture.answer_project();
+    let (window, shell) = open(cx, fixture.connection()).await;
+    settle(cx);
+    VisualTestContext::from_window(window, cx).simulate_resize(size(px(720.), px(720.)));
+    visit(
+        cx,
+        window,
+        &shell,
+        Route::Project(LAB.parse().unwrap(), PROJECT.parse().unwrap()),
+    );
+    let tree = spoken(cx, window);
+    assert!(tree.contains(retention), "{tree}");
+    assert!(
+        !tree.contains("actions-setting-paused_microvm.retention"),
+        "{tree}"
+    );
+    click_far(cx, window, "setting-paused_microvm.retention");
+    assert!(dialog_open(cx, window));
+    let details = spoken(cx, window);
+    for text in [retention, "14 days", "1 to 365 days", "At most 60 days"] {
+        assert!(details.contains(text), "missing {text}: {details}");
+    }
+    assert!(!details.contains("Name(\"submit\")"), "{details}");
+    common::press(cx, window, &["escape"]);
+    assert!(!dialog_open(cx, window));
+    visit(cx, window, &shell, Route::Settings);
+    assert!(spoken(cx, window).contains(dns));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let detail = window
+            .within("setting-internet_access.dns_resolvers")
+            .find("row-detail");
+        assert!(
+            detail.bounds().size.height >= px(28.),
+            "{:?}",
+            detail.bounds()
+        );
+    })
+    .unwrap();
+}
+
 #[cfg(feature = "daemon-integration")]
 #[path = "settings/installed.rs"]
 mod installed;

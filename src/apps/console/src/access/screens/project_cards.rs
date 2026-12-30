@@ -175,20 +175,14 @@ impl ProjectCards {
             name.push(words::EMPTY_CANVAS.into());
         }
         let visible = standing.map(|(tone, standing)| {
-            let (line, shorter) = match seen {
+            let (line, count) = match seen {
                 _ if empty => (words::EMPTY_CANVAS.into(), None),
                 Some(Seen::Of(outline)) => {
                     let count = outline.healthy_count();
                     match outline.attention.first() {
                         Some((name, issue, _)) => {
                             let cause = words::cause(name, issue);
-                            (
-                                count.as_ref().map_or_else(
-                                    || cause.clone(),
-                                    |count| format!("{cause}, {count}"),
-                                ),
-                                count,
-                            )
+                            (cause, count)
                         }
                         None if tone == Tone::Active => (count.unwrap_or(standing), None),
                         None => (standing, None),
@@ -196,7 +190,7 @@ impl ProjectCards {
                 }
                 _ => (standing, None),
             };
-            (tone, line, shorter)
+            (tone, line, count)
         });
         let description = kit::Description::project(
             project.name.clone(),
@@ -204,8 +198,8 @@ impl ProjectCards {
                 .as_ref()
                 .map(|(tone, words, _)| (*tone, words.clone())),
         );
-        let state = visible.map(|(tone, words, shorter)| {
-            kit::caption(id("standing"), tone, words, shorter, cx).into_any_element()
+        let state = visible.map(|(tone, words, count)| {
+            kit::caption(id("standing"), tone, words, count, cx).into_any_element()
         });
         let picture = match seen {
             Some(Seen::Of(outline) | Seen::Old(outline)) => Picture::Of(outline.miniature.clone()),

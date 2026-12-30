@@ -16,7 +16,7 @@ use gpui_kit::{
 
 use crate::{
     api::{self, live, Live, Membership, Session},
-    kit::{self, Symbol},
+    kit::{self, ButtonKind, ButtonState, Symbol},
     model::{
         errors,
         forms::{self, BudgetForm},
@@ -467,11 +467,11 @@ impl NodesScreen {
                         words::defaults(defaults),
                         cx,
                     ))
-                    .child(kit::action(
+                    .child(kit::button_of(
                         "change-defaults",
                         words::CHANGE_DEFAULTS,
-                        None,
-                        true,
+                        ButtonKind::Usual,
+                        ButtonState::Ready,
                         cx.listener(|this, _, window, cx| this.change_defaults(window, cx)),
                     ))
                     .into_any_element()
@@ -547,11 +547,11 @@ impl NodesScreen {
             .flex_col()
             .gap_4()
             .child(addresses)
-            .child(kit::action(
+            .child(kit::button_of(
                 "new-token",
                 cluster::NEW_TOKEN,
-                None,
-                true,
+                ButtonKind::Usual,
+                ButtonState::Ready,
                 cx.listener(|this, _, window, cx| this.new_token(window, cx)),
             ))
             .child(list)
@@ -571,11 +571,11 @@ impl NodesScreen {
             move |_, _, cx| control.update(cx, |live, cx| live.reload(cx)),
             |report| {
                 let step = |id: &'static str, label: &'static str, step: Membership| {
-                    kit::action(
+                    kit::button_of(
                         id,
                         label,
-                        None,
-                        true,
+                        ButtonKind::Usual,
+                        ButtonState::Ready,
                         cx.listener(move |this, _, window, cx| {
                             this.membership(step.clone(), window, cx)
                         }),
@@ -680,11 +680,11 @@ impl NodesScreen {
             .flex()
             .flex_col()
             .gap_8()
-            .child(kit::action(
+            .child(kit::button_of(
                 "explain-placement",
                 cluster::EXPLAIN_PLACEMENT,
-                None,
-                true,
+                ButtonKind::Usual,
+                ButtonState::Ready,
                 move |_, window, cx| navigate(Route::Placement, window, cx),
             ))
             .child(kit::section(
@@ -736,11 +736,11 @@ impl Render for NodesScreen {
             .flex_col()
             .gap_8()
             .child(reads.map.clone())
-            .child(kit::action(
+            .child(kit::button_of(
                 "cluster-settings",
                 label,
-                None,
-                true,
+                ButtonKind::Usual,
+                ButtonState::Ready,
                 cx.listener(|this, _, _, cx| {
                     this.settings = !this.settings;
                     cx.notify();

@@ -7,8 +7,8 @@ use std::rc::Rc;
 
 use canaveral_sdk::types::{Setting, SettingChange, SettingPatch, SettingTakesEffect};
 use gpui_kit::{
-    AnyElement, App, Context, ElementId, Entity, IntoElement, ParentElement as _, Render,
-    Subscription, WeakEntity, Window,
+    AnyElement, App, AppContext as _, Context, ElementId, Entity, IntoElement, ParentElement as _,
+    Render, ScrollHandle, Subscription, WeakEntity, Window,
 };
 
 use crate::{
@@ -200,6 +200,35 @@ impl SettingsScreen {
         );
     }
 
+    fn details(&self, setting: &Setting, window: &mut Window, cx: &mut App) {
+        let explanation = setting.explanation.clone();
+        let fields = words::fields(setting, self.place);
+        let details = cx.new(|_| Details {
+            explanation,
+            fields,
+        });
+        kit::open_dialog_with_footer(
+            setting.name.clone(),
+            details.into(),
+            |_| true,
+            |_| {
+                Some(
+                    kit::button_of(
+                        "close-setting-details",
+                        crate::model::text::CLOSE,
+                        kit::ButtonKind::Main,
+                        kit::ButtonState::Ready,
+                        |_, window, cx| kit::close_dialog(window, cx),
+                    )
+                    .into_any_element(),
+                )
+            },
+            Some(ScrollHandle::new()),
+            window,
+            cx,
+        );
+    }
+
     fn row(&self, setting: &Setting, can_change: bool, cx: &Context<Self>) -> kit::Item {
         let id = |part: &str| ElementId::Name(format!("{part}-{}", setting.key).into());
         let action =
@@ -222,6 +251,8 @@ impl SettingsScreen {
             (can_change && settings::is_chosen(setting, self.place))
                 .then(|| action("reset", words::reset(self.place), Self::reset)),
         ];
+        let details = setting.clone();
+        let screen = cx.weak_entity();
         let row = kit::Item::described(
             id("setting"),
             kit::Description {
@@ -235,6 +266,10 @@ impl SettingsScreen {
             words::value(&setting.value, &setting.unit),
             words::source(setting, self.place),
         )
+        .wraps_detail()
+        .open(Rc::new(move |window, cx| {
+            let _ = screen.update(cx, |this, cx| this.details(&details, window, cx));
+        }))
         .actions(actions.into_iter().flatten().collect());
         if setting.takes_effect == SettingTakesEffect::NotUsedYet {
             row.badge(words::NOT_USED_YET)
@@ -321,6 +356,23 @@ impl SettingsScreen {
             cx,
         );
         Some(kit::section("setting-history", words::HISTORY, list, cx).into_any_element())
+    }
+}
+
+struct Details {
+    explanation: String,
+    fields: Vec<(&'static str, String)>,
+}
+
+impl Render for Details {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        kit::column("setting-details", kit::Gap::Group)
+            .child(kit::paragraphs(
+                "explanation",
+                vec![self.explanation.clone()],
+                cx,
+            ))
+            .child(kit::fields("values", self.fields.clone(), cx))
     }
 }
 

@@ -14,7 +14,7 @@ use gpui_kit::{
 use crate::{
     api::{self, live, Session},
     home::screen::{HealthScreen, Summary},
-    kit::{self, Gap, MainAction, Symbol},
+    kit::{self, ButtonKind, ButtonState, Gap, MainAction, Symbol},
     model::{live::LiveState, text, text::projects as words},
 };
 
@@ -282,9 +282,11 @@ impl ProjectsScreen {
         });
         let found = if count == 0 {
             let clear = filter.clone().map(|field| {
-                kit::button(
+                kit::button_of(
                     "clear-projects-filter",
                     words::CLEAR_FILTER,
+                    ButtonKind::Usual,
+                    ButtonState::Ready,
                     move |_, window, cx| {
                         field.clear(window, cx);
                         field.focus(window, cx);
@@ -323,22 +325,22 @@ impl ProjectsScreen {
         cx: &Context<Self>,
     ) -> impl IntoElement {
         kit::line("project-pages", Gap::Related)
-            .child(kit::action(
+            .child(kit::button_of(
                 "previous-projects",
                 words::PREVIOUS_PAGE,
-                None,
-                start > 0,
+                ButtonKind::Usual,
+                ButtonState::available(start > 0, "This is the first page."),
                 cx.listener(|this, _, _, cx| {
                     this.page = this.page.saturating_sub(1);
                     cx.notify();
                 }),
             ))
             .child(kit::quiet(words::page(start + 1, end, count), cx))
-            .child(kit::action(
+            .child(kit::button_of(
                 "next-projects",
                 words::NEXT_PAGE,
-                None,
-                end < count,
+                ButtonKind::Usual,
+                ButtonState::available(end < count, "This is the last page."),
                 cx.listener(|this, _, _, cx| {
                     this.page += 1;
                     cx.notify();

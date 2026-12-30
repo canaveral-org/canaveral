@@ -10,7 +10,7 @@ use gpui_kit::{
 
 use crate::{
     api::{live, Live, Session},
-    kit::{self, Field, Pick, Symbol},
+    kit::{self, ButtonKind, ButtonState, Field, Pick, Symbol},
     model::{
         errors::Wording,
         forms::{self, Bucket, PlacementQuery},
@@ -422,11 +422,11 @@ impl Render for PlacementScreen {
             .when_some(self.problem.clone(), |this, wording| {
                 this.child(kit::problem("problem", &wording, cx))
             })
-            .child(kit::action(
+            .child(kit::button_of(
                 "explain",
                 cluster::EXPLAIN,
-                None,
-                true,
+                ButtonKind::Usual,
+                ButtonState::Ready,
                 cx.listener(|this, _, window, cx| this.explain(window, cx)),
             ))
             .children(answer)

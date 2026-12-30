@@ -11,7 +11,7 @@ use gpui_kit::{
 
 use crate::{
     api::{self, live, Live, Session},
-    kit::{self, Symbol},
+    kit::{self, ButtonKind, ButtonState, Symbol},
     model::{
         account::{membership_rows, organisation_names},
         errors, format,
@@ -72,11 +72,11 @@ impl AccountScreen {
     }
 
     fn invitation_button(&self, cx: &Context<Self>) -> gpui_kit::AnyElement {
-        kit::action(
+        kit::button_of(
             "accept-invitation",
             text::account::ACCEPT_INVITATION,
-            None,
-            true,
+            ButtonKind::Usual,
+            ButtonState::Ready,
             cx.listener(|this, _, window, cx| this.accept_invitation(window, cx)),
         )
         .into_any_element()
@@ -175,11 +175,11 @@ impl Render for AccountScreen {
             .child(kit::row(
                 "account-actions",
                 vec![
-                    kit::action(
+                    kit::button_of(
                         "change-name",
                         text::account::CHANGE_NAME,
-                        None,
-                        true,
+                        ButtonKind::Usual,
+                        ButtonState::Ready,
                         cx.listener(|this, _, window, cx| this.change_name(window, cx)),
                     )
                     .into_any_element(),
@@ -229,11 +229,11 @@ impl Render for AccountScreen {
             .items_center()
             .gap_4()
             .child(kit::status("connection-state", Tone::Active, connected, cx))
-            .child(kit::action(
+            .child(kit::button_of(
                 "open-connection",
                 text::account::CONNECTION,
-                None,
-                true,
+                ButtonKind::Usual,
+                ButtonState::Ready,
                 move |_, window, cx| navigate(Route::Connection, window, cx),
             ));
         div()

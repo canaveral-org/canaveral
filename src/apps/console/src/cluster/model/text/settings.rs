@@ -142,10 +142,8 @@ pub fn fields(setting: &Setting, place: SettingsPlace) -> Vec<(&'static str, Str
     let mut fields = vec![
         ("In use", value(&setting.value, &setting.unit)),
         ("Comes from", source(setting, place)),
+        ("Our default", value(&setting.default, &setting.unit)),
     ];
-    if setting.source != SettingSource::Default || setting.limited {
-        fields.push(("Our default", value(&setting.default, &setting.unit)));
-    }
     if let (true, Some(chosen)) = (setting.limited, &setting.chosen) {
         fields.push((
             "Chosen",
@@ -156,16 +154,20 @@ pub fn fields(setting: &Setting, place: SettingsPlace) -> Vec<(&'static str, Str
         ));
     }
     fields.push((ALLOWED, setting.allowed.clone()));
-    if place == SettingsPlace::Cluster {
-        let limits = setting.limits.as_ref();
-        if let Some(limits) = limits.and_then(|limits| self::limits(limits, &setting.unit)) {
-            let name = if setting.levels.contains(&SettingLevel::Project) {
+    if let Some(limits) = setting
+        .limits
+        .as_ref()
+        .and_then(|limits| self::limits(limits, &setting.unit))
+    {
+        let name = match place {
+            SettingsPlace::Cluster if setting.levels.contains(&SettingLevel::Project) => {
                 "For projects"
-            } else {
-                "For machines"
-            };
-            fields.push((name, limits));
-        }
+            }
+            SettingsPlace::Cluster => "For machines",
+            SettingsPlace::Project(..) => "For this project",
+            SettingsPlace::Machine(..) => "For this machine",
+        };
+        fields.push((name, limits));
     }
     let works = match setting.takes_effect {
         SettingTakesEffect::NewJoins => Some("For machines that join after a change"),

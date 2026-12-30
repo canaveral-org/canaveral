@@ -18,7 +18,7 @@ use gpui_kit::{
 
 use crate::{
     api::{self, live, Live, MutationId, Session},
-    kit::{self, Symbol},
+    kit::{self, ButtonKind, ButtonState, Symbol},
     model::{
         errors::{self, Wording},
         format,
@@ -361,11 +361,11 @@ impl OrganisationScreen {
                 // Only an operator issues the first owner's setup, and only while
                 // the organisation has none.
                 let setup = (operator && pending).then(|| {
-                    kit::action(
+                    kit::button_of(
                         "first-owner-setup",
                         words::FIRST_OWNER_SETUP,
-                        None,
-                        true,
+                        ButtonKind::Usual,
+                        ButtonState::Ready,
                         cx.listener(|this, _, window, cx| this.first_owner_setup(window, cx)),
                     )
                     .into_any_element()
@@ -481,11 +481,11 @@ impl OrganisationScreen {
             },
             cx,
         );
-        let add = kit::action(
+        let add = kit::button_of(
             "add-member",
             words::ADD,
-            None,
-            true,
+            ButtonKind::Usual,
+            ButtonState::Ready,
             cx.listener(|this, _, window, cx| this.add_member(window, cx)),
         );
         kit::section_with("members-section", words::SECTION, add, list, cx).into_any_element()

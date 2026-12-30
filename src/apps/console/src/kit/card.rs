@@ -12,7 +12,7 @@ pub fn edge(cx: &App) -> Hsla {
     hsla(palette(cx).edge)
 }
 
-pub fn surface(cx: &App) -> Div {
+pub(crate) fn surface(cx: &App) -> Div {
     div()
         .rounded(measure::CARD_CORNER)
         .border_1()
@@ -21,12 +21,12 @@ pub fn surface(cx: &App) -> Div {
 }
 
 /// A card with room around all of its content.
-pub fn padded(cx: &App) -> Div {
+pub(crate) fn padded(cx: &App) -> Div {
     surface(cx).p(measure::CARD_PADDING)
 }
 
 /// The outline of what is not there yet, or not there now.
-pub fn outline(cx: &App) -> Div {
+pub(crate) fn outline(cx: &App) -> Div {
     div()
         .rounded(measure::CARD_CORNER)
         .border_1()

@@ -14,7 +14,7 @@ use gpui_kit::{
 
 use crate::{
     api::{self, live, Live, Session},
-    kit::{self, Symbol},
+    kit::{self, ButtonKind, ButtonState, Symbol},
     model::{
         errors::{self, Wording},
         format,
@@ -503,11 +503,11 @@ impl ProjectScreen {
                 ];
                 let counts = counts.into_iter();
                 let counts = counts.filter_map(|(name, count)| Some((name, count?.to_string())));
-                let actions = vec![kit::action(
+                let actions = vec![kit::button_of(
                     "rename-project",
                     words::RENAME,
-                    None,
-                    true,
+                    ButtonKind::Usual,
+                    ButtonState::Ready,
                     cx.listener(|this, _, window, cx| this.rename(window, cx)),
                 )
                 .into_any_element()];
@@ -603,11 +603,11 @@ impl ProjectScreen {
                     let texts = vec![words::CANDIDATES_EMPTY.into()];
                     return kit::paragraphs("nobody-left", texts, cx).into_any_element();
                 }
-                kit::action(
+                kit::button_of(
                     "grant-access",
                     words::GRANT,
-                    None,
-                    true,
+                    ButtonKind::Usual,
+                    ButtonState::Ready,
                     cx.listener(|this, _, window, cx| this.grant(window, cx)),
                 )
                 .into_any_element()
@@ -664,11 +664,11 @@ impl ProjectScreen {
             },
             cx,
         );
-        let new = kit::action(
+        let new = kit::button_of(
             "new-key",
             words::NEW_KEY,
-            None,
-            true,
+            ButtonKind::Usual,
+            ButtonState::Ready,
             cx.listener(|this, _, window, cx| this.new_key(window, cx)),
         );
         kit::section_with("keys-section", words::KEYS_SECTION, new, list, cx).into_any_element()
@@ -825,11 +825,14 @@ impl Render for ProjectScreen {
         let danger = kit::section(
             "project-danger",
             words::DANGER,
-            kit::action(
+            kit::button_of(
                 "delete-project",
                 words::DELETE_TITLE,
-                None,
-                self.project.read(cx).state().loaded().is_some(),
+                ButtonKind::Usual,
+                ButtonState::available(
+                    self.project.read(cx).state().loaded().is_some(),
+                    "Project details are unavailable.",
+                ),
                 cx.listener(|this, _, window, cx| this.delete(window, cx)),
             ),
             cx,

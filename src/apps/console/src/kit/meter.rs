@@ -3,7 +3,7 @@
 use super::measure;
 use gpui_kit::{
     component::ActiveTheme as _, div, prelude::FluentBuilder as _, relative, App, Div, Hsla,
-    IntoElement, ParentElement as _, Styled as _,
+    IntoElement, ParentElement as _, Rems, Styled as _,
 };
 
 use super::{
@@ -13,19 +13,19 @@ use super::{
 };
 use crate::model::look::ALMOST_FULL;
 
-const HEIGHT: f32 = 4.;
-
 /// As wide as the space it gets. Without a `part` it is only a dashed outline:
 /// nothing is known, which is not the same as zero. The words beside it say
 /// what it is.
 pub fn meter(part: Option<f32>, color: Hsla, cx: &App) -> impl IntoElement {
     let Some(part) = part else {
-        return unknown(HEIGHT, cx);
+        return unknown(measure::METER_HEIGHT, cx);
     };
-    bar(HEIGHT).bg(paint::track(cx)).when(part > 0., |bar| {
-        // Something is never drawn as nothing.
-        bar.child(filled(part, color, cx).min_w(super::points(HEIGHT)))
-    })
+    bar(measure::METER_HEIGHT)
+        .bg(paint::track(cx))
+        .when(part > 0., |bar| {
+            // Something is never drawn as nothing.
+            bar.child(filled(part, color, cx).min_w(measure::METER_HEIGHT))
+        })
 }
 
 /// A [`super::gauge::gauge`] as a bar: the part in `used`, over a pale band
@@ -38,7 +38,7 @@ pub fn gauge_bar(
     cx: &App,
 ) -> impl IntoElement {
     if used.is_none() && reserved.is_none() {
-        return unknown(6., cx);
+        return unknown(measure::RESERVATION_HEIGHT, cx);
     }
     let known = |part: Option<f32>| part.map(|part| part.clamp(0., 1.)).filter(|p| *p > 0.);
     let reserved = known(reserved);
@@ -49,7 +49,7 @@ pub fn gauge_bar(
             .min_w(measure::GAUGE_MIN)
             .rounded_full()
     };
-    bar(6.)
+    bar(measure::RESERVATION_HEIGHT)
         .bg(paint::track(cx))
         .relative()
         .children(
@@ -73,13 +73,13 @@ pub fn gauge_bar(
         }))
 }
 
-fn unknown(height: f32, cx: &App) -> Div {
+fn unknown(height: Rems, cx: &App) -> Div {
     let edge = hsla(palette(cx).control_edge);
     bar(height).border_1().border_dashed().border_color(edge)
 }
 
-fn bar(height: f32) -> Div {
-    div().w_full().h(super::points(height)).rounded_full()
+fn bar(height: Rems) -> Div {
+    div().w_full().h(height).rounded_full()
 }
 
 fn filled(part: f32, color: Hsla, cx: &App) -> Div {

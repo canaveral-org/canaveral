@@ -5,8 +5,7 @@ use std::{cmp::Reverse, collections::BTreeMap};
 use canaveral_sdk::types::{Id, ServiceResource};
 use gpui_kit::{
     base::ElementExt as _, div, prelude::FluentBuilder as _, AnyElement, App, Context, ElementId,
-    Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _,
-    Subscription, Window,
+    Entity, IntoElement, ParentElement as _, Render, Styled as _, Subscription, Window,
 };
 
 use crate::{
@@ -225,10 +224,7 @@ impl ProjectCharts {
                 ))
                 .child(details)
         } else {
-            plots.children(
-                data.is_none()
-                    .then(|| div().absolute().top_0().left_0().right_0().child(details)),
-            )
+            plots.children(data.is_none().then(|| kit::waiting_for_chart(details)))
         };
         kit::card(
             ElementId::Name(format!("charts-{}", service.id).into()),

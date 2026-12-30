@@ -3,8 +3,8 @@
 use super::{indexed_scroll, measure};
 use gpui_kit::{
     component::WindowExt as _, div, prelude::FluentBuilder as _, AnyElement, App,
-    InteractiveElement as _, ParentElement as _, ScrollHandle, StatefulInteractiveElement as _,
-    Styled as _, TestSupportExt as _, Window,
+    InteractiveElement as _, ParentElement as _, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
 };
 
 /// Opens a dialog over the window, named by `title`, with `content` inside.
@@ -25,7 +25,7 @@ pub fn open_dialog(
 /// Opens a dialog as [`open_dialog`] does, which is dismissable only while
 /// `dismissable` says so, such as not while a change that it shows the
 /// outcome of is on its way. It is asked each time the dialog is drawn.
-pub fn open_dialog_while(
+fn open_dialog_while(
     title: &'static str,
     content: gpui_kit::AnyView,
     dismissable: impl Fn(&App) -> bool + 'static,
@@ -35,8 +35,8 @@ pub fn open_dialog_while(
     open_dialog_with_footer(title, content, dismissable, |_| None, None, window, cx);
 }
 
-pub fn open_dialog_with_footer(
-    title: &'static str,
+pub(crate) fn open_dialog_with_footer(
+    title: impl Into<SharedString>,
     content: gpui_kit::AnyView,
     dismissable: impl Fn(&App) -> bool + 'static,
     footer: impl Fn(&App) -> Option<AnyElement> + 'static,
@@ -44,12 +44,13 @@ pub fn open_dialog_with_footer(
     window: &mut Window,
     cx: &mut App,
 ) {
+    let title = title.into();
     window.open_dialog(cx, move |dialog, window, cx| {
         let dismissable = dismissable(cx);
         dialog
             // It is never wider than the window.
             .w(measure::DIALOG_WIDTH.to_pixels(window.rem_size()))
-            .title(title)
+            .title(title.clone())
             .close_button(dismissable)
             .keyboard(dismissable)
             .overlay_closable(dismissable)

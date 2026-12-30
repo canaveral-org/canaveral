@@ -1,6 +1,7 @@
 //! The map of the cluster, at the top of the Nodes screen: a card for each
 //! machine, and beside them the work that no machine has.
 
+use crate::kit::{ButtonKind, ButtonState};
 use std::{
     collections::HashMap,
     rc::Rc,
@@ -965,9 +966,11 @@ pub(super) fn failed<T: Send + 'static>(
         .gap_2()
         .child(kit::announcement((retry, 1_usize), text.clone()))
         .child(note((retry, 0_usize), text, cx))
-        .child(kit::button(
+        .child(kit::button_of(
             retry,
             crate::model::text::TRY_AGAIN,
+            ButtonKind::Usual,
+            ButtonState::Ready,
             move |_, _, cx| live.update(cx, |live, cx| live.reload(cx)),
         ))
         .into_any_element()

@@ -17,7 +17,7 @@ use gpui_kit::{
 
 use crate::{
     api::{self, live, Live, Session},
-    kit::{self, MainAction, Symbol},
+    kit::{self, ButtonKind, ButtonState, MainAction, Symbol},
     model::{
         databases::{self, ServiceName},
         errors,
@@ -750,13 +750,16 @@ fn card(
     let actions = database_actions(database, may_change, can_connect, this)
         .into_iter()
         .map(|action| {
-            kit::action(
+            kit::button_of(
                 action.id,
                 action.label,
-                Some(action.name),
-                action.unavailable.is_none(),
+                ButtonKind::Usual,
+                action
+                    .unavailable
+                    .map_or(ButtonState::Ready, ButtonState::Off),
                 move |_, window, cx| (action.invoke)(window, cx),
             )
+            .named(action.name)
             .into_any_element()
         });
     let service = words::service(database, services);

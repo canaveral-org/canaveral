@@ -2,7 +2,7 @@
 
 use super::measure;
 use gpui_kit::{
-    canvas, component::ActiveTheme as _, div, point, px, App, Bounds, ElementId, Hsla,
+    canvas, component::ActiveTheme as _, div, point, App, Bounds, ElementId, Hsla,
     InteractiveElement as _, IntoElement, ParentElement as _, PathBuilder, Pixels, Role,
     SharedString, StatefulInteractiveElement as _, Styled as _, Window,
 };
@@ -14,8 +14,6 @@ pub struct Line {
     /// The line that the chart is about. Others are drawn behind it.
     pub first: bool,
 }
-
-const LIMIT: [f32; 2] = [4., 3.];
 
 /// Lines over time. `limit` is the height of the most that may be used, drawn
 /// as a dashed line. `name` says in words what the chart shows.
@@ -43,7 +41,7 @@ pub fn timeline(
                 move |bounds, (), window, _| {
                     across(bounds, 0., quiet.opacity(pale), &[], window);
                     if let Some(limit) = limit {
-                        across(bounds, limit, quiet, &LIMIT, window);
+                        across(bounds, limit, quiet, &measure::LIMIT_DASHES, window);
                     }
                     for line in &lines {
                         let color = if line.first {
@@ -60,10 +58,10 @@ pub fn timeline(
 }
 
 /// A short piece of the line that shows a limit, for beside its name.
-pub fn limit_mark(cx: &App) -> impl IntoElement {
+pub(crate) fn limit_mark(cx: &App) -> impl IntoElement {
     let quiet = cx.theme().muted_foreground;
     let mark = move |bounds, (), window: &mut Window, _: &mut App| {
-        across(bounds, 0.5, quiet, &LIMIT, window);
+        across(bounds, 0.5, quiet, &measure::LIMIT_DASHES, window);
     };
     div()
         .flex_none()
@@ -80,10 +78,10 @@ fn height(bounds: Bounds<Pixels>, share: f32) -> Pixels {
     bounds.bottom() - EDGE - room * share.clamp(0., 1.)
 }
 
-fn across(bounds: Bounds<Pixels>, share: f32, color: Hsla, dashes: &[f32], window: &mut Window) {
+fn across(bounds: Bounds<Pixels>, share: f32, color: Hsla, dashes: &[Pixels], window: &mut Window) {
     let mut path = PathBuilder::stroke(measure::EDGE);
     if !dashes.is_empty() {
-        path = path.dash_array(&dashes.iter().map(|dash| px(*dash)).collect::<Vec<_>>());
+        path = path.dash_array(dashes);
     }
     let y = height(bounds, share);
     path.move_to(point(bounds.left(), y));

@@ -24,7 +24,7 @@ pub fn mark(tone: Tone, size: f32) -> impl IntoElement {
 }
 
 /// The same mark in the colour of another palette, such as in a preview.
-pub fn mark_in(tone: Tone, size: f32, color: Hsla) -> impl IntoElement {
+pub(crate) fn mark_in(tone: Tone, size: f32, color: Hsla) -> impl IntoElement {
     drawn(size, move |center, radius, window, _| {
         draw(tone, center, radius, color, window);
     })

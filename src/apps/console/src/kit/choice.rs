@@ -53,14 +53,14 @@ pub fn choice(
         .child(
             Label::new(name)
                 .id("label")
-                .text_sm()
+                .text_size(measure::BODY)
                 .text_color(cx.theme().muted_foreground),
         )
         .child(group)
 }
 
 /// A box to tick, with its words as its name.
-pub fn check(
+pub(crate) fn check(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     checked: bool,

@@ -24,7 +24,10 @@ pub fn title(text: impl Into<SharedString>) -> impl IntoElement {
 }
 
 /// Controls side by side, such as the buttons of a form.
-pub fn row(id: impl Into<ElementId>, children: Vec<gpui_kit::AnyElement>) -> impl IntoElement {
+pub(crate) fn row(
+    id: impl Into<ElementId>,
+    children: Vec<gpui_kit::AnyElement>,
+) -> impl IntoElement {
     layout::line(id, layout::Gap::Small).children(children)
 }
 
@@ -53,7 +56,7 @@ pub fn wide_section(
 
 /// The same with what can be done to it, such as adding one more, in the line
 /// of its title. It goes on below the title where there is no room.
-pub fn section_with(
+pub(crate) fn section_with(
     id: &'static str,
     title: &'static str,
     action: impl IntoElement,
@@ -91,7 +94,11 @@ fn heading(title: impl Into<SharedString>, cx: &App) -> impl IntoElement {
 }
 
 /// The work, with its details at the right of it when there are any.
-pub fn beside(work: impl IntoElement, details: Option<AnyElement>, _: &App) -> impl IntoElement {
+pub(crate) fn beside(
+    work: impl IntoElement,
+    details: Option<AnyElement>,
+    _: &App,
+) -> impl IntoElement {
     layout::split(work, details)
 }
 
@@ -133,43 +140,6 @@ pub fn table(id: &'static str, pairs: Vec<(&'static str, String)>, cx: &App) -> 
         .children(rows)
 }
 
-/// A list of rows, each with a main text and a quieter one beside it.
-pub fn list(
-    id: &'static str,
-    name: &'static str,
-    rows: Vec<(String, &'static str)>,
-    cx: &App,
-) -> impl IntoElement {
-    let quiet = cx.theme().muted_foreground;
-    let rows = rows
-        .into_iter()
-        .enumerate()
-        .map(move |(index, (main, beside))| {
-            div()
-                .id(index)
-                .role(Role::ListItem)
-                .aria_label(SharedString::from(format!("{main}, {beside}")))
-                .flex()
-                .justify_between()
-                .gap(measure::LG)
-                .py(measure::SM)
-                .child(Label::new(main).id("main").min_w_0())
-                .child(
-                    Label::new(beside)
-                        .id("beside")
-                        .flex_none()
-                        .text_color(quiet),
-                )
-        });
-    div()
-        .id(id)
-        .role(Role::List)
-        .aria_label(name)
-        .flex()
-        .flex_col()
-        .children(rows)
-}
-
 /// A row of [`rows`].
 pub struct ListRow {
     pub main: String,
@@ -183,7 +153,7 @@ pub struct ListRow {
 }
 
 /// A list of rows, each with a main text, a quieter one below it and buttons.
-pub fn rows(
+pub(crate) fn rows(
     id: &'static str,
     name: &'static str,
     rows: Vec<ListRow>,
@@ -215,7 +185,13 @@ pub fn rows(
                     .gap(measure::SM)
                     .min_w_0()
                     .when(row.current, |this| {
-                        this.child(div().flex_none().size_1p5().rounded_full().bg(dot))
+                        this.child(
+                            div()
+                                .flex_none()
+                                .size(measure::NAVIGATION_MARK)
+                                .rounded_full()
+                                .bg(dot),
+                        )
                     })
                     .child(
                         div()
@@ -226,7 +202,7 @@ pub fn rows(
                             .child(
                                 Label::new(row.beside)
                                     .id("beside")
-                                    .text_sm()
+                                    .text_size(measure::BODY)
                                     .text_color(quiet),
                             ),
                     ),

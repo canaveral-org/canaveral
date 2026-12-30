@@ -21,7 +21,7 @@ pub enum Picture {
 
 /// While a project is read the picture keeps its room. An empty project shows
 /// where its first block will go.
-pub fn miniature(picture: Picture, cx: &App) -> impl IntoElement {
+pub(super) fn miniature(picture: Picture, cx: &App) -> impl IntoElement {
     let frame = div()
         .flex()
         .items_center()

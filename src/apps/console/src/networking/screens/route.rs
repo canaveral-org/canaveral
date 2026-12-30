@@ -14,7 +14,7 @@ use gpui_kit::{
 
 use crate::{
     api::{self, live, Kind, Live, Session, WithSpec},
-    kit::{self, Gap},
+    kit::{self, ButtonKind, ButtonState, Gap},
     model::{
         route::Route,
         specs,
@@ -389,35 +389,36 @@ impl RouteScreen {
         kit::row(
             "route-changes",
             vec![
-                kit::action(
+                kit::button_of(
                     "edit",
                     shared::EDIT,
-                    Some(shared::edit_name(name)),
-                    true,
+                    ButtonKind::Usual,
+                    ButtonState::Ready,
                     cx.listener(|this, _, window, cx| this.edit(window, cx)),
                 )
+                .named(shared::edit_name(name))
                 .into_any_element(),
-                kit::action(
+                kit::button_of(
                     "edit-json",
                     shared::EDIT_JSON,
-                    None,
-                    true,
+                    ButtonKind::Usual,
+                    ButtonState::Ready,
                     cx.listener(|this, _, window, cx| this.edit_as_json(window, cx)),
                 )
                 .into_any_element(),
-                kit::action(
+                kit::button_of(
                     "manage",
                     shared::MANAGE,
-                    None,
-                    true,
+                    ButtonKind::Usual,
+                    ButtonState::Ready,
                     cx.listener(|this, _, window, cx| this.manage(window, cx)),
                 )
                 .into_any_element(),
-                kit::action(
+                kit::button_of(
                     "delete",
                     shared::DELETE,
-                    None,
-                    true,
+                    ButtonKind::Usual,
+                    ButtonState::Ready,
                     cx.listener(|this, _, window, cx| this.delete(window, cx)),
                 )
                 .into_any_element(),
@@ -436,11 +437,11 @@ impl RouteScreen {
         let mut buttons = Vec::new();
         match &status {
             None if answered => buttons.push(
-                kit::action(
+                kit::button_of(
                     "claim",
                     words::CLAIM,
-                    None,
-                    true,
+                    ButtonKind::Usual,
+                    ButtonState::Ready,
                     cx.listener(|this, _, window, cx| this.claim(window, cx)),
                 )
                 .into_any_element(),
@@ -452,21 +453,21 @@ impl RouteScreen {
                 );
                 if open {
                     buttons.push(
-                        kit::action(
+                        kit::button_of(
                             "verify",
                             words::VERIFY,
-                            None,
-                            true,
+                            ButtonKind::Usual,
+                            ButtonState::Ready,
                             cx.listener(|this, _, window, cx| this.verify(window, cx)),
                         )
                         .into_any_element(),
                     );
                     buttons.push(
-                        kit::action(
+                        kit::button_of(
                             "withdraw-hostname",
                             words::WITHDRAW_HOSTNAME,
-                            None,
-                            true,
+                            ButtonKind::Usual,
+                            ButtonState::Ready,
                             cx.listener(|this, _, window, cx| this.withdraw_hostname(window, cx)),
                         )
                         .into_any_element(),
@@ -518,19 +519,19 @@ impl RouteScreen {
         let mut buttons = Vec::new();
         if let Some(status) = &status {
             buttons.push(match status.claim_generation {
-                None => kit::action(
+                None => kit::button_of(
                     "publish",
                     words::PUBLISH,
-                    None,
-                    true,
+                    ButtonKind::Usual,
+                    ButtonState::Ready,
                     cx.listener(|this, _, window, cx| this.publish(window, cx)),
                 )
                 .into_any_element(),
-                Some(_) => kit::action(
+                Some(_) => kit::button_of(
                     "withdraw-publication",
                     words::WITHDRAW_PUBLICATION,
-                    None,
-                    true,
+                    ButtonKind::Usual,
+                    ButtonState::Ready,
                     cx.listener(|this, _, window, cx| this.withdraw_publication(window, cx)),
                 )
                 .into_any_element(),

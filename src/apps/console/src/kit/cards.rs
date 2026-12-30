@@ -45,7 +45,7 @@ pub fn wide_cards(
 }
 
 /// The same in a narrow place, for cards that need no more than `narrowest`.
-pub fn small_cards(
+pub(crate) fn small_cards(
     id: &'static str,
     name: &'static str,
     narrowest: f32,
@@ -55,7 +55,7 @@ pub fn small_cards(
 }
 
 /// The same for cards with a picture, which gets the room that there is.
-pub fn large_cards(
+pub(crate) fn large_cards(
     id: &'static str,
     name: &'static str,
     cards: Vec<AnyElement>,
@@ -71,7 +71,7 @@ pub fn large_cards(
 
 /// The same for cards of very different heights, such as one with a form: each
 /// is as tall as what it holds.
-pub fn uneven_cards(
+pub(crate) fn uneven_cards(
     id: &'static str,
     name: &'static str,
     cards: Vec<AnyElement>,
@@ -98,7 +98,7 @@ fn grid(
 
 /// Things in columns of the same width, as many as fit, for inside a card. A
 /// column is between `least` and `most` wide.
-pub fn columns(things: Vec<AnyElement>, least: f32, most: f32) -> impl IntoElement {
+pub(crate) fn columns(things: Vec<AnyElement>, least: f32, most: f32) -> impl IntoElement {
     let (least, most) = (super::points(least), super::points(most));
     let things = things.into_iter();
     let things = things.map(|thing| {
@@ -233,7 +233,7 @@ impl RenderOnce for Card {
 
 /// Someone, by the first letters of their name. It is only a picture: the name
 /// stands beside it.
-pub fn person(name: &str, cx: &App) -> impl IntoElement {
+pub(crate) fn person(name: &str, cx: &App) -> impl IntoElement {
     super::portrait::avatar(name, measure::BAR, cx)
 }
 
@@ -261,30 +261,6 @@ pub fn card_head(
     head(symbol_tile(symbol, cx), title, detail, cx)
 }
 
-pub fn chart_head(
-    symbol: Symbol,
-    title: impl Into<SharedString>,
-    state: impl IntoElement,
-    cx: &App,
-) -> impl IntoElement {
-    div()
-        .flex()
-        .flex_wrap()
-        .justify_between()
-        .items_center()
-        .gap(measure::SM)
-        .child(
-            div()
-                .flex()
-                .min_w_0()
-                .items_center()
-                .gap(measure::MD)
-                .child(symbol_tile(symbol, cx))
-                .child(card_title(title)),
-        )
-        .child(state)
-}
-
 fn head(
     picture: impl IntoElement,
     title: Div,
@@ -302,11 +278,11 @@ fn head(
                 .flex()
                 .flex_col()
                 .min_w_0()
-                .child(title.text_sm().font_semibold())
+                .child(title.text_size(measure::BODY).font_semibold())
                 .child(
                     div()
                         .truncate()
-                        .text_xs()
+                        .text_size(measure::DETAIL)
                         .text_color(cx.theme().muted_foreground)
                         .child(detail.into()),
                 ),
@@ -314,18 +290,22 @@ fn head(
 }
 
 /// A quiet line or two of text on a card.
-pub fn card_text(id: &'static str, text: impl Into<SharedString>, cx: &App) -> impl IntoElement {
+pub(crate) fn card_text(
+    id: &'static str,
+    text: impl Into<SharedString>,
+    cx: &App,
+) -> impl IntoElement {
     Label::new(text)
         .id(id)
-        .text_sm()
+        .text_size(measure::BODY)
         .text_color(cx.theme().muted_foreground)
 }
 
 /// A few words of less weight, which are never cut off.
-pub fn quiet(text: impl Into<SharedString>, cx: &App) -> impl IntoElement {
+pub fn quiet(text: impl Into<SharedString>, cx: &App) -> Div {
     div()
         .flex_none()
-        .text_xs()
+        .text_size(measure::DETAIL)
         .text_color(hsla(palette(cx).quiet))
         .child(text.into())
 }
@@ -341,19 +321,19 @@ pub fn quiet_line(
 }
 
 /// A name of less weight, which is cut off where there is no room for it.
-pub fn quiet_name(name: impl Into<SharedString>, cx: &App) -> impl IntoElement {
+pub(crate) fn quiet_name(name: impl Into<SharedString>, cx: &App) -> impl IntoElement {
     div()
         .min_w_0()
         .max_w(measure::NARROW_CONTENT)
         .truncate()
-        .text_xs()
+        .text_size(measure::DETAIL)
         .text_color(hsla(palette(cx).quiet))
         .child(name.into())
 }
 
 /// A few amounts beside each other, each under what it is of. They go on below
 /// where there is no room.
-pub fn facts(facts: Vec<(&'static str, String)>, cx: &App) -> impl IntoElement {
+pub(crate) fn facts(facts: Vec<(&'static str, String)>, cx: &App) -> impl IntoElement {
     let facts = facts.into_iter().map(|(name, value)| fact(name, value, cx));
     div()
         .flex()
@@ -369,12 +349,12 @@ fn fact(name: &'static str, value: String, cx: &App) -> Div {
         .flex_col()
         .min_w_0()
         .child(quiet(name, cx))
-        .child(div().text_sm().child(value))
+        .child(div().text_size(measure::BODY).child(value))
 }
 
 /// The same below each other, for the details of one card. A screen reader
 /// reads each on its own.
-pub fn details(
+pub(crate) fn details(
     id: &'static str,
     details: Vec<(&'static str, String)>,
     cx: &App,
@@ -392,34 +372,9 @@ pub fn details(
         .children(details)
 }
 
-/// What something is allowed to do, one to a line with a tick before it.
-pub fn ticks(things: Vec<&'static str>, cx: &App) -> impl IntoElement {
-    let color = hsla(palette(cx).quiet);
-    let things = things.into_iter().map(|thing| {
-        div()
-            .flex()
-            .gap(measure::SM)
-            .min_w_0()
-            .child(
-                Icon::new(IconName::Check)
-                    .size(measure::LG)
-                    .mt(measure::XXS)
-                    .flex_none()
-                    .text_color(color),
-            )
-            .child(div().min_w_0().child(thing))
-    });
-    div()
-        .flex()
-        .flex_col()
-        .gap(measure::XS)
-        .text_sm()
-        .children(things)
-}
-
 /// A card as wide as the screen that says what the whole screen is about: its
 /// symbol, its name with `about` below it, and what can be done with it.
-pub fn overview(
+pub(crate) fn overview(
     id: &'static str,
     symbol: Symbol,
     name: String,
@@ -458,7 +413,7 @@ pub fn overview(
 
 /// Words that a screen reader reads on their own. Inside a card that opens as a
 /// whole they are part of its name instead.
-pub fn spoken(
+pub(crate) fn spoken(
     id: impl Into<ElementId>,
     words: impl Into<SharedString>,
     shown: impl IntoElement,
@@ -512,7 +467,7 @@ pub fn side_panel(
 /// The same, for content that fills the panel and scrolls by itself, such as a
 /// form that keeps its buttons in sight. In a `low` window it does not, and all
 /// of it scrolls together.
-pub fn side_panel_of(
+pub(crate) fn side_panel_of(
     id: &'static str,
     name: impl Into<SharedString>,
     on_close: impl Fn(&mut Window, &mut App) + 'static,
@@ -609,7 +564,7 @@ pub fn technical(
 
 /// The same with a name of its own for a screen reader, such as on one card of
 /// several.
-pub fn named_technical(
+pub(crate) fn named_technical(
     id: &'static str,
     name: String,
     content: impl IntoElement,
@@ -622,7 +577,7 @@ pub fn named_technical(
 
 /// The same for a screen that keeps `open` itself, and observes it. That also
 /// lasts while there is nothing to show, such as after a read that failed.
-pub fn technical_in(
+pub(crate) fn technical_in(
     id: &'static str,
     name: String,
     open: Entity<bool>,
@@ -632,7 +587,7 @@ pub fn technical_in(
     disclosure_in(id, name, text::TECHNICAL, open, content, cx)
 }
 
-pub fn disclosure(
+pub(crate) fn disclosure(
     id: &'static str,
     label: &'static str,
     content: impl IntoElement,
@@ -669,7 +624,7 @@ fn disclosure_in(
         .border_1()
         .border_color(gpui_kit::transparent_black())
         .rounded(measure::CARD_CORNER)
-        .text_sm()
+        .text_size(measure::BODY)
         .text_color(cx.theme().muted_foreground)
         .hover(move |this| this.text_color(hovered))
         .child(Icon::new(chevron).size(measure::LG).flex_none())
@@ -728,7 +683,7 @@ pub fn empty(
                 .child(div().font_semibold().child(title))
                 .child(
                     div()
-                        .text_sm()
+                        .text_size(measure::BODY)
                         .text_color(cx.theme().muted_foreground)
                         .child(text),
                 ),

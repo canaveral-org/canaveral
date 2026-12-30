@@ -51,47 +51,48 @@ pub mod timeline;
 use gpui_kit::{base::actions::Cancel, App, KeyBinding, Window};
 use std::rc::Rc;
 
-pub use button::{
-    action, action_sized, button, button_of, danger_action, focus_action, icon_button,
-    icon_button_sized, main_action, named_main_action, pressable, quiet_action, views, views_sized,
-    ButtonKind, ButtonState, Pressable, Tool,
-};
+pub(crate) use button::{action, action_sized, button, icon_button_sized, main_action, pressable};
+pub use button::{button_of, icon_button, views, ButtonKind, ButtonState, Pressable, Tool};
 pub use caption::caption;
-pub use choice::{check, choice, choice_check};
+pub(crate) use choice::check;
+pub use choice::{choice, choice_check};
 pub use clipboard::{copy, copy_button, SelectableCode};
 pub use description::{Description, Identity};
-pub use dialog::{
-    close_dialog, has_dialog, open_dialog, open_dialog_while, open_dialog_with_footer,
-};
+pub(crate) use dialog::open_dialog_with_footer;
+pub use dialog::{close_dialog, has_dialog, open_dialog};
 pub use field::Field;
 pub use layout::{height, is_low, is_narrow};
 pub use message::{
     badge, health_heading, live, note, nothing_found, paragraphs, signed_out, LiveText,
 };
-pub use scroll::{focus_frame, indexed_scroll, indexed_sections, scroll_to, scrollbar, scrolling, scrolling_page};
+pub(crate) use scroll::{focus_frame, indexed_sections, scrollbar};
+pub use scroll::{indexed_scroll, scroll_to, scrolling, scrolling_page};
 pub(crate) use scroll::{scrolling_gestures, RevealBounds};
-pub use section::{
-    beside, fields, group, list, row, rows, section, section_with, table, title, wide_section,
-    ListRow,
-};
+pub(crate) use section::{beside, row, rows, section_with};
+pub use section::{fields, group, section, table, title, wide_section, ListRow};
 
 pub use app_tile::{open_button, star, AppTile};
 pub use arrows::between_cards;
 pub use bars::{tabs, MainAction, Place};
 pub use cards::{
-    card, card_head, card_text, card_title, cards, chart_head, columns, details, disclosure, empty,
-    facts, large_cards, most_beside, named_technical, overview, person, person_head,
-    project_picture, quiet, quiet_line, quiet_name, side_panel, side_panel_of, small_cards, spoken,
-    technical, technical_in, ticks, uneven_cards, wide_cards,
+    card, card_head, card_title, cards, empty, most_beside, person_head, project_picture, quiet,
+    quiet_line, side_panel, technical, wide_cards,
 };
-pub use charts::{chart, copies, count, counted, joined, meter, ring, sparkline};
+pub(crate) use cards::{
+    card_text, columns, details, disclosure, facts, large_cards, named_technical, overview, person,
+    quiet_name, side_panel_of, small_cards, spoken, technical_in, uneven_cards,
+};
+pub use charts::{chart, copies, meter, ring, sparkline};
+pub(crate) use charts::{counted, joined, waiting_for_chart};
 pub use gpui_kit::component::IconName as Icon;
 pub use layout::{bar, column, line, page, split, Gap};
-pub use list_row::{items, leading_items, Item};
+pub(crate) use list_row::leading_items;
+pub use list_row::{items, Item};
 pub use look::{kind_color, palette, status, symbol_tile, Assets, Symbol};
 pub use menu::RowAction;
-pub use menu::{more, pick, pick_compact, pick_field, Pick};
-pub use miniature::{miniature, Picture};
+pub use menu::{more, pick, Pick};
+pub(crate) use menu::{pick_compact, pick_field};
+pub use miniature::Picture;
 pub use said::{announce, announced, announcement, problem, Announced};
 pub use tab::TabSpace;
 pub use text_size::{in_points, points};

@@ -3,6 +3,7 @@
 //! dialog closes only when the person says they have saved it, and then
 //! forgets it.
 
+use crate::kit::{ButtonKind, ButtonState};
 use canaveral_sdk::Secret;
 use gpui_kit::{
     div, prelude::FluentBuilder as _, App, AppContext as _, Context, Entity, IntoElement,
@@ -92,19 +93,22 @@ impl Render for SecretDialog {
             .child(kit::row(
                 "actions",
                 vec![
-                    kit::action(
+                    kit::button_of(
                         "copy",
                         text::dialogs::COPY,
-                        None,
-                        self.secret.is_some(),
+                        ButtonKind::Usual,
+                        ButtonState::available(
+                            self.secret.is_some(),
+                            "The secret is no longer available.",
+                        ),
                         cx.listener(|this, _, _, cx| this.copy(cx)),
                     )
                     .into_any_element(),
-                    kit::action(
+                    kit::button_of(
                         "saved",
                         text::dialogs::SAVED_IT,
-                        None,
-                        true,
+                        ButtonKind::Usual,
+                        ButtonState::Ready,
                         cx.listener(|this, _, window, cx| this.saved(window, cx)),
                     )
                     .into_any_element(),

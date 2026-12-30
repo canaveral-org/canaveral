@@ -10,7 +10,7 @@ use gpui_kit::{
 
 use crate::{
     api::Session,
-    kit::{self, Field, Symbol},
+    kit::{self, ButtonKind, ButtonState, Field, Symbol},
     model::{
         look::Kind,
         session::{LinkKind, LinkReview},
@@ -138,11 +138,14 @@ impl StartView {
         page: Page,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        kit::action(
+        kit::button_of(
             id,
             label,
-            None,
-            !self.session.read(cx).attempt().is_sending(),
+            ButtonKind::Usual,
+            ButtonState::available(
+                !self.session.read(cx).attempt().is_sending(),
+                "Wait for the connection request to finish.",
+            ),
             cx.listener(move |this, _, window, cx| this.go(page, window, cx)),
         )
         .into_any_element()
@@ -265,15 +268,19 @@ impl StartView {
                 .child(kit::row(
                     "link-actions",
                     vec![
-                        kit::action(
+                        kit::button_of(
                             "read-link",
                             if sending {
                                 text::LOOKING
                             } else {
                                 text::CONTINUE
                             },
-                            None,
-                            !sending,
+                            ButtonKind::Usual,
+                            if sending {
+                                ButtonState::Busy
+                            } else {
+                                ButtonState::Ready
+                            },
                             cx.listener(|this, _, _, cx| this.read_link(cx)),
                         )
                         .into_any_element(),
@@ -313,11 +320,15 @@ impl StartView {
             .child(kit::row(
                 "review-actions",
                 vec![
-                    kit::action(
+                    kit::button_of(
                         "accept-link",
                         accept,
-                        None,
-                        !sending,
+                        ButtonKind::Usual,
+                        if sending {
+                            ButtonState::Busy
+                        } else {
+                            ButtonState::Ready
+                        },
                         cx.listener(|this, _, _, cx| this.accept(cx)),
                     )
                     .into_any_element(),

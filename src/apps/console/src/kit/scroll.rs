@@ -118,7 +118,7 @@ impl RenderOnce for Scrolling {
 
 /// An index beside a scrollable settings page. In a narrow window the same
 /// controls wrap above the sections, in the same keyboard order.
-pub fn indexed_sections(
+pub(crate) fn indexed_sections(
     name: &'static str,
     sections: Vec<(&'static str, AnyElement)>,
     scroll: &ScrollHandle,
@@ -187,7 +187,10 @@ pub fn indexed_sections(
 }
 
 /// Gives a scrollable surface with its own offset a visible vertical thumb.
-pub fn scrollbar(id: &'static str, handle: &(impl ScrollbarHandle + Clone)) -> impl IntoElement {
+pub(crate) fn scrollbar(
+    id: &'static str,
+    handle: &(impl ScrollbarHandle + Clone),
+) -> impl IntoElement {
     Scrollbar::vertical(handle)
         .id(id)
         .mode(ScrollbarMode::Always)
@@ -197,7 +200,7 @@ pub fn scrollbar(id: &'static str, handle: &(impl ScrollbarHandle + Clone)) -> i
 
 /// Shows around `view` that the keyboard works in it. This is for one that
 /// draws what is in it by itself, where nothing may be selected yet.
-pub fn focus_frame(
+pub(crate) fn focus_frame(
     view: impl IntoElement,
     focus: &FocusHandle,
     window: &Window,
