@@ -17,7 +17,7 @@ controls=${CVL_CONTROL_NODES:-3}
 hosts=${CVL_HOST_NODES:-3}
 [[ $controls =~ ^[1-3]$ && $hosts =~ ^[0-3]$ ]] || exit 2
 if [[ $group_script == "$here/groups.sh" ]]; then
-  case "$choice" in [A-H]|guests) ;; *) exit 2 ;; esac
+  case "$choice" in [A-I]|guests) ;; *) exit 2 ;; esac
 else
   [[ $choice =~ ^[a-z][a-z-]*$ ]] || exit 2
 fi
@@ -205,7 +205,7 @@ case "$choice" in A|G|H) CVL_HOST_CPUS=2 ;; esac
 cache=unsafe
 # Keep the production guest flush semantics in data, node-loss and upgrade
 # rehearsals. In G, power.sh kills QEMU while the runner stays up.
-case "$choice" in B|G|H) cache=writeback ;; esac
+case "$choice" in B|G|H|I) cache=writeback ;; esac
 slot=0
 for address in $CVL_NODES; do
   slot=$((slot + 1))

@@ -24,10 +24,14 @@ const checks = {
     'first installation fails and rolls back', 'stop and resume',
     'chosen setting survives', 'new default reaches unconfigured nodes',
     'new setting defaults reach only who chose nothing'],
+  I: ['published HTTPS calls the API from the installed stack',
+    'HTTPS answers on surviving addresses during a 130-second power cut',
+    'the same host rejoins and serves HTTPS with its original copies',
+    'five copies run without duplicates after the host returns'],
 };
 
 export function unrun(selection, reason) {
-  if (selection !== 'all' && !Object.hasOwn(checks, selection)) throw new Error('choose all or A through H');
+  if (selection !== 'all' && !Object.hasOwn(checks, selection)) throw new Error('choose all or A through I');
   return Object.entries(checks)
     .filter(([group]) => selection === 'all' || group === selection)
     .flatMap(([group, names]) => names.map(check => ({group, check, status: 'not run', reason})));

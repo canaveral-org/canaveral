@@ -1,0 +1,178 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2034,SC2154,SC2329 # Sourced by groups.sh.
+# shellcheck source=/dev/null
+source "$here/group-F.sh"
+# shellcheck source=/dev/null
+source "$here/container-counts.sh"
+
+recovery_page() {
+  [[ $(curl --fail --silent --max-time 4 --cacert "$CVL_REGISTRY/ca.pem"     --resolve "recovery.example.com:443:$1" https://recovery.example.com/cgi-bin/page) == api-online ]]
+}
+ready_stack() { replicas_ready web 3 && replicas_ready api 2; }
+hosts_serving() {
+  local address
+  for address in "${addresses[@]}"; do recovery_page "$address" || return; done
+}
+same_task_counts() {
+  local running placed
+  running=$(task_counts) && placed=$(placed_counts_for web api) &&
+    [[ $running == "$placed" ]] &&
+    awk -F'[:,]' '{for (i=2; i<=NF; i+=2) sum+=$i} END {exit sum != 5}' <<<"$running"
+}
+
+same_machine_ready() {
+  local boot_id
+  boot_id=$(timeout 8 "$CVL_SSH" "$lost_address" cat /proc/sys/kernel/random/boot_id </dev/null) &&
+    [[ $boot_id =~ ^[0-9a-f-]{36}$ && $boot_id != "$old_boot" ]] &&
+    timeout 8 "$CVL_SSH" "$lost_address" sudo -n bash -ec '
+      for unit in canaveral-containerd canaveral-core canaveral-executor; do
+        systemctl is-active --quiet "$unit.service"
+      done
+    ' </dev/null
+}
+ready_on_returned_host() {
+  local service
+  for service in web api; do
+    cli service show "$service" | jq -ce --arg node "$lost_node" '
+      .generation as $generation |
+      [.observed[] | select(.state == "ready" and .generation == $generation) | .replica] as $ready |
+      [.replicaSteps[] | select(.remotePlacement.state == "placed" and .remotePlacement.nodeId == $node) |
+        .replica | select(. as $slot | $ready | index($slot))] | unique' || return
+  done | jq -cs '.'
+}
+
+returned_with_copies() {
+  local counts
+  counts=$(ready_on_returned_host) &&
+    [[ $counts == "$old_copies" ]] &&
+    ready_stack && same_task_counts
+}
+
+scenario() {
+  : "${CVL_POWER:?}"
+  local address node index slot service txt dns route generation
+  local lost_slot lost_address lost_node old_boot old_copies loss_started loss_ended boot_started
+  local web_program api_program visitor samples running placed rejoined_ok=0
+  local -a addresses=() host_nodes=() claim_nodes=() ordered=()
+  local logfile=$scratch/https-visits
+  step='configure the local HTTPS authority on the installed control nodes'
+  setup_authority
+  for index in 0 1 2; do
+    slot=$((index + 4))
+    read -r address node < <(awk -v slot="$slot" 'NR == slot {print $1, $2; exit}' "$CVL_TEST_TMP/nodes.tsv")
+    addresses+=("$address")
+    host_nodes+=("$node")
+    claim_nodes+=(--node "$node")
+    ingress_write api --output json ingress operator set-addresses "$node" --address "$address" >/dev/null
+    ingress_write api --output json ingress operator set-shared-web-listeners "$node" --address "$address" --port 80 --port 443 >/dev/null
+  done
+  step='deploy web and API together from a stack and publish HTTPS'
+  grant_ingress
+  web_program=$(cat <<'WEB'
+mkdir -p /tmp/www/cgi-bin
+cat >/tmp/www/cgi-bin/page <<'CGI'
+#!/bin/sh
+body=$(/bin/busybox wget -q -T 2 -O - http://api.cvl:8080/backend) || {
+  printf 'Status: 502 Bad Gateway\r\nContent-Type: text/plain\r\n\r\n'
+  exit 0
+}
+printf 'Content-Type: text/plain\r\n\r\n%s\n' "$body"
+CGI
+/bin/busybox chmod 755 /tmp/www/cgi-bin/page
+exec httpd -f -p 8080 -h /tmp/www
+WEB
+)
+  api_program='mkdir -p /tmp/www; printf "api-online\n" >/tmp/www/backend; exec httpd -f -p 8080 -h /tmp/www'
+  jq -cn --arg image "$CVL_IMAGE" --arg web "$web_program" --arg api "$api_program" '
+    [{name:"web",copies:3,cpu:"0.6",script:$web},{name:"api",copies:2,cpu:"0.15",script:$api}] |
+    map({key:.name,value:{architecture:"x86_64",replicas:.copies,containers:{http:{
+      image:$image,cpu:.cpu,memory:"32MiB",command:["/bin/sh","-ec"],args:[.script],ports:{http:8080}
+    }}}}) | {stack:"https-rejoin",services:from_entries}' >"$app"
+  apply "$app" >/dev/null
+  service=$(cli service show web | jq -er .id)
+  route_spec "$service" recovery recovery.example.com >"$scratch/route"
+  route=$(cat /proc/sys/kernel/random/uuid)
+  ingress_write cli permanent route create "$route" --spec "$scratch/route" >/dev/null
+  generation=$(ingress_write hostname_cli claim "$route" --generation 1 "${claim_nodes[@]}" | jq -er .generation)
+  dns=$(printf '%s\n' "${addresses[@]}" | jq -Rsc 'split("\n")[:-1]')
+  txt=$(hostname_cli txt "$route" | jq -ce --argjson addresses "$dns" '{(.name):{TXT:[.value]},"recovery.example.com":{A:$addresses}}')
+  outside_dns "$txt"
+  wait_for 75 verified
+
+  publication() {
+    wait_for 150 ready_stack && wait_for 120 hosts_serving && wait_for 30 same_task_counts || return
+    printf 'services=2 ready_web=3 ready_api=2 answering_addresses=3 tasks=%s' "$(task_counts)"
+  }
+  if ! check 'published HTTPS calls the API from the installed stack' publication; then
+    skip_check 'HTTPS answers on surviving addresses during a 130-second power cut' 'the initial HTTPS stack was not proven'
+    skip_check 'the same host rejoins and serves HTTPS with its original copies' 'no host was powered off'
+    skip_check 'five copies run without duplicates after the host returns' 'no host was powered off'
+    return "$status"
+  fi
+
+  step='choose a serving worker whose loss leaves an API copy available'
+  for index in 0 1 2; do
+    lost_slot=$((index + 4))
+    lost_address=${addresses[index]}
+    lost_node=${host_nodes[index]}
+    old_copies=$(ready_on_returned_host)
+    if jq -e '(.[0] | length) == 1 and (.[1] | length) < 2' <<<"$old_copies" >/dev/null; then break; fi
+  done
+  jq -e '(.[0] | length) == 1 and (.[1] | length) < 2' <<<"$old_copies" >/dev/null
+  old_boot=$(timeout 8 "$CVL_SSH" "$lost_address" cat /proc/sys/kernel/random/boot_id </dev/null)
+  [[ $old_boot =~ ^[0-9a-f-]{36}$ ]]
+  ordered=("$lost_address")
+  for address in "${addresses[@]}"; do
+    if [[ $address != "$lost_address" ]]; then ordered+=("$address"); fi
+  done
+  node "$here/https-recovery.mjs" watch "$logfile" "$CVL_REGISTRY/ca.pem" recovery.example.com "${ordered[@]}" &
+  visitor=$!
+  record_visitor=$visitor
+  prefers_lost() {
+    [[ -s $logfile ]] && jq -e --arg host "$lost_address" '
+      select(.visitor == "any" and .ok and .answeredBy == $host)' "$logfile" >/dev/null
+  }
+  wait_for 15 prefers_lost
+
+  step='cut power without draining or removing the host'
+  bash "$CVL_POWER" off "$lost_slot"
+  loss_started=$(date +%s%3N)
+  sleep 130
+  loss_ended=$(date +%s%3N)
+  step='restore power and observe automatic rejoin'
+  boot_started=$(date +%s%3N)
+  bash "$CVL_POWER" on "$lost_slot"
+  rejoin() {
+    wait_for 120 same_machine_ready || return
+    printf 'machine_ready_ms=%d\n' "$(($(date +%s%3N) - boot_started))"
+    same_address_serving() {
+      hostname_cli status "$route" | jq -e --arg node "$lost_node" '.readyNodes | index($node)' >/dev/null &&
+        recovery_page "$lost_address"
+    }
+    wait_for 120 same_address_serving || return
+    printf 'https_ready_ms=%d\n' "$(($(date +%s%3N) - boot_started))"
+    wait_for 120 returned_with_copies || return
+    printf 'copies_ready_ms=%d returned_web_api_slots=%s\n' "$(($(date +%s%3N) - boot_started))" "$old_copies"
+  }
+  if check 'the same host rejoins and serves HTTPS with its original copies' rejoin; then rejoined_ok=1; fi
+  check 'HTTPS answers on surviving addresses during a 130-second power cut' \
+    node "$here/https-recovery.mjs" loss "$logfile" "$lost_address" "$loss_started" "$loss_ended" "${addresses[@]}" || true
+  if ((rejoined_ok)); then
+    no_duplicates() {
+      samples=0
+      local deadline=$((SECONDS + 100))
+      while ((SECONDS < deadline)); do
+        running=$(task_counts) && placed=$(placed_counts_for web api) || return
+        printf 'sample=%d running=%s placed=%s\n' "$samples" "$running" "$placed"
+        [[ $running == "$placed" ]] &&
+          awk -F'[:,]' '{for (i=2; i<=NF; i+=2) sum+=$i} END {exit sum != 5}' <<<"$running" || return 1
+        samples=$((samples + 1))
+        sleep 2
+      done
+      ((samples >= 10)) && returned_with_copies
+    }
+    check 'five copies run without duplicates after the host returns' no_duplicates || true
+  else
+    skip_check 'five copies run without duplicates after the host returns' 'the original host did not prove its copies had returned'
+  fi
+}
