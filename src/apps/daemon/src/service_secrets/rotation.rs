@@ -60,17 +60,76 @@ impl Custody {
             }
             SecretsKeyChange::Distributing { to } => {
                 let nodes = self.rotation_members(authority).await?;
-                let (ready, waiting) = self
-                    .prepare_rotation(rotation, state.key_id, to, nodes)
-                    .await?;
-                if ready == rotation.ready && waiting == rotation.waiting {
+                let others = self.other_controls(&nodes);
+                if self.all_missing(&others, to).await {
+                    SecretsKeyStep::RetryCandidate { to }
+                } else {
+                    let old_key_lost = self.all_missing(&others, state.key_id).await;
+                    let (ready, waiting) = self
+                        .prepare_rotation(
+                            rotation,
+                            (!old_key_lost).then_some(state.key_id),
+                            to,
+                            nodes,
+                        )
+                        .await?;
+                    if ready == rotation.ready
+                        && waiting == rotation.waiting
+                        && old_key_lost == rotation.old_key_lost
+                    {
+                        return Ok(());
+                    }
+                    SecretsKeyStep::Prepared {
+                        to,
+                        ready,
+                        waiting,
+                        old_key_lost,
+                    }
+                }
+            }
+            SecretsKeyChange::Sealing { to, left: 0 } => {
+                let nodes = self.rotation_members(authority).await?;
+                let (ready, waiting) = self.prepare_rotation(rotation, None, to, nodes).await?;
+                if waiting.is_empty() {
+                    SecretsKeyStep::Finish { to }
+                } else {
+                    if ready == rotation.ready && waiting == rotation.waiting {
+                        return Ok(());
+                    }
+                    SecretsKeyStep::Prepared {
+                        to,
+                        ready,
+                        waiting,
+                        old_key_lost: rotation.old_key_lost,
+                    }
+                }
+            }
+            SecretsKeyChange::Sealing { to, .. } => {
+                if self.files.has(state.key_id) {
+                    if rotation.old_key_lost {
+                        self.commit_rotation(
+                            authority,
+                            SecretsKeyStep::ReportKeyLoss {
+                                to,
+                                old_key_lost: false,
+                            },
+                        )
+                        .await?;
+                    }
+                    return self.reseal_batch(authority, state.key_id, to).await;
+                }
+                let nodes = self.rotation_members(authority).await?;
+                if rotation.old_key_lost
+                    || !self
+                        .all_missing(&self.other_controls(&nodes), state.key_id)
+                        .await
+                {
                     return Ok(());
                 }
-                SecretsKeyStep::Prepared { to, ready, waiting }
-            }
-            SecretsKeyChange::Sealing { to, left: 0 } => SecretsKeyStep::Finish { to },
-            SecretsKeyChange::Sealing { to, .. } => {
-                return self.reseal_batch(authority, state.key_id, to).await;
+                SecretsKeyStep::ReportKeyLoss {
+                    to,
+                    old_key_lost: true,
+                }
             }
             SecretsKeyChange::Retiring { from } => {
                 let mut nodes = self.rotation_members(authority).await?;
@@ -108,18 +167,22 @@ impl Custody {
         if configuration.revision != Some(authority.membership) {
             return Err(ErrorCode::Unavailable);
         }
-        Ok(configuration
-            .peers
-            .keys()
-            .chain(configuration.learners.keys())
+        Ok(configuration.voter_sets.iter().flatten().copied().collect())
+    }
+
+    fn other_controls(&self, nodes: &BTreeSet<Uuid>) -> BTreeSet<Uuid> {
+        let local = self.store.identity().node_id;
+        nodes
+            .iter()
             .copied()
-            .collect())
+            .filter(|node| *node != local)
+            .collect()
     }
 
     async fn prepare_rotation(
         &self,
         rotation: &SecretsRotation,
-        from: SecretsKeyId,
+        from: Option<SecretsKeyId>,
         to: SecretsKeyId,
         mut nodes: BTreeSet<Uuid>,
     ) -> Result<(Vec<Uuid>, Vec<Uuid>), ErrorCode> {
@@ -127,7 +190,7 @@ impl Custody {
         let local = self.store.identity().node_id;
         nodes.remove(&local);
         let mut waiting = BTreeSet::new();
-        for id in [from, to] {
+        for id in from.into_iter().chain([to]) {
             let key = self.files.committed_key(id).ok();
             waiting.extend(
                 self.missing(&nodes, id, key.as_ref().map(|key| &key.secret))

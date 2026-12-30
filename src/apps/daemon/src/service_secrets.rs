@@ -73,6 +73,14 @@ pub(crate) fn keep_out_of_swap() -> io::Result<()> {
     Ok(())
 }
 
+/// Whether this backup file carries the committed project wrapping key.
+pub(crate) fn backup_key_matches(contents: &[u8], id: SecretsKeyId) -> bool {
+    contents
+        .strip_prefix(KEY_FILE_PREFIX)
+        .and_then(WrappingKey::derive)
+        .is_some_and(|key| key.id == id)
+}
+
 /// The key of this control node, checked against the committed identifier
 /// before every use.
 pub(crate) struct Custody {
@@ -148,10 +156,7 @@ impl Custody {
     pub(crate) async fn can_open(&self) -> Result<(), ErrorCode> {
         let mut ready = self.ready.lock().await;
         if let Some(state) = self.key_state().await.map_err(unavailable)? {
-            self.key(&mut ready, state.key_id)?;
-            if let Some(canaveral_domain::SecretsKeyChange::Sealing { to, .. }) = state.change() {
-                self.key(&mut ready, to)?;
-            }
+            self.key(&mut ready, state.sealing())?;
         }
         Ok(())
     }
@@ -948,6 +953,70 @@ mod tests {
             Applied::Rejected(ErrorCode::OperationConflict).into()
         );
 
+        let old_key = load(dir.path()).unwrap();
+        let context = SecretContext {
+            installation_id: journal::INSTALLATION_ID,
+            project_id: PROJECT.project_id,
+            secret_id: object.id,
+            value_revision: 1,
+        };
+        assert!(old_key.open(context, &sealed).unwrap().expose() == value);
+        let mut protected = forms(&old_key.secret[..]);
+        assert_eq!(
+            crate::state_backup::backup_secrets_key(&custody.store).await,
+            Ok(Some(old_key.id))
+        );
+        let request = Uuid::from_u128(207);
+        assert_eq!(
+            custody
+                .store
+                .propose(Command::V2(CommandV2 {
+                    actor: journal::operator_session(),
+                    at,
+                    operation: Some(Operation {
+                        id: request,
+                        fingerprint: Fingerprint::of(b"replace")
+                    }),
+                    if_match: None,
+                    mutation: Mutation::ReplaceSecretsKey,
+                }))
+                .await
+                .unwrap(),
+            Applied::Empty.into()
+        );
+        for _ in 0..5 {
+            assert!(crate::state_backup::backup_secrets_key(&custody.store)
+                .await
+                .is_err());
+            custody.rotate_once().await.unwrap();
+        }
+        let current_key = load(dir.path()).unwrap();
+        assert_ne!(current_key.id, old_key.id);
+        protected.extend(forms(&current_key.secret[..]));
+        assert_eq!(
+            crate::state_backup::backup_secrets_key(&custody.store).await,
+            Ok(Some(current_key.id))
+        );
+        let reply = custody
+            .store
+            .read(Query {
+                actor: journal::operator_session(),
+                at,
+                kind: QueryKind::SecretsKeyStatus,
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        let View::SecretsKeyStatus(status) = reply.value else {
+            panic!("rotation status is missing");
+        };
+        let status_json = serde_json::to_vec(&status).unwrap();
+        assert_eq!(status.request, Some(request));
+        assert!(status.old_key_retired);
+        assert!(protected
+            .iter()
+            .all(|secret| !contains(&status_json, secret)));
+
         let last = custody.store.health().await.unwrap().last_applied.unwrap();
         tokio::time::timeout(Duration::from_secs(30), async {
             while custody.store.health().await.unwrap().snapshot_last_index < Some(last) {
@@ -962,20 +1031,28 @@ mod tests {
 
         // A restart reads it all back, and the key still opens the value.
         let custody = Custody::new(open_store(dir.path()).await, key_path(dir.path()));
-        assert_eq!(custody.committed().await.unwrap(), Some(sealed.key_id()));
-        let context = SecretContext {
-            installation_id: journal::INSTALLATION_ID,
-            project_id: PROJECT.project_id,
-            secret_id: object.id,
-            value_revision: 1,
-        };
+        assert_eq!(custody.committed().await.unwrap(), Some(current_key.id));
         let key = load(dir.path()).unwrap();
-        assert_eq!(key.open(context, &sealed).unwrap().0.as_slice(), value);
+        assert!(key.open(context, &sealed).is_err());
+        let reply = custody
+            .store
+            .read(Query {
+                actor: Actor::Internal,
+                at,
+                kind: QueryKind::OldSecretValues {
+                    after: None,
+                    limit: 1,
+                },
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(reply.value, View::OldSecretValues(values) if values.is_empty()));
         close(custody).await;
         assert_absent_below(dir.path(), &needles);
         let logs = logs.0.lock().unwrap();
         assert!(!logs.is_empty());
-        for needle in &needles {
+        for needle in needles.iter().chain(&protected) {
             assert!(!contains(&logs, needle), "the log has it");
         }
     }

@@ -9227,6 +9227,41 @@ impl Fits for SecretPut {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SecretReentry {
+    #[serde(rename = "id")]
+    pub id: Id,
+    #[serde(rename = "name")]
+    pub name: String,
+    #[serde(rename = "project")]
+    pub project: SecretReentryProject,
+}
+
+impl Fits for SecretReentry {
+    fn fits(&self) -> bool {
+        true
+            && self.id.fits()
+            && self.name.fits()
+            && self.project.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SecretReentryProject {
+    #[serde(rename = "organisationId")]
+    pub organisation_id: Id,
+    #[serde(rename = "projectId")]
+    pub project_id: Id,
+}
+
+impl Fits for SecretReentryProject {
+    fn fits(&self) -> bool {
+        true
+            && self.organisation_id.fits()
+            && self.project_id.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SecretRef {
     #[serde(rename = "id")]
     pub id: Id,
@@ -9267,17 +9302,37 @@ impl Fits for SecretResource {
 pub type SecretValue = String;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SecretsRotationNode {
+    #[serde(rename = "id")]
+    pub id: Id,
+    #[serde(rename = "name")]
+    pub name: String,
+}
+
+impl Fits for SecretsRotationNode {
+    fn fits(&self) -> bool {
+        true
+            && self.id.fits()
+            && self.name.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SecretsRotationStatus {
     #[serde(rename = "oldKeyRetired")]
     pub old_key_retired: bool,
     #[serde(rename = "readyNodes")]
-    pub ready_nodes: Vec<Id>,
+    pub ready_nodes: Vec<SecretsRotationNode>,
+    #[serde(rename = "reentry")]
+    pub reentry: Vec<SecretReentry>,
     #[serde(rename = "remaining")]
     pub remaining: Option<u64>,
+    #[serde(rename = "request")]
+    pub request: Option<uuid::Uuid>,
     #[serde(rename = "state")]
     pub state: SecretsRotationStatusState,
     #[serde(rename = "waitingNodes")]
-    pub waiting_nodes: Vec<Id>,
+    pub waiting_nodes: Vec<SecretsRotationNode>,
 }
 
 impl Fits for SecretsRotationStatus {
@@ -9285,7 +9340,9 @@ impl Fits for SecretsRotationStatus {
         true
             && self.old_key_retired.fits()
             && self.ready_nodes.fits()
+            && self.reentry.fits()
             && self.remaining.fits()
+            && self.request.fits()
             && self.state.fits()
             && self.waiting_nodes.fits()
     }
@@ -12685,9 +12742,12 @@ pub fn round_trip(
         "SecretPage" => again::<SecretPage>(value),
         "SecretPatch" => again::<SecretPatch>(value),
         "SecretPut" => again::<SecretPut>(value),
+        "SecretReentry" => again::<SecretReentry>(value),
+        "SecretReentryProject" => again::<SecretReentryProject>(value),
         "SecretRef" => again::<SecretRef>(value),
         "SecretResource" => again::<SecretResource>(value),
         "SecretValue" => again::<SecretValue>(value),
+        "SecretsRotationNode" => again::<SecretsRotationNode>(value),
         "SecretsRotationStatus" => again::<SecretsRotationStatus>(value),
         "SecretsRotationStatusState" => again::<SecretsRotationStatusState>(value),
         "ServiceChangeActor" => again::<ServiceChangeActor>(value),

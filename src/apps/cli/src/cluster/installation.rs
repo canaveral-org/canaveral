@@ -132,7 +132,7 @@ impl Installation {
                 api.send(client.edit_installation(version, body)).await
             }
             Self::ReplaceSecretsKey { status } => {
-                const NOTICE: &str = "Anyone with the old key and a copy of the old data can still read the values in that copy. Replace those secrets themselves.";
+                const NOTICE: &str = "Anyone with the old key and old logs, snapshots or backups can still read the values in those copies. Replace the values themselves. In each project, canaveral secret list shows which secrets were delivered to a removed node.";
                 if !status {
                     eprintln!("{NOTICE}");
                     api.send(client.replace_secrets_key()).await?;
@@ -140,7 +140,11 @@ impl Installation {
                 let mut progress = api.send(client.get_secrets_key()).await?;
                 if !status {
                     for _ in 0..10 {
-                        if progress["oldKeyRetired"] == true {
+                        if progress["oldKeyRetired"] == true
+                            || progress["reentry"]
+                                .as_array()
+                                .is_some_and(|names| !names.is_empty())
+                        {
                             break;
                         }
                         tokio::time::sleep(std::time::Duration::from_secs(1)).await;

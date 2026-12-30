@@ -164,6 +164,25 @@ impl KeyFiles {
         path.into()
     }
 
+    /// A joining control receives only the current key once rotation ends.
+    pub(super) fn promote_if_current(
+        &self,
+        id: SecretsKeyId,
+        state: &Option<canaveral_domain::SecretsKeyState>,
+    ) -> io::Result<()> {
+        if state.as_ref().is_some_and(|state| {
+            state.key_id == id
+                && state.change() == Some(canaveral_domain::SecretsKeyChange::Complete)
+        }) {
+            let _turn = self.turn();
+            if !self.path.try_exists()? && self.version(id).is_ok() {
+                fs::hard_link(self.version_path(id), &self.path)?;
+                private_file::sync_parent(&self.path)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Drop every local copy of the retired key only once the successor is
     /// independently readable on this disk. An unrecognized file stays.
     pub(super) fn retire(&self, from: SecretsKeyId, to: SecretsKeyId) -> io::Result<()> {

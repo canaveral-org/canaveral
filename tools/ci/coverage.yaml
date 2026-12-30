@@ -19812,9 +19812,11 @@ coverage:
         tests:
           - durable::secrets::a_secret_leaves_no_trace_of_its_value
           - canaverald-bin::node_enrolment::control::renewal_replication_tests::secrets_key::key_replacement_waits_for_an_absent_control_and_survives_election
+          - canaverald-bin::node_enrolment::control::renewal_replication_tests::secrets_key::key_replacement_checks_keys_when_voters_join_or_leave
       - job: core/foundation-store
         tests:
           - canaveral_domain::apply::cluster_tests::secret_tests::secrets_key_replacement_resumes_each_phase_with_concurrent_secret_edits
+          - canaveral_domain::apply::cluster_tests::secret_tests::secrets_key_replacement_lists_only_values_that_need_reentry
           - command_roundtrip::command_roundtrip
   - capabilities:
       - feature:service-secret-environment-variable

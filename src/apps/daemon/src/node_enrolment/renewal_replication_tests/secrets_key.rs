@@ -254,12 +254,13 @@ async fn key_replacement_waits_for_an_absent_control_and_survives_election() {
     let successor = elected(&voters, &stores, Some(leader)).await;
     custodies[successor].rotate_once().await.unwrap();
     custodies[successor].rotate_once().await.unwrap();
-    let retiring = state(successor).await;
+    let waiting = state(successor).await;
     assert_eq!(
-        retiring.change(),
-        Some(SecretsKeyChange::Retiring { from: old })
+        waiting.change(),
+        Some(SecretsKeyChange::Sealing { to: new, left: 0 })
     );
-    assert_eq!(retiring.rotation.unwrap().waiting, [id(leader)]);
+    assert_eq!(waiting.rotation.as_ref().unwrap().waiting, [id(leader)]);
+    assert!(waiting.allows(old));
     assert_eq!(seal(&custodies[successor]).await, Ok(new));
     for index in (0..3).filter(|index| *index != leader) {
         network.cut(id(index), id(leader), false);
@@ -281,4 +282,117 @@ async fn key_replacement_waits_for_an_absent_control_and_survives_election() {
     }
     assert!(same_key(&key_file(&voters[0]), &key_file(&voters[1])));
     assert!(same_key(&key_file(&voters[0]), &key_file(&voters[2])));
+}
+
+#[tokio::test]
+async fn key_replacement_checks_keys_when_voters_join_or_leave() {
+    let _cluster = CLUSTER.lock().await;
+    let (voters, stores, _network, _checkpoint, operator) = fixed_voters_with_clock(
+        VoterFixture::Membership,
+        Arc::new(TokioClock),
+        tempfile::tempdir,
+    )
+    .await;
+    let custodies: Vec<_> = voters
+        .iter()
+        .zip(&stores)
+        .map(|(voter, store)| Arc::new(Custody::new(store.clone(), key_file(voter))))
+        .collect();
+    for custody in &custodies {
+        custody.listen();
+    }
+    let id = |index: usize| voters[index].subject.node_id;
+    let leader = elected(&voters, &stores, None).await;
+    let learner = (leader + 1) % 3;
+    let store = &stores[leader];
+    let custody = &custodies[leader];
+    let all: BTreeSet<_> = (0..3).map(id).collect();
+    let pair = &all - &BTreeSet::from([id(learner)]);
+    let old = seal(custody).await.unwrap();
+    commit_membership(
+        store,
+        MembershipChange::Transition {
+            voters: pair.clone(),
+            departing: [(id(learner), DepartingVoter::RetainLearner { keep_ca: true })].into(),
+        },
+        530,
+        &voters,
+    )
+    .await;
+    assert_eq!(
+        tests::setup_write(
+            store,
+            None,
+            operator,
+            Mutation::ReplaceSecretsKey,
+            operation(531)
+        )
+        .await,
+        Applied::Empty,
+    );
+    custody.rotate_once().await.unwrap();
+    custody.rotate_once().await.unwrap();
+    let next = seal(custody).await.unwrap();
+    assert_ne!(next, old);
+    assert_eq!(
+        custody.allows_voters(&pair, &all).await,
+        Err(ErrorCode::SecretsKeyUnavailable),
+    );
+    assert!(custody.share_once().await.unwrap().is_empty());
+    custody.allows_voters(&pair, &all).await.unwrap();
+    commit_membership(
+        store,
+        MembershipChange::Transition {
+            voters: all.clone(),
+            departing: BTreeMap::new(),
+        },
+        532,
+        &voters,
+    )
+    .await;
+    assert_eq!(seal(&custodies[learner]).await, Ok(next));
+    custody.allows_voters(&all, &pair).await.unwrap();
+    commit_membership(
+        store,
+        MembershipChange::Transition {
+            voters: pair,
+            departing: [(id(learner), DepartingVoter::Remove)].into(),
+        },
+        533,
+        &voters,
+    )
+    .await;
+    tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            custody.rotate_once().await.unwrap();
+            let state = store.read(Query { actor: Actor::Internal, at: 0, kind: QueryKind::SecretsKey })
+                .await.unwrap().unwrap().value;
+            if matches!(state, View::SecretsKey(Some(state)) if state.change() == Some(SecretsKeyChange::Complete)) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("rotation completes with just the current voters");
+
+    // Rotate again after removal. Even a process on the departed machine
+    // with an earlier key and a live listener receives no replacement.
+    assert_eq!(
+        tests::setup_write(
+            store,
+            None,
+            operator,
+            Mutation::ReplaceSecretsKey,
+            operation(534)
+        )
+        .await,
+        Applied::Empty,
+    );
+    custody.rotate_once().await.unwrap();
+    custody.rotate_once().await.unwrap();
+    let latest = seal(custody).await.unwrap();
+    assert_ne!(latest, next);
+    assert!(custody.share_once().await.unwrap().is_empty());
+    assert_ne!(seal(&custodies[learner]).await, Ok(latest));
 }

@@ -287,6 +287,45 @@ async fn prepare(
     restore_backup_image(new.join(STORE), contents.state.identity, age)
         .await
         .map_err(|error| Failure::Startup(format!("could not restore the state: {error}")))?;
+    let secrets = read_stopped(
+        new.join(STORE),
+        contents.state.identity,
+        Query {
+            actor: Actor::Internal,
+            at: 0,
+            kind: QueryKind::SecretsKey,
+        },
+    )
+    .await
+    .map_err(|_| local("could not check the project secrets in the restored state"))?;
+    if let View::SecretsKey(Some(secrets)) = secrets {
+        if !matches!(
+            secrets.change(),
+            None | Some(canaveral_domain::SecretsKeyChange::Complete)
+        ) {
+            return Err(local("this backup was made during secrets key replacement; use a backup made before or after it"));
+        }
+        let file = match private_file::open_private(&new.join(super::SECRETS_KEY), false) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Err(local("this backup is missing the project secrets key"));
+            }
+            Err(_) => {
+                return Err(local(
+                    "the project secrets key in this backup could not be read",
+                ))
+            }
+        };
+        let mut bytes = Zeroizing::new(Vec::new());
+        file.take(256)
+            .read_to_end(&mut bytes)
+            .map_err(|_| local("the project secrets key in this backup could not be read"))?;
+        if !crate::service_secrets::backup_key_matches(&bytes, secrets.key_id) {
+            return Err(local(
+                "the project secrets key in this backup does not match the stored values",
+            ));
+        }
+    }
     // The lost node may come back with the old key. Other nodes must not send
     // their traffic to it, wherever it is.
     if new.join(mesh::KEY_FILE).try_exists().map_err(unwritable)? {

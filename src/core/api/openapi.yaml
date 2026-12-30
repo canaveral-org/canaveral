@@ -7906,6 +7906,29 @@ components:
       - name
       - valueBase64
       type: object
+    SecretReentry:
+      additionalProperties: false
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        name:
+          type: string
+        project:
+          additionalProperties: false
+          properties:
+            organisationId:
+              $ref: '#/components/schemas/Id'
+            projectId:
+              $ref: '#/components/schemas/Id'
+          required:
+          - organisationId
+          - projectId
+          type: object
+      required:
+      - project
+      - id
+      - name
+      type: object
     SecretRef:
       description: A secret by ID. The container reads its value from `/run/secrets/<name>`.
       properties:
@@ -7946,6 +7969,17 @@ components:
       minLength: 4
       type: string
       writeOnly: true
+    SecretsRotationNode:
+      additionalProperties: false
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        name:
+          type: string
+      required:
+      - id
+      - name
+      type: object
     SecretsRotationStatus:
       additionalProperties: false
       properties:
@@ -7953,12 +7987,22 @@ components:
           type: boolean
         readyNodes:
           items:
-            $ref: '#/components/schemas/Id'
+            $ref: '#/components/schemas/SecretsRotationNode'
+          type: array
+        reentry:
+          description: The project secrets that must be entered again if the earlier key is unavailable on every voter.
+          items:
+            $ref: '#/components/schemas/SecretReentry'
           type: array
         remaining:
           minimum: 0
           type:
           - integer
+          - 'null'
+        request:
+          format: uuid
+          type:
+          - string
           - 'null'
         state:
           enum:
@@ -7971,13 +8015,15 @@ components:
           type: string
         waitingNodes:
           items:
-            $ref: '#/components/schemas/Id'
+            $ref: '#/components/schemas/SecretsRotationNode'
           type: array
       required:
       - state
       - remaining
+      - request
       - readyNodes
       - waitingNodes
+      - reentry
       - oldKeyRetired
       type: object
     ServiceChangeActor:

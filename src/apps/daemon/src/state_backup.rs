@@ -137,29 +137,9 @@ fn node_files(settings: &Settings) -> io::Result<Files> {
     Ok(files)
 }
 
-/// Say so when the state holds secrets and `files` has no key for them. A
-/// backup is still worth making, but it cannot bring the secrets back.
-async fn secrets_problem(store: &SqliteStore, files: &Files) -> Result<Option<String>, String> {
-    if files.iter().any(|(name, _)| name == SECRETS_KEY) {
-        return Ok(None);
-    }
-    let query = Query {
-        actor: Actor::Internal,
-        at: 0,
-        kind: QueryKind::SecretsKey,
-    };
-    match store.read(query).await {
-        Ok(Ok(reply)) => Ok(matches!(reply.value, View::SecretsKey(Some(_))).then(|| {
-            "the key file of the project secrets is missing, so the backup cannot bring them back"
-                .into()
-        })),
-        _ => Err("could not read the state".into()),
-    }
-}
-
 /// A backup has one key-file slot. Wait until it can open every value in
 /// the image, and check again after copying the database.
-async fn backup_secrets_key(
+pub(crate) async fn backup_secrets_key(
     store: &SqliteStore,
 ) -> Result<Option<canaveral_domain::SecretsKeyId>, String> {
     let query = Query {
@@ -249,6 +229,15 @@ async fn create(store: &SqliteStore, settings: &Settings, at: u64) -> Result<Pat
     // belong together.
     let secrets_key = backup_secrets_key(store).await?;
     let files = node_files(settings).map_err(failed)?;
+    if secrets_key.is_some_and(|key| {
+        !files.iter().any(|(name, bytes)| {
+            name == SECRETS_KEY && crate::service_secrets::backup_key_matches(bytes, key)
+        })
+    }) {
+        return Err(
+            "this node does not have the current project secrets key; the backup will retry".into(),
+        );
+    }
     let scratch = tempfile::Builder::new()
         .prefix(IMAGE)
         .tempdir_in(&directory)
@@ -517,14 +506,9 @@ pub(crate) async fn run(
             }
             let at = crate::node_enrolment::now();
             let file = create(store, &settings, at).await?;
-            let without_key = secrets_problem(store, &basis.files).await?;
             last = Some((tokio::time::Instant::now(), basis));
             status.send_modify(|status| status.last_backup_at = Some(at));
-            let uncopied = store_copies(&settings, file, installation, at).await.err();
-            incomplete = [without_key, uncopied]
-                .into_iter()
-                .flatten()
-                .reduce(|first, second| format!("{first}; {second}"));
+            incomplete = store_copies(&settings, file, installation, at).await.err();
             Ok(())
         }
         .await;

@@ -1585,17 +1585,43 @@ components:
     SecretsRotationStatus:
       type: object
       additionalProperties: false
-      required: [state, remaining, readyNodes, waitingNodes, oldKeyRetired]
+      required: [state, remaining, request, readyNodes, waitingNodes, reentry, oldKeyRetired]
       properties:
         state: {type: string, enum: [idle, requested, distributing, sealing, retiring, complete]}
         remaining: {type: [integer, "null"], minimum: 0}
+        request: {type: [string, "null"], format: uuid}
         readyNodes:
           type: array
-          items: {$ref: "#/components/schemas/Id"}
+          items: {$ref: "#/components/schemas/SecretsRotationNode"}
         waitingNodes:
           type: array
-          items: {$ref: "#/components/schemas/Id"}
+          items: {$ref: "#/components/schemas/SecretsRotationNode"}
+        reentry:
+          description: The project secrets that must be entered again if the earlier key is unavailable on every voter.
+          type: array
+          items: {$ref: "#/components/schemas/SecretReentry"}
         oldKeyRetired: {type: boolean}
+    SecretsRotationNode:
+      type: object
+      additionalProperties: false
+      required: [id, name]
+      properties:
+        id: {$ref: "#/components/schemas/Id"}
+        name: {type: string}
+    SecretReentry:
+      type: object
+      additionalProperties: false
+      required: [project, id, name]
+      properties:
+        project:
+          type: object
+          additionalProperties: false
+          required: [organisationId, projectId]
+          properties:
+            organisationId: {$ref: "#/components/schemas/Id"}
+            projectId: {$ref: "#/components/schemas/Id"}
+        id: {$ref: "#/components/schemas/Id"}
+        name: {type: string}
     ModelPut:
       type: object
       additionalProperties: false

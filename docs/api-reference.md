@@ -9258,9 +9258,11 @@ Messages: to the API none, from the API none.
 | `SecretPage` | `canaveral_sdk::types::SecretPage` |
 | `SecretPatch` | `canaveral_sdk::types::SecretPatch` |
 | `SecretPut` | `canaveral_sdk::types::SecretPut` |
+| `SecretReentry` | `canaveral_sdk::types::SecretReentry` |
 | `SecretRef` | `canaveral_sdk::types::SecretRef` |
 | `SecretResource` | `canaveral_sdk::types::SecretResource` |
 | `SecretValue` | `canaveral_sdk::types::SecretValue` |
+| `SecretsRotationNode` | `canaveral_sdk::types::SecretsRotationNode` |
 | `SecretsRotationStatus` | `canaveral_sdk::types::SecretsRotationStatus` |
 | `ServiceChangeActor` | `canaveral_sdk::types::ServiceChangeActor` |
 | `ServiceCopyMetrics` | `canaveral_sdk::types::ServiceCopyMetrics` |

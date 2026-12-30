@@ -13761,6 +13761,38 @@ impl Validate for SecretPut {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SecretReentry {
+    pub id: Id,
+    pub name: String,
+    pub project: SecretReentryProject,
+}
+
+impl Validate for SecretReentry {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.id.validate().map_err(|e| e.within("id"))?;
+        self.name.validate().map_err(|e| e.within("name"))?;
+        self.project.validate().map_err(|e| e.within("project"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SecretReentryProject {
+    pub organisation_id: Id,
+    pub project_id: Id,
+}
+
+impl Validate for SecretReentryProject {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SecretRef {
     pub id: Id,
 }
@@ -13839,21 +13871,42 @@ impl Validate for SecretValue {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SecretsRotationNode {
+    pub id: Id,
+    pub name: String,
+}
+
+impl Validate for SecretsRotationNode {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.id.validate().map_err(|e| e.within("id"))?;
+        self.name.validate().map_err(|e| e.within("name"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SecretsRotationStatus {
     pub old_key_retired: bool,
-    pub ready_nodes: Vec<Id>,
+    pub ready_nodes: Vec<SecretsRotationNode>,
+    pub reentry: Vec<SecretReentry>,
     #[serde(deserialize_with = "validate::present")]
     pub remaining: Option<u64>,
+    #[serde(deserialize_with = "validate::present")]
+    pub request: Option<String>,
     pub state: SecretsRotationStatusState,
-    pub waiting_nodes: Vec<Id>,
+    pub waiting_nodes: Vec<SecretsRotationNode>,
 }
 
 impl Validate for SecretsRotationStatus {
     fn validate(&self) -> Result<(), Invalid> {
         self.old_key_retired.validate().map_err(|e| e.within("oldKeyRetired"))?;
         self.ready_nodes.validate().map_err(|e| e.within("readyNodes"))?;
+        self.reentry.validate().map_err(|e| e.within("reentry"))?;
         validate::field(&self.remaining, "remaining", &[Check::Minimum(Num::Int(0))])?;
         self.remaining.validate().map_err(|e| e.within("remaining"))?;
+        validate::field(&self.request, "request", &[Check::Uuid])?;
+        self.request.validate().map_err(|e| e.within("request"))?;
         self.state.validate().map_err(|e| e.within("state"))?;
         self.waiting_nodes.validate().map_err(|e| e.within("waitingNodes"))?;
         Ok(())

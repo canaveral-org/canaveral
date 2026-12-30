@@ -91,6 +91,7 @@ fn ask_for_another_key(reader: &impl Reader, request: Uuid) -> Decision<Plan> {
                 change: SecretsKeyChange::Asked,
                 ready: Vec::new(),
                 waiting: Vec::new(),
+                old_key_lost: false,
             },
         );
     }
@@ -109,14 +110,56 @@ pub(in crate::apply) fn rotation_status(
         Some(SecretsKeyChange::Retiring { .. }) => ("retiring", Some(0)),
         Some(SecretsKeyChange::Complete) => ("complete", Some(0)),
     };
-    let (ready_nodes, waiting_nodes) = rotation.map_or_else(Default::default, |rotation| {
-        (rotation.ready, rotation.waiting)
-    });
+    let nodes = |ids: &[Uuid]| -> StorageResult<Vec<_>> {
+        ids.iter()
+            .map(|&id| {
+                let name = match object_resource(reader, obj(Collection::Nodes, id))? {
+                    Some(Resource::Node(node)) => node.name,
+                    _ => id.to_string(),
+                };
+                Ok(crate::SecretsRotationNode { id, name })
+            })
+            .collect()
+    };
+    let (ready_nodes, waiting_nodes, reentry) = match &rotation {
+        Some(rotation) => {
+            let reentry = if rotation.old_key_lost
+                && matches!(rotation.change, SecretsKeyChange::Sealing { .. })
+            {
+                old_values(reader, None, usize::MAX)
+                    .map_err(|_| StoreError::Corrupt)?
+                    .into_iter()
+                    .map(|value| {
+                        let project = value
+                            .object
+                            .collection
+                            .project()
+                            .ok_or(StoreError::Corrupt)?;
+                        let Some(Resource::Secret(secret)) = object_resource(reader, value.object)?
+                        else {
+                            return Err(StoreError::Corrupt);
+                        };
+                        Ok(crate::SecretReentry {
+                            project,
+                            id: secret.id,
+                            name: secret.name,
+                        })
+                    })
+                    .collect::<StorageResult<Vec<_>>>()?
+            } else {
+                Vec::new()
+            };
+            (nodes(&rotation.ready)?, nodes(&rotation.waiting)?, reentry)
+        }
+        None => Default::default(),
+    };
     Ok(SecretsRotationStatus {
         state,
         remaining,
+        request: rotation.map(|rotation| rotation.request),
         ready_nodes,
         waiting_nodes,
+        reentry,
         old_key_retired: state == "complete",
     })
 }
@@ -225,11 +268,12 @@ fn change_key(reader: &impl Reader, step: &SecretsKeyStep) -> Decision<Plan> {
         .as_ref()
         .ok_or(ErrorCode::SecretsKeyChanging)?
         .request;
-    let status = |change, ready: &Vec<Uuid>, waiting: &Vec<Uuid>| SecretsRotation {
+    let status = |change, ready: &Vec<Uuid>, waiting: &Vec<Uuid>, old_key_lost| SecretsRotation {
         request,
         change,
         ready: ready.clone(),
         waiting: waiting.clone(),
+        old_key_lost,
     };
     let next = match (step, state.change()) {
         (Step::Distribute { from, to }, Some(Phase::Asked))
@@ -240,11 +284,18 @@ fn change_key(reader: &impl Reader, step: &SecretsKeyStep) -> Decision<Plan> {
                 change: Phase::Distributing { to: *to },
                 ready: Vec::new(),
                 waiting: Vec::new(),
+                old_key_lost: false,
             }
         }
-        (Step::Prepared { to, ready, waiting }, Some(Phase::Distributing { to: expected }))
-            if *to == expected =>
-        {
+        (
+            Step::Prepared {
+                to,
+                ready,
+                waiting,
+                old_key_lost,
+            },
+            Some(Phase::Distributing { to: expected }),
+        ) if *to == expected => {
             let change = if waiting.is_empty() && !ready.is_empty() {
                 Phase::Sealing {
                     to: *to,
@@ -253,7 +304,36 @@ fn change_key(reader: &impl Reader, step: &SecretsKeyStep) -> Decision<Plan> {
             } else {
                 Phase::Distributing { to: *to }
             };
-            status(change, ready, waiting)
+            status(change, ready, waiting, *old_key_lost)
+        }
+        (
+            Step::Prepared {
+                to,
+                ready,
+                waiting,
+                old_key_lost,
+            },
+            Some(Phase::Sealing {
+                to: expected,
+                left: 0,
+            }),
+        ) if *to == expected && !waiting.is_empty() => status(
+            Phase::Sealing { to: *to, left: 0 },
+            ready,
+            waiting,
+            *old_key_lost,
+        ),
+        (Step::RetryCandidate { to }, Some(Phase::Distributing { to: expected }))
+            if *to == expected =>
+        {
+            status(Phase::Asked, &Vec::new(), &Vec::new(), false)
+        }
+        (Step::ReportKeyLoss { to, old_key_lost }, Some(Phase::Sealing { to: expected, .. }))
+            if *to == expected =>
+        {
+            let mut rotation = state.rotation.clone().ok_or(StoreError::Corrupt)?;
+            rotation.old_key_lost = *old_key_lost;
+            rotation
         }
         (
             Step::Reseal {
@@ -306,7 +386,7 @@ fn change_key(reader: &impl Reader, step: &SecretsKeyStep) -> Decision<Plan> {
             } else {
                 Phase::Retiring { from }
             };
-            status(change, ready, waiting)
+            status(change, ready, waiting, false)
         }
         _ => return Err(ErrorCode::SecretsKeyChanging.into()),
     };

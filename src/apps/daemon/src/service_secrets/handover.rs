@@ -290,6 +290,21 @@ impl Custody {
         .collect()
     }
 
+    /// A timeout is not evidence that a key is gone.
+    pub(super) async fn all_missing(&self, nodes: &BTreeSet<Uuid>, key_id: SecretsKeyId) -> bool {
+        !self.files.has(key_id)
+            && join_all(nodes.iter().map(|node| async move {
+                matches!(
+                    tokio::time::timeout(PATIENCE, self.ask(*node, &Question::Have { key_id }))
+                        .await,
+                    Ok(Ok(Answer::No { .. }))
+                )
+            }))
+            .await
+            .into_iter()
+            .all(|missing| missing)
+    }
+
     pub(super) async fn membership(&self) -> Result<Configuration, ErrorCode> {
         self.store
             .view()
@@ -375,6 +390,13 @@ impl Custody {
                             .ok_or_else(|| denied("no requested replacement"))?;
                         self.files.named(rotation.request, key_id)?;
                     }
+                    self.files.promote_if_current(
+                        key_id,
+                        &self
+                            .key_state()
+                            .await
+                            .map_err(|_| denied("no committed key"))?,
+                    )?;
                     return Ok(Answer::Yes);
                 }
                 let (private, public) = fresh()?;
@@ -407,7 +429,14 @@ impl Custody {
                     .open(receiver.private, &sealed)
                     .ok_or_else(|| denied("the offered key does not open"))?;
                 let kept = if versioned {
-                    self.files.keep_version(key_id, &key)
+                    self.files.keep_version(key_id, &key)?;
+                    self.files.promote_if_current(
+                        key_id,
+                        &self
+                            .key_state()
+                            .await
+                            .map_err(|_| denied("no committed key"))?,
+                    )
                 } else {
                     self.files.keep_offered(key_id, &key)
                 };
@@ -462,6 +491,14 @@ impl Custody {
             .leader_barrier()
             .await
             .map_err(|_| denied("no majority confirms the control nodes"))?;
+        // The barrier may have installed a more recent membership.
+        let configuration = self.membership().await.map_err(unknown)?;
+        if member(&configuration, local) != Some(this)
+            || !votes(&configuration, peer.node_id)
+            || member(&configuration, peer.node_id) != Some(peer)
+        {
+            return Err(denied("not a control node"));
+        }
         let allowed = match self
             .key_state()
             .await
@@ -564,7 +601,11 @@ impl Custody {
             .copied()
             .filter(|node| *node != local)
             .collect();
-        for key_id in std::iter::once(state.key_id).chain(state.next_key()) {
+        let current = (!state.rotation.as_ref().is_some_and(|rotation| {
+            rotation.old_key_lost && matches!(rotation.change, SecretsKeyChange::Sealing { .. })
+        }))
+        .then_some(state.key_id);
+        for key_id in current.into_iter().chain(state.next_key()) {
             let mut missing = self.missing(&others, key_id, None).await;
             if !self.files.has(key_id) {
                 missing.insert(local);

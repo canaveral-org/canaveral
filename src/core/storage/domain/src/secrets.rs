@@ -111,6 +111,7 @@ pub struct SecretsRotation {
     pub change: SecretsKeyChange,
     pub ready: Vec<Uuid>,
     pub waiting: Vec<Uuid>,
+    pub old_key_lost: bool,
 }
 
 impl SecretsRotation {
@@ -170,9 +171,26 @@ impl SecretsKeyState {
 pub struct SecretsRotationStatus {
     pub state: &'static str,
     pub remaining: Option<u64>,
-    pub ready_nodes: Vec<Uuid>,
-    pub waiting_nodes: Vec<Uuid>,
+    pub request: Option<Uuid>,
+    pub ready_nodes: Vec<SecretsRotationNode>,
+    pub waiting_nodes: Vec<SecretsRotationNode>,
+    pub reentry: Vec<SecretReentry>,
     pub old_key_retired: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SecretsRotationNode {
+    pub id: Uuid,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SecretReentry {
+    pub project: ProjectScope,
+    pub id: Uuid,
+    pub name: String,
 }
 
 /// A step fenced by the store's current leader and membership authority.
@@ -187,6 +205,14 @@ pub enum SecretsKeyStep {
         to: SecretsKeyId,
         ready: Vec<Uuid>,
         waiting: Vec<Uuid>,
+        old_key_lost: bool,
+    },
+    RetryCandidate {
+        to: SecretsKeyId,
+    },
+    ReportKeyLoss {
+        to: SecretsKeyId,
+        old_key_lost: bool,
     },
     Reseal {
         object: Object,
