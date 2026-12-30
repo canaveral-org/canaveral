@@ -9266,6 +9266,7 @@ coverage:
           - canaveral_console::api::shared_reads::tests::a_read_cannot_move_a_resource_behind_a_confirmed_write
           - canaveral_console::api::shared_reads::tests::generated_shared_reads_converge_without_duplicate_requests
           - canaveral_console::api::shared_reads::tests::a_list_reader_reuses_all_the_pages
+          - canaveral_console::api::shared_reads::tests::every_read_hears_its_reports_or_is_named_as_one_without
           - canaveral_console::api::shared_reads::tests::a_part_of_a_resource_does_not_say_its_version
           - canaveral_console::api::shared_reads::tests::an_action_that_answers_with_its_resource_says_its_version
           - canaveral_console::api::shared_reads::tests::sign_ins_resource_ids_and_privileged_reads_have_separate_answers
@@ -9852,6 +9853,7 @@ coverage:
         tests:
           - queue::installed::the_queue_explains_a_request_refused_without_an_executor
           - queue::an_operator_sees_the_installation_queue_and_the_ceiling
+          - queue::the_queue_reads_again_when_a_request_is_reported
           - queue::a_project_lists_its_requests_and_its_policies
           - queue::a_request_that_is_cleaned_up_is_not_over_yet
           - queue::a_member_of_an_organisation_does_not_read_its_policy

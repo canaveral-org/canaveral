@@ -97,6 +97,11 @@ impl Topic {
             "builds" => "build",
             "keys" => "project_key",
             "canvas" => "project_canvas",
+            "ephemeral-requests" => "ephemeral",
+            "join-tokens" => "join_token",
+            "setup-credentials" => "setup_audit",
+            "system-images" => "system_image",
+            "volume-snapshots" => "volume_snapshot",
             _ => return None,
         };
         Some(Self {
@@ -803,6 +808,106 @@ mod tests {
                 Default::default(),
             )
             .untyped()
+    }
+
+    /// Collections whose changes the server does not report. A read of one is
+    /// repeated on a timer.
+    const WITHOUT_REPORTS: &[&str] = &[
+        "apps",
+        "client-connections",
+        "ephemeral-ceiling",
+        "ephemeral-choices",
+        "ephemeral-policy",
+        "ephemeral-queue",
+        "image-lookup",
+        "ingress-delegation",
+        "me",
+        "model-lookup",
+        "models",
+        "node-maintenance",
+        "node-metrics",
+        "openapi.json",
+        "operators",
+        "placement",
+        "priority",
+        "priority-levels",
+        "role-changes",
+        "setting-changes",
+        "settings",
+        "watch",
+        "work-queue",
+    ];
+
+    /// The kinds that the server names in its reports.
+    const REPORTED: &[&str] = &[
+        "database",
+        "ephemeral",
+        "installation",
+        "join_token",
+        "node",
+        "organisation",
+        "organisation_member",
+        "project",
+        "project_key",
+        "project_member",
+        "route",
+        "secret",
+        "service",
+        "setup_audit",
+        "system_image",
+        "vm",
+        "volume",
+        "volume_snapshot",
+    ];
+
+    #[test]
+    fn every_read_hears_its_reports_or_is_named_as_one_without() {
+        let mut lists = 0;
+        for call in FakeApi::new().client().sample_calls() {
+            let route = call.route();
+            if route.method != "GET" {
+                continue;
+            }
+            let path = call.path();
+            let Some(topic) = Topic::path(path) else {
+                let pieces: Vec<_> = path.trim_start_matches('/').split('/').collect();
+                let collection = match pieces.as_slice() {
+                    ["organisations", _, "projects", _, collection, ..]
+                    | ["organisations", _, collection, ..]
+                    | [collection, ..] => collection,
+                    [] => unreachable!(),
+                };
+                assert!(
+                    WITHOUT_REPORTS.contains(collection),
+                    "{} has no topic, so it would not hear a report",
+                    route.operation_id
+                );
+                continue;
+            };
+            if topic.kind == "project_canvas" {
+                continue;
+            }
+            assert!(
+                REPORTED.contains(&topic.kind),
+                "{} waits for {}, which the server never names",
+                route.operation_id,
+                topic.kind
+            );
+            lists += usize::from(topic.id.is_none());
+            let (organisation_id, project_id) = match topic.scope {
+                Scope::Installation => (None, None),
+                Scope::Organisation(organisation) => (Some(organisation), None),
+                Scope::Project(organisation, project) => (Some(organisation), Some(project)),
+            };
+            let subject = WatchSubject {
+                kind: topic.kind.into(),
+                id: topic.id.unwrap_or(Uuid::from_u128(7)),
+                organisation_id,
+                project_id,
+            };
+            assert!(topic.matches(&subject), "{}", route.operation_id);
+        }
+        assert!(lists > 10, "the lists of the API are in the samples");
     }
 
     #[test]
