@@ -220,6 +220,8 @@ async fn a_card_says_what_is_in_its_project(cx: &mut TestAppContext) {
     fixture.api.reply("listVms", page(&shop.vms));
     fixture.api.reply("listVolumes", page(&shop.volumes));
     fixture.api.reply("listDatabases", page(&[]));
+    let places = FakeResponse::new(200, json!({ "places": [] }));
+    fixture.api.reply("getProjectCanvas", places);
     fixture
         .api
         .reply_by("getHostname", |_| FakeResponse::problem(404, "not_found"));
@@ -232,7 +234,8 @@ async fn a_card_says_what_is_in_its_project(cx: &mut TestAppContext) {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
     assert_eq!(count(&fixture, "listVolumes"), 1);
-    assert_eq!(count(&fixture, "getProjectCanvas"), 0);
+    // The small picture follows how people arranged it, also a large one.
+    assert_eq!(count(&fixture, "getProjectCanvas"), 1);
 }
 
 #[gpui_kit::test]
@@ -720,22 +723,20 @@ async fn request_counts_for_overviews(cx: &mut TestAppContext, with_stream: bool
     }
     eprintln!("Cluster quiet operations: {by_operation:?}");
     // Both summaries read four lists per project. Projects also reads two
-    // extra lists for each of the twelve previews on its current page.
-    assert!(projects_first <= 40 * 4 + 12 * 2 + 8);
+    // extra lists and the arrangement for each of the twelve previews on its
+    // current page.
+    assert!(projects_first <= 40 * 4 + 12 * 3 + 8);
     assert!(cluster_first <= 4);
     assert_eq!(
         repeated, 0,
         "Projects and Cluster share the same project list reads"
     );
     assert_eq!(going_back, 0);
-    assert!(quiet_projects <= rounds * (40 * 4 + 12 * 2 + 8));
+    assert!(quiet_projects <= rounds * (40 * 4 + 12 * 3 + 8));
     assert!(quiet_cluster <= rounds * (40 * 4 + 8));
-    assert!(opened[before..].iter().all(|(operation, _)| {
-        !matches!(
-            operation.as_str(),
-            "getService" | "getVm" | "getProjectCanvas"
-        )
-    }));
+    assert!(opened[before..]
+        .iter()
+        .all(|(operation, _)| { !matches!(operation.as_str(), "getService" | "getVm") }));
     if with_stream {
         let paths: BTreeSet<_> = quiet[at_cluster..].iter().collect();
         assert_eq!(

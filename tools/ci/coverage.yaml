@@ -8952,6 +8952,7 @@ coverage:
           - home::someone_without_machines_sees_only_what_they_run
           - home::someone_without_machines_hears_that_their_app_is_healthy
           - home::home_never_calls_healthy_what_it_could_not_read
+          - home::home_does_not_repeat_on_return_that_everything_was_healthy
           - home::home_says_aloud_which_projects_it_could_not_read
           - canaveral_console::home::model::tests::what_was_on_a_removed_machine_is_not_forgotten
           - canaveral_console::home::model::tests::someone_who_sees_no_machines_hears_how_their_apps_are

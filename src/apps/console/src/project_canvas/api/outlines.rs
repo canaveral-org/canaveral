@@ -43,10 +43,6 @@ impl ProjectLists {
             + self.databases.len()
             + self.secrets.len()
     }
-
-    pub(crate) fn has_lines(&self) -> bool {
-        self.len() <= 12
-    }
 }
 
 /// What came of a look into one project.
@@ -173,7 +169,7 @@ async fn lists(client: &ReadClient, organisation: Id, project: Id) -> Result<Pro
         secrets,
         places: Vec::new(),
     };
-    if lists.len() > 0 && lists.has_lines() {
+    if lists.len() > 0 {
         let places = read_places(client, organisation, project).await?;
         lists.places = places.unwrap_or_default();
     }
