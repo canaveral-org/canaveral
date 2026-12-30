@@ -959,17 +959,26 @@ pub enum CommandRules {
     FenceRemovedEphemerals,
     /// Paused microVMs use their effective retention and disk budget.
     PausedSettings,
+    /// A removed host also stops holding ingress after its grants end.
+    FenceRemovedIngress,
 }
 
 impl CommandRules {
-    pub const CURRENT: Self = Self::PausedSettings;
+    pub const CURRENT: Self = Self::FenceRemovedIngress;
+
+    fn fence_removed_ingress(self) -> bool {
+        self == Self::FenceRemovedIngress
+    }
 
     fn paused_settings(self) -> bool {
-        self == Self::PausedSettings
+        matches!(self, Self::PausedSettings | Self::FenceRemovedIngress)
     }
 
     fn fence_removed_ephemerals(self) -> bool {
-        matches!(self, Self::FenceRemovedEphemerals | Self::PausedSettings)
+        matches!(
+            self,
+            Self::FenceRemovedEphemerals | Self::PausedSettings | Self::FenceRemovedIngress
+        )
     }
 
     fn service_folders(self) -> bool {
@@ -993,7 +1002,8 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => true,
+            | Self::PausedSettings
+            | Self::FenceRemovedIngress => true,
         }
     }
 
@@ -1017,7 +1027,8 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => true,
+            | Self::PausedSettings
+            | Self::FenceRemovedIngress => true,
         }
     }
 
@@ -1039,7 +1050,8 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => true,
+            | Self::PausedSettings
+            | Self::FenceRemovedIngress => true,
         }
     }
 
@@ -1064,7 +1076,8 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => true,
+            | Self::PausedSettings
+            | Self::FenceRemovedIngress => true,
         }
     }
 
@@ -1089,7 +1102,8 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => true,
+            | Self::PausedSettings
+            | Self::FenceRemovedIngress => true,
         }
     }
 
@@ -1114,7 +1128,8 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => true,
+            | Self::PausedSettings
+            | Self::FenceRemovedIngress => true,
         }
     }
 
@@ -1140,7 +1155,8 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => true,
+            | Self::PausedSettings
+            | Self::FenceRemovedIngress => true,
         }
     }
 
@@ -1165,7 +1181,8 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => true,
+            | Self::PausedSettings
+            | Self::FenceRemovedIngress => true,
         }
     }
 
@@ -1190,7 +1207,8 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => true,
+            | Self::PausedSettings
+            | Self::FenceRemovedIngress => true,
         }
     }
 
@@ -1214,7 +1232,10 @@ impl CommandRules {
             | Self::Settings
             | Self::ServiceFolders
             | Self::ServiceModels => false,
-            Self::ServiceHistory | Self::FenceRemovedEphemerals | Self::PausedSettings => true,
+            Self::ServiceHistory
+            | Self::FenceRemovedEphemerals
+            | Self::PausedSettings
+            | Self::FenceRemovedIngress => true,
         }
     }
 
@@ -1239,7 +1260,8 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => true,
+            | Self::PausedSettings
+            | Self::FenceRemovedIngress => true,
         }
     }
 
@@ -1264,7 +1286,8 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => true,
+            | Self::PausedSettings
+            | Self::FenceRemovedIngress => true,
         }
     }
 
@@ -1289,7 +1312,8 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => true,
+            | Self::PausedSettings
+            | Self::FenceRemovedIngress => true,
         }
     }
 
@@ -1314,7 +1338,8 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => true,
+            | Self::PausedSettings
+            | Self::FenceRemovedIngress => true,
         }
     }
 
@@ -1339,7 +1364,8 @@ impl CommandRules {
             Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => true,
+            | Self::PausedSettings
+            | Self::FenceRemovedIngress => true,
         }
     }
 
@@ -1363,7 +1389,8 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => ProjectRules::AdminsBuild,
+            | Self::PausedSettings
+            | Self::FenceRemovedIngress => ProjectRules::AdminsBuild,
         }
     }
 }

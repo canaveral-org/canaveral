@@ -175,6 +175,15 @@ fn samples() -> Golden {
         ),
         (
             session,
+            Mutation::MoveHostnameAddress {
+                route,
+                source_node_id: remote_node.node_id,
+                target_node_id: controller.node_id,
+                address: listener_address,
+            },
+        ),
+        (
+            session,
             Mutation::ClaimHostname {
                 route,
                 route_generation: 1,

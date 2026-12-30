@@ -130,7 +130,7 @@ crate::operations::operations! {
     withdraw_hostname: WITHDRAW_HOSTNAME
         (organisation_id, project_id, resource_id) if_match [version]
         -> ();
-    /// Move a dedicated HTTPS address after source exclusion.
+    /// Move a hostname and its HTTPS address after source removal.
     ///
     /// `moveHostnameAddress`: `PUT /organisations/{organisationId}/projects/{projectId}/routes/{resourceId}/hostname/address-move`
     move_hostname_address: MOVE_HOSTNAME_ADDRESS

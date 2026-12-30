@@ -49,11 +49,12 @@ pub(super) enum Operator {
         #[arg(long = "port", value_parser = clap::value_parser!(u16))]
         ports: Vec<u16>,
     },
-    /// Move a dedicated HTTPS address after removing or fencing its source.
+    /// Move a hostname and its HTTPS address after removing the source.
     ///
     /// Give the address to the replacement through your network and keep it
-    /// out of the source's boot configuration. Wait for the old grant to expire
-    /// if Canaveral reports that listener withdrawal is pending.
+    /// out of the source's boot configuration. Wait for the old grants to expire
+    /// if listener withdrawal is pending. Run the command for each hostname
+    /// that shares the address, using the same replacement.
     MoveHostnameAddress {
         #[command(flatten)]
         scope: Place,

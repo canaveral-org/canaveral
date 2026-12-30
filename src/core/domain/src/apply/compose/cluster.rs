@@ -170,6 +170,9 @@ pub(in crate::apply) fn prepare(
                 holds.finish_fence(&mut plan, returned);
             }
             storage::mark_node_copies_stale(&mut plan, reader, *node, &copies)?;
+            if rules.fence_removed_ingress() {
+                network::fence_node(&mut plan, reader, *node)?;
+            }
             permanent::prune_node_cleanup(&mut plan, reader, *node)?;
             mutation::settings::forget(
                 &mut plan,

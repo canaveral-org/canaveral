@@ -69,6 +69,16 @@ fn reservation(
     }
 }
 
+pub(in crate::apply::network) fn web_reserves_address(
+    reader: &impl Reader,
+    node_id: Uuid,
+    address: IpAddr,
+) -> StorageResult<bool> {
+    // A prior incarnation can still hold a reservation and a serving grant.
+    Ok(reservation(reader, node_id)?
+        .is_some_and(|(_, listeners)| listeners.addresses.contains(&address)))
+}
+
 pub(in crate::apply::network) fn listener_count(
     reader: &impl Reader,
     node: NodeActor,

@@ -529,6 +529,7 @@ pub(in crate::apply::network) fn tcp_uses_address(
     reader: &impl Reader,
     node: NodeActor,
     address: IpAddr,
+    unexpired_at: Option<Timestamp>,
 ) -> StorageResult<bool> {
     for route in routes(
         reader,
@@ -537,7 +538,11 @@ pub(in crate::apply::network) fn tcp_uses_address(
     )? {
         let publication = claim(reader, route)?.ok_or(StoreError::Corrupt)?;
         if publication.attachments.iter().any(|binding| {
-            binding.node == node && !binding.withdrawn && binding.addresses.contains(&address)
+            binding.node == node
+                && !binding.withdrawn
+                && binding.addresses.contains(&address)
+                && unexpired_at
+                    .is_none_or(|at| binding.grant_deadline.is_some_and(|deadline| at < deadline))
         }) {
             return Ok(true);
         }

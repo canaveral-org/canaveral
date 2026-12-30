@@ -1586,6 +1586,9 @@ struct RuleCommand {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 enum EncodedCommand {
+    FenceRemovedIngress {
+        fence_removed_ingress: RuleCommand,
+    },
     PausedSettings {
         paused_settings: RuleCommand,
     },
@@ -1733,6 +1736,13 @@ impl From<EncodedCommand> for Prepared {
                 command: Box::new(service_clients.command),
                 forwarded_by: service_clients.forwarded_by,
                 rules: CommandRules::ServiceClients,
+            },
+            EncodedCommand::FenceRemovedIngress {
+                fence_removed_ingress,
+            } => Self::Command {
+                command: Box::new(fence_removed_ingress.command),
+                forwarded_by: fence_removed_ingress.forwarded_by,
+                rules: CommandRules::FenceRemovedIngress,
             },
             EncodedCommand::PausedSettings { paused_settings } => Self::Command {
                 command: Box::new(paused_settings.command),
@@ -1905,6 +1915,16 @@ impl From<Prepared> for EncodedCommand {
                 rules: CommandRules::ServiceClients,
             } => Self::ServiceClients {
                 service_clients: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::FenceRemovedIngress,
+            } => Self::FenceRemovedIngress {
+                fence_removed_ingress: RuleCommand {
                     forwarded_by,
                     command: *command,
                 },

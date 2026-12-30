@@ -6138,7 +6138,7 @@ Messages: to the API none, from the API none.
 
 ### `moveHostnameAddress`
 
-Move a dedicated HTTPS address after source exclusion
+Move a hostname and its HTTPS address after source removal
 
 `PUT /organisations/{organisationId}/projects/{projectId}/routes/{resourceId}/hostname/address-move`
 

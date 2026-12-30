@@ -18521,14 +18521,16 @@ paths:
         $ref: '#/components/schemas/Id'
     put:
       description: |
-        First confirm the source is gone by removing or fencing it. Canaveral
-        can transfer its address, shared ports 80 and 443, and hostname binding
-        once the source listener grant expires. The same
-        hostname and certificate are retained. The source reservation must
-        serve only this hostname at the specified address. The replacement
-        must have no shared web listener reservation. Assign and announce
-        the address on the replacement through your network and keep it out of
-        the source's boot configuration.
+        Remove the source node to confirm it is gone. Canaveral transfers the
+        address and shared ports 80 and 443 after the source's listener grants
+        for the address expire. The hostname and certificate are retained.
+        The source reservation must cover a single address. The replacement
+        can already allow the address and can have the same reservation.
+        Repeat the move for each hostname that shares the address, using the
+        same replacement. TCP routes can be published on the replacement
+        after their old grants expire.
+        Assign and announce the address through your network and keep it out
+        of the source's boot configuration.
       operationId: moveHostnameAddress
       parameters:
       - $ref: '#/components/parameters/IfMatch'
@@ -18573,7 +18575,7 @@ paths:
       security:
       - sessionCookie: []
       - sessionBearer: []
-      summary: Move a dedicated HTTPS address after source exclusion
+      summary: Move a hostname and its HTTPS address after source removal
       x-authorization:
       - action: configure_ingress
         actors:

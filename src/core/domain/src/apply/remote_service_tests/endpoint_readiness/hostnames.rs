@@ -227,7 +227,7 @@ fn hostname_address_moves_only_after_confirmation_and_the_last_grant() {
     named.certify();
     let before = named.refresh(None);
     assert_eq!(before.hostname_https[0].addresses, [address]);
-    let certificate = before.hostname_https[0].certificate.clone();
+    let certificate = before.hostname_https[0].certificate;
     assert_eq!(
         propose(
             &mut named.published,
@@ -287,6 +287,15 @@ fn hostname_address_moves_only_after_confirmation_and_the_last_grant() {
         propose(&mut named.published, operator, expected, moving.clone()),
         Applied::Rejected(ErrorCode::IngressWithdrawalPending)
     );
+    assert_eq!(
+        propose(
+            &mut named.published,
+            operator,
+            Some(named.generation + 1),
+            moving.clone()
+        ),
+        Applied::Rejected(ErrorCode::VersionConflict)
+    );
     named
         .published
         .tick(before.grant_deadline - named.published.now());
@@ -305,7 +314,7 @@ fn hostname_address_moves_only_after_confirmation_and_the_last_grant() {
         .published
         .tx
         .put(
-            RecordKey::IngressAddresses(SECOND),
+            RecordKey::IngressAddresses(CONTROL),
             Record::IngressAddresses(vec![address]),
         )
         .unwrap();
@@ -316,7 +325,7 @@ fn hostname_address_moves_only_after_confirmation_and_the_last_grant() {
     named
         .published
         .tx
-        .put(RecordKey::IngressAddresses(SECOND), Record::Pruned)
+        .put(RecordKey::IngressAddresses(CONTROL), Record::Pruned)
         .unwrap();
     assert_eq!(
         propose(&mut named.published, operator, expected, moving.clone()),
@@ -331,6 +340,14 @@ fn hostname_address_moves_only_after_confirmation_and_the_last_grant() {
             Record::ExecutionRevision(live_until),
         )
         .unwrap();
+    named
+        .published
+        .tx
+        .put(
+            RecordKey::IngressAddresses(SECOND),
+            Record::IngressAddresses(vec![address]),
+        )
+        .unwrap();
 
     assert_eq!(
         propose(&mut named.published, operator, expected, moving.clone()),
@@ -340,11 +357,15 @@ fn hostname_address_moves_only_after_confirmation_and_the_last_grant() {
     let after = named.published.tx.get(&claim_key).unwrap();
     assert_eq!(named.status().nodes, [SECOND.node_id]);
     assert_eq!(named.status().generation, named.generation);
+    let mut down = replacement.clone();
+    down.cluster.state = NodeState::Removed;
+    put_node(&mut named.published.tx, down);
     assert_eq!(
         propose(&mut named.published, operator, expected, moving),
         Applied::Empty
     );
     assert_eq!(named.published.tx.get(&claim_key).unwrap(), after);
+    put_node(&mut named.published.tx, replacement.clone());
 
     let refresh = |published: &mut Published, node, revision| {
         let applied = propose(
@@ -382,6 +403,383 @@ fn hostname_address_moves_only_after_confirmation_and_the_last_grant() {
     assert!(returned.hostname_https.is_empty());
     assert!(returned.hostname_http.is_empty());
     assert!(returned.hostname_upstreams.is_empty());
+}
+
+#[test]
+fn hostname_address_moves_two_projects_and_retires_the_removed_sources_tcp_route() {
+    let mut named = named(None);
+    let (_, operator) = fixture();
+    named.certify();
+    let projection = named.refresh(None);
+    assert!(!projection.publications.is_empty());
+    let address = ADDRESS.parse().unwrap();
+    let first = named.route;
+    let other_project = ProjectScope {
+        project_id: id(3_100),
+        ..first.collection.project().unwrap()
+    };
+    let second = object(other_project, PermanentKind::Route, 10_801);
+    let mut other = hostname_claim(&named.published, first);
+    other.route = second;
+    other.hostname = "other.example.com".into();
+    other.generation += 1;
+    other.nodes[0].attachment = None;
+    let last_grant = projection.grant_deadline;
+    other.nodes[0].grant_deadline = Some(last_grant + 1);
+    let mut current = vec![first, second];
+    current.sort_unstable();
+    for (key, value) in [
+        (
+            RecordKey::HostnameOwner(other.hostname.clone()),
+            Record::PermanentObject(second),
+        ),
+        (
+            RecordKey::HostnameClaim(second),
+            Record::HostnameClaim(Box::new(other.clone())),
+        ),
+        (
+            RecordKey::NodeHostnameRoutes(HOST),
+            Record::IngressRoutes(current),
+        ),
+        (RecordKey::NodeHostnames(HOST), Record::ExecutionRevision(2)),
+        (RecordKey::SharedWebPort(80), Record::ExecutionRevision(1)),
+        (RecordKey::SharedWebPort(443), Record::ExecutionRevision(1)),
+        (
+            RecordKey::IngressSequence,
+            Record::ExecutionRevision(other.generation),
+        ),
+    ] {
+        named.published.tx.put(key, value).unwrap();
+    }
+
+    let tcp = named.published.route;
+    let tcp_key = RecordKey::IngressClaim(tcp);
+    let Some(Record::IngressClaim(mut tcp_claim)) = named.published.tx.get(&tcp_key).unwrap()
+    else {
+        panic!("TCP claim missing");
+    };
+    tcp_claim.attachments[0].grant_deadline = Some(last_grant + 2);
+    named
+        .published
+        .tx
+        .put(tcp_key.clone(), Record::IngressClaim(tcp_claim.clone()))
+        .unwrap();
+    let tcp_generation = named.published.generation;
+    let move_to_second = |route| Mutation::MoveHostnameAddress {
+        route,
+        source_node_id: HOST.node_id,
+        target_node_id: SECOND.node_id,
+        address,
+    };
+
+    let mut previous = named.published.fork();
+    let version = fixture_node(&previous.tx, HOST).version;
+    let mut removal = command(
+        operator,
+        previous.next(),
+        Some(version),
+        Mutation::RemoveNode {
+            node: HOST,
+            force: true,
+        },
+    );
+    removal.at = previous.now();
+    assert_eq!(
+        apply_under(
+            &mut previous.tx,
+            Command::V2(removal),
+            CommandRules::PausedSettings
+        )
+        .unwrap(),
+        Outcome::V1(Applied::Empty)
+    );
+    previous.tick(last_grant + 2 - previous.now());
+    assert!(previous.tx.get(&tcp_key).unwrap().is_some());
+    ready_replacement(&mut previous);
+    assert_eq!(
+        propose(
+            &mut previous,
+            operator,
+            Some(named.generation),
+            move_to_second(first)
+        ),
+        Applied::Empty
+    );
+    previous.tick(1);
+    assert_eq!(previous.tx.get(&tcp_key).unwrap(), None);
+
+    remove_address_source(&mut named.published, operator);
+    let owner = named.published.owner;
+    assert_eq!(
+        propose(
+            &mut named.published,
+            owner,
+            Some(tcp_generation),
+            Mutation::WithdrawIngress { route: tcp }
+        ),
+        Applied::Empty
+    );
+    assert!(named.published.tx.get(&tcp_key).unwrap().is_some());
+    named.published.tick(last_grant - named.published.now());
+    for _ in 0..2 {
+        ready_replacement(&mut named.published);
+        assert_eq!(
+            propose(
+                &mut named.published,
+                operator,
+                Some(named.generation),
+                move_to_second(first)
+            ),
+            Applied::Rejected(ErrorCode::IngressWithdrawalPending)
+        );
+        named.published.tick(1);
+    }
+    assert_eq!(named.published.tx.get(&tcp_key).unwrap(), None);
+    assert_eq!(
+        named
+            .published
+            .tx
+            .get(&RecordKey::IngressPort(ROUTE_PORT))
+            .unwrap(),
+        None
+    );
+
+    // Independent third-host conflicts. In both cases the third allowlist
+    // lacks the address, so it cannot hide a bypass of either claim check.
+    let prior = NodeActor {
+        node_id: id(3_102),
+        incarnation: 1,
+    };
+    let third = NodeActor {
+        incarnation: 2,
+        ..prior
+    };
+    let mut third_node = node(third, false);
+    third_node.cluster.incarnation = third.incarnation;
+    put_node(&mut named.published.tx, third_node);
+    let third_reservation = RecordKey::SharedWebListeners(third.node_id);
+    named
+        .published
+        .tx
+        .put(
+            third_reservation.clone(),
+            Record::SharedWebListeners(
+                prior,
+                SharedWebListeners {
+                    addresses: vec![address],
+                    ports: vec![80, 443],
+                },
+            ),
+        )
+        .unwrap();
+    assert_eq!(
+        propose(
+            &mut named.published,
+            operator,
+            Some(named.generation),
+            move_to_second(first)
+        ),
+        Applied::Rejected(ErrorCode::HostnameAddressInUse)
+    );
+    named
+        .published
+        .tx
+        .put(third_reservation, Record::Pruned)
+        .unwrap();
+
+    let foreign_project = ProjectScope {
+        organisation_id: id(3_101),
+        ..other_project
+    };
+    let foreign_tcp = object(foreign_project, PermanentKind::Route, 10_802);
+    let foreign_key = RecordKey::IngressClaim(foreign_tcp);
+    let third_tcp = RecordKey::IngressNode(third);
+    tcp_claim.route = foreign_tcp;
+    tcp_claim.attachments[0].node = third;
+    named
+        .published
+        .tx
+        .put(foreign_key.clone(), Record::IngressClaim(tcp_claim))
+        .unwrap();
+    named
+        .published
+        .tx
+        .put(third_tcp.clone(), Record::IngressRoutes(vec![foreign_tcp]))
+        .unwrap();
+    assert_eq!(
+        propose(
+            &mut named.published,
+            operator,
+            Some(named.generation),
+            move_to_second(first)
+        ),
+        Applied::Rejected(ErrorCode::HostnameAddressInUse)
+    );
+    named.published.tx.put(third_tcp, Record::Pruned).unwrap();
+    named.published.tx.put(foreign_key, Record::Pruned).unwrap();
+
+    for (route, generation) in [(first, named.generation), (second, other.generation)] {
+        assert_eq!(
+            propose(
+                &mut named.published,
+                operator,
+                Some(generation),
+                move_to_second(route)
+            ),
+            Applied::Empty
+        );
+        let claim = hostname_claim(&named.published, route);
+        assert_eq!(claim.nodes.len(), 1);
+        assert_eq!(claim.nodes[0].node, SECOND);
+        assert_eq!(claim.generation, generation);
+    }
+    assert_eq!(
+        named
+            .published
+            .tx
+            .get(&RecordKey::SharedWebListeners(HOST.node_id))
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        named
+            .published
+            .tx
+            .get(&RecordKey::SharedWebPort(443))
+            .unwrap(),
+        Some(Record::ExecutionRevision(1))
+    );
+    assert!(matches!(
+        propose(
+            &mut named.published,
+            owner,
+            None,
+            Mutation::PublishIngress {
+                route: tcp,
+                route_generation: 1,
+                binds: vec![IngressBind {
+                    node_id: SECOND.node_id,
+                    addresses: vec![address]
+                }],
+            }
+        ),
+        Applied::IngressStatus(_)
+    ));
+}
+
+fn hostname_claim(published: &Published, route: Object) -> HostnameClaim {
+    let Some(Record::HostnameClaim(claim)) =
+        published.tx.get(&RecordKey::HostnameClaim(route)).unwrap()
+    else {
+        panic!("expected hostname claim");
+    };
+    *claim
+}
+
+fn remove_address_source(published: &mut Published, operator: Actor) {
+    let old = fixture_node(&published.tx, HOST);
+    assert_eq!(
+        propose(
+            published,
+            operator,
+            Some(old.version),
+            Mutation::RemoveNode {
+                node: HOST,
+                force: true
+            }
+        ),
+        Applied::Empty
+    );
+}
+
+fn ready_replacement(published: &mut Published) {
+    let mut replacement = fixture_node(&published.tx, SECOND);
+    replacement.cluster.roles.host.insert(HostRole::Ingress);
+    put_node(&mut published.tx, replacement);
+    let until = published.now() + 5;
+    published
+        .tx
+        .put(
+            RecordKey::IngressPlatform(SECOND),
+            Record::ExecutionRevision(until),
+        )
+        .unwrap();
+}
+
+#[test]
+fn hostname_address_waits_for_a_recent_renewal_and_preserves_a_stalled_attempt() {
+    use canaveral_domain_network::HOSTNAME_CHALLENGE_WAIT_SECONDS;
+
+    let mut named = named(None);
+    let (_, operator) = fixture();
+    named.certify();
+    let route = named.route;
+    let generation = named.generation;
+    let address = ADDRESS.parse().unwrap();
+    let attempt = id(3_120);
+    let at = named.published.now();
+    let order_key = RecordKey::HostnameOrder(route, generation);
+    let renewal = HostnameOrder {
+        attempt_id: attempt,
+        revision: 2,
+        state: HostnameOrderState::Creating,
+        started_at: at,
+        authority_order: None,
+        challenge_deadline: None,
+        challenge: None,
+        pending_key: None,
+        failure: None,
+        retry_at: Some(at + HOSTNAME_ORDER_RETRY_SECONDS),
+    };
+    let mut claim = hostname_claim(&named.published, route);
+    claim.order_attempt = Some(attempt);
+    named
+        .published
+        .tx
+        .put(
+            RecordKey::HostnameClaim(route),
+            Record::HostnameClaim(Box::new(claim)),
+        )
+        .unwrap();
+    named
+        .published
+        .tx
+        .put(
+            order_key.clone(),
+            Record::HostnameOrder(Box::new(renewal.clone())),
+        )
+        .unwrap();
+    remove_address_source(&mut named.published, operator);
+    named.published.tick(HOSTNAME_CHALLENGE_WAIT_SECONDS - 1);
+    ready_replacement(&mut named.published);
+    let moving = Mutation::MoveHostnameAddress {
+        route,
+        source_node_id: HOST.node_id,
+        target_node_id: SECOND.node_id,
+        address,
+    };
+    assert_eq!(
+        propose(
+            &mut named.published,
+            operator,
+            Some(generation),
+            moving.clone()
+        ),
+        Applied::Rejected(ErrorCode::HostnameOrderPending)
+    );
+    named.published.tick(1);
+    assert_eq!(
+        propose(&mut named.published, operator, Some(generation), moving),
+        Applied::Empty
+    );
+    assert_eq!(
+        hostname_claim(&named.published, route).order_attempt,
+        Some(attempt)
+    );
+    assert_eq!(
+        named.published.tx.get(&order_key).unwrap(),
+        Some(Record::HostnameOrder(Box::new(renewal)))
+    );
 }
 
 #[test]

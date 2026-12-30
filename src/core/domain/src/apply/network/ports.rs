@@ -181,9 +181,9 @@ pub(in crate::apply::network) fn find_ingress_host(
     )
 }
 
-pub(in crate::apply::network) fn another_host_allows_address(
+pub(in crate::apply::network) fn another_host_uses_address(
     reader: &impl Reader,
-    source: NodeActor,
+    moving: [NodeActor; 2],
     address: std::net::IpAddr,
 ) -> StorageResult<bool> {
     const PAGE: usize = 128;
@@ -195,7 +195,11 @@ pub(in crate::apply::network) fn another_host_allows_address(
                 return Err(StoreError::Corrupt);
             };
             let node = actor(node);
-            if node != source && ingress::addresses(reader, node)?.contains(&address) {
+            if !moving.contains(&node)
+                && (ingress::addresses(reader, node)?.contains(&address)
+                    || super::hostname::web_reserves_address(reader, node.node_id, address)?
+                    || ingress::tcp_uses_address(reader, node, address, None)?)
+            {
                 return Ok(true);
             }
         }

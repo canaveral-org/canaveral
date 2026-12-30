@@ -268,6 +268,38 @@ pub(super) fn cancel(
     Ok(())
 }
 
+pub(super) fn move_address(
+    reader: &impl Reader,
+    plan: &mut Plan,
+    claim: &HostnameClaim,
+    source: NodeActor,
+    target: NodeActor,
+    at: Timestamp,
+) -> Decision<()> {
+    let Some(attempt) = claim.order_attempt else {
+        return Ok(());
+    };
+    let mut order = current(reader, claim, attempt)?;
+    if at
+        < order
+            .started_at
+            .saturating_add(HOSTNAME_CHALLENGE_WAIT_SECONDS)
+    {
+        return Err(ErrorCode::HostnameOrderPending.into());
+    }
+    // Keep the exact attempt and locator after the brief wait, even if the
+    // authority is unreachable. The replacement needs its own challenge grant.
+    if let Some(challenge) = &mut order.challenge {
+        challenge.grants.retain(|grant| grant.node != source);
+        challenge::index_node(reader, plan, claim.route, source, false)?;
+        if !claim.nodes.iter().any(|binding| binding.node == target) {
+            challenge::index_node(reader, plan, claim.route, target, true)?;
+        }
+        save(plan, claim, order);
+    }
+    Ok(())
+}
+
 pub(super) fn update(
     reader: &impl Reader,
     plan: &mut Plan,

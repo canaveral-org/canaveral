@@ -20188,6 +20188,8 @@ coverage:
       - job: core/foundation-store
         tests:
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::hostnames::hostname_address_moves_only_after_confirmation_and_the_last_grant
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::hostnames::hostname_address_moves_two_projects_and_retires_the_removed_sources_tcp_route
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::hostnames::hostname_address_waits_for_a_recent_renewal_and_preserves_a_stalled_attempt
           - canaveral_store::tests::replay::address_move_upgrade_reseals_a_compacted_schema_96_store
           - canaveral_store::replication::tests::tls_processes::obsolete_alpn_is_refused_as_a_version_mismatch
   - capabilities:
