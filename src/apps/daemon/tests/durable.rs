@@ -2970,25 +2970,33 @@ async fn grow_three_daemons(mixed: bool) {
     finalize(live.clone(), op, expected.clone(), !mixed).await;
     if mixed {
         let write = |address: SocketAddr| {
-            let (organisation, member) = (Uuid::new_v4(), Uuid::new_v4());
-            client
-                .put(format!(
-                    "http://{address}/api/v1/organisations/{organisation}"
-                ))
-                .bearer_auth(token)
-                .header("Operation-Id", Uuid::new_v4().to_string())
-                .json(
-                    &json!({"name":"During a renewal rollout","firstOwnerId":member,"setup":null}),
-                )
-                .send()
+            let client = &client;
+            async move {
+                let (organisation, member) = (Uuid::new_v4(), Uuid::new_v4());
+                let operation = Uuid::new_v4().to_string();
+                timeout(TIMEOUT, async {
+                    loop {
+                        let response = client
+                            .put(format!("http://{address}/api/v1/organisations/{organisation}"))
+                            .bearer_auth(token)
+                            .header("Operation-Id", &operation)
+                            .json(&json!({"name":"During a renewal rollout","firstOwnerId":member,"setup":null}))
+                            .send()
+                            .await
+                            .unwrap();
+                        let status = response.status();
+                        if status == 201 {
+                            break;
+                        }
+                        // A voter can still be applying the final configuration.
+                        // A stuck joint transition never makes this write succeed.
+                        assert_eq!(status, 503, "{}", response.text().await.unwrap());
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                    }
+                }).await.expect("control did not accept a write during the renewal rollout");
+            }
         };
-        let committed = write(leader.address).await.unwrap();
-        assert_eq!(
-            committed.status(),
-            201,
-            "{}",
-            committed.text().await.unwrap()
-        );
+        write(leader.address).await;
         timeout(TIMEOUT, async {
             loop {
                 if control.local_status().await["containerPlacement"]["reason"]
@@ -3087,13 +3095,7 @@ async fn grow_three_daemons(mixed: bool) {
                 ))
                 .await;
                 let status = control_set(live[0]).await;
-                let committed = write(live[0]).await.unwrap();
-                assert_eq!(
-                    committed.status(),
-                    201,
-                    "{}",
-                    committed.text().await.unwrap()
-                );
+                write(live[0]).await;
 
                 timeout(TIMEOUT, async {
                     loop {
@@ -3163,13 +3165,7 @@ async fn grow_three_daemons(mixed: bool) {
                         .await;
                         assert_eq!(prepared.status(), 200, "{}", prepared.text().await.unwrap());
                         finalize(live.clone(), op, expected, false).await;
-                        let committed = write(live[0]).await.unwrap();
-                        assert_eq!(
-                            committed.status(),
-                            201,
-                            "{}",
-                            committed.text().await.unwrap()
-                        );
+                        write(live[0]).await;
                     }
                 }
             }
