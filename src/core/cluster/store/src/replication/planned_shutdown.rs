@@ -903,13 +903,12 @@ impl SqliteStore {
     pub async fn applied_maintenance(&self) -> StorageResult<AppliedMaintenance> {
         let marker = self.marker();
         self.database
-            .run(move |handle| {
-                let tx = handle.connection.transaction().map_err(sql_error)?;
-                let membership: Option<Membership> = raft_state(&tx, MEMBERSHIP)?;
-                let applied = raft::last_applied(&tx)?;
-                let state = super::control_state(&tx)?;
+            .read_connection(move |tx| {
+                let membership: Option<Membership> = raft_state(tx, MEMBERSHIP)?;
+                let applied = raft::last_applied(tx)?;
+                let state = super::control_state(tx)?;
                 let rows = Rows::new(
-                    &tx,
+                    tx,
                     #[cfg(test)]
                     None,
                 );
@@ -940,7 +939,7 @@ impl SqliteStore {
                     }
                     Ok(true)
                 })?;
-                let in_flight = in_flight_placements(&tx, &admitted)?;
+                let in_flight = in_flight_placements(tx, &admitted)?;
                 Ok(AppliedMaintenance {
                     marker,
                     applied: applied.as_ref().map(LogPosition::from_log_id),

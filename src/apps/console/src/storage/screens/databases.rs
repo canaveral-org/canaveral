@@ -560,7 +560,7 @@ impl DatabasesScreen {
                 loading: words::SERVICES_LOADING,
                 empty: vec![words::NO_SERVICE.into()],
             },
-            move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
+            move |_, _, cx| reload.update(cx, |live, cx| live.try_again(cx)),
             |_| div().into_any_element(),
             cx,
         )
@@ -634,7 +634,7 @@ impl DatabasesScreen {
                 loading: words::LOADING,
                 empty: vec![words::DATABASE_GONE.into()],
             },
-            move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
+            move |_, _, cx| reload.update(cx, |live, cx| live.try_again(cx)),
             |databases| {
                 let Some(database) = databases.iter().find(|database| database.id == id) else {
                     return kit::paragraphs("database-gone", vec![words::DATABASE_GONE.into()], cx)
@@ -691,7 +691,7 @@ impl DatabasesScreen {
                 loading: words::LOADING,
                 empty: Vec::new(),
             },
-            move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
+            move |_, _, cx| reload.update(cx, |live, cx| live.try_again(cx)),
             |databases| {
                 let cards: Vec<_> = databases
                     .iter()
@@ -732,7 +732,7 @@ impl DatabasesScreen {
                 loading: volume_words::LOADING,
                 empty: Vec::new(),
             },
-            move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
+            move |_, _, cx| reload.update(cx, |live, cx| live.try_again(cx)),
             |volumes| {
                 let nodes = nodes.map(Vec::as_slice).unwrap_or_default();
                 let cards = volume_rows(volumes, services.as_deref(), nodes)

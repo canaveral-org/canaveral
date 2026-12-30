@@ -505,7 +505,7 @@ impl ProjectScreen {
                 loading: words::PROJECT_LOADING,
                 empty: Vec::new(),
             },
-            move |_, _, cx| project.update(cx, |live, cx| live.reload(cx)),
+            move |_, _, cx| project.update(cx, |live, cx| live.try_again(cx)),
             |project| {
                 let made = text::made(project.created_at);
                 let about = vec![
@@ -560,7 +560,7 @@ impl ProjectScreen {
                 loading: words::GRANTS_LOADING,
                 empty: vec![words::GRANTS_EMPTY.into()],
             },
-            move |_, _, cx| members.update(cx, |live, cx| live.reload(cx)),
+            move |_, _, cx| members.update(cx, |live, cx| live.try_again(cx)),
             |members| {
                 let cards = members
                     .iter()
@@ -619,7 +619,7 @@ impl ProjectScreen {
                 loading: words::CANDIDATES_LOADING,
                 empty: vec![words::CANDIDATES_EMPTY.into()],
             },
-            move |_, _, cx| candidates.update(cx, |live, cx| live.reload(cx)),
+            move |_, _, cx| candidates.update(cx, |live, cx| live.try_again(cx)),
             |_| {
                 kit::paragraphs("nobody-left", vec![words::CANDIDATES_EMPTY.into()], cx)
                     .into_any_element()
@@ -655,7 +655,7 @@ impl ProjectScreen {
                 loading: words::ROLE_HISTORY_LOADING,
                 empty: vec![words::ROLE_HISTORY_EMPTY.into()],
             },
-            move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
+            move |_, _, cx| reload.update(cx, |live, cx| live.try_again(cx)),
             |changes| {
                 let rows = changes
                     .iter()
@@ -682,7 +682,7 @@ impl ProjectScreen {
                 loading: words::KEYS_LOADING,
                 empty: vec![words::KEYS_EMPTY.into()],
             },
-            move |_, _, cx| keys.update(cx, |live, cx| live.reload(cx)),
+            move |_, _, cx| keys.update(cx, |live, cx| live.try_again(cx)),
             |keys| {
                 let cards = keys.iter().map(|key| self.key_card(key, cx)).collect();
                 kit::items("keys", words::KEYS_LIST, cards, cx).into_any_element()
@@ -723,7 +723,7 @@ impl ProjectScreen {
                     loading: words::KEY_LOADING,
                     empty: Vec::new(),
                 },
-                move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
+                move |_, _, cx| reload.update(cx, |live, cx| live.try_again(cx)),
                 |key| {
                     let details = vec![
                         // The top of the card has no room for a long one.

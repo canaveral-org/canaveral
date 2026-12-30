@@ -165,7 +165,7 @@ impl QueueScreen {
                 loading: words::QUEUE_LOADING,
                 empty: Vec::new(),
             },
-            move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
+            move |_, _, cx| reload.update(cx, |live, cx| live.try_again(cx)),
             |queue| {
                 kit::paragraphs("waiting", vec![words::waiting(queue.waiting)], cx)
                     .into_any_element()
@@ -186,7 +186,7 @@ impl QueueScreen {
                 loading: words::LOADING,
                 empty: vec![words::EMPTY.into(), words::EMPTY_THEN.into()],
             },
-            move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
+            move |_, _, cx| reload.update(cx, |live, cx| live.try_again(cx)),
             |requests| {
                 let (over, open): (Vec<_>, Vec<_>) =
                     requests.iter().partition(|request| words::is_over(request));
@@ -257,7 +257,7 @@ impl QueueScreen {
                     loading: words::POLICY_LOADING,
                     empty: Vec::new(),
                 },
-                move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
+                move |_, _, cx| reload.update(cx, |live, cx| live.try_again(cx)),
                 |policy| limits(policy, is_project.then_some(requests), cx),
                 cx,
             )

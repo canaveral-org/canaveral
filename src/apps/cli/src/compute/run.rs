@@ -103,29 +103,33 @@ impl Run {
                 request.submit(&self).await?;
                 taken.set(true);
                 request.execute(&self).await
-            } => ran.map_err(|failure| match failure {
-                // The advice to repeat a change by its ID does not fit here.
-                Failure::Uncertain { refusal, .. } => {
-                    refusal.map_or(Failure::Network, |refusal| Failure::Api(*refusal))
-                }
-                failure => failure,
-            }),
+            } => ran,
         };
         // Control may have the request, unless it answered with a refusal.
         let refused = |failure: &Failure| match failure {
-            Failure::Network | Failure::Command(_) => false,
+            Failure::Network | Failure::Command(_) | Failure::Uncertain { .. } => false,
             Failure::Api(refusal) => refusal.status < 500 && refusal.status != 408,
             _ => true,
         };
         if taken.get() || !ran.as_ref().is_err_and(refused) {
             if let Err(failure) = request.give_back(taken.get(), &mut stops).await {
                 say!(
-                    "Request {id} was not confirmed gone ({failure}). See what became of it with: canaveral environment --organisation {organisation} --project {project} show {id}",
+                    "Request {id} may still exist ({failure}). Check its state and generation on the same cluster:\n    \
+                     canaveral --output json environment --organisation {organisation} --project {project} show {id}\n\
+                     If it is waiting, cancel it:\n    \
+                     canaveral environment --organisation {organisation} --project {project} cancel {id} --generation <generation>\n\
+                     For a granted lease, use release instead of cancel.",
                     id = request.id
                 );
             }
         }
-        match ran? {
+        // The advice to repeat a change by its ID does not fit this command.
+        match ran.map_err(|failure| match failure {
+            Failure::Uncertain { refusal, .. } => {
+                refusal.map_or(Failure::Network, |refusal| Failure::Api(*refusal))
+            }
+            failure => failure,
+        })? {
             0 => Ok(()),
             code => Err(Failure::Command(code)),
         }
@@ -527,7 +531,10 @@ mod tests {
     #[tokio::test]
     async fn a_request_whose_answer_was_lost_is_withdrawn() {
         let fake = FakeApi::new();
-        fake.reply("submitEphemeral", FakeResponse::problem(503, "unavailable"));
+        fake.reply(
+            "submitEphemeral",
+            FakeResponse::problem(503, "unavailable").header("retry-after", "60"),
+        );
         // The first read comes too early to find it.
         fake.reply("getEphemeral", FakeResponse::problem(404, "not_found"));
         reply(&fake, "getEphemeral", "waiting");
@@ -547,6 +554,38 @@ mod tests {
         let requests = fake.requests();
         assert!(requests[0].body.get("priority").is_none());
         assert!(requests[0].body.get("level").is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_refusal_after_an_unconfirmed_submit_still_withdraws_the_request() {
+        for (status, code) in [
+            (429, "rate_limited"),
+            (403, "permission_denied"),
+            (401, "unauthenticated"),
+        ] {
+            let fake = FakeApi::new();
+            fake.reply("submitEphemeral", FakeResponse::problem(503, "unavailable"));
+            fake.reply("submitEphemeral", FakeResponse::problem(status, code));
+            reply(&fake, "getEphemeral", "waiting");
+            reply(&fake, "cancelEphemeral", "cancelled");
+            reply(&fake, "getEphemeral", "cancelled");
+
+            let failure = run(&fake, &[]).await.unwrap_err();
+            assert_eq!(failure.json()["code"], code);
+            assert_eq!(
+                sent(&fake),
+                [
+                    "submitEphemeral",
+                    "submitEphemeral",
+                    "getEphemeral",
+                    "cancelEphemeral",
+                    "getEphemeral"
+                ]
+            );
+            let requests = fake.requests();
+            assert_eq!(requests[0], requests[1]);
+            assert_eq!(requests[2].path, requests[0].path);
+        }
     }
 
     #[tokio::test]
@@ -636,7 +675,10 @@ mod tests {
         let fake = FakeApi::new();
         reply(&fake, "submitEphemeral", "waiting");
         reply(&fake, "getEphemeral", "admitted");
-        fake.reply("getEphemeral", FakeResponse::problem(503, "unavailable"));
+        fake.reply(
+            "getEphemeral",
+            FakeResponse::problem(503, "unavailable").header("retry-after", "60"),
+        );
         reply(&fake, "getEphemeral", "preemption_notice");
         reply(&fake, "releaseEphemeral", "released");
         reply(&fake, "getEphemeral", "released");
@@ -661,7 +703,10 @@ mod tests {
         reply(&fake, "submitEphemeral", "waiting");
         reply(&fake, "getEphemeral", "admitted");
         // The second one comes before control could be asked.
-        fake.reply("getEphemeral", FakeResponse::problem(503, "unavailable"));
+        fake.reply(
+            "getEphemeral",
+            FakeResponse::problem(503, "unavailable").header("retry-after", "60"),
+        );
         reply(&fake, "getEphemeral", "admitted");
         reply(&fake, "releaseEphemeral", "released");
         reply(&fake, "getEphemeral", "destroyed");

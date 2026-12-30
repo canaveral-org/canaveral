@@ -123,28 +123,30 @@ settled_revision() {
 }
 roster=$(retry 60 settled_revision </dev/null)
 note 'three control voters'
-renewal_ready() {
-  "$CVL_SSH" "$1" sudo -n cat /run/canaveral-core/status.json </dev/null |
-    jq -e --argjson expected "$roster" '
-      .raftLeader.status == "known" and
-      .renewalRosterPin.revision == $expected and
-      .renewalRosterPin.membershipChanged == false' >/dev/null
-}
-# The initial single-voter roster must never be pinned. At this point no
-# workloads exist, and two voters can keep quorum during each restart.
-for slot in 2 3 1; do
-  address=${nodes[slot-1]}
-  step="enable and verify the settled renewal roster on $address"
-  "$CVL_SSH" "$address" sudo -n bash -euc '
-    dir=/etc/systemd/system/service.d
-    install -d "$dir"
-    printf "[Service]\nEnvironment=CANAVERAL_CORE_ORDINARY_RENEWAL=true\n" >"$dir/80-acceptance-renewal.conf" # Remove the explicit opt-in when #862 lands.
-    systemctl daemon-reload
-    systemctl restart canaveral-core.service
-  ' </dev/null
-  retry 90 renewal_ready "$address" </dev/null
-done
-note 'ordinary renewal pinned on all three voters'
+if [[ ${CVL_CHOICE:-} != J ]]; then
+  renewal_ready() {
+    "$CVL_SSH" "$1" sudo -n cat /run/canaveral-core/status.json </dev/null |
+      jq -e --argjson expected "$roster" '
+        .raftLeader.status == "known" and
+        .renewalRosterPin.revision == $expected and
+        .renewalRosterPin.membershipChanged == false' >/dev/null
+  }
+  # The initial single-voter roster must never be pinned. At this point no
+  # workloads exist, and two voters can keep quorum during each restart.
+  for slot in 2 3 1; do
+    address=${nodes[slot-1]}
+    step="enable and verify the settled renewal roster on $address"
+    "$CVL_SSH" "$address" sudo -n bash -euc '
+      dir=/etc/systemd/system/service.d
+      install -d "$dir"
+      printf "[Service]\nEnvironment=CANAVERAL_CORE_ORDINARY_RENEWAL=true\n" >"$dir/80-acceptance-renewal.conf" # Remove the explicit opt-in when #862 lands.
+      systemctl daemon-reload
+      systemctl restart canaveral-core.service
+    ' </dev/null
+    retry 90 renewal_ready "$address" </dev/null
+  done
+  note 'ordinary renewal pinned on all three voters'
+fi
 
 step='create the acceptance organisation'
 org=$(cli org create acceptance --self-owner | jq -er .organisation.id)

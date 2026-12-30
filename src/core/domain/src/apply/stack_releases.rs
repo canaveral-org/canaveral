@@ -14,6 +14,15 @@ const MAX_PROJECT_STACKS: usize = 64;
 const MAX_PROJECT_SERVICES_SCANNED: usize = 4_096;
 const STABILITY_SECONDS: Timestamp = 10;
 const PROGRESS_WAIT_SECONDS: Timestamp = 10 * 60;
+/// The final check visits services in order, and again when one fails after its
+/// turn. A repeated visit keeps `RENEWALS_SPENT - renewals left` in `ready`, far
+/// above any real count, so it survives a new leader and its proofs add nothing.
+/// There is one renewal per changed service; then all visits share one limit.
+/// So the final check ends within 3 * copies + 2 limits per changed service:
+/// one for its first visit, one per counted proof and one renewal.
+const RENEWALS_SPENT: u16 = u16::MAX;
+/// One readiness proof and the clock ticks at both ends of it.
+const LAST_PROOF_SECONDS: Timestamp = STABILITY_SECONDS + 2 * CLOCK_TICK_CAP as Timestamp;
 
 struct HistoryKey(ProjectScope, Uuid);
 
@@ -1160,27 +1169,22 @@ pub(super) fn prepare(
             let new_epoch = progress.epoch != *epoch;
             if new_epoch {
                 progress.epoch = *epoch;
-                if finishing {
-                    // The new leader starts from the last committed observation.
-                    if let (Some(last), Some(deadline)) =
-                        (progress.progress_at, &mut progress.deadline)
-                    {
-                        *deadline = deadline.saturating_add(target.at.saturating_sub(last));
-                    }
-                } else {
-                    // These steps record progress, not the last observation.
-                    // Start a bounded window at the new leader's first advance.
+                // Ready copies must prove a fresh interval, so their readiness
+                // window restarts. The overall progress limit keeps running:
+                // the cluster clock barely moves without a leader, and without
+                // that limit repeated elections could keep a stuck release alive.
+                if [&progress.waiting, &progress.donor_wait]
+                    .into_iter()
+                    .flatten()
+                    .any(|wait| wait.installed)
+                {
                     progress.deadline = None;
-                    progress.progress_at = None;
                 }
                 for wait in [&mut progress.waiting, &mut progress.donor_wait]
                     .into_iter()
                     .flatten()
                 {
                     wait.settling.clear();
-                    if !finishing {
-                        wait.idle_since = None;
-                    }
                 }
             }
             let release = book.releases.last_mut().ok_or(StoreError::Corrupt)?;
@@ -1217,7 +1221,7 @@ pub(super) fn prepare(
                 Err(error) => return Err(error),
             }
             if finishing || release.result == StackReleaseResult::Installed {
-                target.finish(&mut plan, reader, release, progress, *position, new_epoch)?;
+                target.finish(&mut plan, reader, release, progress, *position)?;
             }
             if let StackReleaseResult::Installing { position } = release.result {
                 if running.cursor.position != position {
@@ -1712,10 +1716,9 @@ impl ReleaseTarget<'_> {
         release: &mut StackRelease,
         progress: &mut StackReleaseProgress,
         position: u16,
-        new_epoch: bool,
     ) -> Decision<()> {
+        let mut checked = None;
         if let Some(name) = progress.finishing.take() {
-            progress.progress_at = Some(self.at);
             let member = release
                 .services
                 .iter()
@@ -1727,7 +1730,7 @@ impl ReleaseTarget<'_> {
                 service(self.project, member.service),
                 member.revision,
             )?;
-            let ready = wait.ready;
+            let (ready, proven) = (wait.ready, wait.proven.clone());
             let result = self.install(
                 plan,
                 reader,
@@ -1737,17 +1740,26 @@ impl ReleaseTarget<'_> {
                 release.created_by.as_ref(),
             );
             if wait.ready > ready {
-                progress.deadline = Some(self.completion_deadline(&version.spec));
-            } else if new_epoch
-                && (0..version.spec.replica_count()).all(|slot| wait.settling.contains_key(&slot))
-            {
-                // Ready copies must prove a fresh interval after the election.
-                let deadline = self.at.saturating_add(STABILITY_SECONDS);
-                progress.deadline = progress.deadline.map(|old| old.max(deadline));
+                progress.progress_at = Some(self.at);
             }
-            let deadline = progress.deadline.ok_or(StoreError::Corrupt)?;
+            if wait.proven != proven {
+                progress.deadline = None;
+            }
+            let since = *progress.progress_at.get_or_insert(self.at);
+            let stalled = limit_reached(self.at, since, Some(wait));
+            let deadline = *progress
+                .deadline
+                .get_or_insert(self.completion_deadline(&version.spec));
             match result {
                 Ok(true) => {
+                    let left = RENEWALS_SPENT - wait.ready;
+                    let renewals = release.changed_services.len() as u16;
+                    checked = if left <= renewals {
+                        Some((usize::MAX, left))
+                    } else {
+                        let index = release.services.iter().position(|row| row.name == name);
+                        index.map(|index| (index, renewals))
+                    };
                     progress.waiting = None;
                     progress.deadline = None;
                     if release.kept_services.contains(&name) {
@@ -1759,7 +1771,7 @@ impl ReleaseTarget<'_> {
                         )?;
                     }
                 }
-                Ok(false) if self.at < deadline => {
+                Ok(false) if self.at < deadline && !stalled => {
                     progress.finishing = Some(name);
                     return Ok(());
                 }
@@ -1780,7 +1792,7 @@ impl ReleaseTarget<'_> {
 
         let view = resources::Overlay::new(reader, &plan.writes);
         let current = live_services(&view, self.project)?;
-        for member in &release.services {
+        for (index, member) in release.services.iter().enumerate() {
             if !release.changed_services.contains(&member.name) {
                 continue;
             }
@@ -1813,15 +1825,19 @@ impl ReleaseTarget<'_> {
                 );
             }
             if !ready_for_release(&view, object, row)? {
+                let left = checked.and_then(|(last, left)| (index <= last).then_some(left));
+                if left != Some(0) {
+                    progress.progress_at = Some(self.at);
+                }
                 progress.finishing = Some(name);
                 progress.waiting = Some(StackReleaseWait {
                     service: row.id,
                     generation: row.generation,
                     installed: true,
+                    ready: left.map_or(0, |left| RENEWALS_SPENT - left.saturating_sub(1)),
                     ..StackReleaseWait::default()
                 });
                 progress.deadline = Some(self.completion_deadline(&row.spec));
-                progress.progress_at = Some(self.at);
                 release.result = StackReleaseResult::Installing { position };
                 return Ok(());
             }
@@ -2597,8 +2613,17 @@ impl ReleaseTarget<'_> {
                 }
                 // A proven stand-in is real progress even before its home
                 // has stopped and the replacement copy returned there.
-                if wait.proven.insert(report.replica, copy.permit) != Some(copy.permit) {
-                    wait.ready = wait.ready.saturating_add(1);
+                // Every copy may prove itself once there and once at home. More
+                // proofs come from copies that keep failing. They cannot use up
+                // the first proof of another copy, so at most 3 * copies count.
+                let copies = value.spec.replica_count();
+                let counted = match wait.proven.insert(report.replica, copy.permit) {
+                    None if report.replica < copies => 3 * copies,
+                    Some(permit) if permit == copy.permit => 0,
+                    _ => 2 * copies,
+                };
+                if wait.ready < counted {
+                    wait.ready += 1;
                     progressed = true;
                 }
             }
@@ -2650,8 +2675,8 @@ impl ReleaseTarget<'_> {
                     wait.idle_since = None;
                 }
             }
-            let since = wait.idle_since.get_or_insert(self.at);
-            if self.at.saturating_sub(*since) >= PROGRESS_WAIT_SECONDS {
+            let since = *wait.idle_since.get_or_insert(self.at);
+            if limit_reached(self.at, since, Some(wait)) {
                 return Err(ErrorCode::ReleaseNoProgress.into());
             }
         }
@@ -2869,8 +2894,19 @@ fn check_progress(
     {
         *progress_at = Some(at);
     }
-    let stalled = at.saturating_sub(*progress_at.get_or_insert(at)) >= PROGRESS_WAIT_SECONDS;
+    let stalled = limit_reached(at, *progress_at.get_or_insert(at), waiting);
     (progressed, stalled)
+}
+
+/// Whether nothing progressed for the whole limit. A ready copy may finish its
+/// proof, in one window that no later election can move.
+fn limit_reached(at: Timestamp, since: Timestamp, waiting: Option<&StackReleaseWait>) -> bool {
+    let proving = waiting.is_some_and(|wait| {
+        let recent = |copy: &StackReadyCopy| at.saturating_sub(copy.since) < STABILITY_SECONDS;
+        wait.settling.values().any(recent)
+    });
+    let last_proof = if proving { LAST_PROOF_SECONDS } else { 0 };
+    at.saturating_sub(since) >= PROGRESS_WAIT_SECONDS + last_proof
 }
 
 fn check_recovery_progress(

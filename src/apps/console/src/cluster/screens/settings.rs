@@ -307,7 +307,7 @@ impl SettingsScreen {
                 loading: words::LOADING,
                 empty: vec![words::EMPTY.into()],
             },
-            move |_, _, cx| live.update(cx, |live, cx| live.reload(cx)),
+            move |_, _, cx| live.update(cx, |live, cx| live.try_again(cx)),
             |_| {
                 let (rows, unknown) = loaded.unwrap_or_default();
                 kit::column("settings-content", kit::Gap::Group)
@@ -348,7 +348,7 @@ impl SettingsScreen {
                 loading: words::HISTORY_LOADING,
                 empty: vec![words::HISTORY_EMPTY.into()],
             },
-            move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
+            move |_, _, cx| reload.update(cx, |live, cx| live.try_again(cx)),
             |changes| {
                 let rows = changes
                     .iter()

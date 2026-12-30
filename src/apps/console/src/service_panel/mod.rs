@@ -381,7 +381,7 @@ impl ServicePanel {
             generation.filter(|new| self.usage.as_ref().is_none_or(|(of, ..)| of != new))
         {
             let (organisation, project, id) = self.place;
-            let usage = live::service_usage(organisation, project, id, cx);
+            let usage = live::service_usage(organisation, project, id, generation, cx);
             let observing = cx.observe(&usage, |this, usage, cx| {
                 let usage = usage.read(cx);
                 if let LiveState::Loaded(used) = usage.state() {

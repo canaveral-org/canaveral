@@ -84,6 +84,22 @@ pub fn grows(volume: &VolumeResource) -> bool {
     changes(volume) && volume.spec.size_bytes + GB <= LARGEST
 }
 
+pub(crate) fn unsettled(volume: &VolumeResource) -> bool {
+    use VolumeCondition::{AllocationPending, DeletionPending, GrowthPending, ProvisionPending};
+    volume.state == VolumeState::Deleting
+        || volume.conditions.iter().any(|condition| {
+            matches!(
+                condition,
+                AllocationPending | ProvisionPending | GrowthPending | DeletionPending
+            )
+        })
+        || volume
+            .observed
+            .as_ref()
+            .and_then(|seen| seen.size_bytes)
+            .is_some_and(|size| size < volume.spec.size_bytes)
+}
+
 /// Whether a volume can be removed here, with everything in it. Not while a
 /// service or a virtual machine names it, which is `used`, and not while its
 /// machine holds it for something, or may still do so.

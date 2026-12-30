@@ -541,7 +541,7 @@ impl Render for DashboardScreen {
                     loading: words::LOADING,
                     empty: vec![words::NO_PROJECT.into(), words::NO_PROJECT_THEN.into()],
                 },
-                move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
+                move |_, _, cx| reload.update(cx, |live, cx| live.try_again(cx)),
                 |projects| self.content(projects, open, cx),
                 cx,
             ))

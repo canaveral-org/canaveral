@@ -263,70 +263,355 @@ fn an_unhealthy_release_stops_within_one_health_window_after_an_election() {
     assert!(now(&cluster) <= elected_at + window + 2);
 }
 
-fn pause_progress(cluster: &mut Cluster) {
-    for _ in 0..121 {
-        cluster.tick(5);
-        cluster.hosts();
+/// Lead the release with a new leader every `term` seconds until it ends.
+fn end_with_repeated_elections(
+    cluster: &mut Cluster,
+    mut current: StackRelease,
+    term: Timestamp,
+    seconds: Timestamp,
+) -> StackRelease {
+    let started = now(cluster);
+    while matches!(current.result, StackReleaseResult::Installing { .. }) {
+        let elapsed = now(cluster) - started;
+        assert!(elapsed < seconds, "elections kept it alive: {current:?}");
+        current = advance(cluster, &current, 2 + elapsed / term);
+        flush(cluster, 4);
+    }
+    current
+}
+
+/// Each term is long enough for a restored copy to prove itself.
+const TERMS: [Timestamp; 3] = [20, 60, 300];
+
+#[test]
+fn repeated_elections_do_not_keep_a_release_that_never_starts_alive() {
+    for term in TERMS {
+        let (mut cluster, base) = fixture(2);
+        let good = install_good(&mut cluster, &base, "good", 41051);
+        let (stuck, _) = release_spec(base, "stuck", false);
+        let began = apply(&mut cluster, stuck, 41052);
+        let waiting = advance(&mut cluster, &began, 1);
+        cluster
+            .launches
+            .insert(live(&cluster, cluster.service()).generation, Launch::Hang);
+        let ended = end_with_repeated_elections(&mut cluster, waiting, term, 700);
+        assert!(
+            matches!(
+                ended.result,
+                StackReleaseResult::Stopped {
+                    reason: ErrorCode::ReleaseNoProgress,
+                    recovery_error: None,
+                    ..
+                }
+            ),
+            "{ended:?}"
+        );
+        assert_eq!(live(&cluster, cluster.service()).spec, good);
+        assert_eq!(cluster.serving(cluster.service()).len(), 2);
     }
 }
 
 #[test]
-fn an_election_does_not_spend_the_room_wait() {
-    let (mut cluster, _, next, images) = without_spare_room();
-    let waiting = request_room(&mut cluster, next, images);
-    assert!(active_release(&cluster)
-        .unwrap()
-        .progress
-        .room_since
-        .is_some());
-    pause_progress(&mut cluster);
-    let waiting = advance(&mut cluster, &waiting, 2);
-    assert!(
-        matches!(waiting.result, StackReleaseResult::Installing { .. }),
-        "{waiting:?}"
-    );
-    for host in HOSTS {
-        cluster.resize(host, 1_000);
+fn repeated_elections_do_not_extend_the_room_wait() {
+    for term in TERMS {
+        let (mut cluster, _, next, images) = without_spare_room();
+        let waiting = request_room(&mut cluster, next, images);
+        let ended = end_with_repeated_elections(&mut cluster, waiting, term, 700);
+        assert!(
+            matches!(
+                ended.result,
+                StackReleaseResult::Stopped {
+                    reason: ErrorCode::ReleaseNoRoom,
+                    recovery_error: None,
+                    ..
+                }
+            ),
+            "{ended:?}"
+        );
+        assert_eq!(cluster.serving(cluster.service()).len(), 3);
     }
-    let installed = finish_after_election(&mut cluster, waiting, false);
-    assert_eq!(
-        installed.result,
-        StackReleaseResult::Installed,
-        "{installed:?}"
-    );
 }
 
 #[test]
-fn an_election_does_not_spend_the_wait_before_a_runtime_attempt() {
+fn repeated_elections_do_not_extend_the_final_check() {
+    for term in [4, 20, 60] {
+        let (mut cluster, base) = fixture(1);
+        let object = cluster.service();
+        let first = pair(&mut cluster, &base, "web-v1", "worker-v1", 41061);
+        assert_eq!(
+            drive_pinned_release(&mut cluster, first).result,
+            StackReleaseResult::Installed
+        );
+        let began = pair(&mut cluster, &base, "web-v2", "worker-v2", 41062);
+        let second = until(&mut cluster, began, 1, false, |progress| {
+            progress
+                .waiting
+                .as_ref()
+                .is_some_and(|wait| wait.service != object.id)
+        });
+        // The first service passed its step and now goes down for good.
+        cluster
+            .launches
+            .insert(live(&cluster, object).generation, Launch::Crash);
+        let checking = until(&mut cluster, second, 1, false, |progress| {
+            progress.finishing.is_some()
+        });
+        let ended = end_with_repeated_elections(&mut cluster, checking, term, 640);
+        assert!(
+            matches!(&ended.result, StackReleaseResult::Stopped { service, .. } if service == "fixture"),
+            "{ended:?}"
+        );
+    }
+}
+
+#[test]
+fn copies_that_keep_failing_do_not_renew_the_limit() {
+    // Each copy runs long enough to prove itself, but never all together.
+    for (running, term) in [(16, 100_000), (60, 60)] {
+        let (mut cluster, base) = fixture(3);
+        let good = install_good(&mut cluster, &base, "good", 41071);
+        let object = cluster.service();
+        let fails = Launch::CrashAfter {
+            download: 0,
+            running,
+        };
+        cluster
+            .launches
+            .insert(live(&cluster, object).generation, fails);
+        let (flapping, _) = release_spec(base, "flapping", false);
+        let began = apply(&mut cluster, flapping, 41072);
+        let waiting = advance(&mut cluster, &began, 1);
+        cluster
+            .launches
+            .insert(live(&cluster, object).generation, fails);
+        let ended = end_with_repeated_elections(&mut cluster, waiting, term, 1_800);
+        assert!(
+            matches!(ended.result, StackReleaseResult::Stopped { .. }),
+            "{ended:?}"
+        );
+        assert_eq!(live(&cluster, object).spec, good);
+    }
+}
+
+/// Two services with a readiness window of about 400 seconds fail in turn
+/// during the final check. The one being checked recovers `delay(visit)` seconds
+/// after its visit began, and then the other one fails, for `visits` visits.
+/// Returns the release and how long its final check took.
+fn fail_in_turn(
+    term: Timestamp,
+    visits: usize,
+    delay: impl Fn(usize) -> Timestamp,
+) -> (StackRelease, Timestamp) {
     let (mut cluster, base) = fixture(1);
+    let mut base = checked(base);
+    let PermanentConfig::Service(service) = &mut base.workload else {
+        unreachable!()
+    };
+    let check = service.containers[0].health_check.as_mut().unwrap();
+    check.start_period_seconds = 400;
+    install_good(&mut cluster, &base, "good", 41101);
+    let first = cluster.service();
+    let second = Object {
+        id: id(40001),
+        ..first
+    };
+    let mut current = pair(&mut cluster, &base, "web", "worker", 41102);
+    let mut started = None;
+    let mut visit = (0, None, 0);
+    while matches!(current.result, StackReleaseResult::Installing { .. }) {
+        let at = now(&cluster);
+        assert!(started.is_none_or(|started| at - started < 10_000));
+        let epoch = 1 + at / term;
+        current = advance(&mut cluster, &current, epoch);
+        let Some(active) = active_release(&cluster) else {
+            break;
+        };
+        let waiting = active.progress.waiting.map(|wait| wait.service);
+        let fails = if active.progress.finishing.is_some() {
+            started.get_or_insert(at);
+            if visit.1 != waiting {
+                visit = (visit.0 + 1, waiting, at);
+            }
+            let checked = if waiting == Some(first.id) {
+                [first, second]
+            } else {
+                [second, first]
+            };
+            if at - visit.2 < delay(visit.0) {
+                Some(checked[0])
+            } else {
+                (visit.0 < visits).then_some(checked[1])
+            }
+        } else {
+            (waiting == Some(second.id)).then_some(first)
+        };
+        cluster.launches.clear();
+        if let Some(object) = fails {
+            let generation = live(&cluster, object).generation;
+            cluster.launches.insert(generation, Launch::Unhealthy);
+        }
+        pass(&mut cluster, false);
+    }
+    let took = now(&cluster) - started.unwrap();
+    (current, took)
+}
+
+#[test]
+fn a_recovery_in_the_final_check_gives_the_next_service_its_own_limit() {
+    for term in [100_000, 60] {
+        // Both services come back a second time, each within its own window.
+        let (ended, took) = fail_in_turn(term, 4, |visit| [0, 4, 4, 330, 300][visit]);
+        assert_eq!(ended.result, StackReleaseResult::Installed, "{ended:?}");
+        assert!(took > 640);
+    }
+}
+
+#[test]
+fn services_that_fail_in_turn_end_after_their_renewals() {
+    for term in [100_000, 60, 12] {
+        for delay in [4, 200, 380] {
+            let (ended, took) = fail_in_turn(term, usize::MAX, |_| delay);
+            assert!(
+                matches!(
+                    ended.result,
+                    StackReleaseResult::Stopped {
+                        reason: ErrorCode::ReleaseServiceUnready,
+                        ..
+                    }
+                ),
+                "{ended:?}"
+            );
+            // Two first visits and two renewals. A visit ends with its only proof.
+            assert!(took <= 4 * 620, "{term} {delay}: {took}");
+        }
+    }
+}
+
+#[test]
+fn one_failing_copy_does_not_use_up_the_progress_of_another() {
+    let (mut cluster, base) = fixture(1);
+    let mut base = checked(base);
+    let PermanentConfig::Service(service) = &mut base.workload else {
+        unreachable!()
+    };
+    let check = service.containers[0].health_check.as_mut().unwrap();
+    check.start_period_seconds = 600;
     let object = Object {
-        id: id(41041),
+        id: id(41111),
         ..cluster.service()
     };
-    let (mut next, _) = release_spec(base, "waiting-to-start", false);
-    next.name = "new-service".into();
-    let began = with_services(&mut cluster, vec![(object, next)], 41042);
-    let waiting = advance(&mut cluster, &began, 1);
-    cluster
-        .launches
-        .insert(live(&cluster, object).generation, Launch::Hang);
-    let waiting = until(&mut cluster, waiting, 1, false, |progress| {
-        progress
-            .waiting
-            .as_ref()
-            .is_some_and(|wait| wait.installed && wait.idle_since.is_some())
-    });
-    pause_progress(&mut cluster);
-    let waiting = advance(&mut cluster, &waiting, 2);
+    let (mut spec, _) = release_spec(base, "new-service", false);
+    spec.name = "new-service".into();
+    let began = with_services(
+        &mut cluster,
+        vec![(object, spec.with_replica_count(2))],
+        41112,
+    );
+    let mut current = advance(&mut cluster, &began, 1);
+    let generation = live(&cluster, object).generation;
+    // The second copy keeps crashing while the first one proves itself again
+    // and again in new containers.
+    cluster.failing_slots.insert(1, generation);
+    let mut proofs = BTreeSet::new();
+    let mut last = 0;
+    while matches!(current.result, StackReleaseResult::Installing { .. }) {
+        current = advance(&mut cluster, &current, 1);
+        let Some(progress) = active_release(&cluster).map(|active| active.progress) else {
+            break;
+        };
+        let proven = progress.waiting.unwrap().proven;
+        if let Some(permit) = proven.get(&0) {
+            if proofs.insert(*permit) {
+                last = progress.progress_at.unwrap();
+            }
+        }
+        if proven.contains_key(&1) {
+            assert_eq!(progress.progress_at, Some(now(&cluster)));
+            assert!(now(&cluster) > last && proofs.len() >= 5);
+            return;
+        }
+        if proofs.len() >= 5 {
+            cluster.failing_slots.clear();
+        }
+        pass(&mut cluster, false);
+        let first = container::progress(&OwnerView::reader(&cluster.tx), object, 0)
+            .unwrap()
+            .filter(|progress| proofs.contains(&progress.work.permit.id));
+        if let Some(RemoteProgress {
+            work,
+            result: RemoteResult::Probe { .. },
+            ..
+        }) = first
+        {
+            cluster.report(
+                work,
+                RemoteResult::Exited {
+                    container: 0,
+                    exit_status: 1,
+                },
+            );
+        }
+    }
+    panic!("the second copy never proved itself: {current:?} {proofs:?}");
+}
+
+#[test]
+fn an_election_at_the_limit_lets_a_ready_copy_finish_its_proof() {
+    for election in [592, 594, 598] {
+        let (mut cluster, base) = fixture(1);
+        let mut base = checked(base);
+        let PermanentConfig::Service(service) = &mut base.workload else {
+            unreachable!()
+        };
+        let check = service.containers[0].health_check.as_mut().unwrap();
+        check.start_period_seconds = 600;
+        install_good(&mut cluster, &base, "good", 41081);
+        let (next, _) = release_spec(base, "slow", false);
+        let began = apply(&mut cluster, next.clone(), 41082);
+        let waiting = advance(&mut cluster, &began, 1);
+        let generation = live(&cluster, cluster.service()).generation;
+        cluster.launches.insert(generation, Launch::Unhealthy);
+        let mut current = until(&mut cluster, waiting, 1, false, |progress| {
+            progress.waiting.as_ref().is_some_and(|wait| wait.attempted)
+        });
+        let since = active_release(&cluster)
+            .unwrap()
+            .progress
+            .progress_at
+            .unwrap();
+        while matches!(current.result, StackReleaseResult::Installing { .. }) {
+            let elapsed = now(&cluster) - since;
+            if elapsed >= 586 {
+                cluster.launches.remove(&generation);
+            }
+            let epoch = if elapsed < election { 1 } else { 2 };
+            current = advance(&mut cluster, &current, epoch);
+            pass(&mut cluster, false);
+        }
+        assert_eq!(current.result, StackReleaseResult::Installed, "{current:?}");
+        assert!(now(&cluster) - since > 600);
+        assert_eq!(live(&cluster, cluster.service()).spec, next);
+    }
+}
+
+#[test]
+fn repeated_elections_do_not_renew_the_time_for_a_last_proof() {
+    let (mut cluster, base) = fixture(1);
+    install_good(&mut cluster, &base, "good", 41091);
+    let (next, _) = release_spec(base, "next", false);
+    let began = apply(&mut cluster, next, 41092);
+    // No leader stays long enough to see a proof, in the update or after it.
+    let ended = end_with_repeated_elections(&mut cluster, began, 4, 1_300);
     assert!(
-        matches!(waiting.result, StackReleaseResult::Installing { .. }),
-        "{waiting:?}"
+        matches!(
+            ended.result,
+            StackReleaseResult::Stopped {
+                reason: ErrorCode::ReleaseNoProgress,
+                recovery_error: Some(ErrorCode::ReleaseNoProgress),
+                ..
+            }
+        ),
+        "{ended:?}"
     );
-    cluster.launches.clear();
-    let installed = finish_after_election(&mut cluster, waiting, false);
-    assert_eq!(
-        installed.result,
-        StackReleaseResult::Installed,
-        "{installed:?}"
-    );
+    assert_eq!(cluster.serving(cluster.service()).len(), 1);
 }

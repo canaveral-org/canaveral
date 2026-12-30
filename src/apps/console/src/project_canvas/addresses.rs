@@ -368,7 +368,9 @@ impl ProjectCanvas {
             .get(&link.address)
             .ok_or(errors::REOPEN_CHANGED)?
             .clone();
-        let version = route.version;
+        let version = self
+            .revision_of(Thing::Route(link.address))
+            .ok_or(errors::REOPEN_CHANGED)?;
         let (organisation, project) = self.project_place();
         let things = self.things().downgrade();
         let reload = move |cx: &mut gpui_kit::App| {

@@ -213,7 +213,10 @@ mod tests {
             value: source(directory.path(), VALUE),
         };
 
-        fake.reply("createSecret", FakeResponse::problem(503, "unavailable"));
+        fake.reply(
+            "createSecret",
+            FakeResponse::problem(503, "unavailable").header("retry-after", "60"),
+        );
         let failure = create().run(&api, org, project).await.unwrap_err();
         assert_eq!(failure.exit_code(), 8);
         let first = fake.requests()[0].clone();
