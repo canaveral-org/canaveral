@@ -372,8 +372,14 @@ impl Adding {
     /// The project was read, and has these services. Answers which of them were
     /// planned here, and whether each is surely as its form says: after a lost
     /// answer someone may have changed that. One that was made and is not there
-    /// the second time was removed right away.
-    pub fn read(&mut self, services: impl IntoIterator<Item = Id>, cx: &App) -> Vec<(Id, bool)> {
+    /// the second time was removed right away. Only an answer that was `asked`
+    /// for after the last change can miss it.
+    pub fn read(
+        &mut self,
+        services: impl IntoIterator<Item = Id>,
+        asked: bool,
+        cx: &App,
+    ) -> Vec<(Id, bool)> {
         let there = services.into_iter().filter_map(|id| {
             let planned = self.planned.get(&id)?;
             let now = planned.source.typed(cx);
@@ -384,8 +390,8 @@ impl Adding {
         let mut over: Vec<_> = there.iter().map(|(id, _)| *id).collect();
         for (id, planned) in &mut self.planned {
             match &mut planned.stage {
-                Stage::Made { missed: true } => over.push(*id),
-                Stage::Made { missed } => *missed = true,
+                Stage::Made { missed: true } if asked => over.push(*id),
+                Stage::Made { missed } if asked => *missed = true,
                 _ => {}
             }
         }

@@ -204,7 +204,7 @@ pub struct StackReleaseProgress {
     pub recovering: Option<ErrorCode>,
     pub deadline: Option<Timestamp>,
     pub room_since: Option<Timestamp>,
-    /// The latest progress, or the latest observation during final readiness.
+    /// The latest progress, also during final readiness.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub progress_at: Option<Timestamp>,
     pub epoch: u64,

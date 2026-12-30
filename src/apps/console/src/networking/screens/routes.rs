@@ -97,7 +97,7 @@ pub(super) fn standing(
 /// The routes that are asked for what they publish, while they are on screen.
 struct Reading {
     routes: Vec<(Id, bool)>,
-    _published: Entity<Live<BTreeMap<Id, Option<Published>>>>,
+    published: Entity<Live<BTreeMap<Id, Option<Published>>>>,
     _observing: Subscription,
 }
 
@@ -284,7 +284,7 @@ impl RoutesScreen {
         });
         self.reading = Some(Reading {
             routes,
-            _published: published,
+            published,
             _observing: observing,
         });
     }
@@ -380,6 +380,9 @@ impl RoutesScreen {
         let reload = routes.clone();
         let navigate = self.navigate.clone();
         self.look_into(organisation, project, cx);
+        if let Some(reading) = &self.reading {
+            reading.published.read(cx).displayed();
+        }
         let reach = &self.reach;
         let known = known_services(&services, cx);
         let list = kit::live(
@@ -389,7 +392,7 @@ impl RoutesScreen {
                 loading: words::LOADING,
                 empty: vec![words::EMPTY.into()],
             },
-            move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
+            move |_, _, cx| reload.update(cx, |live, cx| live.try_again(cx)),
             |routes| {
                 let cards = routes.iter().map(|route| {
                     let navigate = navigate.clone();

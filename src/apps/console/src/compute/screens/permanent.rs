@@ -13,7 +13,7 @@ use super::{
     Navigate,
 };
 use crate::{
-    api::{self, live, Kind, Place},
+    api::{self, live, Kind, Place, Revision},
     model::{errors::Wording, route::Route, specs, text::permanent as words},
 };
 
@@ -21,11 +21,11 @@ use crate::{
 pub type Reload = Rc<dyn Fn(&mut App)>;
 
 /// The version that a change is sent on, asked for when it is sent.
-pub type Version = Rc<dyn Fn(&App) -> Result<u64, Wording>>;
+pub type Version = Rc<dyn Fn(&App) -> Result<Revision, Wording>>;
 
 /// The version that was read when the dialog opened.
-pub fn fixed(version: u64) -> Version {
-    Rc::new(move |_| Ok(version))
+pub fn fixed(version: Revision) -> Version {
+    Rc::new(move |_| Ok(version.clone()))
 }
 
 /// A field of a form, with what it holds when the dialog opens.

@@ -149,12 +149,31 @@ impl ServicePanel {
             return;
         };
         let (organisation, project, _) = self.place;
+        let reading = self.service.read(cx).service().clone();
         let service = self.service.downgrade();
         let made: new_volume::Made = Box::new(move |offer, window, cx| {
             let _ = service.update(cx, |service, cx| {
                 service.give_new_volume(offer, window, cx);
             });
         });
-        new_volume::create((organisation, project), machine, made, window, cx);
+        let dialog = new_volume::create((organisation, project), machine, made, window, cx);
+        let panel = cx.weak_entity();
+        dialog.update(cx, |dialog, cx| {
+            dialog.follow_empty_choice(
+                &reading,
+                "volume-machine",
+                move |read, cx| {
+                    let panel = panel.upgrade()?;
+                    let panel = panel.read(cx);
+                    let service = &read.state().loaded()?.resource;
+                    let volumes = panel.volumes.as_ref()?.read(cx).state().items()?;
+                    match panel.machine(service, volumes, cx).ok()? {
+                        Machine::Known(id, _) => Some(id.to_string()),
+                        Machine::Choose(_) => None,
+                    }
+                },
+                cx,
+            );
+        });
     }
 }

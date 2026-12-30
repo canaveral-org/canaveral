@@ -443,12 +443,21 @@ async fn json_edit_keeps_lines_and_unknown_fields_after_a_conflict(cx: &mut Test
     fixture
         .api
         .reply("editVm", FakeResponse::problem(412, "version_conflict"));
-    fixture
-        .api
-        .reply("getVm", FakeResponse::new(200, common::builder()));
-    fixture
-        .api
-        .reply("listVms", FakeResponse::new(200, common::vms()));
+    let mut newer = common::builder();
+    newer["version"] = json!(5);
+    newer["spec"]["newSetting"] = json!("changed meanwhile");
+    for _ in 0..2 {
+        fixture
+            .api
+            .reply("getVm", FakeResponse::new(200, newer.clone()));
+    }
+    // The list knows of the change too.
+    let listed = |vm: &serde_json::Value| {
+        let mut vms = common::vms();
+        vms["items"][0] = vm.clone();
+        FakeResponse::new(200, vms)
+    };
+    fixture.api.reply("listVms", listed(&newer));
     click(cx, window, "submit");
     let edit = request(&fixture, "editVm");
     assert_eq!(edit.expected_version, Some(4));
@@ -462,7 +471,12 @@ async fn json_edit_keeps_lines_and_unknown_fields_after_a_conflict(cx: &mut Test
         stage(cx, &dialog),
         Stage::Editing(Some(errors::CHANGED_MEANWHILE))
     );
-    assert_eq!(count(&fixture, "getVm"), 2, "a conflict reads it again");
+    assert_eq!(
+        count(&fixture, "getVm"),
+        3,
+        "a conflict checks and refreshes it"
+    );
+    assert_eq!(count(&fixture, "editVm"), 1);
 
     // Edit as JSON starts with the whole spec as read, and sends what is
     // typed as it is.
@@ -473,7 +487,7 @@ async fn json_edit_keeps_lines_and_unknown_fields_after_a_conflict(cx: &mut Test
     let initial = common::value(cx, &json_field);
     assert!(initial.starts_with("{\n  "), "{initial}");
     let shown: serde_json::Value = serde_json::from_str(&initial).unwrap();
-    assert_eq!(shown, common::builder()["spec"]);
+    assert_eq!(shown, newer["spec"]);
     let mut changed = shown;
     changed["later"] = json!({ "kept": true });
     let pasted = serde_json::to_string_pretty(&changed).unwrap();
@@ -487,15 +501,15 @@ async fn json_edit_keeps_lines_and_unknown_fields_after_a_conflict(cx: &mut Test
     press(cx, window, &["tab"]);
     assert_eq!(common::focused(cx, window), "Save");
     press(cx, window, &["shift-tab"]);
-    fixture
-        .api
-        .reply("editVm", FakeResponse::new(200, common::builder()));
-    fixture
-        .api
-        .reply("getVm", FakeResponse::new(200, common::builder()));
-    fixture
-        .api
-        .reply("listVms", FakeResponse::new(200, common::vms()));
+    let mut saved = newer.clone();
+    saved["version"] = json!(6);
+    saved["spec"] = changed.clone();
+    for operation in ["editVm", "getVm"] {
+        fixture
+            .api
+            .reply(operation, FakeResponse::new(200, saved.clone()));
+    }
+    fixture.api.reply("listVms", listed(&saved));
     press(cx, window, &["secondary-enter"]);
     assert_eq!(request(&fixture, "editVm").body, json!({ "spec": changed }));
     assert!(!dialog_open(cx, window));

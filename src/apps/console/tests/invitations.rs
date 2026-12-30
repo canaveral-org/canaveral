@@ -189,6 +189,21 @@ async fn a_lost_answer_reads_the_account_again(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+async fn an_uncertain_invitation_still_reads_organisations_if_access_is_unchanged(
+    cx: &mut TestAppContext,
+) {
+    let (fixture, window, _, dialog) = accepting(cx, &common::setup_credential()).await;
+    fixture.api.disconnect("redeemSetup");
+    fixture.answer_me();
+    click(cx, window, "submit");
+    assert_eq!(
+        stage(cx, &dialog),
+        Stage::Editing(Some(errors::CHANGE_UNCERTAIN))
+    );
+    assert_eq!(&operations(&fixture)[3..], ["getMe", "listOrganisations"]);
+}
+
+#[gpui_kit::test]
 async fn a_refused_credential_is_forgotten_when_the_dialog_closes(cx: &mut TestAppContext) {
     let (fixture, window, _shell, dialog) = accepting(cx, &common::setup_credential()).await;
     fixture.api.reply(
