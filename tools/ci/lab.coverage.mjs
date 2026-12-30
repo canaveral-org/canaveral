@@ -8,7 +8,11 @@ export const runners = {
 
 export const nodeRuns = Object.keys(runners).map(job => ({
   job,
-  files: ['tools/lab/lab.test.mjs', 'tools/lab/acceptance/results.test.mjs'],
+  files: [
+    'tools/lab/lab.test.mjs',
+    'tools/lab/acceptance/results.test.mjs',
+    'tools/lab/acceptance/console/trial.test.mjs',
+  ],
   target: 'lab',
   platformJob: true,
   localCheck: true,
