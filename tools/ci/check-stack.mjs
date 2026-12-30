@@ -137,6 +137,7 @@ export function planChecks(cwd, start, head) {
     }
   }
   if (lab) testFiles.add('tools/lab/lab.test.mjs');
+  if (under('tools/lab/acceptance/')) testFiles.add('tools/lab/acceptance/results.test.mjs');
   node('tools/ci/githooks.mjs', 'check-diff', start, head);
   if (ci) {
     node('tools/ci/check-no-python.mjs');
