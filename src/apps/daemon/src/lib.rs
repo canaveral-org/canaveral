@@ -106,7 +106,10 @@ pub use api::{
     ImageInspection, ImageRegistry, TxtLookup,
 };
 
-pub use diagnostics::{ControlSetReport, Diagnostics, UnconfirmedMember};
+pub use diagnostics::{
+    container_renewal_problem, renewal_problem_message, ControlSetReport, Diagnostics,
+    UnconfirmedMember, CONTAINER_RENEWAL_DISABLED, CONTAINER_RENEWAL_REQUIRES_REPLICATION,
+};
 pub use host::{
     executor_features_beside, host_inventory, initialise, initialise_durable,
     initialise_durable_with_loss_policy, inventory, Bootstrap, LossBootstrap, NodeIdentity,

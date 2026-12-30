@@ -1354,6 +1354,18 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "This node cannot take the request: another control node leads the installation.",
             "Connect to the leading control node, or try again in a moment.",
         ),
+        RenewalLeaderOff => w(
+            "The leading control node has ordinary renewal turned off.",
+            "Enable ordinary renewal on that node or transfer control to an enabled voter.",
+        ),
+        RenewalVoterModeUnknown => w(
+            "The installation could not check a control voter's renewal setting.",
+            "Upgrade that voter if it runs an older release. Make sure it is online, then retry the voter change.",
+        ),
+        RenewalPromisesDraining => w(
+            "Existing renewal promises still protect running work.",
+            "Wait for the promises to expire, then try the voter change again.",
+        ),
         LossRetentionFull => w(
             "The installation is holding too much unconfirmed state to accept changes.",
             ASK_OPERATOR,

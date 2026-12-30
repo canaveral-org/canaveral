@@ -320,6 +320,12 @@ pub enum ErrorCode {
     RecoveryKeyNonceUsed,
     /// `recovery_key_signature_invalid`
     RecoveryKeySignatureInvalid,
+    /// `renewal_leader_off`
+    RenewalLeaderOff,
+    /// `renewal_promises_draining`
+    RenewalPromisesDraining,
+    /// `renewal_voter_mode_unknown`
+    RenewalVoterModeUnknown,
     /// `request_timeout`
     RequestTimeout,
     /// `reservation_limit_exceeded`
@@ -600,6 +606,9 @@ impl ErrorCode {
         Self::ReceiptQuotaExceeded,
         Self::RecoveryKeyNonceUsed,
         Self::RecoveryKeySignatureInvalid,
+        Self::RenewalLeaderOff,
+        Self::RenewalPromisesDraining,
+        Self::RenewalVoterModeUnknown,
         Self::RequestTimeout,
         Self::ReservationLimitExceeded,
         Self::RoleHasReservations,
@@ -819,6 +828,9 @@ impl ErrorCode {
             Self::ReceiptQuotaExceeded => "receipt_quota_exceeded",
             Self::RecoveryKeyNonceUsed => "recovery_key_nonce_used",
             Self::RecoveryKeySignatureInvalid => "recovery_key_signature_invalid",
+            Self::RenewalLeaderOff => "renewal_leader_off",
+            Self::RenewalPromisesDraining => "renewal_promises_draining",
+            Self::RenewalVoterModeUnknown => "renewal_voter_mode_unknown",
             Self::RequestTimeout => "request_timeout",
             Self::ReservationLimitExceeded => "reservation_limit_exceeded",
             Self::RoleHasReservations => "role_has_reservations",
@@ -1041,6 +1053,9 @@ impl From<&str> for ErrorCode {
             "receipt_quota_exceeded" => Self::ReceiptQuotaExceeded,
             "recovery_key_nonce_used" => Self::RecoveryKeyNonceUsed,
             "recovery_key_signature_invalid" => Self::RecoveryKeySignatureInvalid,
+            "renewal_leader_off" => Self::RenewalLeaderOff,
+            "renewal_promises_draining" => Self::RenewalPromisesDraining,
+            "renewal_voter_mode_unknown" => Self::RenewalVoterModeUnknown,
             "request_timeout" => Self::RequestTimeout,
             "reservation_limit_exceeded" => Self::ReservationLimitExceeded,
             "role_has_reservations" => Self::RoleHasReservations,

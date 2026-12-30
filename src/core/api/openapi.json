@@ -468,7 +468,9 @@
                         "volume_move_refused",
                         "volume_move_finished",
                         "no_eligible_node",
-                        "client_device_limit"
+                        "client_device_limit",
+                        "renewal_leader_off",
+                        "renewal_promises_draining"
                       ]
                     },
                     "status": {
@@ -825,6 +827,7 @@
                     "code": {
                       "enum": [
                         "unavailable",
+                        "renewal_voter_mode_unknown",
                         "image_registry_unavailable",
                         "ephemeral_clock_unavailable",
                         "service_clock_unavailable",
@@ -5025,6 +5028,9 @@
           "request_timeout",
           "operation_conflict",
           "control_membership_required",
+          "renewal_leader_off",
+          "renewal_voter_mode_unknown",
+          "renewal_promises_draining",
           "control_checkpoint_required",
           "control_leaf_key_inactive",
           "already_exists",
@@ -9624,7 +9630,8 @@
           "stopping",
           "stopped",
           "placement_blocked",
-          "changing"
+          "changing",
+          "renewal_unavailable"
         ]
       },
       "PermanentContainer": {
@@ -10326,7 +10333,7 @@
         "type": "object"
       },
       "PlacementBlockReason": {
-        "description": "Why no host can take a service replica. With internet_access_unavailable the service asks for internet access and no host has a verified internet connection now; it is placed when one has.",
+        "description": "Why a service replica waits. ordinary_renewal_disabled is a live service condition reported by control. With internet_access_unavailable the service asks for internet access and no host has a verified internet connection now; it is placed when one has.",
         "enum": [
           "no_eligible_host",
           "tenancy_not_dedicated",
@@ -10352,7 +10359,10 @@
           "insufficient_budget",
           "image_source_not_allowed",
           "images_unresolved",
-          "volume_unavailable"
+          "volume_unavailable",
+          "ordinary_renewal_disabled",
+          "ordinary_renewal_waiting_for_voters",
+          "ordinary_renewal_requires_replication"
         ]
       },
       "PlacementDecision": {
