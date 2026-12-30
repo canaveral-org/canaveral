@@ -516,6 +516,20 @@ impl Replication {
         step: MembershipStep,
         intent: Option<(&super::PendingMembership, Revision)>,
     ) -> Result<Revision, MembershipError> {
+        if step == MembershipStep::Final && self.options.gate.automatic_ordinary_renewal() {
+            let authority = self
+                .command_authority()
+                .await
+                .map_err(|_| MembershipError::Unavailable)?;
+            if old.log_id().map(Revision::from_log_id) != Some(authority.membership) {
+                return Err(MembershipError::StaleRevision);
+            }
+            // Transfer an active roster's proof to the two joint majorities
+            // before a final entry can leave the old voters behind.
+            self.qualify_automatic_renewal(authority, true)
+                .await
+                .map_err(|_| MembershipError::Unavailable)?;
+        }
         let sealing = match step {
             MembershipStep::Joint => self.options.gate.requires_membership_seal(),
             MembershipStep::Final => {
@@ -535,9 +549,16 @@ impl Replication {
         } else {
             None
         };
-        if step == MembershipStep::Joint {
+        let progress = if step == MembershipStep::Joint {
+            let [_, target] = proposed.get_joint_config().as_slice() else {
+                return Err(MembershipError::InvalidConfiguration);
+            };
+            let progress = self.catch_up_sample(old, target).await?;
             self.check_renewal_promotions(old, &proposed).await?;
-        }
+            progress
+        } else {
+            Vec::new()
+        };
         self.certify_dispatch_promotions(old, &proposed).await?;
         let guard = deadline(self.clock(), RPC_TIMEOUT, async {
             Ok(self.authority.clone().lock_owned().await)
@@ -612,14 +633,6 @@ impl Replication {
                 _ => {}
             }
         }
-        let progress = if step == MembershipStep::Joint {
-            let [_, target] = proposed.get_joint_config().as_slice() else {
-                return Err(MembershipError::InvalidConfiguration);
-            };
-            self.catch_up_sample(old, target).await?
-        } else {
-            Vec::new()
-        };
         if let Some((pending, _)) = intent.filter(|_| step != MembershipStep::Final) {
             let request = pending.intent.clone();
             let database = self.database.clone();
@@ -1441,27 +1454,43 @@ impl SqliteStore {
     pub async fn leader_ordinary_renewal(
         &self,
     ) -> StorageResult<Option<super::OrdinaryRenewalStatus>> {
+        Ok(self
+            .leader_ordinary_renewal_report()
+            .await?
+            .map(|report| report.status))
+    }
+
+    /// Attribute renewal readiness to the same leader that supplied it.
+    pub async fn leader_ordinary_renewal_report(
+        &self,
+    ) -> StorageResult<Option<super::LeaderOrdinaryRenewal>> {
+        use super::{LeaderOrdinaryRenewal, OrdinaryRenewalStatus};
         let Some(cluster) = self.replication.as_ref() else {
-            return Ok(Some(super::OrdinaryRenewalStatus::RequiresReplication));
+            return Ok(Some(LeaderOrdinaryRenewal {
+                status: OrdinaryRenewalStatus::RequiresReplication,
+                leader: None,
+            }));
         };
         let barrier = self
             .leader_barrier()
             .await
             .map_err(|_| StoreError::Unavailable)?;
-        if barrier.leader == cluster.local {
-            return super::timeout(cluster, cluster.local_ordinary_renewal())
-                .await
-                .map(Some);
-        }
-        match super::timeout(cluster, cluster.forward_renewal_status(barrier.leader)).await {
-            Ok(status) => Ok(Some(status)),
-            // A quorum confirmed the leader, but the older leader did not
-            // report readiness. Remain passive and show that renewal waits.
-            Err(_) if cluster.options.gate.automatic_ordinary_renewal() => {
-                Ok(Some(super::OrdinaryRenewalStatus::WaitingForVoters))
+        let status = if barrier.leader == cluster.local {
+            super::timeout(cluster, cluster.local_ordinary_renewal()).await?
+        } else {
+            match super::timeout(cluster, cluster.forward_renewal_status(barrier.leader)).await {
+                Ok(status) => status,
+                // Older leaders cannot answer the mode probe during an upgrade.
+                Err(_) if cluster.options.gate.automatic_ordinary_renewal() => {
+                    OrdinaryRenewalStatus::WaitingForVoters
+                }
+                Err(error) => return Err(error),
             }
-            Err(error) => Err(error),
-        }
+        };
+        Ok(Some(LeaderOrdinaryRenewal {
+            status,
+            leader: Some(barrier.leader.node_id),
+        }))
     }
 
     /// Returns local durable evidence for this exact applied membership entry.

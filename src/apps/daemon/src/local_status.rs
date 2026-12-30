@@ -67,6 +67,8 @@ struct Report {
     renewal_roster_pin: Option<RenewalRosterPin>,
     #[serde(skip_serializing_if = "Option::is_none")]
     leader_renewal: Option<OrdinaryRenewalStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    renewal_leader: Option<Uuid>,
     #[serde(skip_serializing_if = "Option::is_none")]
     bootstrap_options: Option<BootstrapOptions>,
     #[serde(default)]
@@ -416,7 +418,7 @@ impl Monitor {
                     if !replicated || running == Some(true) {
                         tokio::time::timeout(
                             Duration::from_secs(3),
-                            store.leader_ordinary_renewal(),
+                            store.leader_ordinary_renewal_report(),
                         )
                         .await
                         .ok()
@@ -462,7 +464,8 @@ impl Monitor {
                 raft_running: running,
                 raft_leader: Some(raft_leader),
                 renewal_roster_pin,
-                leader_renewal,
+                leader_renewal: leader_renewal.map(|report| report.status),
+                renewal_leader: leader_renewal.and_then(|report| report.leader),
                 bootstrap_options,
                 member: false,
                 control_join_role,
@@ -494,6 +497,7 @@ impl Monitor {
             }),
             renewal_roster_pin: None,
             leader_renewal: None,
+            renewal_leader: None,
             bootstrap_options: None,
             member: true,
             control_join_role: None,
@@ -652,7 +656,11 @@ pub(crate) fn inspect(state: &Path, runtime: &Path) -> Result<Value, Failure> {
         .and_then(|report| report.leader_renewal)
         .and_then(canaverald::container_renewal_problem)
     {
-        status["containerPlacement"] = json!({ "reason": reason, "message": message });
+        let leader = report.as_ref().and_then(|report| report.renewal_leader);
+        status["containerPlacement"] = json!({
+            "reason": reason,
+            "message": canaverald::renewal_problem_message(reason, message, leader),
+        });
     }
     if let Some(loss_timing) = report
         .as_ref()
@@ -869,6 +877,7 @@ mod tests {
                 raft_leader: None,
                 renewal_roster_pin: None,
                 leader_renewal: Some(OrdinaryRenewalStatus::Disabled),
+                renewal_leader: Some(Uuid::from_u128(42)),
                 bootstrap_options: Some(BootstrapOptions {
                     ordinary_renewal: true,
                     protected_host_failover: false,
@@ -902,6 +911,11 @@ mod tests {
             inspect(&state, &runtime).unwrap()["containerPlacement"]["reason"],
             "ordinary_renewal_disabled"
         );
+        let placement = &inspect(&state, &runtime).unwrap()["containerPlacement"];
+        assert!(placement["message"]
+            .as_str()
+            .unwrap()
+            .contains(&Uuid::from_u128(42).to_string()));
         write(Some(LossTiming::Absent), 0);
         assert_eq!(loss_timing(), Some(json!({"status": "absent"})));
         // A failed read and a stale report both leave the field out.
@@ -1058,6 +1072,7 @@ mod tests {
                 raft_leader: Some(leader),
                 renewal_roster_pin: None,
                 leader_renewal: None,
+                renewal_leader: None,
                 bootstrap_options: None,
                 member: false,
                 control_join_role: None,

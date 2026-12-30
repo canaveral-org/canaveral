@@ -122,6 +122,10 @@ pub fn block_reason(reason: &PlacementBlockReason) -> String {
         ImagesUnresolved => "looking up its image",
         VolumeUnavailable => "a volume it needs is unavailable",
         OrdinaryRenewalDisabled => "ordinary renewal is disabled on the control leader",
+        OrdinaryRenewalWaitingForVoters => {
+            "waiting for enough control voters to enable ordinary renewal"
+        }
+        OrdinaryRenewalRequiresReplication => "ordinary renewal requires replicated control",
         Unknown(other) => return format!("a reason this Console does not know ({other})"),
     };
     text.into()
@@ -131,11 +135,22 @@ pub fn block_reason(reason: &PlacementBlockReason) -> String {
 pub fn condition(condition: &PermanentCondition) -> String {
     use PermanentConditionType::*;
     let what = match &condition.r#type {
+        RenewalUnavailable => {
+            return condition
+                .message
+                .clone()
+                .unwrap_or_else(|| "Ordinary renewal is disabled on the control leader.".into());
+        }
         PlacementBlocked => {
+            if condition.reason == "ordinary_renewal_disabled" {
+                if let Some(message) = &condition.message {
+                    return message.clone();
+                }
+            }
             return format!(
                 "Placement blocked: {}.",
                 block_reason(&PlacementBlockReason::from(condition.reason.as_str()))
-            )
+            );
         }
         ReferenceUnresolved => "A reference is not resolved",
         VolumeNotReady => "A volume is not ready",
@@ -185,6 +200,9 @@ pub fn placement_blocked(conditions: &[PermanentCondition]) -> Option<String> {
         .iter()
         .find(|condition| condition.r#type == PermanentConditionType::PlacementBlocked)
         .map(|condition| {
+            if condition.reason == "ordinary_renewal_disabled" {
+                return self::condition(condition);
+            }
             format!(
                 "placement blocked, {}",
                 block_reason(&PlacementBlockReason::from(condition.reason.as_str()))
@@ -276,6 +294,24 @@ mod tests {
             ..blocked.clone()
         };
         assert!(condition(&later).contains("later_reason"));
+        let inactive = PermanentCondition {
+            reason: "ordinary_renewal_disabled".into(),
+            message: Some("Control machine 42 has ordinary renewal disabled.".into()),
+            r#type: PermanentConditionType::RenewalUnavailable,
+            ..blocked.clone()
+        };
+        assert_eq!(
+            condition(&inactive),
+            "Control machine 42 has ordinary renewal disabled."
+        );
+        assert_eq!(
+            block_reason(&PlacementBlockReason::OrdinaryRenewalWaitingForVoters),
+            "waiting for enough control voters to enable ordinary renewal"
+        );
+        assert_eq!(
+            block_reason(&PlacementBlockReason::OrdinaryRenewalRequiresReplication),
+            "ordinary renewal requires replicated control"
+        );
         let drift = PermanentCondition {
             message: Some("edited outside its stack".into()),
             reason: "manager_mismatch".into(),

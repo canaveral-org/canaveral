@@ -325,8 +325,9 @@ async fn retiring_voter_cannot_reserve_in_an_unsealed_joint_transition() {
     let without_keys = retiring.reserve_promise(request.clone()).await.unwrap();
     *group.gates[1].seal_key.lock().unwrap() = Some(control_fixture_keys()[1].clone());
     let keys_without_seal = retiring.reserve_promise(request.clone()).await.unwrap();
-    // An older joint entry can leave a newly opted-in voter with a final
-    // entry to check. The voter still requires the retiring-list seal.
+    // Opting in after Joint does not rewrite the committed transition.
+    // The final entry can apply, while the retiring voter still cannot
+    // reserve a promise without the seal that Joint never requested.
     let database = retiring.database.clone();
     let admission = database.clone();
     let proof = database.run(move |handle| {
@@ -340,7 +341,7 @@ async fn retiring_voter_cannot_reserve_in_an_unsealed_joint_transition() {
     }).await.unwrap();
     assert_eq!(
         proof,
-        super::super::super::membership_seal::Admission::Refused
+        super::super::super::membership_seal::Admission::Allowed
     );
     *group.gates[1].seal_key.lock().unwrap() = None;
 

@@ -452,6 +452,10 @@ impl Database {
         })
     }
 
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+
     pub(crate) fn marker(&self) -> StoreMarker {
         self.identity
     }

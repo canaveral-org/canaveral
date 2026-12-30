@@ -420,6 +420,13 @@ pub(super) fn status(resource: &Value) -> Cell {
         return Cell::toned(format!("waits: {why}"), Tone::Bad);
     }
     if let Some(condition) = conditions.and_then(|conditions| conditions.first()) {
+        if condition["type"] == "renewal_unavailable" {
+            let why = condition["message"]
+                .as_str()
+                .map(render::safe)
+                .unwrap_or_else(|| why_blocked("ordinary_renewal_disabled"));
+            return Cell::toned(why, Tone::Bad);
+        }
         return Cell::toned(render::words(&condition["type"]), Tone::Waiting);
     }
     let reported = reported(resource);
@@ -472,6 +479,10 @@ fn why_blocked(reason: &str) -> String {
         VolumeUnavailable => "a volume it needs is unavailable",
         ModelNotReady => "no node has its AI model yet",
         OrdinaryRenewalDisabled => "ordinary renewal is disabled on the control leader",
+        OrdinaryRenewalWaitingForVoters => {
+            "waiting for enough control voters to enable ordinary renewal"
+        }
+        OrdinaryRenewalRequiresReplication => "ordinary renewal requires replicated control",
         Unknown(other) => return other.replace('_', " "),
     };
     text.into()
@@ -1265,6 +1276,29 @@ mod tests {
                 "waits: Enable ordinary_renewal on the control voters.",
                 Tone::Bad
             )
+        );
+    }
+
+    #[test]
+    fn text_status_explains_renewal_while_work_is_running_or_waiting() {
+        let running = json!({"conditions":[{
+            "type":"renewal_unavailable","reason":"ordinary_renewal_disabled",
+            "message":"Control machine 42 has ordinary renewal disabled."
+        }]});
+        assert_eq!(
+            status(&running),
+            Cell::toned(
+                "Control machine 42 has ordinary renewal disabled.",
+                Tone::Bad
+            )
+        );
+        assert_eq!(
+            why_blocked("ordinary_renewal_waiting_for_voters"),
+            "waiting for enough control voters to enable ordinary renewal"
+        );
+        assert_eq!(
+            why_blocked("ordinary_renewal_requires_replication"),
+            "ordinary renewal requires replicated control"
         );
     }
 

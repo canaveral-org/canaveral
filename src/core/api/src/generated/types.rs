@@ -5857,6 +5857,12 @@ pub enum ErrorCode {
     OperationConflict,
     #[serde(rename = "control_membership_required")]
     ControlMembershipRequired,
+    #[serde(rename = "renewal_leader_off")]
+    RenewalLeaderOff,
+    #[serde(rename = "renewal_voter_mode_unknown")]
+    RenewalVoterModeUnknown,
+    #[serde(rename = "renewal_promises_draining")]
+    RenewalPromisesDraining,
     #[serde(rename = "control_checkpoint_required")]
     ControlCheckpointRequired,
     #[serde(rename = "control_leaf_key_inactive")]
@@ -6060,7 +6066,7 @@ pub enum ErrorCode {
 }
 
 impl ErrorCode {
-    pub const ALL: &'static [Self] = &[Self::HostnameReserved, Self::HostnameVerificationLimited, Self::HostnameInvalid, Self::HostnameAlreadyClaimed, Self::HostnameUnavailable, Self::HostnameProofStale, Self::HostnameLimit, Self::HostnameConnectionLimit, Self::HostnameProjectOrderLimit, Self::HostnameInstallationOrderLimit, Self::HostnameOrderNotDue, Self::HostnameOrderTransition, Self::HostnameOrderPending, Self::SharedWebListenerRequired, Self::SharedWebListenerInUse, Self::IngressInvalid, Self::IngressAlreadyPublished, Self::IngressRefreshRateTooLow, Self::IngressWildcardAddress, Self::IngressLoopbackAddress, Self::IngressMeshAddress, Self::IngressProjectAddress, Self::IngressAddressDenied, Self::IngressPortNotDelegated, Self::IngressPortTaken, Self::IngressRouteLimit, Self::IngressListenerLimit, Self::IngressAttachmentUnavailable, Self::HostProjectNetworkLimit, Self::ProjectHostAddressesExhausted, Self::ProjectHostSlicesExhausted, Self::ProjectNetworkPoolExhausted, Self::ProjectNetworkCleanupPending, Self::IngressNodeUnavailable, Self::IngressPlatformUnavailable, Self::IngressWithdrawalPending, Self::IngressClaimStale, Self::VolumeSizeInvalid, Self::VolumeShrink, Self::VolumeNameTaken, Self::VolumeTopologyUnsupported, Self::VolumeQuota, Self::VolumeContribution, Self::VolumeReferenced, Self::VolumeNotReady, Self::VolumeWriterBusy, Self::VolumeDetachHeld, Self::VolumeMoving, Self::VolumeMoveRefused, Self::VolumeMoveFinished, Self::VolumeReportStale, Self::VolumeReportAuthority, Self::SystemImageQuota, Self::SystemImageInUse, Self::VolumeSnapshotInProgress, Self::VolumeSnapshotInUse, Self::VolumeSnapshotNotReady, Self::VolumeSnapshotUnsupported, Self::SecretQuota, Self::SecretInUse, Self::SecretUnresolved, Self::SecretsSingleControl, Self::SecretsKeyUnavailable, Self::LeaseKeyAlreadyIssued, Self::LeaseKeyClaimRaced, Self::CapabilityNotFound, Self::CapabilityUnsupported, Self::CapabilityUnavailable, Self::CapabilityRemote, Self::CapabilityBusy, Self::CapabilityLeaseEnded, Self::CapabilityChannelLost, Self::CapabilityPublishUncertain, Self::SshHostKeyChanged, Self::InvalidPath, Self::PermissionDenied, Self::Conflict, Self::LimitExceeded, Self::DisplaySizeExceeded, Self::IntegrityMismatch, Self::Cancelled, Self::DeadlineExceeded, Self::Io, Self::SettingUnknown, Self::SettingLevel, Self::SettingType, Self::SettingOutOfRange, Self::SettingOutsideLimits, Self::InvalidRequest, Self::Unauthenticated, Self::InvalidCredentials, Self::Forbidden, Self::OriginRejected, Self::NotFound, Self::MethodNotAllowed, Self::RequestTimeout, Self::OperationConflict, Self::ControlMembershipRequired, Self::ControlCheckpointRequired, Self::ControlLeafKeyInactive, Self::AlreadyExists, Self::FirstOwnerSetupComplete, Self::ParentNotEmpty, Self::MembershipFanoutExceeded, Self::LastOwner, Self::LastAdmin, Self::AppLimit, Self::AppTargetInvalid, Self::LastOperator, Self::CursorExpired, Self::VersionConflict, Self::PayloadTooLarge, Self::UnsupportedMediaType, Self::UpgradeRequired, Self::PreconditionRequired, Self::ImageNameInvalid, Self::ImageNotFound, Self::ImageAccessDenied, Self::ImageUnsupported, Self::ImageRegistryUnavailable, Self::ReceiptQuotaExceeded, Self::RateLimited, Self::CertificateChangeForbidden, Self::RecoveryKeySignatureInvalid, Self::RecoveryKeyNonceUsed, Self::NodeIdentityInUse, Self::UntrustedCertificateIssuer, Self::RoleHasReservations, Self::AssignmentAlreadyReserved, Self::ReservationLimitExceeded, Self::StaleIncarnation, Self::LastControlNode, Self::NodeHasReservations, Self::NodeHasDirectReservations, Self::NodeNotActive, Self::NoEligibleNode, Self::NodeAffinityMismatch, Self::NodeExcluded, Self::NodeFenced, Self::NodeDraining, Self::NodeOverCommitted, Self::NodeTenancyMismatch, Self::PlatformMismatch, Self::MacosGuestLimit, Self::PreemptionRequired, Self::NoRole, Self::ArchitectureMismatch, Self::InsufficientCpu, Self::InsufficientMemory, Self::InsufficientDisk, Self::InsufficientGpuMemory, Self::InsufficientFailoverReserve, Self::FailoverReserveOccupied, Self::BudgetCpuExceeded, Self::BudgetMemoryExceeded, Self::BudgetDiskExceeded, Self::BudgetGpuMemoryExceeded, Self::InvalidFailoverReserve, Self::PermanentQuota, Self::PermanentBusy, Self::PermanentManagementConflict, Self::PermanentReportAuthority, Self::PermanentReportStale, Self::PermanentPlacementStale, Self::ServiceVersionNotKept, Self::ServiceVersionVolumeMissing, Self::EphemeralIntentConflict, Self::EphemeralTransition, Self::EphemeralPauseUnsupported, Self::EphemeralPausedDiskFull, Self::EphemeralQuota, Self::EphemeralClockUnavailable, Self::ServiceClockUnavailable, Self::HostnameWrappingKeyUnavailable, Self::PriorityLevelNotAllowed, Self::ClientPortClosed, Self::ClientNoHealthyCopy, Self::ClientHostUnreachable, Self::ClientCopyLost, Self::ClientConnectionRefused, Self::ClientConnectionLimit, Self::EphemeralPolicyDenied, Self::EphemeralUnsatisfiable, Self::EphemeralAdmissionChanged, Self::Internal, Self::ModelInUse, Self::ModelRemoving, Self::ModelUnresolved, Self::ModelNotFound, Self::ModelPublisherUnavailable, Self::Unavailable, Self::VoterRequired, Self::MeshFenceCapacity, Self::LossRetentionFull, Self::ControlQuorumUnavailable, Self::ControlLeaderRequired, Self::ControlLeaderAddressUnavailable, Self::EnrolmentUnavailable];
+    pub const ALL: &'static [Self] = &[Self::HostnameReserved, Self::HostnameVerificationLimited, Self::HostnameInvalid, Self::HostnameAlreadyClaimed, Self::HostnameUnavailable, Self::HostnameProofStale, Self::HostnameLimit, Self::HostnameConnectionLimit, Self::HostnameProjectOrderLimit, Self::HostnameInstallationOrderLimit, Self::HostnameOrderNotDue, Self::HostnameOrderTransition, Self::HostnameOrderPending, Self::SharedWebListenerRequired, Self::SharedWebListenerInUse, Self::IngressInvalid, Self::IngressAlreadyPublished, Self::IngressRefreshRateTooLow, Self::IngressWildcardAddress, Self::IngressLoopbackAddress, Self::IngressMeshAddress, Self::IngressProjectAddress, Self::IngressAddressDenied, Self::IngressPortNotDelegated, Self::IngressPortTaken, Self::IngressRouteLimit, Self::IngressListenerLimit, Self::IngressAttachmentUnavailable, Self::HostProjectNetworkLimit, Self::ProjectHostAddressesExhausted, Self::ProjectHostSlicesExhausted, Self::ProjectNetworkPoolExhausted, Self::ProjectNetworkCleanupPending, Self::IngressNodeUnavailable, Self::IngressPlatformUnavailable, Self::IngressWithdrawalPending, Self::IngressClaimStale, Self::VolumeSizeInvalid, Self::VolumeShrink, Self::VolumeNameTaken, Self::VolumeTopologyUnsupported, Self::VolumeQuota, Self::VolumeContribution, Self::VolumeReferenced, Self::VolumeNotReady, Self::VolumeWriterBusy, Self::VolumeDetachHeld, Self::VolumeMoving, Self::VolumeMoveRefused, Self::VolumeMoveFinished, Self::VolumeReportStale, Self::VolumeReportAuthority, Self::SystemImageQuota, Self::SystemImageInUse, Self::VolumeSnapshotInProgress, Self::VolumeSnapshotInUse, Self::VolumeSnapshotNotReady, Self::VolumeSnapshotUnsupported, Self::SecretQuota, Self::SecretInUse, Self::SecretUnresolved, Self::SecretsSingleControl, Self::SecretsKeyUnavailable, Self::LeaseKeyAlreadyIssued, Self::LeaseKeyClaimRaced, Self::CapabilityNotFound, Self::CapabilityUnsupported, Self::CapabilityUnavailable, Self::CapabilityRemote, Self::CapabilityBusy, Self::CapabilityLeaseEnded, Self::CapabilityChannelLost, Self::CapabilityPublishUncertain, Self::SshHostKeyChanged, Self::InvalidPath, Self::PermissionDenied, Self::Conflict, Self::LimitExceeded, Self::DisplaySizeExceeded, Self::IntegrityMismatch, Self::Cancelled, Self::DeadlineExceeded, Self::Io, Self::SettingUnknown, Self::SettingLevel, Self::SettingType, Self::SettingOutOfRange, Self::SettingOutsideLimits, Self::InvalidRequest, Self::Unauthenticated, Self::InvalidCredentials, Self::Forbidden, Self::OriginRejected, Self::NotFound, Self::MethodNotAllowed, Self::RequestTimeout, Self::OperationConflict, Self::ControlMembershipRequired, Self::RenewalLeaderOff, Self::RenewalVoterModeUnknown, Self::RenewalPromisesDraining, Self::ControlCheckpointRequired, Self::ControlLeafKeyInactive, Self::AlreadyExists, Self::FirstOwnerSetupComplete, Self::ParentNotEmpty, Self::MembershipFanoutExceeded, Self::LastOwner, Self::LastAdmin, Self::AppLimit, Self::AppTargetInvalid, Self::LastOperator, Self::CursorExpired, Self::VersionConflict, Self::PayloadTooLarge, Self::UnsupportedMediaType, Self::UpgradeRequired, Self::PreconditionRequired, Self::ImageNameInvalid, Self::ImageNotFound, Self::ImageAccessDenied, Self::ImageUnsupported, Self::ImageRegistryUnavailable, Self::ReceiptQuotaExceeded, Self::RateLimited, Self::CertificateChangeForbidden, Self::RecoveryKeySignatureInvalid, Self::RecoveryKeyNonceUsed, Self::NodeIdentityInUse, Self::UntrustedCertificateIssuer, Self::RoleHasReservations, Self::AssignmentAlreadyReserved, Self::ReservationLimitExceeded, Self::StaleIncarnation, Self::LastControlNode, Self::NodeHasReservations, Self::NodeHasDirectReservations, Self::NodeNotActive, Self::NoEligibleNode, Self::NodeAffinityMismatch, Self::NodeExcluded, Self::NodeFenced, Self::NodeDraining, Self::NodeOverCommitted, Self::NodeTenancyMismatch, Self::PlatformMismatch, Self::MacosGuestLimit, Self::PreemptionRequired, Self::NoRole, Self::ArchitectureMismatch, Self::InsufficientCpu, Self::InsufficientMemory, Self::InsufficientDisk, Self::InsufficientGpuMemory, Self::InsufficientFailoverReserve, Self::FailoverReserveOccupied, Self::BudgetCpuExceeded, Self::BudgetMemoryExceeded, Self::BudgetDiskExceeded, Self::BudgetGpuMemoryExceeded, Self::InvalidFailoverReserve, Self::PermanentQuota, Self::PermanentBusy, Self::PermanentManagementConflict, Self::PermanentReportAuthority, Self::PermanentReportStale, Self::PermanentPlacementStale, Self::ServiceVersionNotKept, Self::ServiceVersionVolumeMissing, Self::EphemeralIntentConflict, Self::EphemeralTransition, Self::EphemeralPauseUnsupported, Self::EphemeralPausedDiskFull, Self::EphemeralQuota, Self::EphemeralClockUnavailable, Self::ServiceClockUnavailable, Self::HostnameWrappingKeyUnavailable, Self::PriorityLevelNotAllowed, Self::ClientPortClosed, Self::ClientNoHealthyCopy, Self::ClientHostUnreachable, Self::ClientCopyLost, Self::ClientConnectionRefused, Self::ClientConnectionLimit, Self::EphemeralPolicyDenied, Self::EphemeralUnsatisfiable, Self::EphemeralAdmissionChanged, Self::Internal, Self::ModelInUse, Self::ModelRemoving, Self::ModelUnresolved, Self::ModelNotFound, Self::ModelPublisherUnavailable, Self::Unavailable, Self::VoterRequired, Self::MeshFenceCapacity, Self::LossRetentionFull, Self::ControlQuorumUnavailable, Self::ControlLeaderRequired, Self::ControlLeaderAddressUnavailable, Self::EnrolmentUnavailable];
 
     /// The value on the wire.
     pub fn as_str(self) -> &'static str {
@@ -6163,6 +6169,9 @@ impl ErrorCode {
             Self::RequestTimeout => "request_timeout",
             Self::OperationConflict => "operation_conflict",
             Self::ControlMembershipRequired => "control_membership_required",
+            Self::RenewalLeaderOff => "renewal_leader_off",
+            Self::RenewalVoterModeUnknown => "renewal_voter_mode_unknown",
+            Self::RenewalPromisesDraining => "renewal_promises_draining",
             Self::ControlCheckpointRequired => "control_checkpoint_required",
             Self::ControlLeafKeyInactive => "control_leaf_key_inactive",
             Self::AlreadyExists => "already_exists",
@@ -11196,10 +11205,12 @@ pub enum PermanentConditionType {
     Stopped,
     #[serde(rename = "placement_blocked")]
     PlacementBlocked,
+    #[serde(rename = "renewal_unavailable")]
+    RenewalUnavailable,
 }
 
 impl PermanentConditionType {
-    pub const ALL: &'static [Self] = &[Self::ReferenceUnresolved, Self::VolumeNotReady, Self::VolumeWriterBusy, Self::VolumeDetachHeld, Self::PublicationPending, Self::ReadinessPending, Self::NotReady, Self::HostUncertain, Self::ManagementDrift, Self::DeletionPending, Self::ScalingDown, Self::Stopping, Self::Stopped, Self::PlacementBlocked];
+    pub const ALL: &'static [Self] = &[Self::ReferenceUnresolved, Self::VolumeNotReady, Self::VolumeWriterBusy, Self::VolumeDetachHeld, Self::PublicationPending, Self::ReadinessPending, Self::NotReady, Self::HostUncertain, Self::ManagementDrift, Self::DeletionPending, Self::ScalingDown, Self::Stopping, Self::Stopped, Self::PlacementBlocked, Self::RenewalUnavailable];
 
     /// The value on the wire.
     pub fn as_str(self) -> &'static str {
@@ -11218,6 +11229,7 @@ impl PermanentConditionType {
             Self::Stopping => "stopping",
             Self::Stopped => "stopped",
             Self::PlacementBlocked => "placement_blocked",
+            Self::RenewalUnavailable => "renewal_unavailable",
         }
     }
 }
@@ -12215,10 +12227,14 @@ pub enum PlacementBlockReason {
     VolumeUnavailable,
     #[serde(rename = "ordinary_renewal_disabled")]
     OrdinaryRenewalDisabled,
+    #[serde(rename = "ordinary_renewal_waiting_for_voters")]
+    OrdinaryRenewalWaitingForVoters,
+    #[serde(rename = "ordinary_renewal_requires_replication")]
+    OrdinaryRenewalRequiresReplication,
 }
 
 impl PlacementBlockReason {
-    pub const ALL: &'static [Self] = &[Self::NoEligibleHost, Self::TenancyNotDedicated, Self::PlatformUnsupported, Self::RoleMissing, Self::HostJoining, Self::HostRemoved, Self::HostFenced, Self::HostDraining, Self::HostNotEnrolled, Self::HostOutdated, Self::MeshAdmissionMissing, Self::InternetAccessUnavailable, Self::ProjectNetworkPoolExhausted, Self::ProjectHostSlicesExhausted, Self::ProjectHostAddressesExhausted, Self::HostProjectNetworkLimit, Self::ProjectNetworkCleanupPending, Self::VolumeHostMismatch, Self::ModelNotReady, Self::CapacityHeld, Self::ArchitectureMismatch, Self::InsufficientBudget, Self::ImageSourceNotAllowed, Self::ImagesUnresolved, Self::VolumeUnavailable, Self::OrdinaryRenewalDisabled];
+    pub const ALL: &'static [Self] = &[Self::NoEligibleHost, Self::TenancyNotDedicated, Self::PlatformUnsupported, Self::RoleMissing, Self::HostJoining, Self::HostRemoved, Self::HostFenced, Self::HostDraining, Self::HostNotEnrolled, Self::HostOutdated, Self::MeshAdmissionMissing, Self::InternetAccessUnavailable, Self::ProjectNetworkPoolExhausted, Self::ProjectHostSlicesExhausted, Self::ProjectHostAddressesExhausted, Self::HostProjectNetworkLimit, Self::ProjectNetworkCleanupPending, Self::VolumeHostMismatch, Self::ModelNotReady, Self::CapacityHeld, Self::ArchitectureMismatch, Self::InsufficientBudget, Self::ImageSourceNotAllowed, Self::ImagesUnresolved, Self::VolumeUnavailable, Self::OrdinaryRenewalDisabled, Self::OrdinaryRenewalWaitingForVoters, Self::OrdinaryRenewalRequiresReplication];
 
     /// The value on the wire.
     pub fn as_str(self) -> &'static str {
@@ -12249,6 +12265,8 @@ impl PlacementBlockReason {
             Self::ImagesUnresolved => "images_unresolved",
             Self::VolumeUnavailable => "volume_unavailable",
             Self::OrdinaryRenewalDisabled => "ordinary_renewal_disabled",
+            Self::OrdinaryRenewalWaitingForVoters => "ordinary_renewal_waiting_for_voters",
+            Self::OrdinaryRenewalRequiresReplication => "ordinary_renewal_requires_replication",
         }
     }
 }

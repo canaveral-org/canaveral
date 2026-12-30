@@ -286,6 +286,11 @@ impl Lane {
     // FIFO and election fixtures share a busy runtime. Allow scheduling
     // jitter there while still requiring real boot-clock progress.
     #[cfg(test)]
+    pub(super) fn serial_available(&self) -> bool {
+        self.serial.try_lock().is_ok()
+    }
+
+    #[cfg(test)]
     pub(super) fn for_integration_test(feature: OrdinaryRenewal) -> Self {
         Self {
             progress_budget: Duration::from_millis(250),
@@ -920,14 +925,6 @@ pub(super) async fn grant(
     let slot = Arc::clone(&lane.capacity)
         .try_acquire_owned()
         .map_err(|_| Refused::Busy)?;
-    let mut pinned = Arc::clone(&lane.serial).lock_owned().await;
-    let epoch = lane.check_membership(store).await?;
-    let roster = if lane.feature.follows_roster() {
-        renewal_roster_from_verified_checkpoint(checkpoint, epoch)
-    } else {
-        roster_from_verified_checkpoint(checkpoint, epoch)
-    }
-    .ok_or(Refused::RenewalMembershipChanged)?;
     let authority = store.leader_command_authority().await.map_err(|error| {
         tracing::debug!(
             operation = "leader_command_authority",
@@ -944,6 +941,14 @@ pub(super) async fn grant(
     {
         return Err(Refused::Unavailable);
     }
+    let mut pinned = Arc::clone(&lane.serial).lock_owned().await;
+    let epoch = lane.check_membership(store).await?;
+    let roster = if lane.feature.follows_roster() {
+        renewal_roster_from_verified_checkpoint(checkpoint, epoch)
+    } else {
+        roster_from_verified_checkpoint(checkpoint, epoch)
+    }
+    .ok_or(Refused::RenewalMembershipChanged)?;
     lane.check_position(authority.membership)?;
     if attempt.term != authority.term {
         tracing::debug!(

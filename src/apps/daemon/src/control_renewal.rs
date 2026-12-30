@@ -155,6 +155,10 @@ impl ConsensusGate for ControlRenewalGate {
             && (self.feature != OrdinaryRenewal::Automatic || self.renewal_clock().is_some())
     }
 
+    fn ordinary_renewal_opted_out(&self) -> bool {
+        self.feature == OrdinaryRenewal::Disabled
+    }
+
     fn automatic_ordinary_renewal(&self) -> bool {
         self.feature == OrdinaryRenewal::Automatic
     }

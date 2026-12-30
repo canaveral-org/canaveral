@@ -278,6 +278,8 @@ components:
                   - stale_incarnation
                   - last_control_node
                   - control_membership_required
+                  - renewal_leader_off
+                  - renewal_promises_draining
                   - node_has_reservations
                   - node_has_direct_reservations
                   - node_identity_in_use
@@ -523,6 +525,7 @@ components:
                 code:
                   enum:
                   - unavailable
+                  - renewal_voter_mode_unknown
                   - image_registry_unavailable
                   - ephemeral_clock_unavailable
                   - service_clock_unavailable
@@ -3215,6 +3218,9 @@ components:
       - request_timeout
       - operation_conflict
       - control_membership_required
+      - renewal_leader_off
+      - renewal_voter_mode_unknown
+      - renewal_promises_draining
       - control_checkpoint_required
       - control_leaf_key_inactive
       - already_exists
@@ -6412,6 +6418,7 @@ components:
       - stopping
       - stopped
       - placement_blocked
+      - renewal_unavailable
     PermanentContainer:
       properties:
         args:
@@ -6925,6 +6932,8 @@ components:
       - images_unresolved
       - volume_unavailable
       - ordinary_renewal_disabled
+      - ordinary_renewal_waiting_for_voters
+      - ordinary_renewal_requires_replication
     PlacementDecision:
       oneOf:
       - additionalProperties: false

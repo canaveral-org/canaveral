@@ -548,6 +548,11 @@ pub(super) async fn compose(
         Some(replica) => replica.enrolment_bind(enrolment_address, enrolment_advertise)?,
         None => enrolment_address,
     };
+    if ordinary_renewal == Some(false) && control {
+        tracing::warn!(
+            "ordinary_renewal is false on this control machine; running ordinary leases expire if it remains leader"
+        );
+    }
     let ordinary_renewal = renewal_mode(
         ordinary_renewal,
         replica.is_some(),

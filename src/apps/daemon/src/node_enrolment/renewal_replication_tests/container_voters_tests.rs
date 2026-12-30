@@ -202,6 +202,19 @@ impl Container<'_> {
         assert!(self.due() > due, "{step}");
     }
 
+    /// Keep moving the real lease past the deadline set before an outage.
+    async fn renew_past_original_deadline(&mut self, step: &str) {
+        let original = self.due();
+        let until = self.clock.sample().unwrap().1 .0 + LEASE_DURATION_NS + 1_000_000_000;
+        while self.clock.sample().unwrap().1 .0 < until {
+            self.renew(step).await;
+            tokio::time::sleep(Duration::from_secs(8)).await;
+        }
+        self.renew(step).await;
+        assert!(self.due() > original);
+        assert_eq!(self.state(), VmState::Running);
+    }
+
     /// Reads what the host needs for its running container. Only a voter with
     /// a quorum may answer, and one that cannot is not waited for.
     async fn read(&self, work: PermanentWork, step: &str) {
@@ -539,6 +552,16 @@ async fn refuse_unknown_address(
 /// neither renew it nor stop it, and it ends with its last lease.
 #[tokio::test]
 async fn container_lease_follows_one_voter_to_three_and_back() {
+    container_lease_through_voter_changes(OrdinaryRenewal::LeaseAware).await;
+}
+
+#[tokio::test]
+async fn automatic_container_lease_survives_follower_and_leader_outages() {
+    container_lease_through_voter_changes(OrdinaryRenewal::Automatic).await;
+}
+
+async fn container_lease_through_voter_changes(feature: OrdinaryRenewal) {
+    let automatic = feature == OrdinaryRenewal::Automatic;
     let _cluster = CLUSTER.lock().await;
     let network = MemoryNetwork::new(SEED, Arc::new(TokioClock));
     let mut voters = Vec::new();
@@ -550,7 +573,6 @@ async fn container_lease_follows_one_voter_to_three_and_back() {
         .iter()
         .map(|voter| voter.subject.node_id)
         .collect::<Vec<_>>();
-    let feature = OrdinaryRenewal::LeaseAware;
     let mut options = Vec::new();
     for voter in &voters {
         let base = voter.options(&network, &voters[0], feature).await;
@@ -857,6 +879,21 @@ async fn container_lease_follows_one_voter_to_three_and_back() {
     }
     let learners = control_proof::current(&stores[0]).await.unwrap();
     wait_applied(&stores, learners.position.index).await;
+    if automatic {
+        commit_membership(
+            &stores[0],
+            MembershipChange::Transition {
+                voters: ids[..2].iter().copied().collect(),
+                departing: BTreeMap::new(),
+            },
+            219,
+            &voters,
+        )
+        .await;
+        let checkpoint = control_proof::current(&stores[0]).await.unwrap();
+        container.follow(checkpoint.position.index).await;
+        container.renew("under two voters").await;
+    }
     commit_membership(&stores[0], all_vote, 220, &voters).await;
 
     // The old list no longer renews. That refusal leaves the lease alone.
@@ -909,6 +946,82 @@ async fn container_lease_follows_one_voter_to_three_and_back() {
     .await
     .expect("the leader takes changes beside other voters");
 
+    if automatic {
+        // An unavailable quorum holds mode discovery open. That discovery
+        // must never own the serial guard used by admitted grants.
+        for index in (0..voters.len()).filter(|&index| index != old) {
+            network.cut(ids[old], ids[index], true);
+            network.cut(ids[index], ids[old], true);
+        }
+        {
+            let store = &stores[old];
+            let term = store.leader_command_authority().await.unwrap().term;
+            let lane = Arc::new(renewal::Lane::for_integration_test(feature));
+            let grant = renewal::grant(
+                store,
+                &three,
+                container.heartbeat(),
+                (&voters[old].ca.certificate, &voters[old].ca.private_key),
+                renewal::Attempt::new(term, false),
+                &lane,
+            );
+            tokio::pin!(grant);
+            tokio::select! {
+                () = tokio::time::sleep(Duration::from_millis(100)) => {}
+                _ = &mut grant => panic!("the renewal stopped waiting before the guard could be checked"),
+            }
+            assert!(
+                lane.serial_available(),
+                "mode discovery took the serial grant lock"
+            );
+        }
+        for index in (0..voters.len()).filter(|&index| index != old) {
+            network.cut(ids[old], ids[index], false);
+            network.cut(ids[index], ids[old], false);
+        }
+        let follower = (old + 1) % voters.len();
+        for index in (0..voters.len()).filter(|&index| index != follower) {
+            network.cut(ids[follower], ids[index], true);
+            network.cut(ids[index], ids[follower], true);
+        }
+        container
+            .renew_past_original_deadline("with a follower cut")
+            .await;
+        for index in (0..voters.len()).filter(|&index| index != follower) {
+            network.cut(ids[follower], ids[index], false);
+            network.cut(ids[index], ids[follower], false);
+        }
+        for mode in [OrdinaryRenewal::Disabled, OrdinaryRenewal::Automatic] {
+            let (stop, server) = servers.remove(follower);
+            stop.send(()).unwrap();
+            server.await.unwrap();
+            let former = Arc::try_unwrap(stores.remove(follower)).ok().unwrap();
+            let marker = former.marker();
+            former.shutdown().await.unwrap();
+            let options = voters[follower].options(&network, &voters[0], mode).await;
+            let store = SqliteStore::open_replicated(
+                voters[follower].path(),
+                marker,
+                voter_options(options, &voters[follower]),
+            )
+            .await
+            .unwrap();
+            stores.insert(follower, Arc::new(store));
+            voters[follower].listener = Some(TcpListener::bind(endpoints[follower]).await.unwrap());
+            servers.insert(
+                follower,
+                voters[follower].serve_with(stores[follower].clone(), mode),
+            );
+            container
+                .renew(if mode == OrdinaryRenewal::Disabled {
+                    "after the follower restarts with renewal disabled"
+                } else {
+                    "after the follower re-enables renewal"
+                })
+                .await;
+        }
+    }
+
     // The leader loses the others. The container renews with its successor.
     for index in (0..voters.len()).filter(|index| *index != old) {
         network.cut(ids[old], ids[index], true);
@@ -919,7 +1032,13 @@ async fn container_lease_follows_one_voter_to_three_and_back() {
     let deposed = container.ask(&voters[old], endpoints[old]).await;
     assert!(!matches!(deposed, Reply::Renewal { .. }));
     assert_eq!(container.due(), due);
-    container.renew("after a failover").await;
+    if automatic {
+        container
+            .renew_past_original_deadline("while the old leader remains cut")
+            .await;
+    } else {
+        container.renew("after a failover").await;
+    }
     container.read(work, "after a failover").await;
     // The host still asks the cut-off voter first when that one led.
     let granted = container

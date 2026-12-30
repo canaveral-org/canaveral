@@ -1810,7 +1810,9 @@ components:
           image_source_not_allowed,
           images_unresolved,
           volume_unavailable,
-          ordinary_renewal_disabled
+          ordinary_renewal_disabled,
+          ordinary_renewal_waiting_for_voters,
+          ordinary_renewal_requires_replication
         ]
     RemotePlacementStep:
       description: Derived from committed state when the service is read.

@@ -42,7 +42,7 @@ type Membership<S> = Arc<
 >;
 pub const CONTAINER_RENEWAL_REQUIRES_REPLICATION: &str =
     "Container placement requires replicated control.";
-pub const CONTAINER_RENEWAL_DISABLED: &str = "Ordinary renewal is disabled on the control leader. Enable ordinary_renewal on the control voters.";
+pub const CONTAINER_RENEWAL_DISABLED: &str = "Ordinary renewal is disabled on the control leader. Running work ends when its leases expire. Enable ordinary_renewal on the control voters.";
 
 pub fn container_renewal_problem(
     status: canaveral_store::replication::OrdinaryRenewalStatus,
@@ -52,14 +52,22 @@ pub fn container_renewal_problem(
         Enabled => None,
         Disabled => Some(("ordinary_renewal_disabled", CONTAINER_RENEWAL_DISABLED)),
         RequiresReplication => Some(("ordinary_renewal_requires_replication", CONTAINER_RENEWAL_REQUIRES_REPLICATION)),
-        WaitingForVoters => Some(("ordinary_renewal_waiting_for_voters", "Ordinary renewal is waiting for all control voters to enable it and apply the current voter set.")),
+        WaitingForVoters => Some(("ordinary_renewal_waiting_for_voters", "Ordinary renewal is waiting for control voters. The first activation needs every voter, and continued renewal needs an enabled majority.")),
+    }
+}
+
+pub fn renewal_problem_message(reason: &str, message: &str, leader: Option<Uuid>) -> String {
+    if let Some(leader) = leader.filter(|_| reason == "ordinary_renewal_disabled") {
+        format!("Ordinary renewal is disabled on control machine {leader}. Running work ends when its leases expire unless an enabled voter takes over.")
+    } else {
+        message.to_owned()
     }
 }
 
 /// Local context supplied by the control process, separate from replicated state.
 pub struct Diagnostics<S> {
     pub container_renewal:
-        Option<Probe<S, Option<canaveral_store::replication::OrdinaryRenewalStatus>>>,
+        Option<Probe<S, Option<canaveral_store::replication::LeaderOrdinaryRenewal>>>,
     pub node_id: Uuid,
     pub incarnation: u64,
     pub acme_directory: crate::acme::Directory,
@@ -93,7 +101,7 @@ impl Diagnostics<SqliteStore> {
         incarnation: u64,
     ) -> Self {
         Self {
-            container_renewal: Some(|store| Box::pin(store.leader_ordinary_renewal())),
+            container_renewal: Some(|store| Box::pin(store.leader_ordinary_renewal_report())),
             node_id: store.identity().node_id,
             incarnation,
             acme_directory: crate::acme::Directory::default(),

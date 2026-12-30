@@ -57,6 +57,7 @@
 //! configuration and the others refuse its campaigns. Bring back a voter it
 //! lists, or remove it and enrol a new incarnation.
 
+mod activation;
 pub(crate) mod admission;
 
 mod archive;
@@ -312,6 +313,12 @@ pub enum OrdinaryRenewalStatus {
     WaitingForVoters,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct LeaderOrdinaryRenewal {
+    pub status: OrdinaryRenewalStatus,
+    pub leader: Option<Uuid>,
+}
+
 impl OrdinaryRenewalStatus {
     pub fn enabled(self) -> bool {
         self == Self::Enabled
@@ -324,11 +331,18 @@ pub(super) struct RenewalMode {
     strict: bool,
     applied: Option<Revision>,
     draining_promises: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    activated: Option<Revision>,
 }
 
 pub trait ConsensusGate: Send + Sync {
     /// Whether this voter is configured to provide ordinary execution renewal.
     fn ordinary_renewal_enabled(&self) -> bool {
+        false
+    }
+
+    /// An opted-out leader can hand control to an enabled majority.
+    fn ordinary_renewal_opted_out(&self) -> bool {
         false
     }
 
@@ -649,6 +663,7 @@ pub(crate) struct Replication {
     leader_command_slots: Arc<Semaphore>,
     last_contact: StateLock<Instant>,
     contacts: StateLock<std::collections::BTreeMap<Uuid, PeerContact>>,
+    renewal_activation: StateLock<Option<LeaderCommandAuthority>>,
     renewal_peer_losses: StateLock<std::collections::BTreeMap<Uuid, u64>>,
     loss_release_observation: StateLock<loss_retention::Observation>,
     #[cfg(test)]
@@ -749,6 +764,7 @@ impl Replication {
             leader_command_slots: Arc::new(Semaphore::new(LEADER_COMMAND_CAPACITY)),
             last_contact: StateLock::new(started),
             contacts: StateLock::default(),
+            renewal_activation: StateLock::default(),
             renewal_peer_losses: StateLock::default(),
             has_history: AtomicBool::new(false),
             vouched: StateLock::default(),
@@ -800,6 +816,11 @@ impl Replication {
         ];
         if self.database.gate().is_some() {
             workers.push(tokio::spawn(self.clone().release_loss_prefix()));
+        }
+        let legacy_renewal_probe = cfg!(feature = "test-bootstrap-crash")
+            && std::env::var_os("CANAVERAL_TEST_LEGACY_RENEWAL_PROBE").is_some();
+        if self.options.gate.ordinary_renewal_opted_out() && !legacy_renewal_probe {
+            workers.push(tokio::spawn(self.clone().hand_off_disabled_renewal()));
         }
         for _ in 0..16 {
             let incoming = self.clone();
@@ -1546,8 +1567,12 @@ impl Replication {
         // Vote and append take the guard before evaluating membership. Snapshot
         // finish rechecks under that guard after validating the received data.
         #[cfg(feature = "test-bootstrap-crash")]
-        if matches!(request, Request::RenewalMode | Request::RenewalStatus)
-            && std::env::var_os("CANAVERAL_TEST_LEGACY_RENEWAL_PROBE").is_some()
+        if matches!(
+            request,
+            Request::RenewalMode
+                | Request::RenewalStatus
+                | Request::RememberRenewalActivation { .. }
+        ) && std::env::var_os("CANAVERAL_TEST_LEGACY_RENEWAL_PROBE").is_some()
         {
             // The older wire decoder returns Failed for an unknown request
             // and keeps the authenticated Raft session open.
@@ -1799,6 +1824,18 @@ impl Replication {
                     .map_err(|_| unavailable())
             }
             Request::RenewalMode => self.renewal_mode().await.map(Response::RenewalMode),
+            Request::RememberRenewalActivation { term, membership } => {
+                let authority = LeaderCommandAuthority {
+                    leader: from,
+                    term,
+                    membership,
+                };
+                Ok(if self.remember_activation(from, authority).await? {
+                    Response::RenewalActivationRemembered
+                } else {
+                    Response::Deferred
+                })
+            }
             Request::Barrier | Request::RenewalStatus => {
                 self.require_voter().await?;
                 self.allow_local(&[]).await?;
@@ -2080,7 +2117,8 @@ impl Replication {
     async fn renewal_mode(&self) -> io::Result<RenewalMode> {
         let database = self.database.clone();
         let gate = self.options.gate.clone();
-        let (applied, draining_promises) = self
+        let owner = self.local;
+        let (applied, draining_promises, activated) = self
             .database
             .run(move |handle| {
                 promises::refresh(&mut handle.connection, &database, gate.as_ref())?;
@@ -2091,6 +2129,7 @@ impl Replication {
                 Ok((
                     membership.and_then(|m| m.log_id().map(Revision::from_log_id)),
                     promises::activation_hold(&handle.connection)?.is_some(),
+                    activation::latest(&database, owner)?,
                 ))
             })
             .await
@@ -2100,6 +2139,7 @@ impl Replication {
             strict: self.options.gate.requires_membership_seal(),
             applied,
             draining_promises,
+            activated,
         })
     }
 
@@ -2113,56 +2153,12 @@ impl Replication {
         }
     }
 
-    /// Check every voter against the same applied roster. Another term or
-    /// configuration needs a new check, including after a retry.
-    pub(super) async fn qualify_automatic_renewal(
-        self: &Arc<Self>,
-        authority: LeaderCommandAuthority,
-    ) -> io::Result<bool> {
-        if authority.leader != self.local || !self.options.gate.ordinary_renewal_enabled() {
-            return Ok(false);
-        }
-        let voters = self
-            .node()?
-            .with_raft_state(move |state| {
-                let effective = state.membership_state.effective();
-                let committed = state.membership_state.committed();
-                (effective.get_joint_config().len() == 1
-                    && effective.log_id() == committed.log_id()
-                    && effective.log_id().map(Revision::from_log_id) == Some(authority.membership))
-                .then(|| {
-                    effective
-                        .voter_ids()
-                        .filter_map(|id| effective.get_node(&id).cloned())
-                        .collect::<Vec<_>>()
-                })
-            })
-            .await
-            .map_err(|_| unavailable())?;
-        let Some(voters) = voters else {
-            return Ok(false);
-        };
-        let local = self.renewal_mode().await?;
-        if local.applied != Some(authority.membership) {
-            return Ok(false);
-        }
-        let checks = voters
-            .into_iter()
-            .map(|member| member.peer(self.local))
-            .filter(|peer| peer.identity != self.local)
-            .map(|peer| self.peer_renewal_mode(peer));
-        let modes = futures_util::future::join_all(checks).await;
-        Ok(modes.into_iter().all(|mode| {
-            mode.is_ok_and(|mode| mode.enabled && mode.applied == Some(authority.membership))
-        }) && self.command_authority().await? == authority)
-    }
-
     pub(super) async fn local_ordinary_renewal(
         self: &Arc<Self>,
     ) -> io::Result<OrdinaryRenewalStatus> {
         if self.options.gate.automatic_ordinary_renewal() {
             let authority = self.command_authority().await?;
-            return Ok(if self.qualify_automatic_renewal(authority).await? {
+            return Ok(if self.qualify_automatic_renewal(authority, false).await? {
                 OrdinaryRenewalStatus::Enabled
             } else {
                 OrdinaryRenewalStatus::WaitingForVoters
@@ -2644,9 +2640,9 @@ fn request_policy(request: &Request) -> (PeerRole, PeerRole, bool) {
         Request::SnapshotBegin { .. } | Request::SnapshotChunk { .. } | Request::SnapshotFinish => {
             (Consensus, Connection, false)
         }
-        Request::Progress | Request::ActiveLeafPin | Request::RenewalMode => {
-            (Control, Connection, false)
-        }
+        Request::Progress | Request::ActiveLeafPin => (Control, Connection, false),
+        Request::RenewalMode => (Consensus, Connection, false),
+        Request::RememberRenewalActivation { .. } => (Consensus, Consensus, false),
         // Any member may ask; only a voter the asker trusts is believed.
         Request::Voters => (Connection, Consensus, false),
         Request::Barrier | Request::RenewalStatus | Request::MeshReadBack { .. } => {

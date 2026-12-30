@@ -1,0 +1,198 @@
+use super::*;
+
+fn automatic(group: &Group) {
+    for gate in &group.gates {
+        gate.automatic_renewal.store(true, Ordering::Release);
+    }
+}
+
+fn cut(group: &Group, lost: usize, blocked: bool) {
+    for index in 0..group.identities.len() {
+        if index != lost {
+            group.network.cut(group.id(lost), group.id(index), blocked);
+            group.network.cut(group.id(index), group.id(lost), blocked);
+        }
+    }
+}
+
+async fn ready(store: &SqliteStore) -> StorageResult<bool> {
+    let authority = store.leader_command_authority().await?;
+    store.automatic_ordinary_renewal_ready(authority).await
+}
+
+#[tokio::test(start_paused = true)]
+async fn renewal_starts_with_every_voter_and_keeps_quorum_after_restarts() {
+    for count in 1..=3 {
+        let mut group = Group::start_group(9610 + count as u64, count, GateMode::Test, true).await;
+        automatic(&group);
+        if count == 3 {
+            cut(&group, 2, true);
+            assert!(!ready(group.node(0)).await.unwrap_or(false));
+            cut(&group, 2, false);
+        }
+        assert!(ready(group.node(0)).await.unwrap(), "{count} voters");
+        let mut durable = 0;
+        for index in 0..count {
+            let store = group.node(index);
+            if super::super::activation::latest(&store.database, group.identities[index])
+                .unwrap()
+                .is_some()
+            {
+                durable += 1;
+            }
+        }
+        assert!(durable > count / 2);
+        if count == 3 {
+            // A locally disabled voter still follows Raft, but does not count
+            // as able to renew. Restart with its old local proof in place.
+            group.gates[2].renewal_off.store(true, Ordering::Release);
+            group.restart(2).await;
+            let issued = tokio::time::timeout(Duration::from_secs(2), ready(group.node(0))).await;
+            assert_eq!(issued.unwrap(), Ok(true));
+            group.gates[2].renewal_off.store(false, Ordering::Release);
+            group.restart(2).await;
+
+            // Both surviving voters must be able to renew in a fresh term,
+            // even though one of them may not have witnessed the first round.
+            cut(&group, 0, true);
+            tokio::time::advance(Duration::from_secs(95)).await;
+            let new = group.leader(0).await;
+            assert_eq!(
+                tokio::time::timeout(Duration::from_secs(2), ready(group.node(new)))
+                    .await
+                    .unwrap(),
+                Ok(true),
+            );
+        }
+        group.close().await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn renewal_witness_survives_reopen_but_does_not_follow_a_file_copy() {
+    let mut group = Group::start_group(9614, 1, GateMode::Test, true).await;
+    automatic(&group);
+    assert!(ready(group.node(0)).await.unwrap());
+    let owner = group.identities[0];
+    let installed = group.path(0);
+    let mut witness = installed.as_os_str().to_os_string();
+    witness.push("-renewal-activation");
+    let witness = std::path::PathBuf::from(witness);
+    let recorded = super::super::activation::latest(&group.node(0).database, owner)
+        .unwrap()
+        .unwrap();
+    // Open using the same options as a gate unaware of automatic renewal.
+    group.gates[0]
+        .automatic_renewal
+        .store(false, Ordering::Release);
+    group.restart(0).await;
+    assert_eq!(
+        super::super::activation::latest(&group.node(0).database, owner).unwrap(),
+        Some(recorded),
+    );
+    let next_epoch = PeerIdentity {
+        epoch: owner.epoch + 1,
+        ..owner
+    };
+    assert_eq!(
+        super::super::activation::latest(&group.node(0).database, next_epoch).unwrap(),
+        None,
+    );
+    group.stop(0).await;
+
+    let copied = tempfile::tempdir().unwrap();
+    let database = copied.path().join(installed.file_name().unwrap());
+    std::fs::copy(installed, &database).unwrap();
+    std::fs::copy(&witness, copied.path().join(witness.file_name().unwrap())).unwrap();
+    let copied = SqliteStore::open_replicated(
+        database,
+        StoreMarker {
+            installation_id: owner.installation_id,
+            node_id: owner.node_id,
+            epoch: owner.epoch,
+        },
+        group.options(0),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        super::super::activation::latest(&copied.database, owner).unwrap(),
+        None
+    );
+    copied.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn renewal_witnesses_survive_removing_or_replacing_a_dead_voter() {
+    for replace in [false, true] {
+        let group =
+            Group::start_config(9620 + u64::from(replace), 4, 3, GateMode::Test, true).await;
+        automatic(&group);
+        assert!(ready(group.node(0)).await.unwrap());
+        cut(&group, 2, true);
+        tokio::time::advance(Duration::from_secs(95)).await;
+        assert!(ready(group.node(0)).await.unwrap());
+
+        let mut target = group.ids(&[0, 1]);
+        if replace {
+            target.insert(group.id(3));
+        }
+        let stable = group
+            .node(0)
+            .view()
+            .await
+            .unwrap()
+            .committed
+            .revision
+            .unwrap();
+        let change = MembershipIntent {
+            operation_id: Uuid::from_u128(55_923),
+            expected_revision: stable,
+            change: MembershipChange::Transition {
+                voters: target.clone(),
+                departing: [(group.id(2), DepartingVoter::Remove)].into(),
+            },
+        };
+        group
+            .node(0)
+            .prepare_membership(change.clone())
+            .await
+            .unwrap();
+        assert!(matches!(
+            group
+                .node(0)
+                .apply_membership(change.operation_id, stable)
+                .await,
+            Err(MembershipError::CheckpointRequired(_))
+        ));
+        let joint = group
+            .node(0)
+            .view()
+            .await
+            .unwrap()
+            .committed
+            .revision
+            .unwrap();
+        group.applied(1, joint.index).await;
+        assert!(ready(group.node(0)).await.unwrap());
+        // The departed voter remains unavailable throughout the joint step.
+        tokio::time::advance(Duration::from_secs(95)).await;
+        assert!(ready(group.node(0)).await.unwrap());
+
+        group
+            .node(0)
+            .raft
+            .trigger()
+            .transfer_leader(group.id(1))
+            .await
+            .unwrap();
+        let leader = group.leader(0).await;
+        assert!(ready(group.node(leader)).await.unwrap());
+        apply_test_membership(group.node(leader), change.operation_id, joint)
+            .await
+            .unwrap();
+        group.await_configuration(leader, &target).await;
+        assert!(ready(group.node(leader)).await.unwrap());
+        group.close().await;
+    }
+}

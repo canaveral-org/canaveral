@@ -1,4 +1,5 @@
 use super::*;
+mod automatic_renewal;
 mod grant_recovery;
 mod kept_machine;
 mod learner_catch_up;
@@ -298,6 +299,7 @@ impl ConsensusGate for ObserveAllow {}
 struct TestGate {
     seal_key: StateLock<Option<Vec<u8>>>,
     renewal_off: AtomicBool,
+    automatic_renewal: AtomicBool,
     postpone_uniform: AtomicBool,
     postpone_joint: AtomicBool,
     postpone_campaign: AtomicBool,
@@ -336,6 +338,14 @@ struct TestGate {
 }
 
 impl ConsensusGate for TestGate {
+    fn ordinary_renewal_enabled(&self) -> bool {
+        self.automatic_ordinary_renewal() && !self.renewal_off.load(Ordering::Acquire)
+    }
+
+    fn automatic_ordinary_renewal(&self) -> bool {
+        self.automatic_renewal.load(Ordering::Acquire)
+    }
+
     fn lease_aware_membership(&self) -> bool {
         !self.renewal_off.load(Ordering::Acquire) && self.seal_key.lock().unwrap().is_some()
     }
@@ -7043,32 +7053,10 @@ async fn uncommitted_membership_fork_never_yields_trust_evidence() {
 
 #[tokio::test(start_paused = true)]
 async fn abort_releases_a_stalled_membership_intent() {
-    let group = Group::start_group(246, 1, GateMode::Test, true).await;
+    let group = Group::start_config(246, 2, 1, GateMode::Test, true).await;
     let leader = group.node(0);
     let revision = leader.view().await.unwrap().committed.revision.unwrap();
-    let peer = Peer {
-        identity: PeerIdentity {
-            node_id: Uuid::from_u128(350),
-            ..group.identities[0]
-        },
-        addresses: Vec::new(),
-    };
-    let grant = MembershipIntent {
-        operation_id: Uuid::from_u128(600),
-        expected_revision: revision,
-        change: MembershipChange::AddLearner {
-            peer: peer.clone(),
-            ca: control_ca(1),
-            leaf_spki: Some(fresh_leaf_pin()),
-            endpoints: Vec::new(),
-        },
-    };
-    leader.prepare_membership(grant.clone()).await.unwrap();
-    leader
-        .apply_membership(grant.operation_id, revision)
-        .await
-        .unwrap();
-    let revision = leader.view().await.unwrap().committed.revision.unwrap();
+    let peer = group.peer(1);
     let promotion = MembershipIntent {
         operation_id: Uuid::from_u128(601),
         expected_revision: revision,
@@ -7078,6 +7066,10 @@ async fn abort_releases_a_stalled_membership_intent() {
         },
     };
     let prepared = leader.prepare_membership(promotion.clone()).await.unwrap();
+    // Prepare saw a compatible voter. Lose its progress response before
+    // applying so that this already committed intent can still be aborted.
+    group.network.cut(group.id(0), group.id(1), true);
+    group.network.cut(group.id(1), group.id(0), true);
     assert_eq!(
         leader
             .apply_membership(promotion.operation_id, revision)
@@ -7110,6 +7102,8 @@ async fn abort_releases_a_stalled_membership_intent() {
             .await,
         Ok(receipt)
     );
+    group.network.cut(group.id(0), group.id(1), false);
+    group.network.cut(group.id(1), group.id(0), false);
     let removal = MembershipIntent {
         operation_id: Uuid::from_u128(602),
         expected_revision: revision,

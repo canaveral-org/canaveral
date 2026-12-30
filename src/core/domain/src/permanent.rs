@@ -56,6 +56,8 @@ pub enum PermanentConditionType {
     Stopped,
     /// Derived when a service is read; never stored.
     PlacementBlocked,
+    /// A live renewal diagnostic derived when a resource is read.
+    RenewalUnavailable,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -88,6 +90,7 @@ impl PermanentConditionType {
             Self::ScalingDown => "replica_retirement_pending",
             Self::Stopping => "replicas_stopping",
             Self::Stopped => "stopped_on_request",
+            Self::RenewalUnavailable => "ordinary_renewal_disabled",
             Self::PlacementBlocked => PlacementBlockReason::NoEligibleHost.reason(),
         };
         PermanentCondition {

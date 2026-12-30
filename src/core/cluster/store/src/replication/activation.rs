@@ -1,0 +1,402 @@
+//! Automatic renewal's local, roster-bound activation witness.
+
+use super::{
+    control::control_state,
+    unavailable,
+    wire::{Request, Response},
+    LeaderCommandAuthority, RenewalMode, Replication, Revision, RPC_TIMEOUT,
+};
+use crate::{
+    database::{raft_state, Database},
+    raft::{Membership, MEMBERSHIP},
+};
+use canaveral_domain::{StorageResult, StoreError};
+use futures_util::{stream::FuturesUnordered, StreamExt};
+use openraft::vote::RaftLeaderId;
+use std::{
+    collections::BTreeSet,
+    fs::{self, File},
+    io::{self, Read, Write},
+    os::unix::fs::MetadataExt,
+    path::PathBuf,
+    sync::Arc,
+    time::SystemTime,
+};
+use uuid::Uuid;
+
+const HISTORY: usize = 8;
+
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+struct DatabaseFile {
+    device: u64,
+    inode: u64,
+    created: Option<SystemTime>,
+}
+
+impl DatabaseFile {
+    fn read(database: &Database) -> io::Result<Self> {
+        let metadata = fs::metadata(database.path())?;
+        Ok(Self {
+            device: metadata.dev(),
+            inode: metadata.ino(),
+            created: metadata.created().ok(),
+        })
+    }
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+struct Witness {
+    owner: super::PeerIdentity,
+    database: DatabaseFile,
+    revisions: Vec<Revision>,
+}
+
+fn witness_path(db: &Database) -> PathBuf {
+    let mut name = db.path().as_os_str().to_os_string();
+    name.push("-renewal-activation");
+    PathBuf::from(name)
+}
+
+fn read(db: &Database, owner: super::PeerIdentity) -> io::Result<Witness> {
+    let database = DatabaseFile::read(db)?;
+    match File::open(witness_path(db)) {
+        Ok(file) => {
+            let witness = serde_json::from_reader::<_, Witness>(file.take(8 * 1024))?;
+            if witness.owner == owner && witness.database == database {
+                return Ok(witness);
+            }
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    Ok(Witness {
+        owner,
+        database,
+        revisions: Vec::new(),
+    })
+}
+
+pub(super) fn latest(db: &Database, owner: super::PeerIdentity) -> StorageResult<Option<Revision>> {
+    Ok(read(db, owner)
+        .map_err(|_| StoreError::Unavailable)?
+        .revisions
+        .last()
+        .copied())
+}
+
+fn remember(db: &Database, owner: super::PeerIdentity, revision: Revision) -> io::Result<()> {
+    let mut witness = read(db, owner)?;
+    let path = witness_path(db);
+    let parent = path.parent().ok_or_else(unavailable)?;
+    if witness.revisions.contains(&revision) {
+        return File::open(parent)?.sync_all();
+    }
+    witness
+        .revisions
+        .retain(|prior| prior.index < revision.index);
+    if witness.revisions.len() == HISTORY {
+        witness.revisions.remove(0);
+    }
+    witness.revisions.push(revision);
+    // This sidecar is outside SQLite backups and snapshots. Its file identity
+    // also excludes a copy of the entire directory. Older binaries ignore it.
+    let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
+    serde_json::to_writer(&mut temporary, &witness)?;
+    temporary.flush()?;
+    temporary.as_file().sync_all()?;
+    temporary.persist(&path)?;
+    File::open(parent)?.sync_all()
+}
+
+fn eligible(mode: RenewalMode, revision: Revision) -> bool {
+    mode.enabled && mode.applied == Some(revision)
+}
+
+fn majority(roster: &Membership, voters: &BTreeSet<Uuid>) -> bool {
+    roster
+        .get_joint_config()
+        .iter()
+        .all(|set| set.intersection(voters).count() > set.len() / 2)
+}
+
+impl Replication {
+    /// All voters qualify the first activation. The leader records it locally
+    /// and waits for durable witnesses in a majority of each committed voter
+    /// set before issuing a grant. Any later quorum intersects those witnesses.
+    /// The new leader still confirms an enabled majority and the usual Raft
+    /// quorum before granting. Joint membership can inherit the old proof and
+    /// must copy it to a majority of both electorates before finalization.
+    pub(super) async fn qualify_automatic_renewal(
+        self: &Arc<Self>,
+        authority: LeaderCommandAuthority,
+        continue_only: bool,
+    ) -> io::Result<bool> {
+        if authority.leader != self.local || !self.options.gate.ordinary_renewal_enabled() {
+            return Ok(false);
+        }
+        let revision = authority.membership;
+        let (committed, effective) = self.memberships(false).await.map_err(|_| unavailable())?;
+        if committed.log_id() != effective.log_id()
+            || committed.log_id().map(Revision::from_log_id) != Some(revision)
+        {
+            return Ok(false);
+        }
+        let local = self.renewal_mode().await?;
+        if !eligible(local, revision) {
+            return Ok(false);
+        }
+        let continuing = *self.renewal_activation.lock().unwrap() == Some(authority);
+        let lineage = if continuing {
+            Vec::new()
+        } else {
+            self.activation_lineage(revision).await?
+        };
+        let witnesses = |mode: RenewalMode| {
+            mode.applied == Some(revision)
+                && mode
+                    .activated
+                    .is_some_and(|position| lineage.contains(&position))
+        };
+        let voters = committed.voter_ids().collect::<BTreeSet<_>>();
+        let peers = voters
+            .iter()
+            .filter(|&&id| id != self.local.node_id)
+            .map(|id| {
+                committed
+                    .get_node(id)
+                    .map(|m| m.peer(self.local))
+                    .ok_or_else(unavailable)
+            })
+            .collect::<io::Result<Vec<_>>>()?;
+        let mut responses = peers
+            .iter()
+            .cloned()
+            .map(|peer| async move {
+                let id = peer.identity.node_id;
+                (id, self.peer_renewal_mode(peer).await)
+            })
+            .collect::<FuturesUnordered<_>>();
+        let mut enabled = BTreeSet::from([self.local.node_id]);
+        let mut witnessed = continuing || witnesses(local);
+        while !(majority(&committed, &enabled) && witnessed) && (continue_only || enabled != voters)
+        {
+            let Some((id, response)) = responses.next().await else {
+                break;
+            };
+            if let Ok(mode) = response {
+                if eligible(mode, revision) {
+                    enabled.insert(id);
+                }
+                witnessed |= witnesses(mode);
+            }
+        }
+        drop(responses);
+        if !majority(&committed, &enabled)
+            || (!witnessed && (continue_only || enabled != voters))
+            || self.command_authority().await? != authority
+        {
+            return Ok(false);
+        }
+        if !continuing {
+            if !self.remember_activation(self.local, authority).await? {
+                return Ok(false);
+            }
+            let mut replies = peers
+                .into_iter()
+                .map(|peer| async move {
+                    let request = Request::RememberRenewalActivation {
+                        term: authority.term,
+                        membership: revision,
+                    };
+                    let id = peer.identity.node_id;
+                    matches!(
+                        self.rpc(&self.routed_peer(&peer), request, RPC_TIMEOUT)
+                            .await,
+                        Ok(Response::RenewalActivationRemembered),
+                    )
+                    .then_some(id)
+                })
+                .collect::<FuturesUnordered<_>>();
+            let mut durable = BTreeSet::from([self.local.node_id]);
+            while !majority(&committed, &durable) {
+                let Some(reply) = replies.next().await else {
+                    return Ok(false);
+                };
+                if let Some(id) = reply {
+                    durable.insert(id);
+                }
+            }
+            if self.command_authority().await? != authority {
+                return Ok(false);
+            }
+            *self.renewal_activation.lock().unwrap() = Some(authority);
+        }
+        Ok(true)
+    }
+
+    pub(super) async fn hand_off_disabled_renewal(self: Arc<Self>) {
+        use std::time::Duration;
+
+        loop {
+            self.clock().sleep(Duration::from_secs(2)).await;
+            let _ =
+                super::deadline(self.clock(), RPC_TIMEOUT, self.transfer_to_enabled_voter()).await;
+        }
+    }
+
+    async fn transfer_to_enabled_voter(self: &Arc<Self>) -> io::Result<()> {
+        let authority = self.command_authority().await?;
+        let (committed, effective) = self.memberships(false).await.map_err(|_| unavailable())?;
+        let [voters] = committed.get_joint_config().as_slice() else {
+            return Ok(());
+        };
+        if committed.log_id() != effective.log_id()
+            || committed.log_id().map(Revision::from_log_id) != Some(authority.membership)
+        {
+            return Ok(());
+        }
+        let mut responses = voters
+            .iter()
+            .copied()
+            .filter(|&id| id != self.local.node_id)
+            .filter_map(|id| {
+                committed
+                    .get_node(&id)
+                    .map(|member| member.peer(self.local))
+            })
+            .map(|peer| async move {
+                let id = peer.identity.node_id;
+                self.peer_renewal_mode(peer)
+                    .await
+                    .ok()
+                    .filter(|mode| eligible(*mode, authority.membership))
+                    .map(|_| id)
+            })
+            .collect::<FuturesUnordered<_>>();
+        let mut enabled = BTreeSet::new();
+        while let Some(response) = responses.next().await {
+            if let Some(id) = response {
+                enabled.insert(id);
+            }
+            if majority(&committed, &enabled) {
+                break;
+            }
+        }
+        if !majority(&committed, &enabled) || self.command_authority().await? != authority {
+            return Ok(());
+        }
+        let node = self.node()?;
+        let committed_index = node
+            .with_raft_state(move |state| {
+                state.cluster_committed().and_then(|entry| {
+                    (entry.committed_leader_id().term() == authority.term).then_some(entry.index)
+                })
+            })
+            .await
+            .map_err(|_| unavailable())?;
+        let Some(index) = committed_index else {
+            return Ok(());
+        };
+        let Some(lagging) =
+            crate::raft::unmatched(node, self.local.node_id, authority.term, &enabled, index)
+        else {
+            return Ok(());
+        };
+        if let Some(successor) = enabled
+            .into_iter()
+            .find(|id| !lagging.contains(id) && self.answers(*id))
+        {
+            tracing::warn!(voter = %self.local.node_id, successor = %successor,
+                "ordinary renewal is off on the leader; transferring control to an enabled voter");
+            node.trigger()
+                .transfer_leader(successor)
+                .await
+                .map_err(|_| unavailable())?;
+        }
+        Ok(())
+    }
+
+    async fn activation_lineage(&self, revision: Revision) -> io::Result<Vec<Revision>> {
+        let owner = self.local;
+        self.database
+            .run(move |handle| {
+                let state = control_state(&handle.connection)?;
+                let mut revision = revision;
+                let mut lineage = vec![revision];
+                // Learner or endpoint changes can update the Raft revision with
+                // the same voters. Across voter changes inherit at most one joint
+                // step. Final must inherit the joint witnesses, not the old ones.
+                let mut changed_voters = false;
+                while let Some(evidence) = state.evidence.get(&revision.index) {
+                    let Some(previous) = &evidence.predecessor else {
+                        break;
+                    };
+                    let Some(prior) = previous.revision else {
+                        break;
+                    };
+                    if evidence.configuration.revision != Some(revision)
+                        || evidence.installation_id != owner.installation_id
+                        || evidence.epoch != owner.epoch
+                        || prior.index >= revision.index
+                    {
+                        break;
+                    }
+                    if previous.voter_sets != evidence.configuration.voter_sets {
+                        if changed_voters {
+                            break;
+                        }
+                        changed_voters = true;
+                    }
+                    lineage.push(prior);
+                    revision = prior;
+                }
+                Ok(lineage)
+            })
+            .await
+            .map_err(crate::raft::io_error)
+    }
+
+    pub(super) async fn remember_activation(
+        &self,
+        from: super::PeerIdentity,
+        authority: LeaderCommandAuthority,
+    ) -> io::Result<bool> {
+        if !self.options.gate.ordinary_renewal_enabled() || from != authority.leader {
+            return Ok(false);
+        }
+        let local = self.local;
+        let term = authority.term;
+        let revision = authority.membership;
+        let eligible = self
+            .node()?
+            .with_raft_state(move |state| {
+                let (committed, effective) = super::memberships(state);
+                let vote = state.vote_ref();
+                vote.is_committed()
+                    && vote.leader_id().term() == term
+                    && *vote.leader_id().node_id() == from.node_id
+                    && super::raft_voter(from, committed)
+                    && super::raft_voter(local, committed)
+                    && committed == effective
+                    && committed.log_id().map(Revision::from_log_id) == Some(revision)
+            })
+            .await
+            .map_err(|_| unavailable())?;
+        if !eligible {
+            return Ok(false);
+        }
+        let db = self.database.clone();
+        self.database
+            .run(move |handle| {
+                let membership: Option<Membership> = raft_state(&handle.connection, MEMBERSHIP)?;
+                if membership.and_then(|m| m.log_id().map(Revision::from_log_id)) != Some(revision)
+                {
+                    return Ok(false);
+                }
+                remember(&db, local, revision).map_err(|_| StoreError::Unavailable)?;
+                Ok(true)
+            })
+            .await
+            .map_err(crate::raft::io_error)
+    }
+}

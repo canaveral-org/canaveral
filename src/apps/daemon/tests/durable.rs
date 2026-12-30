@@ -2433,20 +2433,34 @@ async fn store_rolls_back_control_authority_removal() {
 
 #[tokio::test]
 async fn three_daemons_grow_and_fence_lost_quorum() {
-    grow_three_daemons(false).await;
+    grow_three_daemons(None).await;
 }
 
-#[tokio::test]
-async fn mixed_renewal_modes_leave_writes_available_until_the_leader_enables_renewal() {
-    grow_three_daemons(true).await;
+macro_rules! renewal_update_orders {
+    ($($name:ident => $order:expr),+ $(,)?) => {$(
+        #[tokio::test]
+        async fn $name() {
+            grow_three_daemons(Some($order)).await;
+        }
+    )+};
 }
 
-async fn grow_three_daemons(mixed: bool) {
+renewal_update_orders! {
+    mixed_renewal_modes_order_012 => [0, 1, 2],
+    mixed_renewal_modes_order_021 => [0, 2, 1],
+    mixed_renewal_modes_order_102 => [1, 0, 2],
+    mixed_renewal_modes_order_120 => [1, 2, 0],
+    mixed_renewal_modes_order_201 => [2, 0, 1],
+    mixed_renewal_modes_order_210 => [2, 1, 0],
+}
+
+async fn grow_three_daemons(order: Option<[usize; 3]>) {
+    let mixed = order.is_some();
     let started = Instant::now();
     let seed: u64 = std::env::var("CANAVERAL_TEST_SEED")
         .map_or(Ok(1729), |value| value.parse())
         .unwrap();
-    eprintln!("three-daemon scenario seed {seed}");
+    eprintln!("three-daemon scenario seed {seed}, renewal order {order:?}");
     let control = WorkingDirectory::new();
     let hosts = [WorkingDirectory::new(), WorkingDirectory::new()];
     let modes = std::cell::Cell::new([mixed.then_some(false), None, None]);
@@ -3008,6 +3022,9 @@ async fn grow_three_daemons(mixed: bool) {
                                 .map(str::to_owned);
                             let problem = response.text().await.unwrap();
                             assert_eq!(status, 503, "{problem}");
+                            assert!(!after_final, "write refused after the voter change: {problem}");
+                            let error: Value = serde_json::from_str(&problem).unwrap();
+                            assert_eq!(error["code"], "unavailable", "{problem}");
                             refused = true;
                             if refusals.len() < 5 {
                                 refusals.push((after_final, hint, problem));
@@ -3077,16 +3094,7 @@ async fn grow_three_daemons(mixed: bool) {
         ))
         .await;
         // Leave the same three daemons and their databases in place throughout.
-        // Each run takes one of the six possible update orders.
-        let orders = [
-            [0, 1, 2],
-            [0, 2, 1],
-            [1, 0, 2],
-            [1, 2, 0],
-            [2, 0, 1],
-            [2, 1, 0],
-        ];
-        let order = orders[(seed % orders.len() as u64) as usize];
+        let order = order.expect("an update order for mixed modes");
         let next = replicas
             .iter()
             .map(|(daemon, raft, join)| (daemon.address.port(), *raft, *join))
@@ -3162,6 +3170,20 @@ async fn grow_three_daemons(mixed: bool) {
                     );
                     let after = control_set(live[0]).await;
                     assert!(after["pending"].is_null(), "{after}");
+                    assert!(
+                        leader_refusals.is_empty(),
+                        "{phase} {action}: {leader_refusals:?}"
+                    );
+                    assert_eq!(direct, Duration::ZERO, "{phase} {action}");
+                    assert_eq!(
+                        after["current"]["leader"], before["nodeId"],
+                        "{phase} {action}"
+                    );
+                    assert_eq!(after["current"]["term"], before["term"], "{phase} {action}");
+                    let current =
+                        wait_for_raft_leader(control, |leader| leader["term"].is_u64()).await;
+                    assert_eq!(current["nodeId"], before["nodeId"], "{phase} {action}");
+                    assert_eq!(current["term"], before["term"], "{phase} {action}");
                     eprintln!(
                         "seed {seed} {phase} {action}: forwarded write refusal {forwarded:?}, \
                          direct leader refusal {direct:?}, follower {}, Raft leader {} term {} \
@@ -3229,19 +3251,31 @@ async fn grow_three_daemons(mixed: bool) {
                         let current = control.local_status().await;
                         let current = &current["raftLeader"]["nodeId"];
                         if let Some(selected) = voters.iter().position(|voter| voter == current) {
-                            let expected = if configured[selected] == Some(false) {
-                                "disabled"
-                            } else if configured.iter().all(Option::is_none) {
-                                "enabled"
+                            let enabled = configured.iter().filter(|mode| mode.is_none()).count();
+                            let acceptable: &[&str] = if configured[selected] == Some(false) {
+                                if enabled >= 2 {
+                                    // The off leader can hand over to a caught-up enabled majority.
+                                    &[]
+                                } else {
+                                    &["disabled"]
+                                }
+                            } else if enabled == 3 {
+                                &["enabled"]
+                            } else if enabled == 2 {
+                                // Whether this roster has already activated depends on its history.
+                                &["waiting_for_voters", "enabled"]
                             } else {
-                                "waiting_for_voters"
+                                &["waiting_for_voters"]
                             };
                             let report =
                                 std::fs::read(works[selected].path().join("run/status.json"))
                                     .ok()
                                     .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
                             if let Some(report) = report {
-                                if report["leaderRenewal"] == expected {
+                                if report["leaderRenewal"]
+                                    .as_str()
+                                    .is_some_and(|mode| acceptable.contains(&mode))
+                                {
                                     assert!(report["renewalRosterPin"].is_null());
                                     break;
                                 }

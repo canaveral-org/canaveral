@@ -56,15 +56,36 @@ pub(super) async fn get<S: Store>(
     Ok(response)
 }
 
-async fn explain_renewal<S: Store>(state: &State<S>, service: &mut PermanentResource) {
-    if !waiting_for_renewal(service) {
+pub(in crate::api) async fn explain_renewal<S: Store>(
+    state: &State<S>,
+    service: &mut PermanentResource,
+) {
+    if !waiting_for_renewal(service) && !has_running_renewable_work(service) {
         return;
     }
     if let Some(probe) = state.diagnostics.as_ref().and_then(|d| d.container_renewal) {
-        if let Some(status) = probe(&state.store).await.ok().flatten() {
-            mark_renewal_block(service, status);
+        if let Some(report) = probe(&state.store).await.ok().flatten() {
+            mark_renewal_problem(service, report.status, report.leader);
         }
     }
+}
+
+fn running_replicas(service: &PermanentResource) -> usize {
+    service
+        .observed
+        .iter()
+        .filter(|copy| copy.generation == service.generation && copy.state == ReplicaState::Ready)
+        .count()
+}
+
+fn has_running_renewable_work(service: &PermanentResource) -> bool {
+    service.state == PermanentState::Desired
+        && matches!(
+            service.spec.workload,
+            PermanentConfig::Service(_) | PermanentConfig::Vm(_)
+        )
+        && !service.spec.stopped()
+        && running_replicas(service) != 0
 }
 
 fn waiting_for_renewal(service: &PermanentResource) -> bool {
@@ -79,30 +100,29 @@ fn waiting_for_renewal(service: &PermanentResource) -> bool {
     let PermanentConfig::Service(config) = &service.spec.workload else {
         return false;
     };
-    !config.stopped
-        && service
-            .observed
-            .iter()
-            .filter(|copy| {
-                copy.generation == service.generation && copy.state == ReplicaState::Ready
-            })
-            .count()
-            < usize::from(config.replicas)
+    !config.stopped && running_replicas(service) < usize::from(config.replicas)
 }
 
-fn mark_renewal_block(
+fn mark_renewal_problem(
     service: &mut PermanentResource,
     status: canaveral_store::replication::OrdinaryRenewalStatus,
+    leader: Option<uuid::Uuid>,
 ) {
+    use canaveral_store::replication::OrdinaryRenewalStatus;
     let Some((reason, message)) = crate::container_renewal_problem(status) else {
         return;
     };
-    if waiting_for_renewal(service) {
-        let mut condition = PermanentConditionType::PlacementBlocked.condition();
-        condition.reason = reason.into();
-        condition.message = Some(message.into());
-        service.conditions.insert(0, condition);
-    }
+    let kind = if waiting_for_renewal(service) {
+        PermanentConditionType::PlacementBlocked
+    } else if status == OrdinaryRenewalStatus::Disabled && has_running_renewable_work(service) {
+        PermanentConditionType::RenewalUnavailable
+    } else {
+        return;
+    };
+    let mut condition = kind.condition();
+    condition.reason = reason.into();
+    condition.message = Some(crate::renewal_problem_message(reason, message, leader));
+    service.conditions.insert(0, condition);
 }
 
 /// What the nodes of `service` answer to the reads that `request` makes for
@@ -478,20 +498,56 @@ mod tests {
         let fixture = placed(None).await;
         let mut service = fixture.state.store.service.clone();
         let original = service.conditions.clone();
-        mark_renewal_block(
+        mark_renewal_problem(
             &mut service,
             canaveral_store::replication::OrdinaryRenewalStatus::Enabled,
+            None,
         );
         assert_eq!(service.conditions, original);
-        mark_renewal_block(
+        mark_renewal_problem(
             &mut service,
             canaveral_store::replication::OrdinaryRenewalStatus::Disabled,
+            None,
         );
         assert_eq!(service.conditions[0].reason, "ordinary_renewal_disabled");
         assert_eq!(
             service.conditions[0].message.as_deref(),
             Some(crate::CONTAINER_RENEWAL_DISABLED)
         );
+    }
+
+    #[tokio::test]
+    async fn a_running_service_names_the_leader_that_disabled_renewal() {
+        let fixture = placed(None).await;
+        let mut service = fixture.state.store.service.clone();
+        let PermanentConfig::Service(config) = &service.spec.workload else {
+            panic!("expected a service");
+        };
+        service.observed = (0..config.replicas)
+            .map(|replica| ReplicaReport {
+                permit_id: 1,
+                replica,
+                generation: service.generation,
+                sequence: 1,
+                state: ReplicaState::Ready,
+                exits: 0,
+                restarts: 0,
+                stop_evidence: None,
+            })
+            .collect();
+        let leader = Uuid::from_u128(42);
+        mark_renewal_problem(
+            &mut service,
+            canaveral_store::replication::OrdinaryRenewalStatus::Disabled,
+            Some(leader),
+        );
+        let condition = &service.conditions[0];
+        assert_eq!(condition.kind, PermanentConditionType::RenewalUnavailable);
+        assert!(condition
+            .message
+            .as_deref()
+            .unwrap()
+            .contains(&leader.to_string()));
     }
 
     #[tokio::test]
@@ -509,7 +565,7 @@ mod tests {
         ] {
             let fixture = placed(None).await;
             let mut shown = fixture.state.store.service.clone();
-            mark_renewal_block(&mut shown, status);
+            mark_renewal_problem(&mut shown, status, None);
             assert_eq!(shown.conditions[0].reason, reason);
             assert!(shown.conditions[0].message.is_some());
         }
@@ -522,9 +578,10 @@ mod tests {
             let state = Arc::get_mut(&mut fixture.state).unwrap();
             state.diagnostics.as_mut().unwrap().container_renewal = Some(|_| {
                 Box::pin(async {
-                    Ok(Some(
-                        canaveral_store::replication::OrdinaryRenewalStatus::Disabled,
-                    ))
+                    Ok(Some(canaveral_store::replication::LeaderOrdinaryRenewal {
+                        status: canaveral_store::replication::OrdinaryRenewalStatus::Disabled,
+                        leader: Some(Uuid::from_u128(42)),
+                    }))
                 })
             });
             let response = get(state, state.store.reader, state.store.object, None)

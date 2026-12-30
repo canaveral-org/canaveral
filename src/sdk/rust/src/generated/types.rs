@@ -7401,6 +7401,7 @@ string_enum! {
         Stopping => "stopping",
         Stopped => "stopped",
         PlacementBlocked => "placement_blocked",
+        RenewalUnavailable => "renewal_unavailable",
     }
 }
 
@@ -8035,6 +8036,8 @@ string_enum! {
         ImagesUnresolved => "images_unresolved",
         VolumeUnavailable => "volume_unavailable",
         OrdinaryRenewalDisabled => "ordinary_renewal_disabled",
+        OrdinaryRenewalWaitingForVoters => "ordinary_renewal_waiting_for_voters",
+        OrdinaryRenewalRequiresReplication => "ordinary_renewal_requires_replication",
     }
 }
 
