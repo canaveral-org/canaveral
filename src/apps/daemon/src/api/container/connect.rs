@@ -172,12 +172,7 @@ pub(in crate::api) async fn upgrade<S: Store + 'static>(
         SUBPROTOCOL
     };
     if !ws.requested_protocols().any(|value| value == protocol) {
-        return Err(if device.is_some() {
-            ErrorCode::ClientDeviceRequired
-        } else {
-            ErrorCode::UpgradeRequired
-        }
-        .into());
+        return Err(ErrorCode::UpgradeRequired.into());
     }
     let changes = state.config.change_signal.subscribe();
     let (target, use_due) = wanted.target(&state).await?;
