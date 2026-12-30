@@ -222,6 +222,7 @@ impl ConsensusGate for ControlRenewalGate {
                     // The voters that were asked to keep the key are the ones
                     // that this leader still has when it commits.
                     | Mutation::RegisterSecretsKey { .. }
+                    | Mutation::ChangeSecretsKey { .. }
                     | Mutation::CheckHostnameWrappingKey { .. }
                     | Mutation::SetCertificateClock { .. }
                     | Mutation::UpdateHostnameAcmeAccount { .. }
@@ -859,9 +860,22 @@ mod tests {
             operation: None,
             if_match: None,
         });
-        assert!(gate.requires_leader_proof(&register));
-        assert!(!gate.requires_single_voter(&register));
-        assert!(!gate.clock_bound(&register));
+        let change = Command::V2(CommandV2 {
+            actor: Actor::Internal,
+            at: 0,
+            mutation: Mutation::ChangeSecretsKey {
+                step: canaveral_domain::SecretsKeyStep::Finish {
+                    to: canaveral_domain::SecretsKeyId([2; 32]),
+                },
+            },
+            operation: None,
+            if_match: None,
+        });
+        for command in [register, change] {
+            assert!(gate.requires_leader_proof(&command));
+            assert!(!gate.requires_single_voter(&command));
+            assert!(!gate.clock_bound(&command));
+        }
     }
 
     #[test]

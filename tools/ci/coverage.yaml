@@ -19925,6 +19925,36 @@ coverage:
           - canaveral_domain_storage::secrets::tests::a_sealed_secret_has_one_format_and_a_bounded_size
           - canaveral_store::snapshot::a_sealed_secret_its_key_and_receipt_survive_restart_and_snapshot
   - capabilities:
+      - api:getSecretsKey
+      - api:replaceSecretsKey
+      - cli:installation replace-secrets-key
+      - command:ReplaceSecretsKey
+      - command:ChangeSecretsKey
+      - query:SecretsKeyStatus
+      - query:SecretsBackupKeys
+      - query:OldSecretValues
+      - error:secrets_key_changing
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::service_secrets::tests::retirement_keeps_every_previous_copy_until_the_successor_is_on_disk
+          - canaverald-bin::service_secrets::tests::rotation_names_a_blocked_key_directory_and_skips_an_unreadable_value
+          - canaverald-bin::service_secrets::handover::tests::a_voter_that_does_not_reply_has_not_retired_its_key
+          - canaverald-bin::service_secrets::handover::tests::a_voter_must_explicitly_report_that_it_has_lost_a_key
+          - canaverald-bin::service_secrets::handover::tests::resealing_requires_the_key_on_every_proposed_voter
+          - canaverald-bin::state_backup::restore::tests::a_backup_during_replacement_restores_both_values_and_finishes_resealing
+          - durable::state_backup::a_lost_control_node_comes_back_on_a_new_machine
+          - canaverald-bin::node_enrolment::control::renewal_tests::project_endpoint_tests::an_accepted_start_receives_its_secrets_once_they_are_on_record
+          - durable::secrets::a_secret_leaves_no_trace_of_its_value
+          - canaverald-bin::node_enrolment::control::renewal_replication_tests::secrets_key::key_replacement_waits_for_an_absent_control_and_survives_election
+          - canaverald-bin::node_enrolment::control::renewal_replication_tests::secrets_key::key_replacement_checks_keys_when_voters_join_or_leave
+          - canaverald-bin::node_enrolment::control::renewal_replication_tests::secrets_key::key_replacement_resumes_after_leader_loss_at_each_phase
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::secret_tests::secrets_key_replacement_resumes_each_phase_with_concurrent_secret_edits
+          - canaveral_domain::apply::cluster_tests::secret_tests::secrets_key_replacement_lists_only_values_that_need_reentry
+          - command_roundtrip::command_roundtrip
+  - capabilities:
       - feature:service-secret-environment-variable
     checks:
       - job: core/foundation
