@@ -3,8 +3,9 @@
 //! moving around never asks a provider anything.
 
 use std::{
+    borrow::Cow,
     cell::OnceCell,
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
 };
 
 use gpui_kit::point;
@@ -18,12 +19,13 @@ use super::{
 };
 
 /// The measures of a block, in canvas units.
-pub(super) const WIDTH: f32 = 240.;
-pub(super) const HEAD: f32 = 56.;
-pub(super) const FOOT: f32 = 30.;
+use crate::kit::measure;
+pub(super) const WIDTH: f32 = measure::CANVAS_BLOCK;
+pub(super) const HEAD: f32 = measure::CANVAS_HEAD;
+pub(super) const FOOT: f32 = measure::CANVAS_STATE;
 /// The space below the rows.
-pub(super) const PAD: f32 = 10.;
-const PORT_GAP: f32 = 24.;
+pub(super) const PAD: f32 = GRID / 2.;
+const PORT_GAP: f32 = GRID;
 /// The space for the label of a group.
 pub(super) const LABEL: f32 = 20.;
 
@@ -91,6 +93,13 @@ pub(super) struct Line {
     pub removal: Option<RemovalDraftId>,
     /// How it is drawn: its state, or that of its removal.
     pub drawn: ConnectionState,
+    route: OnceCell<LaidRoute>,
+}
+
+#[derive(Clone)]
+pub(super) struct LaidRoute {
+    pub route: Route,
+    pub bounds: Rect,
 }
 
 /// What is drawn around the blocks of a group that is not collapsed.
@@ -115,9 +124,23 @@ pub(super) struct Scene {
 
 impl Scene {
     /// `previous` lends the shaped text of the blocks that did not change.
-    pub fn new(canvas: &Canvas, previous: Self) -> Self {
-        let mut before: HashMap<_, _> = previous
+    pub fn new(canvas: &Canvas, mut previous: Self) -> Self {
+        let still = |_| Place::default();
+        let laid: BTreeMap<_, _> = previous
+            .lines
+            .iter()
+            .filter_map(|line| {
+                let route = line.route.get()?.clone();
+                let ends = [line.start, line.end].map(|tip| previous.end(tip, still));
+                Some((line.id, (ends, previous.lane(line.start), route)))
+            })
+            .collect();
+        let old_areas: Vec<_> = previous
             .nodes
+            .iter()
+            .map(|node| (node.id, node.area))
+            .collect();
+        let mut before: HashMap<_, _> = std::mem::take(&mut previous.nodes)
             .into_iter()
             .map(|node| (node.id, node))
             .collect();
@@ -168,6 +191,11 @@ impl Scene {
                 .extend(node.blocks.iter().map(|&block| (block, index)));
             scene.nodes.push(node);
         }
+        for (part, parent) in canvas.parts() {
+            if let Some(&node) = scene.shown.get(&parent) {
+                scene.shown.insert(part, node);
+            }
+        }
         for (id, label, collapsed) in canvas.groups() {
             let members = canvas.group_members(id);
             let nodes: Vec<_> = members
@@ -181,6 +209,11 @@ impl Scene {
                 });
             }
         }
+        let stable = scene
+            .nodes
+            .iter()
+            .map(|node| (node.id, node.area))
+            .eq(old_areas);
         for ([start, end], line) in lines {
             let (Some(start), Some(end)) = (scene.tip(start), scene.tip(end)) else {
                 continue;
@@ -189,10 +222,19 @@ impl Scene {
                 scene.nodes[tip.node].dots[tip.dot].connected = true;
             }
             let removal = canvas.removal_of(line.id);
+            let route = laid
+                .get(&line.id)
+                .filter(|(ends, lane, _)| {
+                    stable
+                        && *ends == [start, end].map(|tip| scene.end(tip, still))
+                        && *lane == scene.lane(start)
+                })
+                .map(|(_, _, route)| route.clone());
             scene.lines.push(Line {
                 id: line.id,
                 start,
                 end,
+                route: route.map(OnceCell::from).unwrap_or_default(),
                 removal: removal.map(|(id, _)| id),
                 drawn: match removal {
                     Some((_, RemovalState::Draft)) => ConnectionState::Draft,
@@ -274,12 +316,47 @@ impl Scene {
         }
     }
 
-    pub fn route(&self, line: &Line, moved: impl Fn(Item) -> Place) -> Route {
-        Route::new(
-            self.end(line.start, &moved),
-            self.end(line.end, &moved),
-            self.lane(line.start),
-        )
+    pub fn route<'a>(
+        &self,
+        line: &'a Line,
+        moving: &[(usize, Rect)],
+        moved: impl Fn(Item) -> Place,
+    ) -> Cow<'a, LaidRoute> {
+        let layout = |route: Route| LaidRoute {
+            bounds: route.bounds(),
+            route,
+        };
+        let rested = line.route.get_or_init(|| {
+            layout(
+                self.route_around(line.start, line.end, self.lane(line.start), |_| {
+                    Place::default()
+                }),
+            )
+        });
+        if moving.iter().any(|(node, area)| {
+            *node == line.start.node || *node == line.end.node || area.meets(&rested.bounds)
+        }) {
+            return Cow::Owned(layout(self.route_around(
+                line.start,
+                line.end,
+                self.lane(line.start),
+                moved,
+            )));
+        }
+        Cow::Borrowed(rested)
+    }
+
+    pub(super) fn route_around(
+        &self,
+        start: Tip,
+        end: Tip,
+        lane: f32,
+        moved: impl Fn(Item) -> Place,
+    ) -> Route {
+        let blocks = self.nodes.iter().enumerate().filter_map(|(index, node)| {
+            (index != start.node && index != end.node).then(|| node.area.moved(moved(node.id)))
+        });
+        super::routing::route(self.end(start, &moved), self.end(end, &moved), lane, blocks)
     }
 
     /// Lines from different ports of one block turn at different places.
@@ -293,9 +370,11 @@ impl Scene {
     }
 }
 
-fn height(visual: &BlockVisual) -> f32 {
+pub(super) fn height(visual: &BlockVisual) -> f32 {
     let rows: f32 = visual.rows.iter().map(row_height).sum();
-    HEAD + if rows > 0. { rows + PAD } else { 0. } + if visual.state.is_some() { FOOT } else { 0. }
+    HEAD + FOOT
+        + if rows > 0. { rows + PAD } else { 0. }
+        + measure::CANVAS_PART_ROW * visual.footer.len() as f32
 }
 
 /// A block that is on no canvas, for a picture of it.
@@ -513,7 +592,8 @@ fn dots(
             let count = on(side).count();
             on(side).enumerate().map(move |(index, &(block, port))| {
                 let share = (index + 1) as f32 / (count + 1) as f32;
-                let first = HEAD / 2.;
+                let across = (area.width * share / GRID).round() * GRID;
+                let first = 2. * GRID;
                 let down = if first + (count - 1) as f32 * PORT_GAP <= area.height - PAD {
                     first + index as f32 * PORT_GAP
                 } else {
@@ -522,8 +602,8 @@ fn dots(
                 let at = match side {
                     Side::Left => point(area.x, area.y + down),
                     Side::Right => point(area.right(), area.y + down),
-                    Side::Top => point(area.x + area.width * share, area.y),
-                    Side::Bottom => point(area.x + area.width * share, area.bottom()),
+                    Side::Top => point(area.x + across, area.y),
+                    Side::Bottom => point(area.x + across, area.bottom()),
                 };
                 Dot {
                     block,

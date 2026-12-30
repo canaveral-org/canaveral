@@ -77,6 +77,7 @@ pub struct CanvasView {
     /// None follows the window.
     appearance: Option<Appearance>,
     pub(super) selection: BTreeSet<Item>,
+    pub(super) selected_part: Option<BlockId>,
     /// The block the arrow keys go on from. It may be out of the selection.
     pub(super) current: Option<Item>,
     pub(super) selected_line: Option<ConnectionId>,
@@ -102,6 +103,8 @@ pub struct CanvasView {
     pub(crate) report_clicks: bool,
 
     placed: bool,
+    start_inset: Option<Place>,
+    overlay: Option<Bounds<Pixels>>,
     glide: Option<(Camera, Camera, Instant)>,
     started: Instant,
     _appearance: Subscription,
@@ -182,9 +185,11 @@ impl Connect {
         let target = self
             .target
             .filter(|&tip| self.pointer.is_none() || self.fits(tip));
-        let end = match (target, self.pointer) {
-            (Some(tip), _) => scene.end(tip, still),
-            (None, Some(at)) => End {
+        if let Some(target) = target {
+            return Some(scene.route_around(self.from, target, 0., still));
+        }
+        let end = match self.pointer {
+            Some(at) => End {
                 at,
                 side: match start.side {
                     Side::Left => Side::Right,
@@ -194,7 +199,7 @@ impl Connect {
                 },
                 block: Rect::between(at, at),
             },
-            (None, None) => return None,
+            None => return None,
         };
         Some(Route::new(start, end, 0.))
     }
@@ -217,6 +222,7 @@ impl CanvasView {
             camera: Camera::default(),
             appearance: None,
             selection: BTreeSet::new(),
+            selected_part: None,
             current: None,
             selected_line: None,
             hovered: None,
@@ -236,6 +242,8 @@ impl CanvasView {
             report_clicks: false,
 
             placed: false,
+            start_inset: None,
+            overlay: None,
             glide: None,
             started: cx.background_executor().now(),
             _appearance: appearance,
@@ -278,6 +286,10 @@ impl CanvasView {
             _ => None,
         };
         let hovered_port = self.hovered_port.map(|tip| self.scene.endpoint(tip));
+        let kept = self.selected_part.or_else(|| match self.only_selected() {
+            Some(Item::Block(block)) => Some(block),
+            _ => None,
+        });
         let nodes = self.scene.nodes.iter();
         let before: Vec<_> = nodes.map(|node| (node.id, node.blocks.clone())).collect();
         self.scene = Scene::new(&self.canvas, std::mem::take(&mut self.scene));
@@ -295,6 +307,18 @@ impl CanvasView {
             self.spoken = SharedString::default();
         }
         self.selection.retain(|&id| shown(id));
+        if let Some((block, id)) =
+            kept.and_then(|block| Some((block, self.scene.node_for(block)?.id)))
+        {
+            let parent = self.canvas.parent(block);
+            if self.selected_part.is_some() || parent.is_some() {
+                self.current = Some(id);
+                self.selection = [id].into();
+            }
+            self.selected_part = parent.map(|_| block);
+        } else {
+            self.selected_part = None;
+        }
         self.current = self.current.filter(|&id| shown(id));
         match &mut self.gesture {
             Gesture::Band { kept, .. } => kept.retain(|&id| shown(id)),
@@ -304,9 +328,10 @@ impl CanvasView {
         if let Some(refusal) = failed {
             self.refuse(refusal);
         }
-        self.selected_line = self
-            .selected_line
-            .filter(|&id| self.scene.lines.iter().any(|line| line.id == id));
+        self.selected_line = self.selected_line.filter(|&id| {
+            self.scene.lines.iter().any(|line| line.id == id)
+                || self.selected_part.is_some() && self.scene.inner.iter().any(|line| line.0 == id)
+        });
         // The pointer may rest on a block while its data changes.
         self.hovered = self.hovered.filter(|&id| self.scene.node(id).is_some());
         self.hovered_port = hovered_port.and_then(|port| self.scene.tip(&port));
@@ -355,20 +380,26 @@ impl CanvasView {
 
     /// The selected blocks, without those in a collapsed group.
     pub fn selection(&self) -> impl Iterator<Item = BlockId> + '_ {
-        self.selection.iter().filter_map(|item| match item {
-            Item::Block(id) => Some(*id),
-            Item::Group(_) => None,
-        })
+        self.selection
+            .iter()
+            .filter_map(|item| match (self.selected_part, item) {
+                (Some(part), _) if self.selection.len() == 1 => Some(part),
+                (_, Item::Block(id)) => Some(*id),
+                _ => None,
+            })
     }
 
     /// Selects one block and shows it, or selects none. For a block in a
     /// collapsed group that is the group.
     pub fn select(&mut self, block: Option<BlockId>, cx: &mut Context<Self>) {
         let node = block.and_then(|id| self.scene.node_for(id));
+        let part = block.filter(|&id| self.canvas.parent(id).is_some() && node.is_some());
         self.select_item(node.map(|node| node.id), cx);
+        self.selected_part = part;
     }
 
     pub(super) fn select_item(&mut self, item: Option<Item>, cx: &mut Context<Self>) {
+        self.selected_part = None;
         self.current = item;
         self.selection = self.current.into_iter().collect();
         self.selected_line = None;
@@ -384,6 +415,7 @@ impl CanvasView {
 
     /// Adds a block to the selection or takes it out, and shows it.
     pub(super) fn choose(&mut self, block: Item, chosen: bool, cx: &mut Context<Self>) {
+        self.selected_part = None;
         let Some(node) = self.scene.node(block) else {
             return;
         };
@@ -436,11 +468,50 @@ impl CanvasView {
     }
 
     pub(super) fn reveal_area(&mut self, area: Rect, cx: &mut Context<Self>) {
-        let camera = self.aimed().revealing(area, self.viewport());
+        let camera = if let Some(inset) = self.start_inset {
+            self.aimed()
+                .revealing_with_margin(area, self.viewport(), inset.x)
+        } else {
+            self.aimed().revealing(area, self.viewport())
+        };
         // It is not there while a line is drawn.
         let connecting = matches!(self.gesture, Gesture::Connect(_));
         let map = self.corner_map(camera).filter(|_| !connecting);
-        self.glide_to(map.map_or(camera, |map| map.uncover(area, camera)), cx);
+        let camera = map.map_or(camera, |map| map.uncover(area, camera));
+        self.glide_to(self.uncover_overlay(area, camera), cx);
+    }
+
+    fn uncover_overlay(&self, area: Rect, camera: Camera) -> Camera {
+        let Some(overlay) = self.overlay else {
+            return camera;
+        };
+        let origin = overlay.origin - self.bounds.origin;
+        let overlay = Rect {
+            x: origin.x.into(),
+            y: origin.y.into(),
+            width: overlay.size.width.into(),
+            height: overlay.size.height.into(),
+        };
+        let seen = camera.project(area);
+        let room = self.viewport().y - seen.bottom();
+        let down = overlay.bottom() + 8. - seen.y;
+        if seen.meets(&overlay.grown(8.)) && down > 0. && down <= room {
+            camera.panned(point(0., down))
+        } else {
+            camera
+        }
+    }
+
+    pub(crate) fn set_overlay(&mut self, overlay: Option<Bounds<Pixels>>, cx: &mut Context<Self>) {
+        if self.overlay == overlay {
+            return;
+        }
+        self.overlay = overlay;
+        if overlay.is_some() {
+            if let Some(Item::Block(block)) = self.only_selected() {
+                self.reveal(block, cx);
+            }
+        }
     }
 
     /// The camera at the end of the glide, if there is one.
@@ -461,7 +532,11 @@ impl CanvasView {
                 match selected {
                     Some(node) => {
                         let area = node.area.moved(self.moved(node.id));
-                        map.beside(self.camera.project(area))
+                        if self.start_inset.is_some() {
+                            Some(map)
+                        } else {
+                            map.beside(self.camera.project(area))
+                        }
                     }
                     None => Some(map),
                 }
@@ -472,7 +547,12 @@ impl CanvasView {
     /// The map in the lower right corner, whatever is below it there.
     fn corner_map(&self, camera: Camera) -> Option<Map> {
         let viewport = self.viewport();
-        Map::new(self.scene.area()?, camera.shown(viewport), viewport)
+        Map::new(
+            self.scene.area()?,
+            camera.shown(viewport),
+            viewport,
+            self.start_inset.is_some(),
+        )
     }
 
     /// The map, if it is at this place in the viewport.
@@ -665,7 +745,7 @@ impl CanvasView {
         self.say(format!("Moved to {} across, {} down.", area.x, area.y));
     }
 
-    pub(super) fn undo(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn undo(&mut self, cx: &mut Context<Self>) {
         match self.update(cx, Canvas::undo) {
             Ok(Undone::Nothing) => {}
             Ok(Undone::Moved(blocks)) => {
@@ -828,9 +908,10 @@ impl CanvasView {
 
     /// Opens a block, or shows the blocks of a group.
     pub(super) fn open(&mut self, id: Item, cx: &mut Context<Self>) {
-        let id = match id {
-            Item::Block(id) => id,
-            Item::Group(group) => return self.fold(group, false, cx),
+        let id = match (self.selected_part, id) {
+            (Some(part), _) if self.current == Some(id) => part,
+            (_, Item::Block(id)) => id,
+            (_, Item::Group(group)) => return self.fold(group, false, cx),
         };
         match self.asked(id, Action::Open) {
             Ok(()) => cx.emit(CanvasEvent::Open(id)),
@@ -885,8 +966,8 @@ impl CanvasView {
         self.scene
             .lines
             .iter()
-            .map(|line| (line.id, self.scene.route(line, |_| Place::default())))
-            .map(|(id, route)| (id, route.distance(at)))
+            .map(|line| (line.id, self.scene.route(line, &[], |_| Place::default())))
+            .map(|(id, route)| (id, route.route.distance(at)))
             .filter(|(_, away)| *away <= reach)
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(id, _)| id)
@@ -926,6 +1007,11 @@ impl CanvasView {
         }
     }
 
+    /// Begin at ordinary size with this much space before the first block.
+    pub(crate) fn start_inset(&mut self, left: f32, top: f32) {
+        self.start_inset = Some(point(left, top));
+    }
+
     /// Takes in the place of this frame before it is drawn.
     fn prepare(&mut self, bounds: Bounds<Pixels>, window: &Window, cx: &mut Context<Self>) {
         let before = self.viewport();
@@ -944,7 +1030,13 @@ impl CanvasView {
         } else {
             self.placed = true;
             if let Some(area) = self.scene.area() {
-                self.camera = Camera::fitting(area, self.viewport());
+                self.camera = self.start_inset.map_or_else(
+                    || Camera::fitting(area, self.viewport()),
+                    |inset| Camera {
+                        origin: point(area.x - inset.x, area.y - inset.y),
+                        zoom: 1.,
+                    },
+                );
             }
         }
         // The items for a screen reader are where the blocks were before this.

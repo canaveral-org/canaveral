@@ -4,6 +4,7 @@
 use gpui_kit::point;
 
 use super::geometry::{Camera, Place, Rect};
+use crate::kit::measure;
 
 const WIDTH: f32 = 180.;
 const HEIGHT: f32 = 120.;
@@ -24,22 +25,32 @@ pub(super) struct Map {
 
 impl Map {
     /// None while `all` of the canvas is in the part that is `shown`.
-    pub fn new(all: Rect, shown: Rect, viewport: Place) -> Option<Self> {
+    pub fn new(all: Rect, shown: Rect, viewport: Place, pinned_left: bool) -> Option<Self> {
         let in_sight = all.x >= shown.x
             && all.y >= shown.y
             && all.right() <= shown.right()
             && all.bottom() <= shown.bottom();
-        if in_sight || viewport.x < LEAST.0 || viewport.y < LEAST.1 {
+        let least = if pinned_left { (200., 260.) } else { LEAST };
+        if (!pinned_left && in_sight) || viewport.x < least.0 || viewport.y < least.1 {
             return None;
         }
+        let (width, height) = if pinned_left {
+            (measure::CANVAS_MAP_WIDTH, measure::CANVAS_MAP_HEIGHT)
+        } else {
+            (WIDTH, HEIGHT)
+        };
         let place = Rect {
-            x: viewport.x - WIDTH - EDGE,
-            y: viewport.y - HEIGHT - EDGE,
-            width: WIDTH,
-            height: HEIGHT,
+            x: if pinned_left {
+                EDGE
+            } else {
+                viewport.x - width - EDGE
+            },
+            y: viewport.y - height - EDGE,
+            width,
+            height,
         };
         let area = all.joined(&shown);
-        let scale = ((WIDTH - INSET * 2.) / area.width).min((HEIGHT - INSET * 2.) / area.height);
+        let scale = ((width - INSET * 2.) / area.width).min((height - INSET * 2.) / area.height);
         Some(Self { place, area, scale })
     }
 

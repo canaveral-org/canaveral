@@ -4,6 +4,8 @@
 //! The camera turns it into viewport space, which starts at the top left of
 //! the area the canvas is drawn in.
 
+use std::rc::Rc;
+
 use gpui_kit::{point, Point};
 
 use super::Side;
@@ -12,10 +14,10 @@ pub(super) type Place = Point<f32>;
 
 /// Blocks settle on multiples of this, and the dots of the background are
 /// twice as far apart.
-pub(super) const GRID: f32 = 10.;
+pub(super) const GRID: f32 = crate::kit::measure::CANVAS_GRID;
 
 /// How far a line leaves its port before it may turn.
-const STUB: f32 = 22.;
+pub(super) const STUB: f32 = GRID;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct Rect {
@@ -201,7 +203,11 @@ impl Camera {
 
     /// Moves no further than needed to show `area`.
     pub fn revealing(self, area: Rect, viewport: Place) -> Self {
-        let area = area.grown(32.);
+        self.revealing_with_margin(area, viewport, 32.)
+    }
+
+    pub fn revealing_with_margin(self, area: Rect, viewport: Place, margin: f32) -> Self {
+        let area = area.grown(margin);
         let shown = self.shown(viewport);
         let shift = |start: f32, end: f32, from: f32, to: f32| {
             if start < from || end - start > to - from {
@@ -233,7 +239,7 @@ impl Camera {
 }
 
 /// One end of a line, with the block it belongs to.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct End {
     pub at: Place,
     pub side: Side,
@@ -242,10 +248,11 @@ pub(super) struct End {
 
 /// The corners of a line, from port to port. Its parts run straight along
 /// one axis.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct Route {
     corners: [Place; 6],
     len: usize,
+    detour: Option<Rc<[Place]>>,
 }
 
 impl Route {
@@ -283,7 +290,7 @@ impl Route {
         }
         if (back - out) * from >= 0. {
             let room = (back - out).abs() / 2.;
-            let turn = (out + back) / 2. + lane.clamp(-room, room);
+            let turn = on_grid((out + back) / 2. + lane.clamp(-room, room), out, back);
             return Self::of(&[a, point(turn, a.y), point(turn, b.y), b]);
         }
         // Back between the blocks when they leave room, else below both.
@@ -293,7 +300,7 @@ impl Route {
             (end.block, start.block)
         };
         let between = if lower.y - upper.bottom() >= STUB {
-            (lower.y + upper.bottom()) / 2.
+            on_grid((lower.y + upper.bottom()) / 2., lower.y, upper.bottom())
         } else {
             upper.bottom().max(lower.bottom()) + STUB
         };
@@ -341,6 +348,7 @@ impl Route {
         let mut route = Self {
             corners: [Place::default(); 6],
             len: 0,
+            detour: None,
         };
         for (index, &place) in places.iter().enumerate() {
             if let (Some(&last), Some(&next)) = (route.places().last(), places.get(index + 1)) {
@@ -357,11 +365,16 @@ impl Route {
     }
 
     pub fn places(&self) -> &[Place] {
-        &self.corners[..self.len]
+        self.detour.as_deref().unwrap_or(&self.corners[..self.len])
+    }
+
+    pub(super) fn with_detour(mut self, places: Vec<Place>) -> Self {
+        self.detour = Some(places.into());
+        self
     }
 
     pub fn bounds(&self) -> Rect {
-        let first = self.corners[0];
+        let first = self.places()[0];
         self.places()
             .iter()
             .fold(Rect::between(first, first), |area, &place| {
@@ -391,7 +404,7 @@ impl Route {
             }
             left -= long;
         }
-        self.corners[self.len - 1]
+        *self.places().last().expect("a route has both endpoints")
     }
 
     fn turned(mut self) -> Self {
@@ -404,6 +417,16 @@ impl Route {
     fn reversed(mut self) -> Self {
         self.corners[..self.len].reverse();
         self
+    }
+}
+
+fn on_grid(near: f32, one: f32, other: f32) -> f32 {
+    let left = (one.min(other) / GRID).ceil();
+    let right = (one.max(other) / GRID).floor();
+    if left <= right {
+        (near / GRID).round().clamp(left, right) * GRID
+    } else {
+        near
     }
 }
 

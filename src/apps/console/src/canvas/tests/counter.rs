@@ -90,6 +90,7 @@ impl Provider for Counter {
                 })
                 .collect(),
             draft: false,
+            ..Default::default()
         }
     }
 

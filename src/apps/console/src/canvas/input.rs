@@ -75,6 +75,7 @@ impl CanvasView {
             return;
         }
         window.focus(&self.focus, cx);
+        self.selected_part = None;
         self.search = None;
         self.notice = None;
         cx.notify();
@@ -452,6 +453,7 @@ impl CanvasView {
     }
 
     pub(super) fn select_all(&mut self, cx: &mut Context<Self>) {
+        self.selected_part = None;
         self.selection = self.scene.nodes.iter().map(|node| node.id).collect();
         self.selected_line = None;
         let selected = count(self.selected_blocks().count());
@@ -461,6 +463,10 @@ impl CanvasView {
 
     pub(super) fn only_selected(&self) -> Option<Item> {
         (self.selection.len() == 1).then(|| *self.selection.first().expect("one block"))
+    }
+
+    pub(crate) fn zoom_by(&mut self, factor: f32, cx: &mut Context<Self>) {
+        self.zoom_to(self.aimed().zoom * factor, cx);
     }
 
     /// Zooms around the middle, where 1 is 100%.
@@ -618,18 +624,24 @@ impl CanvasView {
 
     /// Goes through the lines of the selected block, or all lines.
     fn next_line(&mut self, cx: &mut Context<Self>) {
-        let ids: Vec<_> = self
+        let visible = self
             .scene
             .lines
             .iter()
             .filter(|line| {
-                self.selection.is_empty()
-                    || [line.start, line.end]
-                        .iter()
-                        .any(|tip| self.selection.contains(&self.scene.nodes[tip.node].id))
+                self.selected_part.is_none()
+                    && (self.selection.is_empty()
+                        || [line.start, line.end]
+                            .iter()
+                            .any(|tip| self.selection.contains(&self.scene.nodes[tip.node].id)))
             })
-            .map(|line| line.id)
-            .collect();
+            .map(|line| line.id);
+        let internal = self.scene.inner.iter().filter_map(|&(id, _)| {
+            let part = self.selected_part?;
+            let ends = self.canvas.connection_ends(id)?;
+            ends.iter().any(|end| end.block == part).then_some(id)
+        });
+        let ids: Vec<_> = visible.chain(internal).collect();
         if ids.is_empty() {
             return;
         }

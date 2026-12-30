@@ -68,6 +68,25 @@ fn lines_leave_both_ports_straight_and_turn_square() {
 }
 
 #[test]
+fn a_line_bends_around_obstacles_and_follows_a_moved_end() {
+    let start = end(BLOCK, Side::Right);
+    let barriers = [BLOCK.moved(point(304., 0.)), BLOCK.moved(point(576., 64.))];
+    for y in [0., 192.] {
+        let end = end(BLOCK.moved(point(880., y)), Side::Left);
+        let route = super::super::routing::route(start, end, 0., barriers.into_iter());
+        assert_eq!(route.places().first(), Some(&start.at));
+        assert_eq!(route.places().last(), Some(&end.at));
+        assert!(route.places().len() >= 4);
+        for leg in route.places().windows(2) {
+            assert!(leg[0].x == leg[1].x || leg[0].y == leg[1].y);
+            assert!(!barriers
+                .iter()
+                .any(|block| block.meets(&Rect::between(leg[0], leg[1]))));
+        }
+    }
+}
+
+#[test]
 fn zooming_keeps_the_place_under_the_pointer_within_the_limits() {
     let camera = Camera {
         origin: point(-120., 45.),
@@ -103,11 +122,11 @@ fn a_moved_block_settles_in_line_with_others_before_the_grid() {
     // Its left edge is 4 from the other's, and nothing is near its height.
     let moving = BLOCK.moved(point(399., 333.));
     let (shift, guides) = snap(moving, [other].into_iter(), 6.);
-    assert_eq!((shift.x, shift.y), (4., -3.));
-    assert_eq!(guides, [Guide(point(403., 0.), point(403., 430.))]);
+    assert_eq!((shift.x, shift.y), (4., 3.));
+    assert_eq!(guides, [Guide(point(403., 0.), point(403., 436.))]);
 
     let (shift, guides) = snap(moving, [other].into_iter(), 3.);
-    assert_eq!((shift.x, shift.y), (1., -3.));
+    assert_eq!((shift.x, shift.y), (1., 3.));
     assert!(guides.is_empty());
 }
 

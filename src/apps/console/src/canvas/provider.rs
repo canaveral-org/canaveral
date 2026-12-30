@@ -112,16 +112,41 @@ pub struct BlockVisual {
     pub detail: Option<String>,
     /// Shown below the detail, in this order.
     pub rows: Vec<BlockRow>,
+    /// Compact rows presented below the state.
+    pub footer: Vec<BlockFooter>,
+    /// What the outline can describe in addition to the painted rows.
+    pub notes: Vec<String>,
     pub state: Option<BlockState>,
     /// Status indicators beside the state. Active indicators are filled.
     /// If there are more than [`Self::MOST_INDICATORS`], show the count in the state.
     pub indicators: Vec<Tone>,
     /// Not real yet: the block gets a dashed edge.
     pub draft: bool,
+    /// What will change after this draft is applied.
+    pub change: Option<BlockChange>,
 }
 
 impl BlockVisual {
     pub const MOST_INDICATORS: usize = 8;
+
+    pub(crate) fn canvas_height(&self) -> f32 {
+        super::scene::height(self)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BlockFooter {
+    pub icon: Option<&'static str>,
+    pub label: String,
+    pub value: String,
+    pub tone: Option<Tone>,
+    pub fill: Option<f32>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BlockChange {
+    pub label: String,
+    pub icon: &'static str,
 }
 
 #[derive(Clone, Debug)]
@@ -201,6 +226,11 @@ pub struct ConnectionRequest<'a> {
 
 pub trait Provider {
     fn visual(&self, block: BlockId, zoom: Zoom) -> BlockVisual;
+
+    /// The block that displays this one as a part.
+    fn parent(&self, _block: BlockId) -> Option<BlockId> {
+        None
+    }
 
     /// Whether this block offers the action at all. An offered action with
     /// no answer is disabled, while an unsupported action is omitted.

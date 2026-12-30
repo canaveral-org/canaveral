@@ -250,8 +250,8 @@ fn the_pointer_moves_expands_and_connects_a_group(cx: &mut TestAppContext) {
             });
         });
         window.render_frame(cx);
-        let from = stage.on(COUNTER, 240., 28., cx);
-        let to = stage.on(READOUT, 0., 28., cx);
+        let from = stage.port(OTHER_COUNTER, counter::OUTPUT, cx);
+        let to = stage.port(READOUT, readout::INPUT, cx);
         drag(from, to, window, cx);
         assert_eq!(stage.drafts(cx).len(), 1);
         let canvas = stage.view.read(cx).canvas();

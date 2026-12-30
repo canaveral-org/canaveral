@@ -14,7 +14,7 @@ use super::{
     geometry::{Place, Rect},
     scene::{count, Frame, Item, Line, Node},
     view::{CanvasView, Gesture},
-    BlockRow, ConnectionId, ConnectionState,
+    BlockRow, BlockView, ConnectionId, ConnectionState, Zoom,
 };
 
 /// Adds to each name that is there more than once which one of them it is.
@@ -120,7 +120,53 @@ impl CanvasView {
             }
         });
         let lines = (!lines.is_empty()).then(|| tree("lines", "Lines").children(items));
-        Some(div().absolute().size_full().child(blocks).children(lines))
+        let parts: Vec<_> = self
+            .canvas
+            .parts()
+            .filter_map(|(part, parent)| {
+                let area = self.scene.node_for(parent)?.area;
+                let BlockView::Known(visual) = self.canvas.view(part, Zoom::Normal)? else {
+                    return None;
+                };
+                let state = visual.state.map(|state| state.text);
+                let words = [Some(visual.label), visual.detail, state]
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                Some((part, area, words))
+            })
+            .collect();
+        let top = Level {
+            size: parts.len(),
+            ..top
+        };
+        let parts = (!parts.is_empty()).then(|| {
+            tree("canvas-parts", "Parts").children(parts.into_iter().enumerate().map(
+                |(position, (part, area, words))| {
+                    let marked = self.selected_part == Some(part);
+                    let item = self
+                        .item(("part", part.0), &words, area, &top, position + 1)
+                        .aria_selected(marked);
+                    let item = with_actions(item, cx.weak_entity(), move |view, cx| {
+                        view.select(Some(part), cx);
+                    });
+                    if marked {
+                        item.aria_active_descendant()
+                    } else {
+                        item
+                    }
+                },
+            ))
+        });
+        Some(
+            div()
+                .absolute()
+                .size_full()
+                .child(blocks)
+                .children(lines)
+                .children(parts),
+        )
     }
 
     fn names(&self) -> Names {
@@ -135,24 +181,33 @@ impl CanvasView {
     fn glance(node: &Node, name: &str) -> String {
         let visual = &node.visual;
         let state = visual.state.as_ref().map(|state| state.text.as_str());
-        let parts = [Some(name), visual.detail.as_deref(), state];
+        let change = visual.change.as_ref().map(|change| change.label.as_str());
+        let parts = [Some(name), visual.detail.as_deref(), change, state];
         parts.into_iter().flatten().collect::<Vec<_>>().join(", ")
     }
 
     /// What its picture says on a closer look: its rows and its lines.
     fn details(&self, index: usize, names: &Names) -> String {
-        let rows = self.scene.nodes[index]
-            .visual
-            .rows
-            .iter()
-            .filter_map(|row| match row {
-                BlockRow::Text { name, value } | BlockRow::Meter { name, value, .. } => {
-                    Some(format!("{name}: {value}. "))
-                }
-                // Its values have no unit here to say them with.
-                BlockRow::Chart(_) => None,
-            });
-        rows.chain([self.connected_to(index, names)]).collect()
+        let visual = &self.scene.nodes[index].visual;
+        let rows = visual.rows.iter().filter_map(|row| match row {
+            BlockRow::Text { name, value } | BlockRow::Meter { name, value, .. } => {
+                Some(format!("{name}: {value}. "))
+            }
+            // Its values have no unit here to say them with.
+            BlockRow::Chart(_) => None,
+        });
+        let footer = visual.footer.iter().map(|row| {
+            if row.value.is_empty() {
+                format!("{}. ", row.label)
+            } else {
+                format!("{}: {}. ", row.label, row.value)
+            }
+        });
+        let notes = visual.notes.iter().map(|note| format!("{note}. "));
+        rows.chain(footer)
+            .chain(notes)
+            .chain([self.connected_to(index, names)])
+            .collect()
     }
 
     fn connected_to(&self, index: usize, names: &Names) -> String {
@@ -254,7 +309,8 @@ impl CanvasView {
             }
             Item::Block(_) => item,
         };
-        if self.selected_line.is_none() && self.current == Some(id) {
+        if self.selected_line.is_none() && self.selected_part.is_none() && self.current == Some(id)
+        {
             item.aria_active_descendant()
         } else {
             item
@@ -312,12 +368,30 @@ impl CanvasView {
 
     /// Selects a line and shows it.
     pub(super) fn select_line(&mut self, id: ConnectionId, cx: &mut Context<Self>) {
-        let Some(line) = self.scene.lines.iter().find(|line| line.id == id) else {
-            return;
+        let area = if let Some(line) = self.scene.lines.iter().find(|line| line.id == id) {
+            let area = Rect::between(self.scene.dot(line.start).at, self.scene.dot(line.end).at);
+            self.say("");
+            area
+        } else {
+            let Some([start, end]) = self.canvas.connection_ends(id) else {
+                return;
+            };
+            let [from, to] =
+                [start, end].map(|end| match self.canvas.view(end.block, Zoom::Normal) {
+                    Some(BlockView::Known(visual)) => visual.label,
+                    _ => end.port.clone(),
+                });
+            let Some(node) = self
+                .selected_part
+                .and_then(|part| self.scene.node_for(part))
+            else {
+                return;
+            };
+            let area = node.area;
+            self.say(format!("Line from {from} to {to}"));
+            area
         };
-        let area = Rect::between(self.scene.dot(line.start).at, self.scene.dot(line.end).at);
         self.selected_line = Some(id);
-        self.say("");
         self.reveal_area(area, cx);
         cx.emit(super::CanvasEvent::Selected);
         cx.notify();
