@@ -14208,6 +14208,15 @@ coverage:
           - canaveral_domain::apply::cluster_tests::storage_tests::local_volume_discovery_requires_current_control_and_skips_assigned_copies
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::the_controller_must_find_a_local_pin_to_a_member
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::enrolled_hosts_discover_scheduled_volumes
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::scheduled_volumes::scheduled_volume_waits_for_a_consumer
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::scheduled_volumes::scheduled_volume_skips_a_host_without_live_mesh_admission
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::scheduled_volumes::scheduled_volume_skips_the_wrong_architecture
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::scheduled_volumes::scheduled_volume_needs_room_for_the_workload
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::scheduled_volumes::scheduled_volumes_fit_together_before_either_is_allocated
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::scheduled_volumes::scheduled_volume_added_later_follows_the_existing_copy
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::scheduled_volumes::a_new_plan_changes_target_if_the_first_host_stops_answering
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::scheduled_volumes::scheduled_volume_discovery_preserves_control_local_work
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::scheduled_volumes::independent_scheduled_volumes_spread_across_hosts
           - canaveral_domain::apply::cluster_tests::storage_tests::volume_plans_reserve_against_revisions_and_keep_fenced_copy_bytes
           - canaveral_domain::apply::cluster_tests::storage_tests::a_stale_expected_ledger_changes_nothing
   - capabilities:
@@ -20675,6 +20684,7 @@ coverage:
           - canaverald::storage_host::member::disk::tests::recovery_restarts_at_the_first_page_when_the_floor_revision_changes
           - canaverald::storage_host::member::writer::tests::held_writer_advances_only_the_read_cursor
           - canaverald-bin::node_enrolment::control::tests::enrolled_host_provisions_its_pin_over_mtls_and_replays_a_lost_report
+          - canaverald::storage_host::member::tests::only_the_current_committed_copy_host_can_serve_a_scheduled_volume
           - canaverald-bin::node_enrolment::control::tests::enrolled_writer_blocks_launch_until_attachment_and_release_until_stop
           - canaverald-bin::node_enrolment::control::tests::enrolled_host_without_a_budget_and_draining_still_detaches_its_volume
           - canaverald-bin::node_enrolment::control::tests::enrolled_host_without_a_budget_and_draining_still_deletes_its_volume

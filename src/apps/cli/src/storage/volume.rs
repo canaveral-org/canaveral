@@ -18,6 +18,7 @@ use uuid::Uuid;
 
 #[derive(Subcommand)]
 pub(super) enum Command {
+    /// A scheduled volume waits until a service or VM uses it.
     Create {
         id: Uuid,
         #[arg(long)]
@@ -296,13 +297,42 @@ fn state(volume: &Value) -> Cell {
         } else {
             Tone::Waiting
         };
-        Cell::toned(conditions.join(", ").replace('_', " "), tone)
+        let labels = conditions.iter().map(|condition| {
+            if *condition == "allocation_pending"
+                && volume["spec"]["placement"]["kind"] == "scheduled"
+            {
+                "waiting for a workload or placement".into()
+            } else {
+                condition.replace('_', " ")
+            }
+        });
+        Cell::toned(labels.collect::<Vec<_>>().join(", "), tone)
     } else if volume["state"] == "deleting" {
         Cell::toned("deleting", Tone::Waiting)
     } else if volume["observed"]["attached"] == true {
         Cell::toned("in use", Tone::Good)
     } else {
         Cell::toned("ready", Tone::Good)
+    }
+}
+
+fn work_detail(volume: &Value) -> Option<&'static str> {
+    let conditions = volume["conditions"].as_array()?;
+    let has = |condition: &str| conditions.iter().any(|value| value == condition);
+    if has("engine_refused") {
+        Some("The volume engine refused a step. See the volume host log for the reason.")
+    } else if has("provision_pending") {
+        Some("A host has the allocation and has yet to confirm provisioning.")
+    } else if has("attachment_pending") {
+        Some("The volume host has yet to confirm attachment to the workload.")
+    } else if has("allocation_pending") {
+        if volume["spec"]["placement"]["kind"] == "scheduled" {
+            Some("The volume waits for a service or VM that uses it and a host that can run it.")
+        } else {
+            Some("Control has yet to commit a volume copy on its host.")
+        }
+    } else {
+        None
     }
 }
 
@@ -341,7 +371,15 @@ impl Command {
                 .untyped()
                 .untyped()
                 .untyped(),
-            Self::Show { id } => client.get_volume(org, project, id).untyped(),
+            Self::Show { id } => {
+                let mut volume = api
+                    .send(client.get_volume(org, project, id).untyped())
+                    .await?;
+                if let Some(detail) = work_detail(&volume) {
+                    volume["workDetail"] = Value::String(detail.into());
+                }
+                return Ok(volume);
+            }
             Self::Grow {
                 id,
                 version,

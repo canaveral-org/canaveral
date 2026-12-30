@@ -5,7 +5,7 @@ use crate::storage_host::ServiceVolumeStep;
 use canaveral_domain::{
     volume_object, Applied, ErrorCode, Mutation, Object, PermanentWork, PlacementTime, QueryKind,
     RemoteVolumeWork, Store, Version, View, Volume, VolumeCopy, VolumeDispatch, VolumeEvent,
-    VolumeExposure, VolumeOperation, VolumePlacement, VolumeState,
+    VolumeExposure, VolumeOperation, VolumeState,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -112,13 +112,7 @@ impl Member<'_> {
         else {
             return Err(HELD);
         };
-        if copy.stale
-            || copy.node != self.host
-            || volume.spec.placement
-                != (VolumePlacement::Local {
-                    node_id: self.host.node_id,
-                })
-        {
+        if !super::can_serve_copy(self.host, copy.node, copy.stale, volume.spec.placement) {
             return Err(HELD);
         }
         Ok((*volume, *copy))
@@ -139,7 +133,7 @@ impl Member<'_> {
             return Err(HELD);
         }
         // A grant covers the whole replica. Never take a partial set or
-        // strand a scheduled or replicated volume on this local-only path.
+        // strand a volume that this host cannot serve on the local copy path.
         for id in view.resource.spec.volume_ids() {
             self.local_copy(store, volume_object(view.resource.project, id))
                 .await?;
