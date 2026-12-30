@@ -86,6 +86,73 @@ internet() {
   internet_diagnostics "$address" "$service" >&2 || true
   return 1
 }
+# What the connected service is told about a name: the sorted addresses, or why
+# there are none.
+lookup() {
+  local answer
+  answer=$(curl --fail --silent --max-time 20 "http://127.0.0.1:19808/cgi-bin/lookup?$1") || { printf unavailable; return; }
+  # The resolver's own address comes before the first "Name:".
+  awk '/^\*\* server can.t find .*: [A-Z]+$/ {code = $NF} /^Name:/ {named = 1} named && /^Address/ {print $NF; count++}
+    END {if (!count) print (code ? code : "silent")}' <<<"$answer" | LC_ALL=C sort -u | paste -sd, -
+}
+resolves() { [[ $(lookup "$1") == "$2" ]]; }
+# The addresses of a service's copies, one line per copy with its machine. They
+# are read from the network of each container, so no resolver is involved.
+copy_addresses() {
+  local shown service node address
+  shown=$(cli service show "$1") || return
+  service=$(jq -er .id <<<"$shown") || return
+  for node in $(jq -r '[.replicaSteps[] | select(.remotePlacement.state == "placed") | .remotePlacement.nodeId] | unique[]' <<<"$shown"); do
+    address=$(awk -v node="$node" '$2 == node {print $1; exit}' "$CVL_TEST_TMP/nodes.tsv") || return
+    [[ -n $address ]] || return 1
+    "$CVL_SSH" "$address" sudo -n bash -s -- "$service" <<'COPIES' | sed "s/^/$address /" || return
+set -u
+queue=/var/lib/canaveral-containers/queue
+for intent in "$queue"/*-intent.json; do
+  generation=$(jq -er --arg service "$1" \
+    'select(.dispatch.work.object.id == $service) | .generation | select(test("^[a-f0-9-]{36}$"))' "$intent" 2>/dev/null) || continue
+  nsenter --net="$queue/$generation/netns" ip -j -4 address show scope global 2>/dev/null | jq -r '.[].addr_info[]?.local'
+done
+COPIES
+  done
+}
+# The names that service $1, which is connected, can and cannot look up. A name
+# of the project that has no copy is SERVFAIL here. A public resolver would say
+# NXDOMAIN, so that answer means the question has left the cluster.
+names() {
+  local service=$1 copies addresses machines name expected answer public_reach wrong=0
+  local public=REFUSED other_public=REFUSED local_name=REFUSED public_name=closed
+  if [[ $service == opted ]]; then
+    public=1.0.0.1,1.1.1.1 other_public=8.8.4.4,8.8.8.8 local_name=NXDOMAIN public_name=reachable
+  fi
+  copies=$(copy_addresses named) || return
+  addresses=$(awk '{print $2}' <<<"$copies" | LC_ALL=C sort -u | paste -sd, -)
+  machines=$(awk '{print $1}' <<<"$copies" | sort -u | wc -l | tr -d ' ')
+  printf 'client=%s machines=%s ' "$service" "$machines"
+  # With fewer, no answer has to name a copy on another machine.
+  [[ $addresses == *,*,* ]] && ((machines > 1)) || return 1
+  wait_for 30 resolves named.cvl "$addresses" || wrong=1
+  while read -r name expected; do
+    answer=$(lookup "$name")
+    printf '%s=%s ' "$name" "$answer"
+    [[ $answer == "$expected" ]] || { printf '(expected %s) ' "$expected"; wrong=1; }
+  done <<NAMES
+named $addresses
+named.cvl $addresses
+named.$project_name.cvl $addresses
+missing.cvl SERVFAIL
+named.another-project.cvl NXDOMAIN
+nas.local $local_name
+one.one.one.one $public
+dns.google $other_public
+NAMES
+  # Applications look names up through the C library.
+  answer=$(probe internal-name)
+  public_reach=$(probe public-name)
+  printf 'internal_name=%s public_name=%s' "$answer" "$public_reach"
+  [[ $answer == reachable && $public_reach == "$public_name" ]] || wrong=1
+  return "$wrong"
+}
 control_service() {
   wait_for 150 replicas_ready "$1" 1 && connect "$1" && wait_for 15 probe_reachable
 }
@@ -115,8 +182,10 @@ after_restart() {
     printf '\n'
     isolate || return 1
     printf '\n'
+    names "$name" || return 1
+    printf '\n'
   done
-  printf 'executor_restarts=%d policies_rechecked=4' "$count"
+  printf 'executor_restarts=%d policies_rechecked=6' "$count"
 }
 executor_invocation() { "$CVL_SSH" "$1" systemctl show -p InvocationID --value canaveral-executor.service; }
 scenario() {
@@ -125,23 +194,30 @@ scenario() {
   for address in $CVL_NODES; do
     timeout 4 bash -c 'exec 9<>"/dev/tcp/$1/22"' bash "$address"
   done
-  jq -cn --argjson opted "$(probe_service opted true)" --argjson default "$(probe_service default false)"     '{stack:"reach",services:{opted:$opted,default:($default | del(.internet))}}' >"$app"
+  jq -cn --argjson opted "$(probe_service opted true)" --argjson default "$(probe_service default false)" \
+    --argjson named "$(probe_service named false)" '{stack:"reach",services:{opted:$opted,default:($default | del(.internet)),
+      named:($named | .replicas = 3 | .containers.named.cpu = "0.1")}}' >"$app"
   apply "$app" >/dev/null
+  wait_for 150 replicas_ready named 3 || true
   if control_service opted; then
     opted_reached=1
     check 'opted-in internet access' internet opted reachable || true
     check 'opted-in node isolation' isolate || true
+    check 'opted-in internal and public names' names opted || true
   else
     skip_check 'opted-in internet access' 'could not reach the opted-in probe service'
     skip_check 'opted-in node isolation' 'could not reach the opted-in probe service'
+    skip_check 'opted-in internal and public names' 'could not reach the opted-in probe service'
   fi
   if control_service default; then
     default_reached=1
     check 'default internet denial' internet default closed || true
     check 'default node isolation' isolate || true
+    check 'default internal names only' names default || true
   else
     skip_check 'default internet denial' 'could not reach the default probe service'
     skip_check 'default node isolation' 'could not reach the default probe service'
+    skip_check 'default internal names only' 'could not reach the default probe service'
   fi
   if ((opted_reached && default_reached)); then
     check 'all policies after executor restart' after_restart || true

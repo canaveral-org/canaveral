@@ -36,7 +36,8 @@ cleanup() {
 trap cleanup EXIT
 api() { "$CVL_CLI" --api "http://127.0.0.1:$CVL_PORT" --session-file "$CVL_SESSION" "$@"; }
 error_code() { jq -Rrse 'split("\n") | map(fromjson? | objects | (.apiCode // .code) | strings) | last // empty'; }
-project=$(api --output json project --organisation "$org" create "acceptance-$(basename "$scratch" | tr '[:upper:].' '[:lower:]-')" | jq -er .id)
+project_name="acceptance-$(basename "$scratch" | tr '[:upper:].' '[:lower:]-')"
+project=$(api --output json project --organisation "$org" create "$project_name" | jq -er .id)
 cli() {
   local section=$1
   shift
