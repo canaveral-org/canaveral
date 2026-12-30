@@ -993,6 +993,7 @@ async fn a_dialog_that_failed_to_open_does_not_come_up_later(cx: &mut TestAppCon
         fixture.answer_me();
         fixture.answer_home();
         fixture.api.reply("getService", ok(api_service()));
+        answer_service_panel(&fixture);
         fixture.api.reply("listRoutes", ok(routes()));
         // Home can be the one that gets this route, and asks for its address.
         fixture.api.reply("getHostname", ok(common::hostname()));
@@ -1108,8 +1109,15 @@ fn nothing_shown() -> Value {
     json!({ "items": [], "manages": true, "admins": ["Ada Example"], "clock": 2_000 })
 }
 
-/// Ada Example on the screen of a service that members do not see yet. The
-/// dialog about its tile gets `service` when it reads the service.
+fn answer_service_panel(fixture: &Fixture) {
+    fixture.answer_empty_history();
+    fixture
+        .api
+        .reply("listProjectMembers", ok(common::project_members()));
+}
+
+/// Ada Example at the Members setting of a service that members do not see
+/// yet. The dialog about its tile gets `service` when it reads the service.
 async fn on_service(
     cx: &mut TestAppContext,
     service: FakeResponse,
@@ -1123,6 +1131,7 @@ async fn on_service(
         fixture.api.reply("getService", ok(api_service()));
     }
     fixture.api.reply("getService", service);
+    answer_service_panel(&fixture);
     for _ in 0..3 {
         fixture.api.reply("listRoutes", ok(routes()));
         fixture.api.reply("getServiceMetrics", ok(common::no_use()));
@@ -1134,6 +1143,12 @@ async fn on_service(
     fixture.answer_secrets();
     let service = Route::Service(id(LAB), id(PROJECT), id(SERVICE));
     visit(cx, window, &shell, service);
+    click(cx, window, "Settings");
+    click(
+        cx,
+        window,
+        gpui_kit::ElementId::named_usize("setting-link", 5),
+    );
     (fixture, window, shell)
 }
 
