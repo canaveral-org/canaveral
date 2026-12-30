@@ -785,6 +785,8 @@ impl PlacementReconciler {
             ServiceMove::KeepHome { replica } => ("keep_home", replica),
             ServiceMove::StartNew { home } => ("start_new", home),
             ServiceMove::Replace { replica } => ("replace", replica),
+            ServiceMove::TryReplace { replica } => ("try_replace", replica),
+            ServiceMove::AdoptExtra { home, .. } => ("adopt_extra", home),
             ServiceMove::Settle { slot } => ("settle", slot),
         };
         tracing::info!(
