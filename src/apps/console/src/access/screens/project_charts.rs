@@ -202,7 +202,7 @@ impl ProjectCharts {
                         loading: words::USE_LOADING,
                         empty: vec![words::NO_MEASUREMENTS.into()],
                     },
-                    move |_, _, cx| reload.update(cx, |usage, cx| usage.reload(cx)),
+                    move |_, _, cx| reload.update(cx, |usage, cx| usage.try_again(cx)),
                     |usage| {
                         if usage.is_known() {
                             div().into_any_element()
@@ -332,7 +332,7 @@ impl Render for ProjectCharts {
             },
             {
                 let services = services.clone();
-                move |_, _, cx| services.update(cx, |live, cx| live.reload(cx))
+                move |_, _, cx| services.update(cx, |live, cx| live.try_again(cx))
             },
             |_| div().into_any_element(),
             cx,

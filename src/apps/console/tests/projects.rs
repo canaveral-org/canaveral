@@ -371,13 +371,19 @@ async fn a_card_without_the_places_of_its_blocks_says_so(cx: &mut TestAppContext
     settle(cx);
     fixture.answer_projects();
     let shop = Shop::new(1);
-    for (status, code) in [(500, "internal"), (404, "not_found")] {
+    // The two cards can ask in any order.
+    fixture.api.reply_by("getProjectCanvas", |request| {
+        if request.path.contains(PROJECT) {
+            FakeResponse::problem(500, "internal")
+        } else {
+            FakeResponse::problem(404, "not_found")
+        }
+    });
+    for _ in 0..2 {
         fixture.api.reply("listRoutes", page(&shop.routes));
         fixture.api.reply("listServices", page(&shop.services));
         fixture.api.reply("listVms", page(&shop.vms));
         fixture.api.reply("listVolumes", page(&shop.volumes));
-        let answer = FakeResponse::problem(status, code);
-        fixture.api.reply("getProjectCanvas", answer);
         fixture.api.reply("listDatabases", page(&[]));
     }
     visit(cx, window, &shell, Route::Projects);
@@ -792,6 +798,96 @@ async fn find_request_budget_with_a_stream(cx: &mut TestAppContext) {
     request_counts_for_find(cx, true).await;
 }
 
+/// Requests in a minute in which every project reports a service each second.
+async fn requests_while_all_report(route: Route, cx: &mut TestAppContext) -> usize {
+    use gpui_kit::test::TestWindowExt as _;
+
+    let fixture = forty_projects_of_twenty_services();
+    fixture
+        .api
+        .reply_by("getProject", |_| FakeResponse::new(200, common::project()));
+    fixture.api.reply_by("listProjectMembers", |_| {
+        FakeResponse::new(200, common::project_members())
+    });
+    let streams = watch_projects(&fixture, true);
+    let (window, shell) = open(cx, fixture.connection()).await;
+    visit(cx, window, &shell, route);
+    let step = |cx: &mut TestAppContext| {
+        std::thread::sleep(Duration::from_millis(5));
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_secs(1));
+        settle(cx);
+        cx.update_window(window, |_, window, cx| window.render_frame(cx))
+            .unwrap();
+    };
+    for _ in 0..20 {
+        step(cx);
+    }
+    let before = measured_requests(&fixture).len();
+    for second in 1..=60 {
+        let followed = fixture.api.requests();
+        let followed = followed
+            .iter()
+            .filter(|request| request.operation == "watchResources");
+        for (index, stream) in streams.iter().take(followed.count()).enumerate() {
+            for number in 1..=40 {
+                let version = second * 100 + number;
+                stream.send(json!({
+                    "version": 1, "type": "upsert", "cursor": format!("{index}-{version}"),
+                    "subject": {
+                        "kind": "service",
+                        "id": format!("2c000000-0000-4000-8000-{:012}", number * 100 + 1),
+                        "projectId": format!("9b000000-0000-4000-8000-{number:012}"),
+                        "organisationId": LAB,
+                    },
+                    "resourceVersion": version, "resource": {},
+                }));
+            }
+        }
+        step(cx);
+    }
+    let requests = measured_requests(&fixture);
+    let mut lists = std::collections::BTreeMap::new();
+    for (operation, path) in &requests[before..] {
+        *lists.entry((operation, path)).or_insert(0_usize) += 1;
+    }
+    let mut operations = std::collections::BTreeMap::new();
+    for ((operation, _), times) in &lists {
+        *operations.entry(operation).or_insert(0) += times;
+    }
+    let most = lists.values().max().copied().unwrap_or_default();
+    let count = requests.len() - before;
+    eprintln!("{route:?} while all report: {count} requests, one list at most {most} times, {operations:?}");
+    if matches!(route, Route::Home | Route::Projects | Route::ClusterSummary) {
+        // A safety round of its own can come between those of the reports.
+        assert!(most <= 60 / 8 + 2, "{lists:?}");
+    }
+    assert!(count > 0);
+    count
+}
+
+#[gpui_kit::test]
+async fn home_reads_each_list_once_in_eight_seconds_of_reports(cx: &mut TestAppContext) {
+    assert!(requests_while_all_report(Route::Home, cx).await < 650);
+}
+
+#[gpui_kit::test]
+async fn cluster_reads_each_list_once_in_eight_seconds_of_reports(cx: &mut TestAppContext) {
+    assert!(requests_while_all_report(Route::ClusterSummary, cx).await < 650);
+}
+
+#[gpui_kit::test]
+async fn services_reads_only_its_own_list_while_all_report(cx: &mut TestAppContext) {
+    assert!(requests_while_all_report(Route::Services, cx).await <= 40);
+}
+
+#[gpui_kit::test]
+async fn a_canvas_reads_only_its_own_service_while_all_report(cx: &mut TestAppContext) {
+    let project = "9b000000-0000-4000-8000-000000000001";
+    let canvas = Route::ProjectCanvas(LAB.parse().unwrap(), project.parse().unwrap());
+    assert!(requests_while_all_report(canvas, cx).await <= 60);
+}
+
 #[gpui_kit::test]
 async fn projects_hears_of_a_service_on_another_page(cx: &mut TestAppContext) {
     overview_hears_of_a_service(Route::Projects, cx).await;
@@ -858,6 +954,11 @@ async fn overview_hears_of_a_service(overview: Route, cx: &mut TestAppContext) {
     created["project"]["projectId"] = json!(id);
     let detail = created.clone();
     created.as_object_mut().unwrap().remove("replicaSteps");
+    // The first report after a quiet time is read at once.
+    for _ in 0..8 {
+        cx.executor().advance_clock(Duration::from_secs(1));
+        settle(cx);
+    }
     let last = before();
     let delayed = fixture.api.reply_later("listServices");
     streams[stream_index].send(json!({

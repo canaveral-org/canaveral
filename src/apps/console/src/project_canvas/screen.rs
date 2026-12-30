@@ -1310,7 +1310,7 @@ impl ProjectCanvas {
                 this.unsaved = None;
                 this.pause = None;
                 if this.places.waiting() {
-                    this.saved.update(cx, |saved, cx| saved.reload(cx));
+                    this.saved.update(cx, |saved, cx| saved.try_again(cx));
                 } else {
                     this.save(cx);
                 }
@@ -1366,11 +1366,11 @@ impl ProjectCanvas {
             self.ask_again(cx);
             return;
         }
-        self.things.update(cx, |things, cx| things.reload(cx));
+        self.things.update(cx, |things, cx| things.try_again(cx));
         if self.known.is_none() {
             // Drawn before the places are known, the blocks would jump.
             self.asked = false;
-            self.saved.update(cx, |saved, cx| saved.reload(cx));
+            self.saved.update(cx, |saved, cx| saved.try_again(cx));
         }
         self.ask_again(cx);
     }
@@ -1379,10 +1379,10 @@ impl ProjectCanvas {
     /// since. A refused read is not repeated by itself.
     fn ask_again(&mut self, cx: &mut Context<Self>) {
         if self.admin != Some(true) || self.access_note(cx).is_some() {
-            self.members.update(cx, |members, cx| members.reload(cx));
+            self.members.update(cx, |members, cx| members.try_again(cx));
         }
         if self.project.read(cx).refused() {
-            self.project.update(cx, |project, cx| project.reload(cx));
+            self.project.update(cx, |project, cx| project.try_again(cx));
         }
     }
 

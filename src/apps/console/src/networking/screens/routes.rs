@@ -392,7 +392,7 @@ impl RoutesScreen {
                 loading: words::LOADING,
                 empty: vec![words::EMPTY.into()],
             },
-            move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
+            move |_, _, cx| reload.update(cx, |live, cx| live.try_again(cx)),
             |routes| {
                 let cards = routes.iter().map(|route| {
                     let navigate = navigate.clone();

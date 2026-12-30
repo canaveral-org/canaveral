@@ -252,7 +252,7 @@ impl<T: Send + 'static> Read<T> {
     fn retry(&self, cx: &mut App) {
         self.live.update(cx, |live, cx| {
             if matches!(live.state(), LiveState::Failed(_)) && !live.refused() {
-                live.reload(cx);
+                live.try_again(cx);
             }
         });
     }

@@ -315,7 +315,7 @@ impl Render for VmScreen {
                 loading: words::VM_LOADING,
                 empty: vec![words::VM_EMPTY.into()],
             },
-            move |_, _, cx| vm.update(cx, |live, cx| live.reload(cx)),
+            move |_, _, cx| vm.update(cx, |live, cx| live.try_again(cx)),
             |read| {
                 let rows = words::details(&read.resource)
                     .into_iter()

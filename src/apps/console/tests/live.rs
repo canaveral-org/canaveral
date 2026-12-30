@@ -585,15 +585,69 @@ async fn a_refresh_failure_clears_old_data_and_automatically_recovers(cx: &mut T
     let tree = spoken(cx, window);
     assert!(!tree.contains("Example Works"));
     assert!(tree.contains("Try again in 25 seconds."), "{tree}");
-    click_within(cx, window, "organisations-data", "reload");
+    // The server asked to wait. A change waits for that, a person need not.
+    reload_organisations(cx);
+    settle(cx);
     assert_eq!(operations(&fixture).len(), 4);
+    fixture.api.reply(
+        "listOrganisations",
+        FakeResponse::problem(429, "rate_limited").header("Retry-After", "25"),
+    );
+    click_within(cx, window, "organisations-data", "reload");
+    assert_eq!(operations(&fixture).len(), 5);
 
     fixture.answer_me();
     advance(cx, 24);
     assert!(matches!(organisations_state(cx), LiveState::Failed(_)));
     advance(cx, 1);
     assert!(spoken(cx, window).contains("Example Works"));
-    assert_eq!(operations(&fixture).len(), 6);
+    assert_eq!(operations(&fixture).len(), 7);
+}
+
+#[gpui_kit::test]
+async fn a_lost_connection_makes_what_was_read_due(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    for (operation, body) in [
+        ("getMe", common::me()),
+        ("listOrganisations", common::organisations()),
+        ("listProjects", common::projects()),
+        ("listServices", common::service_resources()),
+        ("listRoutes", common::routes()),
+        ("getHostname", common::hostname()),
+        ("listVolumes", json!({ "items": [], "nextCursor": null })),
+    ] {
+        fixture
+            .api
+            .reply_by(operation, move |_| FakeResponse::new(200, body.clone()));
+    }
+    fixture
+        .api
+        .reply_by("getOpenApi", |_| FakeResponse::problem(404, "not_found"));
+    let (window, shell) = open(cx, fixture.connection()).await;
+    settle(cx);
+    let count = || {
+        let operations = operations(&fixture);
+        operations.iter().filter(|it| *it == "listServices").count()
+    };
+    for (lost, more) in [(false, 0), (true, 1)] {
+        visit(cx, window, &shell, Route::Services);
+        settle(cx);
+        visit(cx, window, &shell, Route::Connection);
+        let before = count();
+        if lost {
+            fixture.api.disconnect("getMe");
+            for _ in 0..2 {
+                cx.update(|cx| {
+                    Session::global(cx).update(cx, |session, cx| session.refresh_me(cx))
+                });
+                settle(cx);
+            }
+        }
+        advance(cx, 1);
+        visit(cx, window, &shell, Route::Services);
+        settle(cx);
+        assert_eq!(count(), before + more, "lost: {lost}");
+    }
 }
 
 #[gpui_kit::test]

@@ -504,7 +504,7 @@ pub(super) fn failed<T: Send + 'static>(
             crate::model::text::TRY_AGAIN,
             ButtonKind::Usual,
             ButtonState::Ready,
-            move |_, _, cx| live.update(cx, |live, cx| live.reload(cx)),
+            move |_, _, cx| live.update(cx, |live, cx| live.try_again(cx)),
         ))
         .into_any_element()
 }
@@ -537,7 +537,7 @@ impl Render for MapView {
                         loading: words::LOADING,
                         empty: vec![words::EMPTY.into()],
                     },
-                    move |_, _, cx| nodes.update(cx, |live, cx| live.reload(cx)),
+                    move |_, _, cx| nodes.update(cx, |live, cx| live.try_again(cx)),
                     |_| div().into_any_element(),
                     cx,
                 ))

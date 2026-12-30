@@ -635,7 +635,7 @@ impl RouteScreen {
                 loading: words::HOSTNAME_LOADING,
                 empty: vec![words::NO_HOSTNAME.into()],
             },
-            move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
+            move |_, _, cx| reload.update(cx, |live, cx| live.try_again(cx)),
             |status| match status {
                 Some(status) if status.state == HostnameState::Pending => {
                     self.dns_record(status, cx)
@@ -678,7 +678,7 @@ impl RouteScreen {
                 loading: words::PUBLICATION_LOADING,
                 empty: vec![words::NO_PUBLICATION.into()],
             },
-            move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
+            move |_, _, cx| reload.update(cx, |live, cx| live.try_again(cx)),
             |status| {
                 kit::paragraphs("publication-notice", words::publication_notice(status), cx)
                     .into_any_element()
@@ -775,7 +775,7 @@ impl Render for RouteScreen {
                 loading: words::ROUTE_LOADING,
                 empty: vec![words::ROUTE_MISSING.into()],
             },
-            move |_, _, cx| route.update(cx, |live, cx| live.reload(cx)),
+            move |_, _, cx| route.update(cx, |live, cx| live.try_again(cx)),
             |read| self.settings(&read.resource, cx),
             cx,
         );

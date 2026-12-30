@@ -258,7 +258,7 @@ fn state_of<T: Send + 'static>(
             loading: words::LOADING,
             empty: Vec::new(),
         },
-        move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
+        move |_, _, cx| reload.update(cx, |live, cx| live.try_again(cx)),
         shown,
         cx,
     )

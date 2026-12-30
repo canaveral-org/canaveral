@@ -336,6 +336,48 @@ async fn a_report_recovers_a_slow_read_after_a_server_failure(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
+async fn a_report_does_not_shorten_the_wait_of_the_server(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let stream = fixture.api.accept("watchResources");
+    let _ = watching(cx, &fixture, &stream).await;
+    let before = reads(&fixture);
+    fixture.api.reply(
+        "getService",
+        FakeResponse::problem(503, "unavailable").header("Retry-After", "20"),
+    );
+    report(&stream, PROJECT, SERVICE, 7);
+    tick(cx, 2_000);
+    until(cx, || reads(&fixture) == before + 1);
+    settle(cx);
+    for version in 8..=16 {
+        report(&stream, PROJECT, SERVICE, version);
+        tick(cx, 2_000);
+        settle(cx);
+        assert_eq!(reads(&fixture), before + 1, "report {version}");
+    }
+    tick(cx, 2_000);
+    until(cx, || reads(&fixture) == before + 2);
+}
+
+#[gpui_kit::test]
+async fn a_stream_that_comes_back_reads_the_page_again(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let stream = fixture.api.accept("watchResources");
+    let resumed = fixture.api.accept("watchResources");
+    let _ = watching(cx, &fixture, &stream).await;
+    let before = reads(&fixture);
+    // The same cursor goes on, so the server does not ask for new lists.
+    drop(stream);
+    until(cx, || sent(&fixture, "watchResources").len() == 2);
+    let request = sent(&fixture, "watchResources").pop().unwrap();
+    assert!(request.query.iter().any(|(key, _)| key == "cursor"));
+    assert_eq!(reads(&fixture), before);
+    checkpoint(&resumed);
+    tick(cx, 100);
+    until(cx, || reads(&fixture) == before + 1);
+}
+
+#[gpui_kit::test]
 async fn a_second_service_window_reads_again_after_a_refusal(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     repeated_reads(&fixture);

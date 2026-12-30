@@ -204,7 +204,7 @@ impl ProjectsScreen {
                 loading: words::LOADING,
                 empty: Vec::new(),
             },
-            move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
+            move |_, _, cx| reload.update(cx, |live, cx| live.try_again(cx)),
             |_| kit::column("empty-project-read", Gap::None).into_any_element(),
             cx,
         );
