@@ -96,6 +96,8 @@ mod vm;
 mod volume;
 #[path = "compute/wait.rs"]
 mod wait;
+#[path = "cluster/work.rs"]
+mod work;
 
 #[derive(Clone, Copy, ValueEnum)]
 pub enum Output {
@@ -438,6 +440,7 @@ impl Args {
             Operation::Openapi => return View::Document,
             Operation::Use(_) => return View::Sentence(context::sentence),
             Operation::Status => return View::Text(overview::show),
+            Operation::Work { .. } => return View::Text(work::show),
             Operation::RecoveryKey { command } if command.prints_document() => {
                 return View::Document
             }

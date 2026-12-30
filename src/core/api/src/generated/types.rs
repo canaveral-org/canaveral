@@ -5089,6 +5089,8 @@ pub struct EphemeralLease {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pause_problem: Option<EphemeralLeasePauseProblem>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority_interrupted: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resumed_until: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub silent_since: Option<u64>,
@@ -5108,6 +5110,7 @@ impl Validate for EphemeralLease {
         self.max_deadline.validate().map_err(|e| e.within("maxDeadline"))?;
         self.notice_deadline.validate().map_err(|e| e.within("noticeDeadline"))?;
         self.pause_problem.validate().map_err(|e| e.within("pauseProblem"))?;
+        self.priority_interrupted.validate().map_err(|e| e.within("priorityInterrupted"))?;
         validate::field(&self.resumed_until, "resumedUntil", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
         self.resumed_until.validate().map_err(|e| e.within("resumedUntil"))?;
         validate::field(&self.silent_since, "silentSince", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
@@ -13643,6 +13646,8 @@ pub struct RunningWork {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub node_id: Option<Id>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority_interruption: Option<RunningWorkPriorityInterruption>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub until: Option<RunningWorkUntil>,
     pub work: WorkRef,
 }
@@ -13650,8 +13655,44 @@ pub struct RunningWork {
 impl Validate for RunningWork {
     fn validate(&self) -> Result<(), Invalid> {
         self.node_id.validate().map_err(|e| e.within("nodeId"))?;
+        self.priority_interruption.validate().map_err(|e| e.within("priorityInterruption"))?;
         self.until.validate().map_err(|e| e.within("until"))?;
         self.work.validate().map_err(|e| e.within("work"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum RunningWorkPriorityInterruption {
+    #[serde(rename = "notice")]
+    Notice,
+    #[serde(rename = "pausing")]
+    Pausing,
+    #[serde(rename = "paused")]
+    Paused,
+    #[serde(rename = "stopping")]
+    Stopping,
+    #[serde(rename = "stopped")]
+    Stopped,
+}
+
+impl RunningWorkPriorityInterruption {
+    pub const ALL: &'static [Self] = &[Self::Notice, Self::Pausing, Self::Paused, Self::Stopping, Self::Stopped];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Notice => "notice",
+            Self::Pausing => "pausing",
+            Self::Paused => "paused",
+            Self::Stopping => "stopping",
+            Self::Stopped => "stopped",
+        }
+    }
+}
+
+impl Validate for RunningWorkPriorityInterruption {
+    fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
 }
@@ -17094,7 +17135,11 @@ impl Validate for VolumeUsage {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WaitingWork {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept_state: Option<WaitingWorkKeptState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority_interruption: Option<WaitingWorkPriorityInterruption>,
     pub reason: WaitingWorkReason,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub room: Option<WaitingWorkRoom>,
@@ -17105,12 +17150,78 @@ pub struct WaitingWork {
 
 impl Validate for WaitingWork {
     fn validate(&self) -> Result<(), Invalid> {
+        self.kept_state.validate().map_err(|e| e.within("keptState"))?;
         validate::field(&self.position, "position", &[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(4294967295))])?;
         self.position.validate().map_err(|e| e.within("position"))?;
+        self.priority_interruption.validate().map_err(|e| e.within("priorityInterruption"))?;
         self.reason.validate().map_err(|e| e.within("reason"))?;
         self.room.validate().map_err(|e| e.within("room"))?;
         self.since.validate().map_err(|e| e.within("since"))?;
         self.work.validate().map_err(|e| e.within("work"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum WaitingWorkKeptState {
+    #[serde(rename = "paused")]
+    Paused,
+    #[serde(rename = "resuming")]
+    Resuming,
+    #[serde(rename = "stopped")]
+    Stopped,
+}
+
+impl WaitingWorkKeptState {
+    pub const ALL: &'static [Self] = &[Self::Paused, Self::Resuming, Self::Stopped];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Paused => "paused",
+            Self::Resuming => "resuming",
+            Self::Stopped => "stopped",
+        }
+    }
+}
+
+impl Validate for WaitingWorkKeptState {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum WaitingWorkPriorityInterruption {
+    #[serde(rename = "notice")]
+    Notice,
+    #[serde(rename = "pausing")]
+    Pausing,
+    #[serde(rename = "paused")]
+    Paused,
+    #[serde(rename = "stopping")]
+    Stopping,
+    #[serde(rename = "stopped")]
+    Stopped,
+}
+
+impl WaitingWorkPriorityInterruption {
+    pub const ALL: &'static [Self] = &[Self::Notice, Self::Pausing, Self::Paused, Self::Stopping, Self::Stopped];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Notice => "notice",
+            Self::Pausing => "pausing",
+            Self::Paused => "paused",
+            Self::Stopping => "stopping",
+            Self::Stopped => "stopped",
+        }
+    }
+}
+
+impl Validate for WaitingWorkPriorityInterruption {
+    fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
 }

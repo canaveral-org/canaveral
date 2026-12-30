@@ -5,11 +5,11 @@ use super::*;
 use crate::apply::container::placement;
 use crate::apply::network::Gate;
 use canaveral_domain_cluster::{
-    allocation, make_room, missing_room, LevelKind, MissingRoom, PlacementNode, PriorityLevels,
-    RunningWork, WaitReason, WaitingWork, WorkKind, WorkPriority, WorkQueue, WorkRef,
-    MAX_WAITING_SLOTS,
+    allocation, make_room, missing_room, KeptWork, LevelKind, MissingRoom, PlacementNode,
+    PriorityInterruption, PriorityLevels, RunningWork, WaitReason, WaitingWork, WorkKind,
+    WorkPriority, WorkQueue, WorkRef, MAX_WAITING_SLOTS,
 };
-use mutation::levels::ProjectLevels;
+use mutation::{levels::ProjectLevels, PlacementHolds};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The most waiting work one answer explains, for borrowed work and for apps
@@ -25,17 +25,19 @@ pub(super) struct Known {
     pub(super) work: WorkRef,
     project: ProjectScope,
     pub(super) until: Option<Timestamp>,
+    interruption: Option<PriorityInterruption>,
+    kept: Option<(KeptWork, u64, Timestamp)>,
 }
 
 /// The level of each piece of work, with one read for each project.
-pub(super) struct Ranks<'r, R> {
+pub(in crate::apply) struct Ranks<'r, R> {
     reader: &'r R,
     levels: PriorityLevels,
     projects: BTreeMap<ProjectScope, ProjectLevels>,
 }
 
 impl<'r, R: Reader> Ranks<'r, R> {
-    pub(super) fn new(reader: &'r R) -> Decision<Self> {
+    pub(in crate::apply) fn new(reader: &'r R) -> Decision<Self> {
         Ok(Self {
             reader,
             levels: mutation::levels::levels(reader)?,
@@ -51,7 +53,7 @@ impl<'r, R: Reader> Ranks<'r, R> {
         })
     }
 
-    pub(super) fn permanent(&mut self, value: &PermanentResource) -> Decision<usize> {
+    pub(in crate::apply) fn permanent(&mut self, value: &PermanentResource) -> Decision<usize> {
         let kind = match value.spec.workload {
             PermanentConfig::Vm(_) => LevelKind::Vm,
             _ => LevelKind::App,
@@ -99,6 +101,7 @@ pub(in crate::apply) fn read(
     let hosts = machines(reader)?;
     let mut queue = WorkQueue::default();
     let mut known = BTreeMap::new();
+    let mut kept = Vec::new();
     for (node, ledger) in &hosts {
         for (&workload, reservation) in &ledger.reservations {
             let Some(work) = running(&mut ranks, workload, reservation.resources)? else {
@@ -107,13 +110,36 @@ pub(in crate::apply) fn read(
             if project.is_none_or(|project| project == work.project)
                 && (project.is_none() || sight.sees(work.project, work.borrowed())?)
             {
-                if queue.running.len() == RUNNING_LIMIT {
+                let interruption = if sight.sees(work.project, work.borrowed())? {
+                    work.interruption
+                } else {
+                    None
+                };
+                if let Some((state, sequence, since)) = work.kept {
+                    kept.push((
+                        sequence,
+                        WaitingWork {
+                            work: sight.shown(&work)?,
+                            position: None,
+                            since: Some(since),
+                            reason: if state == KeptWork::Resuming {
+                                WaitReason::Room
+                            } else {
+                                WaitReason::NotReady
+                            },
+                            kept_state: Some(state),
+                            priority_interruption: interruption,
+                            room: None,
+                        },
+                    ));
+                } else if queue.running.len() == RUNNING_LIMIT {
                     queue.truncated = true;
                 } else {
                     queue.running.push(RunningWork {
                         work: sight.shown(&work)?,
                         node_id: (project.is_none() || !work.borrowed()).then_some(node.id),
                         until: work.until,
+                        priority_interruption: interruption,
                     });
                 }
             }
@@ -135,7 +161,26 @@ pub(in crate::apply) fn read(
         Some(project) => sight.sees(project, true)?,
     };
     if borrowed {
+        kept.sort_by_key(|(sequence, row)| {
+            (
+                row.kept_state != Some(KeptWork::Resuming),
+                ranks.levels.rank(row.work.level.id),
+                *sequence,
+            )
+        });
+        let borrowed_start = queue.waiting.len();
+        let resuming = kept.partition_point(|(_, row)| row.kept_state == Some(KeptWork::Resuming));
+        let parked = kept.split_off(resuming);
+        queue.waiting.extend(kept.into_iter().map(|(_, row)| row));
         borrowed_waiting(&judge, &ranks, &mut sight, &mut queue)?;
+        for (index, row) in queue.waiting[borrowed_start..].iter_mut().enumerate() {
+            row.position = Some(index as u32 + 1);
+        }
+        queue.waiting.extend(parked.into_iter().map(|(_, row)| row));
+        if queue.waiting.len() > borrowed_start + WAITING_LIMIT {
+            queue.waiting.truncate(borrowed_start + WAITING_LIMIT);
+            queue.truncated = true;
+        }
     }
     Ok(queue)
 }
@@ -218,15 +263,32 @@ pub(super) fn running<R: Reader>(
         Err(error) => return Err(error),
     };
     let rank = ranks.permanent(&value)?;
-    Ok(Some(permanent_work(
-        &value,
-        slot.replica,
-        resources,
-        ranks.shown(rank),
-    )))
+    let mut work = permanent_work(&value, slot.replica, resources, ranks.shown(rank));
+    if environment::priority_preemption::stopped(reader, slot.object, slot.replica)?.is_some() {
+        work.interruption = Some(PriorityInterruption::Stopping);
+    }
+    Ok(Some(work))
 }
 
 fn borrowed_work(value: &EphemeralRequest, level: WorkPriority) -> Known {
+    let interruption = value
+        .lease
+        .filter(|lease| lease.priority_interrupted)
+        .and_then(|_| match value.state {
+            EphemeralState::PreemptionNotice => Some(PriorityInterruption::Notice),
+            EphemeralState::Pausing => Some(PriorityInterruption::Pausing),
+            EphemeralState::Paused | EphemeralState::Resuming => Some(PriorityInterruption::Paused),
+            EphemeralState::Preempted | EphemeralState::Destroyed => {
+                Some(PriorityInterruption::Stopped)
+            }
+            _ => None,
+        });
+    let otherwise = match value.state {
+        EphemeralState::Paused => Some(KeptWork::Paused),
+        EphemeralState::Resuming => Some(KeptWork::Resuming),
+        EphemeralState::Preempted => Some(KeptWork::Stopped),
+        _ => None,
+    };
     Known {
         work: WorkRef {
             kind: match value.spec.kind {
@@ -244,11 +306,23 @@ fn borrowed_work(value: &EphemeralRequest, level: WorkPriority) -> Known {
             resources: value.spec.resources,
         },
         project: value.project,
-        until: Some(
-            value
-                .lease
-                .map_or(value.spec.queue_deadline, |lease| lease.deadline),
-        ),
+        until: Some(value.lease.map_or(value.spec.queue_deadline, |lease| {
+            lease
+                .kept_until
+                .or(lease.notice_deadline)
+                .unwrap_or(lease.deadline)
+        })),
+        interruption,
+        kept: otherwise.map(|reason| {
+            (
+                reason,
+                value.sequence,
+                value
+                    .lease
+                    .and_then(|lease| lease.paused_since)
+                    .unwrap_or(value.created_at),
+            )
+        }),
     }
 }
 
@@ -274,6 +348,8 @@ pub(super) fn permanent_work(
         },
         project: value.project,
         until: None,
+        interruption: None,
+        kept: None,
     }
 }
 
@@ -503,6 +579,8 @@ fn borrowed_waiting<R: Reader>(
             position: Some(index as u32 + 1),
             since: Some(value.created_at),
             reason,
+            kept_state: None,
+            priority_interruption: None,
             room,
         });
     }
@@ -594,7 +672,19 @@ pub(in crate::apply) fn first(
         let stored = permanent::row(reader, slot.object)?;
         let value = permanent::slot_resource(reader, slot.object, &stored, slot.replica)?;
         let reason = permanent_reason(&judge, &mut sight, &value, slot.replica)?;
-        if matches!(reason, Some((WaitReason::Turn, _))) {
+        if matches!(reason, Some((WaitReason::Turn, _)))
+            || matches!(reason, Some((WaitReason::Room, _)))
+                && priority_preemption(
+                    reader,
+                    identity,
+                    slot.object,
+                    slot.replica,
+                    value.generation,
+                    time,
+                    observed_at,
+                )?
+                .is_some()
+        {
             return Ok(Some(copy));
         }
     }
@@ -636,6 +726,15 @@ fn permanent_waiting<R: Reader>(
             position: None,
             since,
             reason,
+            kept_state: None,
+            priority_interruption: if sight.sees(value.project, false)?
+                && environment::priority_preemption::stopped(judge.reader, object, replica)?
+                    .is_some()
+            {
+                Some(PriorityInterruption::Stopped)
+            } else {
+                None
+            },
             room,
         });
     }
@@ -701,6 +800,90 @@ fn permanent_slots<R: Reader>(
     Ok(())
 }
 
+/// Make room only for a wanted slot that passes the usual readiness and host checks.
+pub(in crate::apply) fn priority_preemption(
+    reader: &impl Reader,
+    identity: Identity,
+    object: Object,
+    replica: u16,
+    generation: Version,
+    time: PlacementTime,
+    observed_at: Timestamp,
+) -> Decision<Option<environment::priority_preemption::Scheduled>> {
+    scheduler_control(reader, identity)?;
+    let Identity::Node(controller) = identity else {
+        return Err(ErrorCode::Unauthenticated.into());
+    };
+    let value = permanent::row(reader, object)?;
+    let slot = permanent::slot_resource(reader, object, &value, replica)?;
+    let workload = permanent_assignment(object, replica);
+    let at = maintenance::clock(reader)?.at;
+    if slot.generation != generation
+        || slot.state != PermanentState::Desired
+        || slot.spec.stopped()
+        || !container::moves::wanted(reader, object, &value, replica)?
+        || mutation::assignment_reserved(reader, workload)?
+        || environment::permanent_hold_node(reader, workload, at)?.is_some()
+    {
+        return Ok(None);
+    }
+    let hosts = machines(reader)?;
+    let judge = Judge {
+        reader,
+        hosts: &hosts,
+        known: &BTreeMap::new(),
+        clock: at,
+        gate: Gate::Controller { controller, time },
+        observed_at,
+        project: None,
+    };
+    let Ok(hosts) = permanent_hosts(&judge, &slot, replica)? else {
+        return Ok(None);
+    };
+    if hosts
+        .iter()
+        .any(|(node, ledger, request)| allocation(request, PlacementNode { node, ledger }).is_ok())
+    {
+        return Ok(None);
+    }
+    let mut ranks = Ranks::new(reader)?;
+    let rank = ranks.permanent(&slot)?;
+    let mut best: Option<environment::priority_preemption::Scheduled> = None;
+    let mut trials = 0;
+    for (node, ledger, request) in hosts {
+        if environment::priority_preemption::node_held(reader, node.id)? {
+            continue;
+        }
+        let Some(victims) = environment::priority_preemption::on_host(
+            reader,
+            at,
+            &ranks.levels,
+            rank,
+            PlacementNode { node, ledger },
+            &request,
+            &mut trials,
+        )?
+        else {
+            continue;
+        };
+        if best
+            .as_ref()
+            .is_none_or(|best| (victims.len(), node.id) < (best.count(), best.node))
+        {
+            let trigger = EphemeralPreemption::PermanentPriority {
+                object,
+                replica,
+                generation,
+                request,
+            };
+            best = Some(environment::priority_preemption::Scheduled::new(
+                trigger, node.id, victims,
+            ));
+        }
+    }
+    Ok(best)
+}
+
 /// Why one copy without a machine waits. `None` when it is not meant to run
 /// now: it ended and its restart policy holds it back.
 fn permanent_reason<R: Reader>(
@@ -709,17 +892,29 @@ fn permanent_reason<R: Reader>(
     value: &PermanentResource,
     replica: u16,
 ) -> Decision<Option<(WaitReason, Option<MissingRoom>)>> {
+    match permanent_hosts(judge, value, replica)? {
+        Ok(hosts) => judge.room(&hosts, false, sight).map(Some),
+        Err(reason) => Ok(reason.map(|reason| (reason, None))),
+    }
+}
+
+/// Eligible hosts before counting room, or why this slot has no such hosts.
+fn permanent_hosts<'a, R: Reader>(
+    judge: &'a Judge<'a, R>,
+    value: &PermanentResource,
+    replica: u16,
+) -> Decision<Result<Vec<Host<'a>>, Option<WaitReason>>> {
     let reader = judge.reader;
     let object = permanent::resource_object(value);
     if permanent::restart_blocked(reader, object, replica, value.generation)? {
-        return Ok(None);
+        return Ok(Err(None));
     }
     let executor = placement::for_executor(reader, object, value)?;
     // Nothing on the cluster starts a virtual machine without a Linux guest
     // that it cannot restart on another machine, however much room there is.
     if !executor && permanent::protection(reader, object)? != PermanentProtection::FailoverProtected
     {
-        return Ok(Some((WaitReason::Machine, None)));
+        return Ok(Err(Some(WaitReason::Machine)));
     }
     let volumes = storage::requirements(
         reader,
@@ -730,10 +925,10 @@ fn permanent_reason<R: Reader>(
         None,
     )?;
     if matches!(volumes.access, VolumeAccess::Blocked(_)) {
-        return Ok(Some((WaitReason::NotReady, None)));
+        return Ok(Err(Some(WaitReason::NotReady)));
     }
     if executor && !placement::ready(reader, &environment::Quota, object, value)? {
-        return Ok(Some((WaitReason::NotReady, None)));
+        return Ok(Err(Some(WaitReason::NotReady)));
     }
     let hosts = judge.hosts(|node| {
         if executor {
@@ -752,10 +947,29 @@ fn permanent_reason<R: Reader>(
             return Ok(request.ok());
         }
         let ready = permanent::cluster_vm_ready(reader, node, judge.observed_at)?;
-        Ok(value
-            .spec
-            .placement_for(value.project, node)
-            .filter(|_| ready))
+        let request = value.spec.placement_for(value.project, node);
+        let allowed = match request.as_ref() {
+            Some(request)
+                if ready
+                    && volumes.node.is_none_or(|required| {
+                        required
+                            == (NodeActor {
+                                node_id: node.id,
+                                incarnation: node.cluster.incarnation,
+                            })
+                    }) =>
+            {
+                environment::Holds.allows(
+                    reader,
+                    node.id,
+                    judge.clock,
+                    permanent_assignment(object, replica),
+                    request,
+                )?
+            }
+            _ => false,
+        };
+        Ok(request.filter(|_| allowed))
     })?;
-    judge.room(&hosts, false, sight).map(Some)
+    Ok(Ok(hosts))
 }

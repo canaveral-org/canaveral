@@ -188,6 +188,8 @@ pub enum RecordKey {
     EphemeralGeneration(ProjectScope),
     EphemeralHold(Uuid),
     EphemeralTrigger(Object),
+    PriorityPlacement(Uuid),
+    PriorityStop(Object, u16),
     /// Join defaults chosen before settings existed, until the next change.
     NodeDefaults,
     PriorityLevels,
@@ -449,6 +451,10 @@ pub enum Record {
     PermanentUsage(EphemeralCapacity),
     PermanentObject(Object),
     PermanentReservation(PermanentReservation),
+    PriorityStop {
+        revision: Version,
+        since: Timestamp,
+    },
     PermanentPermit(ReportPermit),
     PermanentRuns(Vec<PermanentRun>),
     VolumeCopy(Box<VolumeCopy>),
@@ -954,17 +960,25 @@ pub enum CommandRules {
     FenceRemovedEphemerals,
     /// Paused microVMs use their effective retention and disk budget.
     PausedSettings,
+    PriorityPreemption,
 }
 
 impl CommandRules {
-    pub const CURRENT: Self = Self::PausedSettings;
+    pub const CURRENT: Self = Self::PriorityPreemption;
+
+    pub(crate) fn priority_preemption(self) -> bool {
+        self == Self::PriorityPreemption
+    }
 
     fn paused_settings(self) -> bool {
-        self == Self::PausedSettings
+        matches!(self, Self::PausedSettings | Self::PriorityPreemption)
     }
 
     fn fence_removed_ephemerals(self) -> bool {
-        matches!(self, Self::FenceRemovedEphemerals | Self::PausedSettings)
+        matches!(
+            self,
+            Self::FenceRemovedEphemerals | Self::PausedSettings | Self::PriorityPreemption
+        )
     }
 
     fn service_folders(self) -> bool {
@@ -988,7 +1002,8 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => true,
+            | Self::PausedSettings
+            | Self::PriorityPreemption => true,
         }
     }
 
@@ -1012,7 +1027,8 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => true,
+            | Self::PausedSettings
+            | Self::PriorityPreemption => true,
         }
     }
 
@@ -1034,7 +1050,8 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => true,
+            | Self::PausedSettings
+            | Self::PriorityPreemption => true,
         }
     }
 
@@ -1059,7 +1076,8 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => true,
+            | Self::PausedSettings
+            | Self::PriorityPreemption => true,
         }
     }
 
@@ -1084,7 +1102,8 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => true,
+            | Self::PausedSettings
+            | Self::PriorityPreemption => true,
         }
     }
 
@@ -1109,7 +1128,8 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => true,
+            | Self::PausedSettings
+            | Self::PriorityPreemption => true,
         }
     }
 
@@ -1135,7 +1155,8 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => true,
+            | Self::PausedSettings
+            | Self::PriorityPreemption => true,
         }
     }
 
@@ -1160,7 +1181,8 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => true,
+            | Self::PausedSettings
+            | Self::PriorityPreemption => true,
         }
     }
 
@@ -1185,7 +1207,8 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => true,
+            | Self::PausedSettings
+            | Self::PriorityPreemption => true,
         }
     }
 
@@ -1209,7 +1232,10 @@ impl CommandRules {
             | Self::Settings
             | Self::ServiceFolders
             | Self::ServiceModels => false,
-            Self::ServiceHistory | Self::FenceRemovedEphemerals | Self::PausedSettings => true,
+            Self::ServiceHistory
+            | Self::FenceRemovedEphemerals
+            | Self::PausedSettings
+            | Self::PriorityPreemption => true,
         }
     }
 
@@ -1234,7 +1260,8 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => true,
+            | Self::PausedSettings
+            | Self::PriorityPreemption => true,
         }
     }
 
@@ -1259,7 +1286,8 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => true,
+            | Self::PausedSettings
+            | Self::PriorityPreemption => true,
         }
     }
 
@@ -1284,7 +1312,8 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => true,
+            | Self::PausedSettings
+            | Self::PriorityPreemption => true,
         }
     }
 
@@ -1309,7 +1338,8 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => true,
+            | Self::PausedSettings
+            | Self::PriorityPreemption => true,
         }
     }
 
@@ -1334,7 +1364,8 @@ impl CommandRules {
             Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => true,
+            | Self::PausedSettings
+            | Self::PriorityPreemption => true,
         }
     }
 
@@ -1358,7 +1389,8 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::PausedSettings => ProjectRules::AdminsBuild,
+            | Self::PausedSettings
+            | Self::PriorityPreemption => ProjectRules::AdminsBuild,
         }
     }
 }
@@ -2346,6 +2378,28 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
         QueryKind::PlanOfferedEphemeral(ref offers) => {
             scheduler_control(reader, identity)?;
             View::EphemeralAdmission(environment::choose_offered(reader, at, offers)?)
+        }
+        QueryKind::PlanPermanentPriorityPreemption {
+            object,
+            replica,
+            generation,
+            time,
+            observed_at,
+        } => View::PriorityPreemption(
+            compose::work_queue::priority_preemption(
+                reader,
+                identity,
+                object,
+                replica,
+                generation,
+                time,
+                observed_at,
+            )?
+            .is_some(),
+        ),
+        QueryKind::PlanPriorityPreemption(ref offers) => {
+            scheduler_control(reader, identity)?;
+            View::PriorityPreemption(environment::plan_priority_preemption(reader, at, offers)?)
         }
         QueryKind::EphemeralChoices {
             project,

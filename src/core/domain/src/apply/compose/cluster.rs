@@ -105,6 +105,7 @@ pub(in crate::apply) fn prepare(
                 Some(&slot),
             )?;
             record_permanent_assignment(&mut plan, workload_id, slot, *node);
+            environment::priority_preemption::clear_stop(&mut plan, reader, *object, *replica)?;
             Ok(plan)
         }
         Mutation::Assign {

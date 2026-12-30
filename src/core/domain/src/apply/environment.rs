@@ -23,6 +23,8 @@ mod invariants;
 mod lifecycle;
 mod policy;
 mod preemption;
+pub(super) mod priority_preemption;
+pub(super) use priority_preemption::offered as plan_priority_preemption;
 mod queue;
 mod records;
 pub(crate) use records::memory_assignment_ids;
@@ -36,8 +38,8 @@ use policy::*;
 use preemption::*;
 use queue::*;
 use records::{
-    AssignmentKey, CeilingKey, GenerationKey, HistoryKey, HoldKey, PolicyKey, QueueKey, RefusalRow,
-    RefusalsKey, ServiceKey, ShapeCountKey, ShapeIdKey, TriggerKey, UsageKey,
+    AssignmentKey, CeilingKey, GenerationKey, HistoryKey, HoldKey, PlacementKey, PolicyKey,
+    QueueKey, RefusalRow, RefusalsKey, ServiceKey, ShapeCountKey, ShapeIdKey, TriggerKey, UsageKey,
 };
 
 // Foundation coordinator: the apply loop, receipts, queries and the
@@ -63,7 +65,7 @@ pub(super) use lifecycle::prepare;
 // Cluster handoff: Cluster defines `mutation::PlacementHolds` and
 // `Holds` implements it, so a hold is read, consumed and fenced only through
 // that port.
-pub(super) use hold::Holds;
+pub(super) use hold::{permanent_hold_node, Holds};
 
 // Quota facts for Compute, Container and Identity. Environment keeps the
 // shared quota; peers read the effective policy and held usage, and Identity

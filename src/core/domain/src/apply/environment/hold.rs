@@ -125,6 +125,7 @@ pub(super) fn same_trigger(held: &EphemeralPreemption, trigger: &EphemeralPreemp
                 && request_id == retry_request
                 && generation == retry_generation
         }
+        (EphemeralPreemption::PermanentPriority { .. }, _) => held == trigger,
         _ => false,
     }
 }
@@ -199,6 +200,9 @@ pub(super) fn withdraw_hold(
         value.state = lease.notice_from.take().ok_or(StoreError::Corrupt)?;
         lease.notice_deadline = None;
         lease.notice_hold = None;
+        if lease.priority_interrupted {
+            lease.priority_interrupted = false;
+        }
         put_request(plan, value)?;
     }
     clear_hold(plan, reader, node, &hold)?;
@@ -225,7 +229,27 @@ fn clear_hold(plan: &mut Plan, reader: &impl Reader, node: Uuid, hold: &Hold) ->
             records::stage_prune(plan, key);
         }
     }
+    if let EphemeralPreemption::PermanentPriority {
+        object, replica, ..
+    } = hold.trigger
+    {
+        let key = PlacementKey::new(permanent_assignment(object, replica));
+        if records::get(reader, &key)? == Some(HoldRef::of(node, hold)) {
+            records::stage_prune(plan, key);
+        }
+    }
     Ok(())
+}
+
+pub(in crate::apply) fn permanent_hold_node(
+    reader: &impl Reader,
+    workload: Uuid,
+    at: Timestamp,
+) -> StorageResult<Option<Uuid>> {
+    let Some(reference) = records::get(reader, &PlacementKey::new(workload))? else {
+        return Ok(None);
+    };
+    Ok(resolve_hold(reader, reference, at)?.map(|_| reference.node))
 }
 
 fn placement_allowed(
@@ -235,9 +259,25 @@ fn placement_allowed(
     workload: Uuid,
     request: &PlacementRequest,
 ) -> StorageResult<bool> {
-    Ok(active_hold(reader, node, at)?.is_none_or(|hold| {
-        matches!(hold.trigger, EphemeralPreemption::Failover { workload_id, request: placement, .. } if workload_id == workload && placement == *request)
-    }))
+    if permanent_hold_node(reader, workload, at)?.is_some_and(|target| target != node) {
+        return Ok(false);
+    }
+    Ok(
+        active_hold(reader, node, at)?.is_none_or(|hold| match hold.trigger {
+            EphemeralPreemption::Failover {
+                workload_id,
+                request: placement,
+                ..
+            } => workload_id == workload && placement == *request,
+            EphemeralPreemption::PermanentPriority {
+                object,
+                replica,
+                request: placement,
+                ..
+            } => permanent_assignment(object, replica) == workload && placement == *request,
+            EphemeralPreemption::HigherPriority { .. } => false,
+        }),
+    )
 }
 
 fn assignment_hold(
@@ -246,6 +286,16 @@ fn assignment_hold(
     at: Timestamp,
     command: &Mutation,
 ) -> Decision<Option<Hold>> {
+    if let Mutation::AssignPermanent {
+        object, replica, ..
+    } = command
+    {
+        if permanent_hold_node(reader, permanent_assignment(*object, *replica), at)?
+            .is_some_and(|target| target != node)
+        {
+            return Err(ErrorCode::Unavailable.into());
+        }
+    }
     let Some(hold) = active_hold(reader, node, at)? else {
         return Ok(None);
     };
@@ -275,6 +325,20 @@ fn assignment_hold(
                 ..
             },
         ) => workload_id == assigned && request == shape,
+        (
+            EphemeralPreemption::PermanentPriority {
+                object,
+                replica,
+                generation,
+                ..
+            },
+            Mutation::AssignPermanent {
+                object: assigned,
+                replica: copy,
+                generation: version,
+                ..
+            },
+        ) => (object, replica, generation) == (assigned, copy, version),
         _ => false,
     };
     if allowed {

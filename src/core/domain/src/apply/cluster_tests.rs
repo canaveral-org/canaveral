@@ -2058,6 +2058,8 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::RenewEphemeral { .. }
         | Mutation::ReleaseEphemeral { .. }
         | Mutation::ExpireEphemeral { .. }
+        | Mutation::SchedulePriorityPreemption { .. }
+        | Mutation::SchedulePermanentPreemption { .. }
         | Mutation::NoticeEphemeralPreemption { .. }
         | Mutation::CancelEphemeralPreemption { .. }
         | Mutation::FinishEphemeralPreemption { .. }

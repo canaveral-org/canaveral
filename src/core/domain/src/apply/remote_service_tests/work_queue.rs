@@ -506,3 +506,223 @@ fn room_goes_to_the_highest_level_and_then_to_what_waited_longest() {
     );
     assert_eq!(refused.err(), Some(ErrorCode::Unauthenticated));
 }
+
+#[test]
+fn priority_stop_frees_only_the_needed_copy_and_keeps_its_reason() {
+    use canaveral_domain_cluster::{GivesWay, PriorityInterruption, PriorityLevels};
+
+    let (mut tx, first, owner) = status_fixture(&[HOST], 2);
+    let project = first.collection.project().unwrap();
+    budget(&mut tx, 74);
+    for replica in 0..2 {
+        reserve_replica(&mut tx, first, replica);
+    }
+    let second = second_app(&mut tx, owner, first, 20);
+    pin(&mut tx, second);
+    let schedule = |op| {
+        command(
+            Actor::Node(CONTROL),
+            op,
+            None,
+            Mutation::SchedulePermanentPreemption {
+                object: second,
+                replica: 0,
+                generation: 1,
+                time: SAMPLE,
+                observed_at: AT,
+            },
+        )
+    };
+
+    assert_eq!(run(&mut tx, schedule(121)), Applied::EphemeralHold(None));
+    let low = choose(project, LevelKind::App, first.id, Some(NORMAL));
+    assert_eq!(run(&mut tx, command(owner, 120, None, low)), Applied::Empty);
+    // Normal gives way by pausing. An app requires Stop, even below the waiter.
+    assert_eq!(run(&mut tx, schedule(122)), Applied::EphemeralHold(None));
+    assert!(work(&tx, owner, project)
+        .running
+        .iter()
+        .all(|row| row.priority_interruption.is_none()));
+
+    let mut levels = PriorityLevels::default();
+    let level = levels.rank(NORMAL).unwrap();
+    levels.levels[level].gives_way = GivesWay::Stop;
+    tx.put(
+        RecordKey::PriorityLevels,
+        Record::Resource(Resource::PriorityLevels(Box::new(levels))),
+    )
+    .unwrap();
+    let Applied::EphemeralHold(Some(hold)) = run(&mut tx, schedule(123)) else {
+        panic!("no priority hold");
+    };
+    assert_eq!(hold.node_id, HOST.node_id);
+    let queue = work(&tx, owner, project);
+    let stopping: Vec<_> = queue
+        .running
+        .iter()
+        .filter(|row| row.priority_interruption == Some(PriorityInterruption::Stopping))
+        .collect();
+    let [stopped] = stopping.as_slice() else {
+        panic!("expected exactly one stop: {queue:?}");
+    };
+    let replica = stopped.work.replica;
+    assert_eq!(stopped.work.id, Some(first.id));
+    assert!(matches!(
+        placement(&tx, second, 0),
+        View::ServicePlacement {
+            decision: PlacementDecision::Blocked { .. },
+            ..
+        }
+    ));
+    assert!(matches!(
+        remote(
+            &mut tx,
+            CONTROL,
+            RemotePlacement::Release {
+                object: first,
+                replica
+            }
+        ),
+        Applied::Resource(Resource::Node(_))
+    ));
+    let queue = work(&tx, owner, project);
+    assert!(queue.waiting.iter().any(|row| {
+        row.work.id == Some(first.id)
+            && row.work.replica == replica
+            && row.priority_interruption == Some(PriorityInterruption::Stopped)
+    }));
+    reserve_replica(&mut tx, second, 0);
+    assert!(work(&tx, owner, project)
+        .running
+        .iter()
+        .any(|row| { row.work.id == Some(first.id) && row.work.replica != replica }));
+}
+
+#[test]
+fn the_scheduler_keeps_default_app_database_and_vm_reservations() {
+    let (mut tx, app, owner) = status_fixture(&[HOST], 1);
+    let project = app.collection.project().unwrap();
+    place_replica(&mut tx, app, 0);
+    let db_service = second_app(&mut tx, owner, app, 16);
+    pin(&mut tx, db_service);
+    place_replica(&mut tx, db_service, 0);
+    let database = crate::database_object(project, id(1_604));
+    put_resource(
+        &mut tx,
+        Subject::Object(database),
+        Resource::Database(Box::new(crate::Database {
+            id: database.id,
+            project,
+            version: 1,
+            spec: crate::DatabaseSpec {
+                name: "orders".into(),
+                engine: crate::DatabaseEngine::Postgresql,
+                server: None,
+            },
+            service_id: Some(db_service.id),
+            runtime: None,
+            status: None,
+        })),
+    );
+    let vm = object(project, PermanentKind::Vm, 1_605);
+    let host = fixture_node(&tx, HOST);
+    resource_reply(run(
+        &mut tx,
+        command(
+            owner,
+            131,
+            None,
+            Mutation::CreateClusterVm {
+                object: vm,
+                spec: Box::new(vm_spec(&host.inventory.architecture)),
+                manager: PermanentManager::Direct,
+            },
+        ),
+    ));
+    let revision = mutation::cluster_view::ledger(&scope::OwnerView::reader(&tx), HOST.node_id)
+        .unwrap()
+        .revision;
+    assert!(matches!(
+        run(
+            &mut tx,
+            internal(
+                Actor::Node(CONTROL),
+                Mutation::AssignPermanent {
+                    object: vm,
+                    replica: 0,
+                    generation: 1,
+                    node: HOST,
+                    expected_revision: revision,
+                }
+            )
+        ),
+        Applied::Resource(Resource::Node(_))
+    ));
+
+    let challenger = object(project, PermanentKind::Service, 1_606);
+    let mut desired = spec(PermanentKind::Service, 16);
+    desired.name = "challenger".into();
+    if let PermanentConfig::Service(service) = &mut desired.workload {
+        service.replicas = 1;
+    }
+    resource_reply(run(
+        &mut tx,
+        command(
+            owner,
+            132,
+            None,
+            create(challenger, desired, PermanentManager::Direct),
+        ),
+    ));
+    pin(&mut tx, challenger);
+    tx.put(
+        RecordKey::ProjectPriority(project),
+        Record::ProjectPriority(Box::new(crate::ProjectPriority {
+            maximum: Some(CRITICAL),
+            work: vec![canaveral_domain_cluster::WorkLevel {
+                kind: LevelKind::App,
+                id: challenger.id,
+                level: CRITICAL,
+            }],
+        })),
+    )
+    .unwrap();
+    let ledger =
+        mutation::cluster_view::ledger(&scope::OwnerView::reader(&tx), HOST.node_id).unwrap();
+    budget(&mut tx, ledger.usage().0.cpu_millicores);
+    let before = work(&tx, owner, project);
+    assert_eq!(before.running.len(), 3);
+    assert!(before
+        .running
+        .iter()
+        .any(|row| row.work.id == Some(app.id) && row.work.level.id == HIGH));
+    assert!(before
+        .running
+        .iter()
+        .any(|row| row.work.id == Some(db_service.id) && row.work.level.id == CRITICAL));
+    assert!(before
+        .running
+        .iter()
+        .any(|row| row.work.id == Some(vm.id) && row.work.level.id == HIGH));
+    let outcome = run(
+        &mut tx,
+        command(
+            Actor::Node(CONTROL),
+            133,
+            None,
+            Mutation::SchedulePermanentPreemption {
+                object: challenger,
+                replica: 0,
+                generation: 1,
+                time: SAMPLE,
+                observed_at: AT,
+            },
+        ),
+    );
+    assert_eq!(outcome, Applied::EphemeralHold(None));
+    assert_eq!(work(&tx, owner, project).running, before.running);
+    assert_eq!(
+        mutation::cluster_view::ledger(&scope::OwnerView::reader(&tx), HOST.node_id).unwrap(),
+        ledger
+    );
+}

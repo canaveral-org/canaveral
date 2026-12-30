@@ -31,7 +31,11 @@ pub(in crate::apply) fn scan_expiry(
         let extended = lifecycle::extend_pause(reader, &mut value, rules)?;
         let lapsed =
             (value.state.running() || value.state.paused()) && lifecycle::lease_lapsed(&value, at)?;
-        if extended || lapsed || lifecycle::pauses_now(reader, &value, at, rules)? {
+        if extended
+            || lapsed
+            || lifecycle::pauses_now(reader, &value, at, rules)?
+            || lifecycle::priority_notice_due(reader, &value, at)?
+        {
             due.push(expiry_target(&value));
         }
     }

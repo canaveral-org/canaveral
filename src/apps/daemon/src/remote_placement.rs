@@ -837,6 +837,7 @@ impl PlacementReconciler {
         });
         if deleting
             || finished
+            || view.withdrawn
             || view
                 .reservation
                 .is_some_and(|slot| slot.generation != generation)
@@ -893,7 +894,9 @@ impl PlacementReconciler {
                         expected_revision,
                     },
                     View::PlacementDecision(PlacementDecision::Blocked { .. }) => {
-                        return Ok(Visit::Done)
+                        return self
+                            .make_room(store, signal, (object, replica, generation), first)
+                            .await;
                     }
                     _ => return Err(local("unexpected VM placement decision")),
                 }
@@ -901,6 +904,59 @@ impl PlacementReconciler {
         };
         self.submit_cluster_vm(store, signal, mutation).await?;
         Ok(Visit::Done)
+    }
+
+    async fn make_room(
+        &self,
+        store: &SqliteStore,
+        signal: Option<&ChangeSignal>,
+        (object, replica, generation): (Object, u16, u64),
+        first: bool,
+    ) -> Result<Visit, Failure> {
+        let time = self.placement_time()?;
+        let View::PriorityPreemption(possible) = self
+            .read(
+                store,
+                QueryKind::PlanPermanentPriorityPreemption {
+                    object,
+                    replica,
+                    generation,
+                    time,
+                    observed_at: crate::node_enrolment::now(),
+                },
+            )
+            .await?
+        else {
+            return Err(local("unexpected priority placement state"));
+        };
+        if !possible {
+            return Ok(Visit::Done);
+        }
+        if !first {
+            return Ok(Visit::HasRoom);
+        }
+        let time = self.placement_time()?;
+        match self
+            .submit_cluster_vm(
+                store,
+                signal,
+                Mutation::SchedulePermanentPreemption {
+                    object,
+                    replica,
+                    generation,
+                    time,
+                    observed_at: crate::node_enrolment::now(),
+                },
+            )
+            .await?
+        {
+            Applied::EphemeralHold(_)
+            | Applied::Rejected(ErrorCode::PermanentPlacementStale | ErrorCode::NotFound) => {
+                Ok(Visit::Done)
+            }
+            Applied::Rejected(code) => Err(Failure::Api(code)),
+            _ => Err(local("unexpected priority placement outcome")),
+        }
     }
 
     async fn release_cluster_vm(
@@ -1059,6 +1115,18 @@ impl PlacementReconciler {
         let mut placement = None;
         let action = loop {
             let action = match plan_visit(&view, placement.as_ref(), replica) {
+                VisitAction::Done
+                    if !withdrawing
+                        && view.reservation.is_none()
+                        && placement.as_ref().is_some_and(|placement| {
+                            placement.images_pinned
+                                && matches!(placement.decision, PlacementDecision::Blocked { .. })
+                        }) =>
+                {
+                    return self
+                        .make_room(store, signal, (object, replica, generation), first)
+                        .await;
+                }
                 VisitAction::Done => return Ok(Visit::Done),
                 VisitAction::AwaitReport => {
                     let now = self.placement_time()?;

@@ -150,6 +150,8 @@ fn node_bound(actor: NodeActor, command: &CommandV2) -> Option<RelayAuthority> {
         | Mutation::AdmitOfferedEphemeral { .. }
         | Mutation::AdmitResumedEphemeral { .. }
         | Mutation::ExpireEphemeral { .. }
+        | Mutation::SchedulePriorityPreemption { .. }
+        | Mutation::SchedulePermanentPreemption { .. }
         | Mutation::NoticeEphemeralPreemption { .. }
         | Mutation::CancelEphemeralPreemption { .. }
         | Mutation::FinishEphemeralPreemption { .. } => Some(RelayAuthority::Voter),
@@ -279,6 +281,8 @@ fn credential_authorized(mutation: &Mutation) -> bool {
         | Mutation::AdmitOfferedEphemeral { .. }
         | Mutation::ReadyEphemeral { .. }
         | Mutation::ExpireEphemeral { .. }
+        | Mutation::SchedulePriorityPreemption { .. }
+        | Mutation::SchedulePermanentPreemption { .. }
         | Mutation::NoticeEphemeralPreemption { .. }
         | Mutation::CancelEphemeralPreemption { .. }
         | Mutation::FinishEphemeralPreemption { .. }

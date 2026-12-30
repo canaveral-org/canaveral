@@ -4189,6 +4189,10 @@
               "start_failed"
             ]
           },
+          "priorityInterrupted": {
+            "description": "A higher priority request made this environment give way.",
+            "type": "boolean"
+          },
           "resumedUntil": {
             "description": "Present while a resumed environment starts. If it cannot start, it is paused again until this time.",
             "maximum": 9007199254740991,
@@ -11254,6 +11258,16 @@
           "nodeId": {
             "$ref": "#/components/schemas/Id"
           },
+          "priorityInterruption": {
+            "description": "What happened to make room for a higher priority request.",
+            "enum": [
+              "notice",
+              "pausing",
+              "paused",
+              "stopping",
+              "stopped"
+            ]
+          },
           "until": {
             "allOf": [
               {
@@ -14481,11 +14495,29 @@
       "WaitingWork": {
         "additionalProperties": false,
         "properties": {
+          "keptState": {
+            "description": "The state of an environment that still holds a reservation but does not run.",
+            "enum": [
+              "paused",
+              "resuming",
+              "stopped"
+            ]
+          },
           "position": {
-            "description": "The place in line, among the borrowed environments in this list. Absent for apps and virtual machines.",
+            "description": "The place in line among borrowed environments that can start again or are waiting to start.",
             "maximum": 4294967295,
             "minimum": 1,
             "type": "integer"
+          },
+          "priorityInterruption": {
+            "description": "What happened to make room for a higher priority request.",
+            "enum": [
+              "notice",
+              "pausing",
+              "paused",
+              "stopping",
+              "stopped"
+            ]
           },
           "reason": {
             "description": "turn: it fits and starts when its turn comes. not_ready: an image, a volume or another need is not ready. limit: the project or organisation uses all it may. room: the machines that could run it are full. too_large: no suitable machine could hold it, even when empty. machine: no machine is available that can run it. A virtual machine that needs a volume, a secret, a GPU, macOS or Windows keeps this reason, because a cluster cannot run it yet.",
@@ -14894,7 +14926,7 @@
             "type": "boolean"
           },
           "waiting": {
-            "description": "Apps and virtual machines, then borrowed environments. Both lists start with the highest level. Apps and virtual machines on one level are listed from the longest waiting, and borrowed environments in the order their turn comes.",
+            "description": "Apps and virtual machines in their placement order, followed by borrowed environments in their turn order. Parked environments without a turn appear last.",
             "items": {
               "$ref": "#/components/schemas/WaitingWork"
             },

@@ -5268,6 +5268,23 @@ coverage:
           - canaveral_domain_cluster::levels::tests::only_lower_work_gives_way_and_no_more_than_needed
           - canaveral_domain_cluster::levels::tests::work_gives_way_only_as_far_as_its_level_allows
   - capabilities:
+      - command:SchedulePriorityPreemption
+      - command:SchedulePermanentPreemption
+      - query:PlanPriorityPreemption
+      - query:PlanPermanentPriorityPreemption
+      - feature:priority-holds-pause-and-resume-work
+      - feature:priority-interruption-reasons
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald::ephemeral_scheduler::tests::priority_pause_keeps_the_lease_and_resumes_it_after_the_waiter
+          - canaverald::compute::microvm::tests::priority_notice_leaves_the_microvm_and_disk_until_pause_is_committed
+          - canaveral-bin::cli::work::tests::work_table_preserves_the_queue_order_and_explains_interruptions
+      - job: core/foundation-store
+        tests:
+          - canaveral_store::replication::tests::kept_machine::the_replicated_scheduler_applies_priority_holds_under_the_new_rule
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::work_queue::priority_stop_frees_only_the_needed_copy_and_keeps_its_reason
+  - capabilities:
       - feature:work-queue-order-and-reasons
       - feature:work-queue-tenant-isolation
       - feature:work-queue-smallest-room

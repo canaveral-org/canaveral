@@ -139,6 +139,7 @@ pub enum Admission {
     NoCandidate,
     NoOffer,
     CandidateChanged,
+    Noticed,
     Admitted,
     /// A paused environment starts again. New requests wait for the next step.
     Resumed,
@@ -158,7 +159,11 @@ impl Iteration {
     }
 
     pub fn notify_changes(&self, signal: &crate::watch::ChangeSignal) {
-        if self.admitted() || self.expired > 0 || self.retention_extended > 0 {
+        if self.admitted()
+            || self.admission == Admission::Noticed
+            || self.expired > 0
+            || self.retention_extended > 0
+        {
             signal.notify();
         }
     }
@@ -230,6 +235,7 @@ async fn expire(
                     EphemeralState::DeadlinePassed
                         | EphemeralState::Expired
                         | EphemeralState::Pausing
+                        | EphemeralState::Preempted
                 ) =>
             {
                 expired += 1;
@@ -237,7 +243,7 @@ async fn expire(
             Applied::Resource(Resource::Ephemeral(request)) if request.state.paused() => {
                 retention_extended += 1;
             }
-            Applied::Rejected(ErrorCode::EphemeralTransition | ErrorCode::NotFound) => {}
+            Applied::Empty | Applied::Rejected(ErrorCode::EphemeralTransition | ErrorCode::NotFound) => {}
             Applied::Rejected(code) => return Err(Failure::Rejected(code)),
             _ => return Err(StoreError::Corrupt.into()),
         }
@@ -286,6 +292,31 @@ async fn admit(control: &impl Control, actor: Actor) -> Result<Admission, Failur
     let offers = control.offers();
     if offers.is_empty() {
         return Ok(Admission::NoOffer);
+    }
+    let View::PriorityPreemption(preempt) = read(
+        control,
+        actor,
+        QueryKind::PlanPriorityPreemption(offers.clone()),
+    )
+    .await?
+    else {
+        return Err(StoreError::Corrupt.into());
+    };
+    if preempt {
+        match commit(
+            control,
+            actor,
+            Mutation::SchedulePriorityPreemption {
+                offers: offers.clone(),
+            },
+        )
+        .await?
+        {
+            Applied::EphemeralHold(Some(_)) => return Ok(Admission::Noticed),
+            Applied::EphemeralHold(None) => {}
+            Applied::Rejected(code) => return Err(Failure::Rejected(code)),
+            _ => return Err(StoreError::Corrupt.into()),
+        }
     }
     let View::EphemeralAdmission(expected) =
         read(control, actor, QueryKind::PlanOfferedEphemeral(offers)).await?

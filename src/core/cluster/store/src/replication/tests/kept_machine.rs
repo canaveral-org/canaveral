@@ -242,3 +242,225 @@ async fn the_replicated_scheduler_extends_an_earlier_pause_using_the_chosen_sett
     assert_eq!(store.propose(expiry).await.unwrap(), applied);
     group.close().await;
 }
+
+#[tokio::test(start_paused = true)]
+async fn the_replicated_scheduler_applies_priority_holds_under_the_new_rule() {
+    use canaveral_domain::{
+        Collection, CommandRules, DiskInventory, EphemeralImage, EphemeralOffer, EphemeralState,
+        ErrorCode, Object, Query, QueryKind, Subject, View,
+    };
+
+    let group = Group::start_group(9_314, 1, GateMode::Test, true).await;
+    let store = group.node(0);
+    let (node, project, low, spec) = seed_ephemeral_queue(store).await;
+    let host = Actor::Node(node);
+    let at = committed_clock(store).await;
+    let View::Resource(Resource::Node(record)) = store
+        .read(Query {
+            actor: operator(),
+            at,
+            kind: QueryKind::Get(Subject::Object(Object {
+                collection: Collection::Nodes,
+                id: node.node_id,
+            })),
+        })
+        .await
+        .unwrap()
+        .unwrap()
+        .value
+    else {
+        panic!("no host");
+    };
+    let mut inventory = record.inventory;
+    inventory.disk = Some(DiskInventory {
+        total_bytes: 64 << 20,
+        available_bytes: 64 << 20,
+    });
+    done(
+        store,
+        host,
+        40,
+        None,
+        Mutation::ReportInventory {
+            node_id: node.node_id,
+            incarnation: node.incarnation,
+            inventory,
+        },
+    )
+    .await;
+    let resources = Resources {
+        cpu_millicores: 1000,
+        memory_bytes: 1 << 20,
+        disk_bytes: 1024,
+        gpu_memory_bytes: 0,
+    };
+    done(
+        store,
+        operator(),
+        41,
+        Some(record.version + 1),
+        Mutation::ConfigureNode {
+            node,
+            name: None,
+            roles: None,
+            tenancy: None,
+            budgets: Some(NodeBudgets {
+                ephemeral: resources,
+                ..NodeBudgets::default()
+            }),
+        },
+    )
+    .await;
+    let expected = next_admission(store, node).await.unwrap();
+    let lease_id = Uuid::from_u128(300);
+    let generation = expected.generation;
+    assert_eq!(low, expected.request_id);
+    done(
+        store,
+        host,
+        42,
+        None,
+        Mutation::AdmitEphemeral { expected, lease_id },
+    )
+    .await;
+    done(
+        store,
+        host,
+        43,
+        None,
+        Mutation::ReadyEphemeral {
+            project,
+            request_id: low,
+            generation,
+            lease_id,
+            startup_millis: None,
+            admitted_at: None,
+        },
+    )
+    .await;
+    done(
+        store,
+        operator(),
+        44,
+        None,
+        Mutation::RenewEphemeral {
+            project,
+            request_id: low,
+            generation,
+            deadline: at + 60,
+        },
+    )
+    .await;
+    let high = Uuid::from_u128(301);
+    let image = EphemeralImage {
+        project: Some(project),
+        name: spec.image.clone(),
+        architecture: spec.architecture.clone(),
+    };
+    let offer = EphemeralOffer {
+        node,
+        kind: spec.kind,
+        workload_kind: spec.workload_kind,
+        access: spec.access.clone(),
+        largest: resources,
+        images: [image].into(),
+    };
+    done(
+        store,
+        operator(),
+        45,
+        None,
+        Mutation::SubmitEphemeral {
+            project,
+            request_id: high,
+            spec: EphemeralSpec {
+                level: Some(0),
+                resources,
+                queue_deadline: at + 100,
+                ..spec
+            },
+        },
+    )
+    .await;
+    let schedule = Mutation::SchedulePriorityPreemption {
+        offers: vec![offer.clone()],
+    };
+
+    // An entry from the preceding rules cannot create the new hold.
+    let old = Prepared::Command {
+        command: Box::new(command(host, 46, None, schedule.clone())),
+        forwarded_by: None,
+        rules: CommandRules::PausedSettings,
+    };
+    let old = store.raft.client_write(old).await.unwrap().data.unwrap();
+    assert_eq!(old, Applied::Rejected(ErrorCode::Unavailable).into());
+
+    // These are the real proposal paths for scheduling and the clock.
+    let outcome = store
+        .propose(command(host, 47, None, schedule))
+        .await
+        .unwrap();
+    let Outcome::V1(Applied::EphemeralHold(Some(hold))) = outcome else {
+        panic!("leader did not make a hold: {outcome:?}");
+    };
+    let [notice] = hold.notices.as_slice() else {
+        panic!("expected exactly one notice")
+    };
+    assert_eq!((notice.request_id, notice.lease_id), (low, lease_id));
+    let authority = store.leader_command_authority().await.unwrap();
+    while committed_clock(store).await < notice.deadline {
+        let now = committed_clock(store).await;
+        let elapsed = (notice.deadline - now).min(u64::from(CLOCK_TICK_CAP)) as u8;
+        assert_eq!(
+            store
+                .propose_leader_command(authority, tick(now, elapsed))
+                .await
+                .unwrap()
+                .outcome,
+            Outcome::V1(Applied::Empty)
+        );
+    }
+    let paused = store
+        .propose(command(
+            host,
+            48,
+            None,
+            Mutation::ExpireEphemeral {
+                project,
+                request_id: low,
+                generation,
+            },
+        ))
+        .await
+        .unwrap();
+    assert!(
+        matches!(paused, Outcome::V1(Applied::Resource(Resource::Ephemeral(value)))
+        if value.state == EphemeralState::Pausing)
+    );
+    done(
+        store,
+        host,
+        49,
+        None,
+        Mutation::PausedEphemeral {
+            project,
+            request_id: low,
+            generation,
+            lease_id,
+            files_missing: false,
+        },
+    )
+    .await;
+    let answer = store
+        .read(Query {
+            actor: host,
+            at,
+            kind: QueryKind::PlanOfferedEphemeral(vec![offer]),
+        })
+        .await
+        .unwrap()
+        .unwrap()
+        .value;
+    assert!(matches!(answer, View::EphemeralAdmission(Some(next)) if next.request_id == high));
+    group.close().await;
+}

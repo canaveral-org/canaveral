@@ -257,6 +257,15 @@ pub struct ProjectPriorityView {
 }
 
 impl PriorityLevels {
+    /// Whether this kind at `victim` may give way to a strictly higher level.
+    pub fn may_displace(&self, kind: LevelKind, victim: usize, challenger: usize) -> bool {
+        victim > challenger
+            && self
+                .levels
+                .get(victim)
+                .is_some_and(|level| kind.needs() <= level.gives_way)
+    }
+
     pub fn has(&self, id: LevelId) -> bool {
         self.levels.iter().any(|level| level.id == id)
     }
@@ -428,13 +437,7 @@ pub fn give_way(
 ) -> Option<Vec<Uuid>> {
     let mut lower: Vec<_> = occupants
         .iter()
-        .filter(|occupant| {
-            occupant.rank > rank
-                && levels
-                    .levels
-                    .get(occupant.rank)
-                    .is_some_and(|level| occupant.kind.needs() <= level.gives_way)
-        })
+        .filter(|occupant| levels.may_displace(occupant.kind, occupant.rank, rank))
         .collect();
     lower.sort_by_key(|occupant| (std::cmp::Reverse(occupant.rank), occupant.workload));
     let leaving: Vec<_> = lower.iter().map(|occupant| occupant.workload).collect();

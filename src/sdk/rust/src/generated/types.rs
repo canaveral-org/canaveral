@@ -3512,6 +3512,8 @@ pub struct EphemeralLease {
     pub notice_deadline: Option<Timestamp>,
     #[serde(rename = "pauseProblem", default, skip_serializing_if = "Option::is_none")]
     pub pause_problem: Option<EphemeralLeasePauseProblem>,
+    #[serde(rename = "priorityInterrupted", default, skip_serializing_if = "Option::is_none")]
+    pub priority_interrupted: Option<bool>,
     #[serde(rename = "resumedUntil", default, skip_serializing_if = "Option::is_none")]
     pub resumed_until: Option<u64>,
     #[serde(rename = "silentSince", default, skip_serializing_if = "Option::is_none")]
@@ -3532,6 +3534,7 @@ impl Fits for EphemeralLease {
             && self.max_deadline.fits()
             && self.notice_deadline.fits()
             && self.pause_problem.fits()
+            && self.priority_interrupted.fits()
             && self.resumed_until.fits()
             && self.silent_since.fits()
             && self.startup_millis.fits()
@@ -9134,6 +9137,8 @@ impl Fits for RunningProgram {
 pub struct RunningWork {
     #[serde(rename = "nodeId", default, skip_serializing_if = "Option::is_none")]
     pub node_id: Option<Id>,
+    #[serde(rename = "priorityInterruption", default, skip_serializing_if = "Option::is_none")]
+    pub priority_interruption: Option<RunningWorkPriorityInterruption>,
     #[serde(rename = "until", default, skip_serializing_if = "Option::is_none")]
     pub until: Option<RunningWorkUntil>,
     #[serde(rename = "work")]
@@ -9144,8 +9149,19 @@ impl Fits for RunningWork {
     fn fits(&self) -> bool {
         true
             && self.node_id.fits()
+            && self.priority_interruption.fits()
             && self.until.fits()
             && self.work.fits()
+    }
+}
+
+string_enum! {
+    RunningWorkPriorityInterruption {
+        Notice => "notice",
+        Pausing => "pausing",
+        Paused => "paused",
+        Stopping => "stopping",
+        Stopped => "stopped",
     }
 }
 
@@ -11587,8 +11603,12 @@ impl Fits for VolumeUsage {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WaitingWork {
+    #[serde(rename = "keptState", default, skip_serializing_if = "Option::is_none")]
+    pub kept_state: Option<WaitingWorkKeptState>,
     #[serde(rename = "position", default, skip_serializing_if = "Option::is_none")]
     pub position: Option<u64>,
+    #[serde(rename = "priorityInterruption", default, skip_serializing_if = "Option::is_none")]
+    pub priority_interruption: Option<WaitingWorkPriorityInterruption>,
     #[serde(rename = "reason")]
     pub reason: WaitingWorkReason,
     #[serde(rename = "room", default, skip_serializing_if = "Option::is_none")]
@@ -11602,11 +11622,31 @@ pub struct WaitingWork {
 impl Fits for WaitingWork {
     fn fits(&self) -> bool {
         true
+            && self.kept_state.fits()
             && self.position.fits()
+            && self.priority_interruption.fits()
             && self.reason.fits()
             && self.room.fits()
             && self.since.fits()
             && self.work.fits()
+    }
+}
+
+string_enum! {
+    WaitingWorkKeptState {
+        Paused => "paused",
+        Resuming => "resuming",
+        Stopped => "stopped",
+    }
+}
+
+string_enum! {
+    WaitingWorkPriorityInterruption {
+        Notice => "notice",
+        Pausing => "pausing",
+        Paused => "paused",
+        Stopping => "stopping",
+        Stopped => "stopped",
     }
 }
 
@@ -12645,6 +12685,7 @@ pub fn round_trip(
         "RouteWrite" => again::<RouteWrite>(value),
         "RunningProgram" => again::<RunningProgram>(value),
         "RunningWork" => again::<RunningWork>(value),
+        "RunningWorkPriorityInterruption" => again::<RunningWorkPriorityInterruption>(value),
         "RunningWorkUntil" => again::<RunningWorkUntil>(value),
         "SecretName" => again::<SecretName>(value),
         "SecretPage" => again::<SecretPage>(value),
@@ -12783,6 +12824,8 @@ pub fn round_trip(
         "VolumeState" => again::<VolumeState>(value),
         "VolumeUsage" => again::<VolumeUsage>(value),
         "WaitingWork" => again::<WaitingWork>(value),
+        "WaitingWorkKeptState" => again::<WaitingWorkKeptState>(value),
+        "WaitingWorkPriorityInterruption" => again::<WaitingWorkPriorityInterruption>(value),
         "WaitingWorkReason" => again::<WaitingWorkReason>(value),
         "WaitingWorkRoom" => again::<WaitingWorkRoom>(value),
         "WaitingWorkRoomMissing" => again::<WaitingWorkRoomMissing>(value),

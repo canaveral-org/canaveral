@@ -1,3 +1,4 @@
+use super::mutation::PlacementHolds;
 use super::*;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -682,6 +683,15 @@ pub(super) fn plan_cluster_vm(
                 .spec
                 .placement_for(vm.project, &node)
                 .ok_or(StoreError::Corrupt)?;
+            if !environment::Holds.allows(
+                reader,
+                node.id,
+                maintenance::clock(reader)?.at,
+                permanent_assignment(object, 0),
+                &request,
+            )? {
+                continue;
+            }
             candidates.push(crate::cluster::explain_node(
                 &request,
                 PlacementNode {
@@ -3561,6 +3571,7 @@ pub(super) fn prepare_under(
             }
             plan.put(RecordKey::PermanentPermit(object, *replica), Record::Pruned);
             put_restart(&mut plan, object, *replica, None);
+            environment::priority_preemption::clear_stop(&mut plan, reader, object, *replica)?;
             put_restart_streak(&mut plan, object, *replica);
             let remaining = *replica;
             let span = (remaining > value.spec.replica_count()).then_some(remaining);
@@ -3595,6 +3606,9 @@ pub(super) fn prepare_under(
                 database::require_unbound(reader, object)?;
             }
             ensure_unbound(&mut plan, reader, object, &value, 0..span)?;
+            for replica in 0..span {
+                environment::priority_preemption::clear_stop(&mut plan, reader, object, replica)?;
+            }
             update_quota(&mut plan, reader, quota, project, Some(&value.spec), None)?;
             storage::update_references(
                 &mut plan,

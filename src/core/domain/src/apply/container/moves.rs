@@ -74,9 +74,16 @@ pub(in crate::apply) fn slot(
         Some(told) => held(reader, object, replica)? == Some(*told),
         None => false,
     };
+    let stopped = match environment::priority_preemption::stopped(reader, object, replica)? {
+        Some((revision, _)) => {
+            crate::cluster_records::slot_reservation(reader, object, replica)?.revision
+                == Some(revision)
+        }
+        None => false,
+    };
     Ok(SlotMove {
         standin: false,
-        withdrawn,
+        withdrawn: withdrawn || stopped,
     })
 }
 
