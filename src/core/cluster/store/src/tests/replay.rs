@@ -84,11 +84,11 @@ async fn change_bounds(store: &SqliteStore) -> (Cursor, Cursor) {
 
 #[test]
 fn golden_formats_are_the_first_release_formats() {
-    assert_eq!(crate::format::SCHEMA_VERSION, SCHEMA + 47);
+    assert_eq!(crate::format::SCHEMA_VERSION, SCHEMA + 46);
     assert_eq!(crate::format::RAFT_FORMAT, RAFT);
-    assert_eq!(crate::format::SNAPSHOT_FORMAT, "CNVSNP85");
+    assert_eq!(crate::format::SNAPSHOT_FORMAT, "CNVSNP84");
     assert_eq!(crate::format::FRAME_MAGIC, b"CNVV");
-    assert_eq!(crate::format::ALPN, b"canaveral-store/73");
+    assert_eq!(crate::format::ALPN, b"canaveral-store/72");
 }
 
 /// The SQLite store reaches the memory store's transcript, keeps its state
