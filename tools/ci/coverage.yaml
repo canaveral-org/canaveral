@@ -9385,8 +9385,14 @@ coverage:
           - canaveral_console::project_canvas::tests::a_miniature_has_the_blocks_where_people_put_them
           - canaveral_console::project_canvas::tests::a_miniature_is_the_canvas_in_small
           - project_observability::project_logs_put_the_service_first_and_merge_by_time
+          - project_observability::a_short_project_log_can_receive_wheel_and_trackpad_input
+          - project_observability::an_unreachable_machine_is_visible_above_a_long_project_log
+          - project_observability::project_log_gap_notices_wrap_in_the_smallest_window
+          - project_observability::the_project_log_chooser_button_toggles_the_same_popup
+          - canaveral_console::screens::project_logs::index::tests::a_page_can_evict_interleaved_rows_and_move_a_gap_without_losing_other_rows
           - project_observability::a_trackpad_scrolls_the_project_log_at_a_large_text_size
           - project_observability::more_than_eight_services_requires_a_choice_before_reading
+          - project_observability::a_ninth_service_keeps_the_eight_logs_already_open
           - project_observability::refused_project_logs_say_who_can_read_them
           - project_observability::project_charts_show_a_row_for_each_service_and_keep_refusals_local
           - project_observability::searching_the_project_log_hides_nonmatches_and_keeps_trailing_space_out_of_highlights
@@ -9427,6 +9433,7 @@ coverage:
         tests:
           - services::standalone_logs_show_the_service_name_once
           - service_panel::logs::logs_drain_pages_and_read_only_in_the_logs_view
+          - service_panel::logs::service_log_gap_notices_wrap_in_the_smallest_window
           - service_panel::logs::logs_follow_the_bottom_and_keep_the_anchor_when_scrolled_up
           - accessibility::a_trackpad_scrolls_service_logs_with_a_waiting_change
           - service_panel::logs::logs_filter_and_copy_the_shown_lines
@@ -9713,6 +9720,7 @@ coverage:
           - databases::a_database_is_stopped_and_started_again
           - databases::a_database_from_before_servers_is_started_for_the_first_time
           - databases::a_database_warns_that_its_disk_is_nearly_full
+          - databases::a_full_disk_does_not_hide_why_a_database_cannot_be_used
           - databases::a_database_is_deleted_only_after_its_name_is_typed
           - canaveral_console::model::volumes::tests::a_volume_goes_by_its_name_and_says_who_uses_it
           - canaveral_console::model::volumes::tests::the_space_of_a_volume_is_what_can_still_be_used
@@ -9826,6 +9834,7 @@ coverage:
           - placement::an_older_installation_that_explains_no_placement_says_so
           - cluster_map::an_older_installation_without_measurements_is_noticed
           - canaveral_console::model::compatibility::tests::the_same_operations_are_no_difference
+          - canaveral_console::model::text::compatibility::tests::missing_screens_do_not_invalidate_their_whole_sidebar_place
           - canaveral_console::model::compatibility::tests::an_older_installation_lacks_the_screens_it_has_no_operation_for
           - canaveral_console::model::compatibility::tests::a_newer_installation_has_operations_of_its_own
           - canaveral_console::api::compatibility::tests::every_screen_but_the_consoles_own_names_what_it_reads

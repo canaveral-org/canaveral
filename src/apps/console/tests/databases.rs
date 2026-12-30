@@ -1007,6 +1007,37 @@ async fn a_database_warns_that_its_disk_is_nearly_full(cx: &mut TestAppContext) 
     assert!(details.contains(words::NEARLY_FULL), "{details}");
 }
 
+#[gpui_kit::test]
+async fn a_full_disk_does_not_hide_why_a_database_cannot_be_used(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut database = common::served_orders("stopped", "stopped", Some(SERVICE));
+    database["status"]["disk"] = json!({
+        "usedBytes": 19u64 << 30, "availableBytes": 1u64 << 30, "nearlyFull": true
+    });
+    let (window, _) = on_database(cx, &fixture, database.clone()).await;
+    let check = |cx: &mut TestAppContext, state| {
+        let tree = spoken(cx, window);
+        assert!(tree.contains(state), "{tree}");
+        assert!(!tree.contains(words::DISK_NEARLY_FULL), "{tree}");
+        assert!(tree.contains("1 GB free"), "{tree}");
+    };
+    check(cx, "Stopped");
+    for (state, phase, label) in [
+        ("running", "not_ready", "Not ready"),
+        ("deleting", "deleting", "Being deleted"),
+    ] {
+        database["runtime"]["state"] = json!(state);
+        database["status"]["phase"] = json!(phase);
+        answer_reload(&fixture, only(&database));
+        answer_volumes(&fixture, &[]);
+        fixture
+            .api
+            .reply("listServices", FakeResponse::new(200, common::services()));
+        click(cx, window, "refresh-databases");
+        check(cx, label);
+    }
+}
+
 #[cfg(feature = "daemon-integration")]
 #[path = "databases/installed.rs"]
 mod installed;

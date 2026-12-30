@@ -19,7 +19,7 @@ pub fn difference(compatibility: &Compatibility) -> Vec<String> {
     for route in &missing {
         let area = route.area();
         let same_place = missing.iter().filter(|other| other.area() == area).count();
-        let name = if same_place > 1 {
+        let name = if same_place > 1 && missing.contains(&area.main()) {
             area.title
         } else {
             route.title()
@@ -66,5 +66,27 @@ fn advice(compatibility: &Compatibility) -> &'static str {
         "Ask the operator to update the installation."
     } else {
         "Update the Console, or ask the operator which version to use."
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_screens_do_not_invalidate_their_whole_sidebar_place() {
+        let compatibility = Compatibility::compare(
+            ["listProjects", "listVms", "listRoutes"],
+            &["listProjects".into()].into_iter().collect(),
+            |route| match route {
+                Route::Projects => Some("listProjects"),
+                Route::VirtualMachines => Some("listVms"),
+                Route::Routes => Some("listRoutes"),
+                _ => None,
+            },
+        );
+        let wording = difference(&compatibility).join(" ");
+        assert!(wording.contains("Virtual machines, Routes."), "{wording}");
+        assert!(!wording.contains("Projects"), "{wording}");
     }
 }

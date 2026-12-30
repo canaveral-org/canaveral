@@ -709,14 +709,12 @@ fn database_row(
     can_connect: bool,
     this: &WeakEntity<DatabasesScreen>,
 ) -> kit::Item {
-    let (usage, state) = match words::disk(database) {
-        Some(words::Disk::NearlyFull(used)) => (
-            Some(used),
-            Some((Tone::Warning, words::DISK_NEARLY_FULL.into())),
-        ),
-        Some(words::Disk::Roomy(used)) => (Some(used), words::server(database)),
-        None => (None, words::server(database)),
+    let (usage, nearly_full) = match words::disk(database) {
+        Some(words::Disk::NearlyFull(used)) => (Some(used), true),
+        Some(words::Disk::Roomy(used)) => (Some(used), false),
+        None => (None, false),
     };
+    let state = words::row_state(database, nearly_full);
     let detail = [
         words::version(database),
         words::connection(database, services),

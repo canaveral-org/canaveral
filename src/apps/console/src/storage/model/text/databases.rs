@@ -145,6 +145,27 @@ pub fn server(database: &DatabaseResource) -> Option<(Tone, String)> {
     Some((tone, words))
 }
 
+pub(crate) fn row_state(database: &DatabaseResource, nearly_full: bool) -> Option<(Tone, String)> {
+    use crate::model::storage_state::{worst, Severity};
+
+    let server = server(database).map(|(tone, words)| {
+        let severity = match database.status.as_ref().map(|status| &status.phase) {
+            Some(DatabaseStatusPhase::NotReady) => Severity::Unavailable,
+            Some(
+                DatabaseStatusPhase::Stopping
+                | DatabaseStatusPhase::Stopped
+                | DatabaseStatusPhase::Deleting,
+            ) => Severity::GoingAway,
+            Some(DatabaseStatusPhase::Starting) => Severity::Changing,
+            _ => Severity::Other,
+        };
+        (severity, tone, words)
+    });
+    let capacity =
+        nearly_full.then(|| (Severity::NearlyFull, Tone::Warning, DISK_NEARLY_FULL.into()));
+    worst(server.into_iter().chain(capacity))
+}
+
 pub const NOT_CONNECTED: &str = "Not connected";
 pub const NOT_LISTED: &str = "Its service is not listed";
 
