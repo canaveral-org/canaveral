@@ -10,7 +10,9 @@ use canaveral_console::{
 };
 use canaveral_sdk::testing::FakeResponse;
 use common::{click, machine_id, open, settle, spoken, visit, Fixture, LAB, PROJECT};
-use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
+use gpui_kit::{
+    test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, TestAppContext,
+};
 use serde_json::json;
 
 async fn at_home(cx: &mut TestAppContext, fixture: &Fixture) -> (AnyWindowHandle, Entity<Shell>) {
@@ -18,6 +20,7 @@ async fn at_home(cx: &mut TestAppContext, fixture: &Fixture) -> (AnyWindowHandle
     settle(cx);
     visit(cx, window, &shell, Route::Home);
     settle(cx);
+    assert_eq!(route(cx, &shell), Route::Projects);
     (window, shell)
 }
 
@@ -28,6 +31,7 @@ fn route(cx: &mut TestAppContext, shell: &Entity<Shell>) -> Route {
 /// A cluster of five machines, for Home and for the cards on it.
 fn cluster() -> Fixture {
     let fixture = Fixture::signed_in();
+    fixture.answer_empty_project_extras();
     for _ in 0..2 {
         fixture.answer_cluster(5);
     }
@@ -50,6 +54,8 @@ async fn home_names_what_needs_a_look_and_leads_there(cx: &mut TestAppContext) {
     let fixture = cluster();
     let (window, shell) = at_home(cx, &fixture).await;
     let tree = spoken(cx, window);
+    // Up to five are named without opening anything.
+    assert!(!tree.contains(words::MORE_CONCERNS), "{tree}");
     for expected in [
         "4 things need a look. 5 machines · 7 services",
         "2 addresses",
@@ -57,8 +63,6 @@ async fn home_names_what_needs_a_look_and_leads_there(cx: &mut TestAppContext) {
         "Maple, Machine, Away for 2 hours",
         "app.example.com, Example Website, Its service no longer",
         "render, Example Website, 0 of 2 healthy. No machine has enough room left",
-        "Open the cluster. Processor 42% in use together. ",
-        "3 of 5 machines measured. Birch. Runs the cluster",
         "Open project Example Website",
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
@@ -77,7 +81,15 @@ async fn home_names_what_needs_a_look_and_leads_there(cx: &mut TestAppContext) {
 async fn the_machines_and_the_projects_open_from_home(cx: &mut TestAppContext) {
     let fixture = cluster();
     let (window, shell) = at_home(cx, &fixture).await;
+    fixture
+        .api
+        .reply_by("getVm", |_| FakeResponse::new(200, common::builder()));
     fixture.answer_every_read(12);
+    visit(cx, window, &shell, Route::ClusterSummary);
+    let tree = spoken(cx, window);
+    assert!(tree.contains("Maple, Machine, Away for 2 hours"), "{tree}");
+    assert!(tree.contains("Open the cluster. Processor"), "{tree}");
+    assert!(tree.contains("machines measured"), "{tree}");
     click(cx, window, "open-cluster");
     assert_eq!(route(cx, &shell), Route::Nodes);
     visit(cx, window, &shell, Route::Home);
@@ -123,6 +135,18 @@ async fn someone_without_machines_hears_that_their_app_is_healthy(cx: &mut TestA
     let tree = spoken(cx, window);
     assert!(tree.contains(words::SEEN_HEALTHY), "{tree}");
     assert!(!tree.contains("unknown state"), "{tree}");
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let headline = window.find("project-health");
+        assert!(
+            headline.visible(),
+            "the health summary is visible on arrival"
+        );
+        assert!(headline
+            .label()
+            .is_some_and(|label| label.starts_with(words::SEEN_HEALTHY)));
+    })
+    .unwrap();
 }
 
 /// What could not be read may be broken.

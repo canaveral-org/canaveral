@@ -337,6 +337,10 @@ async fn detail_titles_keep_their_name_only_for_the_same_read_scope(cx: &mut Tes
         "getServiceMetrics",
         FakeResponse::new(200, common::no_use()),
     );
+    fixture.api.reply_by("listProjectMembers", |_| {
+        FakeResponse::new(200, common::project_members())
+    });
+    fixture.answer_empty_history();
     fixture
         .api
         .reply("listRoutes", FakeResponse::new(200, common::routes()));
@@ -357,7 +361,7 @@ async fn detail_titles_keep_their_name_only_for_the_same_read_scope(cx: &mut Tes
         (
             Route::Project(lab, project),
             "getProject",
-            "Example Website",
+            "Settings",
             common::project(),
         ),
         (
@@ -375,7 +379,7 @@ async fn detail_titles_keep_their_name_only_for_the_same_read_scope(cx: &mut Tes
         (
             Route::RouteDetail(lab, project, web),
             "getRoute",
-            "example-web",
+            "app.example.com",
             common::web(),
         ),
     ] {

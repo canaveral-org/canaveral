@@ -7,16 +7,18 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::map::{Map, Thing};
-use crate::canvas::{BlockPosition, BlockVisual};
+use crate::{
+    canvas::{BlockPosition, BlockVisual},
+    kit::measure::{CANVAS_BLOCK as WIDTH, CANVAS_GRID as GRID, CANVAS_START as START},
+};
 
 /// Between the left edges of two blocks that a line joins.
-pub(super) const STEP: f32 = 340.;
+pub(super) const STEP: f32 = WIDTH + 2. * GRID;
 /// The width of a block, and the space to a block beside it without a line.
-const WIDTH: f32 = 240.;
 const BESIDE: f32 = STEP - WIDTH;
-const BELOW: f32 = 40.;
+const BELOW: f32 = 2. * GRID;
 /// Between two groups, one above the other.
-const APART: f32 = 50.;
+const APART: f32 = 2. * GRID;
 /// The width of the whole for each unit of its height.
 const SHAPE: f32 = 1.5;
 
@@ -32,7 +34,7 @@ fn rank(thing: Thing) -> usize {
 
 /// About how tall a block is drawn, on the grid of the canvas.
 pub(super) fn height(block: &BlockVisual) -> f32 {
-    70. + 20. * block.rows.len() as f32 + if block.state.is_some() { 30. } else { 0. }
+    block.canvas_height()
 }
 
 /// Things that lines join, by rank and then in order.
@@ -75,7 +77,10 @@ fn groups(map: &Map) -> Vec<Group> {
             next.append(&mut found);
         }
         let tall = |column: &Vec<Thing>| {
-            let blocks: f32 = column.iter().map(|thing| height(&map.blocks[thing])).sum();
+            let blocks: f32 = column
+                .iter()
+                .map(|thing| above_grid(height(&map.blocks[thing])))
+                .sum();
             blocks + BELOW * column.len().saturating_sub(1) as f32
         };
         let group = Group {
@@ -170,33 +175,34 @@ fn layout(map: &Map) -> BTreeMap<Thing, BlockPosition> {
     }
     let (_, stacks, beside) = best.expect("there is at least one way");
     let mut places = BTreeMap::new();
-    let mut left = 0.;
+    let mut left = START;
     for stack in &stacks {
-        let mut top = 0.;
+        let mut top = START;
         for group in &stack.groups {
             for (column, rank) in stack.ranks.iter().enumerate() {
                 let mut y = top;
                 for thing in &group.columns[*rank] {
                     let x = left + STEP * column as f32;
                     places.insert(*thing, BlockPosition { x, y });
-                    y += height(&map.blocks[thing]) + BELOW;
+                    y += above_grid(height(&map.blocks[thing])) + BELOW;
                 }
             }
             top += group.height + APART;
         }
         left += stack.width() + BESIDE;
     }
-    let top = match size(&stacks) {
-        (_, height) if height > 0. => height + APART,
-        _ => 0.,
-    };
+    let top = START
+        + match size(&stacks) {
+            (_, height) if height > 0. => height + APART,
+            _ => 0.,
+        };
     for (index, thing) in alone
         .iter()
         .flat_map(|group| group.columns.iter().flatten())
         .enumerate()
     {
         let place = BlockPosition {
-            x: STEP * (index % beside) as f32,
+            x: START + STEP * (index % beside) as f32,
             y: top + row * (index / beside) as f32,
         };
         places.insert(*thing, place);
@@ -204,19 +210,32 @@ fn layout(map: &Map) -> BTreeMap<Thing, BlockPosition> {
     places
 }
 
-/// A place for each block of the map. `saved` places are kept. What has none
-/// comes beside what it is joined to, or else below everything.
+/// A place for each block of the map. An overlap is resolved in the drawing
+/// without editing the saved places. What has no place yet comes beside a
+/// block it is joined to, or below what is already there.
 pub fn arrange(
     map: &Map,
     saved: &BTreeMap<Thing, BlockPosition>,
 ) -> BTreeMap<Thing, BlockPosition> {
-    let mut places: BTreeMap<_, _> = saved
+    let mut fixed: Vec<_> = saved
         .iter()
         .filter(|(thing, _)| map.blocks.contains_key(thing))
         .map(|(thing, place)| (*thing, *place))
         .collect();
-    if places.is_empty() {
+    if fixed.is_empty() {
         return layout(map);
+    }
+    fixed.sort_by(|(first, a), (second, b)| {
+        a.y.total_cmp(&b.y)
+            .then_with(|| a.x.total_cmp(&b.x))
+            .then_with(|| first.cmp(second))
+    });
+    let mut places = BTreeMap::new();
+    for (thing, mut at) in fixed {
+        while let Some(bottom) = covered(map, &places, thing, at) {
+            at.y = above_grid(bottom);
+        }
+        places.insert(thing, at);
     }
     let mut rest = Map {
         blocks: map.blocks.clone(),
@@ -254,19 +273,23 @@ pub fn arrange(
     }
     rest.lines
         .retain(|line| rest.blocks.contains_key(&line.from) && rest.blocks.contains_key(&line.to));
-    let left = places.values().map(|at| at.x).fold(f32::MAX, f32::min);
+    let left = above_grid(places.values().map(|at| at.x).fold(f32::MAX, f32::min));
     let bottom = places
         .iter()
         .map(|(thing, at)| at.y + height(&map.blocks[thing]))
         .fold(f32::MIN, f32::max);
     for (thing, at) in layout(&rest) {
         let place = BlockPosition {
-            x: left + at.x,
-            y: bottom + APART + at.y,
+            x: left + at.x - START,
+            y: above_grid(bottom) + APART + at.y - START,
         };
         places.insert(thing, place);
     }
     places
+}
+
+fn above_grid(position: f32) -> f32 {
+    (position / GRID).ceil() * GRID
 }
 
 /// The first place at or below `start` where the block covers no other.
@@ -276,9 +299,12 @@ fn free(
     thing: Thing,
     start: BlockPosition,
 ) -> BlockPosition {
-    let mut place = start;
+    let mut place = BlockPosition {
+        x: above_grid(start.x),
+        y: above_grid(start.y),
+    };
     while let Some(bottom) = covered(map, places, thing, place) {
-        place.y = bottom + BELOW;
+        place.y = above_grid(bottom) + BELOW;
     }
     place
 }

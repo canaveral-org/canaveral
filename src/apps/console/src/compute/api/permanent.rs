@@ -529,6 +529,26 @@ pub fn edit_route(
     edit(Kind::Route, place, version, spec, reload, cx)
 }
 
+pub(crate) fn link_canvas_address(
+    place: Place,
+    version: u64,
+    mut spec: Value,
+    to: &PermanentRouteConfigBackendService,
+    reload: impl Fn(&mut App) + 'static,
+    cx: &mut App,
+) -> Result<MutationId, Wording> {
+    let backend = spec
+        .pointer_mut("/workload/config/backend")
+        .ok_or(errors::REOPEN_CHANGED)?;
+    let wanted = serde_json::to_value(to).map_err(|_| errors::REOPEN_CHANGED)?;
+    if backend["kind"] == wanted["kind"] {
+        overlay(backend, wanted);
+    } else {
+        *backend = wanted;
+    }
+    edit(Kind::Route, place, version, spec, reload, cx)
+}
+
 /// Changes a service on the version that was read, unless `spec` is as `read`.
 fn edit_service(
     place: Place,
@@ -539,6 +559,9 @@ fn edit_service(
     cx: &mut App,
 ) -> Result<MutationId, Wording> {
     if spec == *read {
+        return Err(errors::SERVICE_NOT_CHANGED);
+    }
+    if crate::screens::change_dialog::collect_canvas_edit(place, read, &spec, cx) {
         return Err(errors::SERVICE_NOT_CHANGED);
     }
     edit(Kind::Service, place, version, spec, reload, cx)
@@ -612,6 +635,19 @@ pub fn change_volumes(
     cx: &mut App,
 ) -> Result<MutationId, Wording> {
     let spec = with_volumes(read, changes);
+    edit_service(place, version, read, spec, reload, cx)
+}
+
+/// Applies the settings and volume changes of a service on the same version.
+pub(crate) fn change_canvas_service(
+    place: Place,
+    version: u64,
+    (read, settings): (&Value, &Value),
+    volumes: &[(Id, Option<(String, String)>)],
+    reload: impl Fn(&mut App) + 'static,
+    cx: &mut App,
+) -> Result<MutationId, Wording> {
+    let spec = with_volumes(settings, volumes);
     edit_service(place, version, read, spec, reload, cx)
 }
 
@@ -791,6 +827,11 @@ pub fn edit_from_json(
     let mut spec = spec_object(text).map_err(|error| error.at(0))?;
     check_json_name(&spec)?;
     take_out(&read, &mut spec);
+    if matches!(kind, Kind::Service)
+        && crate::screens::change_dialog::collect_canvas_edit(place, &read, &spec, cx)
+    {
+        return Err(errors::SERVICE_NOT_CHANGED);
+    }
     edit(kind, place, version, spec, reload, cx)
 }
 
@@ -847,6 +888,22 @@ pub fn delete(
     reload: impl Fn(&mut App) + 'static,
     cx: &mut App,
 ) -> Result<MutationId, Wording> {
+    use crate::project_canvas::{map::Thing, removals::Removal};
+    let thing = match kind {
+        Kind::Vm => Thing::Vm(id),
+        Kind::Service => Thing::Service(id),
+        Kind::Route => Thing::Route(id),
+    };
+    if crate::screens::change_dialog::collect_canvas_removal(
+        Removal {
+            place: (organisation, project),
+            thing,
+            version,
+        },
+        cx,
+    ) {
+        return Err(errors::NOTHING_CHANGED);
+    }
     let client: CanaveralClient = client(cx)?;
     let call = match kind {
         Kind::Vm => client

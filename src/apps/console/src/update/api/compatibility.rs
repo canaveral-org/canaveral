@@ -47,17 +47,22 @@ fn operations(contract: &Value) -> BTreeSet<String> {
 /// The operation without which a screen, or the list it belongs to, has
 /// nothing to show.
 fn reads(route: Route) -> Option<&'static str> {
-    let operation = match route.parent() {
+    let operation = match route {
+        Route::ProjectCharts(..) => return Some(CanaveralClient::GET_SERVICE_METRICS.operation_id),
+        Route::ProjectLogs(..) => return Some(CanaveralClient::GET_SERVICE_LOGS.operation_id),
+        _ => route.parent(),
+    };
+    let operation = match operation {
         Route::Installation => CanaveralClient::GET_INSTALLATION,
-        // Home looks into the projects of every organisation.
-        Route::Home | Route::Organisations => CanaveralClient::LIST_ORGANISATIONS,
-        Route::Nodes => CanaveralClient::LIST_NODES,
+        Route::Organisations => CanaveralClient::LIST_ORGANISATIONS,
+        Route::Nodes | Route::ClusterSummary => CanaveralClient::LIST_NODES,
         Route::Placement => CanaveralClient::EXPLAIN_PLACEMENT,
         Route::Settings => CanaveralClient::LIST_SETTINGS,
         Route::Projects => CanaveralClient::LIST_PROJECTS,
         Route::Services => CanaveralClient::LIST_SERVICES,
         Route::VirtualMachines => CanaveralClient::LIST_VMS,
         Route::Queue => CanaveralClient::LIST_EPHEMERAL,
+        Route::Limits => CanaveralClient::GET_PROJECT_EPHEMERAL_POLICY,
         Route::Routes => CanaveralClient::LIST_ROUTES,
         Route::Databases => CanaveralClient::LIST_DATABASES,
         Route::Dashboard => CanaveralClient::LIST_SHOWN_APPS,
@@ -180,7 +185,7 @@ mod tests {
         for route in Route::all() {
             let own = matches!(
                 route,
-                Route::Connection | Route::Account | Route::Appearance
+                Route::Connection | Route::Account | Route::Appearance | Route::Invitations
             );
             assert_eq!(reads(route).is_none(), own, "{route:?}");
         }

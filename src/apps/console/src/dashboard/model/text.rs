@@ -143,6 +143,14 @@ fn any_of(names: &[String]) -> String {
     }
 }
 
+pub fn empty_projects(count: usize) -> String {
+    if count == 1 {
+        "1 project shows no app to its members yet".into()
+    } else {
+        format!("{count} projects show no app to their members yet")
+    }
+}
+
 /// What a project says that shows no app: whom a member can ask, and what an
 /// admin can do.
 pub fn no_apps(project: &ProjectApps, manages: bool) -> Vec<String> {

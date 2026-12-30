@@ -5,8 +5,9 @@
 
 use std::collections::BTreeMap;
 
-use canaveral_sdk::types::Id;
+use canaveral_sdk::types::{Id, ServiceImage};
 use gpui_kit::{AnyElement, App, Entity, IntoElement as _, Subscription, Window};
+use serde_json::{json, Value};
 
 use super::text as words;
 use crate::{
@@ -15,6 +16,7 @@ use crate::{
     model::{
         errors::{self, Wording},
         service_create::ServiceEntry,
+        service_forms::{self, CheckEntry},
     },
     screens::new_service::NewServiceScreen,
 };
@@ -46,7 +48,7 @@ impl Stage {
 }
 
 struct Planned {
-    form: Entity<NewServiceScreen>,
+    source: Source,
     /// It waits with the other changes. Before that it is only on the canvas
     /// while its form is open.
     added: bool,
@@ -55,13 +57,39 @@ struct Planned {
     /// Each way it was sent and not refused. More than one when an answer was
     /// lost and it was sent again.
     sent: Vec<ServiceEntry>,
-    _changed: Subscription,
+}
+
+enum Source {
+    Form {
+        entity: Entity<NewServiceScreen>,
+        _changed: Subscription,
+    },
+    Saved(Box<ServiceEntry>),
+}
+
+impl Source {
+    fn form(&self) -> Option<&Entity<NewServiceScreen>> {
+        match self {
+            Self::Form { entity, .. } => Some(entity),
+            Self::Saved(_) => None,
+        }
+    }
+
+    fn typed(&self, cx: &App) -> Option<ServiceEntry> {
+        match self {
+            Self::Form { entity, .. } => entity.read(cx).typed(cx),
+            Self::Saved(entry) => Some((**entry).clone()),
+        }
+    }
 }
 
 impl Planned {
     /// The block as the form describes it now, and what became of it here.
     fn drawn(&self, cx: &App) -> BlockVisual {
-        let mut block = self.form.read(cx).block(cx);
+        let mut block = self
+            .source
+            .form()
+            .map_or_else(|| self.block.clone(), |form| form.read(cx).block(cx));
         if let Stage::Failed { lost, .. } = self.stage {
             block.state = Some(words::not_made_yet(lost));
         }
@@ -83,7 +111,7 @@ impl Adding {
     /// was added.
     pub fn form(&self) -> Option<&Entity<NewServiceScreen>> {
         let shown = self.open.or(self.unfinished());
-        shown.map(|id| &self.planned[&id].form)
+        shown.and_then(|id| self.planned[&id].source.form())
     }
 
     /// The service that was not added to the changes yet. What was typed for it
@@ -112,9 +140,22 @@ impl Adding {
         planned.filter_map(move |(id, planned)| waits(planned).then_some(*id))
     }
 
-    pub fn is_sending(&self) -> bool {
-        let mut planned = self.planned.values();
-        planned.any(|planned| planned.stage == Stage::Sending)
+    pub fn expire(&mut self, cx: &mut App) {
+        let made: Vec<_> = self
+            .planned
+            .iter()
+            .filter_map(|(&id, one)| one.stage.is_made().then_some(id))
+            .collect();
+        for id in made {
+            self.lose(id, false, cx);
+        }
+    }
+
+    pub fn awaiting(&self) -> Option<Id> {
+        self.planned
+            .iter()
+            .find(|(_, planned)| planned.stage.is_made())
+            .map(|(&id, _)| id)
     }
 
     /// The blocks that are on the canvas and not in the project.
@@ -130,10 +171,28 @@ impl Adding {
 
     /// The service as its form describes it, or what is in the way.
     pub fn described(&self, id: Id, cx: &App) -> Result<ServiceEntry, Wording> {
-        let form = self.planned.get(&id).map(|planned| &planned.form);
-        form.map_or(Err(errors::IMAGE_MISSING), |form| {
-            form.read(cx).described(cx)
-        })
+        let planned = self.planned.get(&id).ok_or(errors::IMAGE_MISSING)?;
+        match &planned.source {
+            Source::Form { entity, .. } => entity.read(cx).described(cx),
+            Source::Saved(entry) => Ok((**entry).clone()),
+        }
+    }
+
+    pub(super) fn block_progress(
+        &self,
+    ) -> impl Iterator<Item = (Id, super::progress::BlockProgress)> + '_ {
+        use super::progress::BlockProgress;
+        self.planned
+            .iter()
+            .filter(|(_, planned)| planned.added)
+            .map(|(&id, planned)| {
+                let progress = match planned.stage {
+                    Stage::Draft => BlockProgress::Draft,
+                    Stage::Sending | Stage::Made { .. } => BlockProgress::Applying,
+                    Stage::Failed { .. } => BlockProgress::Failed,
+                };
+                (id, progress)
+            })
     }
 
     pub fn failures(&self) -> impl Iterator<Item = &str> {
@@ -153,12 +212,14 @@ impl Adding {
     ) {
         let block = form.read(cx).block(cx);
         let planned = Planned {
-            form,
+            source: Source::Form {
+                entity: form,
+                _changed: changed,
+            },
             added: false,
             block,
             stage: Stage::Draft,
             sent: Vec::new(),
-            _changed: changed,
         };
         self.planned.insert(id, planned);
     }
@@ -170,8 +231,8 @@ impl Adding {
             return;
         };
         self.open = Some(id);
-        if let Some(window) = window {
-            let image = planned.form.read(cx).image().clone();
+        if let (Some(window), Some(form)) = (window, planned.source.form()) {
+            let image = form.read(cx).image().clone();
             image.focus(window, cx);
         }
     }
@@ -202,12 +263,14 @@ impl Adding {
             return;
         };
         planned.added = true;
-        let now = planned.form.read(cx).typed(cx);
+        let now = planned.source.typed(cx);
         let other = match &planned.stage {
             Stage::Failed { tried, lost, .. } => !lost && tried.as_deref() != now.as_ref(),
             _ => false,
         };
-        planned.form.update(cx, |form, cx| form.set_added(cx));
+        if let Some(form) = planned.source.form() {
+            form.update(cx, |form, cx| form.set_added(cx));
+        }
         if other {
             self.turn(id, Stage::Draft, None, cx);
         }
@@ -230,7 +293,7 @@ impl Adding {
 
     pub fn send(&mut self, id: Id, cx: &mut App) {
         if let Some(planned) = self.planned.get_mut(&id) {
-            let entry = planned.form.read(cx).typed(cx);
+            let entry = planned.source.typed(cx);
             planned.sent.extend(entry);
         }
         self.turn(id, Stage::Sending, None, cx);
@@ -296,10 +359,12 @@ impl Adding {
     fn turn(&mut self, id: Id, stage: Stage, problem: Option<Wording>, cx: &mut App) {
         if let Some(planned) = self.planned.get_mut(&id) {
             let locked = stage == Stage::Sending || stage.is_made();
-            planned.form.update(cx, |form, cx| match locked {
-                true => form.set_sending(cx),
-                false => form.set_editing(problem, cx),
-            });
+            if let Some(form) = planned.source.form() {
+                form.update(cx, |form, cx| match locked {
+                    true => form.set_sending(cx),
+                    false => form.set_editing(problem, cx),
+                });
+            }
             planned.stage = stage;
         }
     }
@@ -311,7 +376,7 @@ impl Adding {
     pub fn read(&mut self, services: impl IntoIterator<Item = Id>, cx: &App) -> Vec<(Id, bool)> {
         let there = services.into_iter().filter_map(|id| {
             let planned = self.planned.get(&id)?;
-            let now = planned.form.read(cx).typed(cx);
+            let now = planned.source.typed(cx);
             let same = planned.sent.iter().all(|sent| now.as_ref() == Some(sent));
             Some((id, same))
         });
@@ -337,9 +402,116 @@ impl Adding {
         low: bool,
         cx: &App,
     ) -> Option<AnyElement> {
-        let form = self.planned.get(&self.open?)?.form.clone();
+        let planned = self.planned.get(&self.open?)?;
         let name = words::NEW_SERVICE;
-        let panel = kit::side_panel_of("add-service-panel", name, close, form, low, cx);
-        Some(panel.into_any_element())
+        Some(match &planned.source {
+            Source::Form { entity, .. } => {
+                kit::side_panel_of("add-service-panel", name, close, entity.clone(), low, cx)
+                    .into_any_element()
+            }
+            Source::Saved(entry) => {
+                let info = words::creates(planned.block.detail.as_deref(), entry.copies);
+                let content = kit::paragraphs("saved-service", vec![entry.name.clone(), info], cx);
+                kit::side_panel(
+                    "add-service-panel",
+                    name,
+                    close,
+                    vec![content.into_any_element()],
+                    cx,
+                )
+                .into_any_element()
+            }
+        })
     }
+
+    pub fn restore(&mut self, saved: &str, existing: impl Fn(Id) -> bool) {
+        for (id, entry) in saved
+            .lines()
+            .filter_map(read_service)
+            .filter(|(id, _)| !existing(*id))
+        {
+            let image = words::image(&ServiceImage::RegistryImageRef(entry.image.clone()), 0);
+            let block = super::map::service_draft(&entry.name, Some(image), entry.copies as usize);
+            self.planned.entry(id).or_insert(Planned {
+                source: Source::Saved(Box::new(entry)),
+                added: true,
+                block,
+                stage: Stage::Draft,
+                sent: Vec::new(),
+            });
+        }
+    }
+
+    pub fn keep(&self, out: &mut String, cx: &App) {
+        for id in self.added() {
+            if let Some(record) = self.planned[&id]
+                .source
+                .typed(cx)
+                .and_then(|entry| write_service(id, &entry))
+            {
+                out.push_str(&record);
+            }
+        }
+    }
+}
+
+/// Never put a command, argument or ordinary variable on disk. A service
+/// that needs those values must not deploy after losing them during recovery.
+fn write_service(id: Id, entry: &ServiceEntry) -> Option<String> {
+    if entry.command.is_some() || !entry.variables.is_empty() {
+        return None;
+    }
+    let check = entry.check.as_ref().map(|one| {
+        (
+            &one.port,
+            one.interval_seconds,
+            one.timeout_seconds,
+            one.failure_threshold,
+            one.success_threshold,
+        )
+    });
+    let saved = json!({
+        "id": id, "name": entry.name, "image": entry.image, "arch": entry.architecture,
+        "copies": entry.copies, "cpu": entry.cpu_millicores, "memory": entry.memory_bytes,
+        "ports": entry.ports, "check": check, "internet": entry.internet,
+    });
+    Some(format!("new-service {saved}\n"))
+}
+
+fn read_service(saved: &str) -> Option<(Id, ServiceEntry)> {
+    let saved: Value = serde_json::from_str(saved.strip_prefix("new-service ")?).ok()?;
+    let name = saved["name"].as_str()?.to_owned();
+    let copies = saved["copies"].as_u64()?;
+    if !service_forms::label(&name) || !(1..=service_forms::MAX_COPIES).contains(&copies) {
+        return None;
+    }
+    let check = if saved["check"].is_null() {
+        None
+    } else {
+        let (port, interval_seconds, timeout_seconds, failure_threshold, success_threshold) =
+            serde_json::from_value(saved["check"].clone()).ok()?;
+        Some(CheckEntry {
+            port,
+            interval_seconds,
+            timeout_seconds,
+            failure_threshold,
+            success_threshold,
+        })
+    };
+    Some((
+        saved["id"].as_str()?.parse().ok()?,
+        ServiceEntry {
+            name,
+            copies,
+            check,
+            image: serde_json::from_value(saved["image"].clone()).ok()?,
+            architecture: saved["arch"].as_str()?.into(),
+            cpu_millicores: saved["cpu"].as_u64()?,
+            memory_bytes: saved["memory"].as_u64()?,
+            ports: serde_json::from_value(saved["ports"].clone()).ok()?,
+            internet: saved["internet"].as_bool()?,
+            command: None,
+            variables: Vec::new(),
+        },
+    ))
 }

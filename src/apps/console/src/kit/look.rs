@@ -7,12 +7,12 @@ use gpui_kit::{
     component::{ActiveTheme as _, Icon as Svg},
     div,
     prelude::FluentBuilder as _,
-    px, App, AssetSource, ElementId, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, Rems, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, TestSupportExt as _, Window,
+    App, AssetSource, ElementId, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
+    Rems, RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    TestSupportExt as _, Window,
 };
 
-use super::{mark::mark, points};
+use super::{mark::mark, measure};
 use crate::model::{
     look::{Kind, Tone},
     palette::{Palette, Rgb},
@@ -31,8 +31,28 @@ pub(super) fn hsla(Rgb(value): Rgb) -> Hsla {
 icon_assets!(
     Pictures,
     [
-        House, Rocket, Network, Settings, LayoutGrid, Server, Database, CircleUser, Box, HardDrive,
-        Monitor, Globe, Lock, AppWindow, Braces, Building2, Users, KeyRound, Mail
+        House,
+        Rocket,
+        Network,
+        Settings,
+        LayoutGrid,
+        Server,
+        Database,
+        CircleUser,
+        Box,
+        HardDrive,
+        Monitor,
+        Globe,
+        Lock,
+        AppWindow,
+        Braces,
+        Building2,
+        Users,
+        KeyRound,
+        Mail,
+        ChartNoAxesColumn,
+        Pencil,
+        List
     ]
 );
 
@@ -63,6 +83,8 @@ impl AssetSource for Assets {
 pub enum Symbol {
     Rocket,
     Canvas,
+    Charts,
+    Logs,
     Settings,
     Home,
     Projects,
@@ -87,11 +109,12 @@ pub enum Symbol {
 }
 
 impl Symbol {
-    /// The drawing, for something that paints it itself.
-    pub fn svg(self) -> Cow<'static, [u8]> {
-        let name = match self {
+    pub(super) fn picture(self) -> IconName {
+        match self {
             Symbol::Rocket => IconName::Rocket,
             Symbol::Canvas => IconName::Network,
+            Symbol::Charts => IconName::ChartNoAxesColumn,
+            Symbol::Logs => IconName::List,
             Symbol::Settings => IconName::Settings,
             Symbol::Home => IconName::House,
             Symbol::Projects => IconName::LayoutGrid,
@@ -110,8 +133,12 @@ impl Symbol {
             Symbol::Kind(Kind::Volume) => IconName::HardDrive,
             Symbol::Kind(Kind::Vm) => IconName::Monitor,
             Symbol::Kind(Kind::Address) => IconName::Globe,
-        };
-        let picture = Pictures.load(&name.path()).ok().flatten();
+        }
+    }
+
+    /// The drawing, for something that paints it itself.
+    pub fn svg(self) -> Cow<'static, [u8]> {
+        let picture = Pictures.load(&self.picture().path()).ok().flatten();
         picture.expect("every symbol is one of the pictures")
     }
 
@@ -138,10 +165,10 @@ pub fn symbol_tile(symbol: Symbol, cx: &App) -> impl IntoElement {
         .flex_none()
         .items_center()
         .justify_center()
-        .size_8()
-        .rounded(px(8.))
+        .size(measure::BAR_BUTTON)
+        .rounded(measure::CONTROL_CORNER)
         .bg(hsla(palette(cx).tile))
-        .child(symbol.icon().size_4().text_color(color))
+        .child(symbol.icon().size(measure::ICON).text_color(color))
 }
 
 /// How something is doing: a mark in a colour, and always a word. It stays on
@@ -157,9 +184,20 @@ pub fn status(
         tone,
         word: word.into(),
         color: hsla(tone.text(palette(cx))),
-        size: points(12.),
+        size: measure::DETAIL,
         wraps: false,
     }
+}
+
+/// A mark as high as a line of the text around it, so that it stays beside the
+/// first of several.
+pub(super) fn mark_beside_line(tone: Tone) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .child(mark(tone, measure::STATUS_MARK))
+        .child(div().w(measure::ORIGIN).overflow_hidden().child(" "))
 }
 
 #[derive(IntoElement)]
@@ -188,32 +226,23 @@ impl Status {
 
 impl RenderOnce for Status {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        // As high as a line, so that the mark stays beside the first of several.
-        let line = div().w(px(0.)).overflow_hidden().child(" ");
-        let mark = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .child(mark(self.tone, 8.))
-            .child(line);
+        let words = div()
+            .min_w_0()
+            .when(!self.wraps, |words| words.truncate())
+            .child(self.word.clone());
         div()
             .id(self.id)
             .test_support()
             .role(Role::Label)
-            .aria_label(self.word.clone())
+            .aria_label(self.word)
             .flex()
             .items_start()
-            .gap_2()
+            .gap(measure::SM)
             .min_w_0()
             .text_size(self.size)
             .text_color(self.color)
-            .child(mark)
-            .child(
-                div()
-                    .min_w_0()
-                    .when(!self.wraps, |words| words.truncate())
-                    .child(self.word),
-            )
+            .child(mark_beside_line(self.tone))
+            .child(words)
     }
 }
 
@@ -223,11 +252,31 @@ mod tests {
 
     #[test]
     fn every_symbol_has_a_picture() {
-        use Symbol::{Account, Apps, Cluster, Home, Json, Locked, Projects, Secret, Storage};
+        use Symbol::*;
         let others = [
-            Home, Projects, Cluster, Storage, Apps, Account, Locked, Json, Secret,
+            Rocket,
+            Canvas,
+            Charts,
+            Logs,
+            Settings,
+            Home,
+            Projects,
+            Cluster,
+            Storage,
+            Apps,
+            Account,
+            Organisation,
+            People,
+            Locked,
+            Key,
+            Invitation,
+            Json,
+            Secret,
         ];
-        for symbol in others.into_iter().chain(Kind::ALL.map(Symbol::Kind)) {
+        for symbol in others
+            .into_iter()
+            .chain(crate::model::look::Kind::ALL.map(Symbol::Kind))
+        {
             assert!(symbol.svg().starts_with(b"<svg"), "{symbol:?}");
         }
     }

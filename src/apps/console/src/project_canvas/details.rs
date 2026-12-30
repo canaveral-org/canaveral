@@ -1,8 +1,8 @@
 //! What is known of the thing selected, beside the canvas.
 
 use gpui_kit::{
-    div, AnyElement, App, Div, InteractiveElement as _, IntoElement, ParentElement as _, Role,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
+    div, AnyElement, App, IntoElement, ParentElement as _, Role, StatefulInteractiveElement as _,
+    Styled as _,
 };
 
 use super::{
@@ -11,12 +11,9 @@ use super::{
 };
 use crate::{
     canvas::BlockState,
-    kit::{self, colors, Symbol},
+    kit::{self, Symbol},
     model::look,
 };
-
-/// The narrowest card for a fact.
-const CARD: f32 = 140.;
 
 /// Something that a line leads to, with what shows it.
 pub struct Joined {
@@ -25,7 +22,7 @@ pub struct Joined {
     pub show: AnyElement,
 }
 
-fn symbol(thing: Thing) -> Symbol {
+pub(super) fn symbol(thing: Thing) -> Symbol {
     let kind = match thing {
         Thing::Route(_) => look::Kind::Address,
         Thing::Service(_) => look::Kind::Service,
@@ -37,44 +34,23 @@ fn symbol(thing: Thing) -> Symbol {
     Symbol::Kind(kind)
 }
 
-/// Text that is also read out. Plain text is not.
-fn said(id: &'static str, text: impl Into<SharedString>) -> Stateful<Div> {
-    let text = text.into();
-    div()
-        .id(id)
-        .role(Role::Label)
-        .aria_value(text.clone())
-        .child(text)
-}
-
-pub fn quiet(id: &'static str, text: impl Into<SharedString>, cx: &App) -> Stateful<Div> {
-    said(id, text).text_xs().text_color(colors(cx).quiet)
-}
-
 /// What it is and how it does.
 pub fn about(about: String, state: Option<&BlockState>, cx: &App) -> AnyElement {
-    div()
-        .flex()
-        .flex_col()
-        .gap_2()
+    kit::column("about", kit::Gap::Small)
         .children(state.map(|state| kit::status("state", state.tone, state.text.clone(), cx)))
-        .child(quiet("about", about, cx))
+        .child(kit::quiet_line("about-text", about, cx))
         .into_any_element()
 }
 
 /// An address on a card, to copy.
 pub fn address(address: &Address) -> AnyElement {
     let name = words::copy_address(&address.shown);
-    let row = div()
-        .flex()
-        .items_center()
-        .gap_3()
-        .child(
-            said("shown", address.shown.clone())
-                .flex_1()
-                .min_w_0()
-                .truncate(),
-        )
+    let row = kit::line("address-value", kit::Gap::Related)
+        .child(div().flex_1().min_w_0().child(kit::spoken(
+            "shown",
+            address.shown.clone(),
+            div().truncate().child(address.shown.clone()),
+        )))
         .child(kit::copy_button(
             "copy-address",
             address.copied.clone(),
@@ -89,32 +65,20 @@ pub fn facts(facts: Vec<(String, String)>, cx: &App) -> Option<AnyElement> {
     if facts.is_empty() {
         return None;
     }
-    let cards = facts.into_iter().enumerate().map(|(index, (name, value))| {
-        let both = format!("{name}: {value}");
-        let fact = div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(quiet("name", name, cx))
-            .child(said("value", value));
-        let card = kit::card("fact", both, None, vec![fact.into_any_element()]);
-        div()
-            .id(index)
-            .role(Role::ListItem)
-            .flex()
-            .flex_grow(1.)
-            .flex_basis(kit::points(CARD))
-            .child(card)
-    });
-    let cards = div()
-        .id("facts")
-        .role(Role::List)
-        .aria_label(words::KNOWN)
-        .flex()
-        .flex_wrap()
-        .gap_2()
-        .children(cards);
-    Some(cards.into_any_element())
+    let cards = facts
+        .into_iter()
+        .map(|(name, value)| {
+            let both = format!("{name}: {value}");
+            let words = kit::column("fact-text", kit::Gap::Small)
+                .child(kit::quiet_line("name", name, cx))
+                .child(kit::spoken("value", value.clone(), div().child(value)));
+            kit::card("fact", both, None, vec![words.into_any_element()]).into_any_element()
+        })
+        .collect();
+    Some(
+        kit::small_cards("facts", words::KNOWN, kit::measure::CANVAS_FACT_MIN, cards)
+            .into_any_element(),
+    )
 }
 
 /// What the lines lead to.
@@ -123,37 +87,26 @@ pub fn joined(joined: Vec<Joined>, cx: &App) -> Option<AnyElement> {
         return None;
     }
     let rows = joined.into_iter().enumerate().map(|(index, to)| {
-        div()
-            .id(index)
+        kit::line(index, kit::Gap::Related)
             .role(Role::ListItem)
-            .flex()
-            .items_center()
-            .gap_3()
-            .child(kit::symbol_tile(symbol(to.thing), cx))
             .child(
-                div()
+                kit::column("joined-name", kit::Gap::Small)
                     .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(said("label", to.label).truncate())
-                    .child(quiet("what", words::what(to.thing), cx)),
+                    .child(kit::card_head(
+                        symbol(to.thing),
+                        to.label,
+                        words::what(to.thing),
+                        cx,
+                    )),
             )
             .child(to.show)
     });
-    let rows = div()
-        .id("joined-rows")
+    let rows = kit::column("joined-rows", kit::Gap::Related)
         .role(Role::List)
         .aria_label(words::JOINED)
-        .flex()
-        .flex_col()
-        .gap_3()
         .children(rows);
-    let part = div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .child(quiet("joined", words::JOINED, cx))
+    let part = kit::column("joined", kit::Gap::Small)
+        .child(kit::quiet_line("joined-title", words::JOINED, cx))
         .child(kit::card(
             "joined-card",
             words::JOINED,

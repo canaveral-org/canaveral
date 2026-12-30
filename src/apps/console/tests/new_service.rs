@@ -150,6 +150,10 @@ fn answer_new_service(fixture: &Fixture) {
         fixture.api.reply(operation, none);
     }
     fixture.answer_secrets();
+    fixture.api.reply(
+        "listProjectMembers",
+        FakeResponse::new(200, common::project_members()),
+    );
     let used = FakeResponse::new(200, common::no_use());
     fixture.api.reply("getServiceMetrics", used);
     fixture.answer_no_choice();

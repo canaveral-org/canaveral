@@ -4,13 +4,13 @@
 
 use canaveral_sdk::types::{HostRoleV1, Id, Node, OrganisationListItem, PlacementExplanation};
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, AnyElement, Context, Entity, IntoElement, ParentElement as _,
-    Render, Styled as _, Subscription, Window,
+    prelude::FluentBuilder as _, AnyElement, Context, Entity, IntoElement, ParentElement as _,
+    Render, Subscription, Window,
 };
 
 use crate::{
     api::{live, Live, Session},
-    kit::{self, Field, ListRow, Pick},
+    kit::{self, ButtonKind, ButtonState, Field, Pick, Symbol},
     model::{
         errors::Wording,
         forms::{self, Bucket, PlacementQuery},
@@ -284,11 +284,10 @@ impl PlacementScreen {
                 .map(|item| (item.id, item.name.clone()))
                 .collect();
         }
-        let row = |children: Vec<AnyElement>| div().flex().flex_wrap().gap_4().children(children);
-        div()
-            .flex()
-            .flex_col()
-            .gap_4()
+        let row = |children: Vec<AnyElement>| {
+            kit::line("placement-options", kit::Gap::Group).children(children)
+        };
+        kit::column("placement-choices", kit::Gap::Group)
             .child(row(vec![
                 fixed(
                     "role",
@@ -366,22 +365,14 @@ impl Render for PlacementScreen {
                     let rows: Vec<_> = explanation
                         .nodes
                         .iter()
-                        .map(|item| {
+                        .enumerate()
+                        .map(|(index, item)| {
                             let node = names.of(item.node.node_id);
                             let decision = cluster::decision(&item.decision);
-                            ListRow {
-                                name: format!("{node}, {decision}"),
-                                main: node,
-                                beside: decision,
-                                current: false,
-                                actions: Vec::new(),
-                            }
+                            kit::Item::new(index, Symbol::Cluster, node, decision)
                         })
                         .collect();
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_4()
+                    kit::column("placement-results", kit::Gap::Group)
                         .child(kit::paragraphs(
                             "selected",
                             vec![cluster::selected(explanation, &names)],
@@ -391,17 +382,14 @@ impl Render for PlacementScreen {
                             kit::paragraphs("decisions", vec![cluster::NO_NODES.into()], cx)
                                 .into_any_element()
                         } else {
-                            kit::rows("decisions", cluster::DECISIONS, rows, cx).into_any_element()
+                            kit::items("decisions", cluster::DECISIONS, rows, cx).into_any_element()
                         })
                         .into_any_element()
                 },
                 cx,
             )
         });
-        div()
-            .flex()
-            .flex_col()
-            .gap_6()
+        kit::page("placement")
             .child(kit::paragraphs(
                 "placement-intro",
                 cluster::placement_intro(),
@@ -427,11 +415,11 @@ impl Render for PlacementScreen {
             .when_some(self.problem.clone(), |this, wording| {
                 this.child(kit::problem("problem", &wording, cx))
             })
-            .child(kit::action(
+            .child(kit::button_of(
                 "explain",
                 cluster::EXPLAIN,
-                None,
-                true,
+                ButtonKind::Usual,
+                ButtonState::Ready,
                 cx.listener(|this, _, window, cx| this.explain(window, cx)),
             ))
             .children(answer)

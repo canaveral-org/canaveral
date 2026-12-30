@@ -4,7 +4,7 @@ use canaveral_sdk::{
 };
 use serde_json::json;
 
-use super::{click, common, field, list_dialog, retype, visit, Route, TestAppContext};
+use super::{click, common, field, list_dialog, retype, shared, visit, Route, TestAppContext};
 use common::daemon::{leaves, next_poll, shows, Installation};
 
 #[gpui_kit::test]
@@ -107,7 +107,7 @@ async fn vm_specs_can_be_created_edited_and_deleted_without_booting(cx: &mut Tes
         .unwrap();
     next_poll(cx);
     assert_eq!(common::screen_title(cx, window), read().spec.name);
-    click(cx, window, "delete");
+    common::choose(cx, window, "vm-more", shared::REMOVE);
     click(cx, window, "submit");
     assert_eq!(
         cx.update(|cx| shell.read(cx).route()),

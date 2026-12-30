@@ -6,8 +6,8 @@ use canaveral_sdk::types::{
     AppIcon, AppTile as Tile, Id, RouteResource, ServiceResource, ShownApp, ShownApps,
 };
 use gpui_kit::{
-    div, px, AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _,
-    Render, Styled as _, Subscription, WeakEntity, Window,
+    AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
+    Subscription, WeakEntity, Window,
 };
 
 use super::{
@@ -16,7 +16,7 @@ use super::{
 };
 use crate::{
     api::{self, live, Live, Mutations, Session, WithSpec},
-    kit::{self, AppTile},
+    kit::{self, AppTile, ButtonKind, ButtonState},
     model::{
         apps::{self, Target},
         errors::{self, Wording},
@@ -273,21 +273,17 @@ fn preview(values: &Values, targets: &[Target], cx: &App) -> AnyElement {
         notes: Vec::new(),
         problem: None,
     };
-    let said = |text: &str| kit::note("opens-note", vec![text.into()], cx).into_any_element();
+    let said =
+        |text: &str| kit::note_in_card("opens-note", vec![text.into()], cx).into_any_element();
     let note = match chosen(values, targets) {
         Some(Target::Address { .. }) => said(words::PUBLIC_WARNING),
         Some(Target::Port(_)) => said(words::PORT_NOTE),
         None => kit::problem("opens-note", &nothing_chosen(targets), cx).into_any_element(),
     };
     // As wide as a tile on the dashboard.
-    let tile = div()
-        .max_w(px(320.))
-        .child(preview.with("preview-tile", Vec::new(), None, cx))
-        .into_any_element();
-    div()
-        .flex()
-        .flex_col()
-        .gap_4()
+    let tile =
+        kit::app_preview(preview.with("preview-tile", Vec::new(), None, cx)).into_any_element();
+    kit::column("app-preview", kit::Gap::Group)
         .child(note)
         .child(kit::group("preview", words::PREVIEW, vec![tile], cx))
         .into_any_element()
@@ -399,24 +395,20 @@ impl Render for ServiceTile {
         let problem = editor.and_then(TileEditor::problem).cloned();
         let problem = problem.or_else(|| self.sending.problem().cloned());
         let report = app.and_then(|app| Some((app, words::reported(app, shown?.clock)?)));
-        let enabled = self.change_unavailable.is_none();
-        let name = |label, app: Option<&ShownApp>| {
-            let named = app.map(|app| words::on(label, &app.name));
-            match self.change_unavailable {
-                Some(why) => Some(format!("{}. {why}", named.as_deref().unwrap_or(label))),
-                None => named,
-            }
-        };
+        let state = self
+            .change_unavailable
+            .map_or(ButtonState::Ready, ButtonState::Off);
+        let name = |label, app: Option<&ShownApp>| app.map(|app| words::on(label, &app.name));
         let edit_label = if app.is_some() {
             words::CHANGE
         } else {
             words::SHOW
         };
-        let edit = kit::action(
+        let edit = kit::button_of(
             "show-app",
             edit_label,
-            name(edit_label, app),
-            enabled,
+            ButtonKind::Usual,
+            state,
             cx.listener(move |this, _, window, cx| {
                 if this.change_unavailable.is_none()
                     && this.session.read(cx).state().me().is_some()
@@ -428,48 +420,45 @@ impl Render for ServiceTile {
                     cx.notify();
                 }
             }),
-        );
+        )
+        .named(name(edit_label, app));
         let hide = app.map(|app| {
-            kit::action(
+            kit::button_of(
                 "hide-app",
                 words::HIDE,
-                name(words::HIDE, Some(app)),
-                enabled,
+                ButtonKind::Usual,
+                state,
                 cx.listener(move |this, _, window, cx| {
                     if this.change_unavailable.is_none() {
                         this.hiding = Some(open_hiding(place, window, cx).downgrade());
                     }
                 }),
             )
+            .named(name(words::HIDE, Some(app)))
         });
         let mut buttons = vec![edit.into_any_element()];
         buttons.extend(hide.map(IntoElement::into_any_element));
         let report = report.map(|(app, report)| {
-            let clear = kit::action(
+            let clear = kit::button_of(
                 "clear-report",
                 words::CLEAR,
-                name(words::CLEAR, Some(app)),
-                enabled,
+                ButtonKind::Usual,
+                state,
                 cx.listener(move |this, _, _, cx| {
                     if this.change_unavailable.is_none() {
                         this.sending.send(|cx| api::clear_app_report(place, cx), cx);
                         cx.notify();
                     }
                 }),
-            );
-            div()
-                .flex()
-                .flex_col()
-                .gap_3()
+            )
+            .named(name(words::CLEAR, Some(app)));
+            kit::column("reported-app", kit::Gap::Related)
                 .child(kit::paragraphs("app-report", vec![report], cx))
                 .child(clear)
         });
         let waiting = reading
             .then(|| kit::paragraphs("app-reading", vec![words::READING_TARGETS.into()], cx));
-        div()
-            .flex()
-            .flex_col()
-            .gap_3()
+        kit::column("service-app", kit::Gap::Related)
             .children(report)
             .child(kit::paragraphs("app-tile", vec![text], cx))
             .child(kit::row("app-actions", buttons))

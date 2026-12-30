@@ -10,10 +10,13 @@ mod fixture;
 #[allow(dead_code)]
 mod shop;
 
+#[path = "canvas_reference.rs"]
+mod canvas_reference;
+#[path = "parts.rs"]
+mod parts;
 #[path = "pieces.rs"]
 mod pieces;
 
-#[cfg(test)]
 use canaveral_console::project_canvas::map::Thing;
 use canaveral_console::{
     api::Connection,
@@ -37,14 +40,16 @@ use gpui_kit::{
     test::{TestQueryExt as _, TestWindowExt as _},
     AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, Focusable as _,
     HeadlessAppContext, InputEvent as _, IntoElement, Modifiers, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, Result, Styled as _,
-    Window, WindowBounds,
+    MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, Result, ScrollDelta,
+    ScrollEvent, Styled as _, Window, WindowBounds,
 };
 use image::RgbaImage;
 
 /// The session to show.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FakeSession {
+    /// There is no profile and no account on this computer yet.
+    FirstUse,
     /// Nobody has signed in to the profile in use. Two profiles are saved.
     SignedOut,
     /// Ada Example, a member of two organisations.
@@ -74,17 +79,27 @@ pub enum FakeApp {
 }
 
 /// One thing that a person does on the screen before it is drawn.
+#[cfg_attr(
+    test,
+    allow(
+        dead_code,
+        reason = "The separate snapshot test uses additional actions."
+    )
+)]
 #[derive(Clone, Debug)]
 pub enum Step {
     Press(String),
     /// Clicks the last control with this name.
     Click(String),
-    #[cfg(test)]
     Focus(String),
     #[cfg(test)]
     DamagedAppearance,
-    #[cfg(test)]
     Theme(canaveral_console::model::themes::BuiltIn),
+    CanvasReference,
+    LongPanelWords,
+    CanvasDrafts(usize),
+    CanvasSavedPlaces,
+    DetailRead(DetailRead),
     /// Opens the menu of what is at this point.
     RightClick(f32, f32),
     /// Applies the changes in the review, which make one service.
@@ -104,6 +119,235 @@ pub enum Step {
     /// Types into what has the focus. `@file` types what the file holds, so
     /// that a password is on no command line.
     Type(String),
+}
+
+/// A read or a larger fixture for one of the resource detail pages.
+#[cfg_attr(
+    test,
+    allow(dead_code, reason = "The renderer CLI supplies these states.")
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DetailRead {
+    Loading,
+    Missing,
+    Refused,
+    Failed,
+    Ready,
+    Trouble,
+    Long,
+    Many,
+}
+
+fn detail_read(snapshot: &Snapshot) -> Option<DetailRead> {
+    snapshot.steps.iter().rev().find_map(|step| match step {
+        Step::DetailRead(read) => Some(*read),
+        _ => None,
+    })
+}
+
+const LONG_HOST: &str =
+    "api.for-verifying-workshop-projects-and-all-their-releases.apps.example.com";
+
+fn answer_detail(
+    fixture: &Fixture,
+    operation: &'static str,
+    mut data: serde_json::Value,
+    read: Option<DetailRead>,
+) {
+    let response = match read {
+        Some(DetailRead::Loading) => {
+            fixture.api.hang(operation);
+            return;
+        }
+        Some(DetailRead::Missing) => FakeResponse::problem(404, "not_found"),
+        Some(DetailRead::Refused) => FakeResponse::problem(403, "forbidden"),
+        Some(DetailRead::Failed) => FakeResponse::problem(500, "internal"),
+        Some(DetailRead::Long) => {
+            match operation {
+                "getRoute" => {
+                    data["spec"]["workload"]["config"]["listener"]["hostname"] = LONG_HOST.into();
+                }
+                "getVm" => {
+                    data["spec"]["name"] = "Example service testing and delivery for the workshop and all its projects".into();
+                }
+                _ => {
+                    data["spec"]["image"] = "images.example.com/team/software/long-lived-environment-for-tests-and-releases:2026-12-30".into();
+                }
+            }
+            FakeResponse::new(200, data)
+        }
+        Some(DetailRead::Trouble) if operation == "getVm" => {
+            data["conditions"] = serde_json::json!([{
+                "type": "placement_blocked",
+                "reason": "insufficient_budget",
+            }]);
+            data["observed"] = serde_json::json!([]);
+            FakeResponse::new(200, data)
+        }
+        Some(DetailRead::Ready) if operation == "getVm" => {
+            data["replicaSteps"] = serde_json::json!([{
+                "replica": 0,
+                "remotePlacement": { "state": "placed", "nodeId": fixture::NODE_ONE },
+            }]);
+            fixture
+                .api
+                .reply("listNodes", FakeResponse::new(200, fixture::nodes()));
+            FakeResponse::new(200, data)
+        }
+        Some(DetailRead::Many) => {
+            if let Some(first) = data["observed"]
+                .as_array()
+                .and_then(|reports| reports.first())
+            {
+                let reports: Vec<_> = (0..12)
+                    .map(|replica| {
+                        let mut report = first.clone();
+                        report["replica"] = replica.into();
+                        report
+                    })
+                    .collect();
+                data["observed"] = reports.into();
+            }
+            FakeResponse::new(200, data)
+        }
+        None | Some(DetailRead::Ready | DetailRead::Trouble) => FakeResponse::new(200, data),
+    };
+    fixture.api.reply(operation, response);
+}
+
+fn answer_settings_view(fixture: &Fixture, route: Route, read: Option<DetailRead>) {
+    use serde_json::json;
+
+    let (operation, mut body) = match route {
+        Route::Settings => {
+            let mut settings = fixture::settings();
+            let mut budget = fixture::budget_setting();
+            budget["value"]["permanent"]["diskBytes"] = 9_007_199_254_740_991_u64.into();
+            settings["items"].as_array_mut().unwrap().push(budget);
+            ("listSettings", settings)
+        }
+        Route::Database(..) | Route::Databases => {
+            let mut databases = fixture::databases();
+            if read == Some(DetailRead::Ready) {
+                databases["items"][0] =
+                    fixture::served_orders("running", "running", Some(fixture::SERVICE));
+            }
+            ("listDatabases", databases)
+        }
+        Route::Projects if read.is_some() => ("listProjects", fixture::projects()),
+        Route::Project(..) => ("getProject", fixture::project()),
+        Route::Organisation(..) if read.is_some() => ("getOrganisation", fixture::organisation()),
+        Route::Dashboard => ("listOrganisations", fixture::organisations()),
+        _ => return,
+    };
+    if route == Route::Dashboard && read.is_none() {
+        return;
+    }
+    if matches!(route, Route::Project(..)) && read.is_none() {
+        fixture.api.reply(
+            "listGrantCandidates",
+            FakeResponse::new(200, json!({ "items": [], "nextCursor": null })),
+        );
+        return;
+    }
+
+    let response = match read {
+        Some(DetailRead::Loading) => {
+            fixture.api.hang(operation);
+            return;
+        }
+        Some(DetailRead::Refused) => FakeResponse::problem(403, "forbidden"),
+        Some(DetailRead::Failed | DetailRead::Trouble) => FakeResponse::problem(500, "internal"),
+        Some(DetailRead::Missing) if body["items"].is_null() => {
+            FakeResponse::problem(404, "not_found")
+        }
+        Some(DetailRead::Missing) => {
+            body["items"] = json!([]);
+            FakeResponse::new(200, body)
+        }
+        Some(DetailRead::Long) => {
+            let long = "Example settings for the workshop and all its delivery projects";
+            if let Some(first) = body["items"]
+                .as_array_mut()
+                .and_then(|items| items.first_mut())
+            {
+                if operation == "listDatabases" {
+                    first["spec"]["name"] = long.into();
+                } else {
+                    first["name"] = long.into();
+                }
+            } else {
+                body["name"] = long.into();
+            }
+            FakeResponse::new(200, body)
+        }
+        Some(DetailRead::Many) => {
+            match route {
+                Route::Settings => {
+                    let settings = body["items"].as_array_mut().unwrap();
+                    let first = settings[0].clone();
+                    settings.extend((1..=16).map(|index| {
+                        let mut setting = first.clone();
+                        setting["name"] = format!("Example setting {index}").into();
+                        setting["key"] = format!("example.setting{index}").into();
+                        setting
+                    }));
+                }
+                Route::Project(..) => {
+                    let mut page = fixture::project_members();
+                    let members = page["items"].as_array_mut().unwrap();
+                    let first = members[1].clone();
+                    members.extend((3..=18).map(|index| {
+                        let mut member = first.clone();
+                        member["id"] = format!("8c000000-0000-4000-8000-{index:012}").into();
+                        member["displayName"] = format!("Workshop Member {index}").into();
+                        member
+                    }));
+                    fixture
+                        .api
+                        .reply("listProjectMembers", FakeResponse::new(200, page));
+                }
+                Route::Database(..) | Route::Databases => {
+                    let records = body["items"].as_array_mut().unwrap();
+                    let first = records[0].clone();
+                    records.extend((3..=18).map(|index| {
+                        let mut record = first.clone();
+                        record["id"] = format!("12000000-0000-4000-8000-{index:012}").into();
+                        record["spec"]["name"] = format!("database-{index}").into();
+                        record
+                    }));
+                }
+                _ => {}
+            }
+            FakeResponse::new(200, body)
+        }
+        None | Some(DetailRead::Ready) => FakeResponse::new(200, body),
+    };
+    fixture.api.reply(operation, response);
+}
+
+fn long_project_log() -> serde_json::Value {
+    let at = 1_798_500_000_000;
+    let lines = (0..32)
+        .map(|index| {
+            fixture::log_line(
+                at + index,
+                "web",
+                "stdout",
+                "A request finished successfully",
+            )
+        })
+        .collect();
+    let mut copies = vec![fixture::log_copy(
+        0,
+        fixture::NODE_ONE,
+        "available",
+        vec![fixture::log_run(1, lines)],
+    )];
+    copies.extend(
+        (1..=5).map(|copy| fixture::log_copy(copy, fixture::NODE_TWO, "host_unreachable", vec![])),
+    );
+    fixture::log_page("long-log", false, copies)
 }
 
 /// How the service of the fake API does.
@@ -200,6 +444,8 @@ pub struct Snapshot {
     pub lone: bool,
     /// Two databases, one saved connection, and a service kept by a stack.
     pub canvas_databases: bool,
+    /// Show what happens when the fake API refuses a service edit.
+    pub refuse_edit: bool,
 }
 
 /// Call this on the main thread, where GPUI expects the code for macOS to run.
@@ -220,11 +466,16 @@ pub fn detail(name: &str) -> Option<Route> {
             ("organisation", &[id]) => Some(Route::Organisation(id)),
             ("node", &[id]) => Some(Route::Node(id)),
             ("project", &[organisation, id]) => Some(Route::Project(organisation, id)),
+            ("project-charts", &[organisation, id]) => Some(Route::ProjectCharts(organisation, id)),
+            ("project-logs", &[organisation, id]) => Some(Route::ProjectLogs(organisation, id)),
             ("canvas", &[organisation, id]) => Some(Route::ProjectCanvas(organisation, id)),
             ("service", &[organisation, project, id]) => {
                 Some(Route::Service(organisation, project, id))
             }
             ("vm", &[organisation, project, id]) => Some(Route::Vm(organisation, project, id)),
+            ("database", &[organisation, project, id]) => {
+                Some(Route::Database(organisation, project, id))
+            }
             ("request", &[organisation, project, id]) => {
                 Some(Route::Ephemeral(organisation, project, id))
             }
@@ -241,9 +492,13 @@ pub fn detail(name: &str) -> Option<Route> {
         "organisation" => Some(Route::Organisation(lab)),
         "canvas" => Some(Route::ProjectCanvas(lab, project)),
         "project" => Some(Route::Project(lab, project)),
+        "project-charts" => Some(Route::ProjectCharts(lab, project)),
+        "project-logs" => Some(Route::ProjectLogs(lab, project)),
+        "home" => Some(Route::Projects),
         "service" => Some(Route::Service(lab, project, fixture::SERVICE.parse().ok()?)),
         "new-service" => Some(Route::NewService(lab, project)),
         "vm" => Some(Route::Vm(lab, project, fixture::BUILDER.parse().ok()?)),
+        "database" => Some(Route::Database(lab, project, fixture::ORDERS.parse().ok()?)),
         "request" => Some(Route::Ephemeral(
             lab,
             project,
@@ -263,11 +518,171 @@ pub fn render_pieces(snapshot: &Snapshot) -> Result<RgbaImage> {
     cx.capture_screenshot(window)
 }
 
+pub fn render_parts(snapshot: &Snapshot) -> Result<RgbaImage> {
+    let fixture = Fixture::signed_out();
+    let (mut cx, window, _) = open(fixture.connection(), snapshot, parts::Parts::build)?;
+    cx.update_window(window, |_, window, cx| window.render_frame(cx))?;
+    for action in &snapshot.steps {
+        step(&mut cx, window, action)?;
+    }
+    cx.advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| window.render_frame(cx))?;
+    cx.capture_screenshot(window)
+}
+
+fn reference_image(tag: &str) -> serde_json::Value {
+    serde_json::json!({
+        "registry": "docker.io", "repository": "example/web", "tag": tag,
+        "digest": format!("sha256:{}", "a".repeat(64)),
+    })
+}
+
+fn reference_logs() -> serde_json::Value {
+    let events = [
+        ("stdout", "Listening on 0.0.0.0:8080"),
+        ("stdout", "Health check passed"),
+        ("stdout", "GET /cart 200 18ms"),
+        ("stdout", "POST /orders 201 64ms"),
+        ("stderr", "Slow query: orders 812ms"),
+        ("stdout", "GET /products 200 9ms"),
+        ("stderr", "Mail service refused the request"),
+        ("stdout", "Retrying in 5s"),
+        ("stdout", "Mail queued"),
+    ];
+    let lines = events
+        .into_iter()
+        .enumerate()
+        .map(|(index, (stream, text))| {
+            fixture::log_line(
+                1_798_500_000_000 + (index as u64) * 1_000,
+                "main",
+                stream,
+                text,
+            )
+        })
+        .collect();
+    fixture::log_page(
+        "reference",
+        false,
+        vec![fixture::log_copy(
+            0,
+            fixture::NODE_ONE,
+            "available",
+            vec![fixture::log_run(1, lines)],
+        )],
+    )
+}
+
 pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
-    let mut shop = shop::Shop::new(snapshot.blocks);
-    if snapshot.blocks > 0 {
+    let read = detail_read(snapshot);
+    if read.is_some()
+        && (!matches!(snapshot.session, FakeSession::SignedIn)
+            || snapshot.machines.is_some()
+            || snapshot.projects.is_some()
+            || !matches!(
+                snapshot.route,
+                Route::Vm(..)
+                    | Route::RouteDetail(..)
+                    | Route::Ephemeral(..)
+                    | Route::Database(..)
+                    | Route::Databases
+                    | Route::Project(..)
+                    | Route::ProjectLogs(..)
+                    | Route::Projects
+                    | Route::Organisation(..)
+                    | Route::Dashboard
+                    | Route::Settings
+            ))
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "Read cases need a supported screen and a fake signed-in session.",
+        )
+        .into());
+    }
+    let reference = snapshot
+        .steps
+        .iter()
+        .any(|step| matches!(step, Step::CanvasReference));
+    if reference
+        && (snapshot.session != FakeSession::SignedIn
+            || snapshot.panel
+            || !matches!(snapshot.route, Route::ProjectCanvas(..)))
+    {
+        return Err(std::io::Error::other(
+            "The reference uses the canvas route with the signed-in test session.",
+        )
+        .into());
+    }
+    let opens = |tab: &str| {
+        snapshot
+            .steps
+            .iter()
+            .any(|step| matches!(step, Step::Click(name) if name == tab))
+    };
+    let long = snapshot
+        .steps
+        .iter()
+        .any(|step| matches!(step, Step::LongPanelWords));
+    let broken_reference = reference && matches!(snapshot.service, FakeService::Broken);
+    let mut shop = shop::Shop::new(if reference { 8 } else { snapshot.blocks });
+    if broken_reference {
+        let output = fixture::broken_service_output();
+        let web = &mut shop.services[0];
+        for field in ["observed", "replicaSteps", "replicaOutput"] {
+            web[field] = output[field].clone();
+        }
+        web["spec"]["workload"]["config"]["replicas"] = 1.into();
+    }
+    if reference && opens("Variables") {
+        shop = shop.with_secrets().with_databases();
+        shop.secrets[0]["name"] = "SESSION_KEY".into();
+        shop.services[0]["spec"]["workload"]["config"]["containers"][0]["environment"] = serde_json::json!([
+            { "name": "LOG_LEVEL", "value": "info" },
+            { "name": "PUBLIC_URL", "value": "https://shop.example.com" },
+        ]);
+    }
+    if long {
+        shop.routes[0]["spec"]["workload"]["config"]["listener"]["hostname"] =
+            "checkout-public-preview.europe-west.service-management.example.com".into();
+    }
+    if !reference && snapshot.blocks > 0 {
         shop = shop.with_secrets();
     }
+    let restored_drafts = reference
+        .then(|| {
+            let volumes = shop.volumes.len();
+            let api = shop.services[1]["id"].as_str().unwrap().to_owned();
+            let first = shop.free_volume();
+            let second = shop.free_volume();
+            shop.services[1]["spec"]["workload"]["config"]["replicas"] = 1.into();
+            shop.keeps_on(volumes, fixture::NODE_ONE);
+            shop.keeps_on(volumes + 1, fixture::NODE_ONE);
+            format!("attach {api} {first} /first main\nattach {api} {second} /second main\n")
+        })
+        .or_else(|| {
+            let count = snapshot.steps.iter().find_map(|step| match step {
+                Step::CanvasDrafts(count) => Some(*count),
+                _ => None,
+            })?;
+            let service = shop
+                .services
+                .iter()
+                .position(|service| service["spec"]["workload"]["config"]["replicas"] == 1)
+                .expect("the project fixture has a service with one copy");
+            let service = shop.services[service]["id"].as_str().unwrap().to_owned();
+            let mut drafts = String::new();
+            for one in 1..=count {
+                use std::fmt::Write as _;
+                let volume = shop.free_volume();
+                let index = shop.volumes.len() - 1;
+                shop.volumes[index]["spec"]["name"] = format!("draft-data-{one}").into();
+                shop.keeps_on(index, fixture::NODE_ONE);
+                writeln!(drafts, "attach {service} {volume} /draft-{one} main").unwrap();
+            }
+            Some(drafts)
+        });
     if snapshot.canvas_databases {
         shop = shop.with_databases();
         let stack = shop::id(0x7c, 1);
@@ -283,6 +698,18 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
                 .push(serde_json::json!({ "kind": kind, "id": id, "x": x, "y": y }));
         }
     }
+    if snapshot
+        .steps
+        .iter()
+        .any(|step| matches!(step, Step::CanvasSavedPlaces))
+    {
+        shop.places.clear();
+        for (index, service) in shop.services.iter().take(3).enumerate() {
+            shop.places.push(serde_json::json!({
+                "kind": "service", "id": service["id"], "x": 64, "y": 64 + 80 * index,
+            }));
+        }
+    }
     if snapshot.reported {
         shop.report(1.min(shop.services.len() - 1));
     }
@@ -295,14 +722,26 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
     }
     let canvas_service = matches!(snapshot.route, Route::ProjectCanvas(..)) && !snapshot.panel;
     if canvas_service && !shop.services.is_empty() {
-        shop.services[0]["generation"] = serde_json::json!(3);
+        let generation = if reference { 4 } else { 3 };
+        shop.services[0]["generation"] = serde_json::json!(generation);
         for copy in shop.services[0]["observed"]
             .as_array_mut()
             .into_iter()
             .flatten()
         {
-            copy["generation"] = serde_json::json!(3);
+            copy["generation"] = serde_json::json!(generation);
         }
+    }
+    if reference {
+        let config = &mut shop.services[0]["spec"]["workload"]["config"];
+        config["containers"][0]["image"] = reference_image("2.8.0");
+        if long {
+            config["containers"][0]["image"]["repository"] =
+                "example-commerce/fulfilment/europe-west/checkout-preview-web-container".into();
+        }
+        config["containers"][0]["healthCheck"] = serde_json::json!({
+            "port": "http", "intervalSeconds": 10, "timeoutSeconds": 3, "failureThreshold": 3,
+        });
     }
     let answers = || {
         if canvas_service && !shop.services.is_empty() {
@@ -318,9 +757,14 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
         .any(|step| matches!(step, Step::Create));
     let mut screen = None;
     let fixture = match snapshot.session {
-        FakeSession::SignedOut => Fixture::signed_out(),
+        FakeSession::FirstUse | FakeSession::SignedOut => Fixture::signed_out(),
         _ => Fixture::signed_in(),
     };
+    if snapshot.refuse_edit {
+        fixture
+            .api
+            .reply_by("editService", |_| FakeResponse::problem(403, "forbidden"));
+    }
     if snapshot.panel
         || matches!(
             snapshot.route,
@@ -336,25 +780,76 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
         if canvas_service {
             earlier["workload"]["config"]["containers"][0]["volumes"] = serde_json::json!([]);
         }
-        fixture.api.reply("listServiceVersions", FakeResponse::new(200, serde_json::json!({
-            "generation": service["generation"], "wasReady": true, "changedAt": 1_798_403_412,
-            "changedBy": { "kind": "person", "accountId": fixture::ADA, "displayName": "Ada Example" },
-            "versions": [{
-                "generation": 2, "spec": earlier, "wasReady": true, "missingVolumes": [],
-                "changedAt": 1_798_403_012,
-                "changedBy": { "kind": "person", "accountId": fixture::ADA, "displayName": "Ada Example" },
-            }]
-        })));
+        let ada = serde_json::json!({
+            "kind": "person", "accountId": fixture::ADA, "displayName": "Ada Example"
+        });
+        let (changed, versions) = if reference {
+            let now = canaveral_console::model::format::now();
+            let version = |generation, tag, changed, actor| {
+                let mut spec = earlier.clone();
+                spec["workload"]["config"]["containers"][0]["image"] = reference_image(tag);
+                if generation == 2 {
+                    spec["workload"]["config"]["replicas"] = serde_json::json!(2);
+                }
+                serde_json::json!({
+                    "generation": generation, "spec": spec, "wasReady": true, "missingVolumes": [],
+                    "changedAt": changed, "changedBy": actor,
+                })
+            };
+            (
+                now.saturating_sub(12 * 60),
+                vec![
+                    version(3, "2.7.3", now.saturating_sub(86_400), ada.clone()),
+                    version(
+                        2,
+                        "2.7.3",
+                        now.saturating_sub(3 * 86_400),
+                        serde_json::json!({
+                            "kind": "person", "accountId": fixture::ADA, "displayName": "Sam Example"
+                        }),
+                    ),
+                    version(
+                        1,
+                        "2.6.0",
+                        now.saturating_sub(7 * 86_400),
+                        serde_json::json!({
+                            "kind": "project_key", "keyId": fixture::PROJECT
+                        }),
+                    ),
+                ],
+            )
+        } else {
+            (
+                1_798_403_412,
+                vec![serde_json::json!({
+                    "generation": 2, "spec": earlier, "wasReady": true, "missingVolumes": [],
+                    "changedAt": 1_798_403_012, "changedBy": ada,
+                })],
+            )
+        };
+        fixture.api.reply(
+            "listServiceVersions",
+            FakeResponse::new(
+                200,
+                serde_json::json!({
+                    "generation": service["generation"], "wasReady": true, "changedAt": changed,
+                    "changedBy": ada, "versions": versions,
+                }),
+            ),
+        );
     }
-    if snapshot
-        .steps
-        .iter()
-        .any(|step| matches!(step, Step::Click(name) if name == "Variables"))
+    if !reference
+        && snapshot
+            .steps
+            .iter()
+            .any(|step| matches!(step, Step::Click(name) if name == "Variables"))
     {
         fixture.answer_databases();
     }
-    if snapshot.logs {
-        let pages = if snapshot.offline_logs {
+    if snapshot.logs || (reference && opens("Logs")) {
+        let pages = if reference {
+            vec![reference_logs()]
+        } else if snapshot.offline_logs {
             vec![fixture::offline_logs()]
         } else {
             fixture::sample_log_pages().to_vec()
@@ -384,7 +879,7 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             }
             fixture.answer_cluster(count);
             fixture.answer_settings("listNodeSettings", None);
-            if snapshot.route == Route::Home {
+            if matches!(snapshot.route, Route::Projects | Route::ClusterSummary) {
                 // Its project cards read what is in the projects once more.
                 fixture.answer_cluster(count);
                 for _ in 0..2 {
@@ -395,19 +890,68 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
                 fixture.api.reply("getHostname", claim);
                 let places = FakeResponse::new(200, serde_json::json!({ "places": [] }));
                 fixture.api.reply("getProjectCanvas", places);
+                fixture
+                    .api
+                    .reply_by("getVm", |_| FakeResponse::new(200, fixture::builder()));
             }
+        }
+        FakeSession::SignedIn
+            if read == Some(DetailRead::Many)
+                && matches!(snapshot.route, Route::Dashboard | Route::Projects) =>
+        {
+            answer_projects(&fixture, 19);
         }
         FakeSession::SignedIn if snapshot.projects.is_some() => {
             answer_projects(&fixture, snapshot.projects.unwrap_or(1));
         }
         FakeSession::SignedIn => {
+            answer_settings_view(&fixture, snapshot.route, read);
             fixture.answer_operator();
+            if matches!(snapshot.route, Route::RouteDetail(..)) {
+                let mut claim = fixture::hostname();
+                match read {
+                    Some(DetailRead::Long) => {
+                        claim["hostname"] = LONG_HOST.into();
+                        claim["txtName"] = format!("_canaveral.{LONG_HOST}").into();
+                    }
+                    Some(DetailRead::Ready | DetailRead::Many) => {
+                        claim["state"] = "active".into();
+                        claim["certificate"]["state"] = "ready".into();
+                        claim["readyNodes"] =
+                            serde_json::json!([fixture::NODE_ONE, fixture::NODE_TWO]);
+                        if read == Some(DetailRead::Many) {
+                            claim["nodes"] = (1..=12)
+                                .map(|index| format!("4d000000-0000-4000-8000-{index:012}"))
+                                .collect::<Vec<_>>()
+                                .into();
+                            claim["readyNodes"] = claim["nodes"].clone();
+                        }
+                        fixture
+                            .api
+                            .reply("listNodes", FakeResponse::new(200, fixture::nodes()));
+                    }
+                    Some(DetailRead::Trouble) => {
+                        claim["state"] = "verified".into();
+                        claim["certificate"]["state"] = "failed".into();
+                    }
+                    _ => {}
+                }
+                fixture
+                    .api
+                    .reply("getHostname", FakeResponse::new(200, claim));
+            }
             if matches!(snapshot.route, Route::ProjectCanvas(..)) {
-                shop.answer(&fixture);
+                shop.answer_resources(&fixture, !reference);
                 // Only the shop answers for a service that is made, first
                 // without it.
                 if !creates && !shop.services.is_empty() {
-                    if snapshot
+                    if reference {
+                        // Each tab reads the use again, how often is not fixed.
+                        let used = snapshot.service.used();
+                        fixture.api.reply_by("getServiceMetrics", move |_| {
+                            FakeResponse::new(200, used.clone())
+                        });
+                    } else if snapshot
                         .steps
                         .iter()
                         .any(|step| matches!(step, Step::Click(name) if name == "Metrics"))
@@ -417,7 +961,11 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
                             FakeResponse::new(200, snapshot.service.used()),
                         );
                     }
-                    shop.answer_panel(&fixture, 0);
+                    if reference {
+                        fixture.answer_no_choice();
+                    } else {
+                        shop.answer_panel(&fixture, 0);
+                    }
                 }
                 // A move is not saved, which is the only outcome that shows. The
                 // places are read again before.
@@ -445,12 +993,28 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             if snapshot.route == Route::Projects {
                 fixture.answer_empty_projects();
             }
+            if matches!(
+                snapshot.route,
+                Route::ProjectCharts(..) | Route::ProjectLogs(..)
+            ) {
+                fixture.api.reply_by("getServiceMetrics", |_| {
+                    FakeResponse::new(200, fixture::healthy_use())
+                });
+                let logs = if read == Some(DetailRead::Many) {
+                    long_project_log()
+                } else {
+                    fixture::sample_logs()
+                };
+                fixture.api.reply_by("getServiceLogs", move |_| {
+                    FakeResponse::new(200, logs.clone())
+                });
+            }
             // The workloads of Example Website, for whichever screen is drawn. Two
             // screens read the services, each with other made-up ones.
-            if snapshot.route == Route::Databases {
+            if matches!(snapshot.route, Route::Databases | Route::Database(..)) {
                 fixture.answer_databases();
             }
-            if !creates {
+            if !creates && !reference {
                 fixture.answer_services();
                 for answer in answers() {
                     fixture
@@ -473,8 +1037,10 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
                     .api
                     .reply("getHostname", FakeResponse::new(200, fixture::hostname()));
             }
-            let secrets = FakeResponse::new(200, fixture::secrets(1));
-            fixture.api.reply("listSecrets", secrets);
+            if !reference {
+                let secrets = FakeResponse::new(200, fixture::secrets(1));
+                fixture.api.reply("listSecrets", secrets);
+            }
             if matches!(
                 snapshot.route,
                 Route::NewService(..) | Route::ProjectCanvas(..)
@@ -498,16 +1064,28 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
                 _ => FakeResponse::new(200, fixture::nginx()),
             };
             fixture.api.reply("lookupImage", answer);
-            fixture.answer_vms();
             fixture.answer_queue(true);
-            fixture.answer_routes();
-            if !creates {
+            if reference {
+                // The shop answers for all that is in the project. A queued
+                // answer would come before its own and lose two of its things.
+                for _ in 0..2 {
+                    fixture.answer_projects();
+                }
+            } else {
+                fixture.answer_vms();
+                fixture.answer_routes();
+            }
+            if !creates && !reference {
                 fixture.answer_databases();
             }
-            fixture.api.reply(
-                "listShownApps",
-                FakeResponse::new(200, fixture::shown_apps(true)),
-            );
+            fixture.api.reply_by("listShownApps", |request| {
+                let apps = if request.path.contains(fixture::PROJECT) {
+                    fixture::shown_apps(true)
+                } else {
+                    fixture::no_apps(&["Ada Example"])
+                };
+                FakeResponse::new(200, apps)
+            });
             // The dialog that changes the tile of the service.
             fixture
                 .api
@@ -518,22 +1096,48 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             fixture
                 .api
                 .reply("getOpenApi", FakeResponse::problem(503, "unavailable"));
-            fixture
-                .api
-                .reply("getVm", FakeResponse::new(200, fixture::builder()));
-            fixture
-                .api
-                .reply("getRoute", FakeResponse::new(200, fixture::web()));
+            answer_detail(
+                &fixture,
+                "getVm",
+                fixture::builder(),
+                read.filter(|_| matches!(snapshot.route, Route::Vm(..))),
+            );
+            answer_detail(
+                &fixture,
+                "getRoute",
+                fixture::web(),
+                read.filter(|_| matches!(snapshot.route, Route::RouteDetail(..))),
+            );
             let mut request = fixture::waiting_request();
+            if matches!(snapshot.route, Route::Ephemeral(..)) {
+                match read {
+                    Some(DetailRead::Ready | DetailRead::Many) => {
+                        request = fixture::leased_request();
+                        request["id"] = fixture::WAITING.into();
+                        if read == Some(DetailRead::Many) {
+                            request["lease"]["startupMillis"] = 1_234.into();
+                            request["lease"]["noticeDeadline"] = 1_765_760_550.into();
+                        }
+                    }
+                    Some(DetailRead::Trouble) => {
+                        request["state"] = "refused".into();
+                        request["refusal"] = "ephemeral_unsatisfiable".into();
+                    }
+                    _ => {}
+                }
+            }
             if matches!(snapshot.route, Route::Ephemeral(_, _, id) if id == borrowed()) {
                 request = fixture::borrowed_simulator();
                 fixture.answer_lease_key();
                 fixture.answer_screen(fixture::PROJECT, false, snapshot.steps.len());
                 screen = Some(answer_picture(&fixture));
             }
-            fixture
-                .api
-                .reply("getEphemeral", FakeResponse::new(200, request));
+            answer_detail(
+                &fixture,
+                "getEphemeral",
+                request,
+                read.filter(|_| matches!(snapshot.route, Route::Ephemeral(..))),
+            );
             fixture.api.reply(
                 "explainEphemeral",
                 FakeResponse::new(
@@ -592,7 +1196,7 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             .api
             .reply("getMe", FakeResponse::problem(401, "unauthenticated")),
         FakeSession::Unreachable => fixture.api.disconnect("getMe"),
-        FakeSession::Saved => {}
+        FakeSession::FirstUse | FakeSession::Saved => {}
     }
     if !snapshot.panel && matches!(snapshot.route, Route::Service(..)) {
         fixture.api.reply(
@@ -601,6 +1205,14 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
         );
     }
     let connection = match snapshot.session {
+        FakeSession::FirstUse => {
+            let api = fixture.api.clone();
+            Connection::from_settings(canaveral_console::api::Settings {
+                profiles_root: Some(fixture.folder().join("profiles")),
+                ..Default::default()
+            })
+            .with_clients(move |options| Ok(api.client_with(options)))
+        }
         FakeSession::Saved => Connection::from_environment(),
         _ => fixture.connection(),
     };
@@ -623,6 +1235,15 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
 
     let (mut cx, window, drawn) = open(connection, snapshot, Drawn::build)?;
     cx.update_window(window, |_, window, cx| {
+        if let Some(drafts) = &restored_drafts {
+            use canaveral_console::api::Session;
+            let account = fixture::ADA.parse().unwrap();
+            let project = fixture::PROJECT.parse().unwrap();
+            Session::global(cx).update(cx, |session, _| {
+                session.follow_places();
+                session.keep_drafts(account, project, Some(drafts));
+            });
+        }
         drawn.update(cx, |drawn, cx| {
             if snapshot.panel {
                 let place = (fixture::LAB, fixture::PROJECT, fixture::SERVICE);
@@ -697,6 +1318,50 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
     #[cfg(test)]
     let mut access = None;
     for step in &snapshot.steps {
+        if matches!(step, Step::CanvasReference) {
+            let Route::ProjectCanvas(organisation, project) = snapshot.route else {
+                panic!("this step needs a project canvas");
+            };
+            let view = cx.update(|cx| {
+                let canvas = drawn
+                    .read(cx)
+                    .shell
+                    .read(cx)
+                    .screens()
+                    .project_canvas(organisation, project)
+                    .unwrap()
+                    .clone();
+                let web = Thing::Service(shop.services[0]["id"].as_str().unwrap().parse().unwrap());
+                canvas.update(cx, |canvas, cx| {
+                    canvas.select(web, cx);
+                    canvas.view().unwrap().clone()
+                })
+            });
+            settle(&mut cx);
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                assert!(window.try_find("canvas-changes").is_some());
+                let web = view.read(cx).selection().next().unwrap();
+                view.update(cx, |view, cx| {
+                    view.update(cx, |canvas| {
+                        *canvas = canvas_reference::graph(web, broken_reference)
+                    });
+                    view.zoom_to(1., cx);
+                });
+                window.render_frame(cx);
+                let first = view.read(cx).block_bounds(web).unwrap().origin;
+                let below_actions = window.find("canvas-actions").bounds().bottom() + px(8.);
+                let pan = ScrollEvent {
+                    position: point(px(216.), px(480.)),
+                    delta: ScrollDelta::Pixels(point(px(64.), px(144.).max(below_actions)) - first),
+                    modifiers: Modifiers::default(),
+                    ..Default::default()
+                };
+                window.dispatch_event(pan.to_platform_input(), cx);
+                window.render_frame(cx);
+            })?;
+            continue;
+        }
         #[cfg(test)]
         if matches!(
             step,
@@ -736,7 +1401,7 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
                 });
             });
             cx.update_window(window, |_, window, cx| window.render_frame(cx))?;
-            if matches!(step, Step::SelectManagedService)
+            if matches!(step, Step::SelectManagedService | Step::SelectDatabase)
                 && snapshot.size.0 as f32 * 100. < 640. * f32::from(snapshot.text_size)
             {
                 act(&mut cx, window, &Step::Focus("Canvas".into()))?;
@@ -769,7 +1434,7 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             cx.run_until_parked();
             let shown = cx.update_window(window, |_, window, _| {
                 let mut elements = window.elements().into_iter();
-                elements.any(|one| one.label() == Some("Home") && one.disabled() == Some(false))
+                elements.any(|one| one.label() == Some("Projects") && one.disabled() == Some(false))
             })?;
             if shown {
                 break;
@@ -838,6 +1503,7 @@ const VMS: [(&str, &str); 3] = [
 ];
 
 fn answer_projects(fixture: &Fixture, count: usize) {
+    use serde_json::{json, Value};
     const NAMES: [&str; 8] = [
         "Website",
         "Docs",
@@ -848,44 +1514,130 @@ fn answer_projects(fixture: &Fixture, count: usize) {
         "Archive",
         "Playground",
     ];
-    const BLOCKS: [usize; 8] = [12, 3, 40, 0, 2, 7, 1, 5];
+    const BLOCKS: [usize; 8] = [12, 3, 8, 0, 2, 7, 1, 5];
     fixture.answer_operator();
-    let projects: Vec<_> = (0..count)
-        .map(|index| {
-            let mut project = fixture::project();
-            project["id"] = format!("9b000000-0000-4000-8000-{:012}", index + 1).into();
-            project["name"] = format!("Example {}", NAMES[index % NAMES.len()]).into();
-            project
-        })
-        .collect();
-    let projects = serde_json::json!({ "items": projects, "nextCursor": null });
-    let reply = |operation, answer| fixture.api.reply(operation, answer);
-    reply("listProjects", FakeResponse::new(200, projects));
-    for index in 0..count.min(12) {
-        if index == 6 {
-            reply("listRoutes", FakeResponse::problem(403, "forbidden"));
+    fixture.api.reply_by("listOrganisations", |_| {
+        FakeResponse::new(200, fixture::organisations())
+    });
+    fixture
+        .api
+        .reply_by("listNodes", |_| FakeResponse::new(200, fixture::nodes()));
+    fixture.answer_metrics(Vec::new());
+    let mut shops = std::collections::BTreeMap::new();
+    let projects: Vec<_> =
+        (0..count)
+            .map(|index| {
+                let id = format!("9b000000-0000-4000-8000-{:012}", index + 1);
+                let mut project = fixture::project();
+                project["id"] = json!(id);
+                project["project"]["projectId"] = json!(id);
+                project["name"] = format!("Example {}", NAMES[index % NAMES.len()]).into();
+                if index != 6 {
+                    let mut shop = shop::Shop::new(BLOCKS[index % BLOCKS.len()]);
+                    if index % 4 == 1 {
+                        shop.vm("builder", "ready", None);
+                    }
+                    for thing in shop
+                        .services
+                        .iter_mut()
+                        .chain(&mut shop.volumes)
+                        .chain(&mut shop.vms)
+                        .chain(&mut shop.routes)
+                    {
+                        thing["project"]["projectId"] = json!(id);
+                    }
+                    if index % 2 == 0 {
+                        shop.places = shop.services.iter().enumerate().map(|(row, service)| json!({
+                    "kind": "service", "id": service["id"], "x": 400, "y": 160 * row,
+                })).collect();
+                    }
+                    shops.insert(id, shop);
+                }
+                project
+            })
+            .collect();
+    let page =
+        |items: &[Value]| FakeResponse::new(200, json!({ "items": items, "nextCursor": null }));
+    fixture.api.reply_by("listProjects", move |request| {
+        page(if request.path.contains(fixture::LAB) {
+            &projects
         } else {
-            let mut shop = shop::Shop::new(BLOCKS[index % BLOCKS.len()]);
-            if index % 4 == 1 {
-                shop.vm("builder", "ready", None);
+            &[]
+        })
+    });
+    fixture.api.reply_by("listShownApps", |request| {
+        let shown = if request.path.contains(fixture::PROJECT) {
+            fixture::shown_apps(true)
+        } else {
+            let mut empty = fixture::no_apps(&["Ada Example"]);
+            empty["manages"] = true.into();
+            empty
+        };
+        FakeResponse::new(200, shown)
+    });
+    let shops = Arc::new(shops);
+    type Resources = fn(&shop::Shop) -> &[Value];
+    let lists: [(_, Resources); 4] = [
+        ("listRoutes", |shop| &shop.routes),
+        ("listServices", |shop| &shop.services),
+        ("listVms", |shop| &shop.vms),
+        ("listVolumes", |shop| &shop.volumes),
+    ];
+    for (operation, items) in lists {
+        let shops = shops.clone();
+        fixture.api.reply_by(operation, move |request| {
+            let shop = request.path.split('/').find_map(|part| shops.get(part));
+            match shop {
+                Some(shop) => page(items(shop)),
+                None => FakeResponse::problem(403, "forbidden"),
             }
-            if shop.services.is_empty() {
-                // There is nothing to place, so nobody asks for the places.
-                shop.answer_lists(fixture);
-                continue;
-            }
-            // Somebody put the services of every other project under each other.
-            if index % 2 == 0 {
-                let below = |(row, service): (usize, &serde_json::Value)| {
-                    serde_json::json!({
-                        "kind": "service", "id": service["id"], "x": 400, "y": 160 * row,
-                    })
-                };
-                shop.places = shop.services.iter().enumerate().map(below).collect();
-            }
-            shop.answer(fixture);
-        }
+        });
     }
+    for (operation, resources) in [
+        ("listDatabases", fixture::databases()),
+        ("listSecrets", fixture::secrets(1)),
+    ] {
+        fixture.api.reply_by(operation, move |request| {
+            if request.path.contains(fixture::PROJECT) {
+                FakeResponse::new(200, resources.clone())
+            } else {
+                page(&[])
+            }
+        });
+    }
+    let all = shops.clone();
+    fixture.api.reply_by("getProjectCanvas", move |request| {
+        let shop = request.path.split('/').find_map(|part| all.get(part));
+        FakeResponse::new(200, json!({ "places": shop.map(|shop| &shop.places) }))
+    });
+    let all = shops.clone();
+    fixture.api.reply_by("getService", move |request| {
+        let mut parts = request.path.split('/');
+        let shop = parts.find_map(|part| all.get(part));
+        let service = parts.next_back();
+        let service = shop.and_then(|shop| {
+            shop.services
+                .iter()
+                .find(|item| item["id"].as_str() == service)
+        });
+        service.map_or_else(
+            || FakeResponse::problem(404, "not_found"),
+            |item| FakeResponse::new(200, item.clone()),
+        )
+    });
+    fixture.api.reply_by("getVm", move |request| {
+        let mut parts = request.path.split('/');
+        let shop = parts.find_map(|part| shops.get(part));
+        let vm = parts.next_back();
+        let vm = shop.and_then(|shop| shop.vms.iter().find(|item| item["id"].as_str() == vm));
+        vm.map_or_else(
+            || FakeResponse::problem(404, "not_found"),
+            |item| FakeResponse::new(200, item.clone()),
+        )
+    });
+    fixture
+        .api
+        .reply_by("getHostname", |_| FakeResponse::problem(404, "not_found"));
 }
 
 /// The root of the window: the shell, or a panel alone.
@@ -957,12 +1709,13 @@ fn open<V: Render>(
 
 fn take(step: &Step, window: &mut Window, cx: &mut App) {
     match step {
+        Step::DetailRead(_) => {}
         #[cfg(test)]
         #[cfg(test)]
         Step::DamagedAppearance => {}
-        #[cfg(test)]
         Step::Theme(theme) => {
             let theme = *theme;
+            kit::theme::kept_in(None, cx);
             kit::theme::change(cx, move |themes| {
                 themes.select(canaveral_console::model::themes::Choice::BuiltIn(theme));
                 kit::theme::Said::Heard(String::new())
@@ -1012,8 +1765,9 @@ fn take(step: &Step, window: &mut Window, cx: &mut App) {
         Step::RightClick(x, y) => {
             click(MouseButton::Right, point(px(*x), px(*y)), window, cx);
         }
-        Step::Create => take(&Step::Click("Apply".into()), window, cx),
-        #[cfg(test)]
+        Step::Create => take(&Step::Click("Deploy".into()), window, cx),
+        Step::CanvasReference => unreachable!("the reference uses the project canvas"),
+        Step::CanvasDrafts(_) | Step::CanvasSavedPlaces | Step::LongPanelWords => {}
         Step::Focus(name) => {
             for _ in 0..100 {
                 window.render_frame(cx);

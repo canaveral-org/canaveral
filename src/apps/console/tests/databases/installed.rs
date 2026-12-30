@@ -32,8 +32,16 @@ async fn sqlite_database_records_follow_creation_and_deletion(cx: &mut TestAppCo
     let created = list().pop().expect("the SQLite record was created");
     assert_eq!(created.spec.name, "fixture-db");
     shows(cx, window, "fixture-db, SQLite, Not connected");
+    let action = |cx: &mut TestAppContext, verb: &str| {
+        common::row_action(
+            cx,
+            window,
+            &format!("database-{}", created.id),
+            &format!("{verb}-{}", created.id),
+        );
+    };
 
-    common::click(cx, window, format!("connect-{}", created.id));
+    action(cx, "connect");
     common::click(cx, window, format!("service-{service}"));
     common::click(cx, window, "submit");
     let read = || {
@@ -47,7 +55,7 @@ async fn sqlite_database_records_follow_creation_and_deletion(cx: &mut TestAppCo
     assert_eq!(read().service_id, Some(service));
     shows(cx, window, "fixture-db, SQLite, Connected to fixture-web");
 
-    common::click(cx, window, format!("delete-{}", created.id));
+    action(cx, "delete");
     let deletion = dialog(cx, &shell);
     let name = cx.update(|cx| deletion.read(cx).fields()[0].clone());
     retype(cx, window, &name, "fixture-db");
@@ -56,7 +64,7 @@ async fn sqlite_database_records_follow_creation_and_deletion(cx: &mut TestAppCo
     assert_eq!(read().service_id, Some(service));
     common::click(cx, window, "cancel");
 
-    common::click(cx, window, format!("disconnect-{}", created.id));
+    action(cx, "disconnect");
     common::click(cx, window, "submit");
     assert_eq!(read().service_id, None);
     shows(cx, window, "fixture-db, SQLite, Not connected");
@@ -73,7 +81,7 @@ async fn sqlite_database_records_follow_creation_and_deletion(cx: &mut TestAppCo
         .any(|database| database.id == external && database.spec.name == "sdk-db"));
     shows(cx, window, "sdk-db, SQLite, Not connected");
 
-    common::click(cx, window, format!("delete-{}", created.id));
+    action(cx, "delete");
     let deletion = dialog(cx, &shell);
     let name = cx.update(|cx| deletion.read(cx).fields()[0].clone());
     retype(cx, window, &name, "fixture-db");

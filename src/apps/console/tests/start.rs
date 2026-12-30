@@ -55,7 +55,7 @@ async fn a_signed_in_person_starts_at_home(cx: &mut TestAppContext) {
     fixture.answer_me();
     fixture.answer_home();
     let (window, shell) = launch(cx, fixture.connection()).await;
-    assert_eq!(route(cx, &shell), Route::Home);
+    assert_eq!(route(cx, &shell), Route::Projects);
     let tree = spoken(cx, window);
     assert!(tree.contains("Open project Example Website"), "{tree}");
     // Only an operator can read these, so they are not offered.
@@ -70,7 +70,7 @@ async fn a_signed_in_person_starts_at_home(cx: &mut TestAppContext) {
     assert_eq!(back, Some(true));
     // Its key does nothing, and the others keep their places.
     press(cx, window, &["secondary-3"]);
-    assert_eq!(route(cx, &shell), Route::Home);
+    assert_eq!(route(cx, &shell), Route::Projects);
     press(cx, window, &["secondary-6"]);
     assert_eq!(route(cx, &shell), Route::Account);
 }
@@ -88,7 +88,7 @@ async fn signing_in_leads_home_once(cx: &mut TestAppContext) {
     type_into(cx, window, &account, ADA);
     type_into(cx, window, &password, "a made-up password");
     click(cx, window, "sign-in");
-    assert_eq!(route(cx, &shell), Route::Home);
+    assert_eq!(route(cx, &shell), Route::Projects);
     // The keyboard still works: the form that had the focus is gone.
     press(cx, window, &["secondary-6"]);
     assert_eq!(route(cx, &shell), Route::Account);
@@ -110,14 +110,21 @@ async fn an_operator_is_offered_the_cluster(cx: &mut TestAppContext) {
     settle(cx);
     assert_eq!(route(cx, &shell), Route::Nodes);
     let tree = spoken(cx, window);
-    for tab in ["Placement", "Installation"] {
+    for tab in ["Cluster health", "Installation"] {
         assert!(tree.contains(&format!(r#""label": "{tab}""#)), "{tree}");
     }
     fixture.answer_empty_projects();
     press(cx, window, &["secondary-2"]);
     click(cx, window, "Cluster");
     assert_eq!(route(cx, &shell), Route::Nodes);
-    for entry in ["Cluster", "Placement", "Installation"] {
+    for entry in [
+        "Cluster",
+        "Cluster health",
+        "Installation",
+        "Use",
+        "Limits",
+        "Queue",
+    ] {
         assert!(in_menu(cx, entry), "{entry}");
     }
 }
@@ -173,7 +180,7 @@ async fn the_menu_leaves_out_what_a_person_is_not_offered(cx: &mut TestAppContex
         .api
         .reply("getMe", FakeResponse::problem(401, "unauthenticated"));
     launch(cx, fixture.connection()).await;
-    let hidden = ["Cluster", "Placement", "Installation"];
+    let hidden = ["Cluster", "Cluster health", "Installation"];
     for entry in hidden {
         assert!(in_menu(cx, entry), "{entry}");
     }
@@ -181,7 +188,9 @@ async fn the_menu_leaves_out_what_a_person_is_not_offered(cx: &mut TestAppContex
     for entry in hidden {
         assert!(!in_menu(cx, entry), "{entry}");
     }
-    for entry in ["Projects", "Storage", "Services", "Account"] {
+    for entry in [
+        "Projects", "Storage", "Services", "Use", "Limits", "Queue", "Account",
+    ] {
         assert!(in_menu(cx, entry), "{entry}");
     }
 }
@@ -197,7 +206,14 @@ async fn keys_still_work_when_a_sign_in_hides_the_place_with_the_focus(cx: &mut 
     press(
         cx,
         window,
-        &["shift-tab", "shift-tab", "shift-tab", "down", "down"],
+        &[
+            "shift-tab",
+            "shift-tab",
+            "shift-tab",
+            "home",
+            "down",
+            "down",
+        ],
     );
     assert_eq!(common::focused(cx, window), "Cluster");
 
@@ -385,7 +401,7 @@ async fn where_someone_else_was_is_no_place_to_start(cx: &mut TestAppContext) {
     fixture.answer_home();
     left_at(&fixture, GRACE, "Services", DOCS);
     let (_, shell) = launch(cx, fixture.connection()).await;
-    assert_eq!(route(cx, &shell), Route::Home);
+    assert_eq!(route(cx, &shell), Route::Projects);
 }
 
 /// A project that is gone, and a file that this version cannot read.
@@ -396,7 +412,7 @@ async fn a_last_place_that_is_gone_is_a_start_at_home(cx: &mut TestAppContext) {
     fixture.answer_home();
     left_at(&fixture, ADA, "Somewhere else", GONE);
     let (_, shell) = launch(cx, fixture.connection()).await;
-    assert_eq!(route(cx, &shell), Route::Home);
+    assert_eq!(route(cx, &shell), Route::Projects);
     // The first project is chosen instead.
     settle(cx);
     assert_eq!(
@@ -417,4 +433,18 @@ async fn only_the_window_of_the_application_keeps_the_place(cx: &mut TestAppCont
     for file in ["console-place", "console-project"] {
         assert_eq!(read(&fixture, file), None);
     }
+}
+
+#[gpui_kit::test]
+async fn a_remembered_home_opens_projects(cx: &mut TestAppContext) {
+    assert_eq!(Route::kept("Home", None), Some(Route::Projects));
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    fixture.answer_home();
+    left_at(&fixture, ADA, "Home", PROJECT);
+    let (window, shell) = launch(cx, fixture.connection()).await;
+    settle(cx);
+    assert_eq!(route(cx, &shell), Route::Projects);
+    let tree = spoken(cx, window);
+    assert!(tree.contains("Open project Example Website"), "{tree}");
 }
