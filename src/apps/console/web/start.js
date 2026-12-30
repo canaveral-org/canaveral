@@ -10,14 +10,18 @@ let stopped = false;
 
 button.addEventListener('click', () => location.reload());
 
-function stop(text) {
-  if (stopped) return;
-  stopped = true;
+function say(text) {
   notice.querySelector('p').textContent = text;
   notice.setAttribute('role', 'alert');
   button.hidden = false;
   notice.hidden = false;
   button.focus();
+}
+
+function stop(text) {
+  if (stopped) return;
+  stopped = true;
+  say(text);
 }
 
 // The browser takes the graphics away after a driver fault or a long sleep, and
@@ -70,7 +74,12 @@ try {
     stop('This browser cannot draw the Console. Turn on hardware acceleration in its settings, or use another browser.');
   } else {
     const [fonts] = await Promise.all([Promise.all(FONTS.map(font)), initialize({ module_or_path: here('console_bg.wasm') })]);
+    // Graphics that never start also never answer. Slow ones still can.
+    const slow = setTimeout(() => {
+      if (!stopped) say('The graphics of this browser take long to start. Reload, or use another browser.');
+    }, 20_000);
     start(fonts, problem => {
+      clearTimeout(slow);
       if (problem) {
         console.error(problem);
         stop('This browser could not start the graphics of the Console. Reload, or use another browser.');

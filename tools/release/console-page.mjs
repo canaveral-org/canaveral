@@ -29,7 +29,9 @@ export function readPage(directory) {
   const assets = /^assets\/[0-9a-f]{16}\//.exec(paths[0])?.[0];
   const names = [...FILES.map(name => `${assets}${name}.gz`), 'index.html.gz'];
   if (paths.join() !== names.join()) throw new Error(`${directory} has no whole page of the Console: ${paths.join(', ') || 'nothing'}.`);
-  return new Map([...FILES, 'index.html'].map((name, index) => [name, readFileSync(join(directory, names[index]))]));
+  const page = new Map([...FILES, 'index.html'].map((name, index) => [name, readFileSync(join(directory, names[index]))]));
+  if (!WebAssembly.validate(gunzipSync(page.get('console_bg.wasm')))) throw new Error(`${directory} has a Console that no browser can run.`);
+  return page;
 }
 
 /** Refuses a canaverald that does not carry every file of `page`. */

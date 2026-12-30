@@ -857,6 +857,17 @@ async fn dispatch<S: Store + 'static>(
         return Err(ErrorCode::MethodNotAllowed.into());
     }
     let (mut parts, body) = req.into_parts();
+    let hide = |error: crate::ApiError| {
+        let hidden = endpoint.hides_unauthenticated() || endpoint.hides_authentication_failure();
+        if hidden && matches!(error.0, ErrorCode::Unauthenticated | ErrorCode::RateLimited) {
+            ErrorCode::NotFound.into()
+        } else {
+            error
+        }
+    };
+    auth::named_account(&state, &parts.headers, source(&parts.extensions))
+        .await
+        .map_err(hide)?;
     if matches!(endpoint, Endpoint::Watch) {
         return watch::upgrade(state, parts).await;
     }
@@ -890,15 +901,7 @@ async fn dispatch<S: Store + 'static>(
             .unknown_callers
             .require(&state, source(&parts.extensions), credentials.actor)
             .await;
-        known.map_err(|error: crate::ApiError| {
-            let hidden =
-                endpoint.hides_unauthenticated() || endpoint.hides_authentication_failure();
-            if hidden && matches!(error.0, ErrorCode::Unauthenticated | ErrorCode::RateLimited) {
-                ErrorCode::NotFound.into()
-            } else {
-                error
-            }
-        })?;
+        known.map_err(hide)?;
     }
     let Path(ids) = Path::<Ids>::from_request_parts(&mut parts, &state)
         .await

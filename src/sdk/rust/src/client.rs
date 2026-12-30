@@ -577,6 +577,8 @@ impl<R> Call<R> {
             authorization: self.client.credentials.authorization(),
             #[cfg(target_arch = "wasm32")]
             browser_session: self.client.credentials.uses_browser_session(),
+            #[cfg(target_arch = "wasm32")]
+            account: self.client.credentials.account(),
             client_device: None,
             body: self
                 .json_body()

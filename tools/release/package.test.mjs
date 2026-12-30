@@ -8,12 +8,12 @@ import test from 'node:test';
 import { pack, unpack } from './archive.mjs';
 import { EXTRA_ASSETS, RECORD, STD_NOTICES, SUMS, TARGETS, archiveName, coveredAssets, sbomName } from './assets.mjs';
 import { REGISTRY, carrying, combine, lockChecksums, parseTree } from './cargo.mjs';
-import { FILES, readPage } from './console-page.mjs';
+import { readPage } from './console-page.mjs';
 import { assemble } from './console-web.mjs';
 import { createLicenses } from './licenses.mjs';
 import { ROOT, checkPlatformFloor, checkRelease, describeBuild, elfVersionNeeds, machoMinimums, macosSignature, packageRelease, parseRecord, parseStateFormat, verifyRelease } from './package.mjs';
 import { createSbom } from './sbom.mjs';
-import { codeSignature, placeholderBinary, withCodeSignature, writePlaceholderBuild } from './test-data.mjs';
+import { codeSignature, pageFiles, placeholderBinary, withCodeSignature, writePlaceholderBuild } from './test-data.mjs';
 import { rustStdNotices, toolchainChannel } from './toolchain.mjs';
 
 const VERSION = '0.10.0-rc.1', COMMIT = 'a'.repeat(40);
@@ -58,7 +58,7 @@ function fixture(t, { version = VERSION } = {}) {
 
 /** A page of the Console with little in it. */
 function smallPage(root) {
-  assemble(join(root, 'page'), Object.fromEntries(FILES.map(name => [name, Buffer.from(name)])), 'index');
+  assemble(join(root, 'page'), pageFiles(), 'index');
   return join(root, 'page');
 }
 

@@ -22,6 +22,9 @@ use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 pub(crate) const COOKIE: &str = "cnv_session";
+/// The account that a request is meant for. The tabs of a browser share one
+/// cookie, so a page cannot know whose it is by the time a request leaves.
+const ACCOUNT: &str = "canaveral-account";
 
 pub(crate) struct Credentials {
     pub actor: Actor,
@@ -67,6 +70,29 @@ pub(crate) fn authenticate(headers: &HeaderMap) -> ApiResult<Credentials> {
         actor,
         cookie: token.is_some(),
     })
+}
+
+/// Refuses a request that names another account than the one of its session.
+pub(crate) async fn named_account<S: Store>(
+    state: &State<S>,
+    headers: &HeaderMap,
+    source: IpAddr,
+) -> ApiResult<()> {
+    let Some(named) = single_header(headers, ACCOUNT, ErrorCode::InvalidRequest)? else {
+        return Ok(());
+    };
+    let named = Uuid::parse_str(named).map_err(|_| ErrorCode::InvalidRequest)?;
+    let actor = authenticate(headers)?.actor;
+    state.unknown_callers.require(state, source, actor).await?;
+    match state.read(actor, QueryKind::Session).await {
+        Ok(Versioned {
+            value: View::Session(session),
+            ..
+        }) if session.account_id == named => Ok(()),
+        Err(error) if error.0 != ErrorCode::Forbidden => Err(error),
+        // Someone else's session, or a project key, which has no account.
+        _ => Err(ErrorCode::Unauthenticated.into()),
+    }
 }
 
 pub(crate) fn single_header<'a>(

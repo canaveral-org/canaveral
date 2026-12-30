@@ -92,6 +92,11 @@ impl Http {
                 .set("Authorization", credential)
                 .map_err(|_| send_failed())?;
         }
+        if let Some(account) = request.account {
+            headers
+                .set("Canaveral-Account", &account.to_string())
+                .map_err(|_| send_failed())?;
+        }
         for (name, value) in &request.headers {
             headers.set(name, value).map_err(|_| send_failed())?;
         }

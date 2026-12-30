@@ -3924,6 +3924,77 @@ async fn origin_checks() {
 }
 
 #[tokio::test]
+async fn a_request_that_names_an_account_is_only_for_its_session() {
+    let f = Fixture::build().await;
+    let server = f.serve().await;
+    let path = format!("/auth/sessions/{}", Uuid::new_v4());
+    let login = server
+        .request(Method::PUT, &path, &Auth::default())
+        .header("Operation-Id", Uuid::new_v4().to_string())
+        .header("Origin", &server.base)
+        .json(&json!({
+            "accountId": f.operator_account, "password": PASSWORD, "delivery": "cookie",
+        }));
+    let login = server.checked(login, Method::PUT, &path).await;
+    login.assert_status(201);
+    let cookie = login.headers["set-cookie"].to_str().unwrap();
+    let cookie = cookie.split(';').next().unwrap();
+    let own = f.operator_account.to_string();
+    let other = Uuid::new_v4().to_string();
+    let named = |method: Method, path: &str, account: &str| {
+        server
+            .request(method, path, &Auth::default())
+            .header("Cookie", cookie)
+            .header("Origin", &server.base)
+            .header("Canaveral-Account", account)
+    };
+
+    let me = "/me";
+    let read = |account: &str| server.checked(named(Method::GET, me, account), Method::GET, me);
+    read(&own).await.assert_status(200);
+    read(&other).await.code(ErrorCode::Unauthenticated);
+    read("someone").await.code(ErrorCode::InvalidRequest);
+
+    // The cookie is of someone else by now: nothing changes in their name.
+    let installation = "/installation";
+    let rename = |account: &str| {
+        let request = named(Method::PATCH, installation, account)
+            .header("Operation-Id", Uuid::new_v4().to_string())
+            .header("If-Match", "\"1\"")
+            .json(&json!({"name": "Changed"}));
+        server.checked(request, Method::PATCH, installation)
+    };
+    rename(&other).await.code(ErrorCode::Unauthenticated);
+    rename(&own).await.assert_status(200);
+
+    // Nor does a page that is out of date sign them out.
+    let current = "/auth/sessions/current";
+    let logout = |account: &str| {
+        let request = named(Method::DELETE, current, account)
+            .header("Operation-Id", Uuid::new_v4().to_string());
+        server.checked(request, Method::DELETE, current)
+    };
+    let refused = logout(&other).await;
+    assert!(!refused.headers.contains_key("set-cookie"));
+    refused.code(ErrorCode::Unauthenticated);
+    read(&own).await.assert_status(200);
+
+    // A project key belongs to no account.
+    let project = f.project_path();
+    let request = server
+        .request(Method::GET, &project, f.auth("project_key"))
+        .header("Canaveral-Account", &own);
+    server
+        .checked(request, Method::GET, &project)
+        .await
+        .code(ErrorCode::Unauthenticated);
+
+    logout(&own).await.assert_status(204);
+    read(&own).await.code(ErrorCode::Unauthenticated);
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn setup_credential_once() {
     let f = Fixture::build().await;
     let work = tempfile::tempdir().unwrap();

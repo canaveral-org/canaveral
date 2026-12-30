@@ -114,6 +114,8 @@ pub struct Credentials {
     token: Option<(CredentialKind, Secret)>,
     #[cfg(target_arch = "wasm32")]
     browser_session: bool,
+    #[cfg(target_arch = "wasm32")]
+    account: Option<Uuid>,
 }
 
 impl Credentials {
@@ -123,6 +125,8 @@ impl Credentials {
             token: None,
             #[cfg(target_arch = "wasm32")]
             browser_session: false,
+            #[cfg(target_arch = "wasm32")]
+            account: None,
         }
     }
 
@@ -133,7 +137,25 @@ impl Credentials {
         Self {
             token: None,
             browser_session: true,
+            account: None,
         }
+    }
+
+    /// [`Self::browser_session`], but only while it is of this account. The
+    /// tabs of a browser share the cookie, so another person can have signed in
+    /// since. The API then refuses each request, also one that is sent again. A
+    /// WebSocket cannot say whom it is for, so it only follows.
+    #[cfg(target_arch = "wasm32")]
+    pub fn browser_session_of(account: Uuid) -> Self {
+        Self {
+            account: Some(account),
+            ..Self::browser_session()
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn account(&self) -> Option<Uuid> {
+        self.account
     }
 
     #[cfg(target_arch = "wasm32")]

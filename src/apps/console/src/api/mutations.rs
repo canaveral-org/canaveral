@@ -125,8 +125,7 @@ impl Mutations {
 
     /// Sends a change that failed again, with the same operation ID and body.
     pub fn retry(&mut self, id: MutationId, cx: &mut Context<Self>) {
-        let current = Session::global(cx).read(cx).is_current();
-        if current && matches!(self.state(id), Some(MutationState::Failed(_))) {
+        if matches!(self.state(id), Some(MutationState::Failed(_))) {
             self.dispatch(id, cx);
         }
     }

@@ -7,8 +7,9 @@ import { gunzipSync } from 'node:zlib';
 import { FILES, checkCarried, fontsOf, readPage } from './console-page.mjs';
 import { WEB, assemble, isOpen, lockedVersion, unpackFont } from './console-web.mjs';
 import { ROOT } from './package.mjs';
+import { pageFiles } from './test-data.mjs';
 
-const page = change => Object.fromEntries(FILES.map(name => [name, Buffer.from(name === change ? 'changed' : name)]));
+const page = change => ({ ...pageFiles(), ...(change && { [change]: Buffer.from('changed') }) });
 const temporary = t => {
   const directory = mkdtempSync(join(tmpdir(), 'canaveral-console-web-test-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
@@ -75,7 +76,7 @@ test('the browser Console keeps its files in a folder named after them', t => {
   assert.match(first.assets, /^assets\/[0-9a-f]{16}$/);
   assert.equal(read('first', 'index.html'), `<script src="/${first.assets}/start.js"></script><link href="/${first.assets}/style.css">`);
   assert.deepEqual(readdirSync(join(root, 'first', first.assets)).sort(), FILES.map(name => `${name}.gz`).sort());
-  for (const name of FILES) assert.equal(read('first', `${first.assets}/${name}`), name);
+  for (const [name, bytes] of Object.entries(page())) assert.equal(read('first', `${first.assets}/${name}`), bytes.toString());
   assert.equal(assemble(join(root, 'again'), page(), index).assets, first.assets);
   assert.notEqual(assemble(join(root, 'other'), page('start.js'), index).assets, first.assets);
 
@@ -100,6 +101,8 @@ test('a daemon carries the whole browser Console or is refused', t => {
   rmSync(join(directory, 'other.gz'));
   rmSync(join(directory, assets, 'console_bg.wasm.gz'));
   assert.throws(() => readPage(directory), /no whole page of the Console/);
+  assemble(join(root, 'broken'), page('console_bg.wasm'), 'index');
+  assert.throws(() => readPage(join(root, 'broken')), /no browser can run/);
   // The build script of the daemon knows the same files.
   const script = readFileSync(join(ROOT, 'src/apps/daemon/build.rs'), 'utf8');
   const known = /const ASSETS: \[&str; \d+\] = \[([^\]]*)\]/.exec(script)[1];

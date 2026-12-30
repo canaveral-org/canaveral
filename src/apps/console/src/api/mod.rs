@@ -849,13 +849,6 @@ impl Session {
         self.state.me().map(|_| self.epoch)
     }
 
-    /// Whether this is still the sign-in to send changes with. On a computer
-    /// the credentials are those of the session itself.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn is_current(&self) -> bool {
-        true
-    }
-
     pub(crate) fn confirmed_sign_in(&self) -> Option<(Id, u64)> {
         self.confirmed_sign_in.filter(|_| !self.ending_sign_in)
     }
@@ -922,6 +915,8 @@ impl Session {
                             .is_none_or(|before| before.account.id != me.account.id)
                         {
                             this.epoch += 1;
+                            #[cfg(target_arch = "wasm32")]
+                            this.confirm_account(me.account.id);
                         }
                         let state = model::Session::SignedIn(me);
                         if this.state != state {
@@ -953,12 +948,12 @@ impl Session {
 
     fn failed(&mut self, error: &Error, cx: &mut Context<Self>) {
         let state = if expired(error) {
-            #[cfg(target_arch = "wasm32")]
-            if self.state == model::Session::Connecting {
-                self.set(model::Session::SignedOut(SignedOut::NotSignedIn), cx);
-                return;
+            // A page only learns from the API that nobody is signed in.
+            if cfg!(target_arch = "wasm32") && self.state == model::Session::Connecting {
+                model::Session::SignedOut(SignedOut::NotSignedIn)
+            } else {
+                model::Session::Expired
             }
-            model::Session::Expired
         } else {
             model::Session::ConnectionLost(errors::describe(error))
         };

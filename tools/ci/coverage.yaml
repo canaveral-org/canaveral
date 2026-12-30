@@ -10188,6 +10188,7 @@ coverage:
           - canaverald::console::tests::a_browser_gets_the_page_and_keeps_only_its_files
           - canaverald::console::tests::another_address_leads_to_the_one_that_can_sign_in
           - canaverald::console::tests::a_build_without_the_page_serves_none
+          - http::a_request_that_names_an_account_is_only_for_its_session
       - job: core/tools
         tests:
           - release::the fonts of the browser Console unpack to whole TrueType fonts

@@ -54,17 +54,14 @@ pub fn reload_after_change(name: &'static str) {
     changed.forget();
 }
 
-/// Removes everything whose name starts with `start`.
-pub fn remove_all(start: &str) {
+/// Every name that starts with `start`.
+pub fn names(start: &str) -> Vec<String> {
     let Some(storage) = storage() else {
-        return;
+        return Vec::new();
     };
-    let start = format!("{PREFIX}{start}");
-    let names: Vec<_> = (0..storage.length().unwrap_or(0))
+    (0..storage.length().unwrap_or(0))
         .filter_map(|index| storage.key(index).ok()?)
-        .filter(|name| name.starts_with(&start))
-        .collect();
-    for name in names {
-        let _ = storage.remove_item(&name);
-    }
+        .filter_map(|key| Some(key.strip_prefix(PREFIX)?.to_owned()))
+        .filter(|name| name.starts_with(start))
+        .collect()
 }

@@ -34,6 +34,9 @@ pub(crate) struct Request {
     pub authorization: Option<Zeroizing<String>>,
     #[cfg(target_arch = "wasm32")]
     pub browser_session: bool,
+    /// The only account that the browser's session may be of.
+    #[cfg(target_arch = "wasm32")]
+    pub account: Option<uuid::Uuid>,
     pub client_device: Option<Zeroizing<String>>,
     pub body: Option<Zeroizing<Vec<u8>>>,
 }
@@ -198,6 +201,8 @@ mod tests {
             authorization: None,
             #[cfg(target_arch = "wasm32")]
             browser_session: false,
+            #[cfg(target_arch = "wasm32")]
+            account: None,
             client_device: None,
             body: None,
         };
