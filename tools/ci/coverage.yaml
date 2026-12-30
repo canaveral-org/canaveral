@@ -19881,6 +19881,8 @@ coverage:
           - canaverald-bin::node_enrolment::ingress::tunnel_node::tests::connector_status_requires_a_probe_of_the_current_controller
           - canaverald::tunnel::connector::tests::occupied_metrics_port_is_reported_and_triggers_unit_cleanup
           - canaverald::tunnel::connector::tests::install_finishes_a_private_directory_left_by_an_interruption
+      - job: core/installer
+        tests:
           - canaveral_install::layout::tests::container_core_starts_after_volatile_tunnel_directories_are_created
   - capabilities:
       - feature:ingress-tunnel-private-origin

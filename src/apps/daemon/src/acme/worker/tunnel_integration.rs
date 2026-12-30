@@ -19,7 +19,10 @@ use canaveral_domain::{
     ReplicaReport, ReplicaState, Resources, SERVICE_FEATURES,
 };
 use std::{io, net::Ipv4Addr, pin::Pin};
-use tokio::net::{TcpListener, TcpStream, UnixStream};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream, UnixStream},
+};
 
 struct FixedClock(Uuid);
 
@@ -556,28 +559,18 @@ async fn leader_worker_opens_custody_and_configures_a_live_unix_origin() {
         assert_eq!(dns["name"], HOST);
         assert_eq!(dns["proxied"], true);
         let path = dir.path().join(provider_origin.filename());
-        let socket = UnixStream::connect(&path).await.unwrap();
-        let (mut client, connection) =
-            hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(socket))
-                .await
-                .unwrap();
-        let exchange = tokio::spawn(connection);
-        let response = client
-            .send_request(
-                hyper::Request::builder()
-                    .uri("/")
-                    .header("Host", HOST)
-                    .header("Connection", "close")
-                    .body(http_body_util::Empty::<hyper::body::Bytes>::new())
-                    .unwrap(),
+        let mut connection = UnixStream::connect(&path).await.unwrap();
+        connection
+            .write_all(
+                format!("GET / HTTP/1.1\r\nHost: {HOST}\r\nConnection: close\r\n\r\n").as_bytes(),
             )
             .await
             .unwrap();
-        assert_eq!(response.status(), hyper::StatusCode::OK);
-        use http_body_util::BodyExt as _;
-        let body = response.into_body().collect().await.unwrap().to_bytes();
-        assert_eq!(body.as_ref(), b"ready replica");
-        exchange.await.unwrap().unwrap();
+        let mut answer = String::new();
+        connection.read_to_string(&mut answer).await.unwrap();
+        let (head, body) = answer.split_once("\r\n\r\n").expect("an HTTP response");
+        assert!(head.starts_with("HTTP/1.1 200 "), "{head:?}");
+        assert_eq!(body, "ready replica");
 
         assert_eq!(
             write(
