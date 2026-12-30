@@ -17,7 +17,7 @@ controls=${CVL_CONTROL_NODES:-3}
 hosts=${CVL_HOST_NODES:-3}
 [[ $controls =~ ^[1-3]$ && $hosts =~ ^[0-3]$ ]] || exit 2
 if [[ $group_script == "$here/groups.sh" ]]; then
-  case "$choice" in [A-H]|guests) ;; *) exit 2 ;; esac
+  case "$choice" in [A-I]|guests) ;; *) exit 2 ;; esac
 else
   [[ $choice =~ ^[a-z][a-z-]*$ ]] || exit 2
 fi
@@ -73,7 +73,8 @@ cleanup() {
       guest=$scratch/n$slot
       [[ -d $guest ]] || continue
       alive=false
-      if [[ -n ${vms[slot]:-} ]] && kill -0 "${vms[slot]}" 2>/dev/null; then alive=true; fi
+      # A guest that lost its power runs in another process since.
+      if [[ -s $guest/qemu.pid ]] && kill -0 "$(cat "$guest/qemu.pid")" 2>/dev/null; then alive=true; fi
       step=not-started
       if [[ -s $guest/step ]]; then step=$(cat "$guest/step"); fi
       printf 'guest=%s.%d step=%s qemu_alive=%s\n' "$subnet" "$((slot+10))" "$step" "$alive" >&2
@@ -186,10 +187,15 @@ export CVL_REGISTRY=$scratch/registry
 export CVL_IMAGE
 CVL_IMAGE=$(bash "$here/registry.sh" "$CVL_REGISTRY")
 for key in ca authority registry; do bash "$CVL_MASK" <"$CVL_REGISTRY/$key.key"; done
+# The first certificate is short, so group F also sees a forced renewal. An
+# order needs every host of the hostname, and group I switches one of them off,
+# so its certificate has to outlast the outage.
+leaf_seconds=150
+[[ $choice != I ]] || leaf_seconds=3600
 # The fixture also binds DNS on port 53. Keep its process unprivileged.
 cp -- "$(command -v node)" "$scratch/fixture-node"
 sudo -n setcap cap_net_bind_service=ep "$scratch/fixture-node"
-"$scratch/fixture-node" "$here/../https/outside.mjs" "$CVL_REGISTRY" "$subnet.1" "$registry" >"$scratch/registry.log" 2>&1 &
+"$scratch/fixture-node" "$here/../https/outside.mjs" "$CVL_REGISTRY" "$subnet.1" "$registry" "$leaf_seconds" >"$scratch/registry.log" 2>&1 &
 pids+=("$!")
 for attempt in {1..20}; do
   if curl --silent --fail --max-time 2 --cacert "$CVL_REGISTRY/ca.pem" \
@@ -205,7 +211,7 @@ case "$choice" in A|G|H) CVL_HOST_CPUS=2 ;; esac
 cache=unsafe
 # Keep the production guest flush semantics in data, node-loss and upgrade
 # rehearsals. In G, power.sh kills QEMU while the runner stays up.
-case "$choice" in B|G|H) cache=writeback ;; esac
+case "$choice" in B|G|H|I) cache=writeback ;; esac
 slot=0
 for address in $CVL_NODES; do
   slot=$((slot + 1))

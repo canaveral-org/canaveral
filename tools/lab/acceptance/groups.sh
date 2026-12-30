@@ -6,7 +6,7 @@ set -Eeuo pipefail
 umask 077
 : "${CVL_TEST_TMP:?}" "${CVL_RESULTS:?}" "${CVL_NODES:?}" "${CVL_IMAGE:?}" "${CVL_SSH:?}" "${CVL_SESSION:?}" "${CVL_CLI:?}" "${CVL_PORT:?}"
 group=$1
-case "$group" in [A-H]) ;; *) exit 2 ;; esac
+case "$group" in [A-I]) ;; *) exit 2 ;; esac
 scratch=$(mktemp -d "$CVL_TEST_TMP/scenario-$group.XXXXXXXX")
 org=$(cat "$CVL_TEST_TMP/org")
 status=0
@@ -460,7 +460,7 @@ scan_api() {
   [[ $result == 1 ]] || return 1
   printf 'api_reads=6 positive_controls=1 secret_matches=0'
 }
-if [[ $group == [D-H] ]]; then
+if [[ $group == [D-I] ]]; then
   # shellcheck source=/dev/null
   source "$here/group-$group.sh"
   scenario
