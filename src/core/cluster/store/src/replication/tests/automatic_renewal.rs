@@ -134,8 +134,9 @@ async fn renewal_witness_survives_reopen_but_does_not_follow_a_file_copy() {
 #[tokio::test(start_paused = true)]
 async fn renewal_witnesses_survive_removing_or_replacing_a_dead_voter() {
     for replace in [false, true] {
+        let count = if replace { 4 } else { 3 };
         let group =
-            Group::start_config(9620 + u64::from(replace), 4, 3, GateMode::Test, true).await;
+            Group::start_config(9620 + u64::from(replace), count, 3, GateMode::Test, true).await;
         automatic(&group);
         assert!(ready(group.node(0)).await.unwrap());
         cut(&group, 2, true);
