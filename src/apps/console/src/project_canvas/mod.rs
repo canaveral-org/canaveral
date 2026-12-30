@@ -18,6 +18,7 @@ pub mod map;
 pub mod outline;
 mod places;
 mod presentation;
+mod progress;
 pub mod provider;
 pub(crate) mod removals;
 pub mod screen;

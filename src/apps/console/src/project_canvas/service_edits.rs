@@ -5,14 +5,17 @@ use std::collections::BTreeSet;
 use canaveral_sdk::types::Id;
 use serde_json::{json, Value};
 
-use super::service_links::LinkSetting;
+use super::{progress::Confirmation, service_links::LinkSetting};
 
 #[derive(Clone)]
 pub(crate) struct ServiceEdit {
     pub place: (Id, Id, Id),
     fields: Vec<Field>,
     pub(super) link: Option<LinkSetting>,
-    pub(super) missing_value: bool,
+    missing_value: bool,
+    missing_fields: BTreeSet<String>,
+    reverted: BTreeSet<String>,
+    link_reverted: bool,
 }
 
 #[derive(Clone)]
@@ -31,6 +34,9 @@ impl ServiceEdit {
             fields,
             link: None,
             missing_value: false,
+            missing_fields: BTreeSet::new(),
+            reverted: BTreeSet::new(),
+            link_reverted: false,
         }
     }
 
@@ -40,11 +46,36 @@ impl ServiceEdit {
             fields: Vec::new(),
             link: Some(link),
             missing_value: false,
+            missing_fields: BTreeSet::new(),
+            reverted: BTreeSet::new(),
+            link_reverted: false,
         }
     }
 
     pub(super) fn is_empty(&self) -> bool {
-        self.fields.is_empty() && self.link.is_none() && !self.missing_value
+        self.fields.is_empty() && self.link.is_none() && !self.incomplete()
+    }
+
+    pub(super) fn incomplete(&self) -> bool {
+        self.missing_value || !self.missing_fields.is_empty()
+    }
+
+    pub(super) fn missing_reason(&self) -> Option<String> {
+        if !self.incomplete() {
+            return None;
+        }
+        let names: Vec<_> = self
+            .missing_fields
+            .iter()
+            .filter_map(|path| variable_path(path))
+            .map(|(container, name)| format!("{name} in {container}"))
+            .collect();
+        let need = super::text::VALUE_NOT_KEPT;
+        Some(if names.is_empty() {
+            need.into()
+        } else {
+            format!("{}: {need}", names.join(", "))
+        })
     }
 
     pub(super) fn changes_workload(&self) -> bool {
@@ -69,7 +100,7 @@ impl ServiceEdit {
     }
 
     pub(super) fn same(&self, spec: &Value) -> bool {
-        !self.missing_value
+        !self.incomplete()
             && self.link.as_ref().map_or_else(
                 || {
                     self.fields
@@ -83,12 +114,27 @@ impl ServiceEdit {
     pub(super) fn conflicts(&self, spec: &Value) -> bool {
         self.link.as_ref().map_or_else(
             || {
-                self.fields.iter().any(|field| {
-                    !field.matches(spec, &field.before) && !field.matches(spec, &field.value)
-                })
+                self.fields
+                    .iter()
+                    .any(|field| self.field_conflicts(field, spec))
             },
-            |link| link.conflicts(spec),
+            |link| self.link_reverted || link.conflicts(spec),
         )
+    }
+
+    fn field_conflicts(&self, field: &Field, spec: &Value) -> bool {
+        field.conflicts(spec)
+            || (self.reverted.contains(&field.path) && !field.matches(spec, &field.value))
+    }
+
+    pub(super) fn confirm_was_undone(&mut self, spec: &Value) {
+        self.reverted = self
+            .fields
+            .iter()
+            .filter(|field| !field.matches(spec, &field.value))
+            .map(|field| field.path.clone())
+            .collect();
+        self.link_reverted = self.link.as_ref().is_some_and(|link| !link.same(spec));
     }
 
     pub(super) fn review_conflicts(&self, spec: &Value) -> Vec<(Option<String>, String)> {
@@ -105,7 +151,7 @@ impl ServiceEdit {
         }
         self.fields
             .iter()
-            .filter(|field| field.conflicts(spec))
+            .filter(|field| self.field_conflicts(field, spec))
             .map(|field| {
                 let current = field.current(spec);
                 let field_name = field.path.rsplit('/').next().unwrap_or_default();
@@ -150,21 +196,25 @@ impl ServiceEdit {
     pub(super) fn keep_mine(&mut self, spec: &Value, chosen: Option<&str>) {
         if let Some(link) = &mut self.link {
             link.keep_mine(spec);
+            self.link_reverted = false;
         }
         for field in &mut self.fields {
-            if chosen == Some(field.path.as_str()) && field.conflicts(spec) {
+            if chosen == Some(field.path.as_str()) {
+                self.reverted.remove(&field.path);
                 field.before = field.current(spec).cloned();
             }
         }
     }
 
-    pub(super) fn take_theirs(&mut self, spec: &Value, chosen: Option<&str>) {
-        self.fields
-            .retain(|field| chosen != Some(field.path.as_str()) || !field.conflicts(spec));
+    pub(super) fn take_theirs(&mut self, chosen: Option<&str>) {
+        if let Some(chosen) = chosen {
+            self.reverted.remove(chosen);
+            self.fields.retain(|field| field.path != chosen);
+        }
     }
 
     pub(super) fn apply(&self, spec: &mut Value) -> Option<()> {
-        if self.missing_value {
+        if self.incomplete() {
             return None;
         }
         if let Some(link) = &self.link {
@@ -195,23 +245,33 @@ impl ServiceEdit {
                 ));
             }
         }
+        let mut missing = self.missing_value || self.link.is_some();
+        let mut named = self.missing_fields.clone();
         let fields: Vec<_> = self
             .fields
             .iter()
-            .filter(|field| field.safe_to_keep())
-            .map(
-                |field| json!({ "path": field.path, "before": field.before, "value": field.value }),
-            )
+            .filter_map(|field| {
+                if field.safe_to_keep() {
+                    Some(
+                        json!({ "path": field.path, "before": field.before, "value": field.value }),
+                    )
+                } else {
+                    if field.variable().is_some() {
+                        named.insert(field.path.clone());
+                    } else {
+                        missing = true;
+                    }
+                    None
+                }
+            })
             .collect();
-        let missing =
-            self.missing_value || self.link.is_some() || fields.len() != self.fields.len();
-        (!fields.is_empty() || missing).then(|| {
+        (!fields.is_empty() || missing || !named.is_empty()).then(|| {
             format!(
                 "service-edit {}\n",
                 json!({
                     "organisation": organisation, "project": project, "service": service,
                     "fields": fields,
-                    "byName": true, "missingValue": missing,
+                    "byName": true, "missingValue": missing, "missingFields": named,
                 })
             )
         })
@@ -246,12 +306,34 @@ impl ServiceEdit {
                 safe.then_some(field)
             })
             .collect();
-        (!fields.is_empty() || missing_value).then_some(Self {
+        let missing_fields: BTreeSet<_> = value["missingFields"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter(|path| variable_path(path).is_some())
+            .map(str::to_owned)
+            .collect();
+        (!fields.is_empty() || missing_value || !missing_fields.is_empty()).then_some(Self {
             place,
             fields,
             link: None,
             missing_value,
+            missing_fields,
+            reverted: BTreeSet::new(),
+            link_reverted: false,
         })
+    }
+
+    pub(super) fn recover_with(&mut self, next: &mut Self) {
+        next.fields.retain(|field| {
+            if self.missing_fields.remove(&field.path) {
+                self.fields.push(field.clone());
+                false
+            } else {
+                true
+            }
+        });
     }
 
     /// Later forms decide a field again without editing the other waiting fields.
@@ -264,6 +346,19 @@ impl ServiceEdit {
         {
             before.link = None;
         }
+        before.missing_fields.retain(|name| {
+            !self.fields.iter().any(|field| field.path == *name)
+                && !self.link.as_ref().is_some_and(|link| {
+                    variable_path(name).is_some_and(|(container, variable)| {
+                        container == link.container && variable == link.variable
+                    })
+                })
+        });
+        // A pre-name record with no saved fields has no content that can
+        // accidentally deploy when a replacement variable edit arrives.
+        if before.missing_value && before.fields.is_empty() && self.describes_variables() {
+            before.missing_value = false;
+        }
         before
             .fields
             .retain(|earlier| !self.fields.iter().any(|later| later.path == earlier.path));
@@ -272,6 +367,14 @@ impl ServiceEdit {
 
 impl Field {
     fn safe_to_keep(&self) -> bool {
+        if self.variable().is_some_and(|(_, name)| {
+            self.before
+                .iter()
+                .chain(&self.value)
+                .any(|value| is_sensitive(&name, variable_value(value)))
+        }) {
+            return false;
+        }
         let Some(tail) = self.path.strip_prefix("/workload/config/") else {
             return false;
         };
@@ -351,15 +454,17 @@ impl Field {
     }
 
     fn variable(&self) -> Option<(String, String)> {
-        let (container, variable) = self
-            .path
-            .strip_prefix(CONTAINERS)?
-            .split_once("/environment/")?;
-        Some((unescape(container), unescape(variable)))
+        variable_path(&self.path)
     }
 }
 
 const CONTAINERS: &str = "/workload/config/containers/";
+
+fn variable_path(path: &str) -> Option<(String, String)> {
+    let (container, variable) = path.strip_prefix(CONTAINERS)?.split_once("/environment/")?;
+    (!container.is_empty() && !variable.is_empty() && !variable.contains('/'))
+        .then(|| (unescape(container), unescape(variable)))
+}
 
 fn unescape(part: &str) -> String {
     part.replace("~1", "/").replace("~0", "~")
@@ -374,28 +479,37 @@ fn variable_value(variable: &Value) -> Option<&str> {
 }
 
 fn is_sensitive(name: &str, value: Option<&str>) -> bool {
-    let name = name.to_ascii_lowercase();
-    [
+    const WORDS: &[&str] = &[
         "secret",
         "pass",
+        "pwd",
+        "private",
+        "pin",
         "token",
         "key",
         "auth",
         "credential",
         "cookie",
         "dsn",
-    ]
-    .iter()
-    .any(|part| name.contains(part))
+    ];
+    const PREFIXES: &[&str] = &["sk-", "ghp_", "github_pat_", "eyj", "akia", "asia", "xox"];
+    let name = name.to_ascii_lowercase();
+    WORDS.iter().any(|part| name.contains(part))
         || value.is_some_and(|value| {
             let lower = value.to_ascii_lowercase();
-            value.len() > 32
+            let random_key = value.len() >= 20
+                && value
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
+                && value.bytes().any(|byte| byte.is_ascii_digit())
+                && value.bytes().any(|byte| byte.is_ascii_uppercase())
+                && value.bytes().any(|byte| byte.is_ascii_lowercase());
+            random_key
+                || value.len() > 32
                 || value.contains(['@', '=', '\n', '\r'])
                 || lower.contains("bearer ")
                 || lower.contains("://")
-                || ["sk-", "ghp_", "github_pat_", "eyj"]
-                    .iter()
-                    .any(|prefix| lower.starts_with(prefix))
+                || PREFIXES.iter().any(|prefix| lower.starts_with(prefix))
         })
 }
 
@@ -460,7 +574,7 @@ fn difference(path: &str, before: Option<&Value>, value: Option<&Value>, fields:
 pub(super) enum EditState {
     Draft,
     Sent,
-    Reading,
+    Reading(Confirmation),
     Failed(String),
     Conflict,
 }
@@ -471,8 +585,15 @@ pub(super) struct EditDraft {
 }
 
 impl EditDraft {
+    pub fn ready(&self) -> bool {
+        !self.edit.incomplete()
+            && (matches!(self.state, EditState::Draft | EditState::Failed(_))
+                || matches!(self.state, EditState::Reading(read) if read.expired))
+    }
+
     pub fn busy(&self) -> bool {
-        matches!(self.state, EditState::Sent | EditState::Reading)
+        matches!(self.state, EditState::Sent)
+            || matches!(self.state, EditState::Reading(read) if !read.expired)
     }
 }
 
@@ -495,12 +616,12 @@ mod tests {
             json!("waiting-value");
         let edit = ServiceEdit::new((id, id, id), &before, &wanted);
         let written = edit.written().unwrap();
-        assert!(!written.contains("KEY"));
+        assert!(written.contains("/environment/KEY"));
         assert!(!written.contains("original-value"));
         assert!(!written.contains("waiting-value"));
         let restored = ServiceEdit::read(written.trim_end()).unwrap();
         let mut applied = before.clone();
-        assert!(restored.missing_value);
+        assert!(restored.incomplete());
         assert!(restored.apply(&mut applied).is_none());
         assert_eq!(applied, before);
         assert_eq!(restored.written(), Some(written));
@@ -613,10 +734,10 @@ mod tests {
                 ("ADDRESS", "new")
             ])
         );
-        edit.take_theirs(&theirs, region.0.as_deref());
+        edit.take_theirs(region.0.as_deref());
         assert!(edit.conflicts(&theirs));
         for (path, _) in &conflicts {
-            edit.take_theirs(&theirs, path.as_deref());
+            edit.take_theirs(path.as_deref());
         }
         let mut sent = theirs;
         edit.apply(&mut sent).unwrap();
@@ -641,7 +762,7 @@ mod tests {
             "fields": [{ "path": "/workload/config/containers/0/resources/cpuMillicores", "before": 100, "value": 500 }],
         });
         let restored = ServiceEdit::read(&format!("service-edit {record}")).unwrap();
-        assert!(restored.missing_value);
+        assert!(restored.incomplete());
         assert!(restored.apply(&mut spec(&[])).is_none());
     }
 }

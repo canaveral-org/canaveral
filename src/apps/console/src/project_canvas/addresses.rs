@@ -8,7 +8,9 @@ use canaveral_sdk::types::{
 use gpui_kit::{Context, Window};
 
 use super::{
+    applying::Send,
     map::{Line, Thing},
+    progress::{Confirmation, Observation},
     screen::ProjectCanvas,
     text,
 };
@@ -61,8 +63,8 @@ impl AddressLink {
 
 pub(super) enum State {
     Draft,
-    Sent(MutationId),
-    Reading,
+    Sent(MutationId, u64),
+    Reading(Confirmation),
     Failed(String),
     Conflict(Backend),
 }
@@ -74,7 +76,8 @@ pub(super) struct Draft {
 
 impl Draft {
     pub fn busy(&self) -> bool {
-        matches!(self.state, State::Sent(_) | State::Reading)
+        matches!(self.state, State::Sent(..))
+            || matches!(self.state, State::Reading(read) if !read.expired)
     }
 }
 
@@ -228,7 +231,7 @@ impl ProjectCanvas {
             .waiting
             .addresses
             .get(&address)
-            .filter(|draft| !draft.busy())
+            .filter(|draft| !matches!(draft.state, State::Sent(..)))
         else {
             return;
         };
@@ -262,24 +265,44 @@ impl ProjectCanvas {
         let backends: BTreeMap<_, _> = things
             .routes
             .iter()
-            .map(|route| (route.id, route.spec.workload.config.backend.clone()))
+            .map(|route| {
+                (
+                    route.id,
+                    (route.version, route.spec.workload.config.backend.clone()),
+                )
+            })
             .collect();
+        let mut conflicts = Vec::new();
         self.waiting.addresses.retain(|address, draft| {
-            if matches!(draft.state, State::Sent(_)) {
+            if matches!(draft.state, State::Sent(..)) {
                 return true;
             }
-            let Some(current) = backends.get(address) else {
+            let Some((version, current)) = backends.get(address) else {
                 draft.state = State::Failed(text::NOTHING_TO_CHANGE.into());
                 return true;
             };
-            if *current == draft.link.wanted() {
+            let wanted = *current == draft.link.wanted();
+            if let State::Reading(read) = draft.state {
+                match read.receipt.observe(Some(*version), wanted) {
+                    Observation::Wait => return true,
+                    Observation::Seen => return false,
+                    Observation::Conflict => conflicts.push(*address),
+                    Observation::Dropped => unreachable!("the address is known"),
+                }
+                draft.state = State::Conflict(current.clone());
+                return true;
+            }
+            if wanted {
                 return false;
             }
-            if *current != draft.link.before && !draft.busy() {
+            if *current != draft.link.before {
                 draft.state = State::Conflict(current.clone());
             }
             true
         });
+        for address in conflicts {
+            self.release_failed(Thing::Route(address), text::DRAFT_CONFLICT, cx);
+        }
         let lines: Vec<_> = self
             .waiting
             .addresses
@@ -300,15 +323,23 @@ impl ProjectCanvas {
             .addresses
             .values()
             .filter(|draft| {
-                matches!(draft.state, State::Draft | State::Failed(_))
+                (matches!(draft.state, State::Draft | State::Failed(_))
+                    || matches!(draft.state, State::Reading(read) if read.expired))
                     && !self.removing(Thing::Route(draft.link.address))
                     && !self.removing(Thing::Service(draft.link.destination().0))
             })
             .map(|draft| draft.link.clone())
             .collect();
         for link in links {
+            if !self.start_request(Send::Address(link.address)) {
+                continue;
+            }
+            let before = self.address(link.address).map_or(0, |route| route.version);
             let state = match self.send_address_link(&link, cx) {
-                Ok(id) => State::Sent(id),
+                Ok(id) => {
+                    self.track_receipt(id, Thing::Route(link.address), before, false, cx);
+                    State::Sent(id, before)
+                }
                 Err(why) => {
                     self.release_failed(Thing::Route(link.address), &why.what, cx);
                     State::Failed(why.what.to_string())
@@ -358,8 +389,9 @@ impl ProjectCanvas {
         let mut changed = false;
         let mut uncertain = false;
         let mut failed = Vec::new();
+        let active = self.during_deploy();
         for draft in self.waiting.addresses.values_mut() {
-            let State::Sent(id) = draft.state else {
+            let State::Sent(id, before) = draft.state else {
                 continue;
             };
             draft.state = match mutations.read(cx).state(id) {
@@ -371,11 +403,23 @@ impl ProjectCanvas {
                 Some(MutationState::Failed(error)) => {
                     State::Failed(errors::describe_change(error).what.to_string())
                 }
-                _ => State::Reading,
+                outcome => {
+                    let written = match outcome {
+                        Some(MutationState::Done(answer)) => answer["version"].as_u64(),
+                        _ => None,
+                    }
+                    .unwrap_or_else(|| before.saturating_add(1));
+                    self.waiting
+                        .own_versions
+                        .insert(Thing::Route(draft.link.address), (before, written));
+                    State::Reading(Confirmation::new(written, active))
+                }
             };
             if let State::Failed(why) = &draft.state {
                 failed.push((draft.link.address, why.clone()));
             }
+            let result = mutations.read(cx).state(id).cloned();
+            super::progress::arrived(id, result.as_ref(), cx);
             mutations.update(cx, |mutations, _| mutations.forget(id));
             changed = true;
         }

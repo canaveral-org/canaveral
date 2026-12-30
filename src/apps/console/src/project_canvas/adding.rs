@@ -140,13 +140,22 @@ impl Adding {
         planned.filter_map(move |(id, planned)| waits(planned).then_some(*id))
     }
 
-    pub fn is_sending(&self) -> bool {
-        let mut planned = self.planned.values();
-        planned.any(|planned| planned.stage == Stage::Sending)
+    pub fn expire(&mut self, cx: &mut App) {
+        let made: Vec<_> = self
+            .planned
+            .iter()
+            .filter_map(|(&id, one)| one.stage.is_made().then_some(id))
+            .collect();
+        for id in made {
+            self.lose(id, false, cx);
+        }
     }
 
-    pub fn awaiting(&self) -> bool {
-        self.planned.values().any(|planned| planned.stage.is_made())
+    pub fn awaiting(&self) -> Option<Id> {
+        self.planned
+            .iter()
+            .find(|(_, planned)| planned.stage.is_made())
+            .map(|(&id, _)| id)
     }
 
     /// The blocks that are on the canvas and not in the project.

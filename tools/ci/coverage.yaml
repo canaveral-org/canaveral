@@ -21085,6 +21085,21 @@ coverage:
           - project_canvas::deploy::after_a_partial_failure_only_the_named_failed_change_is_left_to_deploy
           - project_canvas::deploy::a_disappeared_service_keeps_its_name_in_the_waiting_reason
           - project_canvas::deploy::a_secret_waits_for_every_reader_even_if_another_is_removed
+          - canaveral_console::project_canvas::progress::tests::seeded_deploys_reach_a_state_that_can_be_left
+          - project_canvas::deploy::a_three_service_cycle_is_removed_in_one_deploy
+          - project_canvas::deploy::a_refusal_in_a_cycle_leaves_only_the_named_refused_removal
+          - project_canvas::deploy::a_late_volume_release_uses_the_reported_version
+          - project_canvas::deploy::a_read_after_the_deadline_can_still_reveal_an_undone_binding
+          - project_canvas::deploy::a_service_and_its_volume_are_removed_in_one_deploy
+          - project_canvas::deploy::a_late_volume_with_an_unrelated_change_stays_in_conflict
+          - project_canvas::deploy::a_volume_can_be_taken_back_after_the_machine_wait_expires
+          - project_canvas::deploy::the_same_database_binding_can_be_restored_by_someone_else
+          - project_canvas::deploy::a_different_database_binding_can_arrive_before_the_read
+          - project_canvas::deploy::an_undone_variable_is_a_conflict_before_its_target_can_be_removed
+          - project_canvas::deploy::an_address_reset_before_the_read_can_be_taken_back
+          - project_canvas::deploy::our_own_removal_clears_the_drafts_of_that_service
+          - project_canvas::deploy::filling_the_missing_named_variable_replaces_the_incomplete_draft
+          - project_canvas::deploy::an_edit_already_on_its_way_rebases_our_own_removal_even_after_a_new_canvas
           - project_canvas::deploy::a_volume_waits_for_its_mount_to_be_confirmed_gone
           - project_canvas::deploy::all_canvas_details_share_the_same_width_at_the_normal_window_size
           - project_canvas::deploy::disconnect_releases_the_database_and_carries_its_version

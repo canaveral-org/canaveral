@@ -257,7 +257,7 @@ pub(crate) fn viewport(
 pub(crate) fn changes(
     title: SharedString,
     (details, review, deploy): (&'static str, &'static str, &'static str),
-    ready: bool,
+    (ready, wrap_title): (bool, bool),
     on_details: OnSelect,
     on_deploy: OnSelect,
     cx: &App,
@@ -272,6 +272,7 @@ pub(crate) fn changes(
         .w(measure::CANVAS_CHANGE_BAR)
         .max_w_full()
         .min_h(measure::CONTROL_LARGE)
+        .when(wrap_title, |bar| bar.py(measure::XS))
         .pl(measure::canvas_change_inset(super::text_size::scale(cx)))
         .pr(measure::scaled(6.))
         .gap(measure::SM)
@@ -293,9 +294,19 @@ pub(crate) fn changes(
                         .id("canvas-change-icon")
                         .test_support()
                         .size(measure::ICON)
+                        .flex_none()
                         .text_color(hsla(palette(cx).change)),
                 )
-                .child(div().truncate().child(title)),
+                .child(
+                    div()
+                        .id("canvas-changes-title")
+                        .test_support()
+                        .when(wrap_title, |title| {
+                            title.min_w_0().flex_1().whitespace_normal()
+                        })
+                        .when(!wrap_title, |title| title.truncate())
+                        .child(title),
+                ),
         )
         .child(
             super::button::button_kind("review", ButtonKind::Usual)

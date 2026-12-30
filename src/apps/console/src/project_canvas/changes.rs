@@ -162,6 +162,7 @@ impl Changes {
         self.0.len()
     }
 
+    #[cfg(test)]
     pub fn is_sending(&self) -> bool {
         self.0.values().any(|(_, stage)| *stage == Stage::Sending)
     }
@@ -272,6 +273,7 @@ impl Changes {
     }
 
     /// The edit of this service happened. Answers which lines changed.
+    #[cfg(test)]
     pub fn applied(&mut self, service: Id) -> Vec<Ends> {
         let done = self.sent(service);
         for line in &done {

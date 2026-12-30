@@ -3,10 +3,13 @@ use super::*;
 use canaveral_console::canvas::CanvasEvent;
 use std::sync::{Arc, Mutex};
 
+type AfterWrite = (&'static str, fn(&mut Shop));
+
 #[derive(Default)]
 struct World {
     shop: Shop,
     fail: Vec<(&'static str, u16, &'static str)>,
+    after: Vec<AfterWrite>,
 }
 type Shared = Arc<Mutex<World>>;
 
@@ -30,6 +33,7 @@ fn serve(fixture: &Fixture, shop: &Shop) -> Shared {
     let world: Shared = Arc::new(Mutex::new(World {
         shop: shop.clone(),
         fail: vec![],
+        after: vec![],
     }));
     macro_rules! read {
         ($op:literal, $f:ident) => {{
@@ -69,6 +73,9 @@ fn serve(fixture: &Fixture, shop: &Shop) -> Shared {
         .api
         .reply_by("getHostname", |_| FakeResponse::problem(404, "not_found"));
     fixture.api.reply_by("listProjectMembers", |_| admin());
+    fixture.api.reply_by("listShownApps", |_| {
+        FakeResponse::new(200, common::no_apps(&["Ada Example"]))
+    });
     fixture
         .api
         .reply_by("getProject", |_| FakeResponse::new(200, project()));
@@ -133,7 +140,12 @@ fn serve(fixture: &Fixture, shop: &Shop) -> Shared {
             } else {
                 list[at]["spec"] = r.body["spec"].clone();
             }
-            FakeResponse::new(200, list[at].clone())
+            let result = list[at].clone();
+            if let Some(at) = w.after.iter().position(|(name, _)| *name == op) {
+                let (_, after) = w.after.remove(at);
+                after(&mut w.shop);
+            }
+            FakeResponse::new(200, result)
         });
     }
     world
@@ -449,6 +461,16 @@ async fn after_a_partial_failure_only_the_named_failed_change_is_left_to_deploy(
         "{bar}"
     );
     assert!(bar.contains("Deploy again"), "{bar}");
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let title = window.find("canvas-changes-title").bounds();
+        let details = window.find("review").bounds();
+        assert!(
+            title.right() < details.left(),
+            "{title:?} overlaps {details:?}"
+        );
+    })
+    .unwrap();
     click(cx, window, "review");
     let review = spoken(cx, window);
     assert!(
@@ -623,4 +645,506 @@ async fn a_secret_waits_for_every_reader_even_if_another_is_removed(cx: &mut Tes
     );
     let text = spoken(cx, window);
     assert!(text.contains("database-password stays:"), "{text}");
+}
+
+fn waiting_text(cx: &mut TestAppContext, window: AnyWindowHandle) -> String {
+    common::said_aloud(cx, window).join(" ")
+}
+
+fn circular_shop(names: &[&'static str]) -> Shop {
+    let mut shop = Shop::new(0);
+    for name in names {
+        shop.service(name, 1);
+    }
+    for (index, service) in shop.services.iter_mut().enumerate() {
+        let host = format!("{}.cvl", names[(index + 1) % names.len()]);
+        service["spec"]["workload"]["config"]["containers"][0]["environment"] =
+            json!([{ "name": "PEER", "value": host }]);
+    }
+    shop
+}
+
+#[gpui_kit::test]
+async fn a_three_service_cycle_is_removed_in_one_deploy(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let names = ["web", "api", "mailer"];
+    let shop = circular_shop(&names);
+    let world = serve(&fixture, &shop);
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    for (index, name) in names.into_iter().enumerate() {
+        remove(
+            cx,
+            &fixture,
+            window,
+            &screen,
+            service_in(&shop, index),
+            name,
+        );
+    }
+    deploy_bar(cx, window);
+    settle(cx);
+    assert_eq!(
+        operations(&fixture),
+        ["deleteService", "deleteService", "deleteService"]
+    );
+    assert!(world.lock().unwrap().shop.services.is_empty());
+    assert!(!waiting_text(cx, window).contains("not applied yet"));
+}
+
+#[gpui_kit::test]
+async fn a_refusal_in_a_cycle_leaves_only_the_named_refused_removal(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let names = ["web", "api"];
+    let shop = circular_shop(&names);
+    let world = serve(&fixture, &shop);
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    for (index, name) in names.into_iter().enumerate() {
+        remove(
+            cx,
+            &fixture,
+            window,
+            &screen,
+            service_in(&shop, index),
+            name,
+        );
+    }
+    world.lock().unwrap().fail = vec![("deleteService", 409, "permanent_busy")];
+    deploy_bar(cx, window);
+    settle(cx);
+    assert_eq!(operations(&fixture), ["deleteService", "deleteService"]);
+    let kept = world.lock().unwrap().shop.services[0]["spec"]["name"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let bar = waiting_text(cx, window);
+    assert!(bar.contains("1 of 2 changes are applied."), "{bar}");
+    assert!(bar.contains(&format!("{kept}:")), "{bar}");
+}
+
+async fn late_volume(cx: &mut TestAppContext, with_service: bool, unrelated_change: bool) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(3);
+    shop.routes.clear();
+    let volume = Thing::Volume(parsed(shop.volumes[0]["id"].as_str().unwrap()));
+    let name = shop.volumes[0]["spec"]["name"].as_str().unwrap().to_owned();
+    let world = serve(&fixture, &shop);
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    select(cx, &fixture, window, &screen, volume);
+    press(cx, window, &["l", "delete"]);
+    if with_service {
+        remove(cx, &fixture, window, &screen, web(), "web");
+    }
+    choose(cx, window, &screen, volume);
+    click(cx, window, "remove");
+    type_name_to_remove(cx, window, &name);
+    click(cx, window, "submit");
+    deploy_bar(cx, window);
+    settle(cx);
+    let first = if with_service {
+        "deleteService"
+    } else {
+        "editService"
+    };
+    assert_eq!(operations(&fixture), [first]);
+    let bar = waiting_text(cx, window);
+    assert!(
+        bar.contains(&format!("Waiting until the machine lets go of {name}.")),
+        "{bar}"
+    );
+    {
+        let mut world = world.lock().unwrap();
+        let volume = &mut world.shop.volumes[0];
+        volume["observed"]["attached"] = json!(false);
+        volume["version"] = json!(2);
+        if unrelated_change {
+            volume["spec"]["name"] = json!("renamed-by-someone-else");
+        }
+    }
+    read_project(cx, &screen);
+    if unrelated_change {
+        assert_eq!(operations(&fixture), [first]);
+        let bar = waiting_text(cx, window);
+        assert!(bar.contains("Someone else changed this"), "{bar}");
+        assert!(!bar.contains("Waiting until the machine"), "{bar}");
+    } else {
+        assert_eq!(operations(&fixture), [first, "deleteVolume"]);
+        assert_eq!(writes(&fixture)[1].expected_version, Some(2));
+        let bar = waiting_text(cx, window);
+        assert!(!bar.contains("not applied yet"), "{bar}");
+    }
+}
+
+#[gpui_kit::test]
+async fn a_late_volume_release_uses_the_reported_version(cx: &mut TestAppContext) {
+    late_volume(cx, false, false).await;
+}
+
+#[gpui_kit::test]
+async fn a_service_and_its_volume_are_removed_in_one_deploy(cx: &mut TestAppContext) {
+    late_volume(cx, true, false).await;
+}
+
+#[gpui_kit::test]
+async fn a_late_volume_with_an_unrelated_change_stays_in_conflict(cx: &mut TestAppContext) {
+    late_volume(cx, false, true).await;
+}
+
+#[gpui_kit::test]
+async fn a_volume_can_be_taken_back_after_the_machine_wait_expires(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(3);
+    shop.routes.clear();
+    let volume = Thing::Volume(parsed(shop.volumes[0]["id"].as_str().unwrap()));
+    let name = shop.volumes[0]["spec"]["name"].as_str().unwrap().to_owned();
+    let _world = serve(&fixture, &shop);
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    select(cx, &fixture, window, &screen, volume);
+    press(cx, window, &["l", "delete"]);
+    choose(cx, window, &screen, volume);
+    click(cx, window, "remove");
+    type_name_to_remove(cx, window, &name);
+    click(cx, window, "submit");
+    deploy_bar(cx, window);
+    settle(cx);
+    assert!(waiting_text(cx, window).contains("Waiting until the machine lets go"));
+    for _ in 0..3 {
+        fixture.answer_me();
+        fixture.answer_projects();
+        fixture.answer_organisations();
+    }
+    cx.executor().advance_clock(Duration::from_secs(31));
+    settle(cx);
+    let text = waiting_text(cx, window);
+    assert!(
+        text.contains("The machine is still holding this volume"),
+        "{text}"
+    );
+    assert!(!text.contains("changes are being applied"), "{text}");
+    click(cx, window, "review");
+    click(cx, window, "take-back");
+    assert_eq!(operations(&fixture), ["editService"]);
+    assert!(!waiting_text(cx, window).contains("not applied yet"));
+}
+
+fn restore_database_binding(shop: &mut Shop) {
+    shop.databases[0]["serviceId"] = shop.services[0]["id"].clone();
+    shop.databases[0]["version"] = json!(6);
+}
+
+fn change_database_binding(shop: &mut Shop) {
+    shop.databases[0]["serviceId"] = shop.services.last().unwrap()["id"].clone();
+    shop.databases[0]["version"] = json!(6);
+}
+
+async fn binding_reversed(cx: &mut TestAppContext, after: fn(&mut Shop)) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(3).with_databases();
+    shop.routes.clear();
+    shop.service("api", 1);
+    let world = serve(&fixture, &shop);
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    disconnect_orders(cx, &fixture, window, &screen);
+    remove(
+        cx,
+        &fixture,
+        window,
+        &screen,
+        Thing::Database(parsed(common::ORDERS)),
+        "orders",
+    );
+    world.lock().unwrap().after.push(("bindDatabase", after));
+    deploy_bar(cx, window);
+    settle(cx);
+    let bar = waiting_text(cx, window);
+    assert!(bar.contains("orders: Someone else changed this"), "{bar}");
+    assert!(
+        !bar.contains("being applied") && !bar.contains("Waiting to confirm"),
+        "{bar}"
+    );
+    click(cx, window, "review");
+    let review = spoken(cx, window);
+    assert!(review.contains("Keep my draft"), "{review}");
+    click(cx, window, "take-back");
+    assert_eq!(operations(&fixture), ["bindDatabase"]);
+    assert!(!waiting_text(cx, window).contains("not applied yet"));
+}
+
+#[gpui_kit::test]
+async fn the_same_database_binding_can_be_restored_by_someone_else(cx: &mut TestAppContext) {
+    binding_reversed(cx, restore_database_binding).await;
+}
+
+#[gpui_kit::test]
+async fn a_different_database_binding_can_arrive_before_the_read(cx: &mut TestAppContext) {
+    binding_reversed(cx, change_database_binding).await;
+}
+
+#[gpui_kit::test]
+async fn an_undone_variable_is_a_conflict_before_its_target_can_be_removed(
+    cx: &mut TestAppContext,
+) {
+    let fixture = Fixture::signed_in();
+    let shop = linked(&["web", "api"]);
+    let world = serve(&fixture, &shop);
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    unlink(cx, &fixture, window, &screen, web());
+    remove(cx, &fixture, window, &screen, service_in(&shop, 1), "api");
+    world.lock().unwrap().after.push(("editService", |shop| {
+        shop.services[0]["spec"]["workload"]["config"]["containers"][0]["environment"] =
+            json!([{ "name": "API_HOST", "value": "api.cvl" }]);
+        shop.services[0]["version"] = json!(9);
+    }));
+    deploy_bar(cx, window);
+    settle(cx);
+    let bar = waiting_text(cx, window);
+    assert!(bar.contains("web: Someone else changed this"), "{bar}");
+    assert!(!bar.contains("Waiting to confirm"), "{bar}");
+    assert_eq!(operations(&fixture), ["editService"]);
+    click(cx, window, "review");
+    let review = spoken(cx, window);
+    assert!(
+        review.contains("Keep mine") && review.contains("API_HOST"),
+        "{review}"
+    );
+    click(cx, window, "take-back");
+    assert!(!waiting_text(cx, window).contains("not applied yet"));
+}
+
+#[gpui_kit::test]
+async fn an_address_reset_before_the_read_can_be_taken_back(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(3);
+    let address = parsed(shop.routes[0]["id"].as_str().unwrap());
+    shop.routes[0]["spec"]["workload"]["config"]["backend"] =
+        json!({ "kind": "environment", "requestId": PROJECT, "port": 8000 });
+    let world = serve(&fixture, &shop);
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    select(cx, &fixture, window, &screen, Thing::Route(address));
+    press(cx, window, &["c", "right", "enter"]);
+    click(cx, window, "submit");
+    world.lock().unwrap().after.push(("editRoute", |shop| {
+        shop.routes[0]["spec"]["workload"]["config"]["backend"] =
+            json!({ "kind": "environment", "requestId": PROJECT, "port": 8000 });
+        shop.routes[0]["version"] = json!(8);
+    }));
+    deploy_bar(cx, window);
+    settle(cx);
+    let bar = waiting_text(cx, window);
+    assert!(
+        bar.contains("shop.example.com: Someone else changed this"),
+        "{bar}"
+    );
+    assert!(!bar.contains("Waiting to confirm"), "{bar}");
+    click(cx, window, "review");
+    click(cx, window, "take-back");
+    assert_eq!(operations(&fixture), ["editRoute"]);
+}
+
+#[gpui_kit::test]
+async fn our_own_removal_clears_the_drafts_of_that_service(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let shop = linked(&["web", "api"]);
+    let world = serve(&fixture, &shop);
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    unlink(cx, &fixture, window, &screen, web());
+    remove(cx, &fixture, window, &screen, web(), "web");
+    deploy_bar(cx, window);
+    settle(cx);
+    assert_eq!(operations(&fixture), ["deleteService"]);
+    assert_eq!(world.lock().unwrap().shop.services.len(), 1);
+    let text = waiting_text(cx, window);
+    assert!(
+        !text.contains("not applied yet") && !text.contains("not here any more"),
+        "{text}"
+    );
+}
+
+#[gpui_kit::test]
+async fn filling_the_missing_named_variable_replaces_the_incomplete_draft(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let shop = linked(&["web", "api"]);
+    let world = serve(&fixture, &shop);
+    let record = json!({
+        "organisation": LAB, "project": PROJECT, "service": shop.services[0]["id"],
+        "fields": [], "byName": true, "missingFields": ["/workload/config/containers/main/environment/REGION"],
+    });
+    let profile = fixture.folder().join("profiles/default");
+    std::fs::create_dir_all(&profile).unwrap();
+    std::fs::write(
+        profile.join(format!("console-drafts-{}-{PROJECT}", common::ADA)),
+        format!("service-edit {record}\n"),
+    )
+    .unwrap();
+    fixture.answer_me();
+    let (window, shell) = open(cx, fixture.connection()).await;
+    cx.update(|cx| Session::global(cx).update(cx, |session, _| session.follow_places()));
+    settle(cx);
+    fixture.answer_projects();
+    visit(cx, window, &shell, canvas_route());
+    settle(cx);
+    let screen = cx.update(|cx| {
+        shell
+            .read(cx)
+            .screens()
+            .project_canvas(parsed(LAB), parsed(PROJECT))
+            .unwrap()
+            .clone()
+    });
+    assert!(waiting_text(cx, window).contains("The value was not kept. Fill it in again."));
+    select(cx, &fixture, window, &screen, web());
+    click(cx, window, "Variables");
+    common::click_far_in_panel(cx, window, "edit-variables");
+    let mut spec = shop.services[0]["spec"].clone();
+    spec["workload"]["config"]["containers"][0]["environment"][1]["value"] = json!("north");
+    press(cx, window, &["cmd-a"]);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.input(&spec.to_string(), cx);
+    })
+    .unwrap();
+    click(cx, window, "submit");
+    let bar = waiting_text(cx, window);
+    assert!(bar.contains("1 change is not applied yet"), "{bar}");
+    assert!(!bar.contains("Fill it in again"), "{bar}");
+    deploy_bar(cx, window);
+    settle(cx);
+    assert_eq!(operations(&fixture), ["editService"]);
+    assert_eq!(
+        world.lock().unwrap().shop.services[0]["spec"]["workload"]["config"]["containers"][0]
+            ["environment"][1]["value"],
+        "north"
+    );
+}
+
+fn stage_removal_while_sending(
+    cx: &mut TestAppContext,
+    fixture: &Fixture,
+    window: AnyWindowHandle,
+    screen: &Entity<ProjectCanvas>,
+) {
+    fixture.answer_empty_history();
+    cx.update(|cx| screen.update(cx, |screen, cx| screen.select(web(), cx)));
+    cx.update_window(window, |_, window, cx| {
+        let view = screen.read(cx).view().unwrap().clone();
+        window.focus(&view.focus_handle(cx), cx);
+        view.update(cx, |view, cx| {
+            let id = view.selection().next().unwrap();
+            cx.emit(CanvasEvent::Remove(id));
+        });
+        window.render_frame(cx);
+    })
+    .unwrap();
+    for _ in 0..4 {
+        cx.run_until_parked();
+        if common::focused(cx, window) == "Type the name to confirm" {
+            break;
+        }
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("tab", cx);
+        })
+        .unwrap();
+    }
+    assert_eq!(common::focused(cx, window), "Type the name to confirm");
+    cx.update_window(window, |_, window, cx| {
+        window.input("web", cx);
+        window.render_frame(cx);
+        window.click("submit", cx);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn an_edit_already_on_its_way_rebases_our_own_removal_even_after_a_new_canvas(
+    cx: &mut TestAppContext,
+) {
+    let fixture = Fixture::signed_in();
+    let shop = linked(&["web", "api"]);
+    let world = serve(&fixture, &shop);
+    let (window, shell, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    cx.update(|cx| Session::global(cx).update(cx, |session, _| session.follow_places()));
+    unlink(cx, &fixture, window, &screen, web());
+    let hold = fixture.api.reply_later("editService");
+    deploy_bar(cx, window);
+    wait_for_operation(cx, &fixture, "editService");
+    stage_removal_while_sending(cx, &fixture, window, &screen);
+
+    // Replacing the Canvas entity drops the view observer, but the SDK still
+    // receives the answer for this account.
+    drop(screen);
+    fixture.answer_me();
+    fixture.answer_projects();
+    cx.update_window(window, |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.go_to(
+                Route::ProjectCanvas(parsed(LAB), parsed(&id(0x9b, 2))),
+                window,
+                cx,
+            );
+        });
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    let mut done = shop.services[0].clone();
+    done["version"] = json!(2);
+    done["spec"]["workload"]["config"]["containers"][0]["environment"] =
+        json!([{ "name": "REGION", "value": "west" }]);
+    world.lock().unwrap().shop.services[0] = done.clone();
+    hold.send(FakeResponse::new(200, done));
+    settle(cx);
+    fixture.answer_me();
+    fixture.answer_projects();
+    visit(cx, window, &shell, canvas_route());
+    settle(cx);
+    let text = waiting_text(cx, window);
+    assert!(!text.contains("Someone else changed this"), "{text}");
+    assert_eq!(operations(&fixture), ["editService"]);
+    deploy_bar(cx, window);
+    settle(cx);
+    assert_eq!(operations(&fixture), ["editService", "deleteService"]);
+    assert_eq!(writes(&fixture)[1].expected_version, Some(2));
+}
+
+#[gpui_kit::test]
+async fn a_read_after_the_deadline_can_still_reveal_an_undone_binding(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(3).with_databases();
+    shop.routes.clear();
+    let world = serve(&fixture, &shop);
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    disconnect_orders(cx, &fixture, window, &screen);
+    let write = fixture.api.reply_later("bindDatabase");
+    deploy_bar(cx, window);
+    wait_for_operation(cx, &fixture, "bindDatabase");
+    let read = fixture.api.reply_later("listDatabases");
+    let mut confirmed = shop.databases[0].clone();
+    confirmed["version"] = json!(5);
+    confirmed["serviceId"] = Value::Null;
+    write.send(FakeResponse::new(200, confirmed));
+    for _ in 0..50 {
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    for _ in 0..3 {
+        fixture.answer_me();
+        fixture.answer_projects();
+        fixture.answer_organisations();
+    }
+    cx.executor().advance_clock(Duration::from_secs(31));
+    cx.run_until_parked();
+    let bar = waiting_text(cx, window);
+    assert!(
+        bar.contains("The change was not confirmed in a read"),
+        "{bar}"
+    );
+    assert!(!bar.contains("Waiting to confirm"), "{bar}");
+    shop.databases[0]["version"] = json!(6);
+    world.lock().unwrap().shop.databases = shop.databases.clone();
+    read.send(page(&shop.databases));
+    settle(cx);
+    let bar = waiting_text(cx, window);
+    assert!(bar.contains("orders: Someone else changed this"), "{bar}");
+    assert_eq!(operations(&fixture), ["bindDatabase"]);
 }

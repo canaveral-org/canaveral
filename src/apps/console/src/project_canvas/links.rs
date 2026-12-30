@@ -6,7 +6,9 @@ use canaveral_sdk::types::{DatabaseResource, Id};
 use gpui_kit::{App, Context};
 
 use super::{
+    applying::Send,
     map::{Line, Thing},
+    progress::{Confirmation, Observation},
     screen::ProjectCanvas,
     text,
 };
@@ -48,7 +50,7 @@ impl Binding {
 pub(super) enum State {
     Waiting,
     Sent(MutationId, u64),
-    Reading { previous: u64, written: Option<u64> },
+    Reading(Confirmation),
     Failed(String),
     Conflict(Option<Id>),
 }
@@ -61,7 +63,8 @@ pub(super) struct Draft {
 
 impl Draft {
     pub fn busy(&self) -> bool {
-        matches!(self.state, State::Sent(..) | State::Reading { .. })
+        matches!(self.state, State::Sent(..))
+            || matches!(self.state, State::Reading(read) if !read.expired)
     }
 }
 
@@ -95,7 +98,7 @@ impl Bindings {
         );
     }
 
-    fn remove(&mut self, database: Id) {
+    pub(super) fn remove(&mut self, database: Id) {
         self.applying.remove(&database);
         self.drafts.remove(&database);
     }
@@ -297,7 +300,7 @@ impl ProjectCanvas {
             .bindings
             .drafts
             .get(&database)
-            .filter(|draft| !draft.busy())
+            .filter(|draft| !matches!(draft.state, State::Sent(..)))
         else {
             return;
         };
@@ -335,47 +338,39 @@ impl ProjectCanvas {
             .map(|database| (database.id, (database.service_id, database.version)))
             .collect();
         let mut finished = Vec::new();
+        let mut conflicts = Vec::new();
         for (&database, draft) in &mut self.waiting.bindings.drafts {
+            if matches!(draft.state, State::Sent(..)) {
+                continue;
+            }
             let Some(&(service, version)) = known.get(&database) else {
-                if !draft.busy() {
-                    draft.state = State::Failed(text::NOTHING_TO_CHANGE.into());
-                    self.waiting.bindings.applying.remove(&database);
-                }
+                draft.state = State::Failed(text::NOTHING_TO_CHANGE.into());
+                self.waiting.bindings.applying.remove(&database);
                 continue;
             };
-            if service == draft.binding.service {
-                if !matches!(draft.state, State::Sent(..)) {
-                    finished.push(database);
-                }
-                if let State::Reading {
-                    previous,
-                    written: Some(written),
-                } = draft.state
-                {
-                    // This Deploy may already include deleting the database
-                    // after disconnecting it. Only our own confirmed version
-                    // can carry forward the earlier confirmation.
-                    if draft.binding.removes() && version == written {
-                        if let Some(removal) = self
-                            .waiting
-                            .removals
-                            .get_mut(&Thing::Database(database))
-                            .filter(|removal| {
-                                !removal.busy() && removal.removal.version == previous
-                            })
-                        {
-                            removal.removal.version = written;
-                            removal.state = super::removals::State::Draft;
-                        }
+            let wanted = service == draft.binding.service;
+            if let State::Reading(read) = draft.state {
+                match read.receipt.observe(Some(version), wanted) {
+                    Observation::Wait => continue,
+                    Observation::Seen => finished.push(database),
+                    Observation::Conflict => {
+                        draft.state = State::Conflict(service);
+                        conflicts.push(database);
                     }
+                    Observation::Dropped => unreachable!("the database is known"),
                 }
-            } else if service != draft.binding.before && !draft.busy() {
+            } else if wanted {
+                finished.push(database);
+            } else if service != draft.binding.before {
                 draft.state = State::Conflict(service);
                 self.waiting.bindings.applying.remove(&database);
             }
         }
         for database in finished {
             self.waiting.bindings.remove(database);
+        }
+        for database in conflicts {
+            self.release_failed(Thing::Database(database), text::DRAFT_CONFLICT, cx);
         }
         let lines: Vec<_> = self
             .waiting
@@ -411,7 +406,9 @@ impl ProjectCanvas {
         let bindings = &mut self.waiting.bindings;
         for database in active {
             let draft = bindings.drafts.get_mut(&database).unwrap();
-            if matches!(draft.state, State::Failed(_)) {
+            if matches!(draft.state, State::Failed(_))
+                || matches!(draft.state, State::Reading(read) if read.expired)
+            {
                 draft.state = State::Waiting;
             }
             if matches!(draft.state, State::Waiting) {
@@ -446,8 +443,14 @@ impl ProjectCanvas {
                 continue;
             }
             self.waiting.bindings.applying.remove(&binding.database);
+            if !self.start_request(Send::Binding(binding.database)) {
+                continue;
+            }
             let next = match self.send_binding(binding, cx) {
-                Ok((id, previous)) => State::Sent(id, previous),
+                Ok((id, previous)) => {
+                    self.track_receipt(id, Thing::Database(binding.database), previous, false, cx);
+                    State::Sent(id, previous)
+                }
                 Err(why) => {
                     self.release_failed(Thing::Database(binding.database), &why, cx);
                     if let Some(line) = binding.line() {
@@ -506,6 +509,7 @@ impl ProjectCanvas {
         let mutations = Mutations::global(cx);
         let mut settled = Vec::new();
         let mut uncertain = false;
+        let active = self.during_deploy();
         for draft in self.waiting.bindings.drafts.values_mut() {
             let State::Sent(id, previous) = draft.state else {
                 continue;
@@ -520,12 +524,17 @@ impl ProjectCanvas {
                 Some(MutationState::Done(answer)) => Ok(answer["version"].as_u64()),
                 _ => Ok(None),
             };
+            let result = mutations.read(cx).state(id).cloned();
+            super::progress::arrived(id, result.as_ref(), cx);
             mutations.update(cx, |mutations, _| mutations.forget(id));
             draft.state = match &outcome {
-                Ok(written) => State::Reading {
-                    previous,
-                    written: *written,
-                },
+                Ok(written) => {
+                    let version = written.unwrap_or_else(|| previous.saturating_add(1));
+                    self.waiting
+                        .own_versions
+                        .insert(Thing::Database(draft.binding.database), (previous, version));
+                    State::Reading(Confirmation::new(version, active))
+                }
                 Err(why) => State::Failed(why.clone()),
             };
             settled.push((draft.binding, outcome));

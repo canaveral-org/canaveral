@@ -607,7 +607,7 @@ impl ProjectCanvas {
                 LiveState::Failed(_) | LiveState::Loading | LiveState::SignedOut => None,
             };
             if self.admin == Some(true) && admin == Some(false) {
-                self.cancel_deploy();
+                self.cancel_deploy(cx);
                 self.keep_changes(cx);
                 self.access_generation += 1;
                 self.close_dialogs = true;
@@ -978,7 +978,7 @@ impl ProjectCanvas {
                 self.drawn = None;
             }
         }
-        if self.drawn.is_some() && self.can_change(cx) && self.databases_current(cx) {
+        if self.can_change(cx) && self.databases_current(cx) {
             self.draw_changes(&shows, cx);
         }
         cx.notify();
