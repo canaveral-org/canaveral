@@ -2283,6 +2283,29 @@ pub fn register_get_secret<R: Registrar + ?Sized>(registrar: &mut R, handler: Ar
     registrar.add(operation(OperationId::GetSecret), call);
 }
 
+/// `getSecretsKey`: GET /installation/secrets-key.
+pub trait GetSecretsKey: Send + Sync {
+    fn get_secrets_key(&self, cx: &Context, params: GetSecretsKeyParams) -> impl Future<Output = Result<GetSecretsKeyResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `getSecretsKey`: decodes and validates its parameters, calls it and encodes the result.
+pub fn register_get_secrets_key<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl GetSecretsKey + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.get_secrets_key(&cx, params).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::GetSecretsKey), call);
+}
+
 /// `getService`: GET /organisations/{organisationId}/projects/{projectId}/services/{resourceId}.
 pub trait GetService: Send + Sync {
     fn get_service(&self, cx: &Context, params: GetServiceParams) -> impl Future<Output = Result<GetServiceResponse, Problem>> + Send;
@@ -4058,6 +4081,29 @@ pub fn register_replace_secret<R: Registrar + ?Sized>(registrar: &mut R, handler
     registrar.add(operation(OperationId::ReplaceSecret), call);
 }
 
+/// `replaceSecretsKey`: POST /installation/secrets-key.
+pub trait ReplaceSecretsKey: Send + Sync {
+    fn replace_secrets_key(&self, cx: &Context, params: ReplaceSecretsKeyParams) -> impl Future<Output = Result<ReplaceSecretsKeyResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `replaceSecretsKey`: decodes and validates its parameters, calls it and encodes the result.
+pub fn register_replace_secrets_key<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl ReplaceSecretsKey + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.replace_secrets_key(&cx, params).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::ReplaceSecretsKey), call);
+}
+
 /// `reportApp`: PUT /organisations/{organisationId}/projects/{projectId}/apps/{resourceId}/report.
 pub trait ReportApp: Send + Sync {
     fn report_app(&self, cx: &Context, params: ReportAppParams) -> impl Future<Output = Result<ReportAppResponse, Problem>> + Send;
@@ -5360,9 +5406,9 @@ pub fn register_network<R: Registrar + ?Sized, H: NetworkApi + 'static>(registra
 
 /// Every `storage` operation the API registers: implement each trait and
 /// pass the handler to [`register_storage`].
-pub trait StorageApi: AddModel + BindDatabase + CancelVolumeMove + ClearVolumeHold + CreateDatabase + CreateSecret + CreateVolume + CreateVolumeSnapshot + DeleteDatabase + DeleteSecret + DeleteVolume + DeleteVolumeSnapshot + DiscardVolumeCopy + EditVolume + GetDatabase + GetModel + GetSecret + GetVolume + GetVolumeRecovery + GetVolumeSnapshot + ListDatabases + ListModels + ListSecrets + ListVolumeSnapshots + ListVolumes + LookUpModel + ManageVolume + PreviewVolumeMove + PreviewVolumeSnapshot + RemoveModel + RemoveVolumeMoveCopy + RemoveVolumeSnapshotSchedule + ReplaceSecret + SetDatabaseRunning + SetModelNodes + SetVolumeSnapshotSchedule + StartVolumeMove {}
+pub trait StorageApi: AddModel + BindDatabase + CancelVolumeMove + ClearVolumeHold + CreateDatabase + CreateSecret + CreateVolume + CreateVolumeSnapshot + DeleteDatabase + DeleteSecret + DeleteVolume + DeleteVolumeSnapshot + DiscardVolumeCopy + EditVolume + GetDatabase + GetModel + GetSecret + GetSecretsKey + GetVolume + GetVolumeRecovery + GetVolumeSnapshot + ListDatabases + ListModels + ListSecrets + ListVolumeSnapshots + ListVolumes + LookUpModel + ManageVolume + PreviewVolumeMove + PreviewVolumeSnapshot + RemoveModel + RemoveVolumeMoveCopy + RemoveVolumeSnapshotSchedule + ReplaceSecret + ReplaceSecretsKey + SetDatabaseRunning + SetModelNodes + SetVolumeSnapshotSchedule + StartVolumeMove {}
 
-impl<T: ?Sized + AddModel + BindDatabase + CancelVolumeMove + ClearVolumeHold + CreateDatabase + CreateSecret + CreateVolume + CreateVolumeSnapshot + DeleteDatabase + DeleteSecret + DeleteVolume + DeleteVolumeSnapshot + DiscardVolumeCopy + EditVolume + GetDatabase + GetModel + GetSecret + GetVolume + GetVolumeRecovery + GetVolumeSnapshot + ListDatabases + ListModels + ListSecrets + ListVolumeSnapshots + ListVolumes + LookUpModel + ManageVolume + PreviewVolumeMove + PreviewVolumeSnapshot + RemoveModel + RemoveVolumeMoveCopy + RemoveVolumeSnapshotSchedule + ReplaceSecret + SetDatabaseRunning + SetModelNodes + SetVolumeSnapshotSchedule + StartVolumeMove> StorageApi for T {}
+impl<T: ?Sized + AddModel + BindDatabase + CancelVolumeMove + ClearVolumeHold + CreateDatabase + CreateSecret + CreateVolume + CreateVolumeSnapshot + DeleteDatabase + DeleteSecret + DeleteVolume + DeleteVolumeSnapshot + DiscardVolumeCopy + EditVolume + GetDatabase + GetModel + GetSecret + GetSecretsKey + GetVolume + GetVolumeRecovery + GetVolumeSnapshot + ListDatabases + ListModels + ListSecrets + ListVolumeSnapshots + ListVolumes + LookUpModel + ManageVolume + PreviewVolumeMove + PreviewVolumeSnapshot + RemoveModel + RemoveVolumeMoveCopy + RemoveVolumeSnapshotSchedule + ReplaceSecret + ReplaceSecretsKey + SetDatabaseRunning + SetModelNodes + SetVolumeSnapshotSchedule + StartVolumeMove> StorageApi for T {}
 
 /// Registers every `storage` operation of `handler`.
 pub fn register_storage<R: Registrar + ?Sized, H: StorageApi + 'static>(registrar: &mut R, handler: Arc<H>) {
@@ -5383,6 +5429,7 @@ pub fn register_storage<R: Registrar + ?Sized, H: StorageApi + 'static>(registra
     register_get_database(registrar, Arc::clone(&handler));
     register_get_model(registrar, Arc::clone(&handler));
     register_get_secret(registrar, Arc::clone(&handler));
+    register_get_secrets_key(registrar, Arc::clone(&handler));
     register_get_volume(registrar, Arc::clone(&handler));
     register_get_volume_recovery(registrar, Arc::clone(&handler));
     register_get_volume_snapshot(registrar, Arc::clone(&handler));
@@ -5399,6 +5446,7 @@ pub fn register_storage<R: Registrar + ?Sized, H: StorageApi + 'static>(registra
     register_remove_volume_move_copy(registrar, Arc::clone(&handler));
     register_remove_volume_snapshot_schedule(registrar, Arc::clone(&handler));
     register_replace_secret(registrar, Arc::clone(&handler));
+    register_replace_secrets_key(registrar, Arc::clone(&handler));
     register_set_database_running(registrar, Arc::clone(&handler));
     register_set_model_nodes(registrar, Arc::clone(&handler));
     register_set_volume_snapshot_schedule(registrar, Arc::clone(&handler));

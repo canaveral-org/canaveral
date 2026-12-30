@@ -10,6 +10,7 @@ pub(super) mod models;
 pub(in crate::apply) mod moving;
 pub(super) mod own_images;
 pub(in crate::apply) mod schedule;
+mod scheduled;
 pub(super) mod secrets;
 pub(in crate::apply) mod snapshots;
 pub(super) use images::{current_images, forget_images, latest_images, pin_images, pinned_images};
@@ -615,14 +616,14 @@ pub(super) fn local_candidate(
         return Err(ErrorCode::Unauthenticated.into());
     };
     scheduler_control(reader, identity)?;
-    pinned_candidate(
+    volume_candidate(
         reader,
         actor,
         cursor.unwrap_or(LocalVolumeCursor::Organisations { after: None }),
     )
 }
 
-pub(in crate::apply) fn pinned_candidate(
+pub(in crate::apply) fn volume_candidate(
     reader: &impl Reader,
     actor: NodeActor,
     cursor: LocalVolumeCursor,
@@ -661,11 +662,29 @@ pub(in crate::apply) fn pinned_candidate(
                     if volume.project != project || volume.id != id {
                         return Err(StoreError::Corrupt.into());
                     }
-                    if volume.state == VolumeState::Desired
-                        && matches!(volume.spec.placement, VolumePlacement::Local { node_id } if node_id == actor.node_id)
-                        && copy(reader, key)?.is_none()
-                    {
-                        object = Some(key);
+                    if volume.state == VolumeState::Desired && copy(reader, key)?.is_none() {
+                        let can_discover = match volume.spec.placement {
+                            VolumePlacement::Local { node_id } => node_id == actor.node_id,
+                            VolumePlacement::Scheduled => {
+                                match volume_allocation(reader, &volume) {
+                                    Ok(plan) => plan.is_some_and(|plan| plan.node == actor),
+                                    Err(Failure::Rejected(ErrorCode::VolumeNotReady)) => {
+                                        return Ok(View::LocalVolumeConflict {
+                                            object: key,
+                                            next: Some(Volumes {
+                                                project,
+                                                after: Some(id),
+                                            }),
+                                        });
+                                    }
+                                    Err(error) => return Err(error),
+                                }
+                            }
+                            _ => false,
+                        };
+                        if can_discover {
+                            object = Some(key);
+                        }
                     }
                     Volumes {
                         project,
@@ -692,32 +711,39 @@ pub(super) fn plan_volume(
     if value.state != VolumeState::Desired || copy(reader, object)?.is_some() {
         return Ok(View::VolumeAllocation(None));
     }
+    Ok(View::VolumeAllocation(volume_allocation(reader, &value)?))
+}
+
+fn volume_allocation(reader: &impl Reader, value: &Volume) -> Decision<Option<VolumeAllocation>> {
+    if value.spec.placement == VolumePlacement::Scheduled {
+        return scheduled::plan(reader, value);
+    }
     let cluster = ClusterReservations::reading(reader);
     let mut after = None;
     loop {
         let page = reader.objects(Collection::Nodes, after, 128)?;
         if page.is_empty() {
-            return Ok(View::VolumeAllocation(None));
+            return Ok(None);
         }
         for (index, record) in page {
             after = Some(index.id);
             let Record::Resource(Resource::Node(node)) = record else {
                 continue;
             };
-            if candidate(&cluster, &node, &value).is_err()
-                || !snapshots::fits_source(reader, &value, &node)?
+            if candidate(&cluster, &node, value).is_err()
+                || !snapshots::fits_source(reader, value, &node)?
             {
                 continue;
             }
             if let Some(ledger_revision) = cluster.probe_volume(&node, value.spec.size_bytes)? {
-                return Ok(View::VolumeAllocation(Some(VolumeAllocation {
+                return Ok(Some(VolumeAllocation {
                     node: NodeActor {
                         node_id: node.id,
                         incarnation: node.cluster.incarnation,
                     },
                     ledger_revision,
                     volume_version: value.version,
-                })));
+                }));
             }
         }
     }

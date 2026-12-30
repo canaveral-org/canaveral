@@ -102,6 +102,7 @@ coverage:
           - canaveral-bin::cli::permanent::tests::service_rows_count_only_copies_that_are_known_to_be_ready
           - canaveral-bin::cli::permanent::tests::a_person_sees_why_a_service_waits_and_where_a_route_is_served
           - canaveral-bin::cli::volume::tests::a_list_of_volumes_shows_names_use_and_a_full_machine
+          - canaveral-bin::cli::volume::tests::volume_show_explains_pending_work_only_in_the_human_view
   - capabilities:
       - feature:openapi-probe
     checks:
@@ -1151,6 +1152,38 @@ coverage:
           - "lab::phase1 pause expiry guest removes only the request its nonce wrote, idempotently and after an interrupted create"
           - "lab::phase1 pause expiry guest reads the mesh kernel deadline and classifies pings without their text"
           - "lab::phase1 pause expiry entry point refuses without the phase1 lab profile or owned slots before any guest call"
+  - capabilities:
+      - feature:lab_three_node_acceptance_results
+    checks:
+      - job: core/lab-linux
+        tests:
+          - "lab::disk inspection separates matches, read errors and a vanished file"
+          - "lab::three-node inventory marks every check not run and supports individual groups"
+          - "lab::three-node inventory rejects unsupported group names"
+          - "lab::three-node summary distinguishes observed checks from checks never reached"
+          - "lab::a missing matrix result marks the selected group and its checks as missing"
+          - "lab::guest diagnostics redact secrets and prefix guest output"
+          - "lab::HTTPS settling uses three fresh and agreeing daemon reports"
+          - "lab::management reads retry temporary errors and leave permanent errors visible"
+          - "lab::continuous requests fail on a long gap, many failures or no answer at the end"
+          - "lab::a renewal passes only after the new certificate has answered for a while"
+          - "lab::the summary names the groups that were not selected"
+          - "lab::the first reservation of a service comes from any control node, after the loss"
+      - job: core/lab-macos
+        tests:
+          - "lab::disk inspection separates matches, read errors and a vanished file"
+          - "lab::three-node inventory marks every check not run and supports individual groups"
+          - "lab::three-node inventory rejects unsupported group names"
+          - "lab::three-node summary distinguishes observed checks from checks never reached"
+          - "lab::a missing matrix result marks the selected group and its checks as missing"
+          - "lab::guest diagnostics redact secrets and prefix guest output"
+          - "lab::HTTPS settling uses three fresh and agreeing daemon reports"
+          - "lab::management reads retry temporary errors and leave permanent errors visible"
+          - "lab::continuous requests fail on a long gap, many failures or no answer at the end"
+          - "lab::a renewal passes only after the new certificate has answered for a while"
+          - "lab::the summary names the groups that were not selected"
+          - "lab::the first reservation of a service comes from any control node, after the loss"
+
   # The service upgrade rehearsal runs tools/lab/service-upgrade-guest.sh against
   # a fake guest and grades its evidence. It proves the helper and the grader,
   # not a guest, containerd, the registry or either release.
@@ -7452,7 +7485,7 @@ coverage:
           - canaverald-bin::host_runtime::linux::tests::the_disk_for_images_has_a_journal
           - canaverald-bin::host_runtime::linux::tests::another_release_puts_its_runc_at_the_same_path
           - canaverald-bin::host_runtime::linux::tests::only_mounts_of_this_runtime_are_released
-          - canaverald-bin::host_runtime::linux::tests::a_replaced_setup_keeps_its_address_range
+          - canaverald-bin::host_runtime::linux::tests::a_replaced_setup_keeps_its_address_range_and_its_choice_about_routes
       - job: core/container
         tests:
           - canaveral_container::pinned::tests::a_runtime_is_downloaded_once_and_repaired_when_it_changed
@@ -14221,6 +14254,19 @@ coverage:
         tests:
           - canaveral_domain::apply::cluster_tests::storage_tests::local_volume_discovery_requires_current_control_and_skips_assigned_copies
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::the_controller_must_find_a_local_pin_to_a_member
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::enrolled_hosts_discover_scheduled_volumes
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::scheduled_volumes::scheduled_volume_waits_for_a_consumer
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::scheduled_volumes::scheduled_volume_skips_a_host_without_live_mesh_admission
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::scheduled_volumes::scheduled_volume_skips_the_wrong_architecture
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::scheduled_volumes::scheduled_volume_needs_room_for_the_workload
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::scheduled_volumes::scheduled_volumes_fit_together_before_either_is_allocated
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::scheduled_volumes::scheduled_volume_added_later_follows_the_existing_copy
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::scheduled_volumes::a_new_plan_changes_target_if_the_first_host_stops_answering
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::scheduled_volumes::scheduled_volume_discovery_preserves_control_local_work
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::scheduled_volumes::independent_scheduled_volumes_spread_across_hosts
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::scheduled_volumes::shared_volume_follows_the_other_consumers_copy_in_either_index_order
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::scheduled_volumes::shared_volume_orders_new_consumers_and_skips_one_that_cannot_run
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::scheduled_volumes::shared_volume_diagnoses_conflicting_committed_hosts
           - canaveral_domain::apply::cluster_tests::storage_tests::volume_plans_reserve_against_revisions_and_keep_fenced_copy_bytes
           - canaveral_domain::apply::cluster_tests::storage_tests::a_stale_expected_ledger_changes_nothing
   - capabilities:
@@ -16573,6 +16619,11 @@ coverage:
           - canaverald::client_stream::tests::connections_are_limited_per_caller_service_organisation_and_node
           - canaverald::client_stream::tests::one_projects_bytes_are_spread_over_time
           - canaverald-bin::node_enrolment::control::renewal_tests::client_stream_tests::a_client_connection_reaches_only_the_dedicated_host_it_is_for
+          - canaverald-bin::node_enrolment::control::renewal_replication_tests::client_offer_on_a_nonfirst_voter_survives_loss_of_the_first_listener
+          - canaverald-bin::node_enrolment::member::tests::relay_poll_drains_offers_before_empty_delay_and_isolates_failed_voters
+          - canaverald-bin::node_enrolment::client_stream::tests::a_closed_waiting_client_poll_leaves_the_offer_for_the_next_host_poll
+          - canaverald-bin::node_enrolment::client_stream::tests::a_client_offer_with_only_a_partial_length_returns_to_the_queue
+          - canaverald-bin::node_enrolment::client_stream::tests::a_delivered_client_offer_is_never_requeued
       - job: core/sdk
         tests:
           - transport::a_service_connection_needs_no_request_and_a_refusal_is_an_api_error
@@ -19021,6 +19072,7 @@ coverage:
       - job: core/project-network
         tests:
           - canaveral_network::resolver::rotation::rotates_groups_independently_per_querier_and_name
+          - canaveral_network::resolver::tests::a_client_that_asks_for_both_address_families_reaches_every_replica
           - canaveral_network::resolver::tests::large_service_answers_use_tcp_for_all_32_addresses
   - capabilities:
       - feature:project-dns-remote-addresses-stay-in-the-routed-project
@@ -19761,6 +19813,7 @@ coverage:
           - canaverald-bin::node_enrolment::ingress::tests::ingress_renews_only_after_the_snapshot_covers_the_mesh_grant
           - canaverald-bin::node_enrolment::ingress::tests::ingress_driver_prepares_no_gate_while_revocation_is_held_back
           - canaverald-bin::node_enrolment::ingress::tests::ingress_refreshes_in_time_after_slow_work
+          - canaverald-bin::node_enrolment::ingress::tests::ingress_asks_less_often_while_a_machine_publishes_nothing
           - canaverald-bin::node_enrolment::ingress::catch_up_tests::ingress_forwards_only_retained_backends_after_expiry_and_complete_catch_up
           - canaverald-bin::node_enrolment::control::renewal_tests::ingress_snapshot_uses_authenticated_ingress_node_over_mtls
           - canaverald::ingress::tests::ingress_tcp_freshness_stops_new_connections_and_preserves_a_granted_stream
@@ -19914,6 +19967,39 @@ coverage:
           - canaveral_domain::apply::network::hostname::order::tests::challenge_requires_current_acknowledgements_from_every_advertised_node
           - canaveral_store::tests::sealed_hostname_keys_survive_snapshot_without_plaintext
   - capabilities:
+      - feature:ingress-tunnel-provider
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald::tunnel::cloudflare::tests::lost_create_and_delete_answers_reconcile_owned_objects
+          - canaverald::tunnel::cloudflare::tests::refuses_foreign_dns_and_tunnels_and_preserves_changed_records
+          - canaverald::tunnel::cloudflare::tests::reports_retry_and_key_actions_and_waits_for_connections
+          - canaverald::tunnel::cloudflare::tests::route_replacement_has_only_private_origins_and_a_final_404
+          - canaverald::tunnel::cloudflare::tests::dns_recovers_a_concurrent_owned_create_and_reports_later_drift
+          - canaverald::tunnel::cloudflare::tests::dns_refuses_foreign_types_but_finds_its_own_cname_on_the_next_page
+          - canaverald::tunnel::cloudflare::tests::zone_owns_the_apex_and_its_subdomains_only
+          - canaverald::tunnel::cloudflare::tests::null_connections_allow_tunnel_removal
+  - capabilities:
+      - feature:ingress-tunnel-connector
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald::tunnel::connector::tests::connector_recovers_stale_files_retries_and_replaces_the_token
+          - canaverald::tunnel::connector::tests::occupied_metrics_port_is_reported_and_triggers_unit_cleanup
+          - canaverald::tunnel::connector::tests::install_finishes_a_private_directory_left_by_an_interruption
+  - capabilities:
+      - feature:ingress-tunnel-private-origin
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald::ingress::tests::tunnel_cases::unix_origin_checks_host_streams_and_closes_upgrades_before_withdrawal_ack
+          - canaverald::ingress::tests::tunnel_cases::broken_and_reserved_origins_preserve_direct_routes_and_retry_only_the_socket
+          - canaverald::ingress::tests::tunnel_cases::tunnel_waits_for_the_next_snapshot_while_the_node_lease_lives
+          - canaverald::ingress::tests::tunnel_cases::origin_rejects_a_socket_peer_with_the_wrong_user_id
+          - canaverald::ingress::tests::tunnel_cases::idle_origins_do_not_take_accept_queue_slots
+          - canaverald::ingress::tests::tunnel_cases::conflicting_tunnel_share_preserves_direct_https_without_an_upstream
+          - canaverald::ingress::https::worker::tests::direct_https_and_tunnel_hostnames_share_the_project_connection_limit
+  - capabilities:
       - feature:service-secret-value-custody
       - feature:service-secret-leak-test
       - command:RegisterSecretsKey
@@ -19939,6 +20025,36 @@ coverage:
           - canaveral_domain::apply::cluster_tests::secret_tests::the_first_key_stays_and_only_its_values_are_stored
           - canaveral_domain_storage::secrets::tests::a_sealed_secret_has_one_format_and_a_bounded_size
           - canaveral_store::snapshot::a_sealed_secret_its_key_and_receipt_survive_restart_and_snapshot
+  - capabilities:
+      - api:getSecretsKey
+      - api:replaceSecretsKey
+      - cli:installation replace-secrets-key
+      - command:ReplaceSecretsKey
+      - command:ChangeSecretsKey
+      - query:SecretsKeyStatus
+      - query:SecretsBackupKeys
+      - query:OldSecretValues
+      - error:secrets_key_changing
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::service_secrets::tests::retirement_keeps_every_previous_copy_until_the_successor_is_on_disk
+          - canaverald-bin::service_secrets::tests::rotation_names_a_blocked_key_directory_and_skips_an_unreadable_value
+          - canaverald-bin::service_secrets::handover::tests::a_voter_that_does_not_reply_has_not_retired_its_key
+          - canaverald-bin::service_secrets::handover::tests::a_voter_must_explicitly_report_that_it_has_lost_a_key
+          - canaverald-bin::service_secrets::handover::tests::resealing_requires_the_key_on_every_proposed_voter
+          - canaverald-bin::state_backup::restore::tests::a_backup_during_replacement_restores_both_values_and_finishes_resealing
+          - durable::state_backup::a_lost_control_node_comes_back_on_a_new_machine
+          - canaverald-bin::node_enrolment::control::renewal_tests::project_endpoint_tests::an_accepted_start_receives_its_secrets_once_they_are_on_record
+          - durable::secrets::a_secret_leaves_no_trace_of_its_value
+          - canaverald-bin::node_enrolment::control::renewal_replication_tests::secrets_key::key_replacement_waits_for_an_absent_control_and_survives_election
+          - canaverald-bin::node_enrolment::control::renewal_replication_tests::secrets_key::key_replacement_checks_keys_when_voters_join_or_leave
+          - canaverald-bin::node_enrolment::control::renewal_replication_tests::secrets_key::key_replacement_resumes_after_leader_loss_at_each_phase
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::secret_tests::secrets_key_replacement_resumes_each_phase_with_concurrent_secret_edits
+          - canaveral_domain::apply::cluster_tests::secret_tests::secrets_key_replacement_lists_only_values_that_need_reentry
+          - command_roundtrip::command_roundtrip
   - capabilities:
       - feature:service-secret-environment-variable
     checks:
@@ -20804,6 +20920,10 @@ coverage:
           - canaverald::storage_host::member::disk::tests::recovery_restarts_at_the_first_page_when_the_floor_revision_changes
           - canaverald::storage_host::member::writer::tests::held_writer_advances_only_the_read_cursor
           - canaverald-bin::node_enrolment::control::tests::enrolled_host_provisions_its_pin_over_mtls_and_replays_a_lost_report
+          - canaverald-bin::node_enrolment::control::tests::enrolled_host_provisions_and_attaches_its_scheduled_copy_over_mtls
+          - canaverald-bin::node_enrolment::control::tests::three_voters_serve_a_scheduled_volume_to_its_enrolled_writer
+          - canaverald::storage_host::member::tests::only_the_current_committed_copy_host_can_serve_a_scheduled_volume
+          - canaverald::storage_host::member::tests::a_healthy_attachment_has_no_disk_warning
           - canaverald-bin::node_enrolment::control::tests::enrolled_writer_blocks_launch_until_attachment_and_release_until_stop
           - canaverald-bin::node_enrolment::control::tests::enrolled_host_without_a_budget_and_draining_still_detaches_its_volume
           - canaverald-bin::node_enrolment::control::tests::enrolled_host_without_a_budget_and_draining_still_deletes_its_volume

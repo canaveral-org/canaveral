@@ -93,6 +93,179 @@ pub const fn secret_object(project: ProjectScope, id: Uuid) -> Object {
 #[serde(transparent)]
 pub struct SecretsKeyId(pub [u8; 32]);
 
+/// The progress of a replacement. Only key identifiers are replicated.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SecretsKeyChange {
+    Asked,
+    Distributing { to: SecretsKeyId },
+    Sealing { to: SecretsKeyId, left: u64 },
+    Retiring { from: SecretsKeyId },
+    Complete,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SecretsRotation {
+    pub request: Uuid,
+    pub change: SecretsKeyChange,
+    pub ready: Vec<Uuid>,
+    pub waiting: Vec<Uuid>,
+    pub old_key_lost: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<SecretsRotationProblem>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SecretsRotationReason {
+    KeyFileUnwritable,
+    KeyUnavailableOnLeader,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SecretsRotationProblem {
+    pub node: Uuid,
+    pub reason: SecretsRotationReason,
+}
+
+impl SecretsRotation {
+    pub fn valid(&self) -> bool {
+        let sorted = |nodes: &[Uuid]| {
+            nodes.iter().all(|node| !node.is_nil())
+                && nodes.windows(2).all(|pair| pair[0] < pair[1])
+        };
+        !self.request.is_nil()
+            && self.problem.is_none_or(|problem| !problem.node.is_nil())
+            && sorted(&self.ready)
+            && sorted(&self.waiting)
+            && self
+                .ready
+                .iter()
+                .all(|node| self.waiting.binary_search(node).is_err())
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SecretsKeyState {
+    pub key_id: SecretsKeyId,
+    pub rotation: Option<SecretsRotation>,
+}
+
+impl SecretsKeyState {
+    pub fn change(&self) -> Option<SecretsKeyChange> {
+        self.rotation.as_ref().map(|rotation| rotation.change)
+    }
+
+    /// The key for a value that is stored now.
+    pub fn sealing(&self) -> SecretsKeyId {
+        match self.change() {
+            Some(SecretsKeyChange::Sealing { to, .. }) => to,
+            _ => self.key_id,
+        }
+    }
+
+    /// Both keys are readable and exchanged only until the last old value is
+    /// sealed again. The retiring identifier is used only for local deletion.
+    pub fn next_key(&self) -> Option<SecretsKeyId> {
+        match self.change() {
+            Some(SecretsKeyChange::Distributing { to } | SecretsKeyChange::Sealing { to, .. }) => {
+                Some(to)
+            }
+            _ => None,
+        }
+    }
+
+    pub fn allows(&self, id: SecretsKeyId) -> bool {
+        self.key_id == id || self.next_key() == Some(id)
+    }
+}
+
+/// Operator-visible progress. It contains neither keys nor identifiers for them.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SecretsRotationStatus {
+    pub state: &'static str,
+    pub remaining: Option<u64>,
+    pub request: Option<Uuid>,
+    pub ready_nodes: Vec<SecretsRotationNode>,
+    pub waiting_nodes: Vec<SecretsRotationNode>,
+    pub reentry: Vec<SecretReentry>,
+    pub old_key_retired: bool,
+    pub retirement_scope: &'static str,
+    pub reason: Option<&'static str>,
+    pub reason_node: Option<SecretsRotationNode>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SecretsRotationNode {
+    pub id: Uuid,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SecretReentry {
+    pub project: ProjectScope,
+    pub project_name: String,
+    pub id: Uuid,
+    pub name: String,
+}
+
+/// A step fenced by the store's current leader and membership authority.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "step", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SecretsKeyStep {
+    Distribute {
+        from: SecretsKeyId,
+        to: SecretsKeyId,
+    },
+    Prepared {
+        to: SecretsKeyId,
+        ready: Vec<Uuid>,
+        waiting: Vec<Uuid>,
+        old_key_lost: bool,
+    },
+    RetryCandidate {
+        to: SecretsKeyId,
+    },
+    ReportKeyLoss {
+        to: SecretsKeyId,
+        old_key_lost: bool,
+    },
+    Waiting {
+        request: Uuid,
+        problem: SecretsRotationProblem,
+    },
+    Unreadable {
+        object: Object,
+        revision: Version,
+    },
+    Reseal {
+        object: Object,
+        revision: Version,
+        sealed: SealedSecret,
+    },
+    Finish {
+        to: SecretsKeyId,
+    },
+    Retired {
+        to: SecretsKeyId,
+        ready: Vec<Uuid>,
+        waiting: Vec<Uuid>,
+    },
+}
+
+/// A stored value under a key that is on its way out.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OldSecretValue {
+    pub object: Object,
+    pub revision: Version,
+    pub sealed: SealedSecret,
+}
+
 /// A sealed value: a format version, the identifier of the key that sealed
 /// it, a nonce, the ciphertext and its authentication tag.
 #[derive(Clone, Eq, PartialEq)]

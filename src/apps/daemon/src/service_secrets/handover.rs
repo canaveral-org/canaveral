@@ -5,7 +5,7 @@
 //! it is sealed for a key that the receiver makes for this one time.
 
 use super::{unavailable, Custody, KeyBytes, WrappingKey, KEY_LEN};
-use canaveral_domain::{ErrorCode, SecretsKeyId};
+use canaveral_domain::{ErrorCode, SecretsKeyChange, SecretsKeyId};
 use canaveral_store::replication::{AnswerPeers, Configuration, PeerIdentity, Task};
 use futures_util::future::join_all;
 use ring::{
@@ -42,6 +42,13 @@ enum Question {
         key_id: SecretsKeyId,
         public: [u8; 32],
         sealed: Vec<u8>,
+        #[serde(default)]
+        versioned: bool,
+    },
+    /// Retire the earlier key after the reseal has committed.
+    Retire {
+        from: SecretsKeyId,
+        to: SecretsKeyId,
     },
     /// Make the first key of the installation. Only the leader does.
     Make,
@@ -179,17 +186,42 @@ fn keeps_the_key(
     before: &BTreeSet<Uuid>,
     after: &BTreeSet<Uuid>,
     holders: &BTreeSet<Uuid>,
+    change: Option<SecretsKeyChange>,
 ) -> bool {
+    if matches!(change, Some(SecretsKeyChange::Sealing { .. })) {
+        return after.is_subset(holders);
+    }
     before.is_disjoint(holders)
         || (after.difference(before).all(|node| holders.contains(node))
             && !after.is_disjoint(holders))
 }
 
 impl Custody {
+    pub(super) async fn clean_completed(&self) -> Result<(), ErrorCode> {
+        // A newly received candidate may be needed for the next replacement.
+        // Keep its receive lock across the applied-state read and cleanup.
+        let _receiving = self.receiving.0.lock().await;
+        if let Some(state) = self
+            .store
+            .applied_secrets_key()
+            .await
+            .map_err(unavailable)?
+            .filter(|state| state.change() == Some(SecretsKeyChange::Complete))
+        {
+            self.files
+                .prune_completed(state)
+                .map_err(|_| ErrorCode::SecretsKeyUnavailable)?;
+        }
+        Ok(())
+    }
     /// Answer the other control nodes, and give them the key when they lack
     /// it. Runs for as long as the daemon does.
     pub(crate) async fn share(self: &Arc<Self>) {
         self.listen();
+        tokio::join!(self.share_periodically(), self.rotate());
+    }
+
+    async fn share_periodically(&self) {
         let mut without = BTreeSet::new();
         loop {
             match self.share_once().await {
@@ -219,18 +251,21 @@ impl Custody {
     /// Hand the committed key to every member without it. Gives the members
     /// that still lack it.
     pub(crate) async fn share_once(&self) -> Result<BTreeSet<Uuid>, ErrorCode> {
+        let _turn = self.sharing.lock().await;
         if self.store.local_raft_role_term().is_none() {
             return Ok(BTreeSet::new());
         }
-        let Some(key_id) = self.committed().await.map_err(unavailable)? else {
+        let Some(state) = self.key_state().await.map_err(unavailable)? else {
             return Ok(BTreeSet::new());
         };
-        // This also moves a key that was offered before its identifier was
-        // committed to where it stays.
-        let Some(key) = self.files.committed_key(key_id).ok().map(|key| key.secret) else {
-            return Ok(BTreeSet::new());
-        };
+        self.store
+            .leader_barrier()
+            .await
+            .map_err(|_| ErrorCode::Unavailable)?;
         let configuration = self.membership().await?;
+        if !votes(&configuration, self.store.identity().node_id) {
+            return Ok(BTreeSet::new());
+        }
         let others = configuration
             .peers
             .keys()
@@ -238,12 +273,18 @@ impl Custody {
             .copied()
             .filter(|node| *node != self.store.identity().node_id)
             .collect::<BTreeSet<_>>();
-        Ok(self.missing(&others, key_id, Some(&key)).await)
+        let mut missing = BTreeSet::new();
+        for id in std::iter::once(state.key_id).chain(state.next_key()) {
+            if let Ok(key) = self.files.committed_key(id) {
+                missing.extend(self.missing(&others, id, Some(&key.secret)).await);
+            }
+        }
+        Ok(missing)
     }
 
     /// The nodes that do not say they have the key, after it was offered to
     /// them when `key` is given.
-    async fn missing(
+    pub(super) async fn missing(
         &self,
         nodes: &BTreeSet<Uuid>,
         key_id: SecretsKeyId,
@@ -277,7 +318,18 @@ impl Custody {
         .collect()
     }
 
-    async fn membership(&self) -> Result<Configuration, ErrorCode> {
+    /// A timeout is not evidence that a key is gone.
+    pub(super) async fn all_missing(&self, nodes: &BTreeSet<Uuid>, key_id: SecretsKeyId) -> bool {
+        !self.files.has(key_id)
+            && join_all(nodes.iter().map(|node| async move {
+                confirms_absence(self.ask(*node, &Question::Have { key_id })).await
+            }))
+            .await
+            .into_iter()
+            .all(|missing| missing)
+    }
+
+    pub(super) async fn membership(&self) -> Result<Configuration, ErrorCode> {
         self.store
             .view()
             .await
@@ -316,6 +368,13 @@ impl Custody {
         else {
             return Err(denied("not a control node"));
         };
+        let state = self
+            .key_state()
+            .await
+            .map_err(|_| denied("no committed key"))?;
+        if state.as_ref().is_some_and(|state| !state.allows(key_id)) {
+            return Err(denied("this is not a key of the installation"));
+        }
         let (private, giver_public) = fresh()?;
         let route = Route {
             giver,
@@ -331,6 +390,7 @@ impl Custody {
             key_id,
             public: giver_public,
             sealed,
+            versioned: state.is_some_and(|state| state.rotation.is_some()),
         };
         let kept = self.ask(node, &keep).await? == Answer::Yes;
         if kept {
@@ -342,7 +402,24 @@ impl Custody {
     async fn reply(&self, peer: PeerIdentity, question: Question) -> io::Result<Answer> {
         match question {
             Question::Have { key_id } => {
-                if self.files.has(key_id) {
+                let state = self
+                    .store
+                    .applied_secrets_key()
+                    .await
+                    .map_err(|_| denied("no committed key"))?;
+                let allowed = state.as_ref().is_none_or(|state| state.allows(key_id));
+                if allowed && self.files.has(key_id) {
+                    if let Some(state) = state
+                        .as_ref()
+                        .filter(|state| state.next_key() == Some(key_id))
+                    {
+                        let rotation = state
+                            .rotation
+                            .as_ref()
+                            .ok_or_else(|| denied("no requested replacement"))?;
+                        self.files.named(rotation.request, key_id)?;
+                    }
+                    self.files.promote_if_current(key_id, &state)?;
                     return Ok(Answer::Yes);
                 }
                 let (private, public) = fresh()?;
@@ -354,6 +431,7 @@ impl Custody {
                 key_id,
                 public,
                 sealed,
+                versioned,
             } => {
                 // Gone after one use, whatever comes of it. The lock is kept
                 // until the key is on disk: a key that the leader before this
@@ -373,7 +451,20 @@ impl Custody {
                 let key = route
                     .open(receiver.private, &sealed)
                     .ok_or_else(|| denied("the offered key does not open"))?;
-                self.files.keep_offered(key_id, &key).inspect_err(|error| {
+                let kept = if versioned {
+                    self.files.keep_version(key_id, &key)?;
+                    self.files.promote_if_current(
+                        key_id,
+                        &self
+                            .store
+                            .applied_secrets_key()
+                            .await
+                            .map_err(|_| denied("no committed key"))?,
+                    )
+                } else {
+                    self.files.keep_offered(key_id, &key)
+                };
+                kept.inspect_err(|error| {
                     tracing::warn!(
                         condition = "secrets_key_not_kept",
                         path = %self.files.path().display(),
@@ -383,6 +474,13 @@ impl Custody {
                     );
                 })?;
                 tracing::info!(giver = %peer.node_id, "received the key of this installation's secrets");
+                Ok(Answer::Yes)
+            }
+            Question::Retire { from, to } => {
+                self.may_give(peer, to).await?;
+                self.retire_local(from, to)
+                    .await
+                    .map_err(|_| denied("the earlier key could not be retired"))?;
                 Ok(Answer::Yes)
             }
             Question::Make => {
@@ -417,12 +515,20 @@ impl Custody {
             .leader_barrier()
             .await
             .map_err(|_| denied("no majority confirms the control nodes"))?;
+        // The barrier may have installed a more recent membership.
+        let configuration = self.membership().await.map_err(unknown)?;
+        if member(&configuration, local) != Some(this)
+            || !votes(&configuration, peer.node_id)
+            || member(&configuration, peer.node_id) != Some(peer)
+        {
+            return Err(denied("not a control node"));
+        }
         let allowed = match self
-            .committed()
+            .key_state()
             .await
             .map_err(|_| denied("no committed key"))?
         {
-            Some(committed) => committed == key_id,
+            Some(committed) => committed.allows(key_id),
             None => barrier.leader == peer,
         };
         allowed
@@ -509,7 +615,7 @@ impl Custody {
         before: &BTreeSet<Uuid>,
         after: &BTreeSet<Uuid>,
     ) -> Result<(), ErrorCode> {
-        let Some(key_id) = self.committed().await.map_err(unavailable)? else {
+        let Some(state) = self.key_state().await.map_err(unavailable)? else {
             return Ok(());
         };
         let local = self.store.identity().node_id;
@@ -519,28 +625,57 @@ impl Custody {
             .copied()
             .filter(|node| *node != local)
             .collect();
-        let mut missing = self.missing(&others, key_id, None).await;
-        if !self.files.has(key_id) {
-            missing.insert(local);
-        }
-        let holders = &everyone - &missing;
-        if keeps_the_key(before, after, &holders) {
-            if before.is_disjoint(&holders) {
-                tracing::warn!(
-                    condition = "secrets_key_not_found",
-                    ?before,
-                    "no control node says that it has the key of this installation's secrets"
-                );
+        let current = (!state.rotation.as_ref().is_some_and(|rotation| {
+            rotation.old_key_lost && matches!(rotation.change, SecretsKeyChange::Sealing { .. })
+        }))
+        .then_some(state.key_id);
+        for key_id in current.into_iter().chain(state.next_key()) {
+            let mut missing = self.missing(&others, key_id, None).await;
+            if !self.files.has(key_id) {
+                missing.insert(local);
             }
-            return Ok(());
+            let holders = &everyone - &missing;
+            if !keeps_the_key(before, after, &holders, state.change()) {
+                tracing::warn!(
+                    condition = "secrets_key_not_shared",
+                    ?missing,
+                    "the proposed voter set lacks the project secrets key; restore it on the proposed voters or remove the absent voters together in one membership change"
+                );
+                return Err(ErrorCode::SecretsKeyUnavailable);
+            }
         }
-        tracing::warn!(
-            condition = "secrets_key_not_shared",
-            ?missing,
-            "a control node of the new set does not have the key of this installation's secrets"
-        );
-        Err(ErrorCode::SecretsKeyUnavailable)
+        Ok(())
     }
+
+    pub(super) async fn waiting_to_retire(
+        &self,
+        nodes: &BTreeSet<Uuid>,
+        from: SecretsKeyId,
+        to: SecretsKeyId,
+    ) -> BTreeSet<Uuid> {
+        join_all(nodes.iter().map(|node| async move {
+            (!confirms_retirement(self.ask(*node, &Question::Retire { from, to })).await)
+                .then_some(*node)
+        }))
+        .await
+        .into_iter()
+        .flatten()
+        .collect()
+    }
+}
+
+async fn confirms_retirement(reply: impl std::future::Future<Output = io::Result<Answer>>) -> bool {
+    matches!(
+        tokio::time::timeout(PATIENCE, reply).await,
+        Ok(Ok(Answer::Yes))
+    )
+}
+
+async fn confirms_absence(reply: impl std::future::Future<Output = io::Result<Answer>>) -> bool {
+    matches!(
+        tokio::time::timeout(PATIENCE, reply).await,
+        Ok(Ok(Answer::No { .. }))
+    )
 }
 
 impl AnswerPeers for Custody {
@@ -563,6 +698,20 @@ impl AnswerPeers for Custody {
 mod tests {
     use super::*;
     use crate::service_secrets::files::KeyFiles;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_voter_that_does_not_reply_has_not_retired_its_key() {
+        assert!(!confirms_retirement(std::future::pending()).await);
+        assert!(confirms_retirement(async { Ok(Answer::Yes) }).await);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_voter_must_explicitly_report_that_it_has_lost_a_key() {
+        assert!(!confirms_absence(std::future::pending()).await);
+        assert!(!confirms_absence(async { Err(io::ErrorKind::ConnectionReset.into()) }).await);
+        assert!(!confirms_absence(async { Ok(Answer::Yes) }).await);
+        assert!(confirms_absence(async { Ok(Answer::No { public: [1; 32] }) }).await);
+    }
 
     /// What the receiver believes, against what was sealed.
     type Change = dyn Fn(&mut Route, &mut Vec<u8>);
@@ -631,11 +780,26 @@ mod tests {
             (&[1], &[1, 2], &[2], true),
         ] {
             assert_eq!(
-                keeps_the_key(&set(before), &set(after), &set(holders)),
+                keeps_the_key(&set(before), &set(after), &set(holders), None),
                 kept,
                 "{before:?} {after:?} {holders:?}"
             );
         }
+    }
+
+    #[test]
+    fn resealing_requires_the_key_on_every_proposed_voter() {
+        let set = |ids: &[u128]| ids.iter().copied().map(Uuid::from_u128).collect();
+        let before = set(&[1, 2, 3]);
+        let after = set(&[1, 2]);
+        let only_one = set(&[1]);
+        let sealing = Some(SecretsKeyChange::Sealing {
+            to: SecretsKeyId([3; 32]),
+            left: 1,
+        });
+        assert!(keeps_the_key(&before, &after, &only_one, None));
+        assert!(!keeps_the_key(&before, &after, &only_one, sealing));
+        assert!(keeps_the_key(&before, &after, &after, sealing));
     }
 
     #[test]

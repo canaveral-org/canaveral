@@ -8,14 +8,22 @@ use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::{FileExt, PermissionsExt};
 use std::sync::Mutex;
 
-pub(super) async fn run(
+pub(in crate::node_enrolment) async fn run(
     store: &SqliteStore,
     operator: Actor,
     controller: NodeActor,
     target: NodeActor,
-    (object, mut spec, images): (Object, PermanentSpec, ServiceImages),
+    (object, mut spec, images, placement, replicated): (
+        Object,
+        PermanentSpec,
+        ServiceImages,
+        VolumePlacement,
+        bool,
+    ),
     rpc: impl AsyncFn(usize, Uuid, Request) -> Result<Reply, ErrorCode>,
-) -> (tempfile::TempDir, Object) {
+    renew: impl AsyncFn(),
+) -> (tempfile::TempDir, Object, Request) {
+    let scheduled = placement == VolumePlacement::Scheduled;
     let project = object.collection.project().unwrap();
     let tenant = project.organisation_id;
     let pin = volume_object(project, Uuid::new_v4());
@@ -34,9 +42,7 @@ pub(super) async fn run(
             spec: VolumeSpec {
                 name: String::new(),
                 size_bytes: 8192,
-                placement: VolumePlacement::Local {
-                    node_id: target.node_id,
-                },
+                placement,
             },
         },
         Mutation::CreatePermanent {
@@ -58,7 +64,7 @@ pub(super) async fn run(
     }
     submit(
         store,
-        false,
+        replicated,
         controller,
         RemotePlacement::ResolveImages {
             failure: None,
@@ -81,6 +87,17 @@ pub(super) async fn run(
             .unwrap()
             .unwrap()
             .value
+    };
+    let allocation = if scheduled {
+        renew().await;
+        let View::VolumeAllocation(Some(plan)) = read(QueryKind::PlanVolume { object: pin }).await
+        else {
+            panic!("the scheduled fixture did not produce an allocation plan");
+        };
+        assert_eq!(plan.node, target);
+        Some(plan)
+    } else {
+        None
     };
     let placement = async || {
         let View::ServicePlacement { decision, .. } = read(QueryKind::ServicePlacement {
@@ -121,6 +138,29 @@ pub(super) async fn run(
         View::VolumeCopy { copy: None, .. }
     ));
 
+    // The domain fixtures exercise discovery. This fixture starts the
+    // scheduled executor from the control's committed allocation.
+    if let Some(plan) = allocation {
+        let reply = store
+            .propose(Command::V2(CommandV2 {
+                actor: Actor::Node(controller),
+                at: now(),
+                operation: operation(b"allocate scheduled fixture copy"),
+                if_match: Some(plan.volume_version),
+                mutation: Mutation::AllocateVolume {
+                    object: pin,
+                    copy_id: Uuid::new_v4(),
+                    node: plan.node,
+                    expected_ledger: plan.ledger_revision,
+                },
+            }))
+            .await
+            .unwrap();
+        assert!(
+            matches!(reply, Outcome::V1(Applied::Resource(_))),
+            "{reply:?}"
+        );
+    }
     #[cfg(target_os = "linux")]
     let directory = tempfile::tempdir_in(std::env::var_os("HOME").unwrap()).unwrap();
     #[cfg(not(target_os = "linux"))]
@@ -129,19 +169,32 @@ pub(super) async fn run(
     std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
     let mut disk = MemberDisk::new(root.clone());
     let send = async |request| rpc(1, tenant, request).await;
-    disk.step(&send).await.unwrap(); // open against the entire floor snapshot
-    disk.step(&send).await.unwrap(); // descend into the project
+    // Start observing before opening the scheduled disk. Its first work
+    // page can already carry the provision. The pin walks its usual cursor.
+    if !scheduled {
+        disk.step(&send).await.unwrap();
+        disk.step(&send).await.unwrap();
+    }
     let mut dropped = None;
-    let result = disk
-        .step(async |request| {
-            if let Request::Report { .. } = request {
-                dropped = Some(request);
-                return Err(ErrorCode::Unavailable);
-            }
-            send(request).await
-        })
-        .await;
-    assert_eq!(result, Err(ErrorCode::Unavailable));
+    for _ in 0..if scheduled { 4 } else { 1 } {
+        if scheduled {
+            renew().await;
+        }
+        let result = disk
+            .step(async |request| {
+                if let Request::Report { .. } = request {
+                    dropped = Some(request);
+                    return Err(ErrorCode::Unavailable);
+                }
+                send(request).await
+            })
+            .await;
+        if dropped.is_some() {
+            assert_eq!(result, Err(ErrorCode::Unavailable));
+            break;
+        }
+        result.unwrap();
+    }
     let lost = dropped.expect("engine completed before the transport cut");
     let View::VolumeCopy {
         copy: Some(copy), ..
@@ -188,7 +241,7 @@ pub(super) async fn run(
     .await
     .unwrap();
     assert!(replayed);
-    assert!(send(lost).await.is_err()); // no longer outstanding
+    assert!(send(lost.clone()).await.is_err()); // no longer outstanding
     let View::VolumeCopy {
         copy: Some(ready), ..
     } = read(QueryKind::VolumeCopy { object: pin }).await
@@ -214,7 +267,7 @@ pub(super) async fn run(
         replacement.step(&send).await,
         Err(ErrorCode::VolumeNotReady)
     );
-    (directory, pin)
+    (directory, pin, lost)
 }
 
 /// Take away the worker's volume budget and drain it. It gets no new volumes,
@@ -329,12 +382,12 @@ pub(super) async fn removal(
 
 // Model the worker's receipts here to test authority and transport. The
 // native executor fixture exercises the actual writer and mount.
-pub(super) async fn writer(
+pub(in crate::node_enrolment) async fn writer(
     store: &SqliteStore,
     operator: Actor,
     controller: NodeActor,
     worker: NodeActor,
-    (object, closed): (Object, bool),
+    (object, closed, replicated): (Object, bool, bool),
     rpc: impl AsyncFn(usize, Uuid, Request) -> Result<Reply, ErrorCode>,
     ready: impl AsyncFn() -> Option<canaveral_domain::PermanentWork>,
 ) {
@@ -369,7 +422,7 @@ pub(super) async fn writer(
     };
     let mut reconcile = PlacementReconciler::new(controller);
     for _ in 0..6 {
-        reconcile.step(store, false, None, None).await.unwrap();
+        reconcile.step(store, replicated, None, None).await.unwrap();
     }
     let permit = execution().await.permit.unwrap();
     assert!(ready().await.is_none());
@@ -471,7 +524,7 @@ pub(super) async fn writer(
     assert!(next().await.is_none()); // deletion alone does not prove a stop
     submit(
         store,
-        false,
+        replicated,
         controller,
         RemotePlacement::Offer {
             object,
@@ -501,6 +554,98 @@ pub(super) async fn writer(
     assert!(matches!(reply, Ok(Reply::Reported)), "{reply:?}");
     assert!(execution().await.granted_volumes.is_empty());
     assert!(rpc(1, tenant, step(Some(detach))).await.is_err());
+}
+
+pub(in crate::node_enrolment) async fn release_scheduled(
+    store: &SqliteStore,
+    controller: NodeActor,
+    object: Object,
+    worker: NodeActor,
+    replicated: bool,
+) {
+    for action in [
+        RemotePlacement::Offer {
+            object,
+            replica: 0,
+            generation: 1,
+            node: worker,
+        },
+        RemotePlacement::Release { object, replica: 0 },
+        RemotePlacement::Release { object, replica: 0 },
+    ] {
+        submit(store, replicated, controller, action, None)
+            .await
+            .unwrap();
+    }
+}
+
+/// Use the authenticated delete dispatch after the modeled writer receipts.
+pub(in crate::node_enrolment) async fn delete_scheduled(
+    store: &SqliteStore,
+    operator: Actor,
+    pin: Object,
+    worker: NodeActor,
+    rpc: impl AsyncFn(usize, Uuid, Request) -> Result<Reply, ErrorCode>,
+    ready: impl AsyncFn() -> Option<PermanentWork>,
+) {
+    let copy = async || {
+        store
+            .read(Query {
+                actor: Actor::Node(worker),
+                at: 0,
+                kind: QueryKind::VolumeCopy { object: pin },
+            })
+            .await
+            .unwrap()
+            .map(|view| view.value)
+    };
+    let View::VolumeCopy {
+        volume,
+        copy: Some(original),
+    } = copy().await.unwrap()
+    else {
+        panic!("missing scheduled copy before deletion");
+    };
+    assert!(original.provisioned && original.attachment.is_none());
+    change(
+        store,
+        operator,
+        Some(volume.version),
+        Mutation::DeleteVolume { object: pin },
+    )
+    .await;
+
+    tokio::time::sleep(crate::node_enrolment::MIN_HEARTBEAT).await;
+    assert!(ready().await.is_none());
+    let tenant = pin.collection.project().unwrap().organisation_id;
+    // The writer fixture models its attach, grow and detach receipts. Its
+    // real provision journal has not executed those effects, so model the
+    // last receipt too after verifying the authenticated delete dispatch.
+    let Reply::Next {
+        work: Some(work), ..
+    } = rpc(1, tenant, Request::Next { after: None }).await.unwrap()
+    else {
+        panic!("no deletion was dispatched for the scheduled copy");
+    };
+    let encoded = serde_json::to_value(work).unwrap();
+    let call: canaverald::storage_host::VolumeCall =
+        serde_json::from_value(encoded["call"].clone()).unwrap();
+    assert_eq!(call.volume, volume_engine_id(pin));
+    assert_eq!(call.effect, canaverald::storage_host::VolumeEffect::Delete);
+    assert!(matches!(
+        rpc(
+            1,
+            tenant,
+            Request::Report {
+                after: None,
+                call,
+                event: VolumeEvent::Deleted
+            }
+        )
+        .await,
+        Ok(Reply::Reported)
+    ));
+    assert_eq!(copy().await.err(), Some(ErrorCode::NotFound));
 }
 
 /// Both hosts on this machine. The port is where the source last listened.

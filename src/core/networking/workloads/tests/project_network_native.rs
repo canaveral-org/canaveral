@@ -265,26 +265,34 @@ mod linux {
         "cnv",
     ];
 
+    /// The record types of IPv4 and IPv6 addresses.
+    const A: u8 = 1;
+    const AAAA: u8 = 28;
+
     fn dns_query(name: &str) -> Vec<u8> {
+        dns_query_for(name, A)
+    }
+
+    fn dns_query_for(name: &str, kind: u8) -> Vec<u8> {
         let mut question = vec![0xde, 0xad, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0];
         for label in name.split('.') {
             question.push(label.len().try_into().unwrap());
             question.extend_from_slice(label.as_bytes());
         }
-        question.extend([0, 0, 1, 0, 1]);
+        question.extend([0, 0, kind, 0, 1]);
         question
     }
 
-    fn edns_query(name: &str) -> Vec<u8> {
-        let mut question = dns_query(name);
+    fn edns_query(name: &str, kind: u8) -> Vec<u8> {
+        let mut question = dns_query_for(name, kind);
         question[3] = 0x30;
         question[11] = 1;
         question.extend([0, 0, 41, 4, 208, 0, 0, 0, 0, 0, 0]);
         question
     }
 
-    fn dns_client(gateway: &str, name: &str, source: Option<&str>, queued: bool) {
-        let question = edns_query(name);
+    fn dns_client(gateway: &str, name: &str, kind: u8, source: Option<&str>, queued: bool) {
+        let question = edns_query(name, kind);
         let question_length = dns_query(name).len();
         let socket = UdpSocket::bind((source.unwrap_or("0.0.0.0"), 0)).unwrap();
         socket.connect((gateway, DNS)).unwrap();
@@ -567,7 +575,7 @@ mod linux {
         println!("ready");
         let mut packet = [0; 512];
         let (count, source) = socket.recv_from(&mut packet).unwrap();
-        assert_eq!(&packet[..count], edns_query("external.invalid"));
+        assert_eq!(&packet[..count], edns_query("external.invalid", A));
         let mut response = dns_query("external.invalid");
         response[2] = 0x81;
         response[7] = 1;
@@ -1571,9 +1579,12 @@ fi
             std::process::exit(2);
         }
         match args.as_slice() {
-            [mode, gateway, name] if mode == "--dns" => dns_client(gateway, name, None, false),
+            [mode, gateway, name] if mode == "--dns" => dns_client(gateway, name, A, None, false),
+            [mode, gateway, name] if mode == "--dns-ipv6" => {
+                dns_client(gateway, name, AAAA, None, false)
+            }
             [mode, gateway, name] if mode == "--dns-queued" => {
-                dns_client(gateway, name, None, true)
+                dns_client(gateway, name, A, None, true)
             }
             [mode, gateway, name, count] if mode == "--dns-flood" => {
                 dns_flood(gateway, name, count)
@@ -1583,7 +1594,7 @@ fi
             }
             [mode, gateway, name] if mode == "--dns-tcp-pair" => dns_tcp_pair(gateway, name),
             [mode, gateway, name, source] if mode == "--dns-from" => {
-                dns_client(gateway, name, Some(source), false)
+                dns_client(gateway, name, A, Some(source), false)
             }
             [mode, address] if mode == "--listen" => listen_client(address),
             [mode, address] if mode == "--listen-routed-tcp" => routed::listen_tcp(address),
@@ -1603,7 +1614,10 @@ fi
             [mode, underlay] if mode == "--mesh-route-check" => routed::mesh_route_check(underlay),
             [mode, gateway, name] if mode == "--routed-tcp-dns" => routed::tcp_dns(gateway, name),
             [mode, gateway, name] if mode == "--routed-tcp-answer" => {
-                routed::tcp_dns_answer(gateway, name)
+                routed::tcp_dns_answer(gateway, name, A)
+            }
+            [mode, gateway, name] if mode == "--routed-tcp-answer-ipv6" => {
+                routed::tcp_dns_answer(gateway, name, AAAA)
             }
             [mode, address] if mode == "--upstream" => upstream_client(address),
             [mode, source, destination] if mode == "--send" => send_client(source, destination),

@@ -954,7 +954,9 @@ async fn provisioned_volume(f: &ReconcileFixture, volume: Object, copy_id: Uuid)
             spec: VolumeSpec {
                 name: String::new(),
                 size_bytes: 4096,
-                placement: VolumePlacement::Scheduled,
+                placement: VolumePlacement::Local {
+                    node_id: f.node.node_id,
+                },
             },
         },
         None,

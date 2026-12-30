@@ -332,6 +332,11 @@ pub enum Mutation {
     RegisterSecretsKey {
         key_id: crate::SecretsKeyId,
     },
+    /// An operator wants another key. The leader makes it and takes the steps.
+    ReplaceSecretsKey,
+    ChangeSecretsKey {
+        step: crate::SecretsKeyStep,
+    },
     CreateSecret {
         object: Object,
         name: String,
