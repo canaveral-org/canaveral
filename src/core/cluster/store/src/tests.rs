@@ -4673,6 +4673,7 @@ async fn service_rollout_survives_snapshot_install() {
         )]
         .into(),
         unproven: true,
+        unoffered: [2].into(),
         failures: [(
             1,
             canaveral_domain::RolloutFailure {

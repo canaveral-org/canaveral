@@ -5,7 +5,7 @@ pub use canaveral_domain_container::{PlacementTime, RemoteProgress, RemoteRefusa
 use canaveral_domain_foundation::{Object, ProjectScope, Timestamp, Version};
 use canaveral_domain_storage::OwnImageSpec;
 use serde::{de::Error, Deserialize, Deserializer, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -170,6 +170,9 @@ pub struct ServiceRollout {
     /// The current settings are awaiting their first proven copy.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unproven: bool,
+    /// Desired homes that have never had a permit since they were added.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub unoffered: BTreeSet<u16>,
     /// Recent confirmed failures for a slot and its assigned settings.
     #[serde(
         default,

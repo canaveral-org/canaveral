@@ -2912,6 +2912,7 @@ pub(in crate::apply) fn prepare(
             permanent::track_offer(&mut plan, reader, work)?;
             if service_steps {
                 rollout::start_home_trial(&mut plan, reader, object, replica, generation, clock)?;
+                rollout::note_offer(&mut plan, reader, object, replica)?;
             }
         }
         Release { object, replica } => {

@@ -169,11 +169,17 @@ fn first_copy_unproven(spec: &PermanentSpec) -> ServiceRollout {
 
 pub(in crate::apply) fn create(plan: &mut Plan, object: Object, spec: &PermanentSpec) {
     if let Some(service) = ServiceView::of(object) {
-        let rollout = first_copy_unproven(spec);
+        let mut rollout = first_copy_unproven(spec);
         if rollout.unproven {
+            rollout.unoffered.extend(0..spec.replica_count());
             plan.stage(service.stage_rollout(rollout));
         }
     }
+}
+
+fn resize_unoffered(rollout: &mut ServiceRollout, earlier: u16, count: u16) {
+    rollout.unoffered.retain(|&slot| slot < count);
+    rollout.unoffered.extend(earlier..count);
 }
 
 /// Records what an edit from `earlier` to `value` leaves running: the slots
@@ -190,10 +196,12 @@ pub(in crate::apply) fn begin(
         return Ok(ServiceRollout::default());
     };
     let before = rollout(reader, object)?;
+    let earlier_count = earlier.spec.replica_count();
+    let count = value.spec.replica_count();
     if value.generation == earlier.generation && !value.spec.stopped() {
-        let count = value.spec.replica_count();
         let mut next = before.clone();
         next.kept.retain(|slot, _| *slot < count);
+        resize_unoffered(&mut next, earlier_count, count);
         if next.home_trial.is_some_and(|trial| trial.replica >= count) {
             next.home_trial = None;
         }
@@ -225,15 +233,17 @@ pub(in crate::apply) fn begin(
                 }
             }
         }
-        for slot in 0..earlier.spec.replica_count().min(value.spec.replica_count()) {
+        for slot in 0..earlier_count.min(count) {
             let generation = before
                 .kept
                 .get(&slot)
                 .copied()
                 .unwrap_or(earlier.generation);
             // A proven generation can serve again even if this slot lost its
-            // host or is between restart attempts.
-            if (before.proven(generation, earlier.generation)
+            // host or is between restart attempts. A home that was never
+            // offered starts with the latest settings.
+            if (!before.unoffered.contains(&slot)
+                && before.proven(generation, earlier.generation)
                 && !permanent::restart_suppressed(reader, object, slot, generation)?)
                 || permanent::report_permit(reader, object, slot)?
                     .is_some_and(|permit| permit.generation == generation)
@@ -273,6 +283,8 @@ pub(in crate::apply) fn begin(
             };
             next.settings.insert(generation, settings);
         }
+        next.unoffered = before.unoffered;
+        resize_unoffered(&mut next, earlier_count, count);
         next.failures = before.failures;
         let images = storage::current_images(&plan.view(reader), object, value.generation)?;
         next.unproven = !next.settings.values().any(|settings| {
@@ -281,9 +293,29 @@ pub(in crate::apply) fn begin(
                 && images.is_some()
                 && settings.images == images
         });
+    } else if next.unproven {
+        next.unoffered.extend(0..count);
     }
     plan.stage(service.stage_rollout(next.clone()));
     Ok(next)
+}
+
+/// Records that this home received its first permit. Losing the permit later
+/// does not make the home new again.
+pub(super) fn note_offer(
+    plan: &mut Plan,
+    reader: &impl Reader,
+    object: Object,
+    slot: u16,
+) -> StorageResult<()> {
+    let Some(service) = ServiceView::of(object) else {
+        return Ok(());
+    };
+    let mut rollout = service.rollout(&plan.view(reader))?;
+    if rollout.unoffered.remove(&slot) {
+        plan.stage(service.stage_rollout(rollout));
+    }
+    Ok(())
 }
 
 /// Whether a new copy that is ready has shown that it works.

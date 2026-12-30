@@ -1802,6 +1802,22 @@ fn a_newly_serving_home_keeps_its_room_when_a_later_edit_arrives() {
 }
 
 #[test]
+fn an_edit_keeps_the_old_permit_and_gives_an_unoffered_home_current_settings() {
+    let mut cluster = Cluster::new(&HOSTS, 1);
+    let service = cluster.service();
+    let before = copies(&cluster, 1);
+    scale(&mut cluster, 2);
+
+    rename(&mut cluster, "first-edit");
+    let current = rename(&mut cluster, "next-edit");
+
+    assert_eq!(copies(&cluster, 1), before);
+    let added = cluster.view(service, 1);
+    assert!(added.permit.is_none());
+    assert_eq!(added.resource.generation, current);
+}
+
+#[test]
 fn a_home_trial_keeps_its_room_and_settings_through_restoration() {
     use crate::remote_service::{HomeTrial, HomeTrialPhase};
 
