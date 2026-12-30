@@ -1394,6 +1394,7 @@ async fn a_late_find_answer_from_an_old_profile_is_ignored(cx: &mut TestAppConte
     fixture.sign_in_profile("workshop", &workshop);
     fixture.answer_operator();
     fixture.answer_operator();
+    fixture.answer_organisations();
     let old = fixture.api.reply_later("listProjects");
     fixture.api.reply_by("listProjects", |_| {
         FakeResponse::new(200, json!({ "items": [], "nextCursor": null }))
@@ -1417,15 +1418,21 @@ async fn a_late_find_answer_from_an_old_profile_is_ignored(cx: &mut TestAppConte
     })
     .unwrap();
     run_until(cx, &fixture, "listProjects", 1);
+    let slow = std::time::Duration::from_millis(6_000);
+    cx.executor().advance_clock(slow);
     cx.update(|cx| {
         Session::global(cx).update(cx, |session, cx| session.choose_profile("workshop", cx))
     });
     run_until(cx, &fixture, "getMe", 2);
     old.send(FakeResponse::new(200, common::projects()));
     settle(cx);
+    let read = times(&fixture, "listProjects");
     type_find(cx, window, "example website");
+    pause(cx, 300);
     assert!(labels(cx, window, Role::ListBoxOption).is_empty());
     assert!(common::spoken(cx, window).contains(text::frame::NO_RESULTS));
+    let now = times(&fixture, "listProjects");
+    assert_eq!(now, read, "the lists of this profile are new");
 }
 
 #[gpui_kit::test]
@@ -1596,6 +1603,7 @@ async fn find_reads_again_before_it_says_that_nothing_is_there(cx: &mut TestAppC
     type_find(cx, window, "no-such-thing");
     pause(cx, 300);
     assert!(common::spoken(cx, window).contains(text::frame::NO_RESULTS));
+    assert_eq!(count(), again);
     // What was said stays said, also when the lists grow old.
     pause(cx, 6_000);
     let tree = common::spoken(cx, window);

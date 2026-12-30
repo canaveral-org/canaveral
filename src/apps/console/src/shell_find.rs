@@ -533,6 +533,9 @@ impl SearchIndex {
 
     fn read(&mut self, cx: &mut Context<Self>) {
         if self.account.is_some() && api::Session::global(cx).read(cx).epoch().is_some() {
+            if self.directory.is_none() {
+                self.read_at = cx.background_executor().now();
+            }
             let audience = self.audience;
             self.directory
                 .get_or_insert_with(|| Directory::read(audience, cx))
