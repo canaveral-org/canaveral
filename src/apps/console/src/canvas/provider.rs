@@ -1,7 +1,10 @@
 use std::{collections::BTreeMap, fmt, num::NonZeroUsize};
 
 use super::{RemovalSubmissionId, Rgb, SubmissionId};
-use crate::model::palette::{Appearance, Contrast, Palette};
+use crate::model::{
+    look::Kind,
+    palette::{Appearance, Contrast, Palette},
+};
 
 /// A canvas-local identity supplied by the code that populates the canvas.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -51,22 +54,26 @@ pub struct BlockKind {
 /// What sets a kind apart: its icon, meters, charts and indicators have this
 /// colour. It never means a state.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct BlockColor {
-    pub light: Rgb,
-    pub dark: Rgb,
+pub enum BlockColor {
+    Fixed { light: Rgb, dark: Rgb },
+    Kind(Kind),
 }
 
 impl BlockColor {
     /// The colour as it is drawn beside those of the palette in use.
-    pub fn shown(self, appearance: Appearance, contrast: Contrast) -> Rgb {
-        let color = match appearance {
-            Appearance::Light => self.light,
-            Appearance::Dark => self.dark,
-        };
-        Palette::of(appearance, contrast).firm(contrast, color)
+    pub fn shown(self, appearance: Appearance, contrast: Contrast, palette: &Palette) -> Rgb {
+        match self {
+            Self::Fixed { light, dark } => {
+                let color = match appearance {
+                    Appearance::Light => light,
+                    Appearance::Dark => dark,
+                };
+                palette.firm(contrast, color)
+            }
+            Self::Kind(kind) => kind.color(palette),
+        }
     }
 }
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Action {
     Look,

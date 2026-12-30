@@ -8,10 +8,9 @@
 //! Voters may run different versions of this list while they apply the same
 //! log entry. A choice is therefore checked against the list before it is
 //! proposed, and read back through it afterwards. Applying a change only
-//! compares it with stored state. There are two exceptions, so changing our
-//! default for these needs a new stored-state format: enrolling a machine
-//! reads the join defaults, and pausing a microVM reads our defaults for
-//! paused microVMs.
+//! compares it with stored state. Enrolling a machine and keeping paused
+//! microVMs also read effective settings during apply. Changes to the
+//! definitions they use require a new command rule and stored-state format.
 
 use crate::{
     ErrorCode, NodeBudgets, NodeRoles, ProjectScope, Resources, Timestamp, Version, MAX_API_INTEGER,
@@ -46,6 +45,8 @@ pub enum Unit {
 pub enum TakesEffect {
     /// For machines that join after the change.
     NewJoins,
+    /// After the next reconciliation or operation, without a restart.
+    Live,
     /// The part of Canaveral that uses it is not there yet.
     NotUsedYet,
 }
@@ -153,10 +154,10 @@ registry! {
     PUBLIC_DNS_RESOLVERS = Setting {
         key: "internet_access.dns_resolvers",
         name: "Public DNS resolvers",
-        explanation: "Public DNS servers that answer internet names for services with internet access. Canaveral never uses the machine's own DNS server instead.",
+        explanation: "Public DNS servers that answer internet names for services with internet access. Changes reach hosts as they check the connection. Canaveral never uses the machine's own DNS server instead.",
         unit: Unit::None,
         scope: Scope::ClusterOnly,
-        takes_effect: TakesEffect::NotUsedYet,
+        takes_effect: TakesEffect::Live,
         kind: Kind::PublicAddresses {
             default: &[Ipv4Addr::new(1, 1, 1, 1), Ipv4Addr::new(9, 9, 9, 9)],
             maximum: 3,
@@ -165,19 +166,19 @@ registry! {
     PAUSED_MICROVM_RETENTION = Setting {
         key: "paused_microvm.retention",
         name: "How long a paused microVM is kept",
-        explanation: "A microVM that stays paused longer than this is removed with its files.",
+        explanation: "A microVM that stays paused longer than this is removed with its files. A longer setting can extend an existing pause. A shorter setting applies to new pauses and leaves published deadlines in place.",
         unit: Unit::Days,
         scope: Scope::ClusterAndProject,
-        takes_effect: TakesEffect::NotUsedYet,
+        takes_effect: TakesEffect::Live,
         kind: Kind::Integer { default: 14, minimum: 1, maximum: 365 },
     };
     PAUSED_MICROVM_DISK_BUDGET = Setting {
         key: "paused_microvm.disk_budget",
         name: "Disk for paused microVMs",
-        explanation: "Share of a machine's disk that all paused microVMs on it may use together.",
+        explanation: "Share of a machine's disk that all paused microVMs on it may use together. Changes apply to new pauses. Existing pauses keep their files.",
         unit: Unit::Percent,
         scope: Scope::ClusterAndMachine,
-        takes_effect: TakesEffect::NotUsedYet,
+        takes_effect: TakesEffect::Live,
         kind: Kind::Integer { default: 20, minimum: 0, maximum: 100 },
     };
 }
@@ -230,6 +231,7 @@ const fn public(address: Ipv4Addr) -> bool {
         address.octets(),
         [0 | 10 | 127 | 224..=255, ..]
             | [100, 64..=127, ..]
+            | [168, 63, 129, 16]
             | [169, 254, ..]
             | [172, 16..=31, ..]
             | [192, 168, ..]
@@ -453,11 +455,19 @@ impl Setting {
         }
     }
 
-    /// Our default for a setting that is one number, for code that does not
-    /// use what people choose yet.
-    pub const fn default_integer(&self) -> Option<u64> {
-        match self.kind {
-            Kind::Integer { default, .. } => Some(default),
+    /// An integer setting resolved through the same rules as the settings list.
+    pub fn integer_in_use(
+        &self,
+        cluster: &SettingChoices,
+        narrower: &SettingChoices,
+    ) -> Option<u64> {
+        let level = match self.scope {
+            Scope::ClusterAndProject => Some(("project", narrower)),
+            Scope::ClusterAndMachine => Some(("machine", narrower)),
+            Scope::ClusterOnly => None,
+        };
+        match self.in_use(cluster, level).0 {
+            SettingValue::Integer(value) => Some(value),
             _ => None,
         }
     }
@@ -607,6 +617,23 @@ pub fn join_defaults(cluster: &SettingChoices) -> (NodeRoles, NodeBudgets) {
         unreachable!("a value in use has the type of its setting")
     };
     (roles, budgets)
+}
+
+/// The public DNS resolvers to use on routed hosts.
+pub fn public_dns_resolvers(cluster: &SettingChoices) -> Vec<Ipv4Addr> {
+    let (SettingValue::PublicAddresses(resolvers), _, _) =
+        PUBLIC_DNS_RESOLVERS.in_use(cluster, None)
+    else {
+        unreachable!("the public resolver setting has a list of addresses");
+    };
+    resolvers
+}
+
+/// Check a list received by a routed host against this version of the setting.
+pub fn valid_public_dns_resolvers(resolvers: &[Ipv4Addr]) -> bool {
+    PUBLIC_DNS_RESOLVERS
+        .check(&SettingValue::PublicAddresses(resolvers.to_vec()))
+        .is_ok()
 }
 
 /// A setting as a person or program sees it at one place.
@@ -847,6 +874,44 @@ mod tests {
     }
 
     #[test]
+    fn new_defaults_reach_unset_values_without_overwriting_choices() {
+        let old = &PAUSED_MICROVM_RETENTION;
+        let new = Setting {
+            key: old.key,
+            name: old.name,
+            explanation: old.explanation,
+            unit: old.unit,
+            scope: old.scope,
+            takes_effect: old.takes_effect,
+            kind: Kind::Integer {
+                default: 21,
+                minimum: 1,
+                maximum: 365,
+            },
+        };
+        let empty = SettingChoices::default();
+        let cluster = chosen(old, Some(14), None);
+        let project = chosen(old, Some(7), None);
+        let limits = chosen(old, None, Some((1, 18)));
+        let persisted = |choices: &SettingChoices| {
+            serde_json::from_slice::<SettingChoices>(&serde_json::to_vec(choices).unwrap()).unwrap()
+        };
+        for (cluster, narrower, before, after) in [
+            (&empty, &empty, 14, 21),
+            (&cluster, &empty, 14, 14),
+            (&empty, &project, 7, 7),
+            (&cluster, &project, 7, 7),
+            (&limits, &empty, 14, 18),
+        ] {
+            assert_eq!(old.integer_in_use(cluster, narrower), Some(before));
+            assert_eq!(
+                new.integer_in_use(&persisted(cluster), &persisted(narrower)),
+                Some(after)
+            );
+        }
+    }
+
+    #[test]
     fn a_list_offers_only_what_can_change_there_and_says_what_is_allowed() {
         let none = SettingChoices::default();
         let keys = |place, narrower| {
@@ -902,11 +967,17 @@ mod tests {
             json!(["192.168.1.1"]),
             json!(["100.64.0.1"]),
             json!(["127.0.0.1"]),
+            json!(["168.63.129.16"]),
             json!(["1.1.1.1", "1.0.0.1", "8.8.8.8", "9.9.9.9"]),
         ] {
             assert_eq!(set(cluster, dns, refused), Err(SettingOutOfRange));
         }
         assert!(set(cluster, dns, json!(["8.8.8.8"])).is_ok());
+        assert!(valid_public_dns_resolvers(&[
+            [8, 8, 8, 8].into(),
+            [1, 0, 0, 1].into(),
+            [9, 9, 9, 9].into()
+        ]));
 
         let limit = |place, key: &str, minimum, maximum| {
             edit(

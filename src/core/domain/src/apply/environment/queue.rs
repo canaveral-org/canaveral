@@ -1173,6 +1173,8 @@ pub(in crate::apply) fn explain(
     )?;
     let value = request(reader, project, id)?;
     let reason = if value.state == EphemeralState::Resuming {
+        let mut value = value;
+        lifecycle::extend_pause(reader, &mut value, CommandRules::CURRENT)?;
         if lease_lapsed(&value, at)? {
             Some(ErrorCode::EphemeralTransition)
         } else {
