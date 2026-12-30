@@ -60,6 +60,7 @@ pub const EDGE: Pixels = px(1.);
 
 pub const CARD_PADDING: Rems = LG;
 pub(super) const PREVIEW_HEIGHT: Rems = scaled(160.);
+pub(super) const PREVIEW_CAUSE: Rems = scaled(80.);
 pub(super) const PREVIEW_TILE: Rems = scaled(24.);
 pub(super) const PREVIEW_GAP: Rems = scaled(4.);
 pub(super) const PREVIEW_MARK: f32 = 4.;

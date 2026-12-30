@@ -36,12 +36,19 @@ pub fn caption(
                 .flex_none()
                 .child(mark::mark(tone, measure::STATUS_MARK)),
         )
-        .children(count.map(|count| div().mr(measure::XS).flex_none().child(format!("{count},"))))
+        .children(count.map(|count| {
+            div()
+                .mr(measure::XS)
+                .min_w_0()
+                .truncate()
+                .child(format!("{count},"))
+        }))
         .child(
             div()
                 .id("caption-cause")
                 .test_support()
-                .min_w_0()
+                .min_w(measure::PREVIEW_CAUSE)
+                .max_w_full()
                 .flex_1()
                 .truncate()
                 .child(words),

@@ -274,7 +274,16 @@ impl Parts {
                     )
                     .on_panel(cx),
                 );
-                group = group.child(kit::project_picture(kit::Picture::Locked, false, None, cx));
+                group = group.child(
+                    kit::card(
+                        "project-preview",
+                        "Example Website",
+                        None,
+                        vec![kit::project_picture(kit::Picture::Locked, false, None, cx)
+                            .into_any_element()],
+                    )
+                    .project_preview("Example Website"),
+                );
             }
             Part::Grid => {
                 group = group
@@ -413,6 +422,17 @@ impl Parts {
                 ] {
                     group = group.child(kit::button_of(id, label, kind, state, |_, _, _| {}));
                 }
+                let reason = "Only a project admin can edit.";
+                group = group.child(
+                    kit::button_of(
+                        "off-with-explanation",
+                        "Edit limits",
+                        ButtonKind::Usual,
+                        ButtonState::Off(reason),
+                        |_, _, _| {},
+                    )
+                    .reason_below(reason),
+                );
             }
             Part::Icon => {
                 group = group.child(

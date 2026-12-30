@@ -324,8 +324,8 @@ impl ProjectsScreen {
         count: usize,
         cx: &Context<Self>,
     ) -> impl IntoElement {
-        kit::line("project-pages", Gap::Related)
-            .child(kit::button_of(
+        kit::pagination(
+            kit::button_of(
                 "previous-projects",
                 words::PREVIOUS_PAGE,
                 ButtonKind::Usual,
@@ -334,9 +334,9 @@ impl ProjectsScreen {
                     this.page = this.page.saturating_sub(1);
                     cx.notify();
                 }),
-            ))
-            .child(kit::quiet(words::page(start + 1, end, count), cx))
-            .child(kit::button_of(
+            ),
+            words::page(start + 1, end, count),
+            kit::button_of(
                 "next-projects",
                 words::NEXT_PAGE,
                 ButtonKind::Usual,
@@ -345,7 +345,9 @@ impl ProjectsScreen {
                     this.page += 1;
                     cx.notify();
                 }),
-            ))
+            ),
+            cx,
+        )
     }
 }
 

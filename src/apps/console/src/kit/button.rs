@@ -4,12 +4,13 @@ use std::{rc::Rc, sync::Arc};
 
 use super::{in_points, look, measure, palette, Icon, OnSelect, Symbol};
 use gpui_kit::{
+    anchored,
     base::A11yDisabledExt as _,
     component::{
         button::{Button, ButtonVariants as _},
         ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _,
     },
-    div,
+    deferred, div,
     prelude::FluentBuilder as _,
     App, ClickEvent, Div, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
     ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
@@ -59,11 +60,17 @@ pub fn button_of(
     state: ButtonState<'_>,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> LabeledButton {
-    let button = button_kind(id, kind).label(label).on_click(on_click);
+    let id = id.into();
     let reason = match state {
         ButtonState::Off(reason) => Some(reason.to_owned()),
         _ => None,
     };
+    let root = if reason.is_some() {
+        "blocked-face".into()
+    } else {
+        id.clone()
+    };
+    let button = button_kind(root, kind).label(label).on_click(on_click);
     let button = button
         .when(matches!(state, ButtonState::Chosen), |button| {
             button.selected(true)
@@ -73,21 +80,43 @@ pub fn button_of(
         })
         .disabled(reason.is_some() || matches!(state, ButtonState::Busy));
     LabeledButton {
+        id,
         button,
         kind,
         label,
         name: None,
         reason,
+        explanation: None,
+        focus: None,
     }
+}
+
+/// A pair of paging controls that stay on one line, with the range between them.
+pub(crate) fn pagination(
+    previous: LabeledButton,
+    range: String,
+    next: LabeledButton,
+    cx: &App,
+) -> impl IntoElement {
+    div()
+        .flex()
+        .items_center()
+        .gap(measure::SM)
+        .child(previous)
+        .child(super::quiet(range, cx).min_w_0())
+        .child(next)
 }
 
 #[derive(IntoElement)]
 pub struct LabeledButton {
+    id: ElementId,
     button: Button,
     kind: ButtonKind,
     label: &'static str,
     name: Option<String>,
     reason: Option<String>,
+    explanation: Option<SharedString>,
+    focus: Option<FocusHandle>,
 }
 
 impl LabeledButton {
@@ -97,7 +126,13 @@ impl LabeledButton {
     }
 
     pub fn focus(mut self, focus: &FocusHandle) -> Self {
-        self.button = self.button.track_focus(focus);
+        self.focus = Some(focus.clone());
+        self
+    }
+
+    /// Also print the reason below the button, keeping room for it while ready.
+    pub fn reason_below(mut self, reason: impl Into<SharedString>) -> Self {
+        self.explanation = Some(reason.into());
         self
     }
 
@@ -108,20 +143,52 @@ impl LabeledButton {
 }
 
 impl RenderOnce for LabeledButton {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let Self {
+            id,
             button,
             kind,
             label,
             name,
             reason,
+            explanation,
+            focus,
         } = self;
-        let name = match &reason {
-            Some(reason) => Some(format!("{}. {reason}", name.as_deref().unwrap_or(label))),
-            None => name,
-        };
-        let button = button.when_some(name, |button, name| button.accessibility_label(name));
+        let focus = focus.unwrap_or_else(|| {
+            window
+                .use_keyed_state(id.clone(), cx, |_, cx| cx.focus_handle())
+                .read(cx)
+                .clone()
+        });
         let quiet = matches!(kind, ButtonKind::Quiet);
+        let button = button.when(quiet, |button| button.small());
+        let blocked = reason.is_some();
+        let explanation = explanation.map(|layout| {
+            let text = reason
+                .as_deref()
+                .map_or(layout, |reason| reason.to_owned().into());
+            super::quiet(text, cx)
+                .whitespace_normal()
+                .max_w(measure::PARAGRAPH)
+                .when(!blocked, |text| text.invisible())
+        });
+        let face = if let Some(reason) = reason {
+            blocked_button(
+                id,
+                button,
+                &focus,
+                name.as_deref().unwrap_or(label),
+                reason,
+                window,
+                cx,
+            )
+            .into_any_element()
+        } else {
+            button
+                .track_focus(&focus)
+                .when_some(name, |button, name| button.accessibility_label(name))
+                .into_any_element()
+        };
         div()
             .flex()
             .flex_col()
@@ -129,13 +196,72 @@ impl RenderOnce for LabeledButton {
             .min_w_0()
             .when(quiet, |wrapper| wrapper.ml(-measure::SM))
             .gap(measure::XS)
-            .child(button.when(quiet, |button| button.small()))
-            .children(reason.map(|reason| {
-                super::quiet(reason, cx)
-                    .whitespace_normal()
-                    .max_w(measure::PARAGRAPH)
-            }))
+            .child(face)
+            .children(explanation)
     }
+}
+
+fn blocked_button(
+    id: ElementId,
+    face: Button,
+    focus: &FocusHandle,
+    label: &str,
+    reason: String,
+    window: &Window,
+    cx: &App,
+) -> impl IntoElement {
+    let focused = focus.is_focused(window) && window.last_input_was_keyboard();
+    let tooltip = reason.clone();
+    let ring = cx.theme().ring;
+    let tip = div()
+        .id("blocked-reason")
+        .test_support()
+        .max_w(measure::MENU)
+        .rounded(measure::CONTROL_CORNER)
+        .bg(cx.theme().foreground)
+        .text_color(cx.theme().background)
+        .text_size(measure::DETAIL)
+        .px(measure::SM)
+        .py(measure::XS)
+        .child(reason.clone());
+    div()
+        .id(id)
+        .test_support()
+        .role(Role::Button)
+        .aria_label(format!("{label}. {reason}"))
+        .relative()
+        .rounded(measure::CONTROL_CORNER)
+        .track_focus(&focus.clone().tab_index(0).tab_stop(true))
+        .child(face.role(None::<Role>))
+        .when(focused, |control| {
+            control
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded(measure::CONTROL_CORNER)
+                        .border_1()
+                        .border_color(ring),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .top_full()
+                        .mt(measure::XS)
+                        .left_0()
+                        .child(deferred(anchored().child(tip)).with_priority(2)),
+                )
+        })
+        .when(!focused, |control| {
+            control.tooltip(move |window, cx| {
+                gpui_kit::component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+            })
+        })
+        .on_mouse_down(gpui_kit::MouseButton::Left, |_, window, cx| {
+            window.prevent_default();
+            cx.stop_propagation();
+        })
+        .a11y_disabled(true)
 }
 
 /// A button that shows only an icon. Its name is shown on hover, and the

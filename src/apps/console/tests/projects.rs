@@ -281,10 +281,15 @@ async fn four_project_cards_keep_both_the_count_and_the_problem_in_view(cx: &mut
                 .within(format!("standing-{PROJECT}"))
                 .find("caption-cause");
             assert!(
-                cause.visible() && cause.bounds().size.width > px(14.),
+                cause.visible() && cause.bounds().size.width >= px(80.),
                 "{width}: {:?}",
                 cause.bounds()
             );
+            let card = window.within(format!("open-{PROJECT}"));
+            let picture = card.find("project-picture-frame").bounds();
+            let title = card.find("project-card-title").bounds();
+            assert_eq!(title.left() - picture.left(), px(8.));
+            assert_eq!(caption.bounds().left(), title.left());
         })
         .unwrap();
     }
@@ -431,6 +436,8 @@ async fn a_card_says_when_what_it_shows_is_old(cx: &mut TestAppContext) {
 /// Every project can have a picture. Only the current page is read.
 #[gpui_kit::test]
 async fn only_the_first_projects_are_looked_into(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestWindowExt as _;
+
     let fixture = Fixture::signed_in();
     fixture.answer_quiet_health();
     fixture.answer_me();
@@ -453,6 +460,30 @@ async fn only_the_first_projects_are_looked_into(cx: &mut TestAppContext) {
     let tree = spoken(cx, window);
     assert!(tree.contains("Open project Example 12, Nothing in it yet"));
     assert!(!tree.contains("Open project Example 13"), "{tree}");
+    assert_eq!(count(&fixture, "listVolumes"), 12);
+    cx.update_window(window, |_, window, cx| {
+        for _ in 0..80 {
+            window.render_frame(cx);
+            let previous = window.find("previous-projects");
+            if previous.focused() == Some(true) {
+                assert_eq!(previous.disabled(), Some(true));
+                assert_eq!(
+                    previous.label(),
+                    Some("Previous projects. This is the first page.")
+                );
+                assert_eq!(
+                    previous.bounds().top(),
+                    window.find("next-projects").bounds().top()
+                );
+                assert!(window.find("blocked-reason").visible());
+                window.press("enter", cx);
+                return;
+            }
+            window.press("tab", cx);
+        }
+        panic!("the blocked previous-page button must keep its place in the Tab order");
+    })
+    .unwrap();
     assert_eq!(count(&fixture, "listVolumes"), 12);
     fixture.answer_empty_projects();
     common::click_far(cx, window, "next-projects");

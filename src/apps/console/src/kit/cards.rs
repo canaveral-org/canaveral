@@ -160,12 +160,20 @@ pub fn project_picture(
         .gap(measure::SM)
         .child(
             div()
+                .id("project-picture-frame")
+                .test_support()
                 .when(faded, |picture| {
                     picture.opacity(super::system::faded(0.5, cx))
                 })
                 .child(miniature(picture, cx)),
         )
-        .child(div().min_h(measure::ICON_LARGE).children(state))
+        .child(
+            div()
+                .px(measure::SM)
+                .pb(measure::SM)
+                .min_h(measure::ICON_LARGE)
+                .children(state),
+        )
 }
 
 #[derive(IntoElement)]
@@ -187,7 +195,16 @@ impl Card {
     }
 
     pub fn project_preview(self, title: impl Into<SharedString>) -> Self {
-        let mut children = vec![card_title(title).into_any_element()];
+        let mut children = vec![div()
+            .px(measure::SM)
+            .pt(measure::SM)
+            .child(
+                div()
+                    .id("project-card-title")
+                    .test_support()
+                    .child(card_title(title)),
+            )
+            .into_any_element()];
         children.extend(self.children);
         Self {
             preview: true,
@@ -206,12 +223,7 @@ impl RenderOnce for Card {
             .gap(measure::LG)
             .w_full()
             .min_w_0()
-            .when(self.preview, |card| {
-                card.gap(measure::MD)
-                    .px(measure::CARD_PADDING - measure::SM)
-                    .pt(measure::CARD_PADDING - measure::XS)
-                    .pb(measure::CARD_PADDING - measure::SM)
-            })
+            .when(self.preview, |card| card.gap(measure::MD).p(measure::SM))
             .when_some(self.ground, |card, ground| card.bg(ground))
             .children(self.children);
         let Some(on_open) = self.on_open else {

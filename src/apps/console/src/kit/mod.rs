@@ -51,7 +51,9 @@ pub mod timeline;
 use gpui_kit::{base::actions::Cancel, App, KeyBinding, Window};
 use std::rc::Rc;
 
-pub(crate) use button::{action, action_sized, button, icon_button_sized, main_action, pressable};
+pub(crate) use button::{
+    action, action_sized, button, icon_button_sized, main_action, pagination, pressable,
+};
 pub use button::{button_of, icon_button, views, ButtonKind, ButtonState, Pressable, Tool};
 pub use caption::caption;
 pub(crate) use choice::check;
