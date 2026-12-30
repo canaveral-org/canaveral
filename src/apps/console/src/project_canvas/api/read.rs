@@ -9,6 +9,7 @@ use canaveral_sdk::types::{
 use tokio::task::JoinSet;
 
 use super::*;
+use crate::api::pacing::OVERVIEW_REPORT_INTERVAL;
 
 /// How many things are read at the same time.
 const AT_ONCE: usize = 6;
@@ -114,7 +115,7 @@ pub fn project_things(organisation: Id, project: Id, cx: &mut App) -> Entity<Liv
             )
             // A canvas reads each service separately. Give those reads time
             // to settle before asking for the whole canvas again.
-            .watch_interval(Duration::from_secs(8))
+            .watch_interval(OVERVIEW_REPORT_INTERVAL)
     });
     cx.set_global(Shown(organisation, project, things.downgrade()));
     things

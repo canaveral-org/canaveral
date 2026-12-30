@@ -23,6 +23,7 @@ use serde_json::Value;
 
 use super::{
     live::{invalid, Answer, Live},
+    pacing::OVERVIEW_REPORT_INTERVAL,
     shared_reads::ReadClient,
 };
 use crate::model::{
@@ -371,5 +372,6 @@ fn live_work(with_addresses: bool, cx: &mut App) -> Entity<Live<Work>> {
         .while_seen()
         .keep_lists()
         .watch_totals()
+        .watch_interval(OVERVIEW_REPORT_INTERVAL)
     })
 }

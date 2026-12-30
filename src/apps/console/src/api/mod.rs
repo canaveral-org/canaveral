@@ -29,6 +29,7 @@ mod mutations;
 mod nodes;
 #[path = "../project_canvas/api/outlines.rs"]
 mod outlines;
+mod pacing;
 #[path = "../compute/api/permanent.rs"]
 mod permanent;
 #[path = "../access/api/places.rs"]
@@ -502,7 +503,7 @@ pub struct Session {
     /// Reads who is signed in again, or waits before the next check.
     refreshing: Option<Task<()>>,
     reload_organisations_after_me: bool,
-    refresh: live::Refresh,
+    refresh: pacing::Refresh,
     /// The session's credentials, while signed in.
     credentials: Option<Credentials>,
     /// The client without credentials and the session file, once the address
@@ -561,7 +562,7 @@ pub fn init(connection: Connection, cx: &mut App) {
             ending_sign_in: false,
             refreshing: None,
             reload_organisations_after_me: false,
-            refresh: live::Refresh::default(),
+            refresh: pacing::Refresh::default(),
             credentials: None,
             signing: None,
             profiles: None,
@@ -669,7 +670,7 @@ impl Session {
         self.credentials = None;
         self.refreshing = None;
         self.reload_organisations_after_me = false;
-        self.refresh = live::Refresh::default();
+        self.refresh = pacing::Refresh::default();
         self.set(model::Session::Connecting, cx);
         let connection = self.connection.clone();
         self.connection.remember = false;
@@ -794,7 +795,7 @@ impl Session {
     /// Asks the API again who is signed in, including after a local change
     /// to the account or its memberships.
     pub fn refresh_me(&mut self, cx: &mut Context<Self>) {
-        if self.refresh.can_reload() {
+        if self.refresh.can_reload(cx.background_executor().now()) {
             self.read_me(cx);
         }
     }
@@ -828,7 +829,7 @@ impl Session {
                 if this.client.is_none() || this.epoch != epoch {
                     return;
                 }
-                let delay = this.refresh.next(&answer);
+                let delay = this.refresh.next(&answer, cx.background_executor().now());
                 match answer {
                     Ok(me) => {
                         let permissions = this.read_permissions_version;

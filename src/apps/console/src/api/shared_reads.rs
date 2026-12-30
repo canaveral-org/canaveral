@@ -20,7 +20,10 @@ use canaveral_sdk::{
 use futures_util::{future::Shared, FutureExt as _};
 use serde_json::Value;
 
-use super::followers::Scope;
+use super::{
+    followers::Scope,
+    pacing::{REFRESH_INTERVAL, REPORT_INTERVAL},
+};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum AnswerKind {
@@ -161,8 +164,6 @@ type Fetched<T> = (Answer<T>, bool);
 type Flight<T> = Shared<Pin<Box<dyn Future<Output = Fetched<T>> + Send>>>;
 type Versions = Arc<Mutex<HashMap<Topic, u64>>>;
 type Pause = Pin<Box<dyn Future<Output = ()> + Send>>;
-const REPORT_INTERVAL: Duration = Duration::from_secs(2);
-
 trait Tracked {
     /// The versions in an answer on the path of `topic`, which is that of a
     /// `whole` resource or list, or of a part of one.
@@ -215,7 +216,7 @@ pub(super) fn mark() -> u64 {
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Asked {
     pub order: u64,
     pub clock: Instant,
@@ -437,13 +438,15 @@ pub(in crate::api) struct ReadClient {
     pause: Arc<dyn Fn(Duration) -> Pause + Send + Sync>,
     after: u64,
     unchanged: bool,
-    pace: bool,
+    pace: Option<Duration>,
     receipt: Arc<Mutex<Receipt>>,
 }
 
 #[derive(Default)]
 struct Receipt {
     oldest: Option<Asked>,
+    /// When the first list that was passed over may be asked for.
+    turn: Option<Instant>,
     outdated: bool,
     versions: HashMap<Topic, u64>,
 }
@@ -471,7 +474,7 @@ impl ReadClient {
             pause: Arc::new(|duration| Box::pin(tokio::time::sleep(duration))),
             after: 0,
             unchanged: false,
-            pace: false,
+            pace: None,
             receipt: Arc::default(),
         }
     }
@@ -481,7 +484,9 @@ impl ReadClient {
         self
     }
 
-    pub(super) fn reuse_unchanged(mut self, unchanged: bool, pace: bool) -> Self {
+    /// A list that was not reported keeps its answer, and the ones that were
+    /// are asked for no more often than `pace`.
+    pub(super) fn reuse_unchanged(mut self, unchanged: bool, pace: Option<Duration>) -> Self {
         self.unchanged = unchanged;
         self.pace = pace;
         self
@@ -497,6 +502,10 @@ impl ReadClient {
 
     pub(super) fn asked(&self) -> Option<Asked> {
         self.receipt.lock().expect("lock the read receipt").oldest
+    }
+
+    pub(super) fn turn(&self) -> Option<Instant> {
+        self.receipt.lock().expect("lock the read receipt").turn
     }
 
     pub(super) fn outdated(&self) -> bool {
@@ -680,8 +689,7 @@ fn attempt<T: Tracked + Clone + Send + Sync + 'static>(
             && entry.failure.is_none()
             && (client.unchanged
                 || (saved.asked.order > using.seen
-                    && now.saturating_duration_since(saved.asked.clock)
-                        < super::live::REFRESH_INTERVAL));
+                    && now.saturating_duration_since(saved.asked.clock) < REFRESH_INTERVAL));
         if opening || can_reuse {
             using.seen = saved.asked.order;
             let outdated = below_known_version(key, &saved.value, versions);
@@ -698,12 +706,26 @@ fn attempt<T: Tracked + Clone + Send + Sync + 'static>(
         using.seen = pending.0.order;
         return Attempt::InFlight(pending.0, pending.1);
     }
-    if client.pace {
-        if let Some(started) = entry.started {
-            let remaining = (started.clock + REPORT_INTERVAL).saturating_duration_since(now);
-            if !remaining.is_zero() {
-                return Attempt::Wait(remaining);
-            }
+    if let Some((pace, started)) = client.pace.zip(entry.started) {
+        let left = |pace| (started.clock + pace).saturating_duration_since(now);
+        // One list that was read a moment ago does not hold up the others of
+        // a slow round. It stays due for the next one.
+        let earlier = entry.good.as_ref().filter(|saved| {
+            !left(pace).is_zero()
+                && pace > REPORT_INTERVAL
+                && entry.failure.is_none()
+                && !below_known_version(key, &saved.value, versions)
+        });
+        if let Some(saved) = earlier {
+            let turn = started.clock + pace;
+            let mut receipt = client.receipt.lock().expect("lock the read receipt");
+            receipt.turn = Some(receipt.turn.map_or(turn, |first| first.min(turn)));
+            using.seen = saved.asked.order;
+            return Attempt::Ready((Ok(saved.value.clone()), false), saved.asked);
+        }
+        let left = left(REPORT_INTERVAL);
+        if !left.is_zero() {
+            return Attempt::Wait(left);
         }
     }
     let asked = Asked::now(now);
@@ -768,7 +790,7 @@ fn precedes_known_version<'a>(
 
 #[cfg(test)]
 mod tests {
-    use std::{future::poll_fn, task::Poll};
+    use std::{future::poll_fn, sync::atomic::Ordering::Relaxed, task::Poll};
 
     use canaveral_sdk::{
         testing::{FakeApi, FakeReply, FakeResponse},
@@ -777,6 +799,10 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::api::{
+        followers::{Reason, Status},
+        pacing::{Begin, Next, Pacing, Shows, Started, Timer},
+    };
 
     fn run(test: impl Future<Output = ()>) {
         tokio::runtime::Builder::new_current_thread()
@@ -1165,6 +1191,26 @@ mod tests {
     }
 
     #[test]
+    fn a_refusal_removes_the_answer_from_before_it() {
+        run(async {
+            let api = FakeApi::new();
+            let scope = SharedReads::default();
+            let first = handle(&api, &scope);
+            api.reply("getService", FakeResponse::new(200, json!("before")));
+            first.get(fixture(&first, 3)).await.unwrap();
+            let again = handle(&api, &scope).after(mark());
+            api.reply("getService", FakeResponse::problem(403, "forbidden"));
+            let refused = again.get(fixture(&again, 3)).await.unwrap_err();
+            assert_eq!(refused.status(), Some(403));
+
+            let later = handle(&api, &scope);
+            api.reply("getService", FakeResponse::problem(403, "forbidden"));
+            assert!(later.get(fixture(&later, 3)).await.is_err());
+            assert_eq!(api.requests().len(), 3);
+        });
+    }
+
+    #[test]
     fn a_read_cannot_move_a_resource_behind_a_confirmed_write() {
         run(async {
             let api = FakeApi::new();
@@ -1212,24 +1258,260 @@ mod tests {
     #[test]
     fn generated_shared_reads_converge_without_duplicate_requests() {
         const SEED: u64 = 0x9545_e10d_ab3b_f1d3;
-        eprintln!("shared read seed: {SEED:#x}");
         run(async {
-            for online in [false, true] {
-                generated_reads(SEED, online).await;
+            for round in 0..48 {
+                let seed = SEED.rotate_left(round);
+                for online in [false, true] {
+                    eprintln!("shared read seed: {seed:#x}, stream={online}");
+                    generated_reads(seed, online).await;
+                }
             }
         });
     }
 
     type Reading = Pin<Box<dyn Future<Output = (ReadClient, Answer<ApiResponse>)>>>;
 
-    #[derive(Default)]
+    /// A screen without a window. When it reads, and what an answer does, is
+    /// up to the same [`Pacing`] that a screen of the Console follows.
     struct Viewer {
         reader: Reader,
+        pacing: Pacing,
+        visible: bool,
+        /// Heard while nobody looked.
+        unheard: Option<Reason>,
         shown: Option<(u64, u64)>,
         failure: Option<u16>,
-        opened: bool,
-        paced: bool,
-        reading: Option<Reading>,
+        timer: Option<(Instant, Timer)>,
+        reading: Option<(Started, Reading)>,
+        /// The server asked to be left alone until then.
+        spare: Option<Instant>,
+    }
+
+    impl Viewer {
+        fn new(scene: &Scene) -> Self {
+            let mut viewer = Self {
+                reader: Reader::default(),
+                pacing: Pacing::new(true),
+                visible: false,
+                unheard: None,
+                shown: None,
+                failure: None,
+                timer: None,
+                reading: None,
+                spare: None,
+            };
+            viewer.sign_in(scene);
+            viewer
+        }
+
+        fn sign_in(&mut self, scene: &Scene) {
+            self.reader = Reader::default();
+            self.pacing.restart();
+            (self.shown, self.failure, self.spare) = (None, None, None);
+            (self.timer, self.reading) = (None, None);
+            let next = self.pacing.changed(true, scene.now());
+            self.follow(next, scene);
+        }
+
+        fn watch(&mut self, reason: Option<Reason>, scene: &Scene) {
+            let status = Status {
+                visible: self.visible,
+                live: self.visible && scene.listening,
+                surface_live: self.visible && scene.listening,
+                overview_only: false,
+            };
+            let reason = match self.visible {
+                true => reason.or(self.unheard.take()),
+                false => {
+                    self.unheard = reason.or(self.unheard);
+                    None
+                }
+            };
+            let reads = (self.reader.is_due(), self.reading.is_some());
+            let next = self.pacing.watched(status, reason, reads, scene.now());
+            if self.pacing.hidden() {
+                self.reading = None;
+            }
+            self.follow(next, scene);
+        }
+
+        fn show(&mut self, visible: bool, scene: &Scene) {
+            let failed = self.failure.is_some();
+            self.visible = visible;
+            self.watch(None, scene);
+            if visible && failed && self.spare.is_none_or(|until| until <= scene.now()) {
+                assert!(
+                    self.reading.is_some(),
+                    "{scene:?}, a failed screen that opens again reads"
+                );
+            }
+        }
+
+        fn change(&mut self, scene: &Scene) {
+            self.mark_due();
+            let next = self.pacing.changed(true, scene.now());
+            self.follow(next, scene);
+        }
+
+        fn try_again(&mut self, scene: &Scene) {
+            self.mark_due();
+            self.spare = None;
+            let next = self.pacing.try_again();
+            self.follow(next, scene);
+        }
+
+        /// Due because of a change, and not because another reader failed.
+        fn marked_due(&self) -> bool {
+            self.reader.resources.lock().unwrap().values().any(|using| {
+                let entry = using.slot.lock().unwrap();
+                entry.due > entry.answered || using.seen < entry.due
+            })
+        }
+
+        fn mark_due(&mut self) {
+            let mark = mark();
+            self.pacing.mark_due(mark);
+            self.reader.invalidate(mark);
+        }
+
+        fn follow(&mut self, next: Next, scene: &Scene) {
+            let round = match next {
+                Next::Stay => return,
+                Next::Rest => return self.timer = None,
+                Next::Wait(delay, timer) => {
+                    return self.timer = Some((scene.now() + delay, timer));
+                }
+                Next::Read(round) => round,
+            };
+            let begin = self
+                .pacing
+                .begin(round, self.reading.is_some(), scene.now());
+            let Begin::Now(started) = begin else {
+                return;
+            };
+            assert!(
+                self.spare.is_none_or(|until| until <= scene.now()),
+                "{scene:?}, the server asked to wait"
+            );
+            self.timer = None;
+            self.reader = self.reader.round();
+            let (watch, timer) = (scene.clock.clone(), scene.clock.clone());
+            let origin = scene.origin;
+            let read = move |clock: &AtomicU64| origin + Duration::from_secs(clock.load(Relaxed));
+            let client = ReadClient::new(
+                scene.api.client(),
+                scene.scope.clone(),
+                self.reader.clone(),
+                move || read(&watch),
+            )
+            .after(started.after)
+            .reuse_unchanged(started.reported, started.pace)
+            .pause_with(move |delay| {
+                let watch = timer.clone();
+                let deadline = read(&watch) + delay;
+                Box::pin(poll_fn(move |_| match read(&watch) >= deadline {
+                    true => Poll::Ready(()),
+                    false => Poll::Pending,
+                }))
+            });
+            self.reading = Some((
+                started,
+                Box::pin(async move {
+                    let answer = client.get(fixture(&client, 3)).await;
+                    (client, answer)
+                }),
+            ));
+        }
+
+        async fn turn(&mut self, scene: &mut Scene) {
+            let now = scene.now();
+            if let Some((_, timer)) = self.timer.take_if(|(at, _)| *at <= now) {
+                let next = self.pacing.rang(timer, now);
+                self.follow(next, scene);
+            }
+            let Some((started, reading)) = self.reading.as_mut() else {
+                return;
+            };
+            let started = *started;
+            let output = poll_fn(|cx| Poll::Ready(reading.as_mut().poll(cx))).await;
+            let Poll::Ready((client, answer)) = output else {
+                return;
+            };
+            self.reading = None;
+            self.reader.finish();
+            self.pacing.passed_over(client.turn());
+            if client.outdated() {
+                let next = self.pacing.outdated(now);
+                return self.follow(next, scene);
+            }
+            let asked = client.asked().unwrap_or(started.asked);
+            self.spare = None;
+            self.failure = answer.as_ref().err().and_then(Error::status);
+            match Shows::of(&answer) {
+                Shows::Answer => {
+                    let version = answer.as_ref().unwrap().data["version"].as_u64();
+                    let shown = (asked.order, version.unwrap());
+                    if let Some(before) = self.shown {
+                        assert!(
+                            shown.0 >= before.0 && shown.1 >= before.1,
+                            "{scene:?}, {shown:?} after {before:?}"
+                        );
+                    }
+                    assert!(
+                        asked.order >= scene.refused,
+                        "{scene:?}, an answer from before a refusal"
+                    );
+                    self.shown = Some(shown);
+                }
+                Shows::Previous => {
+                    let wait = answer.as_ref().unwrap_err().retry_after();
+                    self.spare = wait.map(|wait| now + wait);
+                }
+                Shows::Nothing => {
+                    scene.refused = scene.refused.max(asked.order);
+                    self.shown = None;
+                }
+            }
+            let due = self.reader.is_due();
+            let next = self
+                .pacing
+                .finished(started, asked, &answer, false, due, now);
+            self.follow(next, scene);
+        }
+    }
+
+    struct Scene {
+        seed: u64,
+        api: FakeApi,
+        origin: Instant,
+        clock: Arc<AtomicU64>,
+        scope: SharedReads,
+        listening: bool,
+        /// The latest request that was refused.
+        refused: u64,
+    }
+
+    impl Scene {
+        fn now(&self) -> Instant {
+            self.origin + Duration::from_secs(self.clock.load(Relaxed))
+        }
+
+        /// Whether a request is out.
+        fn asks(&self) -> bool {
+            let pool = self.scope.resources.lock().unwrap();
+            pool.values().filter_map(Weak::upgrade).any(|slot| {
+                let entry = slot.lock().unwrap();
+                let flight = entry.flight.as_ref();
+                flight.is_some_and(|(_, flight)| flight.strong_count() > 0)
+            })
+        }
+    }
+
+    impl std::fmt::Debug for Scene {
+        fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            let at = self.clock.load(Relaxed);
+            write!(f, "{:#x} at {at}, stream={}", self.seed, self.listening)
+        }
     }
 
     fn versioned_service(version: u64) -> FakeResponse {
@@ -1237,66 +1519,74 @@ mod tests {
     }
 
     async fn generated_reads(seed: u64, online: bool) {
-        let api = FakeApi::new();
-        let origin = Instant::now();
-        let clock = Arc::new(AtomicU64::default());
-        let mut scope = SharedReads::default();
-        let mut retained = Reader::default();
-        let mut viewers: [Viewer; 3] = Default::default();
+        const QUIET: u64 = 320;
+        let mut scene = Scene {
+            seed,
+            api: FakeApi::new(),
+            origin: Instant::now(),
+            clock: Arc::default(),
+            scope: SharedReads::default(),
+            listening: online,
+            refused: 0,
+        };
+        let mut viewers: [Viewer; 3] = std::array::from_fn(|_| Viewer::new(&scene));
+        for viewer in &mut viewers {
+            viewer.show(true, &scene);
+        }
         let mut queue = None;
-        let mut pending = None;
+        let mut pending: Option<(u64, FakeReply, FakeResponse)> = None;
         let mut last_request = None;
         let mut reads = 0;
         let mut version = 1;
         let mut fault = None;
         let mut random = seed;
-        let mut listening = online;
-        let mut quiet_steps = Vec::new();
         let subject = WatchSubject {
             kind: "service".into(),
             id: Uuid::from_u128(3),
             organisation_id: Some(Uuid::from_u128(1)),
             project_id: Some(Uuid::from_u128(2)),
         };
-        let received =
-            move |clock: &AtomicU64| origin + Duration::from_secs(clock.load(Ordering::Relaxed));
+        // Our own wait after a failure is at most a minute, and a report ends
+        // it. The server asks for seven seconds.
+        let settled = QUIET + if online { 7 + 12 } else { 60 + 12 };
 
-        for now in 0..=360 {
+        for now in 0..=settled + 30 {
             tokio::task::yield_now().await;
-            clock.store(now, Ordering::Relaxed);
+            scene.clock.store(now, Relaxed);
             random ^= random << 13;
             random ^= random >> 7;
             random ^= random << 17;
             let chosen = (random % 3) as usize;
-            let quiet = now >= 320;
-            let mut action = false;
-            if now == 320 {
+            let mut heard = None;
+            if now == QUIET {
                 version += 1;
                 fault = None;
-                listening = online;
-                for viewer in &mut viewers {
-                    if !viewer.opened {
-                        *viewer = Viewer {
-                            opened: true,
-                            ..Default::default()
-                        };
-                    }
+                for viewer in viewers.iter_mut().filter(|viewer| !viewer.visible) {
+                    viewer.show(true, &scene);
                 }
                 if online {
-                    scope.reported(&subject);
+                    heard = Some(match scene.listening {
+                        true => Reason::Report,
+                        false => Reason::Relist,
+                    });
+                } else {
+                    // Only a person asks again after a refusal.
+                    for viewer in viewers.iter_mut().filter(|it| it.failure == Some(403)) {
+                        viewer.try_again(&scene);
+                    }
                 }
-            } else if !quiet {
-                match (random >> 18) % 12 {
+            } else if now >= QUIET - 40 && now < QUIET {
+                // Several failures in a row make our own wait longer.
+                fault = Some(503);
+            } else if now < QUIET {
+                match (random >> 18) % 13 {
                     0..=2 => {
                         version += 1;
-                        if listening {
-                            scope.reported(&subject);
-                        }
+                        heard = scene.listening.then_some(Reason::Report);
                     }
                     3 => {
                         version += 1;
-                        action = true;
-                        let client = api.client();
+                        let client = scene.api.client();
                         let write = client.edit_service(
                             subject.organisation_id.unwrap(),
                             subject.project_id.unwrap(),
@@ -1304,179 +1594,129 @@ mod tests {
                             version - 1,
                             canaveral_sdk::Body::raw(json!({})),
                         );
-                        api.reply(
+                        scene.api.reply(
                             "editService",
                             FakeResponse::new(200, json!({ "version": version })),
                         );
                         let answer = write.clone().untyped().send().await.unwrap();
-                        scope.wrote(write.path(), &answer);
+                        scene.scope.wrote(write.path(), &answer);
+                        viewers[chosen].change(&scene);
+                        heard = scene.listening.then_some(Reason::Report);
                     }
                     4 => fault = Some(503),
                     5 => fault = Some(403),
                     6 => {
                         fault = None;
-                        if listening {
-                            scope.reported(&subject);
-                        }
+                        heard = scene.listening.then_some(Reason::Report);
                     }
-                    7 => {
-                        let opened = !viewers[chosen].opened;
-                        action = opened;
-                        viewers[chosen] = Viewer {
-                            opened,
-                            ..Default::default()
-                        };
+                    7 | 8 => {
+                        let visible = !viewers[chosen].visible;
+                        viewers[chosen].show(visible, &scene);
                     }
-                    8 => listening = false,
                     9 => {
-                        listening = online;
-                        action = true;
-                        scope.reconnect();
+                        viewers[chosen] = Viewer::new(&scene);
+                        viewers[chosen].show(true, &scene);
                     }
-                    10 => {
-                        action = true;
-                        scope = SharedReads::default();
+                    10 if scene.listening => {
+                        scene.listening = false;
                         for viewer in &mut viewers {
-                            *viewer = Viewer {
-                                opened: viewer.opened,
-                                ..Default::default()
-                            };
+                            viewer.watch(None, &scene);
                         }
-                        retained = Reader::default();
+                    }
+                    10 => heard = online.then_some(Reason::Relist),
+                    11 if viewers[chosen].visible => viewers[chosen].try_again(&scene),
+                    12 => {
+                        scene.scope = SharedReads::default();
+                        scene.refused = 0;
+                        for viewer in &mut viewers {
+                            viewer.sign_in(&scene);
+                        }
                         last_request = None;
                     }
                     _ => {}
                 }
             }
-
-            if !viewers.iter().any(|viewer| viewer.reading.is_some()) {
-                pending = None;
+            if let Some(reason) = heard {
+                match reason {
+                    Reason::Report => scene.scope.reported(&subject),
+                    Reason::Relist => {
+                        scene.listening = true;
+                        scene.scope.relist(Scope::Installation);
+                        scene.scope.reported(&subject);
+                    }
+                }
+                for viewer in &mut viewers {
+                    viewer.watch(Some(reason), &scene);
+                }
             }
-            for _ in 0..3 {
+
+            for _ in 0..4 {
+                if !scene.asks() {
+                    // Nobody waits for that answer any more.
+                    pending = None;
+                }
                 if pending.as_ref().is_some_and(|(at, _, _)| *at <= now) {
-                    let (_, reply, answer): (_, FakeReply, _) = pending.take().unwrap();
+                    let (_, reply, answer) = pending.take().unwrap();
                     reply.send(answer);
                 }
-                if pending.is_none()
-                    && queue.is_none()
-                    && viewers.iter().any(|viewer| viewer.opened)
-                {
-                    queue = Some(api.reply_later("getService"));
+                if queue.is_none() {
+                    queue = Some(scene.api.reply_later("getService"));
                 }
-                for viewer in viewers.iter_mut().filter(|viewer| viewer.opened) {
-                    let opening = viewer.shown.is_none() && viewer.failure.is_none();
-                    let poll = !listening && last_request.is_none_or(|last| now - last >= 15);
-                    if viewer.reading.is_none() && (opening || viewer.reader.is_due() || poll) {
-                        viewer.reader = viewer.reader.round();
-                        viewer.paced = !action && !opening && !poll;
-                        let (watch, timer) = (clock.clone(), clock.clone());
-                        let client = ReadClient::new(
-                            api.client(),
-                            scope.clone(),
-                            viewer.reader.clone(),
-                            move || received(&watch),
-                        )
-                        .reuse_unchanged(!poll, viewer.paced)
-                        .pause_with(move |delay| {
-                            let watch = timer.clone();
-                            let deadline = received(&watch) + delay;
-                            Box::pin(poll_fn(move |_| {
-                                if received(&watch) >= deadline {
-                                    Poll::Ready(())
-                                } else {
-                                    Poll::Pending
-                                }
-                            }))
-                        });
-                        viewer.reading = Some(Box::pin(async move {
-                            let answer = client.get(fixture(&client, 3)).await;
-                            (client, answer)
-                        }));
-                    }
-                    let Some(reading) = viewer.reading.as_mut() else {
-                        continue;
-                    };
-                    let output = poll_fn(|cx| Poll::Ready(reading.as_mut().poll(cx))).await;
-                    if let Poll::Ready((client, answer)) = output {
-                        viewer.reading = None;
-                        retained = viewer.reader.clone();
-                        match answer {
-                            Ok(answer) if !client.outdated() => {
-                                let shown = (
-                                    client.asked().unwrap().order,
-                                    answer.data["version"].as_u64().unwrap(),
-                                );
-                                if let Some(previous) = viewer.shown {
-                                    assert!(
-                                        shown.0 >= previous.0 && shown.1 >= previous.1,
-                                        "{seed:#x} at {now}, {shown:?} after {previous:?}"
-                                    );
-                                }
-                                viewer.shown = Some(shown);
-                                viewer.failure = None;
-                            }
-                            Err(error) => viewer.failure = error.status(),
-                            _ => {}
-                        }
-                    }
+                for viewer in &mut viewers {
+                    viewer.turn(&mut scene).await;
                 }
-                let asked = api
-                    .requests()
+                let requests = scene.api.requests();
+                let asked = requests
                     .iter()
                     .filter(|request| request.operation == "getService")
                     .count();
-                if asked > reads {
-                    assert_eq!(asked, reads + 1, "{seed:#x} at {now}, duplicate reads");
-                    assert!(pending.is_none(), "{seed:#x} at {now}, two in flight");
-                    assert!(viewers.iter().any(|viewer| viewer.opened));
-                    if viewers
-                        .iter()
-                        .filter(|viewer| viewer.reading.is_some())
-                        .all(|viewer| viewer.paced)
-                    {
-                        assert!(
-                            last_request.is_none_or(|last| now - last >= 2),
-                            "{seed:#x} at {now}, two report reads within two seconds"
-                        );
-                    }
-                    let answer = match fault {
-                        Some(403) => FakeResponse::problem(403, "forbidden"),
-                        Some(503) => FakeResponse::problem(503, "internal"),
-                        _ => versioned_service(version),
-                    };
-                    let latency = (random >> 29) % 6;
-                    pending = Some((now + latency, queue.take().unwrap(), answer));
-                    last_request = Some(now);
-                    reads = asked;
+                if asked == reads {
+                    continue;
                 }
-            }
-            let limit = if online { 330 } else { 350 };
-            if quiet && now <= limit {
-                quiet_steps.push((
-                    now,
-                    pending.as_ref().map(|(at, _, _)| *at),
-                    viewers.each_ref().map(|viewer| {
-                        (
-                            viewer.shown,
-                            viewer.failure,
-                            viewer.reading.is_some(),
-                            viewer.reader.is_due(),
-                        )
-                    }),
-                ));
-            }
-            if now >= limit {
-                for viewer in &viewers {
-                    assert_eq!(viewer.failure, None, "{seed:#x} at {now}, stream={online}");
-                    assert_eq!(
-                        viewer.shown.map(|(_, version)| version),
-                        Some(version),
-                        "{seed:#x} at {now}, stream={online}: {quiet_steps:?}"
+                assert_eq!(asked, reads + 1, "{scene:?}, duplicate reads");
+                assert!(pending.is_none(), "{scene:?}, two in flight");
+                let mut asking = viewers.iter().filter(|viewer| viewer.reading.is_some());
+                assert!(
+                    asking.clone().any(|viewer| viewer.visible),
+                    "{scene:?}, a read that nobody looks at"
+                );
+                if asking.all(|viewer| viewer.reading.as_ref().unwrap().0.pace.is_some()) {
+                    assert!(
+                        last_request.is_none_or(|last| now - last >= 2),
+                        "{scene:?}, two report reads within two seconds"
                     );
+                }
+                let answer = match fault {
+                    Some(403) => FakeResponse::problem(403, "forbidden"),
+                    Some(503) if random & 8 == 0 => {
+                        FakeResponse::problem(503, "internal").header("Retry-After", "7")
+                    }
+                    Some(503) => FakeResponse::problem(503, "internal"),
+                    _ => versioned_service(version),
+                };
+                let latency = (random >> 29) % 6;
+                pending = Some((now + latency, queue.take().unwrap(), answer));
+                last_request = Some(now);
+                reads = asked;
+            }
+            for viewer in viewers.iter().filter(|viewer| viewer.visible) {
+                // A refusal stays until a report, or until a person asks again
+                // on this very screen.
+                let refused = viewer.failure == Some(403) && heard.is_none();
+                assert!(
+                    refused
+                        || !viewer.marked_due()
+                        || viewer.reading.is_some()
+                        || viewer.timer.is_some(),
+                    "{scene:?}, due and no read follows"
+                );
+                if now >= settled {
+                    assert_eq!(viewer.failure, None, "{scene:?}");
+                    let shown = viewer.shown.map(|(_, version)| version);
+                    assert_eq!(shown, Some(version), "{scene:?}");
                 }
             }
         }
-        drop(retained);
     }
 
     #[test]

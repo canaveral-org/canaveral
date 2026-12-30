@@ -1,6 +1,6 @@
 //! What is in several projects at once, for a small picture of each.
 
-use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::Arc, time::Duration};
+use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::Arc};
 
 use canaveral_sdk::{
     types::{
@@ -16,6 +16,7 @@ use super::{
     followers::Filter,
     live::{read_places, Live, PicturePolls},
     map::{shared_all, visible},
+    pacing::OVERVIEW_REPORT_INTERVAL,
     shared_reads::ReadClient,
 };
 
@@ -99,7 +100,7 @@ pub fn project_picture(organisation: Id, project: Id, cx: &mut App) -> Entity<Li
             |_| false,
             cx,
         )
-        .watch_interval(Duration::from_secs(8));
+        .watch_interval(OVERVIEW_REPORT_INTERVAL);
         live.share_picture_polls(polls);
         live.watching(
             Filter::project(
