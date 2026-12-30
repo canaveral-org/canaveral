@@ -39,7 +39,7 @@ pub enum GivesWay {
     Nothing,
     /// A model leaves memory and is loaded again later.
     Unload,
-    /// An environment keeps its state and continues later.
+    /// An environment keeps its files and boots again later.
     Pause,
     /// Work is stopped and starts again later.
     Stop,

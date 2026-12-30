@@ -63,6 +63,9 @@ fn reason(entry: &Value) -> Cell {
     let text = match entry["priorityInterruption"].as_str() {
         Some("notice") => "notice for higher priority work",
         Some("pausing") => "pausing for higher priority work",
+        Some("paused") if entry["work"]["kind"] == "sandbox" => {
+            "paused for higher priority work. Programs stopped. Restart them after resume."
+        }
         Some("paused") => "paused for higher priority work",
         Some("stopping") => "stopping for higher priority work",
         Some("stopped") => "stopped for higher priority work",
@@ -84,7 +87,7 @@ mod tests {
         let queue = json!({
             "running": [{"work": {"name": "database"}, "priorityInterruption": "notice"}],
             "waiting": [
-                {"work": {"name": "first sandbox"}, "position": 1, "reason": "resuming", "priorityInterruption": "paused"},
+                {"work": {"name": "first sandbox", "kind": "sandbox"}, "position": 1, "reason": "resuming", "priorityInterruption": "paused"},
                 {"work": {"name": "second sandbox"}, "position": 2, "reason": "interruption_search_limit"},
                 {"work": {"name": "web"}, "reason": "room", "priorityInterruption": "stopped"}
             ],
@@ -93,6 +96,7 @@ mod tests {
         assert!(shown.contains("no safe interruption set found within the search limit"));
         assert!(shown.contains("notice for higher priority work"), "{shown}");
         assert!(shown.contains("paused for higher priority work"), "{shown}");
+        assert!(shown.contains("Restart them after resume"), "{shown}");
         assert!(
             shown.contains("stopped for higher priority work"),
             "{shown}"
