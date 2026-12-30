@@ -51,6 +51,7 @@ icon_assets!(
         KeyRound,
         Mail,
         ChartNoAxesColumn,
+        Pencil,
         List
     ]
 );

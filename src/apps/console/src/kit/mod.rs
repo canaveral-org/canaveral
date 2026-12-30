@@ -7,6 +7,7 @@ mod app_tile;
 mod arrows;
 pub(crate) mod bars;
 mod button;
+pub(crate) mod canvas_controls;
 mod caption;
 pub mod card;
 mod cards;
