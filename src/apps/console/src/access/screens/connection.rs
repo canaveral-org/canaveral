@@ -5,13 +5,13 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, AnyElement, App, AppContext as _, Context, Entity,
-    IntoElement, ParentElement as _, Render, Styled as _, Subscription, Window,
+    prelude::FluentBuilder as _, AnyElement, App, AppContext as _, Context, Entity, IntoElement,
+    ParentElement as _, Render, Styled as _, Subscription, Window,
 };
 
 use crate::{
     api::Session,
-    kit::{self, Field, Symbol},
+    kit::{self, ButtonKind, ButtonState, Field, Gap, Symbol},
     model::{
         errors::Wording,
         forms,
@@ -106,6 +106,9 @@ impl ConnectionScreen {
                 if page != now {
                     // What a form refused says nothing about the next page.
                     this.refused = None;
+                    // The form for an address by hand is done. What was typed there
+                    // stays for when it opens again.
+                    this.adding &= !matches!(now, Page::Create | Page::Link);
                     this.to_sign_in |= now == Page::ThisComputer;
                     page = now;
                 }
@@ -268,20 +271,22 @@ impl ConnectionScreen {
     }
 
     fn sign_in_form(&self, sending: bool, cx: &mut Context<Self>) -> AnyElement {
-        let form = div()
-            .flex()
-            .flex_col()
-            .gap_3()
+        let form = kit::column("sign-in-fields", Gap::Related)
             .child(self.account_id.render(cx))
             .child(self.password.render(cx))
-            .child(kit::main_action(
+            .child(kit::button_of(
                 "sign-in",
                 if sending {
                     text::SIGNING_IN
                 } else {
                     text::SIGN_IN
                 },
-                !sending,
+                ButtonKind::Main,
+                if sending {
+                    ButtonState::Busy
+                } else {
+                    ButtonState::Ready
+                },
                 cx.listener(|this, _, window, cx| this.sign_in(window, cx)),
             ));
         let title = text::sign_in_to(self.session.read(cx).title());
@@ -308,9 +313,21 @@ impl ConnectionScreen {
         }
         // A form makes its card much taller than the others.
         if open || self.removing.is_some() {
-            kit::uneven_cards("clusters", text::PROFILES_SECTION, cards).into_any_element()
+            kit::grid(
+                "clusters",
+                text::PROFILES_SECTION,
+                cards,
+                kit::GridSize::Forms,
+            )
+            .into_any_element()
         } else {
-            kit::cards("clusters", text::PROFILES_SECTION, cards).into_any_element()
+            kit::grid(
+                "clusters",
+                text::PROFILES_SECTION,
+                cards,
+                kit::GridSize::Standard,
+            )
+            .into_any_element()
         }
     }
 
@@ -318,46 +335,59 @@ impl ConnectionScreen {
         if self.session.read(cx).attempt().is_sending() {
             return;
         }
+        self.adding = false;
+        self.setting_up = false;
+        self.removing = None;
+        self.start
+            .update(cx, |start, cx| start.go(Page::Link, window, cx));
+        cx.notify();
+    }
+
+    fn add_by_hand(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.session.read(cx).attempt().is_sending() {
+            return;
+        }
         self.adding = true;
         self.setting_up = false;
         self.removing = None;
-        self.profile_name.focus(window, cx);
+        self.profile_name.focus_and_reveal(window, cx);
         cx.notify();
     }
 
     /// Saving a cluster by its address, for someone without a link.
     fn by_hand(&self, sending: bool, cx: &mut Context<Self>) -> AnyElement {
         if !self.adding {
-            return kit::action(
+            return kit::button_of(
                 "add-profile",
                 text::ADD_PROFILE,
-                None,
-                true,
-                cx.listener(|this, _, window, cx| this.connect_another(window, cx)),
+                ButtonKind::Usual,
+                ButtonState::Ready,
+                cx.listener(|this, _, window, cx| this.add_by_hand(window, cx)),
             )
             .into_any_element();
         }
-        let form = div()
-            .flex()
-            .flex_col()
-            .gap_3()
+        let form = kit::column("add-connection", Gap::Related)
             .children(self.profile_fields().map(|field| field.render(cx)))
             .child(kit::row(
                 "add-actions",
                 vec![
-                    kit::action(
+                    kit::button_of(
                         "save-profile",
                         text::SAVE_PROFILE,
-                        None,
-                        !sending,
+                        ButtonKind::Usual,
+                        if sending {
+                            ButtonState::Busy
+                        } else {
+                            ButtonState::Ready
+                        },
                         cx.listener(|this, _, _, cx| this.add_profile(cx)),
                     )
                     .into_any_element(),
-                    kit::action(
+                    kit::button_of(
                         "cancel-profile",
                         text::CANCEL,
-                        None,
-                        true,
+                        ButtonKind::Usual,
+                        ButtonState::Ready,
                         cx.listener(|this, _, _, cx| {
                             this.adding = false;
                             cx.notify();
@@ -411,11 +441,11 @@ impl ConnectionScreen {
             let said = text::replaced(replaced);
             content.push(kit::paragraphs("replaced", said, cx).into_any_element());
             content.push(
-                kit::action(
+                kit::button_of(
                     "replace-saved",
                     text::REPLACE_SAVED,
-                    None,
-                    !sending,
+                    ButtonKind::Usual,
+                    ButtonState::available(!sending, "Wait for the connection request to finish."),
                     cx.listener(|this, _, window, cx| {
                         this.replacing = true;
                         this.account_id.focus(window, cx);
@@ -431,11 +461,14 @@ impl ConnectionScreen {
             // Someone whose session ended has an account.
             if state != model::Session::Expired {
                 content.push(
-                    kit::action(
+                    kit::button_of(
                         "open-setup",
                         text::SETUP_SECTION,
-                        None,
-                        !sending,
+                        ButtonKind::Usual,
+                        ButtonState::available(
+                            !sending,
+                            "Wait for the connection request to finish.",
+                        ),
                         cx.listener(|this, _, window, cx| {
                             this.setting_up = true;
                             this.adding = false;
@@ -450,9 +483,11 @@ impl ConnectionScreen {
         }
         if can_retry {
             content.push(
-                kit::button(
+                kit::button_of(
                     "try-again",
                     text::TRY_AGAIN,
+                    ButtonKind::Usual,
+                    ButtonState::Ready,
                     cx.listener(|this, _, _, cx| {
                         this.session
                             .update(cx, |session, cx| session.retry_connection(cx));
@@ -485,11 +520,9 @@ impl ConnectionScreen {
                 cx.notify();
             });
         });
-        let head = div()
-            .flex()
+        let head = kit::line("profile-heading", Gap::Small)
             .items_start()
             .justify_between()
-            .gap_2()
             .child(kit::card_head(
                 Symbol::Cluster,
                 row.title().to_owned(),
@@ -519,17 +552,18 @@ impl ConnectionScreen {
         if !row.current && self.removing.as_ref() != Some(&row.name) {
             let name = row.name.clone();
             content.push(
-                kit::named_main_action(
+                kit::button_of(
                     ("use", index),
                     text::USE,
-                    text::use_profile(row.title()),
-                    !sending,
+                    ButtonKind::Main,
+                    ButtonState::available(!sending, "Wait for the connection request to finish."),
                     cx.listener(move |this, _, _, cx| {
                         this.removing = None;
                         this.session
                             .update(cx, |session, cx| session.choose_profile(&name, cx));
                     }),
                 )
+                .named(text::use_profile(row.title()))
                 .into_any_element(),
             );
         }
@@ -539,10 +573,7 @@ impl ConnectionScreen {
     /// The question before a cluster is removed, on its card.
     fn confirm(&self, row: &ProfileRow, sending: bool, cx: &mut Context<Self>) -> AnyElement {
         let name = row.name.clone();
-        div()
-            .flex()
-            .flex_col()
-            .gap_3()
+        kit::column("remove-connection", Gap::Related)
             .child(kit::paragraphs("confirm", text::confirm_removal(row), cx))
             .child(kit::announcement(
                 "confirm-said",
@@ -551,23 +582,28 @@ impl ConnectionScreen {
             .child(kit::row(
                 "confirm-actions",
                 vec![
-                    kit::action(
+                    kit::button_of(
                         "confirm-remove",
                         text::REMOVE,
-                        Some(text::remove_profile(row.title())),
-                        !sending,
+                        ButtonKind::Usual,
+                        if sending {
+                            ButtonState::Busy
+                        } else {
+                            ButtonState::Ready
+                        },
                         cx.listener(move |this, _, _, cx| {
                             this.removing = None;
                             this.session
                                 .update(cx, |session, cx| session.remove_profile(&name, cx));
                         }),
                     )
+                    .named(text::remove_profile(row.title()))
                     .into_any_element(),
-                    kit::action(
+                    kit::button_of(
                         "cancel-remove",
                         text::CANCEL,
-                        None,
-                        true,
+                        ButtonKind::Usual,
+                        ButtonState::Ready,
                         cx.listener(|this, _, _, cx| {
                             this.removing = None;
                             cx.notify();
@@ -582,24 +618,25 @@ impl ConnectionScreen {
     /// Making a link to the cluster in use.
     fn invite(&self, sending: bool, cx: &mut Context<Self>) -> AnyElement {
         let content = match self.session.read(cx).made_link() {
-            None => div()
-                .flex()
-                .flex_col()
-                .gap_3()
+            None => kit::column("create-connection-link", Gap::Related)
                 .child(kit::paragraphs(
                     "invite-intro",
                     text::start::invite_intro(),
                     cx,
                 ))
-                .child(kit::action(
+                .child(kit::button_of(
                     "make-link",
                     if sending {
                         text::start::MAKING_LINK
                     } else {
                         text::start::MAKE_LINK
                     },
-                    None,
-                    !sending,
+                    ButtonKind::Usual,
+                    if sending {
+                        ButtonState::Busy
+                    } else {
+                        ButtonState::Ready
+                    },
                     cx.listener(|this, _, _, cx| {
                         this.session.update(cx, |session, cx| session.make_link(cx));
                     }),
@@ -607,17 +644,14 @@ impl ConnectionScreen {
             Some(link) => {
                 let said = text::start::made_link(&link.name);
                 let link = link.link.clone();
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
+                kit::column("connection-link-result", Gap::Related)
                     .child(kit::paragraphs("made-link", said.clone(), cx))
                     .child(kit::announcement("made-link-said", said.join(" ")))
-                    .child(kit::action(
+                    .child(kit::button_of(
                         "copy-link",
                         text::start::COPY_LINK,
-                        None,
-                        true,
+                        ButtonKind::Usual,
+                        ButtonState::Ready,
                         move |_, _, cx| kit::copy(&link, cx),
                     ))
             }
@@ -629,22 +663,17 @@ impl ConnectionScreen {
             cx,
         );
         let content = vec![head.into_any_element(), content.into_any_element()];
-        div()
-            .max_w_128()
-            .child(kit::card(
-                "invite",
-                text::start::INVITE_SECTION,
-                None,
-                content,
-            ))
-            .into_any_element()
+        kit::form_width(kit::card(
+            "invite",
+            text::start::INVITE_SECTION,
+            None,
+            content,
+        ))
+        .into_any_element()
     }
 
     fn setup_form(&self, sending: bool, cx: &mut Context<Self>) -> AnyElement {
-        let form = div()
-            .flex()
-            .flex_col()
-            .gap_3()
+        let form = kit::column("setup-fields", Gap::Related)
             .child(kit::paragraphs(
                 "setup-intro",
                 vec![text::SETUP_INTRO.into()],
@@ -654,18 +683,23 @@ impl ConnectionScreen {
             .child(kit::row(
                 "setup-actions",
                 vec![
-                    kit::main_action(
+                    kit::button_of(
                         "set-up",
                         text::SET_UP,
-                        !sending,
+                        ButtonKind::Main,
+                        if sending {
+                            ButtonState::Busy
+                        } else {
+                            ButtonState::Ready
+                        },
                         cx.listener(|this, _, window, cx| this.set_up(window, cx)),
                     )
                     .into_any_element(),
-                    kit::action(
+                    kit::button_of(
                         "cancel-setup",
                         text::CANCEL,
-                        None,
-                        true,
+                        ButtonKind::Usual,
+                        ButtonState::Ready,
                         cx.listener(|this, _, _, cx| {
                             this.setting_up = false;
                             cx.notify();
@@ -686,23 +720,20 @@ impl ConnectionScreen {
             .compatibility()
             .map(text::compatibility::difference)
             .unwrap_or_default();
-        div()
-            .flex()
-            .flex_col()
-            .gap_6()
+        kit::page("signed-in-connection")
             .child(kit::paragraphs("connection", said, cx))
             .when(!difference.is_empty(), |this| {
                 this.child(kit::paragraphs("other-version", difference, cx))
             })
-            .child(kit::action(
+            .child(kit::button_of(
                 "sign-out",
                 if sending {
                     text::SIGNING_OUT
                 } else {
                     text::SIGN_OUT
                 },
-                None,
-                !sending,
+                ButtonKind::Usual,
+                ButtonState::available(!sending, "Wait for the connection request to finish."),
                 cx.listener(|this, _, _, cx| {
                     this.session.update(cx, |session, cx| session.sign_out(cx));
                 }),
@@ -726,13 +757,14 @@ impl Render for ConnectionScreen {
         let page = self.start.read(cx).page();
         let problem = self.problem(cx);
         let problem = problem.map(|wording| kit::problem("problem", &wording, cx));
-        let screen = div().flex().flex_col().gap_6().children(problem);
+        let screen = kit::page("connection-settings").children(problem);
         if starting {
             let connecting = vec![text::CONNECTING.into()];
             return screen.child(kit::paragraphs("connection", connecting, cx));
         }
         let step = matches!(page, Page::Create | Page::Link);
-        if first || step {
+        let adding = uses_profiles && self.adding;
+        if step || (first && !adding) {
             return screen
                 .child(self.start.clone())
                 .when(!step, |this| this.child(self.this_app.clone()));

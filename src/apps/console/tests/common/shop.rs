@@ -124,7 +124,11 @@ impl Shop {
             }
             shop.add(index + 1, part, room);
         }
-        assert_eq!(shop.len(), blocks, "the shop has no more parts");
+        while shop.len() < blocks {
+            shop.service("worker", 1);
+            let number = shop.services.len();
+            shop.services.last_mut().unwrap()["spec"]["name"] = json!(format!("worker-{number}"));
+        }
         shop
     }
 
@@ -301,13 +305,24 @@ impl Shop {
 
     /// Answers one read of everything in the shop.
     pub fn answer(&self, fixture: &Fixture) {
+        self.answer_resources(fixture, true);
+    }
+
+    pub fn answer_resources(&self, fixture: &Fixture, queued_services: bool) {
+        let reply = |operation: &str, answer: FakeResponse| {
+            if queued_services {
+                fixture.api.reply(operation, answer);
+            } else {
+                fixture.api.reply_by(operation, move |_| answer.clone());
+            }
+        };
         let page = |items: &[Value]| {
             FakeResponse::new(
                 200,
                 json!({ "items": items, "nextCursor": null, "watchCursor": "c1" }),
             )
         };
-        fixture.api.reply("listRoutes", page(&self.routes));
+        reply("listRoutes", page(&self.routes));
         // Each hostname works, which only its claim says.
         for route in &self.routes {
             let claim = json!({
@@ -325,16 +340,30 @@ impl Shop {
         }
         // The list leaves out where the copies are and what is published.
         let listed: Vec<_> = self.services.iter().cloned().map(without_details).collect();
-        fixture.api.reply("listServices", page(&listed));
-        for service in &self.services {
-            fixture
-                .api
-                .reply("getService", FakeResponse::new(200, service.clone()));
+        reply("listServices", page(&listed));
+        if queued_services {
+            for service in &self.services {
+                fixture
+                    .api
+                    .reply("getService", FakeResponse::new(200, service.clone()));
+            }
+        } else {
+            let services = self.services.clone();
+            fixture.api.reply_by("getService", move |request| {
+                let id = request.path.rsplit('/').next().unwrap_or_default();
+                services
+                    .iter()
+                    .find(|service| service["id"] == id)
+                    .map_or_else(
+                        || FakeResponse::problem(404, "not_found"),
+                        |service| FakeResponse::new(200, service.clone()),
+                    )
+            });
         }
-        fixture.api.reply("listVms", page(&self.vms));
-        fixture.api.reply("listVolumes", page(&self.volumes));
-        fixture.api.reply("listDatabases", page(&self.databases));
-        fixture.api.reply("listSecrets", page(&self.secrets));
+        reply("listVms", page(&self.vms));
+        reply("listVolumes", page(&self.volumes));
+        reply("listDatabases", page(&self.databases));
+        reply("listSecrets", page(&self.secrets));
         let places = json!({ "places": self.places });
         fixture
             .api

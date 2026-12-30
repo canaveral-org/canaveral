@@ -1,5 +1,6 @@
 //! The tile of an app: its picture, name, one sentence and how it does.
 
+use super::measure;
 use gpui_kit::{
     assets::{icon_assets, IconName as Drawing},
     component::{
@@ -7,8 +8,8 @@ use gpui_kit::{
         label::Label,
         ActiveTheme as _, Disableable as _, Icon as Svg, IconName, StyledExt as _,
     },
-    div, px, AnyElement, App, AssetSource as _, ClickEvent, ElementId, IntoElement,
-    ParentElement as _, Styled as _, Window,
+    div, AnyElement, App, AssetSource as _, ClickEvent, ElementId, IntoElement, ParentElement as _,
+    Styled as _, Window,
 };
 
 use canaveral_sdk::types::AppIcon;
@@ -16,9 +17,12 @@ use canaveral_sdk::types::AppIcon;
 use super::{
     cards::card,
     look::{hsla, palette, status},
-    points,
 };
 use crate::model::{errors::Wording, look::Tone};
+
+pub(crate) fn app_preview(tile: impl IntoElement) -> impl IntoElement {
+    div().max_w(measure::APP_PREVIEW).child(tile)
+}
 
 // Only these are put in the application, of the more than a thousand there are.
 icon_assets!(
@@ -97,17 +101,17 @@ impl AppTile {
         let head = div()
             .flex()
             .items_center()
-            .gap_3()
+            .gap(measure::MD)
             .child(
                 div()
                     .flex()
                     .flex_none()
                     .items_center()
                     .justify_center()
-                    .size_10()
-                    .rounded(px(10.))
+                    .size(measure::CONTROL_LARGE)
+                    .rounded(measure::BLOCK_CORNER)
                     .bg(hsla(palette(cx).tile))
-                    .child(picture(&self.icon).size_5()),
+                    .child(picture(&self.icon).size(measure::ICON_LARGE)),
             )
             .child(
                 div()
@@ -117,18 +121,18 @@ impl AppTile {
                     .children(self.project.map(|project| {
                         Label::new(project)
                             .id("project")
-                            .text_sm()
+                            .text_size(measure::BODY)
                             .text_color(quiet)
                     })),
             )
             .children(corner);
         let state = status("state", self.tone, self.state, cx)
             .wraps()
-            .text_size(points(14.));
+            .text_size(measure::BODY);
         let notes = self.notes.into_iter().enumerate().map(|(index, note)| {
             Label::new(note)
                 .id(("note", index))
-                .text_sm()
+                .text_size(measure::BODY)
                 .text_color(quiet)
         });
         let mut parts = vec![
@@ -145,7 +149,12 @@ impl AppTile {
         );
         if !actions.is_empty() {
             // The buttons of tiles beside each other are on one line.
-            let actions = div().flex().flex_wrap().gap_2().mt_auto().children(actions);
+            let actions = div()
+                .flex()
+                .flex_wrap()
+                .gap(measure::SM)
+                .mt_auto()
+                .children(actions);
             parts.push(actions.into_any_element());
         }
         card(id, spoken.join(", "), None, parts)

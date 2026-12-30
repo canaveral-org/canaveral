@@ -51,6 +51,18 @@ pub fn bind_database(
     reload: impl Fn(&mut App) + 'static,
     cx: &mut App,
 ) -> Result<MutationId, Wording> {
+    use crate::{
+        project_canvas::links::BindingEdit, screens::change_dialog::collect_canvas_binding,
+    };
+
+    let edit = BindingEdit {
+        place: (organisation, project, database),
+        version,
+        service,
+    };
+    if collect_canvas_binding(edit, cx) {
+        return Err(crate::model::errors::NOTHING_CHANGED);
+    }
     let call = client(cx)?.bind_database(
         organisation,
         project,
@@ -90,6 +102,17 @@ pub fn delete_database(
     reload: impl Fn(&mut App) + 'static,
     cx: &mut App,
 ) -> Result<MutationId, Wording> {
+    use crate::project_canvas::{map::Thing, removals::Removal};
+    if crate::screens::change_dialog::collect_canvas_removal(
+        Removal {
+            place: (organisation, project),
+            thing: Thing::Database(database),
+            version,
+        },
+        cx,
+    ) {
+        return Err(crate::model::errors::NOTHING_CHANGED);
+    }
     let call = client(cx)?.delete_database(organisation, project, database, version);
     Ok(send(call, true, reload, cx))
 }

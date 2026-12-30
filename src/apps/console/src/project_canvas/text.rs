@@ -46,7 +46,29 @@ pub const DATABASE_SERVICE_UNKNOWN: &str = "Connected service unknown";
 pub const DATABASE_VOLUME: &str = "Data volume";
 pub const DATA_FOR: &str = "Holds data for";
 pub const DATABASE_DATA: &str = "This volume holds a database’s data. Manage it in Storage.";
-pub const DATABASE_LINE: &str = "Open Storage to change which service the database connects to.";
+pub const DRAFT_CONFLICT: &str = "Someone else changed this while it was waiting.";
+pub const KEEP_MY_DRAFT: &str = "Keep my draft";
+pub const DRAFT_SETTINGS: &str = "Changes service settings.";
+pub const DRAFT_VARIABLES: &str = "Changes service variables.";
+
+pub fn gets_database(name: &str) -> String {
+    format!("Connects to {name}.")
+}
+
+pub fn loses_database(name: &str) -> String {
+    format!("Disconnects from {name}.")
+}
+
+pub fn database_now(name: &str, service: Option<String>) -> String {
+    match service {
+        Some(service) => format!("{name} is now connected to {service}."),
+        None => format!("{name} is now disconnected."),
+    }
+}
+
+pub fn take_back_one(what: &str) -> String {
+    format!("Take back this draft. {what}")
+}
 pub const OPEN_STORAGE: &str = "Open in Storage";
 pub const NEW_BLOCK: &str = "New";
 pub const NO_PLACE: &str = "No saved place";
@@ -137,16 +159,147 @@ pub fn nodes(ids: &BTreeSet<Id>, known: &[Node]) -> Option<String> {
 pub const ATTACH: &str = "Attach a volume";
 pub const CONTAINER: &str = "Container";
 pub const ADD_TO_CHANGES: &str = "Add to the changes";
+pub const ADDED_TO_CHANGES: &str = "Added to the changes.";
+pub const REMOVE_DRAFT: &str = "Remove from the project";
+pub const REMOVAL_WAITS: &str = "The removal waits until you deploy the changes.";
+pub const VOLUME_REMOVAL: &str = "The volume and its data will be removed.";
+pub const DATABASE_REMOVAL: &str = "The database and its data will be removed.";
+pub const SERVICE_REMOVAL: &str = "The service and its copies will be removed.";
+pub const ADDRESS_REMOVAL: &str = "The public address will stop serving traffic.";
+pub const VM_REMOVAL: &str = "The virtual machine and its copies will be removed.";
+pub const INTERNET_ALLOWED: &str = "Allow internet access";
+pub const INTERNET_BLOCKED: &str = "Block internet access";
+pub const SERVICE_STOPPED: &str = "Keep the service stopped";
+pub const SERVICE_RUNNING: &str = "Run the service";
+
+pub fn desired_copies(count: u64) -> String {
+    format!("Run {count} copies")
+}
+
+pub fn changed_setting(mine: &str, theirs: &str) -> String {
+    format!("My draft is {mine}. The project currently says {theirs}.")
+}
+
+pub fn changed_variable(
+    container: &str,
+    variable: &str,
+    values: Option<(Option<&str>, Option<&str>)>,
+) -> String {
+    let subject = format!("{container}: {variable}");
+    match values {
+        Some((mine, theirs)) => {
+            let mine = mine.unwrap_or("not set");
+            let theirs = theirs.unwrap_or("not set");
+            format!("{subject}. My draft is {mine}. The project currently says {theirs}.")
+        }
+        None => format!("{subject} differs from the value in your draft."),
+    }
+}
+
+pub const VALUE_NOT_KEPT: &str = "The value was not kept. Fill it in again.";
+pub const ANSWER_LOST: &str = "The answer was lost. The project is being read again.";
+pub const EARLIER_WORK_PENDING: &str = "Earlier work on this has not finished.";
+pub const READ_NOT_SEEN: &str =
+    "The change was not confirmed in a read. Review it and press Deploy again.";
+pub const STILL_REMOVING: &str = "Still being removed.";
+pub const STILL_HELD: &str =
+    "The machine is still holding this volume. Press Deploy again when it lets go.";
+
+pub fn waiting_for_volume(name: &str) -> String {
+    format!("Waiting until the machine lets go of {name}.")
+}
+
+pub const TAKE_THEIRS: &str = "Take theirs";
+pub const KEEP_MINE: &str = "Keep mine";
+pub const DEPLOY_AGAIN: &str = "Deploy again";
+
+pub fn removal_connected(name: &str, user: &str) -> String {
+    format!("{name} stays: it is still connected to {user}.")
+}
+
+pub fn remove_first(thing: Thing, from: Thing, to: Thing, name: &str, user: &str) -> String {
+    match (from, to) {
+        (Thing::Service(_), Thing::Database(_)) => {
+            format!("Disconnect {name} and {user} before removing {name}.")
+        }
+        (Thing::Route(_), Thing::Service(_)) => {
+            format!("Move or remove the address {user} before removing {name}.")
+        }
+        (Thing::Service(_), Thing::Service(_)) => {
+            format!("Remove the setting in {user} that names {name}, or remove {user} too.")
+        }
+        _ if thing == to => format!("{user} must let go of {name} before it can be removed."),
+        _ => format!("{name} must let go of {user} first."),
+    }
+}
+
+pub fn removal_stays(name: &str, user: &str) -> String {
+    format!("{name} stays: {user} still uses it.")
+}
+
+pub fn removal_effect(thing: Thing) -> &'static str {
+    match thing {
+        Thing::Volume(_) => VOLUME_REMOVAL,
+        Thing::Database(_) => DATABASE_REMOVAL,
+        Thing::Secret(_) => "The secret and its value will be removed.",
+        Thing::Service(_) => SERVICE_REMOVAL,
+        Thing::Route(_) => ADDRESS_REMOVAL,
+        Thing::Vm(_) => VM_REMOVAL,
+    }
+}
+pub const CHOOSE_ADDRESS_PORT: &str = "Choose where this address sends traffic";
+pub const ADDRESS_WAITS: &str = "The address keeps its current destination until you deploy.";
+pub const SERVICE_HAS_NO_PORT: &str = "This service has no port that the address can use.";
+pub const CREATE_SERVICES_FIRST: &str =
+    "Deploy the two services before setting how they find each other.";
+pub const USE_SERVICE_ADDRESS: &str = "Use this service’s address";
+pub const ADDRESS_SETTING_NAME: &str = "Variable name";
+pub const SERVICE_ADDRESS_WAITS: &str =
+    "The service gets this setting when you deploy the changes.";
+pub const SERVICE_ADDRESS_GONE: &str =
+    "The service that this setting names is no longer available at that address.";
+
+pub fn private_address_note(host: &str) -> String {
+    format!("The variable gives the service this address: {host}.")
+}
+
+pub fn address_setting(name: &str, host: &str, removes: bool) -> String {
+    if removes {
+        return format!("Remove {name}, which points to {host}.");
+    }
+    format!("Set {name} to {host}.")
+}
+
+pub fn address_destination(service: &str, port: &str) -> String {
+    format!("{service}, port {port}")
+}
+
+pub fn current_mount(path: &str, container: &str) -> String {
+    if path.is_empty() {
+        return format!("The volume is now mounted in {container}.");
+    }
+    format!("The volume is now mounted at {path} in {container}.")
+}
+
+pub fn sends_address(address: &str, to: &str) -> String {
+    format!("{address} will send traffic to {to}.")
+}
+
+pub fn current_address(address: &str, to: &str) -> String {
+    format!("{address} currently sends traffic to {to}.")
+}
 pub const CANCEL: &str = "Cancel";
 pub const REVIEW: &str = "Review changes";
-pub const APPLY: &str = "Apply";
 pub const NOT_YET: &str = "Not yet";
 pub const APPLYING: &str = "The changes are being applied.";
 pub const APPLIED: &str = "Every change is made.";
 pub const TAKE_BACK: &str = "Take back";
+pub const TAKE_BACK_ALL: &str = "Take back all";
 pub const OK: &str = "OK";
 pub const RESTARTS: &str = "It restarts, so it is away for a moment.";
 pub const STAYS_STOPPED: &str = "It is stopped and stays stopped.";
+pub const WILL_START: &str = "It starts.";
+pub const WILL_STOP: &str = "It stops.";
 
 pub fn where_in(service: &str) -> String {
     format!("{service} finds the volume in this folder. Nothing changes before you apply it.")
@@ -256,11 +409,6 @@ pub const MAY_STRAY: &str =
 pub const TWO_MACHINES: &str =
     "All volumes of a service have to be on one machine, and another change gives it one elsewhere.";
 
-/// A change that is not possible any more.
-pub fn dropped(service: &str, why: &str) -> String {
-    format!("A change of {service} was taken back. {why}")
-}
-
 /// What the canvas refuses, as what the API refuses is worded.
 pub fn refused(why: &Refusal) -> Wording {
     Wording {
@@ -271,21 +419,26 @@ pub fn refused(why: &Refusal) -> Wording {
 }
 
 /// The image that a service runs, such as "nginx:1.29", with how many `others`
-/// run beside it. An imported image has only an ID, which would say nothing.
-pub fn image(image: &ServiceImage, others: usize) -> Option<String> {
-    let ServiceImage::RegistryImageRef(image) = image else {
-        return None;
+/// run beside it.
+pub fn image(image: &ServiceImage, others: usize) -> String {
+    let mut name = match image {
+        ServiceImage::RegistryImageRef(image) => {
+            let mut name = image.repository.trim_start_matches("library/").to_owned();
+            if let Some(tag) = &image.tag {
+                name.push(':');
+                name.push_str(tag);
+            }
+            name
+        }
+        ServiceImage::ImageRef(image) => {
+            let short: String = image.id.to_string().chars().take(8).collect();
+            format!("Image {short}")
+        }
     };
-    let name = image.repository.rsplit('/').next()?;
-    let tag = image.tag.iter().map(|tag| format!(":{tag}"));
-    let more = (others > 0).then(|| format!(" and {others} more"));
-    Some(
-        [name.to_owned()]
-            .into_iter()
-            .chain(tag)
-            .chain(more)
-            .collect(),
-    )
+    if others > 0 {
+        name.push_str(&format!(" and {others} more"));
+    }
+    name
 }
 
 /// A volume of this size, such as "Volume, 20 GB".
@@ -312,14 +465,29 @@ pub fn vm_facts(vm: &VmResource) -> Vec<(&'static str, String)> {
     ]
 }
 
-/// Where a service runs.
-pub fn on(nodes: String) -> String {
-    format!("On {nodes}")
-}
-
 /// How full a volume is, for its block.
 pub fn volume_used(share: f32) -> String {
     format!("{} used", look::percent(share))
+}
+
+pub const SPACE_USED: &str = "Space used";
+pub const SPACE_UNKNOWN: &str = "Unknown";
+pub const DRAFT_NEW: &str = "New";
+
+pub fn more_addresses(more: usize) -> String {
+    format!("and {more} more")
+}
+
+pub fn more_volumes(more: usize) -> String {
+    if more == 1 {
+        "1 more volume".into()
+    } else {
+        format!("{more} more volumes")
+    }
+}
+
+pub fn part_trouble(part: &str, state: &str) -> String {
+    format!("{part}: {state}")
 }
 
 fn state(tone: Tone, text: impl Into<String>) -> BlockState {
@@ -374,6 +542,10 @@ pub fn volume_state(volume: &VolumeResource, used: bool) -> BlockState {
 
 const NOT_PUBLISHED: &str = "Not published";
 
+pub fn address_unknown() -> BlockState {
+    state(Tone::Idle, "Publication unknown")
+}
+
 /// Nothing is wrong with an address when someone stopped what is behind it.
 fn service_stopped() -> BlockState {
     state(Tone::Idle, "Its service is stopped")
@@ -425,8 +597,42 @@ pub const SHOW_AS: &str = "Show the project as";
 pub const CANVAS: &str = "Canvas";
 pub const LIST: &str = "List";
 pub const SHOW_ALL: &str = "Show all";
+pub const ZOOM_IN: &str = "Zoom in";
+pub const ZOOM_OUT: &str = "Zoom out";
+pub const UNDO: &str = "Undo";
+pub const NEW: &str = "New";
+pub const DETAILS: &str = "Details";
+pub const DEPLOY: &str = "Deploy";
+
+pub fn changes_to_apply(changes: usize) -> String {
+    if changes == 1 {
+        "Apply 1 change".into()
+    } else {
+        format!("Apply {changes} changes")
+    }
+}
+/// What needs a look, said once: things with one reason share a line.
+pub fn one_line_each(issues: Vec<(Option<String>, String)>) -> Vec<String> {
+    let mut lines: Vec<(Vec<String>, String)> = Vec::new();
+    for (name, why) in issues {
+        let same = |(names, known): &&mut (Vec<String>, String)| {
+            *known == why && names.is_empty() == name.is_none()
+        };
+        match (lines.iter_mut().find(same), name) {
+            (Some((names, _)), Some(name)) if !names.contains(&name) => names.push(name),
+            (Some(_), _) => {}
+            (None, name) => lines.push((name.into_iter().collect(), why)),
+        }
+    }
+    lines
+        .into_iter()
+        .map(|(names, why)| match names.is_empty() {
+            true => why,
+            false => format!("{}: {why}", names.join(", ")),
+        })
+        .collect()
+}
 pub const NEW_SERVICE: &str = "New service";
-pub const SETTINGS: &str = "Settings";
 pub const LOADING: &str = "Loading the project…";
 /// The start of why a move is not saved.
 pub const NOT_SAVED: &str = "Where you put the blocks is not saved yet.";

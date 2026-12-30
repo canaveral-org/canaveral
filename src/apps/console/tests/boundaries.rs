@@ -311,3 +311,6 @@ fn dependencies_are_read_in_every_form() {
         ["reqwest", "web", "ureq", "hyper", "tungstenite"]
     );
 }
+
+#[path = "boundaries/look.rs"]
+mod look;

@@ -3,7 +3,7 @@
 use super::{
     unavailable,
     wire::{Request, Response},
-    LeaderCommandAuthority, Peer, RenewalMode, Replication, Revision, RPC_TIMEOUT,
+    LeaderCommandAuthority, Peer, RenewalMode, Replication, Revision, StateLock, RPC_TIMEOUT,
 };
 use crate::{database::Database, raft::Membership};
 use canaveral_domain::{StorageResult, StoreError};
@@ -17,9 +17,89 @@ use std::{
     sync::Arc,
     time::{Duration, SystemTime},
 };
+use tokio::sync::watch;
 use uuid::Uuid;
 
 const HISTORY: usize = 8;
+
+type ProbeResult = Result<bool, io::ErrorKind>;
+
+#[derive(Default)]
+pub(super) struct ReadinessProbes(StateLock<Vec<Arc<Probe>>>);
+
+struct Probe {
+    authority: LeaderCommandAuthority,
+    joining: StateLock<bool>,
+    result: watch::Receiver<Option<ProbeResult>>,
+    #[cfg(test)]
+    joined: std::sync::atomic::AtomicUsize,
+}
+
+enum Readiness<'a> {
+    Start(RunningProbe<'a>),
+    Join(watch::Receiver<Option<ProbeResult>>),
+    Wait(watch::Receiver<Option<ProbeResult>>),
+}
+
+struct RunningProbe<'a> {
+    probes: &'a ReadinessProbes,
+    probe: Arc<Probe>,
+    result: watch::Sender<Option<ProbeResult>>,
+}
+
+impl Drop for RunningProbe<'_> {
+    fn drop(&mut self) {
+        self.probes
+            .0
+            .lock()
+            .unwrap()
+            .retain(|probe| !Arc::ptr_eq(probe, &self.probe));
+    }
+}
+
+impl ReadinessProbes {
+    fn enter(&self, authority: LeaderCommandAuthority) -> Readiness<'_> {
+        let mut probes = self.0.lock().unwrap();
+        if let Some(probe) = probes.iter().find(|probe| probe.authority == authority) {
+            let result = probe.result.clone();
+            return if *probe.joining.lock().unwrap() {
+                #[cfg(test)]
+                probe
+                    .joined
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                Readiness::Join(result)
+            } else {
+                Readiness::Wait(result)
+            };
+        }
+        let (sender, receiver) = watch::channel(None);
+        let probe = Arc::new(Probe {
+            authority,
+            joining: StateLock::new(true),
+            result: receiver,
+            #[cfg(test)]
+            joined: Default::default(),
+        });
+        probes.push(probe.clone());
+        Readiness::Start(RunningProbe {
+            probes: self,
+            probe,
+            result: sender,
+        })
+    }
+
+    #[cfg(test)]
+    pub(super) fn joiners(&self, authority: LeaderCommandAuthority) -> usize {
+        self.0
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|probe| probe.authority == authority)
+            .map_or(0, |probe| {
+                probe.joined.load(std::sync::atomic::Ordering::Relaxed)
+            })
+    }
+}
 
 #[derive(Default)]
 pub(super) struct WitnessRepairs {
@@ -147,6 +227,63 @@ fn majority(roster: &Membership, voters: &BTreeSet<Uuid>) -> bool {
 }
 
 impl Replication {
+    pub(super) async fn read_renewal_witness(
+        &self,
+        best_effort: bool,
+    ) -> io::Result<Option<Revision>> {
+        let database = self.database.clone();
+        let owner = self.local;
+        // A rename alone is not a durable witness. Do not report it while
+        // remember_activation is still syncing the directory.
+        let witness = if best_effort {
+            database.try_lock_renewal_witness()
+        } else {
+            Some(database.lock_renewal_witness().await)
+        };
+        let Some(witness) = witness else {
+            return Ok(None);
+        };
+        tokio::task::spawn_blocking(move || {
+            let _witness = witness;
+            latest(&database, owner)
+        })
+        .await
+        .map_err(io::Error::other)?
+        .map_err(crate::raft::io_error)
+    }
+
+    /// A caller shares only a probe that has yet to count a peer reply.
+    /// Late callers wait for a fresh probe within their original deadline.
+    pub(super) async fn shared_automatic_renewal(
+        self: &Arc<Self>,
+        authority: LeaderCommandAuthority,
+    ) -> io::Result<bool> {
+        loop {
+            match self.readiness_probes.enter(authority) {
+                Readiness::Start(running) => {
+                    let result = self
+                        .qualify_automatic_renewal(authority, false, Some(&running.probe.joining))
+                        .await;
+                    *running.probe.joining.lock().unwrap() = false;
+                    running
+                        .result
+                        .send_replace(Some(result.as_ref().copied().map_err(io::Error::kind)));
+                    return result;
+                }
+                Readiness::Join(mut result) => {
+                    let result = result.wait_for(Option::is_some).await.ok().and_then(|v| *v);
+                    if let Some(result) = result {
+                        let ready = result.map_err(io::Error::from)?;
+                        return Ok(ready && self.command_authority().await? == authority);
+                    }
+                }
+                Readiness::Wait(mut result) => {
+                    let _ = result.wait_for(Option::is_some).await;
+                }
+            }
+        }
+    }
+
     /// All voters qualify the first activation. The leader records it locally
     /// and waits for durable witnesses in a majority of each committed voter
     /// set before issuing a grant. Any later quorum intersects those witnesses.
@@ -157,6 +294,7 @@ impl Replication {
         self: &Arc<Self>,
         authority: LeaderCommandAuthority,
         continue_only: bool,
+        joining: Option<&StateLock<bool>>,
     ) -> io::Result<bool> {
         if authority.leader != self.local || !self.options.gate.ordinary_renewal_enabled() {
             return Ok(false);
@@ -167,6 +305,10 @@ impl Replication {
             || committed.log_id().map(Revision::from_log_id) != Some(revision)
         {
             return Ok(false);
+        }
+        let voters = committed.voter_ids().collect::<BTreeSet<_>>();
+        if let Some(joining) = joining.filter(|_| voters.len() == 1) {
+            *joining.lock().unwrap() = false;
         }
         let continuing = *self.renewal_activation.lock().unwrap() == Some(authority);
         // A continuing leader already has proof from this term and roster.
@@ -184,7 +326,6 @@ impl Replication {
             mode.activated
                 .is_some_and(|position| lineage.contains(&position))
         };
-        let voters = committed.voter_ids().collect::<BTreeSet<_>>();
         let peers = voters
             .iter()
             .filter(|&&id| id != self.local.node_id)
@@ -215,6 +356,9 @@ impl Replication {
             let Some((id, response)) = responses.next().await else {
                 break;
             };
+            if let Some(joining) = joining {
+                *joining.lock().unwrap() = false;
+            }
             if let Ok(mode) = response {
                 if mode.enabled {
                     reachable.insert(id);
@@ -281,7 +425,7 @@ impl Replication {
                 authority,
                 roster,
                 peers,
-                durable,
+                mut durable,
             }) = repair
             else {
                 continue;
@@ -289,6 +433,13 @@ impl Replication {
             let copy = async {
                 if self.command_authority().await? != authority {
                     return Ok(());
+                }
+                // A skipped read during qualification says nothing about
+                // durability. Check before syncing a supposedly missing copy.
+                if !durable.contains(&self.local.node_id)
+                    && self.read_renewal_witness(false).await? == Some(authority.membership)
+                {
+                    durable.insert(self.local.node_id);
                 }
                 self.copy_renewal_witnesses(authority, &roster, peers, durable)
                     .await
@@ -545,6 +696,57 @@ impl Replication {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_probe_only_shares_with_current_callers_until_its_first_reply() {
+        let probes = ReadinessProbes::default();
+        let authority = LeaderCommandAuthority {
+            leader: super::super::PeerIdentity {
+                installation_id: Uuid::from_u128(1),
+                node_id: Uuid::from_u128(2),
+                incarnation: 1,
+                epoch: 1,
+            },
+            term: 1,
+            membership: Revision {
+                term: 1,
+                leader: Uuid::from_u128(2),
+                index: 1,
+            },
+        };
+        let Readiness::Start(first) = probes.enter(authority) else {
+            panic!("expected a fresh probe");
+        };
+        let Readiness::Join(mut joined) = probes.enter(authority) else {
+            panic!("callers should join before the first peer answer");
+        };
+        *first.probe.joining.lock().unwrap() = false;
+        assert!(matches!(probes.enter(authority), Readiness::Wait(_)));
+        let next = LeaderCommandAuthority {
+            term: 2,
+            ..authority
+        };
+        assert!(matches!(probes.enter(next), Readiness::Start(_)));
+        drop(first);
+        assert!(joined.wait_for(Option::is_some).await.is_err());
+
+        let Readiness::Start(retry) = probes.enter(authority) else {
+            panic!("cancellation must release the probe");
+        };
+        let Readiness::Join(mut joined) = probes.enter(authority) else {
+            panic!("callers should join the retry");
+        };
+        *retry.probe.joining.lock().unwrap() = false;
+        retry
+            .result
+            .send_replace(Some(Err(io::ErrorKind::TimedOut)));
+        drop(retry);
+        assert_eq!(
+            *joined.wait_for(Option::is_some).await.unwrap(),
+            Some(Err(io::ErrorKind::TimedOut))
+        );
+        assert!(matches!(probes.enter(authority), Readiness::Start(_)));
+    }
 
     #[test]
     fn database_identity_accepts_a_remount_without_accepting_a_copy() {

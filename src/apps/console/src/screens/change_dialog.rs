@@ -20,9 +20,9 @@ use std::{
 
 use canaveral_sdk::{types::NodeBudgets, Error, ErrorCode, Secret};
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, AnyElement, AnyWindowHandle, App, AppContext as _,
-    ClickEvent, Context, Entity, FocusHandle, Global, IntoElement, ParentElement as _, Render,
-    ScrollHandle, Styled as _, Subscription, WeakEntity, Window,
+    prelude::FluentBuilder as _, AnyElement, AnyWindowHandle, App, AppContext as _, ClickEvent,
+    Context, Entity, FocusHandle, Global, IntoElement, ParentElement as _, Render, ScrollHandle,
+    Styled as _, Subscription, WeakEntity, Window,
 };
 use serde_json::Value;
 
@@ -34,6 +34,7 @@ use crate::{
         errors::{self, Wording},
         forms, text,
     },
+    project_canvas::{addresses::AddressLink, removals::Removal, service_edits::ServiceEdit},
 };
 
 /// One field of the form.
@@ -51,6 +52,7 @@ pub struct FieldSpec {
 pub enum FieldKind {
     #[default]
     Line,
+    Confirmation,
     Multiline,
     Grouped(&'static str),
 }
@@ -128,6 +130,15 @@ pub struct Form {
     pub content: Option<Content>,
 }
 
+impl Form {
+    /// States what is lost and kept when a change does not remove data.
+    pub(crate) fn with_consequences(mut self, lost: &str, kept: &str) -> Self {
+        self.note
+            .extend(kit::Removal::consequences(lost, Some(kept)));
+        self
+    }
+}
+
 /// What the form holds when it is sent: what the fields hold, in order, which
 /// it also reads as, then the option chosen of each choice and each box.
 pub struct Values {
@@ -178,6 +189,25 @@ pub struct Change {
 pub type Outcome = fn(&Value) -> String;
 
 impl Change {
+    pub(crate) fn losing_data(mut self, removal: kit::Removal, form: &mut Form) -> Self {
+        let index = self.fields.len();
+        self.fields.push(FieldSpec {
+            id: "confirm-name",
+            label: kit::Removal::FIELD,
+            kind: FieldKind::Confirmation,
+            secret: false,
+            value: String::new(),
+        });
+        let name = removal.name.clone();
+        form.note.splice(..0, removal.words());
+        let send = self.send;
+        self.send = Box::new(move |values, cx| {
+            kit::Removal::confirmed(&name, &values.text[index]).map_err(|why| why.at(index))?;
+            send(values, cx)
+        });
+        self
+    }
+
     pub(crate) fn guarded(mut self, check: impl Fn(&App) -> Result<(), Wording> + 'static) -> Self {
         let send = self.send;
         self.send = Box::new(move |values, cx| {
@@ -229,6 +259,81 @@ struct CanvasDialogs(HashMap<AnyWindowHandle, (WeakEntity<Canvas>, u64)>);
 
 impl Global for CanvasDialogs {}
 
+/// The service form validates through its usual API entry point. A service
+/// edit from a canvas dialog is handed back here before creating a request.
+#[derive(Default)]
+struct CanvasEdit {
+    collecting: bool,
+    edit: Option<Captured>,
+}
+
+enum Captured {
+    Service(ServiceEdit),
+    Removal(Removal),
+    Address(AddressLink),
+    Binding(crate::project_canvas::links::BindingEdit),
+}
+
+impl Global for CanvasEdit {}
+
+pub(crate) fn collect_canvas_edit(
+    place: (
+        canaveral_sdk::types::Id,
+        canaveral_sdk::types::Id,
+        canaveral_sdk::types::Id,
+    ),
+    before: &Value,
+    spec: &Value,
+    cx: &mut App,
+) -> bool {
+    let active = cx.default_global::<CanvasEdit>();
+    if active.collecting {
+        return collect_canvas_service_edit(ServiceEdit::new(place, before, spec), cx);
+    }
+    false
+}
+
+pub(crate) fn collect_canvas_service_edit(edit: ServiceEdit, cx: &mut App) -> bool {
+    let active = cx.default_global::<CanvasEdit>();
+    if active.collecting {
+        active.edit = Some(Captured::Service(edit));
+        return true;
+    }
+    false
+}
+
+pub(crate) fn collect_canvas_removal(removal: Removal, cx: &mut App) -> bool {
+    let active = cx.default_global::<CanvasEdit>();
+    if active.collecting {
+        active.edit = Some(Captured::Removal(removal));
+        true
+    } else {
+        false
+    }
+}
+
+pub(crate) fn collect_canvas_address(link: AddressLink, cx: &mut App) -> bool {
+    let active = cx.default_global::<CanvasEdit>();
+    if active.collecting {
+        active.edit = Some(Captured::Address(link));
+        true
+    } else {
+        false
+    }
+}
+
+pub(crate) fn collect_canvas_binding(
+    binding: crate::project_canvas::links::BindingEdit,
+    cx: &mut App,
+) -> bool {
+    let active = cx.default_global::<CanvasEdit>();
+    if active.collecting {
+        active.edit = Some(Captured::Binding(binding));
+        return true;
+    }
+    false
+}
+
 pub(crate) fn canvas_owner(window: &Window, canvas: Option<Entity<Canvas>>, cx: &mut App) {
     let canvas = canvas.map(|canvas| (canvas.downgrade(), canvas.read(cx).access_generation()));
     let owners = &mut cx.default_global::<CanvasDialogs>().0;
@@ -247,6 +352,22 @@ fn current_canvas(window: &Window, cx: &App) -> Option<(WeakEntity<Canvas>, u64)
         .0
         .get(&window.window_handle())
         .cloned()
+}
+
+pub(crate) fn open_canvas_removal(
+    thing: crate::project_canvas::map::Thing,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let Some((canvas, generation)) = current_canvas(window, cx) else {
+        return false;
+    };
+    let _ = canvas.update(cx, |canvas, cx| {
+        if canvas.access_generation() == generation {
+            canvas.open_removal(thing, window, cx);
+        }
+    });
+    true
 }
 
 pub struct ChangeDialog {
@@ -354,7 +475,8 @@ pub fn open_form(
         cx,
     );
     // Opening a dialog focuses only the dialog itself.
-    if let Some(first) = dialog.read(cx).fields.first().cloned() {
+    let first = dialog.read(cx).fields.first().cloned();
+    if let Some(first) = first.filter(|_| !dialog.read(cx).destructive) {
         first.focus(window, cx);
     } else {
         // The caller says only after this what the change takes away. Someone
@@ -426,7 +548,10 @@ impl ChangeDialog {
         Self {
             canvas,
             fixed_version: false,
-            destructive: false,
+            destructive: change
+                .fields
+                .iter()
+                .any(|field| field.kind == FieldKind::Confirmation),
             cancel: cx.focus_handle(),
             title: change.title,
             intro: change.intro,
@@ -523,11 +648,7 @@ impl ChangeDialog {
         for group in self.field_kinds.chunk_by(|a, b| a == b) {
             let children = (index..index + group.len()).map(|field_index| {
                 let input = self.fields[field_index].render_in(true, cx);
-                div()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
+                kit::column_body(kit::Gap::Small)
                     .when(self.problem_field == Some(field_index), |field| {
                         field.col_span_full().children(
                             self.problem()
@@ -549,12 +670,7 @@ impl ChangeDialog {
                     .into_any_element()
             });
             if let FieldKind::Grouped(title) = group[0] {
-                let columns = div()
-                    .grid()
-                    .grid_cols(2)
-                    .items_end()
-                    .gap_4()
-                    .children(children);
+                let columns = kit::field_columns(children);
                 elements.push(
                     kit::group(title, title, vec![columns.into_any_element()], cx)
                         .into_any_element(),
@@ -580,14 +696,15 @@ impl ChangeDialog {
         &self,
         id: &'static str,
         label: &'static str,
-        enabled: bool,
+        state: kit::ButtonState<'_>,
         on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> AnyElement {
-        if self.destructive {
-            kit::danger_action(id, label, enabled, on_click).into_any_element()
+        let kind = if self.destructive {
+            kit::ButtonKind::Danger
         } else {
-            kit::main_action(id, label, enabled, on_click).into_any_element()
-        }
+            kit::ButtonKind::Main
+        };
+        kit::button_of(id, label, kind, state, on_click).into_any_element()
     }
 
     /// The fields of the part that draws itself.
@@ -613,13 +730,38 @@ impl ChangeDialog {
         self.forget_settled(cx);
         self.problem_field = None;
         let values = self.values(cx);
-        match (self.send)(&values, cx) {
+        let canvas = self.canvas.as_ref().map(|(canvas, _)| canvas.clone());
+        if canvas.is_some() {
+            cx.default_global::<CanvasEdit>().collecting = true;
+        }
+        let mut sent = (self.send)(&values, cx);
+        if let Some(canvas) = canvas {
+            let captured = std::mem::take(cx.default_global::<CanvasEdit>());
+            if let Some(edit) = captured.edit {
+                match canvas.update(cx, |canvas, cx| match edit {
+                    Captured::Service(edit) => canvas.stage_service_edit(edit, cx),
+                    Captured::Removal(removal) => canvas.stage_removal(removal, cx),
+                    Captured::Address(link) => canvas.stage_address_link(link, cx),
+                    Captured::Binding(binding) => canvas.stage_binding_edit(binding, cx),
+                }) {
+                    Ok(Ok(())) => {
+                        kit::close_dialog(window, cx);
+                        kit::announce(crate::project_canvas::text::ADDED_TO_CHANGES, cx);
+                        return;
+                    }
+                    Ok(Err(why)) => sent = Err(why),
+                    Err(_) => sent = Err(errors::NOT_SIGNED_IN),
+                }
+            }
+        }
+        match sent {
             Ok(id) => {
                 self.mutation = Some(id);
                 self.stage = Stage::Sending;
             }
             Err(wording) if self.fixed_version && wording == errors::REOPEN_CHANGED => {
                 self.stage = Stage::Stale;
+                window.focus(&self.cancel, cx);
             }
             Err(wording) => {
                 self.problem_field = wording.field;
@@ -669,6 +811,7 @@ impl ChangeDialog {
                             || wording == errors::REOPEN_CHANGED) =>
                     {
                         self.stage = Stage::Stale;
+                        window.focus(&self.cancel, cx);
                     }
                     Error::UncertainMutation(uncertain) if uncertain.can_retry() => {
                         self.stage = Stage::Uncertain(wording);
@@ -819,12 +962,15 @@ impl ChangeDialog {
     }
 
     fn footer(&self, dialog: &Entity<Self>, cx: &App) -> AnyElement {
+        use kit::ButtonState::{self, Busy, Off, Ready};
+
         let sending = self.stage == Stage::Sending;
         let blocked = self.blocked(cx);
+        let allow_change = ButtonState::available(!blocked, "Access changed. Reopen this form.");
         let dialog = dialog.downgrade();
         let primary = if matches!(self.stage, Stage::Uncertain(_)) {
             let retry = dialog.clone();
-            self.main_action("retry", text::TRY_AGAIN, !blocked, move |_, _, cx| {
+            self.main_action("retry", text::TRY_AGAIN, allow_change, move |_, _, cx| {
                 let _ = retry.update(cx, |this, cx| this.retry(cx));
             })
         } else {
@@ -833,17 +979,26 @@ impl ChangeDialog {
             } else {
                 self.submit
             };
-            let ready = matches!(self.stage, Stage::Editing(_)) && !blocked;
+            let state = match self.stage {
+                Stage::Sending => Busy,
+                Stage::Editing(_) => allow_change,
+                Stage::Stale => Off("Reopen this form to get the latest details."),
+                _ => Off("This change has already been sent."),
+            };
             let submit = dialog.clone();
-            self.main_action("submit", label, ready, move |_, window, cx| {
+            self.main_action("submit", label, state, move |_, window, cx| {
                 let _ = submit.update(cx, |this, cx| this.submit(window, cx));
             })
         };
-        let cancel = kit::focus_action(
+        let cancel = kit::button_of(
             "cancel",
             text::CANCEL,
-            self.can_close(),
-            &self.cancel,
+            kit::ButtonKind::Usual,
+            if self.can_close() {
+                Ready
+            } else {
+                Off("Wait for the change to finish.")
+            },
             move |_, window, cx| {
                 if dialog
                     .upgrade()
@@ -853,11 +1008,9 @@ impl ChangeDialog {
                 }
             },
         )
+        .focus(&self.cancel)
         .into_any_element();
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
+        kit::change_footer()
             .when(
                 self.problem_field
                     .is_none_or(|index| index >= self.fields.len()),
@@ -910,16 +1063,16 @@ impl Render for ChangeDialog {
                 .into_any_element()
             })
             .collect();
-        div()
-            .flex()
-            .flex_col()
-            .gap_4()
-            .child(kit::paragraphs("intro", vec![self.intro.into()], cx))
+        kit::column("change-form", kit::Gap::Group)
+            .children(
+                (!self.intro.is_empty())
+                    .then(|| kit::paragraphs("intro", vec![self.intro.into()], cx)),
+            )
             .when(!self.note.is_empty(), |this| {
-                this.child(kit::note("note", self.note.clone(), cx))
+                this.child(kit::note_in_card("note", self.note.clone(), cx))
             })
             .children(self.blocked(cx).then(|| {
-                kit::note(
+                kit::note_in_card(
                     "project-access",
                     vec!["Project access must be confirmed before sending this change.".into()],
                     cx,

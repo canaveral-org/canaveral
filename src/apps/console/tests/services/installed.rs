@@ -72,9 +72,11 @@ async fn service_changes_persist_without_an_executor(cx: &mut TestAppContext) {
         .expect("placement of the copy")[0]
         .remote_placement;
     match step {
-        RemotePlacementStep::Pending(_) => {
-            shows(cx, window, "Copy 1: waiting. A machine is being chosen.")
-        }
+        RemotePlacementStep::Pending(_) => shows(
+            cx,
+            window,
+            "Copy 1: choosing a machine. A machine is being chosen.",
+        ),
         RemotePlacementStep::Blocked(blocked) => {
             let reason = canaveral_console::model::text::permanent::block_reason(&blocked.reason);
             next_poll(cx);

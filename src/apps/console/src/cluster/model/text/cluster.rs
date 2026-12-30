@@ -208,6 +208,7 @@ pub const JOIN_STRING_TITLE: &str = "Join string";
 pub const REVOKE: &str = "Revoke";
 pub const REVOKE_TITLE: &str = "Revoke the join token";
 pub const REVOKE_INTRO: &str = "No machine can join with this token's join string any more.";
+pub const REVOKE_KEPT: &str = "Machines that have already joined stay.";
 pub const UNNAMED: &str = "Unnamed token";
 
 /// Where a join string sends a machine.

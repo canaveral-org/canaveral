@@ -4,8 +4,7 @@ use std::rc::Rc;
 
 use canaveral_sdk::types::OrganisationListItem;
 use gpui_kit::{
-    div, AnyElement, App, Context, ElementId, Entity, IntoElement, ParentElement as _, Render,
-    Styled as _, Subscription, WeakEntity, Window,
+    App, Context, ElementId, Entity, IntoElement, Render, Subscription, WeakEntity, Window,
 };
 
 use crate::{
@@ -110,38 +109,16 @@ impl OrganisationsScreen {
 }
 
 /// An organisation by its name, with how many people and projects it has.
-fn card(item: &OrganisationListItem, open: OnSelect, cx: &App) -> AnyElement {
-    let id = |part: &str| ElementId::Name(format!("{part}-{}", item.id).into());
-    let counts = div()
-        .flex()
-        .flex_wrap()
-        .gap_3()
-        .child(kit::counted(Symbol::People, words::members(item), cx))
-        .child(kit::counted(Symbol::Projects, words::projects(item), cx));
-    let about = div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .min_w_0()
-        .child(kit::card_title(item.name.clone()))
-        .child(counts)
-        // Most are active, so only another state is worth a line.
-        .children(
-            words::unusual(item).map(|state| kit::status(id("state"), Tone::Idle, state, cx)),
-        );
-    let head = div()
-        .flex()
-        .gap_3()
-        .min_w_0()
-        .child(kit::symbol_tile(Symbol::Organisation, cx))
-        .child(about);
-    kit::card(
-        id("open"),
-        words::card_name(item),
-        Some(open),
-        vec![head.into_any_element()],
+fn card(item: &OrganisationListItem, open: OnSelect) -> kit::Item {
+    kit::Item::new(
+        ElementId::Name(format!("open-{}", item.id).into()),
+        Symbol::Organisation,
+        item.name.clone(),
+        [words::members(item), words::projects(item)].join(" · "),
     )
-    .into_any_element()
+    .named(words::card_name(item))
+    .state(words::unusual(item).map(|state| (Tone::Idle, state)))
+    .open(open)
 }
 
 impl Render for OrganisationsScreen {
@@ -163,13 +140,9 @@ impl Render for OrganisationsScreen {
                 let cards = items.iter().map(|item| {
                     let navigate = navigate.clone();
                     let route = Route::Organisation(item.id);
-                    card(
-                        item,
-                        Rc::new(move |window, cx| navigate(route, window, cx)),
-                        cx,
-                    )
+                    card(item, Rc::new(move |window, cx| navigate(route, window, cx)))
                 });
-                kit::cards("organisations", words::LIST, cards.collect()).into_any_element()
+                kit::items("organisations", words::LIST, cards.collect(), cx).into_any_element()
             },
             cx,
         );

@@ -37,6 +37,7 @@ use crate::{
         errors::{self, Wording},
         forms::{Bucket, PlacementQuery},
         live::LiveState,
+        text::routes as route_words,
         usage::{self, Usage},
     },
 };
@@ -142,7 +143,7 @@ pub struct Live<T> {
     /// The words for a failed read.
     describe: fn(&Error) -> Wording,
     state: LiveState<T>,
-    name_of: Option<fn(&T) -> &str>,
+    name_of: Option<fn(&T) -> String>,
     name: Option<String>,
     /// The HTTP status of the last failed read, when known.
     failed_status: Option<u16>,
@@ -252,7 +253,7 @@ impl<T: Send + 'static> Live<T> {
         &self.state
     }
 
-    fn named(mut self, name_of: fn(&T) -> &str) -> Self {
+    fn named(mut self, name_of: fn(&T) -> String) -> Self {
         self.name_of = Some(name_of);
         self
     }
@@ -357,7 +358,7 @@ impl<T: Send + 'static> Live<T> {
                 this.failed_status = status;
                 let delay = delay.map(|delay| if answer.is_ok() { this.every } else { delay });
                 match &answer {
-                    Ok(value) => this.name = this.name_of.map(|name| name(value).to_owned()),
+                    Ok(value) => this.name = this.name_of.map(|name| name(value)),
                     Err(error)
                         if !error.is_transient() || matches!(status, Some(401 | 403 | 404)) =>
                     {
@@ -486,7 +487,7 @@ pub fn organisation(id: Id, cx: &mut App) -> Entity<Live<Organisation>> {
             |_| false,
             cx,
         )
-        .named(|organisation| &organisation.name)
+        .named(|organisation| organisation.name.clone())
     })
 }
 
@@ -877,7 +878,7 @@ fn one<T: Decode + Send + 'static, R: Send + 'static>(
 
 fn named_one<T: Decode + Send + 'static, R: Send + 'static>(
     call: impl Fn(&CanaveralClient) -> Call<R> + Send + Sync + 'static,
-    name: fn(&T) -> &str,
+    name: fn(&T) -> String,
     cx: &mut App,
 ) -> Entity<Live<T>> {
     cx.new(|cx| Live::call(call, decode::<T>, |_| false, cx).named(name))
@@ -947,7 +948,7 @@ pub fn reload_projects(organisation: Id, cx: &mut App) {
 pub fn project(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<Project>> {
     named_one(
         move |client| client.get_project(organisation, project),
-        |project: &Project| &project.name,
+        |project: &Project| project.name.clone(),
         cx,
     )
 }
@@ -1137,7 +1138,7 @@ pub fn service(
             cx,
         )
         .described(errors::describe_services)
-        .named(|read: &WithSpec<ServiceResource>| &read.resource.spec.name)
+        .named(|read: &WithSpec<ServiceResource>| read.resource.spec.name.clone())
     })
 }
 
@@ -1251,7 +1252,7 @@ pub fn vm(
 ) -> Entity<Live<WithSpec<VmResource>>> {
     named_one(
         move |client| client.get_vm(organisation, project, vm),
-        |read: &WithSpec<VmResource>| &read.resource.spec.name,
+        |read: &WithSpec<VmResource>| read.resource.spec.name.clone(),
         cx,
     )
 }
@@ -1312,7 +1313,7 @@ pub fn route(
 ) -> Entity<Live<WithSpec<RouteResource>>> {
     named_one(
         move |client| client.get_route(organisation, project, route),
-        |read: &WithSpec<RouteResource>| &read.resource.spec.name,
+        |read: &WithSpec<RouteResource>| route_words::detail_title(&read.resource),
         cx,
     )
 }
@@ -1393,8 +1394,9 @@ pub fn ephemeral_request(
     request: Id,
     cx: &mut App,
 ) -> Entity<Live<EphemeralRequest>> {
-    one(
+    named_one(
         move |client| client.get_ephemeral(organisation, project, request),
+        |request: &EphemeralRequest| request.spec.image.clone(),
         cx,
     )
 }

@@ -24,6 +24,7 @@ async fn on_website(
     visit(cx, window, &shell, Route::Projects);
     let website = Route::Project(LAB.parse().unwrap(), PROJECT.parse().unwrap());
     visit(cx, window, &shell, website);
+    click(cx, window, "settings-section-3");
     (window, shell)
 }
 
@@ -73,6 +74,7 @@ fn new_key(
 #[gpui_kit::test]
 async fn a_new_key_is_registered_then_shown_once(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
+    fixture.answer_quiet_health();
     fixture.answer_me();
     fixture.answer_project();
     let (window, shell) = on_website(cx, &fixture).await;
@@ -139,6 +141,7 @@ async fn a_new_key_is_registered_then_shown_once(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 async fn a_lost_answer_sends_the_same_key_again_before_showing_it(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
+    fixture.answer_quiet_health();
     fixture.answer_me();
     fixture.answer_project();
     let (window, shell) = on_website(cx, &fixture).await;
@@ -186,6 +189,7 @@ async fn a_lost_answer_sends_the_same_key_again_before_showing_it(cx: &mut TestA
 #[gpui_kit::test]
 async fn a_refused_key_is_never_shown(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
+    fixture.answer_quiet_health();
     fixture.answer_me();
     fixture.answer_project();
     let (window, shell) = on_website(cx, &fixture).await;
@@ -209,10 +213,11 @@ async fn a_refused_key_is_never_shown(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 async fn a_key_is_revoked(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
+    fixture.answer_quiet_health();
     fixture.answer_me();
     fixture.answer_project();
     let (window, _) = on_website(cx, &fixture).await;
-    click(cx, window, format!("revoke-{KEY}"));
+    common::row_action(cx, window, &format!("key-{KEY}"), &format!("revoke-{KEY}"));
     let tree = spoken(cx, window);
     assert!(tree.contains(words::REVOKE_INTRO), "{tree}");
     fixture
@@ -233,6 +238,7 @@ async fn a_key_is_revoked(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 async fn a_project_without_keys_says_so(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
+    fixture.answer_quiet_health();
     fixture.answer_me();
     fixture
         .api
@@ -246,13 +252,14 @@ async fn a_project_without_keys_says_so(cx: &mut TestAppContext) {
     let (window, _) = on_website(cx, &fixture).await;
     let tree = spoken(cx, window);
     assert!(tree.contains(words::KEYS_EMPTY), "{tree}");
-    assert!(tree.contains("Keys: 0"), "{tree}");
+    assert!(tree.contains("Keys, 0"), "{tree}");
     assert!(tree.contains(words::NEW_KEY), "{tree}");
 }
 
 #[gpui_kit::test]
 async fn a_key_shows_its_details(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
+    fixture.answer_quiet_health();
     fixture.answer_me();
     fixture.answer_project();
     let (window, _) = on_website(cx, &fixture).await;
@@ -260,7 +267,12 @@ async fn a_key_shows_its_details(cx: &mut TestAppContext) {
         "getProjectKey",
         FakeResponse::new(200, common::project_keys()["items"][0].clone()),
     );
-    click(cx, window, format!("key-details-{KEY}"));
+    common::row_action(
+        cx,
+        window,
+        &format!("key-{KEY}"),
+        &format!("key-details-{KEY}"),
+    );
     settle(cx);
     assert!(requests(&fixture, "getProjectKey")[0].path.ends_with(KEY));
     let tree = spoken(cx, window);
@@ -268,12 +280,19 @@ async fn a_key_shows_its_details(cx: &mut TestAppContext) {
         "Read the project, Change permanent workloads",
         "Name: Deploy",
         &format!("Key ID: {KEY}"),
-        "Hide the details of key Deploy",
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
+    common::open_row_menu(cx, window, &format!("key-{KEY}"));
+    assert!(spoken(cx, window).contains("Hide the details of key Deploy"));
+    common::press(cx, window, &["escape"]);
     // The same button closes them again.
-    click(cx, window, format!("key-details-{KEY}"));
+    common::row_action(
+        cx,
+        window,
+        &format!("key-{KEY}"),
+        &format!("key-details-{KEY}"),
+    );
     let tree = spoken(cx, window);
     assert!(!tree.contains("Key ID"), "{tree}");
     assert_eq!(requests(&fixture, "getProjectKey").len(), 1);
@@ -282,6 +301,7 @@ async fn a_key_shows_its_details(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 async fn a_key_that_may_do_nothing_is_not_made(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
+    fixture.answer_quiet_health();
     fixture.answer_me();
     fixture.answer_project();
     let (window, shell) = on_website(cx, &fixture).await;

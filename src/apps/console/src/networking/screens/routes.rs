@@ -7,8 +7,8 @@ use std::{collections::BTreeMap, rc::Rc};
 
 use canaveral_sdk::types::{Id, PermanentRouteConfigBackend, PermanentState, RouteResource};
 use gpui_kit::{
-    div, AnyElement, App, Context, ElementId, Entity, IntoElement, ParentElement as _, Render,
-    Styled as _, Subscription, WeakEntity, Window,
+    AnyElement, App, Context, ElementId, Entity, IntoElement, ParentElement as _, Render,
+    Subscription, WeakEntity, Window,
 };
 
 use crate::{
@@ -53,34 +53,45 @@ impl Reach {
         route: &RouteResource,
         services: Option<&[ServiceName]>,
     ) -> Option<(Tone, String)> {
-        if route.state == PermanentState::Deleting {
-            let state = canvas::removing();
-            return Some((state.tone, state.text));
-        }
-        let mut stopped = false;
-        let backend = &route.spec.workload.config.backend;
-        if let (PermanentRouteConfigBackend::Service(to), Some(services)) = (backend, services) {
-            match services.iter().find(|known| known.id == to.service_id) {
-                Some(service) if service.lacks_port(&to.port) => {
-                    let gone = canvas::port_gone(&service.name, &to.port);
-                    return Some((Tone::Danger, gone));
-                }
-                Some(service) => stopped = service.stopped,
-                None => return Some((Tone::Danger, words::SERVICE_GONE.into())),
-            }
-        }
         let read = match self {
-            Self::NotRead => return None,
-            Self::Of(read) => read.get(&route.id)?.as_ref(),
-            Self::Failed => None,
+            Self::NotRead => None,
+            Self::Of(read) => read.get(&route.id).map(Option::as_ref),
+            Self::Failed => Some(None),
         };
-        let state = match read {
-            Some(Published::Hostname(claim)) => canvas::hostname_state(claim.as_deref(), stopped),
-            Some(Published::Port(status)) => canvas::port_state(status.as_ref(), stopped),
-            None => return Some((Tone::Idle, words::STATE_UNREAD.into())),
-        };
-        Some((state.tone, state.text))
+        standing(route, read, services)
     }
+}
+
+/// How a route does, in the words of the canvas, for its card and its page.
+/// `read` is what it publishes: nothing before the first answer, and none in it
+/// where that could not be read.
+pub(super) fn standing(
+    route: &RouteResource,
+    read: Option<Option<&Published>>,
+    services: Option<&[ServiceName]>,
+) -> Option<(Tone, String)> {
+    if route.state == PermanentState::Deleting {
+        let state = canvas::removing();
+        return Some((state.tone, state.text));
+    }
+    let mut stopped = false;
+    let backend = &route.spec.workload.config.backend;
+    if let (PermanentRouteConfigBackend::Service(to), Some(services)) = (backend, services) {
+        match services.iter().find(|known| known.id == to.service_id) {
+            Some(service) if service.lacks_port(&to.port) => {
+                let gone = canvas::port_gone(&service.name, &to.port);
+                return Some((Tone::Danger, gone));
+            }
+            Some(service) => stopped = service.stopped,
+            None => return Some((Tone::Danger, words::SERVICE_GONE.into())),
+        }
+    }
+    let state = match read? {
+        Some(Published::Hostname(claim)) => canvas::hostname_state(claim.as_deref(), stopped),
+        Some(Published::Port(status)) => canvas::port_state(status.as_ref(), stopped),
+        None => return Some((Tone::Idle, words::STATE_UNREAD.into())),
+    };
+    Some((state.tone, state.text))
 }
 
 /// The routes that are asked for what they publish, while they are on screen.
@@ -100,6 +111,12 @@ struct Chosen {
 }
 
 pub type Services = Entity<Live<Vec<ServiceName>>>;
+
+/// The services, once they are read. Without them nobody can say that the one
+/// behind a route is gone.
+pub(super) fn known_services<'a>(services: &Services, cx: &'a App) -> Option<&'a [ServiceName]> {
+    services.read(cx).state().items()
+}
 
 /// The names of the services read, by their ID.
 pub(super) fn service_names(services: &Services, cx: &App) -> Names {
@@ -364,11 +381,7 @@ impl RoutesScreen {
         let navigate = self.navigate.clone();
         self.look_into(organisation, project, cx);
         let reach = &self.reach;
-        // Without them a card cannot say that the service is gone.
-        let known = services.read(cx).state();
-        let known = known
-            .has_answered()
-            .then(|| known.loaded().map_or(&[][..], Vec::as_slice));
+        let known = known_services(&services, cx);
         let list = kit::live(
             "routes-data",
             routes.read(cx).state(),
@@ -386,10 +399,9 @@ impl RoutesScreen {
                         words::leads_to(route, known),
                         reach.state(route, known),
                         Rc::new(move |window, cx| navigate(to, window, cx)),
-                        cx,
                     )
                 });
-                kit::cards("routes", words::LIST, cards.collect()).into_any_element()
+                kit::items("routes", words::LIST, cards.collect(), cx).into_any_element()
             },
             cx,
         );
@@ -404,44 +416,28 @@ fn card(
     leads: Result<(String, String), &'static str>,
     state: Option<(Tone, String)>,
     open: OnSelect,
-    cx: &App,
-) -> AnyElement {
-    let id = |part: &str| ElementId::Name(format!("{part}-{}", route.id).into());
+) -> kit::Item {
     let (address, detail) = words::address(route);
-    let mut name = vec![words::open(route), words::listener(route)];
-    name.push(match &leads {
-        Ok((to, port)) => format!("to {to}, {port}"),
-        Err(nothing) => (*nothing).to_owned(),
-    });
-    name.extend(state.iter().map(|(_, state)| state.clone()));
+    let leads = match leads {
+        Ok((to, port)) => words::destination(&to, &port),
+        Err(nothing) => nothing.to_owned(),
+    };
     let audience = words::audience(&route.spec.workload.config.audience);
-    name.push(audience.clone());
-    let nothing = leads.as_ref().err().copied().unwrap_or_default();
-    kit::card(
-        id("open"),
-        name.join(", "),
-        Some(open),
-        vec![
-            kit::card_head(Symbol::Kind(look::Kind::Address), address, detail, cx)
-                .into_any_element(),
-            kit::joined(look::Kind::Service, leads.ok(), nothing, cx).into_any_element(),
-            // This line is there before its words are, so nothing moves. What has
-            // no room beside the state goes below it.
-            div()
-                .flex()
-                .flex_wrap()
-                .justify_between()
-                .gap_x_3()
-                .gap_y_1()
-                .min_h_5()
-                .children(
-                    state.map(|(tone, state)| kit::status(id("state"), tone, state, cx).wraps()),
-                )
-                .child(kit::quiet(audience, cx))
-                .into_any_element(),
-        ],
+    let name = std::iter::once(words::open(route))
+        .chain([words::listener(route), leads.clone()])
+        .chain(state.as_ref().map(|(_, state)| state.clone()))
+        .chain([audience.clone()])
+        .collect::<Vec<_>>()
+        .join(", ");
+    kit::Item::new(
+        ElementId::Name(format!("open-{}", route.id).into()),
+        Symbol::Kind(look::Kind::Address),
+        address,
+        [detail, leads, audience].join(" · "),
     )
-    .into_any_element()
+    .named(name)
+    .state(state)
+    .open(open)
 }
 
 /// The text fields of the form of a route, in order.
@@ -507,10 +503,7 @@ impl Render for RoutesScreen {
             return super::signed_out(&self.session, cx);
         }
         let list = self.list(cx);
-        div()
-            .flex()
-            .flex_col()
-            .gap_6()
+        kit::page("routes")
             .children(ProjectChoice::instead(&self.choice, cx))
             .children(list)
             .into_any_element()
@@ -523,28 +516,49 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn a_route_nobody_asked_about_yet_has_no_state() {
+    fn route(listener: serde_json::Value) -> RouteResource {
         let id = "6d000000-0000-4000-8000-000000000001";
         let organisation = "9a000000-0000-4000-8000-000000000001";
-        let route: RouteResource = serde_json::from_value(json!({
+        serde_json::from_value(json!({
             "id": id, "version": 2, "generation": 3, "state": "desired",
             "managedBy": { "kind": "direct" }, "drift": null, "conditions": [], "observed": [],
             "ingressRoutes": null,
             "project": { "organisationId": organisation, "projectId": organisation },
             "spec": { "name": "example-web", "schemaVersion": 1, "workload": {
                 "kind": "route", "config": {
-                    "listener": { "kind": "https", "hostname": "app.example.com" },
+                    "listener": listener,
                     "backend": { "kind": "service", "serviceId": id, "port": "http" },
                     "audience": "public",
                 },
             } },
         }))
-        .unwrap();
+        .unwrap()
+    }
+
+    #[test]
+    fn a_route_nobody_asked_about_yet_has_no_state() {
+        let route = route(json!({ "kind": "https", "hostname": "app.example.com" }));
         // The answer is of the routes that were there before this one.
         assert_eq!(Reach::Of(BTreeMap::new()).state(&route, None), None);
         let unread = Reach::Of(BTreeMap::from([(route.id, None)]));
         let expected = (Tone::Idle, words::STATE_UNREAD.to_owned());
         assert_eq!(unread.state(&route, None), Some(expected));
+    }
+
+    /// What stands in the way has the colour of a warning, also at a port.
+    #[test]
+    fn a_port_with_trouble_does_not_look_like_one_in_order() {
+        let route = route(json!({ "kind": "tcp", "port": 5432 }));
+        let tone = |state: &str, reason: &str| {
+            let status = serde_json::from_value(json!({
+                "routeId": route.id, "state": state, "reason": reason, "port": 5432,
+                "claimGeneration": 6,
+            }));
+            let published = Published::Port(Some(status.unwrap()));
+            standing(&route, Some(Some(&published)), None).unwrap().0
+        };
+        assert_eq!(tone("serving", "serving"), Tone::Active);
+        assert_eq!(tone("pending", "no_ready_replica"), Tone::Warning);
+        assert_eq!(tone("pending", "listener_address_in_use"), Tone::Danger);
     }
 }

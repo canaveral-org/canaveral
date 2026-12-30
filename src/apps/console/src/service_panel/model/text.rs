@@ -202,8 +202,31 @@ pub fn copy_address(shown: &Shown) -> String {
     format!("{COPY} {}", address(shown))
 }
 
+/// Whom an address is for, and whether it takes visitors now.
 pub fn reach(reach: &Reach, open: Option<Open>) -> String {
-    let who = match reach {
+    let who = audience(reach);
+    match open {
+        Some(Open::No) => format!("{who}. {NOT_OPEN}"),
+        Some(Open::Full) => format!("{who}. {FULL}"),
+        Some(Open::Yes) | None => who,
+    }
+}
+
+/// Why an address takes no new visitors. Nothing when it does, or when the
+/// API does not say.
+pub fn closed(open: Option<Open>) -> Option<&'static str> {
+    match open? {
+        Open::No => Some(NOT_OPEN),
+        Open::Full => Some(FULL),
+        Open::Yes => None,
+    }
+}
+
+const NOT_OPEN: &str = "Not open now";
+const FULL: &str = "Full, new visitors are refused";
+
+pub fn audience(reach: &Reach) -> String {
+    match reach {
         Reach::Project(None) => "For this project".into(),
         Reach::Project(Some(port)) => format!("For this project, {port}"),
         Reach::Route(PermanentRouteConfigAudience::Public) => "For everyone".into(),
@@ -214,11 +237,6 @@ pub fn reach(reach: &Reach, open: Option<Open>) -> String {
             "For the cluster's own network".into()
         }
         Reach::Route(PermanentRouteConfigAudience::Unknown(other)) => format!("For {other}"),
-    };
-    match open {
-        Some(Open::No) => format!("{who}. Not open now"),
-        Some(Open::Full) => format!("{who}. Full, new visitors are refused"),
-        Some(Open::Yes) | None => who,
     }
 }
 
@@ -242,11 +260,10 @@ pub const TAB_NAMES: [&str; 5] = ["Deployments", "Variables", "Metrics", "Logs",
 pub const TROUBLE: &str = "Trouble";
 pub const HISTORY: &str = "History";
 pub const ACTIVE: &str = "Active";
+pub const REPLACED: &str = "Replaced";
+pub const NEVER_WORKED: &str = "Never worked";
 pub const HISTORY_LOADING: &str = "Reading earlier versions…";
 pub const HISTORY_EMPTY: &str = "There are no earlier versions.";
-pub const TIME_UNKNOWN: &str = "Time not known";
-pub const AUTHOR_UNKNOWN: &str = "Person not known";
-pub const AUTHOR_KEY: &str = "Project key";
 pub const IMAGE_UNKNOWN: &str = "Image not known";
 pub const VIEW_LOGS: &str = "View logs";
 pub const LOGS_UNAVAILABLE: &str = "Logs cannot be read right now.";
@@ -264,6 +281,38 @@ pub fn restored_ports(names: &[&str]) -> String {
     format!("Ports that come back: {}.", names.join(", "))
 }
 
+pub fn deployment_names(spec: &canaveral_sdk::types::ServiceSpec) -> String {
+    spec.workload
+        .config
+        .containers
+        .iter()
+        .map(|container| named_image(&container.image, true))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+pub fn deployment_names_for_image(image: &canaveral_sdk::types::ServiceImage) -> String {
+    named_image(image, false)
+}
+
+fn named_image(image: &canaveral_sdk::types::ServiceImage, show_digest: bool) -> String {
+    use canaveral_sdk::types::ServiceImage;
+    match image {
+        ServiceImage::RegistryImageRef(image) => {
+            let name = if image.registry == "docker.io" {
+                image.repository.clone()
+            } else {
+                format!("{}/{}", image.registry, image.repository)
+            };
+            match &image.tag {
+                Some(tag) => format!("{name}:{tag}"),
+                None if show_digest => format!("{name}@{}", words::short_digest(&image.digest)),
+                None => name,
+            }
+        }
+        ServiceImage::ImageRef(_) => IMAGE_UNKNOWN.into(),
+    }
+}
+
 pub fn deployment_images(spec: &canaveral_sdk::types::ServiceSpec) -> String {
     spec.workload
         .config
@@ -273,6 +322,7 @@ pub fn deployment_images(spec: &canaveral_sdk::types::ServiceSpec) -> String {
         .collect::<Vec<_>>()
         .join(", ")
 }
+
 pub const ROLLBACK_VOLUME_GONE: &str = "A volume this version uses no longer exists.";
 pub const ROLLBACK_ONE_COPY: &str =
     "This version uses a volume. Set the service to one copy first.";
@@ -296,6 +346,7 @@ pub const VARIABLES_TEXT: &str = "View as text";
 pub const VARIABLES_TABLE: &str = "View as rows";
 pub const VARIABLES_COPY: &str = "Copy variables as text";
 pub const DATABASE_NONE: &str = "There are no connected databases.";
+pub const DATABASE_VARIABLES_UNKNOWN: &str = "Variable names not reported";
 pub const DATABASE_LOADING: &str = "Reading connected databases…";
 pub const SECRET_UNREAD: &str = "A secret’s name could not be read.";
 pub const DATABASE_UNREAD: &str = "The connected databases could not be read.";
@@ -314,17 +365,6 @@ pub fn version(generation: u64) -> String {
     format!("Version {generation}")
 }
 
-pub fn author(actor: Option<&canaveral_sdk::types::ServiceChangeActor>) -> &str {
-    use canaveral_sdk::types::ServiceChangeActor;
-    match actor {
-        Some(ServiceChangeActor::Person(person)) if !person.display_name.is_empty() => {
-            &person.display_name
-        }
-        Some(ServiceChangeActor::ProjectKey(_)) => AUTHOR_KEY,
-        _ => AUTHOR_UNKNOWN,
-    }
-}
-
 pub fn image(image: &canaveral_sdk::types::ServiceImage) -> String {
     use canaveral_sdk::types::ServiceImage;
     match image {
@@ -333,27 +373,58 @@ pub fn image(image: &canaveral_sdk::types::ServiceImage) -> String {
     }
 }
 
-pub fn stopped_at(copy: u64, exits: u64, machine: Option<&str>) -> String {
+pub fn stopped_at(copy: u64, machine: Option<&str>) -> String {
     let copy = words::error_of(&[copy]);
-    let count = match exits {
-        0 => "stopped".into(),
-        1 => "stopped once".into(),
-        exits => format!("stopped {exits} times"),
-    };
     let machine = machine
         .map(|name| format!(" on {name}"))
         .unwrap_or_default();
-    format!("{copy} {count}{machine}.")
+    format!("{copy} stopped{machine}.")
 }
 
 pub fn deployment_saved(
     time: Option<u64>,
     who: Option<&canaveral_sdk::types::ServiceChangeActor>,
-) -> String {
-    let time = time
-        .map(format::moment)
-        .unwrap_or_else(|| TIME_UNKNOWN.into());
-    format!("{time} · {}", author(who))
+    now: u64,
+) -> Option<(String, String)> {
+    use canaveral_sdk::types::ServiceChangeActor;
+    let author = match who {
+        Some(ServiceChangeActor::Person(person)) if !person.display_name.is_empty() => {
+            Some(person.display_name.as_str())
+        }
+        Some(ServiceChangeActor::ProjectKey(_)) => Some("a project key"),
+        _ => None,
+    };
+    let describe = |time: Option<String>| match (time, author) {
+        (Some(time), Some(author)) => Some(format!("{time} by {author}")),
+        (Some(time), None) => Some(time),
+        (None, Some(author)) => Some(format!("By {author}")),
+        (None, None) => None,
+    };
+    let shown = describe(time.map(|time| deployment_age(time, now)))?;
+    let exact = describe(time.map(format::moment))?;
+    Some((shown, exact))
+}
+
+fn deployment_age(time: u64, now: u64) -> String {
+    let elapsed = now.saturating_sub(time);
+    let minutes = elapsed / 60;
+    let days = now / 86_400 - time.min(now) / 86_400;
+    match (minutes, days) {
+        (0, _) => "just now".into(),
+        (1, _) => "1 minute ago".into(),
+        (2..=59, _) => format!("{minutes} minutes ago"),
+        (_, 0) => {
+            let hours = minutes / 60;
+            if hours == 1 {
+                "1 hour ago".into()
+            } else {
+                format!("{hours} hours ago")
+            }
+        }
+        (_, 1) => "Yesterday".into(),
+        (_, 2..=6) => format!("{days} days ago"),
+        _ => format::date_in_year(time, now),
+    }
 }
 
 pub fn from_database(name: &str) -> String {
@@ -388,13 +459,10 @@ pub fn step(step: &super::deployments::Step) -> String {
     }
 }
 
-pub fn rollback_managed(manager: String) -> String {
-    format!("{manager} manages this service. Change it there.")
-}
+pub const ROLLBACK_MANAGED: &str = "Change this with what manages the service.";
 
-pub fn rollback_label(generation: u64, why: Option<&str>) -> String {
-    let label = format!("{ROLLBACK}: {}", version(generation));
-    why.map_or_else(|| label.clone(), |why| format!("{label}. {why}"))
+pub fn rollback_label(generation: u64) -> String {
+    format!("{ROLLBACK}: {}", version(generation))
 }
 
 pub fn text_comment(text: &str) -> String {
