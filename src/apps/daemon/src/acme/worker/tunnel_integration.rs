@@ -254,6 +254,7 @@ fn placement_command(
             controller,
             time,
             secret_files: true,
+            service_steps: true,
             action: Box::new(action),
         },
     })
