@@ -1496,6 +1496,7 @@ impl ProjectCanvas {
             self.database_details = None;
             let narrow = kit::is_narrow(window, cx);
             if !narrow || self.narrow_service == Some(id) {
+                self.narrow_service = Some(id);
                 return Some(self.service(id, narrow, window, cx));
             }
             self.remember_panel_tab(cx);

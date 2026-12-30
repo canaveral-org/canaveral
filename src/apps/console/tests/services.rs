@@ -108,15 +108,59 @@ fn settings(cx: &mut TestAppContext, window: AnyWindowHandle, section: usize) {
     );
 }
 
-/// The technical actions are in the Settings scroll area inside the frame.
-fn technical_action(cx: &mut TestAppContext, window: AnyWindowHandle, id: &str) {
-    let tree = walk::Tree::read(cx, window);
-    let button = walk::buttons(&tree)
-        .into_iter()
-        .find(|button| button.element.contains(id))
-        .unwrap_or_else(|| panic!("no technical action {id}"));
-    assert!(walk::go_to(cx, window, &button), "Tab did not reach {id}");
-    press(cx, window, &["enter"]);
+/// Brings a Settings control into view with a phased trackpad gesture.
+fn scroll_settings_to(cx: &mut TestAppContext, window: AnyWindowHandle, id: &'static str) {
+    use gpui_kit::{point, Bounds, InputEvent as _, ScrollDelta, ScrollEvent, TouchPhase};
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let before = window.find(id).bounds().top();
+        for _ in 0..14 {
+            let viewport = window
+                .find("settings-scroll")
+                .bounds()
+                .intersect(&Bounds::new(point(px(0.), px(0.)), window.viewport_size()));
+            let button = window.find(id);
+            if button.visible() && viewport.contains(&button.bounds().center()) {
+                return;
+            }
+            for (delta, touch_phase) in [
+                (0., TouchPhase::Started),
+                (-100., TouchPhase::Moved),
+                (-100., TouchPhase::Moved),
+                (0., TouchPhase::Ended),
+            ] {
+                let event = ScrollEvent {
+                    position: point(viewport.center().x, viewport.top() + px(12.)),
+                    delta: ScrollDelta::Pixels(point(px(0.), px(delta))),
+                    touch_phase,
+                    ..Default::default()
+                };
+                window.dispatch_event(event.to_platform_input(), cx);
+                window.render_frame(cx);
+            }
+        }
+        let after = window.find(id).bounds().top();
+        let viewport = window.find("settings-scroll").bounds();
+        let size = window.viewport_size();
+        panic!("trackpad did not reach {id} at {size:?}: its top moved from {before:?} to {after:?}, viewport {viewport:?}");
+    })
+    .unwrap();
+}
+
+fn click_technical_action(cx: &mut TestAppContext, window: AnyWindowHandle, id: &'static str) {
+    use gpui_kit::{point, InputEvent as _, ScrollDelta, ScrollEvent};
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let event = ScrollEvent {
+            position: window.find("settings-scroll").bounds().center(),
+            delta: ScrollDelta::Lines(point(0., -1000.)),
+            ..Default::default()
+        };
+        window.dispatch_event(event.to_platform_input(), cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    click(cx, window, id);
 }
 
 /// Opens what can be changed of the service, and picks `what` of it.
@@ -1309,7 +1353,7 @@ async fn a_change_of_a_service_of_a_stack_says_what_it_does_to_the_stack(cx: &mu
     click(cx, window, "toggle");
     for button in ["change-size", "change-container-0", "edit-json"] {
         match button {
-            "edit-json" => technical_action(cx, window, button),
+            "edit-json" => click_technical_action(cx, window, button),
             button => change(cx, window, button),
         }
         let stack = format!("Stack {NODE_TWO} manages this service.");
@@ -1463,7 +1507,7 @@ async fn a_service_is_created_edited_and_managed_as_json(cx: &mut TestAppContext
     let (window, shell) = on_service(cx, &fixture, vec![ok(healthy())]).await;
     settings(cx, window, 6);
     click(cx, window, "toggle");
-    technical_action(cx, window, "edit-json");
+    click_technical_action(cx, window, "edit-json");
     let open = dialog(cx, &shell);
     let mut spec = healthy()["spec"].clone();
     let mut invalid = spec.clone();
@@ -1490,7 +1534,7 @@ async fn a_service_is_created_edited_and_managed_as_json(cx: &mut TestAppContext
     click(cx, window, "submit");
     assert_eq!(sent(&fixture, "editService")[0].body["spec"], spec);
 
-    technical_action(cx, window, "manage");
+    click_technical_action(cx, window, "manage");
     fixture.api.reply("manageService", ok(healthy()));
     fixture.api.reply("getService", ok(healthy()));
     answer_list(&fixture);
@@ -1633,4 +1677,48 @@ async fn standalone_logs_show_the_service_name_once(cx: &mut TestAppContext) {
         assert_eq!(names, 1);
     })
     .unwrap();
+}
+
+#[gpui_kit::test]
+async fn the_trackpad_scrolls_nested_service_settings_at_both_sizes(cx: &mut TestAppContext) {
+    for (width, height, section, action) in
+        [(1536., 1080., 0, "remove"), (1240., 800., 6, "edit-json")]
+    {
+        let fixture = Fixture::signed_in();
+        let (window, _) = on_service(cx, &fixture, vec![ok(common::healthy_service())]).await;
+        VisualTestContext::from_window(window, cx).simulate_resize(size(px(width), px(height)));
+        settings(cx, window, section);
+        if action == "edit-json" {
+            click(cx, window, "toggle");
+        }
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(!window.find(action).visible());
+        })
+        .unwrap();
+        scroll_settings_to(cx, window, action);
+        click(cx, window, action);
+        assert!(dialog_open(cx, window));
+        cx.update_window(window, |_, window, _| window.remove_window())
+            .unwrap();
+    }
+}
+
+#[gpui_kit::test]
+async fn the_keyboard_opens_both_technical_service_dialogs(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let (window, _) = on_service(cx, &fixture, vec![ok(common::healthy_service())]).await;
+    settings(cx, window, 6);
+    click(cx, window, "toggle");
+    for id in ["edit-json", "manage"] {
+        let tree = walk::Tree::read(cx, window);
+        let button = walk::buttons(&tree)
+            .into_iter()
+            .find(|button| button.element.contains(id))
+            .unwrap_or_else(|| panic!("no technical action {id}"));
+        assert!(walk::go_to(cx, window, &button), "Tab did not reach {id}");
+        press(cx, window, &["enter"]);
+        assert!(dialog_open(cx, window));
+        press(cx, window, &["escape"]);
+    }
 }

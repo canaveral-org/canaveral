@@ -1434,7 +1434,7 @@ async fn choosing_another_service_keeps_the_tab_and_shows_that_service(cx: &mut 
 #[gpui_kit::test]
 async fn a_stack_service_cannot_roll_back_and_disabled_actions_say_why(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
-    let mut shop = Shop::new(3);
+    let mut shop = Shop::new(3).with_secrets();
     shop.services[0]["managedBy"] = json!({ "kind": "stack", "id": id(0x7c, 1) });
     shop.services[0]["generation"] = json!(2);
     let mut earlier = shop.services[0]["spec"].clone();
@@ -1478,22 +1478,76 @@ async fn a_stack_service_cannot_roll_back_and_disabled_actions_say_why(cx: &mut 
     common::click_far(cx, window, rollback);
     assert!(!common::dialog_open(cx, window));
 
-    for (tab, controls) in [
-        ("Variables", vec![ElementId::Name("edit-variables".into())]),
-        (
-            "Settings",
-            vec![
-                ElementId::Name("edit-image".into()),
-                ElementId::named_usize("edit-health", 0),
-                ElementId::Name("remove".into()),
-                ElementId::Name("stop-or-start".into()),
-                ElementId::Name("restart".into()),
-            ],
-        ),
-    ] {
-        click(cx, window, tab);
-        for id in controls {
-            disabled(cx, id, "stack");
-        }
-    }
+    fixture.api.reply(
+        "getServiceLogs",
+        FakeResponse::new(200, common::sample_logs()),
+    );
+    assert!(common::panel_disabled_reasons(cx, window, &["stack"]) >= 10);
+}
+
+#[gpui_kit::test]
+async fn the_open_panel_keeps_its_tab_and_focus_when_text_grows(cx: &mut TestAppContext) {
+    use gpui_kit::{px, size, VisualTestContext};
+    let fixture = Fixture::signed_in();
+    let shop = Shop::new(3);
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    VisualTestContext::from_window(window, cx).simulate_resize(size(px(720.), px(480.)));
+    shop.answer_panel(&fixture, 0);
+    choose(cx, window, &screen, web());
+    click(cx, window, "Metrics");
+    assert_eq!(common::focused(cx, window), "Metrics");
+
+    cx.update(|cx| canaveral_console::kit::text_size::set(200, cx));
+    spoken(cx, window);
+    assert_eq!(common::focused(cx, window), "Metrics");
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("Metrics").selected(), Some(true));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn the_first_panels_tab_survives_showing_the_list(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let shop = Shop::new(3);
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    shop.answer_panel(&fixture, 0);
+    choose(cx, window, &screen, web());
+    click(cx, window, "Metrics");
+    click(cx, window, "List");
+
+    shop.answer_panel(&fixture, 0);
+    click(cx, window, "Canvas");
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("Metrics").selected(), Some(true));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn taking_over_a_deleting_service_explains_the_refusal(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(3);
+    shop.services[0]["managedBy"] = json!({ "kind": "stack", "id": id(0x7c, 1) });
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    let mut deleting = shop.services[0].clone();
+    deleting["state"] = json!("deleting");
+    fixture
+        .api
+        .reply("getService", FakeResponse::new(200, deleting));
+    shop.answer_panel(&fixture, 0);
+    choose(cx, window, &screen, web());
+
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let action = window.find("take-over");
+        assert_eq!(action.disabled(), Some(true));
+        assert!(action
+            .label()
+            .unwrap()
+            .contains(canaveral_console::service_panel::model::text::REMOVING));
+    })
+    .unwrap();
 }

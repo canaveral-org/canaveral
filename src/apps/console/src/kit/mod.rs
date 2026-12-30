@@ -35,7 +35,7 @@ pub mod timeline;
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use gpui_kit::{
-    base::{actions::Cancel, A11yDisabledExt as _, InteractiveElementExt as _},
+    base::{actions::Cancel, A11yDisabledExt as _, InteractiveElementExt as _, ScrollBounce},
     component::{
         button::{Button, ButtonVariants as _},
         checkbox::Checkbox,
@@ -45,7 +45,7 @@ use gpui_kit::{
         },
         label::Label,
         radio::{Radio, RadioGroup},
-        scroll::{ScrollableElement as _, Scrollbar, ScrollbarHandle, ScrollbarMode},
+        scroll::{ScrollableElement, Scrollbar, ScrollbarHandle, ScrollbarMode},
         ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _, WindowExt as _,
     },
     div,
@@ -1402,7 +1402,7 @@ pub fn open_dialog_with_footer(
                     let scroll = scroll.clone();
                     let view = content.clone();
                     dialog.content(move |body, _, _| {
-                        body.min_h_0().child(
+                        body.min_h_0().child(indexed_scroll(
                             div()
                                 .id("scroll-area")
                                 .test_support()
@@ -1414,9 +1414,9 @@ pub fn open_dialog_with_footer(
                                 // dialog padding so the form keeps its usual right edge.
                                 .mr(-px(12.))
                                 .track_scroll(&scroll)
-                                .vertical_scrollbar(&scroll)
                                 .child(div().pr(px(12.)).child(view.clone())),
-                        )
+                            &scroll,
+                        ))
                     })
                 }
                 None => dialog.child(content.clone()),
@@ -1492,8 +1492,21 @@ impl RenderOnce for SelectableCode {
     }
 }
 
-pub fn indexed_scroll(area: Stateful<Div>, handle: &ScrollHandle) -> impl IntoElement {
-    area.vertical_scrollbar(handle)
+/// Routes an entire trackpad gesture to the indexed viewport where it starts.
+pub fn indexed_scroll(area: impl ScrollableElement, handle: &ScrollHandle) -> ScrollBounce {
+    scrolling_gestures(
+        "indexed-scroll-gestures",
+        handle,
+        area.vertical_scrollbar(handle),
+    )
+}
+
+pub(crate) fn scrolling_gestures(
+    id: impl Into<ElementId>,
+    handle: &ScrollHandle,
+    area: impl IntoElement,
+) -> ScrollBounce {
+    ScrollBounce::new(id, handle, area)
 }
 
 /// Paragraphs of text set apart, such as a warning in a dialog.

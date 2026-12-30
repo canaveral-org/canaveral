@@ -366,7 +366,7 @@ async fn variable_text_quotes_values_and_discloses_only_secret_names(cx: &mut Te
 #[gpui_kit::test]
 async fn losing_the_role_while_the_dialog_is_open_prevents_rollback(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
-    let service = common::healthy_service();
+    let service = common::with_secrets(common::healthy_service(), &[common::DATABASE_PASSWORD]);
     let mut members = common::project_members();
     fixture.api.reply(
         "listProjectMembers",
@@ -385,7 +385,11 @@ async fn losing_the_role_while_the_dialog_is_open_prevents_rollback(cx: &mut Tes
     settle(cx);
     fixture.answer_no_choice();
     fixture.answer_routes();
-    fixture.answer_secrets();
+    for _ in 0..2 {
+        fixture
+            .api
+            .reply("listSecrets", FakeResponse::new(200, common::secrets(1)));
+    }
     for (operation, result) in [
         ("getService", service.clone()),
         ("getServiceMetrics", common::no_use()),
@@ -421,30 +425,43 @@ async fn losing_the_role_while_the_dialog_is_open_prevents_rollback(cx: &mut Tes
     );
     press(cx, window, &["escape"]);
     fixture.answer_databases();
-    for (tab, controls) in [
-        ("Variables", vec![ElementId::Name("edit-variables".into())]),
-        (
-            "Settings",
-            vec![
-                ElementId::Name("edit-image".into()),
-                ElementId::named_usize("edit-health", 0),
-                ElementId::Name("remove".into()),
-                ElementId::Name("stop-or-start".into()),
-                ElementId::Name("restart".into()),
+    fixture.answer_databases();
+    fixture.api.reply(
+        "getServiceMetrics",
+        FakeResponse::new(200, common::no_use()),
+    );
+    fixture.api.reply(
+        "getServiceLogs",
+        FakeResponse::new(200, common::sample_logs()),
+    );
+    click(cx, window, "Variables");
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let buttons = window
+            .within("secrets")
+            .find_all_by_role(gpui_kit::Role::Button);
+        let changes = buttons
+            .iter()
+            .filter(|button| {
+                button
+                    .label()
+                    .is_some_and(|label| !label.starts_with("Copy"))
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(changes.len(), 4);
+        assert!(changes.iter().all(|button| button.disabled() == Some(true)));
+    })
+    .unwrap();
+    assert!(
+        common::panel_disabled_reasons(
+            cx,
+            window,
+            &[
+                &errors::SERVICE_CHANGE_FOR_ADMINS.what,
+                words::ROLLBACK_VOLUME_GONE
             ],
-        ),
-    ] {
-        click(cx, window, tab);
-        cx.update_window(window, |_, window, cx| {
-            window.render_frame(cx);
-            for id in controls {
-                let button = window.find(id.clone());
-                assert_eq!(button.disabled(), Some(true), "{id:?}");
-                assert!(button.label().unwrap().contains("Only admins"), "{id:?}");
-            }
-        })
-        .unwrap();
-    }
+        ) >= 10
+    );
 }
 
 #[gpui_kit::test]
@@ -534,4 +551,58 @@ async fn variables_explains_the_database_read_and_releases_it(cx: &mut TestAppCo
         .reply("listDatabases", FakeResponse::new(200, empty));
     read_again(cx, &fixture, service);
     assert_eq!(sent(&fixture, "listDatabases").len(), 1);
+}
+
+#[gpui_kit::test]
+async fn rollback_does_not_restart_a_stopped_service(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut service = common::stopped_service();
+    service["spec"]["workload"]["config"]["replicas"] = json!(1);
+    fixture.api.reply(
+        "listServiceVersions",
+        FakeResponse::new(200, versions(&service)),
+    );
+    let (window, _) = beside(cx, &fixture, service).await;
+    earlier(cx, window, 2);
+    assert!(dialog_open(cx, window));
+    let tree = said(cx, window);
+    assert!(tree.contains("A stopped service stays stopped."), "{tree}");
+    for message in [words::ROLLBACK_RESTARTS, words::ROLLBACK_ONE_AWAY] {
+        assert!(!tree.contains(message), "{tree}");
+    }
+}
+
+#[gpui_kit::test]
+async fn an_open_rollback_reports_a_failed_service_read(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let service = common::healthy_service();
+    fixture.api.reply(
+        "getOpenApi",
+        FakeResponse::new(200, common::contract(common::known(""))),
+    );
+    fixture.api.reply(
+        "listServiceVersions",
+        FakeResponse::new(200, versions(&service)),
+    );
+    let (window, _) = beside(cx, &fixture, service).await;
+    earlier(cx, window, 2);
+    assert!(dialog_open(cx, window));
+    let failed = || FakeResponse::problem(403, "forbidden");
+    read_again_as(cx, &fixture, [failed()]);
+    read_again_as(cx, &fixture, [failed()]);
+    fixture.api.reply(
+        "rollBackService",
+        FakeResponse::problem(412, "version_conflict"),
+    );
+    click(cx, window, "submit");
+    assert!(sent(&fixture, "rollBackService").is_empty());
+    let tree = common::walk::Tree::read(cx, window);
+    assert!(tree.dialog().is_some());
+    assert!(
+        tree.usable().iter().any(|node| node
+            .name
+            .contains(errors::SERVICES_FOR_ADMINS.what.as_ref())),
+        "{:?}",
+        tree.usable()
+    );
 }

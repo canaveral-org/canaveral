@@ -1286,11 +1286,14 @@ impl ServicePanel {
             .or_else(|| list_words::managed(service).into_iter().next())?;
         let button = self.take_over.clone().map(|take_over| {
             let label = crate::project_canvas::text::TAKE_OVER;
+            let refusal = (service.state == PermanentState::Deleting)
+                .then_some(words::REMOVING)
+                .or(self.change_unavailable);
             kit::action(
                 "take-over",
                 label,
-                self.change_unavailable.map(|why| format!("{label}. {why}")),
-                service.state == PermanentState::Desired && self.change_unavailable.is_none(),
+                refusal.map(|why| words::disabled(label, why)),
+                refusal.is_none(),
                 move |_, window, cx| take_over(window, cx),
             )
         });
@@ -1529,19 +1532,8 @@ impl ServicePanel {
         let panel = cx.weak_entity();
         let body = div()
             .id("settings-scroll")
+            .test_support()
             .track_scroll(&self.settings_scroll)
-            .on_scroll(move |_, window, cx| {
-                let panel = panel.clone();
-                window.defer(cx, move |_, cx| {
-                    let _ = panel.update(cx, |panel, cx| {
-                        let top = panel.settings_scroll.top_item().min(super::SETTINGS - 1);
-                        if panel.setting != top {
-                            panel.setting = top;
-                            cx.notify();
-                        }
-                    });
-                });
-            })
             .min_h_0()
             .flex_1()
             .min_w_0()
@@ -1550,6 +1542,18 @@ impl ServicePanel {
             .gap(kit::points(24.))
             .overflow_y_scroll()
             .children(items);
+        let body = kit::indexed_scroll(body, &self.settings_scroll).on_scroll(move |window, cx| {
+            let panel = panel.clone();
+            window.defer(cx, move |_, cx| {
+                let _ = panel.update(cx, |panel, cx| {
+                    let top = panel.settings_scroll.top_item().min(super::SETTINGS - 1);
+                    if panel.setting != top {
+                        panel.setting = top;
+                        cx.notify();
+                    }
+                });
+            });
+        });
         div()
             .flex_1()
             .min_h_0()
@@ -1563,7 +1567,7 @@ impl ServicePanel {
                     .when(!narrow, |index| index.w(kit::points(125.)))
                     .child(menu),
             )
-            .child(kit::indexed_scroll(body, &self.settings_scroll))
+            .child(body)
             .into_any_element()
     }
 

@@ -351,3 +351,65 @@ fn scroll_at(
     })
     .unwrap();
 }
+
+/// Audits every disabled button, including controls below the fold.
+pub fn panel_disabled_reasons(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    reasons: &[&str],
+) -> usize {
+    use canaveral_console::service_panel::model::text::SETTING_NAMES;
+    use gpui_kit::{ElementId, Role};
+    let tabs = cx
+        .update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window
+                .within("service-panel")
+                .find_all_by_role(Role::Tab)
+                .into_iter()
+                .map(|tab| tab.label().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        })
+        .unwrap();
+    assert_eq!(tabs.len(), 5);
+    let mut count = 0;
+    for tab in tabs {
+        click(cx, window, tab.clone());
+        if tab == "Settings" {
+            let technical = SETTING_NAMES
+                .iter()
+                .position(|name| *name == "Technical details")
+                .unwrap();
+            click(
+                cx,
+                window,
+                ElementId::named_usize("setting-link", technical),
+            );
+            click_within(cx, window, "technical", "toggle");
+        }
+        count += cx
+            .update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                let panel = window.within("service-panel");
+                assert_eq!(panel.find(tab.clone()).selected(), Some(true));
+                let disabled = panel
+                    .find_all_by_role(Role::Button)
+                    .into_iter()
+                    .filter(|button| button.disabled() == Some(true))
+                    .collect::<Vec<_>>();
+                for button in &disabled {
+                    let name = button.label().unwrap_or_default().to_lowercase();
+                    assert!(
+                        reasons
+                            .iter()
+                            .any(|reason| name.contains(&reason.to_lowercase())),
+                        "{tab}: disabled button {name:?} has no reason ({:?})",
+                        button.path()
+                    );
+                }
+                disabled.len()
+            })
+            .unwrap();
+    }
+    count
+}
