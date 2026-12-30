@@ -236,31 +236,46 @@ test('a release leader change counts only when another node leads in a later ter
   t.after(() => rmSync(tmp, {recursive: true, force: true}));
   const script = fileURLToPath(new URL('./group-L.sh', import.meta.url));
   writeFileSync(join(tmp, 'nodes.tsv'), 'first a\nsecond b\nthird c\nfourth d\nfifth e\nsixth f\n');
-  // The fake cluster elects NEXT once the leader LED has stopped.
-  const replace = (led, next, stop = 0) => {
+  // The fake cluster elects NEXT once the leader LED has stopped. The API
+  // answers only through a running voter.
+  const replace = (led, next, {stop = 0, result = 'installed', ends = 'off', last = next, off = 'inactive'} = {}) => {
+    for (const name of ['stopped', 'restarted', 'ended', 'restart-probes-ended']) rmSync(join(tmp, name), {force: true});
     writeFileSync(join(tmp, 'events'), '');
     const run = spawnSync('bash', ['-uc', `
       source "$1"
       export CVL_TEST_TMP=$2
-      scratch=$2 led=$3 next=$4 stop=$5 CVL_SSH=fixture_ssh scenario_children=()
-      rm -f "$scratch/stopped" "$scratch/restart-probes-ended"
+      scratch=$2 CVL_SSH=fixture_ssh CVL_CLI=fixture_cli CVL_PORT=1 CVL_SESSION=x org=o project=p scenario_children=() api_voter=first
+      event() { printf '%s\n' "$*" >>"$scratch/events"; }
       timeout() { shift; "$@"; }
       sleep() { /bin/sleep .01; }
-      wait_for() { local n; for n in 1 2 3; do shift $((n == 1)); if "$@"; then return; fi; done; return 1; }
+      wait_for() { local n; shift; for n in 1 2 3; do if "$@"; then return; fi; done; return 1; }
+      use_control() { api_voter=$1; event "api $1"; }
       fixture_ssh() {
-        printf '%s %s\n' "$1" "$5" >>"$scratch/events"
-        if [[ $5 == stop ]]; then touch "$scratch/stopped"; return "$stop"; fi
+        case "$5" in
+          show) if [[ -e $scratch/stopped && ! -e $scratch/restarted ]]; then echo "$FAKE_OFF"; else echo active; fi ;;
+          stop) event "$1 stop"; touch "$scratch/stopped"; return "$FAKE_STOP" ;;
+          start) event "$1 start"; touch "$scratch/restarted" ;;
+        esac
+      }
+      release_state() {
+        [[ $api_voter != "$FAKE_OLD" || ! -e $scratch/stopped || -e $scratch/restarted ]] || return 1
+        if [[ $FAKE_ENDS == off && -e $scratch/stopped || -e $scratch/restarted ]]; then echo "$FAKE_RESULT"; else echo installing; fi
+      }
+      fixture_cli() {
+        local state
+        state=$(release_state) || return 1
+        if [[ $state != installing ]]; then event "release $state"; touch "$scratch/ended"; fi
+        printf '[{"number":5,"result":{"state":"%s"}}]\n' "$state"
       }
       witness_leader_state() {
-        if [[ -e $scratch/stopped ]]; then
-          printf 'report %s\n' "$1" >>"$scratch/events"
-          printf '%s\n' "$next"
-        else printf '%s\n' "$led"; fi
+        if [[ -e $scratch/ended ]]; then echo "$FAKE_LAST"
+        elif [[ -e $scratch/stopped ]]; then event "report $1"; echo "$FAKE_NEXT"
+        else echo "$FAKE_LED"; fi
       }
       witness_daemon_starts() {
         local n
         for n in 1 2 3 4 5 6; do
-          if [[ -e $scratch/stopped && $led == *guest-$n* ]]; then echo 99; else echo "$n"; fi
+          if [[ -e $scratch/stopped && $FAKE_LED == *guest-$n* ]]; then echo 99; else echo "$n"; fi
         done
       }
       witness_api_probe() { printf 'ok\n'; }
@@ -268,22 +283,35 @@ test('a release leader change counts only when another node leads in a later ter
       release_steps_remaining() { echo 1; }
       release_cli() { echo '{"complete":true,"release":{"number":5,"result":{"state":"installed"}}}'; }
       release_replace_leader first
-    `, 'bash', script, tmp, led, next, String(stop)], {encoding: 'utf8', timeout: 20_000});
+    `, 'bash', script, tmp], {encoding: 'utf8', timeout: 20_000, env: {...process.env, FAKE_LED: led, FAKE_NEXT: next,
+      FAKE_LAST: last, FAKE_RESULT: result, FAKE_ENDS: ends, FAKE_OFF: off, FAKE_STOP: String(stop),
+      FAKE_OLD: {1: 'first', 2: 'second', 3: 'third'}[led.match(/guest-(\d)/)[1]]}});
     return {...run, events: [...new Set(readFileSync(join(tmp, 'events'), 'utf8').trim().split('\n'))]};
   };
   const first = replace('known guest-1 4', 'known guest-2 5');
   assert.equal(first.status, 0, first.stderr);
-  assert.match(first.stdout, /stopped_leader=guest-1 previous_term=4 .*leader_after_stop\(.*node=guest-2,term=5\)/);
-  assert.deepEqual(first.events, ['first stop', 'report second', 'first start']);
+  assert.match(first.stdout, /stopped_leader=guest-1 previous_term=4 .*release_result=installed old_leader_off_at_end=1/);
+  assert.match(first.stdout, /leader_after_stop\(.*node=guest-2,term=5\)\nleader_at_release_end\(.*node=guest-2,term=5\)/);
+  assert.deepEqual(first.events, ['api second', 'first stop', 'report second', 'release installed', 'first start']);
   const second = replace('known guest-2 4', 'known guest-3 5');
   assert.equal(second.status, 0, second.stderr);
-  assert.deepEqual(second.events, ['second stop', 'report first', 'second start']);
-  for (const next of ['known guest-1 5', 'known guest-2 4', 'unknown - -', 'unavailable - -']) {
-    const same = replace('known guest-1 4', next);
-    assert.equal(same.status, 1, next);
-    assert.equal(same.events.at(-1), 'first start', 'the old leader comes back after a failure');
+  assert.deepEqual(second.events, ['api first', 'second stop', 'report first', 'release installed', 'second start']);
+  const failures = {
+    'the same leader': ['known guest-1 5'], 'an old term': ['known guest-2 4'],
+    'an unknown leader': ['unknown - -'], 'no report': ['unavailable - -'],
+    'a stop that timed out': ['known guest-2 5', {stop: 124}],
+    'a release that ends only after the old leader is back': ['known guest-2 5', {ends: 'on'}],
+    'a release that stopped': ['known guest-2 5', {result: 'stopped'}],
+    'the old leader at the end': ['known guest-2 5', {last: 'known guest-1 6'}],
+    'no leader at the end': ['known guest-2 5', {last: 'unknown - -'}],
+    'an old leader that came back by itself': ['known guest-2 5', {off: 'active'}],
+    'an old leader that cannot be read': ['known guest-2 5', {off: ''}],
+  };
+  for (const [reason, [next, options]] of Object.entries(failures)) {
+    const run = replace('known guest-1 4', next, options);
+    assert.equal(run.status, 1, reason);
+    assert.equal(run.events.at(-1), 'first start', reason + ' still starts the old leader');
   }
-  assert.equal(replace('known guest-1 4', 'known guest-2 5', 124).status, 1);
 });
 
 test('hand changes count only when exactly the chosen copies run on the hosts', t => {
@@ -291,44 +319,79 @@ test('hand changes count only when exactly the chosen copies run on the hosts', 
   t.after(() => rmSync(tmp, {recursive: true, force: true}));
   const bin = join(tmp, 'bin');
   mkdirSync(bin);
+  mkdirSync(join(tmp, 'labels'));
   const script = join(tmp, 'group-L.sh');
   writeFileSync(script, readFileSync(new URL('./group-L.sh', import.meta.url), 'utf8')
     .replaceAll('"/proc/$pid/', `"${tmp}/proc/$pid/`));
+  writeFileSync(join(tmp, 'group-J.sh'), readFileSync(new URL('./group-J.sh', import.meta.url)));
   writeFileSync(join(tmp, 'nodes.tsv'), 'n1 a\nn2 b\nn3 c\nn4 d\nn5 e\nn6 f\n');
   const executable = (name, body) => writeFileSync(join(bin, name), '#!/usr/bin/env bash\n' + body, {mode: 0o700});
   executable('sudo', 'shift; exec "$@"\n');
   executable('find', 'printf "%s\\n" "$FIXTURE/bin/ctr"\n');
-  executable('ctr', 'if [[ $3 == namespaces ]]; then echo org; else echo "TASK PID STATUS"; cat "$FIXTURE/$HOST"; fi\n');
+  executable('ctr', `case "$3 $5" in
+  "namespaces "*) echo org ;;
+  "-n tasks") echo "TASK PID STATUS"; cat "$FIXTURE/$HOST" ;;
+  "-n containers") cat "$FIXTURE/labels/$7" ;;
+esac
+`);
   executable('ssh', 'export HOST=$1; shift; [[ -e $FIXTURE/$HOST ]] || exit 255; exec "$@"\n');
-  const task = (pid, args, mount) => {
+  const id = '00000000-0000-4000-8000-000000000001';
+  const task = (pid, replica, permit, args, labels) => {
     mkdirSync(join(tmp, 'proc', pid), {recursive: true});
     writeFileSync(join(tmp, 'proc', pid, 'cmdline'), args.join('\0') + '\0');
-    writeFileSync(join(tmp, 'proc', pid, 'mountinfo'), '1 2 0:1 / / rw - overlay overlay rw\n' +
-      (mount ? '3 1 0:2 /notes /data rw - ext4 disk rw\n' : ''));
+    const execution = [id, id, 3, replica, 1, '00000000-0000-0000-0000-' + permit.toString(16).padStart(12, '0')].join(':');
+    writeFileSync(join(tmp, 'labels', 'copy-' + pid), JSON.stringify({Labels: labels ?? {'canaveral.execution': execution}}));
   };
   const httpd = root => ['httpd', '-f', '-p', '8080', '-h', root];
-  for (const pid of ['11', '12', '13']) task(pid, httpd('/tmp/www'));
-  task('21', httpd('/www'), true);
-  task('31', httpd('/www'));
-  task('41', ['/bin/sh', '-ec', 'mkdir -p /tmp/www; exec httpd -f -p 8080 -h /tmp/www']);
-  const runs = (...hosts) => {
+  const shell = ['/bin/sh', '-ec', 'mkdir -p /tmp/www; exec httpd -f -p 8080 -h /tmp/www'];
+  task('11', 0, 171, httpd('/tmp/www'));
+  task('12', 1, 172, httpd('/tmp/www'));
+  task('13', 2, 173, httpd('/tmp/www'));
+  task('14', 1, 172, shell);
+  task('21', 0, 180, httpd('/www'));
+  task('31', 0, 190, httpd('/www'));
+  task('41', 0, 200, ['sleep', '601']);
+  task('51', 1, 172, httpd('/tmp/www'), {});
+  const report = (replica, permitId, state = 'ready', generation = 3) => ({replica, permitId, state, generation});
+  const service = (...observed) => JSON.stringify({generation: 3, observed});
+  const ready = [report(0, 171), report(1, 172)];
+  const runs = (hosts, {web = service(...ready), witness = service(report(0, 190)), state = 'RUNNING'} = {}) => {
     hosts.forEach((pids, index) => {
       const file = join(tmp, 'n' + (index + 4));
       rmSync(file, {force: true});
-      if (pids) writeFileSync(file, pids.map(pid => 'copy-' + pid + ' ' + pid + ' RUNNING\n').join(''));
+      if (pids) writeFileSync(file, pids.map(pid => 'copy-' + pid + ' ' + pid + ' ' + state + '\n').join(''));
     });
-    return spawnSync('bash', ['-uc', 'source "$1"; release_runs_hand_changes', 'bash', script], {encoding: 'utf8',
-      env: {...process.env, FIXTURE: tmp, CVL_TEST_TMP: tmp, CVL_SSH: join(bin, 'ssh'), PATH: bin + ':' + process.env.PATH}});
+    return spawnSync('bash', ['-uo', 'pipefail', '-c', `source "$1"
+      org=o witness_project=w
+      cli() { [[ $* == 'service show web' ]] && printf '%s\n' "$FAKE_WEB"; }
+      api() { [[ $* == '--output json service --organisation o --project w show witness' ]] && printf '%s\n' "$FAKE_WITNESS"; }
+      release_runs_hand_changes`, 'bash', script], {encoding: 'utf8',
+      env: {...process.env, FAKE_WEB: web, FAKE_WITNESS: witness, FIXTURE: tmp, CVL_TEST_TMP: tmp, CVL_SSH: join(bin, 'ssh'), PATH: bin + ':' + process.env.PATH}});
   };
-  const exact = runs(['11'], ['12', '31'], []);
+  const exact = runs([['11'], ['12', '31'], []]);
   assert.equal(exact.status, 0, exact.stderr);
-  assert.equal(runs(['11'], ['12', '31'], ['13']).status, 1, 'a third web copy');
-  assert.equal(runs(['11'], ['12', '31'], ['21']).status, 1, 'the stopped worker');
-  assert.equal(runs(['11'], ['12', '21'], []).status, 1, 'the worker in place of the witness');
-  assert.equal(runs(['11'], ['12', '31'], ['41']).status, 1, 'a copy that starts');
-  assert.equal(runs(['11'], ['12', '31'], ['51']).status, 1, 'a task that cannot be read');
-  assert.equal(runs(['11'], ['31'], []).status, 1, 'a missing web copy');
-  assert.equal(runs(['11'], ['12', '31'], null).status, 1, 'a host that does not answer');
+  const failures = {
+    'a startup shell in place of a web server': [[['11'], ['14', '31'], []]],
+    'an unknown task in place of the witness': [[['11'], ['12', '41'], []]],
+    'the worker in place of the witness': [[['11'], ['12', '21'], []]],
+    'a third web copy': [[['11'], ['12', '31'], ['13']]],
+    'the stopped worker': [[['11'], ['12', '31'], ['21']]],
+    'an unknown task': [[['11'], ['12', '31'], ['41']]],
+    'a task without its label': [[['11'], ['51', '31'], []]],
+    'a task whose container cannot be read': [[['11'], ['12', '31'], ['61']]],
+    'one copy twice': [[['11'], ['12', '31'], ['12']]],
+    'a missing web copy': [[['11'], ['31'], []]],
+    'a missing witness': [[['11'], ['12'], []]],
+    'a host that does not answer': [[['11'], ['12', '31'], null]],
+    'tasks that do not run': [[['11'], ['12', '31'], []], {state: 'STOPPED'}],
+    'a web copy that is not ready': [[['11'], ['12', '31'], []], {web: service(ready[0], report(1, 172, 'starting'))}],
+    'three ready web copies': [[['11'], ['12', '31'], ['13']], {web: service(...ready, report(2, 173))}],
+    'an unreadable service': [[['11'], ['12', '31'], []], {web: ''}],
+    'an unreadable witness': [[['11'], ['12', '31'], []], {witness: ''}],
+  };
+  for (const [reason, [hosts, options]] of Object.entries(failures)) {
+    assert.equal(runs(hosts, options).status, 1, reason);
+  }
 });
 
 test('a refused address move passes only while the source keeps serving', t => {

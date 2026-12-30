@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2034,SC2154,SC2329 # Sourced by groups.sh.
+# Group J moves the API tunnel to a surviving voter.
+# shellcheck source=/dev/null
+source "$(dirname "${BASH_SOURCE[0]}")/group-J.sh"
 release_digest() {
   curl --silent --fail --head --max-time 3 --cacert "$CVL_REGISTRY/ca.pem" \
     --resolve "registry.example.com:5001:$CVL_RELEASE_REGISTRY_ADDR" \
@@ -248,8 +251,7 @@ worker_on_image() { [[ $(visit /cgi-bin/version) == "$1" ]]; }
 
 witness_probe() { [[ $(curl --silent --fail --max-time 3 http://127.0.0.1:19809/) == acceptance ]]; }
 
-witness_start() {
-  local witness_project
+witness_start() { # Sets witness_project of the scenario.
   witness_project=$(api --output json project --organisation "$org" create \
     "witness-$(basename "$scratch" | tr '[:upper:].' '[:lower:]-')" | jq -er .id) || return
   jq -n --arg image "$CVL_IMAGE" '
@@ -450,15 +452,46 @@ release_steps_remaining() {
     (.services | length) - .result.position | select(. > 0)'
 }
 
+release_ended() {
+  timeout 15 "$CVL_CLI" --api "http://127.0.0.1:$CVL_PORT" --session-file "$CVL_SESSION" \
+    --output json stack --organisation "$org" --project "$project" releases releases |
+    jq -er --argjson number "$1" '.[] | select(.number == $number) | .result.state | select(. != "installing")'
+}
+
+core_is_off() {
+  local state
+  state=$(timeout 10 "$CVL_SSH" "$1" sudo -n systemctl show canaveral-core.service --property=ActiveState --value </dev/null) &&
+    [[ $state == inactive || $state == failed ]]
+}
+
+start_core() { timeout 30 "$CVL_SSH" "$1" sudo -n systemctl start canaveral-core.service </dev/null; }
+
+# Everything here has to happen while the old leader is off, because it could
+# win again as soon as it is back.
+release_ends_without() { # OLD_ADDRESS OLD_SLOT OLD_TERM SURVIVING_VOTER
+  local elected remaining ended result
+  timeout 30 "$CVL_SSH" "$1" sudo -n systemctl stop canaveral-core.service </dev/null || return
+  elected=$(wait_for 20 witness_new_leader "$4" "$2" "$3") || return
+  remaining=$(wait_for 10 release_steps_remaining 5) || return
+  result=$(wait_for 180 release_ended 5) || return
+  ended=$(wait_for 5 witness_new_leader "$4" "$2" "$3") || return
+  core_is_off "$1" || return
+  printf 'steps_remaining_at_election=%s release_result=%s old_leader_off_at_end=1 ' "$remaining" "$result"
+  witness_leader_event after_stop "$elected"
+  witness_leader_event at_release_end "$ended"
+  [[ $result == installed ]]
+}
+
 release_replace_leader() {
-  local voter=$1 initial state slot term address before after installer status=0 probe elected remaining
+  local voter=$1 initial state slot term address before after installer status=0 probe
   initial=$(witness_leader_state "$voter")
   read -r state slot term <<<"$initial"
   [[ $state == known && $slot =~ ^guest-[1-3]$ && $term =~ ^[0-9]+$ ]] || return 1
   address=$(awk -v line="${slot#guest-}" 'NR == line {print $1; exit}' "$CVL_TEST_TMP/nodes.tsv")
-  # The stopped node cannot report who replaced it.
+  # The stopped node can neither report who replaced it nor carry the API.
   voter=$(awk -v line="${slot#guest-}" 'NR <= 3 && NR != line {print $1; exit}' "$CVL_TEST_TMP/nodes.tsv")
   [[ -n $address && -n $voter ]] || return 1
+  use_control "$voter" || return
   before=$(witness_daemon_starts) || return
   release_cli apply "$scratch/v2.json" --yes >"$scratch/restart-release.json" 2>"$scratch/restart-release.log" &
   installer=$!
@@ -472,18 +505,15 @@ release_replace_leader() {
   ) >"$scratch/restart-api-probe" &
   probe=$!
   scenario_children+=("$probe")
-  # A restarted leader can win again. Keep it off until another node leads,
-  # and start it again even when none does.
-  timeout 30 "$CVL_SSH" "$address" sudo -n systemctl stop canaveral-core.service </dev/null || status=$?
-  if (( status == 0 )); then elected=$(wait_for 20 witness_new_leader "$voter" "$slot" "$term") || status=1; fi
-  timeout 30 "$CVL_SSH" "$address" sudo -n systemctl start canaveral-core.service </dev/null || status=1
-  if (( status == 0 )); then remaining=$(wait_for 10 release_steps_remaining 5) || status=1; fi
+  printf 'stopped_leader=%s previous_term=%s ' "$slot" "$term"
+  release_ends_without "$address" "$slot" "$term" "$voter" || status=1
+  # The old leader comes back whatever happened.
+  wait_for 3 start_core "$address" || status=1
   touch "$scratch/restart-probes-ended"
   wait "$probe"
   awk '$1 != "ok" {printf "restart_api_failure(at_ms=%s,exit=%s,code=%s,status=%s) ",$2,$4,$6,$7}' "$scratch/restart-api-probe"
   (( status == 0 )) || return 1
-  wait "$installer" || status=$?
-  (( status == 0 )) || return 1
+  wait "$installer" || return 1
   jq -e '.complete and .release.number == 5 and .release.result.state == "installed"' "$scratch/restart-release.json" >/dev/null || return
   after=$(witness_daemon_starts) || return
   paste <(printf '%s
@@ -492,8 +522,7 @@ release_replace_leader() {
     ($1 != $2) != (NR == restarted) {bad=1}
     END {exit (NR != 6 || bad)}
   ' || return
-  printf 'stopped_leader=%s previous_term=%s steps_remaining_at_election=%s release_completed=1 ' "$slot" "$term" "$remaining"
-  witness_leader_event after_stop "$elected"
+  printf 'release_completed=1'
 }
 
 partial_release_file() {
@@ -569,43 +598,71 @@ release_replaces_an_install_with_rollback() {
   printf 'replaced_release=5 replacement_release=6 restored_from=2'
 }
 
-# What one container host runs, as "WEB WORKER OTHER". Only the worker mounts
-# /data. Every listed task counts, also one that is starting or stopping.
+# Every task of one container host, as "STATUS EXECUTION SERVES". The execution
+# is the label that names the copy. SERVES is the directory of the web server
+# when the task is exactly that program, and "-" for anything else, such as the
+# shell that starts it.
 release_tasks() {
-  timeout 10 "$CVL_SSH" "$1" sudo -n bash -euc '
+  timeout 20 "$CVL_SSH" "$1" sudo -n bash -euc '
+    set -o pipefail
     ctr=$(find /var/lib/canaveral-containers -name ctr -type f -print -quit)
     [[ -x $ctr ]]
     ctl=("$ctr" --address /run/canaveral-containerd/containerd.sock)
-    web=0 worker=0 other=0
     all=$("${ctl[@]}" namespaces list -q)
     for ns in $all; do
       tasks=$("${ctl[@]}" -n "$ns" tasks list)
-      while read -r task pid _; do
+      while read -r task pid state; do
         if [[ -z $task || $task == TASK ]]; then continue; fi
-        if awk "\$5 == \"/data\" {found=1} END {exit !found}" "/proc/$pid/mountinfo" 2>/dev/null; then
-          worker=$((worker + 1))
-        elif tr "\0" " " 2>/dev/null <"/proc/$pid/cmdline" | grep -Eq "httpd -f -p 8080 -h /tmp/www $"; then
-          web=$((web + 1))
-        else
-          other=$((other + 1))
-        fi
+        execution=$("${ctl[@]}" -n "$ns" containers info "$task" |
+          jq -er ".Labels[\"canaveral.execution\"] | strings")
+        serves=-
+        for root in /tmp/www /www; do
+          if printf "%s\0" httpd -f -p 8080 -h "$root" | cmp -s - "/proc/$pid/cmdline"; then serves=$root; fi
+        done
+        printf "%s %s %s\n" "$state" "$execution" "$serves"
       done <<<"$tasks"
     done
-    printf "%d %d %d\n" "$web" "$worker" "$other"
   ' </dev/null
 }
 
-# The other task is the witness app. A second one could be a copy that starts.
-release_runs_hand_changes() {
-  local address slot=0 host counts=''
+# The same tasks as "STATUS REPLICA PERMIT SERVES". Control numbers permits per
+# installation, so a permit names one copy of one service.
+release_running() {
+  local address slot=0 tasks state execution serves replica permit
   while read -r address _; do
     slot=$((slot + 1))
     if ((slot <= 3)); then continue; fi
-    host=$(release_tasks "$address") && [[ $host =~ ^[0-9]+\ [0-9]+\ [0-9]+$ ]] || return 1
-    counts+=$host$'\n'
+    tasks=$(release_tasks "$address") || return 1
+    while read -r state execution serves; do
+      [[ -n $state ]] || continue
+      [[ $execution =~ ^[0-9a-f-]{36}:[0-9a-f-]{36}:[0-9]+:([0-9]+):[0-9]+:00000000-0000-0000-([0-9a-f]{4})-([0-9a-f]{12})$ ]] || return 1
+      replica=${BASH_REMATCH[1]} permit=$((16#${BASH_REMATCH[2]}${BASH_REMATCH[3]}))
+      printf '%s %s %s %s\n' "$state" "$replica" "$permit" "$serves"
+    done <<<"$tasks"
   done <"$CVL_TEST_TMP/nodes.tsv"
-  awk 'NF {hosts++; web+=$1; worker+=$2; other+=$3}
-    END {exit !(hosts == 3 && web == 2 && worker == 0 && other == 1)}' <<<"$counts"
+  ((slot == 6))
+}
+
+# What has to run: the ready copies that control reports, COUNT of them.
+release_ready_tasks() { # COUNT SERVES, with the service on stdin
+  jq -er --argjson count "$1" --arg serves "$2" '.generation as $generation |
+    [.observed[] | select(.state == "ready" and .generation == $generation)] |
+    select(length == $count and (map(.replica) | unique | length) == $count) |
+    .[] | "RUNNING \(.replica) \(.permitId) \($serves)"'
+}
+
+# The hosts run exactly the two web copies and the witness app. A task that is
+# none of them, or that cannot be read, fails.
+release_runs_hand_changes() {
+  local web witness running
+  web=$(cli service show web | release_ready_tasks 2 /tmp/www) || return 1
+  witness=$(api --output json service --organisation "$org" --project "$witness_project" show witness |
+    release_ready_tasks 1 /www) || return 1
+  running=$(release_running) || return 1
+  if [[ $(sort <<<"$running") != "$(printf '%s\n' "$web" "$witness" | sort)" ]]; then
+    printf 'tasks: %s; ready web: %s; ready witness: %s\n' "${running//$'\n'/, }" "${web//$'\n'/, }" "$witness" >&2
+    return 1
+  fi
 }
 
 release_keeps_hand_changes() {
@@ -626,7 +683,7 @@ release_keeps_hand_changes() {
 
 scenario() {
   [[ $(awk 'END { print NR }' "$CVL_TEST_TMP/nodes.tsv") == 6 ]] || return 1
-  local volume_value=72656c6561736573 new_value=76322d77726f7465 volume_id
+  local volume_value=72656c6561736573 new_value=76322d77726f7465 volume_id witness_project
   local before=0 after_update=0 after_failure=0 after_restore=0 warned=0
   local digest_v1 digest_v2 daemon_baseline voter leader child
   step='start probes in a separate project and on all six daemons'
