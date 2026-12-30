@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ inputs.commit }}
-          fetch-depth: 2
+          fetch-depth: ${{ github.event_name == 'merge_group' && '0' || '2' }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -38,7 +38,8 @@ jobs:
         id: scope
         env:
           COMMIT: ${{ inputs.commit }}
-        run: if [ -n "$COMMIT" ]; then echo image=true; else sh tools/ci/image-scope.sh HEAD^1; fi >> "$GITHUB_OUTPUT"
+          BASE: ${{ github.event.merge_group.base_sha || 'HEAD^1' }}
+        run: if [ -n "$COMMIT" ]; then echo image=true; else sh tools/ci/image-scope.sh "$BASE"; fi >> "$GITHUB_OUTPUT"
       # Old packages must not hold up a change that has nothing to do with the OS.
       - name: Check the age of the pinned Debian packages
         if: steps.scope.outputs.image == 'true'
@@ -165,6 +166,19 @@ jobs:
           # shellcheck disable=SC2012 # The lab makes these names.
           tail -c 20000 "$(ls -t /work/nodes/*/serial.log | head -n 1)" || true
 
+      # The result of a matrix does not say how many of its jobs ran.
+      - name: Record that this trial passed
+        run: mkdir -p /work/passed && touch "/work/passed/$NAME"
+        env:
+          NAME: ${{ matrix.trial }}-${{ matrix.arch }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: passed-${{ matrix.trial }}-${{ matrix.arch }}
+          path: /work/passed
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 3
+
   # The required check. It fails when an image was needed and did not pass.
   os-ci:
     needs: [source, rust, image]
@@ -174,6 +188,12 @@ jobs:
     # There is no checkout here.
     defaults: { run: { working-directory: . } }
     steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: needs.source.outputs.image == 'true'
+        with:
+          pattern: passed-*
+          path: passed
+          merge-multiple: true
       - env:
           SOURCE: ${{ needs.source.result }}
           NEEDED: ${{ needs.source.outputs.image }}
@@ -183,3 +203,7 @@ jobs:
           echo "source: $SOURCE, image needed: $NEEDED, Rust: $RUST, image: $IMAGE"
           [ "$SOURCE" = success ]
           case $NEEDED:$RUST:$IMAGE in true:success:success|false:skipped:skipped) ;; *) exit 1 ;; esac
+          [ "$NEEDED" = true ] || exit 0
+          for trial in scenario-arm64 scenario-x86-64 signing-x86-64 setup-x86-64 connection-x86-64 encryption-x86-64 memory-x86-64 updates-x86-64 release-x86-64; do
+            [ -e "passed/$trial" ] || { echo "No proof that $trial passed"; exit 1; }
+          done

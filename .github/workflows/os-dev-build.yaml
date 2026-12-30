@@ -15,14 +15,15 @@ on:
 permissions: {}
 # A build takes half an hour. Merges that arrive meanwhile share the next one.
 concurrency:
-  group: os-dev-build
+  # A run on another branch does nothing, and must not replace one that waits.
+  group: os-dev-build-${{ github.ref }}
   cancel-in-progress: false
 defaults:
   run:
     working-directory: src/os
 jobs:
   plan:
-    if: vars.CANAVERAL_OS_PUBLISHING == 'enabled' && github.ref == 'refs/heads/main'
+    if: github.repository == 'canaveral-org/canaveral' && vars.CANAVERAL_OS_PUBLISHING == 'enabled' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

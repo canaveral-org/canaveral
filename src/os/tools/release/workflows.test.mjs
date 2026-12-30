@@ -31,7 +31,7 @@ test('every key comes from a protected environment, and only main gets that far'
     const text = workflows.get(name);
     assert.match(text, /^permissions: \{\}\n/m, name);
     const all = jobs(text);
-    assert.match(all.get('plan'), /\n {4}if: vars\.CANAVERAL_OS_PUBLISHING == 'enabled' && github\.ref == 'refs\/heads\/main'\n/, name);
+    assert.match(all.get('plan'), /\n {4}if: github\.repository == 'canaveral-org\/canaveral' && vars\.CANAVERAL_OS_PUBLISHING == 'enabled' && github\.ref == 'refs\/heads\/main'\n/, name);
     assert.match(all.get('plan'), /node tools\/release\/plan\.mjs/, name);
     for (const [job, body] of all) {
       if (job !== 'plan') assert.match(body, /\n {4}needs: (?:plan|\[plan, [a-z, ]+\])\n/, `${name} ${job}`);

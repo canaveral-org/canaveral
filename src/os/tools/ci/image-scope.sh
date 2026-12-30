@@ -9,6 +9,8 @@ image=false
 while IFS= read -r path; do
   case $path in
     '') ;;
+    # Git quotes a name with a tab or a quote in it.
+    '"'*) image=true ;;
     src/os/docs/*|src/os/.gitignore|src/os/tools/*.test.mjs|src/os/tools/ci/snapshot-age.mjs) ;;
     src/os/*/*) image=true ;;
     src/os/*.md) ;;
