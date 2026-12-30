@@ -435,6 +435,7 @@
     {"version":"1","outcome":{"kind":"rejected","value":"tunnel_provider_in_use"}},
     {"version":"1","outcome":{"kind":"rejected","value":"tunnel_scope_changed"}},
     {"version":"1","outcome":{"kind":"rejected","value":"tunnel_hostname_not_delegated"}},
+    {"version":"1","outcome":{"kind":"rejected","value":"tunnel_delegation_conflict"}},
     {"version":"1","outcome":{"kind":"rejected","value":"hostname_unavailable"}},
     {"version":"1","outcome":{"kind":"rejected","value":"hostname_proof_stale"}},
     {"version":"1","outcome":{"kind":"rejected","value":"hostname_limit"}},
