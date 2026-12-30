@@ -257,6 +257,15 @@ pub enum Reason {
     Choosing,
 }
 
+impl Reason {
+    fn tone(&self) -> Tone {
+        match self {
+            Self::Blocked(reason) => copy_tone(&CopyState::Blocked(reason.clone())),
+            Self::Choosing => copy_tone(&CopyState::Waiting),
+        }
+    }
+}
+
 /// Copies of one app, or a virtual machine, that no machine has yet.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Waiting {
@@ -803,7 +812,7 @@ fn place(map: &mut ClusterMap, work: &Work, listed: bool) {
             (Some(node), _) => placed.entry(node).or_default().push(tile),
             (None, Some(reason)) => {
                 // Its last report is from the machine that it had before.
-                tile.tone = Tone::Warning;
+                tile.tone = reason.tone();
                 map.waiting.push(Waiting { tile, reason });
             }
             // An earlier version does not say which machine has it.
@@ -1373,26 +1382,44 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_service_looking_up_its_image_is_busy_on_the_map() {
+    fn the_headline_tile_and_waiting_row_use_the_same_cause() {
+        use crate::model::text::{map as words, permanent};
         let nodes = [node(ONE, "One", 1)];
-        let service = api(
-            vec![json!({ "state": "blocked", "reason": "images_unresolved" })],
-            vec![],
-            json!([]),
+        let choosing = (
+            Reason::Choosing,
+            json!({ "state": "pending" }),
+            Tone::Busy,
+            "choosing a machine".to_owned(),
         );
-        let copy = services::copies(&service).remove(0);
-        let expected = crate::model::text::services::copy_tone(&copy.state);
-        assert_eq!(expected, Tone::Busy);
-        let work = Work {
-            services: vec![service],
-            ..Work::default()
-        };
-        let map = draw(&nodes, Some(&work), 1);
-        assert_eq!(
-            map.waiting[0].reason,
-            Reason::Blocked(PlacementBlockReason::ImagesUnresolved)
-        );
-        assert_eq!(map.waiting[0].tile.tone, expected);
+        let blocked = PlacementBlockReason::KNOWN.iter().cloned().map(|reason| {
+            let expected = match reason {
+                PlacementBlockReason::ImagesUnresolved => Tone::Busy,
+                _ => Tone::Warning,
+            };
+            let cause = permanent::block_reason(&reason);
+            let step = json!({ "state": "blocked", "reason": reason.as_str() });
+            (Reason::Blocked(reason), step, expected, cause)
+        });
+        for (reason, step, expected, cause) in std::iter::once(choosing).chain(blocked) {
+            let work = Work {
+                services: vec![api(vec![step], vec![], json!([]))],
+                ..Work::default()
+            };
+            let map = draw(&nodes, Some(&work), 1);
+            let [waiting] = &map.waiting[..] else {
+                panic!("{reason:?}: {:?}", map.waiting)
+            };
+            assert_eq!(waiting.reason, reason);
+            assert_eq!(waiting.tile.tone, expected, "{reason:?}");
+            assert_eq!(
+                words::summary(&map, true),
+                (expected, format!("api: {cause}"))
+            );
+            assert_eq!(
+                words::waiting_name(waiting).to_lowercase(),
+                format!("api. {cause}.").to_lowercase()
+            );
+        }
     }
 
     #[test]
