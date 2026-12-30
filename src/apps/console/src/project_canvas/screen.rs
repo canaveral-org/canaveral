@@ -653,15 +653,18 @@ impl ProjectCanvas {
 
     fn read(&mut self, cx: &mut Context<Self>) {
         let things = self.things.read(cx);
-        let finished = matches!(
-            things.state(),
-            LiveState::Loaded(_) | LiveState::Empty | LiveState::Failed(_)
-        );
+        // A late answer can be shown while the read that was asked for still runs.
+        let asked = things.answers_last_request();
+        let finished = asked
+            && matches!(
+                things.state(),
+                LiveState::Loaded(_) | LiveState::Empty | LiveState::Failed(_)
+            );
         match things.state() {
             LiveState::Loaded(things) => {
                 self.known = Some((things.clone(), now()));
                 self.lost = false;
-                self.settle_planned(cx);
+                self.settle_planned(asked, cx);
                 self.resume_save(cx);
             }
             LiveState::Failed(_) if things.refused() => {
@@ -851,10 +854,11 @@ impl ProjectCanvas {
         let mut finished = false;
         if let Some((databases, _)) = &self.databases {
             let databases = databases.read(cx);
-            finished = matches!(
-                databases.state(),
-                LiveState::Loaded(_) | LiveState::Empty | LiveState::Failed(_)
-            );
+            finished = databases.answers_last_request()
+                && matches!(
+                    databases.state(),
+                    LiveState::Loaded(_) | LiveState::Empty | LiveState::Failed(_)
+                );
             match databases.state() {
                 _ if !databases.for_current_session(cx) => {}
                 LiveState::Loaded(items) => self.known_databases = Some(items.clone()),
@@ -913,12 +917,12 @@ impl ProjectCanvas {
 
     /// The project was read. A planned service that it has now is one like the
     /// others, and its place is saved with theirs.
-    fn settle_planned(&mut self, cx: &mut Context<Self>) {
+    fn settle_planned(&mut self, asked: bool, cx: &mut Context<Self>) {
         let Some((things, _)) = &self.known else {
             return;
         };
         let services = things.services.iter().map(|one| one.id);
-        let there = self.adding.read(services, cx);
+        let there = self.adding.read(services, asked, cx);
         if there.is_empty() {
             return;
         }
@@ -1906,35 +1910,10 @@ impl ProjectCanvas {
     }
 
     fn managed_revision(&self, thing: Thing) -> Option<api::Revision> {
-        let (version, true) = self.managed_version(thing)? else {
+        let (_, true) = self.managed_version(thing)? else {
             return None;
         };
-        let things = self.known_things()?;
-        match thing {
-            Thing::Service(id) => things
-                .services
-                .iter()
-                .find(|item| item.id == id)
-                .map(|item| {
-                    api::Revision::of(version, serde_json::json!(item), things.specs.get(&id))
-                }),
-            Thing::Vm(id) => things
-                .vms
-                .iter()
-                .find(|item| item.id == id)
-                .map(|item| api::Revision::of(version, serde_json::json!(item), None)),
-            Thing::Route(id) => things
-                .routes
-                .iter()
-                .find(|item| item.id == id)
-                .map(|item| api::Revision::of(version, serde_json::json!(item), None)),
-            Thing::Volume(id) => things
-                .volumes
-                .iter()
-                .find(|item| item.id == id)
-                .map(|item| api::Revision::of(version, serde_json::json!(item), None)),
-            Thing::Database(_) | Thing::Secret(_) => None,
-        }
+        self.revision_of(thing)
     }
 
     fn take_over(&self, thing: Thing, window: &mut Window, cx: &mut Context<Self>) {

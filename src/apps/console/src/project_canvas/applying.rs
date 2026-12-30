@@ -1112,10 +1112,9 @@ impl ProjectCanvas {
         cx: &mut Context<Self>,
     ) -> Result<MutationId, Wording> {
         let gone = || words::refused(&Refusal::new(words::NOTHING_TO_CHANGE));
-        let resource = self.service_of(service).ok_or_else(gone)?;
         let things = self.known_things().ok_or_else(gone)?;
         let spec = things.specs.get(&service).ok_or_else(gone)?.clone();
-        let version = api::Revision::of(resource.version, serde_json::json!(resource), Some(&spec));
+        let version = self.revision_of(Thing::Service(service)).ok_or_else(gone)?;
         // One that was taken back may have made room for another.
         let waiting = &self.waiting.changes;
         for (_, change) in waiting

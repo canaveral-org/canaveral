@@ -639,6 +639,11 @@ impl<T: Send + 'static> Live<T> {
         self.reading.is_some() || self.state.is_loading()
     }
 
+    /// Whether what is shown was asked for after the last [`Live::reload`].
+    pub(crate) fn answers_last_request(&self) -> bool {
+        self.after == 0
+    }
+
     pub(crate) fn stale_without_watch(&self, age: Duration, cx: &App) -> bool {
         self.watch.is_none_or(|watch| !watch.live)
             && !self.is_reading()

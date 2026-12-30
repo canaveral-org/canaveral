@@ -89,6 +89,13 @@ fn serve(fixture: &Fixture, shop: &Shop) -> Shared {
         }))
     });
     fixture.api.reply_by("listProjectMembers", |_| admin());
+    // The panel of a service reads this again while it is on screen.
+    fixture.api.reply_by("listServiceVersions", |_| {
+        FakeResponse::new(
+            200,
+            json!({ "generation": 3, "wasReady": false, "versions": [] }),
+        )
+    });
     fixture.api.reply_by("listShownApps", |_| {
         FakeResponse::new(200, common::no_apps(&["Ada Example"]))
     });
@@ -115,6 +122,19 @@ fn serve(fixture: &Fixture, shop: &Shop) -> Shared {
         });
     }
     world
+}
+
+/// Opens the canvas on what [`serve`] answers, so every read sees the writes.
+async fn on_canvas(
+    cx: &mut TestAppContext,
+    fixture: &Fixture,
+    _: &Shop,
+    members: FakeResponse,
+) -> (AnyWindowHandle, Entity<Shell>, Entity<ProjectCanvas>) {
+    fixture.answer_me();
+    let (window, shell) = open(cx, fixture.connection()).await;
+    settle(cx);
+    show_canvas(cx, fixture, members, window, shell)
 }
 
 /// Apply the API's own rules even if a test delays delivery of the answer.
@@ -170,7 +190,7 @@ fn respond(w: &mut World, op: &str, r: &FakeRequest) -> FakeResponse {
         "{op} was sent twice for {id}"
     );
     if r.expected_version != list[at]["version"].as_u64() {
-        return FakeResponse::problem(409, "permanent_version_conflict");
+        return FakeResponse::problem(412, "version_conflict");
     }
     if op.starts_with("delete") {
         if op == "deleteDatabase" && !list[at]["serviceId"].is_null() {
@@ -249,6 +269,18 @@ fn remove(
     thing: Thing,
     name: &str,
 ) {
+    name_to_remove(cx, f, w, s, thing, name);
+    click(cx, w, "submit");
+}
+/// Asks to remove `thing` and types its name, without confirming it.
+fn name_to_remove(
+    cx: &mut TestAppContext,
+    f: &Fixture,
+    w: AnyWindowHandle,
+    s: &Entity<ProjectCanvas>,
+    thing: Thing,
+    name: &str,
+) {
     select(cx, f, w, s, thing);
     cx.update(|cx| {
         let v = s.read(cx).view().unwrap().clone();
@@ -259,7 +291,6 @@ fn remove(
     });
     settle(cx);
     type_name_to_remove(cx, w, name);
-    click(cx, w, "submit");
 }
 fn disconnect_orders(
     cx: &mut TestAppContext,
@@ -1497,4 +1528,128 @@ async fn a_late_undone_volume_edit_keeps_a_conflict_after_timeout_or_take_back(
         assert!(status.contains("Someone else changed this"), "{status}");
         assert!(!status.contains("Waiting to confirm"), "{status}");
     }
+}
+
+#[gpui_kit::test]
+async fn only_a_change_that_someone_made_questions_a_confirmed_removal(cx: &mut TestAppContext) {
+    for (while_confirming, changed) in [(true, false), (false, false), (true, true), (false, true)]
+    {
+        let fixture = Fixture::signed_in();
+        let shop = linked(&["web", "api"]);
+        let world = serve(&fixture, &shop);
+        let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+        let report = || {
+            let web = &mut world.lock().unwrap().shop.services[0];
+            web["version"] = json!(web["version"].as_u64().unwrap() + 1);
+            web["observed"][0]["restarts"] = json!(1);
+            if changed {
+                web["generation"] = json!(2);
+                web["spec"]["workload"]["config"]["replicas"] = json!(2);
+            }
+        };
+        if while_confirming {
+            name_to_remove(cx, &fixture, window, &screen, web(), "web");
+            report();
+            read_project(cx, &screen);
+            click(cx, window, "submit");
+        } else {
+            remove(cx, &fixture, window, &screen, web(), "web");
+            report();
+            read_project(cx, &screen);
+        }
+        let case = format!("while confirming {while_confirming}, changed {changed}");
+        if changed {
+            assert!(operations(&fixture).is_empty(), "{case}");
+            if !while_confirming {
+                let text = waiting_text(cx, window);
+                assert!(text.contains("Someone else changed this"), "{case}: {text}");
+            }
+            continue;
+        }
+        let text = waiting_text(cx, window);
+        assert!(
+            !text.contains("Someone else changed this"),
+            "{case}: {text}"
+        );
+        deploy_bar(cx, window);
+        settle(cx);
+        assert_eq!(operations(&fixture), ["deleteService"], "{case}");
+        assert_eq!(writes(&fixture)[0].expected_version, Some(2), "{case}");
+    }
+}
+
+#[gpui_kit::test]
+async fn a_report_on_the_way_does_not_refuse_a_removal(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let shop = linked(&["web", "api"]);
+    let world = serve(&fixture, &shop);
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    remove(cx, &fixture, window, &screen, web(), "web");
+    world.lock().unwrap().shop.services[0]["version"] = json!(2);
+    deploy_bar(cx, window);
+    settle(cx);
+    assert_eq!(operations(&fixture), ["deleteService", "deleteService"]);
+    assert_eq!(writes(&fixture)[1].expected_version, Some(2));
+    assert_eq!(world.lock().unwrap().shop.services.len(), 1);
+}
+
+fn wait_for_lists(cx: &mut TestAppContext, fixture: &Fixture, count: usize) {
+    for _ in 0..5_000 {
+        cx.run_until_parked();
+        let requests = fixture.api.requests();
+        let lists = requests
+            .iter()
+            .filter(|request| request.operation == "listServices");
+        if lists.count() >= count {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    panic!("the services were not listed {count} times");
+}
+
+#[gpui_kit::test]
+async fn a_list_from_before_a_lost_answer_does_not_end_the_deploy(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let shop = linked(&["web", "api"]);
+    let _world = serve(&fixture, &shop);
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    unlink(cx, &fixture, window, &screen, web());
+    let lists = |fixture: &Fixture| {
+        let requests = fixture.api.requests();
+        let lists = requests
+            .iter()
+            .filter(|request| request.operation == "listServices");
+        lists.count()
+    };
+    let before = lists(&fixture);
+    let early = fixture.api.reply_later("listServices");
+    let asked = fixture.api.reply_later("listServices");
+    cx.update(|cx| {
+        let things = screen.read(cx).things().clone();
+        things.update(cx, |things, cx| things.reload(cx));
+    });
+    wait_for_lists(cx, &fixture, before + 1);
+    fixture.api.disconnect("editService");
+    fixture.api.disconnect("editService");
+    deploy_bar(cx, window);
+    for _ in 0..5_000 {
+        cx.run_until_parked();
+        if operations(&fixture).len() == 2 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(operations(&fixture), ["editService", "editService"]);
+    std::thread::sleep(Duration::from_millis(50));
+    cx.run_until_parked();
+
+    early.send(page(&shop.services));
+    wait_for_lists(cx, &fixture, before + 2);
+    let text = waiting_text(cx, window);
+    assert!(!text.contains("changes are applied"), "{text}");
+    asked.send(page(&shop.services));
+    settle(cx);
+    let text = waiting_text(cx, window);
+    assert!(text.contains("0 of 1 changes are applied"), "{text}");
 }

@@ -42,6 +42,14 @@ impl Basis {
 }
 
 impl Revision {
+    /// A version that only an exact match can stand for.
+    pub(crate) fn exact(number: u64) -> Self {
+        Self {
+            number,
+            basis: None,
+        }
+    }
+
     pub(crate) fn from_read(value: &Value) -> Option<Self> {
         Some(Self {
             number: value.get("version")?.as_u64()?,

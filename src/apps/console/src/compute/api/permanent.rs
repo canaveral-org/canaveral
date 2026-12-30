@@ -541,7 +541,7 @@ pub fn edit_route(
 
 pub(crate) fn link_canvas_address(
     place: Place,
-    version: u64,
+    version: Revision,
     mut spec: Value,
     to: &PermanentRouteConfigBackendService,
     reload: impl Fn(&mut App) + 'static,
@@ -651,7 +651,7 @@ pub fn change_volumes(
 /// Applies the settings and volume changes of a service on the same version.
 pub(crate) fn change_canvas_service(
     place: Place,
-    version: u64,
+    version: Revision,
     (read, settings): (&Value, &Value),
     volumes: &[(Id, Option<(String, String)>)],
     reload: impl Fn(&mut App) + 'static,
@@ -917,7 +917,7 @@ pub fn delete(
         Removal {
             place: (organisation, project),
             thing,
-            version,
+            revision: version.clone(),
         },
         cx,
     ) {

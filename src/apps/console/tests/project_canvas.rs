@@ -77,6 +77,17 @@ async fn open_canvas(
     let (window, shell) = open(cx, fixture.connection()).await;
     settle(cx);
     shop.answer(fixture);
+    show_canvas(cx, fixture, members, window, shell)
+}
+
+/// The same for a project whose reads are answered already.
+fn show_canvas(
+    cx: &mut TestAppContext,
+    fixture: &Fixture,
+    members: FakeResponse,
+    window: AnyWindowHandle,
+    shell: Entity<Shell>,
+) -> (AnyWindowHandle, Entity<Shell>, Entity<ProjectCanvas>) {
     // Opening a project makes it the choice of the other screens.
     fixture.answer_projects();
     let api = &fixture.api;

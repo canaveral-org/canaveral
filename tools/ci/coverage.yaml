@@ -21193,6 +21193,9 @@ coverage:
           - project_canvas::deploy::each_removal_in_a_chain_gets_time_to_finish
           - project_canvas::deploy::our_slow_removal_cannot_be_retried_or_taken_back
           - project_canvas::deploy::a_volume_report_does_not_invalidate_a_confirmed_removal
+          - project_canvas::deploy::only_a_change_that_someone_made_questions_a_confirmed_removal
+          - project_canvas::deploy::a_report_on_the_way_does_not_refuse_a_removal
+          - project_canvas::deploy::a_list_from_before_a_lost_answer_does_not_end_the_deploy
           - project_canvas::deploy::a_connection_added_during_deploy_prevents_the_removal
           - project_canvas::deploy::a_removal_by_someone_else_during_deploy_is_not_sent_again
           - project_canvas::deploy::a_late_undone_volume_edit_keeps_a_conflict_after_timeout_or_take_back
