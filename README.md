@@ -1,13 +1,38 @@
-# Canaveral
+<h1>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/hero-dark.svg">
+  <img src=".github/assets/hero-light.svg" alt="Canaveral: one system from the machines you own" width="100%">
+</picture>
+</h1>
 
 Canaveral links the machines you own into one system that runs permanent and
 ephemeral compute. You install it on one machine or on many. It forms them into a
 cluster, places work where there is room and lets the operator say what each
 machine provides.
 
-The maintainers keep design and technical documentation in a private Linear
-workspace, not in this repository. The last version published here is
-[in its history](https://github.com/canaveralorg/canaveral/tree/c38dc0e812fe1df83f0e2f04edaff94e77fd3d6e/docs).
+[Install](#install) · [First setup](src/apps/cli/README.md#first-setup) · [What is proven](docs/evidence.md) · [Contribute](.github/CONTRIBUTING.md) · [Get help](.github/SUPPORT.md)
+
+> [!IMPORTANT]
+> Canaveral is a prerelease for testing. No platform is marked supported yet.
+
+## How it fits together
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/architecture-dark.svg">
+  <img src=".github/assets/architecture-light.svg" alt="The Console, the CLI, the MCP server and your own code all use one public API. It manages an installation of Linux and Mac nodes that run canaverald and are joined by an encrypted WireGuard mesh. The nodes run permanent work, such as containers, virtual machines and volumes, and work on loan, such as agent sandboxes and device simulators." width="100%">
+</picture>
+
+- **One machine is complete.** More machines add room and resilience, not other
+  features.
+- **Permanent work** keeps running until you remove it. You describe what you
+  want, and Canaveral keeps reality equal to it.
+- **Work on loan** is yours until a deadline. You ask for it, wait for room, use
+  it and give it back.
+- **Every client uses the same public API,** so whatever the Console or the CLI
+  does, your own code can do too.
+
+The picture shows the design. The [evidence](docs/evidence.md) says how far each
+part has been proven, and on which platform.
 
 ## Status
 
@@ -24,28 +49,6 @@ compatibility between 0.x and the new core.
 The web client and the TypeScript SDK were removed on 2026-12-15.
 [Canaveral Console](src/apps/console/README.md) replaces the web client and the
 [Rust SDK](src/sdk/rust/README.md) replaces the TypeScript SDK.
-
-## Where to read
-
-| Read | For |
-| --- | --- |
-| [Installing](src/apps/daemon/install/README.md) | Install, verify, upgrade and remove |
-| [Daemon](src/apps/daemon/README.md) and [CLI](src/apps/cli/README.md) | First setup and everyday use |
-| [API reference](docs/api-reference.md) | Every operation of the API |
-| [Evidence](docs/evidence.md) | What has been proven, and on which platform |
-| [Contributing](.github/CONTRIBUTING.md) | Checks, commits and pull requests |
-| [Security](.github/SECURITY.md) | Supported versions and how to report a vulnerability |
-| [Support](.github/SUPPORT.md) | How to get help |
-| [Code of conduct](.github/CODE_OF_CONDUCT.md) | Community standards |
-
-| Path | Contains |
-| --- | --- |
-| `src/apps/` | The [CLI](src/apps/cli/README.md), [Console](src/apps/console/README.md) and [daemon](src/apps/daemon/README.md) |
-| `src/core/` | Access, cluster, compute, networking and storage, with the assembled [OpenAPI contract](src/core/api/openapi.yaml) |
-| `src/sdk/rust/` | The [Rust SDK](src/sdk/rust/README.md) used by first-party clients |
-| [canaveral-os](https://github.com/canaveralorg/canaveral-os) | Canaveral OS, its mkosi configuration and the boot lab |
-| `docs/` | Generated references and the tables that checks read |
-| `tools/` | Build, CI, lab and release tooling |
 
 ## Install
 
@@ -82,6 +85,32 @@ protocol cannot communicate with voters on the previous version.
 The published RC1 script installs only the daemon. The command-line client
 ships in the archive as `canaveral`. The installer in this source tree also
 links `canaveral` and its short form `cvl` in `/usr/local/bin`.
+
+## Where to read
+
+The maintainers keep design and technical documentation in a private Linear
+workspace, not in this repository. The last version published here is
+[in its history](https://github.com/canaveralorg/canaveral/tree/c38dc0e812fe1df83f0e2f04edaff94e77fd3d6e/docs).
+
+| Read | For |
+| --- | --- |
+| [Installing](src/apps/daemon/install/README.md) | Install, verify, upgrade and remove |
+| [Daemon](src/apps/daemon/README.md) and [CLI](src/apps/cli/README.md) | First setup and everyday use |
+| [API reference](docs/api-reference.md) | Every operation of the API |
+| [Evidence](docs/evidence.md) | What has been proven, and on which platform |
+| [Contributing](.github/CONTRIBUTING.md) | Checks, commits and pull requests |
+| [Security](.github/SECURITY.md) | Supported versions and how to report a vulnerability |
+| [Support](.github/SUPPORT.md) | How to get help |
+| [Code of conduct](.github/CODE_OF_CONDUCT.md) | Community standards |
+
+| Path | Contains |
+| --- | --- |
+| `src/apps/` | The [CLI](src/apps/cli/README.md), [Console](src/apps/console/README.md) and [daemon](src/apps/daemon/README.md) |
+| `src/core/` | Access, cluster, compute, networking and storage, with the assembled [OpenAPI contract](src/core/api/openapi.yaml) |
+| `src/sdk/rust/` | The [Rust SDK](src/sdk/rust/README.md) used by first-party clients |
+| [canaveral-os](https://github.com/canaveralorg/canaveral-os) | Canaveral OS, its mkosi configuration and the boot lab |
+| `docs/` | Generated references and the tables that checks read |
+| `tools/` | Build, CI, lab and release tooling |
 
 ## Build and check
 
