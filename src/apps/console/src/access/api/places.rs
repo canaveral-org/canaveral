@@ -56,8 +56,8 @@ impl Session {
     fn put(&self, file: &Path, text: &str) -> bool {
         let kept = replace(file, text);
         // Another tab can have changed who is signed in while this one wrote,
-        // and what was kept before is then already gone.
-        if !self.is_current() {
+        // and what was kept before is then already gone. Something newer stays.
+        if !self.is_current() && read(file).as_deref() == Some(text) {
             remove(file);
         }
         kept
