@@ -33,7 +33,10 @@ pub fn scrolling_page(
     page: impl IntoElement,
     page_has_focus: bool,
 ) -> impl IntoElement {
-    let header = PageHeader { present: bar.is_some(), page_has_focus };
+    let header = PageHeader {
+        present: bar.is_some(),
+        page_has_focus,
+    };
     Scrolling {
         id: id.into(),
         children: vec![

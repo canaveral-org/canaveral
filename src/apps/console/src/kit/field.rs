@@ -88,7 +88,7 @@ impl Field {
         cx: &mut App,
     ) -> Self {
         let rows = |window: &Window, cx: &App| {
-            ((in_points(window.viewport_size().height, cx) / 80.).floor() as usize).clamp(3, 16)
+            ((in_points(super::height(window, cx), cx) / 80.).floor() as usize).clamp(3, 16)
         };
         let state = cx.new(|cx| {
             cx.observe_window_bounds(window, move |state: &mut TextareaState, window, cx| {

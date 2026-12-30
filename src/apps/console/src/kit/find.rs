@@ -82,8 +82,8 @@ pub(crate) fn panel(
     window: &Window,
     cx: &App,
 ) -> impl IntoElement {
-    let height = (window.viewport_size().height * 0.48)
-        .min(measure::FIND_HEIGHT.to_pixels(window.rem_size()));
+    let height =
+        (super::height(window, cx) * 0.48).min(measure::FIND_HEIGHT.to_pixels(window.rem_size()));
     div()
         .flex()
         .flex_col()

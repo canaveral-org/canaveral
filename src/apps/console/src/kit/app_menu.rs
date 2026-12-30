@@ -83,8 +83,12 @@ impl AppMenus {
 fn bar(window: &Window, cx: &App) -> Pixels {
     let height = super::text_size::in_points(window.viewport_size().height, cx);
     let low = height < measure::LOW_WINDOW;
-    let bar = (if low { measure::XL } else { measure::ACCOUNT_MENU_ROW })
-        .to_pixels(window.rem_size());
+    let bar = (if low {
+        measure::XL
+    } else {
+        measure::ACCOUNT_MENU_ROW
+    })
+    .to_pixels(window.rem_size());
     if is_undecorated(window) {
         // The buttons of the window don't grow with the text.
         bar.max(TITLE_BAR_HEIGHT)

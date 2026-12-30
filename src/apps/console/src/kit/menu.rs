@@ -764,7 +764,7 @@ impl gpui_kit::RenderOnce for Checklist {
         }
         let focus = state.read(cx).focus_handle(cx);
         let cancel = state.clone();
-        let maximum = window.viewport_size().height * measure::CHECKLIST_HEIGHT_SHARE;
+        let maximum = super::height(window, cx) * measure::CHECKLIST_HEIGHT_SHARE;
         let width = measure::CHECKLIST_WIDTH
             .to_pixels(window.rem_size())
             .min(window.viewport_size().width - measure::OUTER_INSET);

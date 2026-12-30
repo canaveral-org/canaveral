@@ -37,13 +37,13 @@ networking/screens/routes.rs	1
 project_canvas/applying.rs	12
 project_canvas/attach.rs	2
 project_canvas/details.rs	13
-project_canvas/screen.rs	29
+project_canvas/screen.rs	28
 screens/change_dialog.rs	5
 service_panel/deployments.rs	28
-service_panel/log_view.rs	19
+service_panel/log_view.rs	28
 service_panel/secrets.rs	16
 service_panel/variables.rs	19
-service_panel/view.rs	224
+service_panel/view.rs	226
 service_panel/volumes.rs	3
 shell.rs	12
 storage/screens/databases.rs	6

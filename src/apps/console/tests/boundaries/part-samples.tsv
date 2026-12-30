@@ -134,6 +134,7 @@ kit/scroll.rs::focus_frame	- The Log sample uses this wrapper around the focused
 kit/scroll.rs::indexed_sections	- Settings and Project Settings show the index of real sections.
 kit/scroll.rs::scrollbar	- The Log sample uses this scrollbar on its output.
 kit/scroll.rs::scrolling	Catalogue layout
+kit/scroll.rs::scrolling_page	- The project canvas shows its service panel beneath a bar that can scroll away.
 kit/search.rs::render	Find	self.search.render
 kit/section.rs::beside	- Legacy split adapter goes when the Canvas moves to Split.
 kit/section.rs::fields	Details table
