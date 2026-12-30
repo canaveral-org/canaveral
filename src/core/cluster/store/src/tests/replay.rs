@@ -84,11 +84,15 @@ async fn change_bounds(store: &SqliteStore) -> (Cursor, Cursor) {
 
 #[test]
 fn golden_formats_are_the_first_release_formats() {
-    assert_eq!(crate::format::SCHEMA_VERSION, SCHEMA + 49);
+    assert_eq!(crate::format::SCHEMA_VERSION, SCHEMA + 47);
     assert_eq!(crate::format::RAFT_FORMAT, RAFT);
-    assert_eq!(crate::format::SNAPSHOT_FORMAT, "CNVSNP87");
+    assert_eq!(crate::format::SNAPSHOT_FORMAT, "CNVSNP85");
     assert_eq!(crate::format::FRAME_MAGIC, b"CNVV");
-    assert_eq!(crate::format::ALPN, b"canaveral-store/75");
+    assert_eq!(crate::format::ALPN, b"canaveral-store/73");
+    assert_eq!(
+        crate::format::VM_DISPATCH_ALPN,
+        b"canaveral-store/73-vm-dispatch"
+    );
 }
 
 /// The SQLite store reaches the memory store's transcript, keeps its state
@@ -251,7 +255,8 @@ fn crc64(bytes: &[u8]) -> u64 {
 /// then `CNVSNP76` at schema 88,
 /// then `CNVSNP77` at schema 89,
 /// then `CNVSNP78` at schema 90,
-/// then `CNVSNP79` at schema 91, `CNVSNP80` at schema 92, and `CNVSNP83` at schema 95.
+/// then `CNVSNP79` at schema 91, `CNVSNP80` at schema 92,
+/// `CNVSNP83` at schema 95, and `CNVSNP84` at schema 96.
 #[tokio::test]
 async fn schema_upgrade_reseals_the_first_release_snapshot() {
     let legacy = fs::read(golden("first-release.snapshot")).unwrap();
