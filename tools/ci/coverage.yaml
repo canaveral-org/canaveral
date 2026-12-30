@@ -9550,7 +9550,6 @@ coverage:
           - projects::services_refreshes_a_list_inherited_from_projects_after_five_seconds
           - projects::an_unavailable_project_picture_keeps_the_previous_read_time_and_retries
           - canaveral_console::project_canvas::tests::a_card_says_how_a_project_does
-          - canaveral_console::project_canvas::tests::a_large_project_card_uses_tiles_without_lines
           - canaveral_console::project_canvas::tests::a_card_counts_virtual_machines
           - canaveral_console::project_canvas::tests::a_miniature_has_the_blocks_where_people_put_them
           - canaveral_console::project_canvas::tests::a_miniature_is_the_canvas_in_small

@@ -269,7 +269,7 @@ struct CanvasEdit {
 
 enum Captured {
     Service(ServiceEdit),
-    Removal(Removal),
+    Removal(Box<Removal>),
     Address(AddressLink),
     Binding(crate::project_canvas::links::BindingEdit),
 }
@@ -305,7 +305,7 @@ pub(crate) fn collect_canvas_service_edit(edit: ServiceEdit, cx: &mut App) -> bo
 pub(crate) fn collect_canvas_removal(removal: Removal, cx: &mut App) -> bool {
     let active = cx.default_global::<CanvasEdit>();
     if active.collecting {
-        active.edit = Some(Captured::Removal(removal));
+        active.edit = Some(Captured::Removal(Box::new(removal)));
         true
     } else {
         false
@@ -767,7 +767,7 @@ impl ChangeDialog {
             if let Some(edit) = captured.edit {
                 match canvas.update(cx, |canvas, cx| match edit {
                     Captured::Service(edit) => canvas.stage_service_edit(edit, cx),
-                    Captured::Removal(removal) => canvas.stage_removal(removal, cx),
+                    Captured::Removal(removal) => canvas.stage_removal(*removal, cx),
                     Captured::Address(link) => canvas.stage_address_link(link, cx),
                     Captured::Binding(binding) => canvas.stage_binding_edit(binding, cx),
                 }) {

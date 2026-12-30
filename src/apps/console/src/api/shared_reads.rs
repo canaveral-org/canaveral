@@ -1571,7 +1571,7 @@ mod tests {
                         viewer.try_again(&scene);
                     }
                 }
-            } else if now >= QUIET - 40 && now < QUIET {
+            } else if (QUIET - 40..QUIET).contains(&now) {
                 // Several failures in a row make our own wait longer.
                 fault = Some(503);
             } else if now < QUIET {
