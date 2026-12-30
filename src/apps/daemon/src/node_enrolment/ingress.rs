@@ -186,6 +186,8 @@ pub(super) async fn exchange(
 const WITHDRAWAL_JOURNAL_VERSION: u8 = 1;
 /// Certificates are fetched between refreshes, so some time always remains.
 const SHORTEST_PAUSE: Duration = Duration::from_millis(100);
+/// The pace of a machine that publishes nothing.
+const IDLE_REFRESH: Duration = Duration::from_millis(2_500);
 const WITHDRAWAL_ACK_BUDGET: Duration = Duration::from_millis(INGRESS_ACK_BUDGET_MILLIS);
 
 #[derive(Serialize, Deserialize)]
@@ -321,6 +323,25 @@ async fn drive_platform<F, Fut, P, Probe>(
     }
 }
 
+/// How long to wait for the next answer. Every answer is a write to the
+/// replicated log, so a machine that publishes nothing asks less often. That
+/// still has to renew control's five-second note that this machine can serve.
+fn pace(projection: &IngressProjection) -> Duration {
+    let refresh = Duration::from_millis(projection.limits.refresh_interval_millis());
+    let idle = projection.publications.is_empty()
+        && projection.preparations.is_empty()
+        && projection.withdrawals.is_empty()
+        && projection.hostname_challenges.is_empty()
+        && projection.hostname_http.is_empty()
+        && projection.hostname_https.is_empty()
+        && projection.hostname_upstreams.is_empty();
+    if idle {
+        refresh.max(IDLE_REFRESH)
+    } else {
+        refresh
+    }
+}
+
 async fn flush_withdrawal_acks<F, Fut>(
     file: &Path,
     journal: &mut Withdrawals,
@@ -424,6 +445,7 @@ where
                     .suspend()
                     .await
                     .map_err(|_| local("ingress forwarding reactor stopped"))?;
+                cadence = IDLE_REFRESH;
                 continue;
             }
             Err(_) => continue,
@@ -431,7 +453,7 @@ where
         let Some(mut projection) = reply.projection.map(|projection| *projection) else {
             continue;
         };
-        cadence = Duration::from_millis(projection.limits.refresh_interval_millis());
+        cadence = pace(&projection);
         if !serves_https {
             // This controller cannot give a hostname access to its replicas.
             projection.hostname_https.clear();
@@ -1029,15 +1051,13 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn ingress_refreshes_in_time_after_slow_work() {
-        const WORK: Duration = Duration::from_millis(1_500);
+    /// The times between the refreshes that a driver sends in five seconds.
+    async fn refresh_gaps(
+        work: Duration,
+        answer: impl Fn(Request) -> Result<IngressProjection, Failure>,
+    ) -> Vec<Duration> {
         let directory = tempfile::tempdir().unwrap();
-        let recipient = SubjectId {
-            installation_id: Uuid::from_u128(1),
-            node_id: Uuid::from_u128(2),
-            incarnation: 1,
-        };
+        let recipient = refreshing();
         let asked = std::sync::Mutex::new(Vec::new());
         let driving = drive_platform(
             directory.path(),
@@ -1045,47 +1065,113 @@ mod tests {
             Arc::new(TestPlatform::default()),
             || Some(Arc::new(FixedClock((Uuid::from_u128(8), 10_000_000_000)))),
             || Some(20_000),
-            |_| async {
-                tokio::time::sleep(WORK).await;
+            |_| async move {
+                tokio::time::sleep(work).await;
                 None
             },
             |request: Request| {
                 let mut asked = asked.lock().unwrap();
                 asked.push(std::time::Instant::now());
                 let revision = asked.len() as u64;
-                std::future::ready(Ok(Reply {
-                    nonce: request.nonce(),
+                let nonce = request.nonce();
+                std::future::ready(answer(request).map(|projection| Reply {
+                    nonce,
                     recipient,
                     controller: recipient.actor(),
                     certificate: None,
                     mesh_revision: Some(12),
                     projection: Some(Box::new(IngressProjection {
-                        version: INGRESS_PROJECTION_VERSION,
-                        node: recipient.actor(),
                         revision,
-                        clock: 10,
-                        certificate_clock: None,
-                        grant_deadline: 45,
-                        limits: IngressLimits::default(),
-                        preparations: Vec::new(),
-                        publications: Vec::new(),
-                        withdrawals: Vec::new(),
-                        hostname_challenges: Vec::new(),
-                        hostname_http: Vec::new(),
-                        hostname_https: Vec::new(),
-                        hostname_upstreams: Vec::new(),
+                        ..projection
                     })),
                 }))
             },
         );
         let _ = tokio::time::timeout(Duration::from_secs(5), driving).await;
         let asked = asked.into_inner().unwrap();
-        assert!(asked.len() >= 3, "{} refreshes", asked.len());
-        for pair in asked.windows(2) {
-            let gap = pair[1] - pair[0];
+        asked.windows(2).map(|pair| pair[1] - pair[0]).collect()
+    }
+
+    fn refreshing() -> SubjectId {
+        SubjectId {
+            installation_id: Uuid::from_u128(1),
+            node_id: Uuid::from_u128(2),
+            incarnation: 1,
+        }
+    }
+
+    fn publishes_nothing() -> IngressProjection {
+        IngressProjection {
+            version: INGRESS_PROJECTION_VERSION,
+            node: refreshing().actor(),
+            revision: 1,
+            clock: 10,
+            certificate_clock: None,
+            grant_deadline: 45,
+            limits: IngressLimits::default(),
+            preparations: Vec::new(),
+            publications: Vec::new(),
+            withdrawals: Vec::new(),
+            hostname_challenges: Vec::new(),
+            hostname_http: Vec::new(),
+            hostname_https: Vec::new(),
+            hostname_upstreams: Vec::new(),
+        }
+    }
+
+    fn prepares_one() -> IngressProjection {
+        IngressProjection {
+            preparations: vec![IngressPreparation {
+                listener: IngressRetirement {
+                    route: Object {
+                        id: Uuid::from_u128(4),
+                        collection: Collection::Permanent {
+                            project: ProjectScope {
+                                organisation_id: Uuid::from_u128(5),
+                                project_id: Uuid::from_u128(6),
+                            },
+                            resource_kind: PermanentKind::Route,
+                        },
+                    },
+                    generation: 1,
+                },
+                assignment_id: Uuid::from_u128(7),
+                source: "10.128.0.2".parse().unwrap(),
+                source_slice_generation: 1,
+            }],
+            ..publishes_nothing()
+        }
+    }
+
+    #[tokio::test]
+    async fn ingress_refreshes_in_time_after_slow_work() {
+        const WORK: Duration = Duration::from_millis(1_500);
+        let gaps = refresh_gaps(WORK, |_| Ok(prepares_one())).await;
+        assert!(gaps.len() >= 2, "{gaps:?}");
+        for gap in gaps {
             assert!(gap >= WORK, "{gap:?}");
             assert!(gap < WORK + Duration::from_millis(600), "{gap:?}");
         }
+    }
+
+    // Every answer to a refresh is a write to the replicated log.
+    #[tokio::test]
+    async fn ingress_asks_less_often_while_a_machine_publishes_nothing() {
+        let (idle, refused, busy) = tokio::join!(
+            refresh_gaps(Duration::ZERO, |_| Ok(publishes_nothing())),
+            refresh_gaps(Duration::ZERO, |_| Err(Failure::Api(
+                ErrorCode::IngressNodeUnavailable
+            ))),
+            refresh_gaps(Duration::ZERO, |_| Ok(prepares_one())),
+        );
+        for gaps in [idle, refused] {
+            assert_eq!(gaps.len(), 1, "{gaps:?}");
+            assert!(gaps[0] >= IDLE_REFRESH, "{gaps:?}");
+        }
+        assert!(busy.len() >= 4, "{busy:?}");
+        // The next answer has to come before control stops counting on this
+        // machine, five seconds after the last one.
+        assert!(IDLE_REFRESH * 2 <= Duration::from_secs(5));
     }
 
     #[tokio::test]
