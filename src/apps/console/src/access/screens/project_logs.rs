@@ -582,6 +582,8 @@ impl ProjectLogs {
             label: format!("{time}, {}", words::log_line(name, &line.text)),
             time,
             service: Some(name.clone()),
+            copy: None,
+            error_hint: line.error.then_some(log_words::ERROR_OUTPUT),
             source,
             text: line.text.as_ref().into(),
             matches: self.matches.highlights(&line.text),

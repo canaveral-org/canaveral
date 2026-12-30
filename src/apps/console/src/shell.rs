@@ -780,7 +780,10 @@ impl Shell {
         let service_settings = self.screens.showing_service_settings(route, cx);
         let service_owns_scroll = service_logs || service_settings;
         let low = kit::is_low(window, cx)
-            && !matches!(route, Route::Project(..) | Route::ProjectLogs(..));
+            && !matches!(
+                route,
+                Route::Project(..) | Route::ProjectLogs(..) | Route::ProjectCharts(..)
+            );
         let in_project = route.project_scope().is_some();
         // A canvas reaches the edges and moves by itself. The form keeps its
         // buttons in sight below what moves. The map and the panel beside it
@@ -897,13 +900,16 @@ impl Render for Shell {
         let narrow = self.route().project_scope().is_some() || bars::narrow_bar(window, cx);
         let small_height = kit::is_low(window, cx);
         let compact_logs = small_height && self.screens.showing_service_logs(self.route(), cx);
-        // Project settings has its own scrolling sections and index.
+        // Project settings, logs and charts keep their scrolling inside the frame.
         let low = small_height
             && !compact_logs
             && !self.screens.showing_service_settings(self.route(), cx)
             && !matches!(
                 self.route(),
-                Route::Project(..) | Route::ProjectLogs(..) | Route::ProjectCanvas(..)
+                Route::Project(..)
+                    | Route::ProjectLogs(..)
+                    | Route::ProjectCharts(..)
+                    | Route::ProjectCanvas(..)
             );
         let body = div()
             .flex()

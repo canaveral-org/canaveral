@@ -170,13 +170,13 @@ impl ProjectCharts {
                 (Measure::Received, 0),
                 (Measure::Sent, 0),
             ];
-            kit::line("service-measures", Gap::Group)
-                .children(
-                    measures
-                        .into_iter()
-                        .map(|(measure, limit)| chart(usage, measure, limit, end, cx)),
-                )
-                .into_any_element()
+            kit::chart_grid(
+                "service-measures",
+                measures
+                    .into_iter()
+                    .map(|(measure, limit)| chart(usage, measure, limit, end, cx)),
+            )
+            .into_any_element()
         };
         let details = read.map_or_else(
             || kit::quiet_line("unread-metrics", words::USE_LOADING, cx).into_any_element(),
@@ -290,6 +290,7 @@ fn chart(usage: &Usage, measure: Measure, limit: u64, end: u64, cx: &App) -> Any
             kit::quiet_line("hour-ago", chart_words::HOUR_AGO, cx),
             kit::quiet_line("axis-now", chart_words::NOW, cx),
         ),
+        None,
         cx,
     )
     .into_any_element()

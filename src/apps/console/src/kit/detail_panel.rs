@@ -343,6 +343,34 @@ pub(crate) fn version_card(
         }))
 }
 
+/// One selectable program excerpt with its copy control on the same heading.
+pub(crate) fn detail_excerpt(
+    id: ElementId,
+    name: String,
+    message: String,
+    wrote: bool,
+    light: bool,
+    labels: (&'static str, &'static str),
+    cx: &App,
+) -> impl IntoElement {
+    let mut header = line("excerpt-heading", Gap::Small)
+        .justify_between()
+        .child(super::quiet_line("of", name, cx));
+    if wrote {
+        header = header.child(super::copy_button("copy-error", message.clone(), labels.1));
+    }
+    inset_card(id, light, cx).child(header).child(if wrote {
+        super::SelectableCode {
+            id: "words",
+            name: labels.0,
+            text: message,
+        }
+        .into_any_element()
+    } else {
+        super::paragraphs("words", vec![message], cx).into_any_element()
+    })
+}
+
 /// A usual control on a tinted version card.
 pub(crate) fn version_action(
     id: impl Into<ElementId>,
@@ -467,12 +495,7 @@ pub(crate) fn detail_fold(
                     .border_color(color)
                     .child(gpui_kit::component::Icon::new(Icon::Check).size(measure::ICON_SMALL))
                     .into_any_element(),
-                _ => div()
-                    .size(measure::ICON_SMALL)
-                    .flex_none()
-                    .rounded(measure::ROUND)
-                    .bg(color)
-                    .into_any_element(),
+                _ => super::mark::mark(tone, measure::HEALTH_MARK).into_any_element(),
             };
             head.w_full()
                 .text_color(color)
@@ -499,57 +522,26 @@ pub(crate) fn detail_fold(
         .when(expanded, |fold| fold.child(content))
 }
 
-/// A full-width plot with its current value on the title line.
-pub(crate) fn detail_chart(
-    id: &'static str,
-    title: String,
-    value: String,
-    current: bool,
-    graph: AnyElement,
-    axis: (&'static str, AnyElement, &'static str),
-    cx: &App,
-) -> impl IntoElement {
-    let (start, middle, end) = axis;
-    column(id, Gap::Small)
-        .test_support()
-        .child(
-            line("chart-heading", Gap::Small)
-                .justify_between()
-                .child(super::card_title(title))
-                .child(
-                    div()
-                        .ml_auto()
-                        .font_semibold()
-                        .text_color(hsla(if current {
-                            palette(cx).ink
-                        } else {
-                            palette(cx).quiet
-                        }))
-                        .child(value),
-                ),
-        )
-        .child(graph)
-        .child(
-            line("chart-axis", Gap::Small)
-                .justify_between()
-                .text_size(measure::DETAIL)
-                .text_color(hsla(palette(cx).quiet))
-                .child(start)
-                .child(middle)
-                .child(end),
-        )
+pub(crate) enum VariableValue {
+    Text(String),
+    Code(String),
 }
 
-/// A compact label and value, with optional controls and a kind mark.
+/// The shared row for variables, secrets, and connections.
 pub(crate) fn detail_value(
     id: ElementId,
     name: String,
-    value: Option<String>,
-    mark: Option<Symbol>,
+    value: Option<VariableValue>,
+    mark: Symbol,
     action: Option<AnyElement>,
     cx: &App,
 ) -> impl IntoElement {
     let quiet = hsla(palette(cx).quiet);
+    let (value, mono) = match value {
+        Some(VariableValue::Text(value)) => (Some(value), false),
+        Some(VariableValue::Code(value)) => (Some(value), true),
+        None => (None, false),
+    };
     let spoken = value
         .as_ref()
         .map_or_else(|| name.clone(), |value| format!("{name}. {value}"));
@@ -565,22 +557,32 @@ pub(crate) fn detail_value(
         .min_h(measure::BAR_BUTTON)
         .border_b_1()
         .border_color(card::edge(cx))
-        .children(mark.map(|mark| {
+        .child(
             mark.icon()
                 .size(measure::ICON)
                 .flex_none()
-                .text_color(quiet)
-        }))
-        .child(div().flex_1().min_w_0().child(name))
-        .children(value.map(|value| {
+                .text_color(quiet),
+        )
+        .child(
             div()
+                .id("variable-name")
+                .test_support()
+                .w(measure::VARIABLE_NAME)
+                .max_w(gpui_kit::relative(0.38))
+                .flex_none()
+                .truncate()
+                .child(name),
+        )
+        .child(
+            div()
+                .id("variable-value")
+                .test_support()
+                .flex_1()
                 .min_w_0()
-                .max_w(gpui_kit::relative(0.5))
-                .text_right()
-                .font_family(super::theme::mono(cx))
                 .text_color(quiet)
-                .child(value)
-        }))
+                .when(mono, |value| value.font_family(super::theme::mono(cx)))
+                .children(value),
+        )
         .children(action)
 }
 

@@ -11,7 +11,12 @@ use gpui_kit::{
 use super::{model::text as panel, view::Reload, ServicePanel};
 use crate::{
     api::live,
-    kit::{self, detail_panel, menu::MenuEntry, Symbol},
+    kit::{
+        self,
+        detail_panel::{self, VariableValue},
+        menu::MenuEntry,
+        Symbol,
+    },
     model::{
         live::LiveState,
         secrets::{self, Used},
@@ -34,13 +39,18 @@ impl ServicePanel {
         let used = secrets::used(service, read.unwrap_or_default(), services);
         let quiet =
             |id: &'static str, text: String| kit::quiet_line(id, text, cx).into_any_element();
-        let part = |content: AnyElement| {
-            detail_panel::detail_section("secrets", words::SECTION, Vec::new(), content)
-                .into_any_element()
+        let part = |content: AnyElement, action: Option<AnyElement>| {
+            detail_panel::detail_section(
+                "secrets",
+                words::SECTION,
+                action.into_iter().collect(),
+                content,
+            )
+            .into_any_element()
         };
         if live.refused() {
             let hidden = words::hidden(used.len());
-            return (!used.is_empty()).then(|| part(quiet("hidden", hidden)));
+            return (!used.is_empty()).then(|| part(quiet("hidden", hidden), None));
         }
         let mut content = Vec::new();
         if used.is_empty() {
@@ -62,13 +72,20 @@ impl ServicePanel {
             let reload: Reload = |this, cx| this.secrets.update(cx, |live, cx| live.reload(cx));
             content.push(self.unread("secrets-unread", words::UNREAD, reload, cx));
         }
+        let mut add = None;
         if let Some(read) = read {
-            content.push(self.add(service, secrets::offers(service, read), cx));
+            if secrets::readers(service).is_empty() {
+                let several = service.spec.workload.config.containers.len() > 1;
+                content.push(quiet("full", words::full(several)));
+            } else {
+                add = Some(self.add(service, secrets::offers(service, read), cx));
+            }
         }
         Some(part(
             kit::column("secret-content", kit::Gap::Small)
                 .children(content)
                 .into_any_element(),
+            add,
         ))
     }
 
@@ -142,54 +159,55 @@ impl ServicePanel {
         detail_panel::detail_value(
             ElementId::named_usize("secret", index),
             name,
-            words::shared(used),
-            Some(Symbol::Secret),
+            words::shared(used).map(VariableValue::Text),
+            Symbol::Secret,
             menu,
             cx,
         )
         .into_any_element()
     }
 
-    /// The buttons that give the service one more, or why there are none.
+    /// The ways to give the service one more secret.
     fn add(
         &self,
         service: &ServiceResource,
         offers: Vec<(canaveral_sdk::types::Id, String)>,
         cx: &Context<Self>,
     ) -> AnyElement {
-        if secrets::readers(service).is_empty() {
-            let several = service.spec.workload.config.containers.len() > 1;
-            return kit::quiet_line("full", words::full(several), cx).into_any_element();
-        }
         let why = self.edit_refusal(service, cx);
-        let enabled = why.is_none();
-        let label = |action| why.as_deref().map(|why| panel::disabled(action, why));
-        let create = cx.listener(|this, _, window, cx| {
-            let (organisation, project, _) = this.place;
-            let service = this.service.downgrade();
-            let made: screens::secrets::Made = Box::new(move |id, name, window, cx| {
+        let entry = |label: &str| MenuEntry {
+            label: label.into(),
+            unavailable: why.clone(),
+            danger: false,
+        };
+        let (organisation, project, _) = self.place;
+        let service = self.service.downgrade();
+        let create: kit::OnSelect = Rc::new({
+            let service = service.clone();
+            move |window, cx| {
+                let service = service.clone();
+                let made: screens::secrets::Made = Box::new(move |id, name, window, cx| {
+                    let _ = service.update(cx, |service, cx| {
+                        service.give_new_secret((id, name), window, cx);
+                    });
+                });
+                screens::secrets::create((organisation, project), made, window, cx);
+            }
+        });
+        let mut entries = vec![(entry(words::NEW), create)];
+        if !offers.is_empty() {
+            let give: kit::OnSelect = Rc::new(move |window, cx| {
                 let _ = service.update(cx, |service, cx| {
-                    service.give_new_secret((id, name), window, cx);
+                    service.give_secret(offers.clone(), window, cx)
                 });
             });
-            screens::secrets::create((organisation, project), made, window, cx);
-        });
-        let mut actions =
-            vec![
-                kit::action("new-secret", words::NEW, label(words::NEW), enabled, create)
-                    .into_any_element(),
-            ];
-        if !offers.is_empty() {
-            let give = cx.listener(move |this, _, window, cx| {
-                let offers = offers.clone();
-                this.service
-                    .update(cx, |service, cx| service.give_secret(offers, window, cx));
-            });
-            actions.push(
-                kit::action("use-secret", words::USE, label(words::USE), enabled, give)
-                    .into_any_element(),
-            );
+            entries.push((entry(words::USE), give));
         }
-        kit::row("add-secret", actions).into_any_element()
+        let name = why.as_ref().map_or_else(
+            || "Add a secret".into(),
+            |why| panel::disabled("Add a secret", why),
+        );
+        kit::menu::labelled_menu("add-secret", "Add", name, why.is_none(), entries)
+            .into_any_element()
     }
 }

@@ -9552,6 +9552,7 @@ coverage:
           - service_panel::logs::logs_of_one_copy_say_nothing_about_another
           - service_panel::logs::another_service_starts_in_overview_and_cannot_show_a_late_answer
           - canaveral_console::service_panel::log_view::tests::a_step_in_a_log_ends_where_a_line_starts
+          - canaveral_console::kit::log_view::tests::a_wrapped_log_message_keeps_its_left_edge
           - canaveral_console::service_panel::log_view::tests::a_step_never_skips_a_part_of_a_long_line
           - canaveral_console::service_panel::model::logs::tests::logs_merge_across_pages_without_reordering_a_copy
           - canaveral_console::service_panel::model::logs::tests::a_copy_that_disappears_leaves_its_lines_from_before
@@ -16672,7 +16673,7 @@ coverage:
           - service_panel::deployments::the_keyboard_can_reach_all_tabs_at_twice_the_text_size
           - canaveral_console::service_panel::model::deployments::tests::a_missing_volume_excludes_an_earlier_deployment
           - service_panel::deployments::rollback_refusals_are_explained_in_the_confirmation
-          - service_panel::deployments::trouble_precedes_the_address_and_has_only_reported_steps
+          - service_panel::deployments::trouble_is_open_in_the_active_deployment_after_addresses
           - canaveral_console::service_panel::model::deployments::tests::only_observations_of_the_current_deployment_supply_steps
           - canaveral_console::service_panel::model::deployments::tests::only_older_generations_are_listed_newest_first
       - job: core/foundation

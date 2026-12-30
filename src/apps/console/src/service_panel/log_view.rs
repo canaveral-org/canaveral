@@ -530,7 +530,13 @@ impl LogView {
                     label,
                     time: log_view::clock(row.millis, &self.zone),
                     service: None,
-                    source: header.into_iter().skip(1).collect(),
+                    copy: copies.then(|| key.1.saturating_add(1)),
+                    error_hint: line.error.then_some(words::ERROR_OUTPUT),
+                    source: containers
+                        .then(|| line.container.to_string())
+                        .into_iter()
+                        .chain(before.then(|| words::BEFORE.into()))
+                        .collect(),
                     text: line.text.as_ref().into(),
                     matches: self.applied.highlights(&line.text),
                     error: line.error,
@@ -639,11 +645,7 @@ impl Render for LogView {
         self.reader.update(cx, |reader, cx| reader.seen(cx));
         let copies = self.copies(cx);
         let containers = self.containers(cx);
-        // A selected source is itself still a choice if the service changed.
-        let layouts = (
-            copies.len() > 1 && self.filter.copy.is_none(),
-            containers.len() > 1 || self.filter.container.is_some(),
-        );
+        let layouts = (copies.len() > 1, containers.len() > 1);
         let size = kit::text_size::percent(cx);
         if self.layout_sources != layouts || self.size != size {
             self.list.remeasure();

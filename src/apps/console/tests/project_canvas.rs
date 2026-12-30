@@ -1844,7 +1844,7 @@ async fn a_stack_service_cannot_roll_back_and_disabled_actions_say_why(cx: &mut 
         })
         .unwrap();
     };
-    disabled(cx, rollback.clone(), "stack");
+    disabled(cx, rollback.clone(), "manages the service");
     common::click_far(cx, window, rollback);
     assert!(!common::dialog_open(cx, window));
 
@@ -1852,7 +1852,7 @@ async fn a_stack_service_cannot_roll_back_and_disabled_actions_say_why(cx: &mut 
         "getServiceLogs",
         FakeResponse::new(200, common::sample_logs()),
     );
-    assert!(common::panel_disabled_reasons(cx, window, &["stack"]) >= 10);
+    assert!(common::panel_disabled_reasons(cx, window, &["stack", "manages the service"]) >= 10);
     disabled(cx, "new-volume".into(), "stack");
     disabled(cx, "use-volume".into(), "stack");
 }

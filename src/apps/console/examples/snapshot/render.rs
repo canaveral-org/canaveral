@@ -361,7 +361,16 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
         .steps
         .iter()
         .any(|step| matches!(step, Step::LongPanelWords));
+    let broken_reference = reference && matches!(snapshot.service, FakeService::Broken);
     let mut shop = shop::Shop::new(if reference { 8 } else { snapshot.blocks });
+    if broken_reference {
+        let output = fixture::broken_service_output();
+        let web = &mut shop.services[0];
+        for field in ["observed", "replicaSteps", "replicaOutput"] {
+            web[field] = output[field].clone();
+        }
+        web["spec"]["workload"]["config"]["replicas"] = 1.into();
+    }
     if reference && opens("Variables") {
         shop = shop.with_secrets().with_databases();
         shop.secrets[0]["name"] = "SESSION_KEY".into();
@@ -565,10 +574,11 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             ),
         );
     }
-    if snapshot
-        .steps
-        .iter()
-        .any(|step| matches!(step, Step::Click(name) if name == "Variables"))
+    if !reference
+        && snapshot
+            .steps
+            .iter()
+            .any(|step| matches!(step, Step::Click(name) if name == "Variables"))
     {
         fixture.answer_databases();
     }
@@ -642,7 +652,6 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
                         );
                     }
                     if reference {
-                        shop.answer_lists(&fixture);
                         fixture.answer_no_choice();
                     } else {
                         shop.answer_panel(&fixture, 0);
@@ -690,14 +699,12 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             if snapshot.route == Route::Databases {
                 fixture.answer_databases();
             }
-            if !creates {
+            if !creates && !reference {
                 fixture.answer_services();
-                if !reference {
-                    for answer in answers() {
-                        fixture
-                            .api
-                            .reply("getService", FakeResponse::new(200, answer));
-                    }
+                for answer in answers() {
+                    fixture
+                        .api
+                        .reply("getService", FakeResponse::new(200, answer));
                 }
                 let volumes = match snapshot.service {
                     FakeService::Filling => fixture::filling_volumes(96 << 20, 2),
@@ -715,8 +722,10 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
                     .api
                     .reply("getHostname", FakeResponse::new(200, fixture::hostname()));
             }
-            let secrets = FakeResponse::new(200, fixture::secrets(1));
-            fixture.api.reply("listSecrets", secrets);
+            if !reference {
+                let secrets = FakeResponse::new(200, fixture::secrets(1));
+                fixture.api.reply("listSecrets", secrets);
+            }
             if matches!(
                 snapshot.route,
                 Route::NewService(..) | Route::ProjectCanvas(..)
@@ -743,7 +752,7 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             fixture.answer_vms();
             fixture.answer_queue(true);
             fixture.answer_routes();
-            if !creates {
+            if !creates && !reference {
                 fixture.answer_databases();
             }
             fixture.api.reply(
@@ -973,7 +982,9 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
                 assert!(window.try_find("canvas-changes").is_some());
                 let web = view.read(cx).selection().next().unwrap();
                 view.update(cx, |view, cx| {
-                    view.update(cx, |canvas| *canvas = canvas_reference::graph(web));
+                    view.update(cx, |canvas| {
+                        *canvas = canvas_reference::graph(web, broken_reference)
+                    });
                     view.zoom_to(1., cx);
                 });
                 window.render_frame(cx);

@@ -92,7 +92,6 @@ kit/detail_panel.rs::inset_card	- The service panel uses the inset card in its S
 kit/detail_panel.rs::detail_log	- The Logs tab shows this viewport in the panel snapshots.
 kit/detail_panel.rs::detail_choice	- The Settings tab uses this face for service settings.
 kit/detail_panel.rs::active_tab	- The service panel uses the active tab container in its snapshots.
-kit/detail_panel.rs::detail_chart	- The Metrics tab draws this chart in the panel snapshots.
 kit/detail_panel.rs::detail_value	- The Variables tab draws this row in the panel snapshots.
 kit/detail_panel.rs::detail_section	- The Variables tab draws these sections in the panel snapshots.
 kit/detail_panel.rs::detail_card_list	- The Settings tab draws this boxed list in the panel snapshots.
@@ -181,6 +180,9 @@ kit/section.rs::title	Heading
 kit/section.rs::wide_section	Section
 kit/tile.rs::square	- The Icon sample uses this square inside an app tile.
 kit/tile.rs::tile	Icon
-kit/timeline.rs::limit_mark	- The Service Charts screen shows this dashed limit beside its label.
 kit/timeline.rs::timeline	Chart
 kit/setting_row.rs::setting_rows	Setting rows
+kit/charts.rs::chart_grid	- The Metrics tab wraps these shared chart pairs in its snapshots.
+kit/detail_panel.rs::detail_excerpt	- The trouble snapshot shows the error excerpt in the active deployment.
+kit/menu.rs::labelled_menu	- The Variables tab shows the Add menu for secrets.
+kit/timeline.rs::compact_timeline	- Panel Metrics shows the baseline for zero network traffic.

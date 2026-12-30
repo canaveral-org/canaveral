@@ -192,6 +192,8 @@ impl Parts {
             }
             Part::Log => {
                 let output = || kit::log_view::Line {
+                    copy: Some(1),
+                    error_hint: None,
                     id: "output".into(),
                     label: "12:02:24, web, Connection released".into(),
                     time: "12:02:24".into(),
@@ -799,6 +801,7 @@ impl Parts {
                         cx,
                     ),
                     (detail("first", "An hour ago"), detail("last", "Now")),
+                    None,
                     cx,
                 ));
                 group = group

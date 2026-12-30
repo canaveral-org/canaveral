@@ -506,7 +506,7 @@ fn reviewed_service_pictures() {
             (700, 740),
             FakeService::Single,
             false,
-            vec![focus(&words::rollback_label(2, None)), press("enter")],
+            vec![focus(&words::rollback_label(2)), press("enter")],
         ),
         (
             "managed-settings",

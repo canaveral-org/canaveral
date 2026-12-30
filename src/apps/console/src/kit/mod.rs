@@ -91,6 +91,7 @@ pub(crate) use cards::{
     card_text, columns, details, disclosure, facts, large_cards, named_technical, overview, person,
     quiet_name, side_panel_of, small_cards, spoken, technical_in, uneven_cards,
 };
+pub(crate) use charts::chart_grid;
 pub use charts::{chart, copies, meter, ring, sparkline};
 pub(crate) use charts::{counted, joined, waiting_for_chart};
 pub use gpui_kit::component::IconName as Icon;

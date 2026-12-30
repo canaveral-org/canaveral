@@ -109,7 +109,10 @@ pub fn index<const N: usize>(
             .relative()
             .pl(measure::SM)
             .pr(measure::XS)
-            .py(measure::INDEX_INSET)
+            .flex()
+            .items_center()
+            .min_h(measure::BAR_BUTTON)
+            .line_height(measure::SETTING_LINE)
             .text_color(hsla(if index == selected {
                 palette.ink
             } else {
@@ -263,8 +266,8 @@ pub(crate) fn detail_setting(
     index: usize,
     title: Option<&'static str>,
     focus: &FocusHandle,
+    action: Option<AnyElement>,
     section: AnyElement,
-    cx: &App,
 ) -> impl IntoElement {
     div()
         .id(("setting", index))
@@ -273,26 +276,31 @@ pub(crate) fn detail_setting(
         .flex_col()
         .flex_none()
         .gap(measure::SM)
-        .when(index > 0, |section| {
-            section
-                .border_t_1()
-                .border_color(super::card::edge(cx))
-                .pt(measure::LG)
-        })
         .child(
             div()
-                .id("setting-title")
-                .test_support()
-                .track_focus(focus)
-                .when_some(title, |heading, title| {
-                    heading
-                        .role(Role::Heading)
-                        .aria_level(3)
-                        .aria_label(title)
-                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                        .child(title)
+                .flex()
+                .items_center()
+                .justify_between()
+                .when(title.is_some(), |heading| {
+                    heading.min_h(measure::BAR_BUTTON)
                 })
-                .a11y_disabled(false),
+                .child(
+                    div()
+                        .id("setting-title")
+                        .test_support()
+                        .track_focus(focus)
+                        .when_some(title, |heading, title| {
+                            heading
+                                .role(Role::Heading)
+                                .aria_level(3)
+                                .aria_label(title)
+                                .line_height(measure::SETTING_LINE)
+                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                .child(title)
+                        })
+                        .a11y_disabled(false),
+                )
+                .children(action),
         )
         .child(section)
 }

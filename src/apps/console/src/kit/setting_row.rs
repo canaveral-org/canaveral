@@ -1,8 +1,9 @@
 //! A setting's name, value and optional change, in the order they are read.
 
 use gpui_kit::{
-    div, AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
-    Role, SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
+    base::ElementExt as _, div, AnyElement, App, ElementId, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, TestSupportExt as _, Window,
 };
 
 use super::{look::hsla, measure, palette, OnSelect};
@@ -12,6 +13,7 @@ pub struct SettingRow {
     name: SharedString,
     spoken: SharedString,
     value: AnyElement,
+    plain_text: Option<SharedString>,
     note: Option<SharedString>,
     action: Option<(ElementId, &'static str, OnSelect)>,
 }
@@ -24,9 +26,14 @@ impl SettingRow {
     ) -> Self {
         let name = name.into();
         let value = value.into();
-        let spoken = format!("{name}, {value}");
-        let mut row = Self::with_value(id, name, value);
-        row.spoken = spoken.into();
+        let spoken = if name.is_empty() {
+            value.clone()
+        } else {
+            format!("{name}, {value}").into()
+        };
+        let mut row = Self::with_value(id, name, value.clone());
+        row.spoken = spoken;
+        row.plain_text = Some(value);
         row
     }
 
@@ -42,6 +49,7 @@ impl SettingRow {
             spoken: name.clone(),
             name,
             value: value.into_any_element(),
+            plain_text: None,
             note: None,
             action: None,
         }
@@ -67,11 +75,44 @@ impl SettingRow {
         self
     }
 
-    fn render(self, ruled: bool, cx: &App) -> impl IntoElement {
+    fn render(self, ruled: bool, width: Pixels, window: &Window, cx: &App) -> impl IntoElement {
         let palette = palette(cx);
         let edge = hsla(palette.edge);
         let ink = hsla(palette.ink);
         let hover = hsla(palette.hover);
+        let rem = measure::rem_size(cx);
+        let at = |size: gpui_kit::Rems| size.to_pixels(rem);
+        let name_width = if width > at(measure::SETTING_WRAP) {
+            at(measure::SETTING_NAME_WIDE)
+        } else {
+            at(measure::SETTING_NAME)
+        };
+        let measure_text = |text: &SharedString| {
+            let style = window.text_style();
+            window
+                .text_system()
+                .shape_line(
+                    text.clone(),
+                    at(measure::BODY),
+                    &[style.to_run(text.len())],
+                    None,
+                )
+                .width
+        };
+        let action_width = self
+            .action
+            .as_ref()
+            .map_or(measure::ORIGIN, |(_, label, _)| {
+                measure_text(&SharedString::from(*label)) + at(measure::XL)
+            });
+        let named = !self.name.is_empty();
+        let stacked = named
+            && (width < at(measure::SETTING_MIN)
+                || measure_text(&self.name) > name_width - at(measure::LG)
+                || self
+                    .plain_text
+                    .as_ref()
+                    .is_some_and(|text| measure_text(text) > width - name_width - action_width));
         let action = self.action.map(|(id, label, invoke)| {
             let surface = div()
                 .text_size(measure::BODY)
@@ -118,23 +159,26 @@ impl SettingRow {
                     .h(measure::EDGE)
                     .bg(edge)
             }))
-            .child(
+            .children(named.then(|| {
                 div()
                     .id("setting-name")
                     .test_support()
                     .flex_none()
                     .min_w_0()
-                    .w(measure::SETTING_NAME)
+                    .w(if stacked { width } else { name_width })
                     .max_w_full()
                     .pr(measure::LG)
-                    .child(self.name),
-            )
+                    .child(self.name)
+            }))
             .child(
-                // At a width below 480 points this group takes a second line.
                 div()
                     .flex()
                     .flex_grow(1.)
-                    .flex_basis(measure::SETTING_CONTENT)
+                    .flex_basis(if stacked || !named {
+                        width
+                    } else {
+                        width - name_width
+                    })
                     .max_w_full()
                     .min_w_0()
                     .items_start()
@@ -164,22 +208,54 @@ pub fn setting_rows(
     id: impl Into<ElementId>,
     name: impl Into<SharedString>,
     rows: Vec<SettingRow>,
-    cx: &App,
+    _: &App,
 ) -> impl IntoElement {
-    div()
-        .id(id)
-        .test_support()
-        .role(Role::Table)
-        .aria_label(name)
-        .flex()
-        .flex_col()
-        .w_full()
-        .max_w(measure::SETTING_ROWS)
-        .children(
-            rows.into_iter()
-                .enumerate()
-                .map(|(index, row)| row.render(index > 0, cx)),
-        )
+    SettingRows {
+        id: id.into(),
+        name: name.into(),
+        rows,
+    }
+}
+
+#[derive(IntoElement)]
+struct SettingRows {
+    id: ElementId,
+    name: SharedString,
+    rows: Vec<SettingRow>,
+}
+
+impl RenderOnce for SettingRows {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let initial = window
+            .viewport_size()
+            .width
+            .min(measure::SETTING_ROWS.to_pixels(window.rem_size()));
+        let measured = window.use_keyed_state(self.id.clone(), cx, move |_, _| initial);
+        let width = *measured.read(cx);
+        div()
+            .id(self.id)
+            .test_support()
+            .role(Role::Table)
+            .aria_label(self.name)
+            .flex()
+            .flex_col()
+            .w_full()
+            .max_w(measure::SETTING_ROWS)
+            .children(
+                self.rows
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, row)| row.render(index > 0, width, window, cx)),
+            )
+            .on_prepaint(move |bounds, window, cx| {
+                if bounds.size.width != *measured.read(cx) {
+                    window.defer(cx, move |window, cx| {
+                        measured.update(cx, |width, _| *width = bounds.size.width);
+                        window.refresh();
+                    });
+                }
+            })
+    }
 }
 
 #[cfg(test)]
@@ -224,8 +300,17 @@ mod tests {
         for percent in [100, 200] {
             cx.update(|cx| crate::kit::text_size::set(percent, cx));
             let scale = f32::from(percent) / 100.;
-            for (width, inline) in [(1000., true), (528., true), (527., false)] {
+            for (width, offset) in [
+                (1000., 200.),
+                (529., 200.),
+                (528., 120.),
+                (328., 120.),
+                (327., 0.),
+            ] {
                 visual.simulate_resize(size(px(width * scale), px(480. * scale)));
+                cx.update_window(window, |_, window, cx| window.render_frame(cx))
+                    .unwrap();
+                cx.run_until_parked();
                 cx.update_window(window, |_, window, cx| {
                     window.render_frame(cx);
                     let row = window.find("disk").bounds();
@@ -239,9 +324,9 @@ mod tests {
                     assert_eq!(name.size.height, value.size.height);
                     assert_eq!(value.size.height, change.size.height);
                     assert_eq!(row.size.width, px((width - 48.).min(720.) * scale));
-                    if inline {
+                    if offset > 0. {
                         assert_eq!(name.top(), value.top());
-                        assert_eq!(value.left() - name.left(), px(200. * scale));
+                        assert_eq!(value.left() - name.left(), px(offset * scale));
                     } else {
                         assert_eq!(name.left(), value.left());
                         assert!(name.bottom() <= value.top());

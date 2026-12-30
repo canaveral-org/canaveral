@@ -248,7 +248,6 @@ pub const HISTORY_LOADING: &str = "Reading earlier versions…";
 pub const HISTORY_EMPTY: &str = "There are no earlier versions.";
 pub const IMAGE_UNKNOWN: &str = "Image not known";
 pub const VIEW_LOGS: &str = "View logs";
-pub const VIEW_TROUBLE_LOGS: &str = "View logs for copies in trouble";
 pub const LOGS_UNAVAILABLE: &str = "Logs cannot be read right now.";
 pub const ROLLBACK: &str = "Go back to this";
 pub const ROLLBACK_TITLE: &str = "Go back to this version";
@@ -329,6 +328,7 @@ pub const VARIABLES_TEXT: &str = "View as text";
 pub const VARIABLES_TABLE: &str = "View as rows";
 pub const VARIABLES_COPY: &str = "Copy variables as text";
 pub const DATABASE_NONE: &str = "There are no connected databases.";
+pub const DATABASE_VARIABLES_UNKNOWN: &str = "Variable names not reported";
 pub const DATABASE_LOADING: &str = "Reading connected databases…";
 pub const SECRET_UNREAD: &str = "A secret’s name could not be read.";
 pub const DATABASE_UNREAD: &str = "The connected databases could not be read.";
@@ -355,17 +355,12 @@ pub fn image(image: &canaveral_sdk::types::ServiceImage) -> String {
     }
 }
 
-pub fn stopped_at(copy: u64, exits: u64, machine: Option<&str>) -> String {
+pub fn stopped_at(copy: u64, machine: Option<&str>) -> String {
     let copy = words::error_of(&[copy]);
-    let count = match exits {
-        0 => "stopped".into(),
-        1 => "stopped once".into(),
-        exits => format!("stopped {exits} times"),
-    };
     let machine = machine
         .map(|name| format!(" on {name}"))
         .unwrap_or_default();
-    format!("{copy} {count}{machine}.")
+    format!("{copy} stopped{machine}.")
 }
 
 pub fn deployment_saved(
@@ -446,13 +441,10 @@ pub fn step(step: &super::deployments::Step) -> String {
     }
 }
 
-pub fn rollback_managed(manager: String) -> String {
-    format!("{manager} manages this service. Change it there.")
-}
+pub const ROLLBACK_MANAGED: &str = "Change this with what manages the service.";
 
-pub fn rollback_label(generation: u64, why: Option<&str>) -> String {
-    let label = format!("{ROLLBACK}: {}", version(generation));
-    why.map_or_else(|| label.clone(), |why| format!("{label}. {why}"))
+pub fn rollback_label(generation: u64) -> String {
+    format!("{ROLLBACK}: {}", version(generation))
 }
 
 pub fn text_comment(text: &str) -> String {

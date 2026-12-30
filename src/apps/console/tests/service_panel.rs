@@ -927,10 +927,11 @@ async fn a_new_secret_is_given_to_the_service_and_never_shown(cx: &mut TestAppCo
     let none = FakeResponse::new(200, none);
     let window = with_secrets(cx, &fixture, service.clone(), none).await;
     let tree = said(cx, window);
-    expect(&tree, &[secret_words::NONE, secret_words::NEW]);
-    assert!(!tree.contains(secret_words::USE), "{tree}");
+    expect(&tree, &[secret_words::NONE, "Add a secret"]);
 
-    common::click_far(cx, window, "new-secret");
+    common::click_far(cx, window, "add-secret");
+    assert!(!said(cx, window).contains(secret_words::USE));
+    common::choose_menu_item(cx, window, secret_words::NEW);
     typed(cx, window, "database-password");
     press(cx, window, &["enter"]);
     expect(&said(cx, window), &[&errors::SECRET_VALUE_MISSING.what]);
@@ -1080,7 +1081,8 @@ async fn a_secret_of_the_project_is_given_and_taken_away(cx: &mut TestAppContext
     let service = common::healthy_service();
     let secrets = FakeResponse::new(200, common::secrets(3));
     let window = with_secrets(cx, &fixture, service.clone(), secrets).await;
-    common::click_far(cx, window, "use-secret");
+    common::click_far(cx, window, "add-secret");
+    common::choose_menu_item(cx, window, secret_words::USE);
     expect(&said(cx, window), &["database-password", "mail-key"]);
     click(cx, window, "submit");
     expect(&said(cx, window), &[&errors::SECRET_MISSING.what]);

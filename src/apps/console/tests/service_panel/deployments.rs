@@ -132,7 +132,7 @@ async fn rollback_refusals_are_explained_in_the_confirmation(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
-async fn trouble_precedes_the_address_and_has_only_reported_steps(cx: &mut TestAppContext) {
+async fn trouble_is_open_in_the_active_deployment_after_addresses(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, _) = beside(cx, &fixture, common::broken_service_output()).await;
     let tree = said(cx, window);
@@ -140,9 +140,12 @@ async fn trouble_precedes_the_address_and_has_only_reported_steps(cx: &mut TestA
         tree.find(what)
             .unwrap_or_else(|| panic!("missing {what}: {tree}"))
     };
+    assert!(at(words::ADDRESSES) < at(words::VIEW_LOGS), "{tree}");
+    assert!(at(words::VIEW_LOGS) < at(words::PLACED), "{tree}");
     assert!(at(words::PLACED) < at("connection refused"), "{tree}");
-    assert!(at("connection refused") < at(words::VIEW_LOGS), "{tree}");
-    assert!(at(words::VIEW_LOGS) < at(words::ADDRESSES), "{tree}");
+    assert_eq!(tree.matches(words::VIEW_LOGS).count(), 1, "{tree}");
+    assert!(tree.contains("Keeps stopping"), "{tree}");
+    assert!(!tree.contains("Copy 1: broken"), "{tree}");
     assert!(!tree.contains(words::HEALTH_PASSED), "{tree}");
 }
 
@@ -450,7 +453,7 @@ async fn losing_the_role_while_the_dialog_is_open_prevents_rollback(cx: &mut Tes
                 })
             })
             .collect::<Vec<_>>();
-        assert_eq!(changes.len(), 2);
+        assert_eq!(changes.len(), 1);
         assert!(changes.iter().all(|button| button.disabled() == Some(true)));
     })
     .unwrap();

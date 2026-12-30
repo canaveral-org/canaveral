@@ -5,7 +5,7 @@
 use gpui_kit::{
     div, point, AnyElement, App, Bounds, Div, ElementId, Hsla, InteractiveElement as _,
     IntoElement, ParentElement as _, PathBuilder, Pixels, Point, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
 };
 
 use super::look::{hsla, kind_color, palette, Symbol};
@@ -19,10 +19,17 @@ use crate::model::{
 pub(crate) fn waiting_for_chart(count: usize, details: AnyElement) -> Div {
     div()
         .relative()
-        .child(
-            super::line("chart-space", Gap::Group)
-                .children((0..count).map(|_| chart_cell("chart-space-cell"))),
-        )
+        .child(chart_grid(
+            "chart-space",
+            (0..count).map(|_| {
+                chart_cell("chart-space-cell")
+                    .p(measure::MD)
+                    .border_1()
+                    .border_color(gpui_kit::transparent_black())
+                    .child(div().h(measure::CHART_HEIGHT))
+                    .into_any_element()
+            }),
+        ))
         .child(div().absolute().top_0().left_0().right_0().child(details))
 }
 
@@ -30,7 +37,25 @@ fn chart_cell(id: &'static str) -> gpui_kit::Stateful<Div> {
     super::column(id, Gap::Small)
         .flex_1()
         .flex_basis(measure::CHART_WIDTH)
-        .h(measure::CHART_HEIGHT)
+        .max_w_full()
+}
+
+/// Two plots fit together when each has enough space to be read.
+pub(crate) fn chart_grid(
+    id: &'static str,
+    charts: impl IntoIterator<Item = AnyElement>,
+) -> impl IntoElement {
+    let mut charts = charts.into_iter();
+    let rows = std::iter::from_fn(move || {
+        let first = charts.next()?;
+        Some(
+            super::line("chart-pair", Gap::Small)
+                .items_start()
+                .child(first)
+                .children(charts.next()),
+        )
+    });
+    super::column(id, Gap::Small).children(rows)
 }
 
 /// A chart and its scale. Every chart reserves the same room above the plot,
@@ -41,9 +66,16 @@ pub fn chart(
     value: String,
     plot: impl IntoElement,
     scale: (impl IntoElement, impl IntoElement),
+    status: Option<AnyElement>,
     cx: &App,
 ) -> impl IntoElement {
     chart_cell(id)
+        .test_support()
+        .p(measure::MD)
+        .rounded(measure::CARD_CORNER)
+        .border_1()
+        .border_color(super::card::edge(cx))
+        .bg(hsla(palette(cx).raised))
         .child(
             super::column("chart-caption", Gap::None)
                 .child(
@@ -62,6 +94,7 @@ pub fn chart(
                         .child(value),
                 ),
         )
+        .children(status)
         .child(plot)
         .child(
             super::line("chart-scale", Gap::Small)

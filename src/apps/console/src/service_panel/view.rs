@@ -182,12 +182,12 @@ impl ServicePanel {
             });
             kit::column(("copy-metrics", replica as usize), kit::Gap::Related)
                 .child(kit::card_title(list_words::error_of(&[replica])))
-                .child(kit::column("copy-charts", kit::Gap::Sections).children(charts))
+                .child(kit::chart_grid("copy-charts", charts))
         });
         kit::column("usage", kit::Gap::Sections)
             .role(Role::Group)
             .aria_label(words::USE)
-            .child(kit::column("service-charts", kit::Gap::Sections).children(charts))
+            .child(kit::chart_grid("service-charts", charts))
             .children(old.map(|wording| quiet(0, words::no_newer(&wording.what))))
             .children(copies)
             .children(messages)
@@ -253,26 +253,21 @@ impl ServicePanel {
         };
         let limit = (limit > 0).then_some(limit as f32 / top);
         let color = if close { hue::full(cx) } else { color };
-        // What the dashed line is, or that the use is close to it.
-        let mark = if close {
+        let close = close.then(|| {
             kit::status("close", Tone::Warning, words::CLOSE_TO_LIMIT, cx).into_any_element()
-        } else {
-            kit::line("limit-key", kit::Gap::Small)
-                .when(limit.is_some(), |this| {
-                    this.child(kit::timeline::limit_mark(cx))
-                        .child(words::LIMIT)
-                })
-                .into_any_element()
-        };
-        let axis = (words::HOUR_AGO, mark, words::NOW);
-        let graph = kit::timeline::timeline("chart", name, lines.collect(), limit, color, cx);
-        detail_panel::detail_chart(
+        });
+        let graph =
+            kit::timeline::compact_timeline("chart", name, lines.collect(), limit, color, cx);
+        kit::chart(
             id,
             title,
             value,
-            current,
-            graph.into_any_element(),
-            axis,
+            graph,
+            (
+                kit::quiet_line("hour-ago", words::HOUR_AGO, cx),
+                kit::quiet_line("axis-now", words::NOW, cx),
+            ),
+            close,
             cx,
         )
         .into_any_element()
@@ -370,34 +365,31 @@ impl ServicePanel {
             },
             move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
             |_| {
-                let notes =
-                    errors.iter().enumerate().map(|(index, (error, copies))| {
-                        let wrote = matches!(error, services::LastError::Wrote(_));
-                        let message = list_words::last_error(error);
-                        self.surface(("error", index), cx)
-                            .child(kit::quiet_line("of", list_words::error_of(copies), cx))
-                            .child(if wrote {
-                                kit::SelectableCode {
-                                    id: "words",
-                                    name: list_words::LAST_ERROR_SECTION,
-                                    text: message.clone(),
-                                }
-                                .into_any_element()
-                            } else {
-                                said("words", message.clone()).into_any_element()
-                            })
-                            .children(wrote.then(|| {
-                                kit::copy_button("copy-error", message, words::COPY_ERROR)
-                            }))
-                    });
+                let notes = errors.iter().enumerate().map(|(index, (error, copies))| {
+                    let wrote = matches!(error, services::LastError::Wrote(_));
+                    let message = list_words::last_error(error);
+                    detail_panel::detail_excerpt(
+                        ("error", index).into(),
+                        list_words::error_of(copies),
+                        message,
+                        wrote,
+                        self.beside.is_some(),
+                        (list_words::LAST_ERROR_SECTION, words::COPY_ERROR),
+                        cx,
+                    )
+                });
                 kit::column("last-errors", kit::Gap::Small)
                     .children(notes)
                     .into_any_element()
             },
             cx,
         );
-        let title = list_words::LAST_ERROR_SECTION;
-        Some(kit::wide_section("last-error", title, content, cx).into_any_element())
+        Some(
+            kit::column("last-error", kit::Gap::Small)
+                .child(kit::card_title(list_words::LAST_ERROR_SECTION))
+                .child(content)
+                .into_any_element(),
+        )
     }
 
     /// Something that could not be read, with Try again.
@@ -700,18 +692,26 @@ impl ServicePanel {
         )
     }
 
-    fn actions(&self, service: &ServiceResource, cx: &Context<Self>) -> AnyElement {
-        let management = self.managed_on_canvas(service);
-        let toggle: Act = |this, window, cx| {
-            this.changing = !this.changing;
-            this.change_button = window.focused(cx);
-            cx.notify();
-        };
-        let actions = vec![self.edit_action("change", words::CHANGE, service, toggle, cx)];
-        kit::column("settings-management", kit::Gap::Small)
-            .children(management.map(|why| kit::paragraphs("managed-reason", vec![why], cx)))
-            .child(kit::row("actions", actions))
-            .into_any_element()
+    fn setting_change(
+        &self,
+        id: impl Into<ElementId>,
+        name: &'static str,
+        service: &ServiceResource,
+        change: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let why = self.edit_refusal(service, cx);
+        kit::button_of(
+            id,
+            words::CHANGE,
+            kit::ButtonKind::Quiet,
+            why.as_deref()
+                .map_or(kit::ButtonState::Ready, kit::ButtonState::Off),
+            cx.listener(move |this, _, window, cx| change(this, window, cx)),
+        )
+        .named(Some(name.into()))
+        .quiet_text(cx)
+        .into_any_element()
     }
 
     fn run_actions(&self, service: &ServiceResource, cx: &Context<Self>) -> AnyElement {
@@ -854,23 +854,21 @@ impl ServicePanel {
         cx: &App,
     ) -> Option<AnyElement> {
         let text = list_words::other_conditions(service, copies)?;
-        let text = kit::paragraphs("text", vec![text], cx);
-        let card = self.surface("conditions", cx).child(text);
-        Some(card.into_any_element())
+        Some(kit::paragraphs("conditions", vec![text], cx).into_any_element())
     }
 
     /// The name, standing and controls share the panel's heading.
     pub(super) fn head(
         &self,
-        known: Option<&ServiceResource>,
+        known: Option<(&ServiceResource, &[Copy])>,
         low: bool,
         cx: &Context<Self>,
     ) -> AnyElement {
         let compact = low && kit::text_size::percent(cx) > 100;
-        let title =
-            known.map(|service| (Kind::Service, SharedString::from(service.spec.name.clone())));
-        let standing = known.map(|service| {
-            let (tone, state, _) = list_words::standing(service);
+        let title = known
+            .map(|(service, _)| (Kind::Service, SharedString::from(service.spec.name.clone())));
+        let standing = known.map(|(service, copies)| {
+            let (tone, state, _) = list_words::standing_with(service, copies.to_vec());
             if compact && self.tab == Tab::Logs {
                 kit::announcement("service-standing", state).into_any_element()
             } else {
@@ -984,8 +982,7 @@ impl ServicePanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let trouble = self.trouble(service, copies, cx);
-        let has_trouble = trouble.is_some();
+        let has_trouble = super::model::deployments::trouble(service, copies).is_some();
         let conditions = (!has_trouble)
             .then(|| self.conditions(service, copies, cx))
             .flatten();
@@ -1009,7 +1006,6 @@ impl ServicePanel {
                 "deployment-status",
                 list_words::status_of(service, copies),
             ))
-            .children(trouble)
             .children(stopped.map(|text| kit::quiet_line("stopped-since", text, cx)))
             .children(self.volume_warning(service, cx))
             .children(conditions)
@@ -1044,8 +1040,6 @@ impl ServicePanel {
         cx: &Context<Self>,
     ) -> AnyElement {
         let config = &service.spec.workload.config;
-        let mutation = self.edit_refusal(service, cx);
-        let panel = cx.weak_entity();
         let images = config
             .containers
             .iter()
@@ -1054,27 +1048,47 @@ impl ServicePanel {
                 let label = if config.containers.len() > 1 {
                     container.name.as_str()
                 } else {
-                    "Container image"
+                    ""
                 };
                 let image = words::deployment_names_for_image(&container.image);
-                let row = kit::SettingRow::new(("container-image", index), label, image);
-                let panel = panel.clone();
-                if let Some(why) = &mutation {
-                    row.note(why.clone())
-                } else {
-                    row.action(
-                        "edit-image",
-                        "Change",
-                        Rc::new(move |window, cx| {
-                            let _ = panel.update(cx, |this, cx| {
-                                this.service
-                                    .update(cx, |service, cx| service.edit_as_json(window, cx));
-                            });
-                        }),
-                    )
-                }
+                kit::SettingRow::new(("container-image", index), label, image)
             })
             .collect();
+        let edit_image = self.setting_change(
+            "edit-image",
+            "Change image",
+            service,
+            |this, window, cx| {
+                this.service
+                    .update(cx, |service, cx| service.edit_as_json(window, cx));
+            },
+            cx,
+        );
+        let edit_size = self.setting_change(
+            "change",
+            "Change size",
+            service,
+            |this, window, cx| {
+                this.changing = !this.changing;
+                this.change_button = window.focused(cx);
+                cx.notify();
+            },
+            cx,
+        );
+        let edit_health = |index| {
+            self.setting_change(
+                ("edit-health", index),
+                words::EDIT_HEALTH,
+                service,
+                move |this, window, cx| {
+                    this.service.update(cx, |service, cx| {
+                        service.change_container(index, window, cx)
+                    })
+                },
+                cx,
+            )
+        };
+        let one_container = config.containers.len() == 1;
         let health = config
             .containers
             .iter()
@@ -1088,21 +1102,10 @@ impl ServicePanel {
                 };
                 let check =
                     check.map_or_else(|| words::NO_HEALTH_CHECK.into(), words::health_check);
-                let edit = self.edit_action(
-                    ("edit-health", index),
-                    words::EDIT_HEALTH,
-                    service,
-                    move |this, window, cx| {
-                        this.service.update(cx, |service, cx| {
-                            service.change_container(index, window, cx)
-                        })
-                    },
-                    cx,
-                );
                 kit::column(("container-health", index), kit::Gap::Small)
                     .children(name.map(|name| said("container", name)))
                     .child(said("health-check", check))
-                    .child(edit)
+                    .children((!one_container).then(|| edit_health(index)))
             });
 
         let tech = kit::technical_in(
@@ -1112,9 +1115,6 @@ impl ServicePanel {
             self.technical(service, cx),
             cx,
         );
-        let edit_image_disabled = mutation
-            .is_some()
-            .then(|| self.edit_action("edit-image", "Change", service, |_, _, _| {}, cx));
         let remove = self.edit_action(
             "remove",
             list_words::REMOVE,
@@ -1128,15 +1128,16 @@ impl ServicePanel {
             },
             cx,
         );
-        let actions = self.actions(service, cx);
         let sections: [AnyElement; super::SETTINGS] = [
             kit::column("image-settings", kit::Gap::Small)
                 .child(kit::setting_rows("images", "Container images", images, cx))
-                .children(edit_image_disabled)
                 .into_any_element(),
             self.address_rows(service, None, cx),
             kit::column("size-settings", kit::Gap::Small)
-                .child(actions)
+                .children(
+                    self.managed_on_canvas(service)
+                        .map(|why| kit::paragraphs("managed-reason", vec![why], cx)),
+                )
                 .children(self.changes(service, cx))
                 .child(self.limits(service, cx))
                 .into_any_element(),
@@ -1153,6 +1154,17 @@ impl ServicePanel {
                 .child(self.glance(service, copies, cx))
                 .into_any_element(),
             remove,
+        ];
+        let actions = [
+            Some(edit_image),
+            None,
+            Some(edit_size),
+            one_container.then(|| edit_health(0)),
+            None,
+            None,
+            None,
+            None,
+            None,
         ];
         let weak = cx.weak_entity();
         let menu = kit::panel_navigation::index(
@@ -1173,14 +1185,15 @@ impl ServicePanel {
         let items = sections
             .into_iter()
             .zip(words::SETTING_NAMES)
+            .zip(actions)
             .enumerate()
-            .map(|(index, (section, title))| {
+            .map(|(index, ((section, title), action))| {
                 kit::panel_navigation::detail_setting(
                     index,
                     (index != 6).then_some(title),
                     &self.settings[index],
+                    action,
                     section,
-                    cx,
                 )
                 .into_any_element()
             });
@@ -1401,7 +1414,7 @@ impl Render for ServicePanel {
                 .into_any_element(),
             });
         self.frame(service.spec.name.clone().into(), window, cx)
-            .child(self.head(Some(&service), low, cx))
+            .child(self.head(Some((&service, &copies)), low, cx))
             .child(tabs)
             .child(body)
             .into_any_element()

@@ -262,6 +262,8 @@ pub struct Line {
     pub label: String,
     pub time: String,
     pub service: Option<SharedString>,
+    pub copy: Option<u64>,
+    pub error_hint: Option<&'static str>,
     pub source: Vec<String>,
     pub text: SharedString,
     pub matches: Vec<Range<usize>>,
@@ -270,19 +272,7 @@ pub struct Line {
 
 impl Line {
     pub fn render(self, compact: bool, cx: &App) -> AnyElement {
-        let marks = self.matches.into_iter().map(|range| {
-            (
-                range,
-                HighlightStyle {
-                    underline: Some(UnderlineStyle {
-                        thickness: measure::STROKE,
-                        ..Default::default()
-                    }),
-                    ..Default::default()
-                },
-            )
-        });
-        let text = StyledText::new(self.text).with_highlights(marks);
+        let text = message(&self.text, &self.matches, compact, cx);
         let quiet = colors(cx).quiet;
         let time = div()
             .id("log-time")
@@ -318,6 +308,19 @@ impl Line {
         } else {
             time.into_any_element()
         };
+        let copy = self.copy.map(|copy| {
+            div()
+                .id("log-copy-tag")
+                .test_support()
+                .flex_none()
+                .min_w(measure::ICON)
+                .px(measure::XS)
+                .rounded(measure::CONTROL_CORNER)
+                .bg(super::look::hsla(super::palette(cx).tile))
+                .text_color(quiet)
+                .text_center()
+                .child(copy.to_string())
+        });
         div()
             .id(self.id)
             .test_support()
@@ -335,6 +338,11 @@ impl Line {
             } else {
                 gpui_kit::transparent_black()
             })
+            .when_some(self.error_hint, |row, hint| {
+                row.tooltip(move |window, cx| {
+                    gpui_kit::component::tooltip::Tooltip::new(hint).build(window, cx)
+                })
+            })
             .pl(measure::DENSE_INSET)
             .pr(if can_stack {
                 measure::LOG_MESSAGE_INSET
@@ -351,34 +359,75 @@ impl Line {
                     .flex_1()
                     .when(can_stack, |body| body.flex_basis(measure::LOG_BODY_MIN))
                     .min_w_0()
-                    .when(compact, |body| body.flex().items_start().gap(measure::SM))
-                    .children((!self.source.is_empty()).then(|| {
+                    .flex()
+                    .items_start()
+                    .gap(measure::SM)
+                    .children(copy)
+                    .children(self.source.into_iter().map(|part| {
                         div()
-                            .flex()
-                            .when(!compact, |source| source.flex_wrap())
-                            .gap_x(if compact { measure::XXS } else { measure::SM })
-                            .when(compact, |source| {
-                                source.flex_none().max_w(gpui_kit::relative(0.42))
-                            })
-                            .text_color(quiet)
-                            .children(self.source.into_iter().map(|part| {
-                                div()
-                                    .min_w_0()
-                                    .when(compact, |part| part.truncate())
-                                    .child(part)
-                            }))
-                    }))
-                    .child(
-                        div()
+                            .id("log-source")
+                            .test_support()
                             .min_w_0()
-                            .when(compact, |text| text.flex_1())
-                            .whitespace_normal()
-                            .font_family(theme::mono(cx))
-                            .child(text),
-                    ),
+                            .max_w(gpui_kit::relative(0.30))
+                            .truncate()
+                            .text_color(quiet)
+                            .child(part)
+                    }))
+                    .child(text),
             )
             .into_any_element()
     }
+}
+
+/// Keep spaces with the word they follow, so a soft wrap has no indent.
+fn message(text: &str, matches: &[Range<usize>], compact: bool, cx: &App) -> impl IntoElement {
+    let style = HighlightStyle {
+        underline: Some(UnderlineStyle {
+            thickness: measure::STROKE,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let mut at = 0;
+    let lines = text.split('\n').map(|line| {
+        let mut words = div().flex().flex_wrap().min_w_0().min_h(if compact {
+            measure::BODY
+        } else {
+            measure::LOG_LINE
+        });
+        for word in line.split_inclusive(' ') {
+            let start = at;
+            at += word.len();
+            let trimmed = word.trim_end_matches(' ');
+            let space = word.len() != trimmed.len();
+            let end = start + trimmed.len();
+            let marks = matches.iter().filter_map(|range| {
+                let first = range.start.max(start);
+                let last = range.end.min(end);
+                (first < last).then(|| (first - start..last - start, style))
+            });
+            let text =
+                StyledText::new(SharedString::from(trimmed.to_owned())).with_highlights(marks);
+            words = words.child(
+                div()
+                    .id(("log-word", start))
+                    .test_support()
+                    .max_w_full()
+                    .whitespace_normal()
+                    .when(space, |word| word.pr(measure::LOG_SPACE))
+                    .child(text),
+            );
+        }
+        at += 1;
+        words
+    });
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .font_family(theme::mono(cx))
+        .children(lines)
 }
 
 /// A gap, restart or read notice in the same list as the output.
@@ -519,7 +568,41 @@ fn to_line_start(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui_kit::px;
+    use gpui_kit::{
+        px, test::TestWindowExt as _, AppContext as _, Context, Render, TestAppContext,
+    };
+
+    struct WrappedMessage;
+
+    impl Render for WrappedMessage {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .w(px(90.))
+                .flex()
+                .child(message("Connection released", &[], true, cx))
+        }
+    }
+
+    #[gpui_kit::test]
+    async fn a_wrapped_log_message_keeps_its_left_edge(cx: &mut TestAppContext) {
+        let (window, _) = cx
+            .update(|cx| {
+                crate::kit::init(cx);
+                gpui_kit::open_window(crate::window_options(), cx, |_, cx| {
+                    cx.new(|_| WrappedMessage)
+                })
+            })
+            .await
+            .unwrap();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let first = window.find(("log-word", 0_usize)).bounds();
+            let next = window.find(("log-word", 11_usize)).bounds();
+            assert!(next.top() >= first.bottom() - px(1.));
+            assert_eq!(first.left(), next.left());
+        })
+        .unwrap();
+    }
 
     /// Where a step ends in a list of lines that are all this high.
     fn step(from: f32, by: f32, line: f32, view: f32) -> f32 {

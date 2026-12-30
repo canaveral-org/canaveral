@@ -10,7 +10,11 @@ use gpui_kit::{
 
 use super::{model::text as words, view::said, ServicePanel};
 use crate::{
-    kit::{self, detail_panel, ButtonKind, ButtonState},
+    kit::{
+        self,
+        detail_panel::{self, VariableValue},
+        ButtonKind, ButtonState, Symbol,
+    },
     model::{live::LiveState, look::Kind},
 };
 
@@ -47,34 +51,15 @@ fn text(
         databases
             .iter()
             .filter(|database| database.service_id == Some(service.id))
-            .map(|database| words::text_comment(&database_summary(database, service))),
+            .map(|database| {
+                words::text_comment(&format!(
+                    "{}. {}.",
+                    words::from_database(&database.spec.name),
+                    words::DATABASE_VARIABLES_UNKNOWN,
+                ))
+            }),
     );
     lines.join("\n")
-}
-
-fn database_value(database: &DatabaseResource, service: &ServiceResource) -> Option<String> {
-    let status = database
-        .status
-        .as_ref()
-        .and_then(|status| status.address.as_deref());
-    let folder = service
-        .spec
-        .workload
-        .config
-        .containers
-        .iter()
-        .flat_map(|container| &container.volumes)
-        .find(|volume| volume.id == database.id)
-        .and_then(|volume| volume.destination.as_deref());
-    status.or(folder).map(str::to_owned)
-}
-
-fn database_summary(database: &DatabaseResource, service: &ServiceResource) -> String {
-    let name = words::from_database(&database.spec.name);
-    match database_value(database, service) {
-        Some(value) => words::variable_text(&name, &value),
-        None => name,
-    }
 }
 
 impl ServicePanel {
@@ -120,8 +105,8 @@ impl ServicePanel {
                             detail_panel::detail_value(
                                 ("variable", index).into(),
                                 variable.name.clone(),
-                                Some(variable.value.clone()),
-                                None,
+                                Some(VariableValue::Code(variable.value.clone())),
+                                Symbol::Json,
                                 Some(menu.into_any_element()),
                                 cx,
                             )
@@ -197,8 +182,10 @@ impl ServicePanel {
                 detail_panel::detail_value(
                     ("database", i).into(),
                     words::from_database(&db.spec.name),
-                    database_value(db, service),
-                    Some(kit::Symbol::Kind(Kind::Database)),
+                    Some(VariableValue::Text(
+                        words::DATABASE_VARIABLES_UNKNOWN.into(),
+                    )),
+                    Symbol::Kind(Kind::Database),
                     None,
                     cx,
                 )

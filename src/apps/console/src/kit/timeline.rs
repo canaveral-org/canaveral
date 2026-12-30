@@ -20,21 +20,62 @@ pub struct Line {
 pub fn timeline(
     id: impl Into<ElementId>,
     name: impl Into<SharedString>,
+    lines: Vec<Line>,
+    limit: Option<f32>,
+    color: Hsla,
+    cx: &App,
+) -> impl IntoElement {
+    plot(id, name, lines, limit, color, false, cx)
+}
+
+/// A timeline that needs a full plot only when its values vary above zero.
+pub(crate) fn compact_timeline(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    lines: Vec<Line>,
+    limit: Option<f32>,
+    color: Hsla,
+    cx: &App,
+) -> impl IntoElement {
+    plot(id, name, lines, limit, color, true, cx)
+}
+
+fn plot(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
     mut lines: Vec<Line>,
     limit: Option<f32>,
     color: Hsla,
+    compact_flat: bool,
     cx: &App,
 ) -> impl IntoElement {
     // The line that matters is painted last, over the others.
     lines.sort_by_key(|line| line.first);
     let quiet = cx.theme().muted_foreground;
     let pale = super::system::contrast(cx).line(0.4);
+    let name = name.into();
+    let label = if limit.is_some() {
+        format!("{name}. Dashed line: limit").into()
+    } else {
+        name
+    };
+    let flat = compact_flat
+        && limit.is_none()
+        && lines
+            .iter()
+            .flat_map(|line| line.parts.iter().flatten())
+            .all(|(_, value)| *value == 0.);
     div()
         .id(id)
+        .relative()
         .role(Role::Image)
-        .aria_label(name)
+        .aria_label(label)
         .w_full()
-        .h(measure::PLOT_HEIGHT)
+        .h(if flat {
+            measure::SM
+        } else {
+            measure::PLOT_HEIGHT
+        })
         .child(
             canvas(
                 |_, _, _| (),
@@ -55,19 +96,18 @@ pub fn timeline(
             )
             .size_full(),
         )
-}
-
-/// A short piece of the line that shows a limit, for beside its name.
-pub(crate) fn limit_mark(cx: &App) -> impl IntoElement {
-    let quiet = cx.theme().muted_foreground;
-    let mark = move |bounds, (), window: &mut Window, _: &mut App| {
-        across(bounds, 0.5, quiet, &measure::LIMIT_DASHES, window);
-    };
-    div()
-        .flex_none()
-        .w(measure::AXIS_TICK)
-        .h(measure::SM)
-        .child(canvas(|_, _, _| (), mark).size_full())
+        .children(limit.map(|limit| {
+            div()
+                .id("chart-limit")
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom(gpui_kit::relative(limit.clamp(0., 1.)))
+                .h(measure::SM)
+                .tooltip(move |window, cx| {
+                    gpui_kit::component::tooltip::Tooltip::new("Limit").build(window, cx)
+                })
+        }))
 }
 
 /// Half of the thickest line, which stays inside the chart at both ends.

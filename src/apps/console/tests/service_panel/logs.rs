@@ -174,7 +174,7 @@ async fn logs_follow_the_bottom_and_keep_the_anchor_when_scrolled_up(cx: &mut Te
     assert!(!said(cx, window).contains("Message 00000"));
 
     focus(cx, window, "Log lines");
-    press(cx, window, &["home", "pagedown", "pagedown", "pagedown"]);
+    press(cx, window, &["home", "pagedown"]);
     let before = first_visible_line(cx, window);
     assert!(
         !before.0.contains("Message 00000") && !before.0.contains("Message 00099"),

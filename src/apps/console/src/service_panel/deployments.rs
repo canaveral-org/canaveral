@@ -1,4 +1,4 @@
-//! Current and earlier deployments, with trouble placed ahead of the history.
+//! Current and earlier deployments, including the active deployment’s health.
 
 use std::rc::Rc;
 
@@ -6,8 +6,7 @@ use canaveral_sdk::types::{
     PermanentManager, PermanentState, ServiceResource, ServiceSpec, ServiceVersion,
 };
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, IntoElement, ParentElement as _, Render, Role,
-    StatefulInteractiveElement as _, Window,
+    AnyElement, AppContext as _, Context, IntoElement, ParentElement as _, Render, Window,
 };
 
 use super::{
@@ -27,13 +26,12 @@ use crate::{
 };
 
 impl ServicePanel {
-    pub(super) fn trouble(
+    fn trouble_detail(
         &self,
         service: &ServiceResource,
         copies: &[Copy],
         cx: &Context<Self>,
-    ) -> Option<AnyElement> {
-        let (tone, summary) = deployments::trouble(service, copies)?;
+    ) -> AnyElement {
         let nodes = self.service.read(cx).nodes(cx);
         let details = copies
             .iter()
@@ -42,7 +40,7 @@ impl ServicePanel {
                 let machine = copy.node.map(|node| words::place(Where::Node(node), nodes));
                 let stopped = copy
                     .stopped
-                    .then(|| words::stopped_at(copy.replica, copy.exits, machine.as_deref()));
+                    .then(|| words::stopped_at(copy.replica, machine.as_deref()));
                 let steps = deployments::steps(service, copy.replica);
                 let name = list_words::error_of(&[copy.replica]);
                 kit::column(("trouble-copy", copy.replica as usize), kit::Gap::Small)
@@ -61,35 +59,11 @@ impl ServicePanel {
                         kit::quiet_line("steps", title, cx)
                     }))
             });
-        let content = kit::column("trouble-detail", kit::Gap::Small)
-            .child(kit::status("trouble-state", tone, summary, cx).wraps())
+        kit::column("trouble-detail", kit::Gap::Small)
             .children(details)
             .children(self.last_error(copies, cx))
             .children(self.conditions(service, copies, cx))
-            .child(self.view_logs("trouble-logs", cx));
-        Some(
-            self.surface("trouble", cx)
-                .role(Role::Group)
-                .aria_label(words::TROUBLE)
-                .child(kit::card_title(words::TROUBLE))
-                .child(content)
-                .into_any_element(),
-        )
-    }
-
-    pub(super) fn view_logs(&self, id: &'static str, cx: &Context<Self>) -> AnyElement {
-        kit::button_of(
-            id,
-            words::VIEW_LOGS,
-            ButtonKind::Usual,
-            ButtonState::Ready,
-            cx.listener(|this, _, window, cx| {
-                window.focus(&this.tabs[Tab::Logs as usize], cx);
-                this.activate(Tab::Logs, window, cx);
-            }),
-        )
-        .named(Some(words::VIEW_TROUBLE_LOGS.into()))
-        .into_any_element()
+            .into_any_element()
     }
 
     pub(super) fn active_version(
@@ -109,7 +83,9 @@ impl ServicePanel {
             metadata.and_then(|versions| versions.changed_by.as_ref()),
             format::now(),
         );
-        let (tone, summary, _) = list_words::standing_with(service, copies.to_vec());
+        let (standing, state, _) = list_words::standing_with(service, copies.to_vec());
+        let trouble = deployments::trouble(service, copies);
+        let (tone, summary) = trouble.clone().unwrap_or((standing, state));
         let has_check = service
             .spec
             .workload
@@ -143,13 +119,22 @@ impl ServicePanel {
             ],
             warning: None,
         };
-        let copies = self.copy_rows(service, copies, cx);
+        let has_trouble = trouble.is_some();
+        let content = if has_trouble {
+            self.trouble_detail(service, copies, cx)
+        } else {
+            self.copy_rows(service, copies, cx)
+        };
         let health = detail_panel::detail_fold(
-            "deployment-health",
+            if has_trouble {
+                "deployment-trouble"
+            } else {
+                "deployment-health"
+            },
             summary,
             Some(tone),
-            false,
-            copies,
+            has_trouble,
+            content,
             window,
             cx,
         );
@@ -228,13 +213,10 @@ impl ServicePanel {
             .loaded()
             .is_some();
         let versions = self.versions.read(cx).state().loaded();
-        let owner = match &service.managed_by {
-            PermanentManager::Direct(_) => None,
-            manager => Some(crate::model::text::permanent::manager(manager)),
-        };
+        let managed = !matches!(&service.managed_by, PermanentManager::Direct(_));
         let why = deployments::unavailable(version, service)
             .map(str::to_owned)
-            .or_else(|| owner.map(words::rollback_managed))
+            .or_else(|| managed.then(|| words::ROLLBACK_MANAGED.into()))
             .or_else(|| self.change_unavailable.map(str::to_owned))
             .or_else(|| {
                 (!self.may_change_now(cx))
@@ -270,7 +252,7 @@ impl ServicePanel {
         );
         let action = action
             .quiet_text(cx)
-            .named(words::rollback_label(generation, why.as_deref()))
+            .named(words::rollback_label(generation))
             .into_any_element();
         let mut name = words::deployment_names(&version.spec);
         let replicas = version.spec.workload.config.replicas;
@@ -292,7 +274,9 @@ impl ServicePanel {
                     format::now(),
                 ),
                 actions: vec![action, version_menu(generation, &version.spec)],
-                warning: why.clone(),
+                warning: why
+                    .clone()
+                    .filter(|reason| reason != words::ROLLBACK_MANAGED),
             },
             None,
             None,
