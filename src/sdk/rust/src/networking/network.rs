@@ -34,6 +34,7 @@ use uuid::Uuid;
 
 const NETWORK_PROTOCOL: &str = "canaveral.network.v1";
 const CONNECT_PROTOCOL: &str = "canaveral.connect.v1";
+const DEVICE_PROTOCOL: &str = "canaveral.connect.device.v1";
 /// A frame of data, or a problem.
 const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 /// The most that one binary frame carries, which is also the most that one
@@ -65,7 +66,35 @@ impl CanaveralClient {
             service_id.to_string(),
             port_name.to_owned(),
         ];
-        self.dial(Call::new(self, &CONNECT_SERVICE, &params)).await
+        let call = Call::new(self, &CONNECT_SERVICE, &params);
+        if !self.credentials.is_session() {
+            return self.dial(call).await;
+        }
+        within(self.shared.timeout, async {
+            let device = if let Some(device) = &self.device {
+                device.clone()
+            } else {
+                #[cfg(all(unix, feature = "stored-credentials"))]
+                if let Some(local) = &self.local_device {
+                    local.bind(self).await?
+                } else {
+                    return Err(device_required());
+                }
+                #[cfg(not(all(unix, feature = "stored-credentials")))]
+                return Err(device_required());
+            };
+            let mut request = call.request();
+            request.client_device = Some(device.header());
+            let socket = self.connect_request(request, DEVICE_PROTOCOL, MAX_MESSAGE_BYTES).await
+                .map_err(|error| {
+                    if error.code() == Some(&crate::ErrorCode::UpgradeRequired) {
+                        Error::InvalidRequest {
+                            reason: "This control node does not support devices yet. Finish updating the control nodes, then connect again.",
+                        }
+                    } else { error }
+                })?;
+            NetworkStream::opened(socket).await
+        }).await
     }
 
     /// Open the screen of a virtual machine. The stream carries RFB 3.8, as a
@@ -102,6 +131,12 @@ impl CanaveralClient {
             NetworkStream::opened(socket).await
         })
         .await
+    }
+}
+
+fn device_required() -> Error {
+    Error::InvalidRequest {
+        reason: "Bind a client device to this sign-in before connecting to a service.",
     }
 }
 

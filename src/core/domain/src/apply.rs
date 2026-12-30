@@ -207,6 +207,8 @@ pub enum RecordKey {
     OrganisationRevision(Uuid),
     Session(Verifier),
     SessionId(Uuid, Uuid),
+    ClientDevices(Uuid),
+    ClientDeviceBinding(Uuid, Uuid),
     /// The sign-ins of an account that a password change left valid.
     SessionCutoff(Uuid),
     BootstrapSetup,
@@ -520,6 +522,8 @@ pub enum Record {
         generation: u64,
     },
     SessionCutoff(SessionCutoff),
+    ClientDevices(Vec<crate::ClientDeviceRecord>),
+    ClientDeviceBinding(Uuid),
     Setup(SetupRecord),
     PendingSetup(Verifier),
     Receipt {
@@ -1491,7 +1495,9 @@ fn settle(tx: &impl Reader, command: &CommandV2, rules: ProjectRules) -> Decisio
             // What other sessions of the account did today never keeps this one
             // from ending itself or them.
             principal: if let (
-                Mutation::SignOut | Mutation::ChangePassword { .. },
+                Mutation::SignOut
+                | Mutation::ChangePassword { .. }
+                | Mutation::BindClientDevice { .. },
                 Actor::Session(verifier),
             ) = (&command.mutation, command.actor)
             {
@@ -1919,6 +1925,7 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
         | QueryKind::ProjectCanvas(_)
         | QueryKind::LeaseKeyPrevious { .. }
         | QueryKind::Me
+        | QueryKind::ClientDevices
         | QueryKind::CheckSetup
         | QueryKind::Login { .. }
         | QueryKind::Session) => identity::read(reader, identity, query.actor, kind)?,
@@ -2223,6 +2230,14 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
         QueryKind::ClientTarget { object, port } => View::ClientTarget(
             endpoint_projection::client_target(reader, identity, object, &port)?,
         ),
+        QueryKind::ClientDeviceTarget {
+            object,
+            port,
+            proof,
+        } => View::ClientDeviceTarget {
+            target: endpoint_projection::client_target(reader, identity, object, &port)?,
+            use_due: identity::client_devices::check(reader, query.actor, proof)?,
+        },
         QueryKind::VmTarget { object, door } => View::ClientTarget(endpoint_projection::vm_target(
             reader, identity, object, door,
         )?),

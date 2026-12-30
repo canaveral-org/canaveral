@@ -222,6 +222,32 @@ impl IdentityValue for LeaseCredential {
     }
 }
 
+impl IdentityValue for Vec<crate::client_devices::ClientDeviceRecord> {
+    fn decode(record: Record) -> StorageResult<Self> {
+        match record {
+            Record::ClientDevices(rows) if crate::client_devices::valid_records(&rows) => Ok(rows),
+            _ => Err(StoreError::Corrupt),
+        }
+    }
+
+    fn encode(self) -> Record {
+        Record::ClientDevices(self)
+    }
+}
+
+impl IdentityValue for Uuid {
+    fn decode(record: Record) -> StorageResult<Self> {
+        match record {
+            Record::ClientDeviceBinding(id) if !id.is_nil() => Ok(id),
+            _ => Err(StoreError::Corrupt),
+        }
+    }
+
+    fn encode(self) -> Record {
+        Record::ClientDeviceBinding(self)
+    }
+}
+
 /// Declares a sealed Identity key over one [`RecordKey`] variant.
 macro_rules! identity_key {
     ($(#[$doc:meta])* $name:ident($($field:ident: $inner:ty),*) => $variant:ident, $value:ty) => {
@@ -328,6 +354,12 @@ identity_key!(
 identity_key!(
     /// The index that keeps a session ID unique per account.
     SessionIdKey(account: Uuid, session: Uuid) => SessionId, ()
+);
+identity_key!(
+    ClientDevicesKey(account: Uuid) => ClientDevices, Vec<crate::client_devices::ClientDeviceRecord>
+);
+identity_key!(
+    ClientDeviceBindingKey(account: Uuid, session: Uuid) => ClientDeviceBinding, Uuid
 );
 identity_key!(
     /// The sign-ins an account's last password change left valid.

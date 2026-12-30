@@ -251,6 +251,19 @@ async fn a_private_app_connects_retries_reuses_and_closes_by_keyboard(cx: &mut T
             .count(),
         1,
     );
+    let requests = fixture.api.requests();
+    let bind = requests
+        .iter()
+        .position(|request| request.operation == "bindClientDevice")
+        .unwrap();
+    let connect = requests
+        .iter()
+        .position(|request| request.operation == "connectService")
+        .unwrap();
+    assert!(bind < connect);
+    assert_eq!(requests[bind].body["newRegistration"], true);
+    assert!(requests[bind].body.get("token").is_none());
+    assert!(requests[connect].has_client_device);
     expect(&spoken(cx, window), &[words::CONNECTING]);
     assert!(said_aloud(cx, window)
         .iter()

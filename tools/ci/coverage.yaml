@@ -16550,6 +16550,32 @@ coverage:
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::client_targets::a_stopped_service_offers_no_copy
           - canaveral_store::tests::old_readers::client_port_edits_replay_the_rule_of_the_original_entry
   - capabilities:
+      - command:BindClientDevice
+      - command:UseClientDevice
+      - command:RemoveClientDevice
+      - query:ClientDevices
+      - query:ClientDeviceTarget
+      - api:listClientDevices
+      - api:bindClientDevice
+      - api:removeClientDevice
+      - api:removeAccountClientDevice
+      - error:client_device_required
+      - error:client_device_sign_in
+      - error:client_device_revoked
+    checks:
+      - job: core/foundation
+        tests:
+          - canaveral_domain::apply::identity::tests::a_recent_sign_in_enrols_one_device_and_removal_blocks_its_session
+          - canaveral_domain::apply::identity::tests::a_device_counts_daily_use_and_needs_a_new_sign_in_after_thirty_days
+          - canaverald::api::container::connect::tests::an_old_service_client_gets_device_upgrade_and_remote_revocation_closes_a_stream
+          - canaveral_store::tests::replay::schema_upgrade_reseals_the_first_release_snapshot
+      - job: core/sdk
+        tests:
+          - transport::a_bound_device_never_falls_back_to_an_older_control_nodes_protocol
+      - job: core/console
+        tests:
+          - dashboard::a_private_app_connects_retries_reuses_and_closes_by_keyboard
+  - capabilities:
       - api:connectService
       - error:client_port_closed
       - error:client_no_healthy_copy

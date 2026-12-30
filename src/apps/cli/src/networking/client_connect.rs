@@ -55,7 +55,10 @@ impl Connect {
                 .map_err(|_| crate::local("the key file does not contain a project key"))?,
             None => api.session()?,
         };
-        let client = api.client.with_credentials(credentials);
+        let client = api
+            .client
+            .with_credentials(credentials)
+            .with_client_device_store(api.store.clone());
         let scope = self
             .place
             .resolve(api)
@@ -71,7 +74,11 @@ impl Connect {
                 failure => failure,
             })?;
         let target = self.target(&client, scope).await?;
-        let mut local = self.open(client, &target).await?;
+        let opened = self.open(client.clone(), &target).await;
+        if client.take_client_device_enrolled() {
+            eprintln!("Enrolled this device for private service connections.");
+        }
+        let mut local = opened?;
         let (address, name) = (local.address(), &target.name);
         match output {
             Output::Json => println!(

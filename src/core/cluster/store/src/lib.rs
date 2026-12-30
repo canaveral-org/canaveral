@@ -909,6 +909,7 @@ impl Store for SqliteStore {
             query.kind,
             QueryKind::ServiceEndpoints { .. }
                 | QueryKind::ClientTarget { .. }
+                | QueryKind::ClientDeviceTarget { .. }
                 | QueryKind::VmTarget { .. }
         ) && !self.ephemeral_clock_available().await?
         {

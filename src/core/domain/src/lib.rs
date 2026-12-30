@@ -37,10 +37,12 @@ pub use apps::{
 };
 pub(crate) use canaveral_domain_cluster as cluster;
 pub use canaveral_domain_cluster::settings;
+mod client_devices;
 pub use canaveral_domain_compute::{VmBoot, VmSpec, LINUX_VM_FEATURE};
 pub(crate) use canaveral_domain_environment::*;
 pub(crate) use canaveral_domain_network::{hostname::*, hostname_order::*, ingress::*};
 pub(crate) use canaveral_domain_storage::*;
+pub use client_devices::{ClientDevice, ClientDeviceProof, ClientDeviceRecord, MAX_CLIENT_DEVICES};
 pub(crate) use cluster_records::*;
 pub(crate) use container::*;
 pub(crate) use store::*;

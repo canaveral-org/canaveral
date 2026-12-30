@@ -86,7 +86,7 @@ components:
                   status:
                     const: 401
                   code:
-                    enum: [unauthenticated, invalid_credentials]
+                    enum: [unauthenticated, invalid_credentials, client_device_sign_in, client_device_revoked]
     Problem403:
       description: Forbidden or origin rejected
       content:
@@ -645,6 +645,9 @@ components:
         - hostname_wrapping_key_unavailable
         - priority_level_not_allowed
         - client_port_closed
+        - client_device_required
+        - client_device_sign_in
+        - client_device_revoked
         - client_no_healthy_copy
         - client_host_unreachable
         - client_copy_lost

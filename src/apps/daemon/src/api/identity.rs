@@ -87,6 +87,13 @@ pub(super) const BINDINGS: &[Binding] = &[
     (OperationId::DeleteProjectKey, Endpoint::Key),
     (OperationId::ListGrantCandidates, Endpoint::GrantCandidates),
     (OperationId::GetMe, Endpoint::Me),
+    (OperationId::ListClientDevices, Endpoint::ClientDevices),
+    (OperationId::BindClientDevice, Endpoint::ClientDevice),
+    (OperationId::RemoveClientDevice, Endpoint::ClientDevice),
+    (
+        OperationId::RemoveAccountClientDevice,
+        Endpoint::AccountClientDevice,
+    ),
     (OperationId::EditMe, Endpoint::Me),
     (OperationId::ChangePassword, Endpoint::Password),
     (OperationId::RedeemSetup, Endpoint::Setup),
@@ -121,6 +128,7 @@ pub(super) async fn query<S: Store>(
 ) -> ApiResult<Option<Read>> {
     Ok(Some(match endpoint {
         Endpoint::Me => Read::Query(QueryKind::Me),
+        Endpoint::ClientDevices => Read::Query(QueryKind::ClientDevices),
         Endpoint::ProjectCanvas => Read::Query(QueryKind::ProjectCanvas(ids.project()?)),
         Endpoint::GrantCandidates => {
             Read::Response(grant_candidates(state, actor, ids, query).await?)
@@ -332,7 +340,8 @@ pub(super) async fn mutation(
 ) -> Decoded {
     use Endpoint::*;
     match (endpoint, method) {
-        (Logout, &Method::DELETE)
+        (Logout | AccountClientDevice, &Method::DELETE)
+        | (ClientDevice, &Method::PUT | &Method::DELETE)
         | (OrganisationMember | Operator | Project | ProjectMember | Key, &Method::DELETE)
         | (Me, &Method::PATCH)
         | (Organisation, &Method::PUT | &Method::PATCH)
@@ -357,6 +366,39 @@ async fn decode(
     use Endpoint::*;
     Ok(match (endpoint, method) {
         (Logout, &Method::DELETE) => Mutation::SignOut,
+        (ClientDevice | AccountClientDevice, &Method::DELETE) => Mutation::RemoveClientDevice {
+            account_id: if endpoint == AccountClientDevice {
+                Some(required(ids.account_id)?)
+            } else {
+                None
+            },
+            device_id: required(ids.device_id)?,
+        },
+        (ClientDevice, &Method::PUT) => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields, rename_all = "camelCase")]
+            struct Registration {
+                name: String,
+                platform: String,
+                token: String,
+                new_registration: bool,
+            }
+            let input = body::<Registration>(request).await?;
+            Mutation::BindClientDevice {
+                proof: ClientDeviceProof {
+                    id: required(ids.device_id)?,
+                    verifier: token_verifier(
+                        CredentialKind::ClientDevice,
+                        &input.token,
+                        ErrorCode::InvalidRequest,
+                    )?,
+                },
+                name: input.name,
+                platform: input.platform,
+                new_registration: input.new_registration,
+            }
+        }
+
         (Operator, &Method::DELETE) => Mutation::RemoveOperator {
             operator_id: required(ids.operator_id)?,
         },

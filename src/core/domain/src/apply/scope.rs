@@ -348,6 +348,8 @@ pub(crate) fn key_owner(key: &RecordKey) -> Owner {
         | K::OrganisationRevision(_)
         | K::Session(_)
         | K::SessionId(..)
+        | K::ClientDevices(_)
+        | K::ClientDeviceBinding(..)
         | K::SessionCutoff(_)
         | K::BootstrapSetup
         | K::ProjectKey(_)
@@ -583,6 +585,9 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::AcceptSetup { .. }
         | M::SignIn { .. }
         | M::SignOut
+        | M::BindClientDevice { .. }
+        | M::UseClientDevice { .. }
+        | M::RemoveClientDevice { .. }
         | M::PlaceCanvasBlocks { .. }
         | M::RefreshOperatorSetup { .. }
         | M::IssueLeaseKey { .. } => Owner::Identity,

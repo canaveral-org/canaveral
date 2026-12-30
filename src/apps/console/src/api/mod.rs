@@ -702,7 +702,10 @@ impl Session {
                     }
                 };
                 this.address = opened.address;
-                let client = opened.client.clone();
+                let client = opened
+                    .client
+                    .clone()
+                    .with_client_device_store(opened.store.clone());
                 this.signing = Some(Signing {
                     client: opened.client,
                     store: opened.store,

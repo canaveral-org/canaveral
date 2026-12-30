@@ -78,11 +78,18 @@ async fn connect(
     upgrade: WebSocketUpgrade,
 ) -> Response {
     let authorization = headers[header::AUTHORIZATION].to_str().unwrap().to_owned();
+    let protocol = if authorization.starts_with("Bearer ") {
+        assert!(headers.contains_key("canaveral-client-device"));
+        "canaveral.connect.device.v1"
+    } else {
+        assert!(!headers.contains_key("canaveral-client-device"));
+        "canaveral.connect.v1"
+    };
     api.seen.lock().unwrap().push((authorization, path.3));
     if let Some((status, code)) = *api.refusal.lock().unwrap() {
         return problem(status, code);
     }
-    upgrade.protocols(["canaveral.connect.v1"]).on_upgrade(echo)
+    upgrade.protocols([protocol]).on_upgrade(echo)
 }
 
 /// The service sends back what it gets.
@@ -128,6 +135,11 @@ impl Fixture {
             get(move || async move { axum::Json(json!({"id": id, "name": name})) })
         };
         let routes = Router::new()
+            .route("/api/v1/me", get(|| async { axum::Json(json!({
+                "account": {"id": SERVICE, "displayName": "Member", "createdAt": 1, "operator": false, "version": 1},
+                "memberships": []
+            })) }))
+            .route("/api/v1/me/devices/{device}", axum::routing::put(|| async { StatusCode::NO_CONTENT }))
             .route("/api/v1/organisations", named(ORGANISATION, "acme"))
             .route(
                 &format!("/api/v1/organisations/{ORGANISATION}/projects"),

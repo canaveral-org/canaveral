@@ -38,6 +38,7 @@ use tokio::{
 };
 
 const SUBPROTOCOL: &str = "canaveral.connect.v1";
+const DEVICE_PROTOCOL: &str = "canaveral.connect.device.v1";
 /// The most bytes in one binary frame, as for a lease's network streams.
 const CHUNK: usize = canaveral_capability::CHUNK_BYTES;
 /// How much the caller may send before the copy has taken it.
@@ -67,6 +68,7 @@ struct Wanted {
     actor: Actor,
     object: Object,
     way: Way,
+    device: Option<ClientDeviceProof>,
 }
 
 #[derive(Clone)]
@@ -76,12 +78,19 @@ enum Way {
 }
 
 impl Wanted {
-    async fn target<S: Store>(&self, state: &State<S>) -> Result<ClientTarget, ErrorCode> {
+    async fn target<S: Store>(&self, state: &State<S>) -> Result<(ClientTarget, bool), ErrorCode> {
         let object = self.object;
         let kind = match &self.way {
-            Way::Port(port) => QueryKind::ClientTarget {
-                object,
-                port: port.clone(),
+            Way::Port(port) => match self.device {
+                Some(proof) => QueryKind::ClientDeviceTarget {
+                    object,
+                    port: port.clone(),
+                    proof,
+                },
+                None => QueryKind::ClientTarget {
+                    object,
+                    port: port.clone(),
+                },
             },
             Way::Vm(door) => QueryKind::VmTarget {
                 object,
@@ -92,7 +101,11 @@ impl Wanted {
             Ok(Versioned {
                 value: View::ClientTarget(target),
                 ..
-            }) => Ok(target),
+            }) => Ok((target, false)),
+            Ok(Versioned {
+                value: View::ClientDeviceTarget { target, use_due },
+                ..
+            }) => Ok((target, use_due)),
             Ok(_) => Err(ErrorCode::Internal),
             Err(error) => Err(error.0),
         }
@@ -118,8 +131,32 @@ pub(in crate::api) async fn upgrade<S: Store + 'static>(
     let Path(ids) = Path::<Ids>::from_request_parts(&mut parts, &state)
         .await
         .map_err(|_| ErrorCode::InvalidRequest)?;
+    let device = if endpoint == Endpoint::ServiceConnection
+        && matches!(credentials.actor, Actor::Session(_))
+    {
+        let header = auth::single_header(
+            &parts.headers,
+            "canaveral-client-device",
+            ErrorCode::ClientDeviceRevoked,
+        )?
+        .ok_or(ErrorCode::ClientDeviceRequired)?;
+        let (id, token) = header
+            .split_once(' ')
+            .ok_or(ErrorCode::ClientDeviceRevoked)?;
+        Some(ClientDeviceProof {
+            id: Uuid::parse_str(id).map_err(|_| ErrorCode::ClientDeviceRevoked)?,
+            verifier: auth::token_verifier(
+                CredentialKind::ClientDevice,
+                token,
+                ErrorCode::ClientDeviceRevoked,
+            )?,
+        })
+    } else {
+        None
+    };
     let wanted = Wanted {
         actor: credentials.actor,
+        device,
         object: endpoint.object(&ids)?,
         way: match endpoint {
             Endpoint::VmConnection(door) => Way::Vm(door),
@@ -129,17 +166,38 @@ pub(in crate::api) async fn upgrade<S: Store + 'static>(
     let ws = WebSocketUpgrade::from_request_parts(&mut parts, &state)
         .await
         .map_err(|_| ErrorCode::UpgradeRequired)?;
-    if !ws.requested_protocols().any(|value| value == SUBPROTOCOL) {
-        return Err(ErrorCode::UpgradeRequired.into());
+    let protocol = if device.is_some() {
+        DEVICE_PROTOCOL
+    } else {
+        SUBPROTOCOL
+    };
+    if !ws.requested_protocols().any(|value| value == protocol) {
+        return Err(if device.is_some() {
+            ErrorCode::ClientDeviceRequired
+        } else {
+            ErrorCode::UpgradeRequired
+        }
+        .into());
     }
     let changes = state.config.change_signal.subscribe();
-    let target = wanted.target(&state).await?;
+    let (target, use_due) = wanted.target(&state).await?;
     let admitted = state
         .client_connections
         .admit(target.principal, wanted.object)
         .ok_or(ErrorCode::ClientConnectionLimit)?;
     let relay = state.diagnostics.as_ref().and_then(|d| d.clients.clone());
     let (work, tunnel) = open(relay.as_deref(), state.client_connections.turn(), &target).await?;
+    if let Some(proof) = device.filter(|_| use_due) {
+        state
+            .propose(CommandV2 {
+                actor: credentials.actor,
+                at: now(),
+                operation: None,
+                if_match: None,
+                mutation: Mutation::UseClientDevice { proof },
+            })
+            .await?;
+    }
     let connection = parts.extensions.remove::<Arc<ConnectionPermit>>();
     let record = Record {
         principal: target.principal,
@@ -151,7 +209,7 @@ pub(in crate::api) async fn upgrade<S: Store + 'static>(
     };
     record.opened();
     Ok(ws
-        .protocols([SUBPROTOCOL])
+        .protocols([protocol])
         .max_message_size(CHUNK)
         .max_frame_size(CHUNK)
         .write_buffer_size(0)
@@ -306,7 +364,10 @@ enum Control {
 fn close_code(error: ErrorCode) -> u16 {
     match error {
         ErrorCode::InvalidRequest | ErrorCode::CapabilityLimitExceeded => 4400,
-        ErrorCode::Unauthenticated | ErrorCode::InvalidCredentials => 4401,
+        ErrorCode::Unauthenticated
+        | ErrorCode::InvalidCredentials
+        | ErrorCode::ClientDeviceSignIn
+        | ErrorCode::ClientDeviceRevoked => 4401,
         ErrorCode::Forbidden | ErrorCode::ClientPortClosed => 4403,
         ErrorCode::NotFound => 4404,
         _ => 1013,
@@ -378,7 +439,7 @@ async fn check<S: Store>(
     deadline: Instant,
 ) -> Result<(), ErrorCode> {
     let deadline = deadline.min(Instant::now() + BLIND_LIMIT / 2);
-    let target = timeout_at(deadline, wanted.target(state))
+    let (target, _) = timeout_at(deadline, wanted.target(state))
         .await
         .map_err(|_| ErrorCode::Unavailable)??;
     if target.copies.contains(&work) {

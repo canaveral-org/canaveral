@@ -1944,6 +1944,80 @@ impl Fits for ClaimHostname {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClientDevice {
+    #[serde(rename = "createdAt")]
+    pub created_at: u64,
+    #[serde(rename = "expiresAt")]
+    pub expires_at: u64,
+    #[serde(rename = "id")]
+    pub id: Id,
+    #[serde(rename = "lastUsedAt")]
+    pub last_used_at: u64,
+    #[serde(rename = "name")]
+    pub name: String,
+    #[serde(rename = "platform")]
+    pub platform: String,
+}
+
+impl Fits for ClientDevice {
+    fn fits(&self) -> bool {
+        true
+            && self.created_at.fits()
+            && self.expires_at.fits()
+            && self.id.fits()
+            && self.last_used_at.fits()
+            && self.name.fits()
+            && self.platform.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClientDeviceList {
+    #[serde(rename = "items")]
+    pub items: Vec<ClientDevice>,
+}
+
+impl Fits for ClientDeviceList {
+    fn fits(&self) -> bool {
+        true
+            && self.items.fits()
+    }
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct ClientDeviceRegistration {
+    #[serde(rename = "name")]
+    pub name: String,
+    #[serde(rename = "newRegistration")]
+    pub new_registration: bool,
+    #[serde(rename = "platform")]
+    pub platform: String,
+    #[serde(rename = "token")]
+    pub token: String,
+}
+
+impl std::fmt::Debug for ClientDeviceRegistration {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ClientDeviceRegistration")
+            .field("name", &self.name)
+            .field("new_registration", &self.new_registration)
+            .field("platform", &self.platform)
+            .field("token", &"[redacted]")
+            .finish()
+    }
+}
+
+impl Fits for ClientDeviceRegistration {
+    fn fits(&self) -> bool {
+        true
+            && self.name.fits()
+            && self.new_registration.fits()
+            && self.platform.fits()
+            && self.token.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CommandId {
     #[serde(rename = "command")]
     pub command: CapabilityHandle,
@@ -12213,6 +12287,9 @@ pub fn round_trip(
         "CapabilityUnnumberedRequestTerminalAttach" => again::<CapabilityUnnumberedRequestTerminalAttach>(value),
         "CapabilityWritten" => again::<CapabilityWritten>(value),
         "ClaimHostname" => again::<ClaimHostname>(value),
+        "ClientDevice" => again::<ClientDevice>(value),
+        "ClientDeviceList" => again::<ClientDeviceList>(value),
+        "ClientDeviceRegistration" => again::<ClientDeviceRegistration>(value),
         "CommandId" => again::<CommandId>(value),
         "CommandInspect" => again::<CommandInspect>(value),
         "CommandProcess" => again::<CommandProcess>(value),

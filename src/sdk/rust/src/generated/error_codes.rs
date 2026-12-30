@@ -54,6 +54,12 @@ pub enum ErrorCode {
     ClientConnectionRefused,
     /// `client_copy_lost`
     ClientCopyLost,
+    /// `client_device_required`
+    ClientDeviceRequired,
+    /// `client_device_revoked`
+    ClientDeviceRevoked,
+    /// `client_device_sign_in`
+    ClientDeviceSignIn,
     /// `client_host_unreachable`
     ClientHostUnreachable,
     /// `client_no_healthy_copy`
@@ -435,6 +441,9 @@ impl ErrorCode {
         Self::ClientConnectionLimit,
         Self::ClientConnectionRefused,
         Self::ClientCopyLost,
+        Self::ClientDeviceRequired,
+        Self::ClientDeviceRevoked,
+        Self::ClientDeviceSignIn,
         Self::ClientHostUnreachable,
         Self::ClientNoHealthyCopy,
         Self::ClientPortClosed,
@@ -638,6 +647,9 @@ impl ErrorCode {
             Self::ClientConnectionLimit => "client_connection_limit",
             Self::ClientConnectionRefused => "client_connection_refused",
             Self::ClientCopyLost => "client_copy_lost",
+            Self::ClientDeviceRequired => "client_device_required",
+            Self::ClientDeviceRevoked => "client_device_revoked",
+            Self::ClientDeviceSignIn => "client_device_sign_in",
             Self::ClientHostUnreachable => "client_host_unreachable",
             Self::ClientNoHealthyCopy => "client_no_healthy_copy",
             Self::ClientPortClosed => "client_port_closed",
@@ -844,6 +856,9 @@ impl From<&str> for ErrorCode {
             "client_connection_limit" => Self::ClientConnectionLimit,
             "client_connection_refused" => Self::ClientConnectionRefused,
             "client_copy_lost" => Self::ClientCopyLost,
+            "client_device_required" => Self::ClientDeviceRequired,
+            "client_device_revoked" => Self::ClientDeviceRevoked,
+            "client_device_sign_in" => Self::ClientDeviceSignIn,
             "client_host_unreachable" => Self::ClientHostUnreachable,
             "client_no_healthy_copy" => Self::ClientNoHealthyCopy,
             "client_port_closed" => Self::ClientPortClosed,

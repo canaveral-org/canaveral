@@ -210,12 +210,15 @@ impl Place {
     /// Whether the next connection gets the same refusal.
     fn is_final(&self, error: &Error) -> bool {
         let Error::Api(error) = error else {
-            return false;
+            return matches!(error, Error::InvalidRequest { .. });
         };
         match error.problem.code {
             ErrorCode::Unauthenticated
             | ErrorCode::Forbidden
             | ErrorCode::ClientPortClosed
+            | ErrorCode::ClientDeviceRequired
+            | ErrorCode::ClientDeviceSignIn
+            | ErrorCode::ClientDeviceRevoked
             | ErrorCode::NotFound => true,
             ErrorCode::CapabilityLeaseEnded
             | ErrorCode::CapabilityChannelLost

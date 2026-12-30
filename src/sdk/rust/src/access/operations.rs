@@ -10,6 +10,12 @@
 use crate::generated::options::{ListGrantCandidatesOptions, ListOptions};
 
 crate::operations::operations! {
+    /// Remove another person's device as an operator.
+    ///
+    /// `removeAccountClientDevice`: `DELETE /accounts/{accountId}/devices/{deviceId}`
+    remove_account_client_device: REMOVE_ACCOUNT_CLIENT_DEVICE
+        (account_id, device_id)
+        -> ();
     /// Revoke the current session.
     ///
     /// `signOut`: `DELETE /auth/sessions/current`
@@ -40,6 +46,24 @@ crate::operations::operations! {
     edit_me: EDIT_ME
         () if_match [version] json [body: crate::types::AccountPatch]
         -> crate::types::Account;
+    /// List the devices of the signed-in person.
+    ///
+    /// `listClientDevices`: `GET /me/devices`
+    list_client_devices: LIST_CLIENT_DEVICES
+        ()
+        -> crate::types::ClientDeviceList;
+    /// Bind this sign-in to a device.
+    ///
+    /// `bindClientDevice`: `PUT /me/devices/{deviceId}`
+    bind_client_device: BIND_CLIENT_DEVICE
+        (device_id) json [body: crate::types::ClientDeviceRegistration]
+        -> ();
+    /// Remove one of the signed-in person's devices.
+    ///
+    /// `removeClientDevice`: `DELETE /me/devices/{deviceId}`
+    remove_client_device: REMOVE_CLIENT_DEVICE
+        (device_id)
+        -> ();
     /// Change the signed-in account's password.
     ///
     /// `changePassword`: `PUT /me/password`

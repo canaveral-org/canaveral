@@ -1987,6 +1987,9 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::AcceptSetup { .. }
         | Mutation::SignIn { .. }
         | Mutation::SignOut
+        | Mutation::BindClientDevice { .. }
+        | Mutation::UseClientDevice { .. }
+        | Mutation::RemoveClientDevice { .. }
         | Mutation::ShowApp { .. }
         | Mutation::HideApp { .. }
         | Mutation::SetAppFavourite { .. }

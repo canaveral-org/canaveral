@@ -82,7 +82,8 @@ impl Store for Access {
     async fn read(&self, query: Query) -> ReadResult<Versioned<View>> {
         assert!(matches!(query.actor, Actor::Session(_)));
         match query.kind {
-            QueryKind::ClientTarget { object, port } => {
+            QueryKind::ClientTarget { object, port }
+            | QueryKind::ClientDeviceTarget { object, port, .. } => {
                 assert_eq!((object, port.as_str()), (service(), "http"));
             }
             QueryKind::VmTarget { object, door } => {
@@ -203,7 +204,16 @@ impl Fixture {
         let token = CredentialKind::Session.generate().unwrap();
         let headers = request.headers_mut();
         headers.insert("authorization", format!("Bearer {token}").parse().unwrap());
-        headers.insert("sec-websocket-protocol", SUBPROTOCOL.parse().unwrap());
+        if kind == "services" {
+            let device = CredentialKind::ClientDevice.generate().unwrap();
+            headers.insert(
+                "canaveral-client-device",
+                format!("{} {device}", id(32)).parse().unwrap(),
+            );
+            headers.insert("sec-websocket-protocol", DEVICE_PROTOCOL.parse().unwrap());
+        } else {
+            headers.insert("sec-websocket-protocol", SUBPROTOCOL.parse().unwrap());
+        }
         request
     }
 
@@ -514,6 +524,7 @@ async fn a_short_store_outage_is_survived_and_a_longer_one_is_not() {
         .await
         .unwrap();
     let wanted = Wanted {
+        device: None,
         actor: Actor::Session(
             CredentialKind::Session
                 .verifier(&CredentialKind::Session.generate().unwrap())
@@ -590,4 +601,31 @@ async fn a_virtual_machine_has_a_screen_and_an_ssh_server() {
         assert_eq!(ending(&mut client).await, ("not_found".into(), 4404));
         assert_eq!(server.read(&mut [0; 1]).await.unwrap(), 0);
     }
+}
+
+#[tokio::test]
+async fn an_old_service_client_gets_device_upgrade_and_remote_revocation_closes_a_stream() {
+    let fixture = Fixture::start(Ok(target(vec![copy(0)]))).await;
+    let mut old = fixture.request();
+    old.headers_mut().remove("canaveral-client-device");
+    old.headers_mut()
+        .insert("sec-websocket-protocol", SUBPROTOCOL.parse().unwrap());
+    assert_eq!(
+        fixture.refused(old).await,
+        (426, "client_device_required".into(), None)
+    );
+    let (mut client, _service) = fixture.connected(copy(0)).await;
+    // A write served by another voter does not notify this fixture's local
+    // change signal. Its one-second read must pick up the committed change.
+    fixture.store.set(Err(ErrorCode::ClientDeviceRevoked));
+    assert_eq!(
+        timeout(Duration::from_secs(2), ending(&mut client))
+            .await
+            .unwrap(),
+        ("client_device_revoked".into(), 4401),
+    );
+    assert_eq!(
+        fixture.refused(fixture.request()).await,
+        (401, "client_device_revoked".into(), None)
+    );
 }

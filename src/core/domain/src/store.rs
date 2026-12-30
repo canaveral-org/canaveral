@@ -239,6 +239,12 @@ pub enum QueryKind {
         limit: u16,
     },
     Me,
+    ClientDevices,
+    ClientDeviceTarget {
+        object: Object,
+        port: String,
+        proof: crate::ClientDeviceProof,
+    },
     /// Validate an Actor::Setup credential before preparing a redemption.
     CheckSetup,
     /// Phase 0 has exactly one local node. Only internal actors may query it.
@@ -554,6 +560,11 @@ pub enum View {
     Resource(Resource),
     ShownApps(crate::ShownApps),
     Me(Me),
+    ClientDevices(Vec<crate::ClientDevice>),
+    ClientDeviceTarget {
+        target: crate::ClientTarget,
+        use_due: bool,
+    },
     SetupUsable,
     PermanentReconcile {
         items: Vec<crate::PermanentReconcileItem>,

@@ -310,6 +310,9 @@ enum Endpoint {
     Keys,
     Key,
     Me,
+    ClientDevices,
+    ClientDevice,
+    AccountClientDevice,
     Password,
     OpenApi,
     Setup,
@@ -666,6 +669,8 @@ struct Ids {
     project_member_id: Option<Uuid>,
     key_id: Option<Uuid>,
     session_id: Option<Uuid>,
+    account_id: Option<Uuid>,
+    device_id: Option<Uuid>,
     lease_id: Option<Uuid>,
     capability_operation: Option<String>,
     port_name: Option<String>,
@@ -956,7 +961,7 @@ async fn dispatch<S: Store + 'static>(
         || (expected == Method::DELETE
             && !matches!(
                 endpoint,
-                Endpoint::Logout | Endpoint::VolumeMove | Endpoint::VolumeMoveCopy
+                Endpoint::Logout | Endpoint::ClientDevice | Endpoint::AccountClientDevice | Endpoint::VolumeMove | Endpoint::VolumeMoveCopy
             )) {
         version(&parts.headers)?
     } else {
@@ -1298,6 +1303,7 @@ async fn get<S: Store>(
         }
         View::ShownApps(apps) => Ok(Json(apps).into_response()),
         View::Me(me) => Ok(Json(me).into_response()),
+        View::ClientDevices(items) => Ok(Json(json!({"items":items})).into_response()),
         View::RecoveryKey(status) => Ok(Json(status).into_response()),
         View::Settings(list) => {
             let version = list.version;
@@ -1691,6 +1697,8 @@ mod tests {
             key_id: id(10),
             port_name: Some("http".into()),
             session_id: id(11),
+            account_id: id(14),
+            device_id: id(15),
             lease_id: id(12),
             move_id: id(13),
             capability_operation: Some("files.read".into()),
