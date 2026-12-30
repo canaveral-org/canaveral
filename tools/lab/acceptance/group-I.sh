@@ -160,6 +160,8 @@ scenario() {
       select(.visitor == "any" and .ok and .answeredBy == $host)' "$logfile" >/dev/null
   }
   wait_for 15 prefers_lost
+  # The same visitors before the outage, to compare with.
+  sleep 20
 
   step='cut power without draining or removing the host'
   loss_started=$(date +%s%3N)
@@ -189,7 +191,12 @@ scenario() {
       hostname_cli status "$route" | jq -e --arg node "$lost_node" '.readyNodes | index($node)' >/dev/null &&
         recovery_page "$lost_address"
     }
-    wait_for 120 same_address_serving || return
+    if ! wait_for 120 same_address_serving; then
+      printf 'ready to serve HTTPS: ' >&2
+      hostname_cli status "$route" | jq -c '.readyNodes | length' >&2 || true
+      show_pages
+      return 1
+    fi
     printf 'https_ready_ms=%d\n' "$(($(date +%s%3N) - boot_started))"
     wait_for 120 returned_with_copies || return
     printf 'copies_ready_ms=%d returned_web_api_slots=%s\n' "$(($(date +%s%3N) - boot_started))" "$old_copies"

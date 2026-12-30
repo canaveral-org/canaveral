@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { summary } from '../https/visits.mjs';
 
+// The reason why there was no page, or null when it answered.
 function page(host, hostname, ca) {
   return new Promise(resolve => {
     const request = get({
@@ -17,11 +18,12 @@ function page(host, hostname, ca) {
         body += chunk;
         if (body.length > 128) response.destroy();
       });
-      response.on('error', () => resolve(false));
-      response.on('close', () => resolve(false));
-      response.on('end', () => resolve(response.statusCode === 200 && body === 'api-online\n'));
+      response.on('error', () => resolve('the answer broke off'));
+      response.on('close', () => resolve('the answer broke off'));
+      response.on('end', () => resolve(response.statusCode === 200 && body === 'api-online\n' ? null :
+        `HTTP ${response.statusCode} ${body.trim().slice(0, 80)}`));
     });
-    request.on('error', () => resolve(false));
+    request.on('error', error => resolve(error.code ?? error.name));
   });
 }
 
@@ -30,13 +32,16 @@ async function watch(path, ca, hostname, addresses) {
   async function visit(visitor, hosts) {
     const at = Date.now();
     let answeredBy = null;
+    const errors = [];
     for (const host of hosts) {
-      if (await page(host, hostname, ca)) {
+      const problem = await page(host, hostname, ca);
+      if (problem === null) {
         answeredBy = host;
         break;
       }
+      errors.push(problem);
     }
-    const row = {visitor, at, ms: Date.now() - at, ok: answeredBy !== null, answeredBy, errors: ['no HTTPS page']};
+    const row = {visitor, at, ms: Date.now() - at, ok: answeredBy !== null, answeredBy, errors};
     appendFileSync(path, JSON.stringify(row) + '\n', {mode: 0o600});
   }
   const tick = () => {
@@ -56,6 +61,17 @@ function windowed(visits, visitors, from, to) {
 function answering(visitors, from, to) {
   return Object.values(visitors).every(({requests, failed, longestGapMs}) =>
     requests * 1000 >= 4 * (to - from) && failed * 5 < requests && longestGapMs < 10_000);
+}
+
+// How many requests failed in each ten seconds.
+function failures(visits, visitors, from, to) {
+  return Object.fromEntries(visitors.map(visitor => {
+    const counts = Array(Math.ceil((to - from) / 10_000)).fill(0);
+    for (const visit of visits) {
+      if (visit.visitor === visitor && !visit.ok && visit.at >= from && visit.at < to) counts[Math.floor((visit.at - from) / 10_000)] += 1;
+    }
+    return [visitor, counts];
+  }));
 }
 
 // The addresses that stayed up, while the lost host boots and joins again.
@@ -80,6 +96,8 @@ export function lossEvidence(visits, addresses, lost, from, cut, to) {
     dark.requests > 0 && dark.failed === dark.requests &&
     alternateMs !== null && alternateMs < 10_000 &&
     answers.every(visit => surviving.includes(visit.answeredBy)), alternateMs,
+    before: windowed(visits, ['any', ...addresses], from - 20_000, from),
+    failedPerTenSeconds: failures(visits, ['any', ...surviving], from, to),
     visitors: {...visitors, [lost]: dark}};
 }
 
