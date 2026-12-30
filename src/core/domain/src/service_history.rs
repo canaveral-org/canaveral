@@ -1,6 +1,6 @@
 //! The earlier settings of a service, kept so that it can go back to them.
 
-use crate::permanent::PermanentSpec;
+use crate::{permanent::PermanentSpec, stack_release::StackReadyCopy};
 use canaveral_domain_container::ServiceImages;
 use canaveral_domain_foundation::{Timestamp, Version};
 use serde::{Deserialize, Serialize};
@@ -59,6 +59,44 @@ pub struct ServiceHistory {
     pub current: ServiceChange,
     /// Oldest first.
     pub versions: Vec<KeptServiceVersion>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) release_versions: Vec<PinnedServiceVersion>,
+    /// Settings and executions that passed a stack release's readiness window.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) stack_ready: Option<Box<StackServiceProof>>,
+    /// Settings written outside a release that served before it replaced them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) stack_restore: Option<Box<KeptServiceVersion>>,
+    /// A release stopped this service and has not proved that it is ready again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) stack_stopped: bool,
+    /// A stack release wrote the current container settings.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) stack_written: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct StackServiceProof {
+    pub version: KeptServiceVersion,
+    pub copies: std::collections::BTreeMap<u16, StackReadyCopy>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct PinnedServiceVersion {
+    pub revision: Version,
+    pub references: u16,
+    pub settings: PinnedSettings,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "version", rename_all = "snake_case")]
+pub(crate) enum PinnedSettings {
+    /// Share a version that the ordinary service history already kept.
+    Kept(Version),
+    /// A planned version, or a version that aged out of ordinary history.
+    Archived(Box<KeptServiceVersion>),
 }
 
 /// What `listServiceVersions` answers.

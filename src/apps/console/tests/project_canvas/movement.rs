@@ -31,7 +31,7 @@ async fn move_into_another_block(
     }
     let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
     let resource = shop.services[1]["id"].as_str().unwrap();
-    shop.answer_panel(&fixture, 1);
+    shop.answer_panel(&fixture);
     choose(cx, window, &screen, Thing::Service(parsed(resource)));
     let (view, api, web) = cx
         .update_window(window, |_, window, cx| {

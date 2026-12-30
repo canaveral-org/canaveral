@@ -254,7 +254,7 @@
     "name": "environment_release"
   },
   {
-    "description": "Stop an environment and keep its files until lease.keptUntil. Its lease key ends.",
+    "description": "Stop an environment and its programs. Keep its files until lease.keptUntil. Its lease key ends.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -286,7 +286,7 @@
     "name": "environment_pause"
   },
   {
-    "description": "Start a paused environment again with its files, once there is room.",
+    "description": "Start a paused environment again with its files once there is room. Start any programs again after it boots.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {

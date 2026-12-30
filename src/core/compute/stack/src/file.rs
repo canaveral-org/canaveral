@@ -666,7 +666,14 @@ impl Check {
             node.line,
             &path,
             what,
-            &["port", "interval", "timeout", "failures", "successes"],
+            &[
+                "port",
+                "start-period",
+                "interval",
+                "timeout",
+                "failures",
+                "successes",
+            ],
         )?;
         let defined = keys(fields, "ports");
         let port = self.required(&health, "port", "http", |text| {
@@ -694,6 +701,11 @@ impl Check {
         let successes = times("successes", 2);
         Some(Health {
             port: port?,
+            start_period_seconds: self
+                .optional(&health, "start-period", |text| {
+                    seconds("start-period", text)
+                })
+                .unwrap_or_default(),
             interval_seconds: interval,
             timeout_seconds: timeout,
             failures,

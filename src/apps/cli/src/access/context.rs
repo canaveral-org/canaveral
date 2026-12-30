@@ -525,7 +525,10 @@ mod tests {
             "getOrganisation",
             FakeResponse::problem(401, "unauthenticated"),
         );
-        fake.reply("getProject", FakeResponse::problem(503, "unavailable"));
+        fake.reply(
+            "getProject",
+            FakeResponse::problem(503, "unavailable").header("retry-after", "60"),
+        );
         let shown = show().run(&api).await.unwrap();
         assert_eq!(shown["organisation"]["name"], "Acme");
         assert_eq!(shown["project"]["name"], "Shop");
@@ -559,7 +562,7 @@ mod tests {
             id: project.parse().unwrap(),
             version: 1,
         };
-        let lost = || FakeResponse::problem(503, "unavailable");
+        let lost = || FakeResponse::problem(503, "unavailable").header("retry-after", "60");
 
         // The answer is lost: the message gives the ID that the name led to.
         fake.reply("listProjects", page(&[(11, "shop"), (12, "Shop")]));

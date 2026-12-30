@@ -128,7 +128,7 @@ impl Drawing {
     /// folder that is offered.
     fn draw_from(&self, cx: &mut TestAppContext, service: usize) {
         let id = self.shop.services[service]["id"].as_str().unwrap();
-        self.shop.answer_panel(&self.fixture, service);
+        self.shop.answer_panel(&self.fixture);
         self.at(cx, Thing::Service(parsed(id)));
         // No line starts at the point for addresses, so C takes the one for volumes.
         press(cx, self.window, &["c", "right", "enter"]);
@@ -645,8 +645,14 @@ async fn a_refused_edit_leaves_the_line_as_a_draft(cx: &mut TestAppContext) {
     click(cx, window, "review");
     let answer = drawing.fixture.api.reply_later("editService");
     drawing.send(cx, "apply");
-    // Someone else gave it a new version, which is read then.
+    // Someone else changed its settings, which are read then.
     drawing.shop.attach(0, json!([]));
+    let service = &mut drawing.shop.services[0];
+    service["spec"]["workload"]["config"]["internetAccess"] = json!(true);
+    drawing
+        .fixture
+        .api
+        .reply("getService", FakeResponse::new(200, service.clone()));
     drawing.shop.answer(&drawing.fixture);
     answer.send(FakeResponse::problem(412, "version_conflict"));
     settle(cx);

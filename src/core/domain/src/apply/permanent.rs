@@ -1,3 +1,4 @@
+use super::mutation::PlacementHolds;
 use super::*;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -728,6 +729,15 @@ pub(super) fn plan_cluster_vm(
                 .spec
                 .placement_for(vm.project, &node)
                 .ok_or(StoreError::Corrupt)?;
+            if !environment::Holds.allows(
+                reader,
+                node.id,
+                maintenance::clock(reader)?.at,
+                permanent_assignment(object, 0),
+                &request,
+            )? {
+                continue;
+            }
             candidates.push(crate::cluster::explain_node(
                 &request,
                 PlacementNode {
@@ -2586,7 +2596,10 @@ fn current_refusals(
         .filter(|(_, condition)| {
             matches!(
                 condition.reason.as_str(),
-                "no_executor" | "remote_executor_refused"
+                "no_executor"
+                    | "remote_executor_refused"
+                    | "host_executor_execution_capacity"
+                    | "host_executor_slot_held"
             )
         })
         .map(|(index, condition)| (index, refused_slot(condition)))
@@ -2915,7 +2928,20 @@ fn create(
     update_quota(plan, reader, quota, project, None, Some(&spec))?;
     storage::update_references(plan, object, project, &BTreeSet::new(), &spec.volume_ids());
     plan.put(reconcile_key(object), Record::PermanentObject(object));
-    let mut value = PermanentResource {
+    let mut value = new_permanent(object, project, spec, manager);
+    if value.spec.stopped() {
+        project_retiring(plan, reader, object, &mut value, None, &[])?;
+    }
+    publish(plan, object, value)
+}
+
+pub(super) fn new_permanent(
+    object: Object,
+    project: ProjectScope,
+    spec: PermanentSpec,
+    manager: PermanentManager,
+) -> PermanentResource {
+    PermanentResource {
         id: object.id,
         project,
         spec,
@@ -2928,11 +2954,7 @@ fn create(
         conditions: Vec::new(),
         replica_steps: Vec::new(),
         ingress_routes: Vec::new(),
-    };
-    if value.spec.stopped() {
-        project_retiring(plan, reader, object, &mut value, None, &[])?;
     }
-    publish(plan, object, value)
 }
 
 /// Stages the service that runs a database's server.
@@ -2994,6 +3016,7 @@ pub(in crate::apply) fn retire_engine(
         return Ok(None);
     };
     if value.state != PermanentState::Deleting {
+        withdraw_placement_holds(&mut plan, reader, object, value.spec.replica_count())?;
         value.state = PermanentState::Deleting;
         publish(&mut plan, object, value)?;
     }
@@ -3033,6 +3056,228 @@ struct Next {
     /// Copies may stay on the earlier settings until their turn. Entries from
     /// before that rule replaced every copy at once.
     in_steps: bool,
+}
+
+pub(super) struct ReleaseInstall<'a> {
+    pub object: Object,
+    pub manager: PermanentManager,
+    pub adopt: bool,
+    pub version: &'a KeptServiceVersion,
+}
+
+pub(super) fn validate_release_settings(
+    reader: &impl Reader,
+    identity: Identity,
+    project: ProjectScope,
+    manager: PermanentManager,
+    earlier: Option<&PermanentResource>,
+    spec: &PermanentSpec,
+) -> Decision<()> {
+    validate_spec(PermanentKind::Service, spec, manager, CommandRules::CURRENT)?;
+    for volume in spec.volume_ids() {
+        database::require_not_data(reader, project, volume)?;
+        let current = object_resource(reader, volume_object(project, volume))?;
+        if !matches!(current, Some(Resource::Volume(volume)) if volume.state != VolumeState::Deleting)
+        {
+            return Err(ErrorCode::ServiceVersionVolumeMissing.into());
+        }
+    }
+    secrets::require_release_references(
+        reader,
+        identity,
+        project,
+        earlier.map(|row| &row.spec),
+        spec,
+    )?;
+
+    storage::models::require(reader, spec.model_ids())?;
+    Ok(())
+}
+
+pub(super) fn release_requires_stop(earlier: &PermanentSpec, next: &PermanentSpec) -> bool {
+    !earlier.stopped()
+        && !next.stopped()
+        && (earlier.placement_shape() != next.placement_shape()
+            || !container::rollout::compatible_service_ports(earlier, next))
+}
+
+pub(super) fn preflight_release_quota(
+    plan: &mut Plan,
+    reader: &impl Reader,
+    project: ProjectScope,
+    earlier: Option<&PermanentSpec>,
+    next: &PermanentSpec,
+) -> Decision<()> {
+    update_quota(
+        plan,
+        reader,
+        &environment::Quota,
+        project,
+        earlier,
+        Some(next),
+    )
+}
+
+/// Installs a version selected by its release. The client can retry the same
+/// step after a stop or a lost response. The release owns the chosen settings.
+pub(super) fn install_release(
+    reader: &impl Reader,
+    actor: Option<ServiceChangeActor>,
+    install: ReleaseInstall<'_>,
+    at: Timestamp,
+) -> Decision<(Plan, bool)> {
+    let ReleaseInstall {
+        object,
+        manager,
+        adopt,
+        version,
+    } = install;
+    let project = object
+        .collection
+        .project()
+        .ok_or(ErrorCode::InvalidRequest)?;
+    let spec = &version.spec;
+    let change = || ServiceChange {
+        changed_at: Some(at),
+        changed_by: actor.clone(),
+        was_ready: false,
+    };
+    let quota = &environment::Quota;
+    let mut plan = Plan::new(Applied::Empty);
+    let mut value = match object_resource(reader, object)? {
+        Some(Resource::Permanent(value)) => *value,
+        None => {
+            validate_release_settings(reader, Identity::Internal, project, manager, None, spec)?;
+            create(
+                &mut plan,
+                reader,
+                quota,
+                project,
+                object,
+                spec.clone(),
+                manager,
+            )?;
+            container::history::begin(&mut plan, reader, object, change())?;
+            container::history::set_stack_written(&mut plan, reader, object, true)?;
+            if let Some(images) = &version.images {
+                storage::pin_images(&mut plan, object, 1, images.clone());
+            }
+            return Ok((plan, true));
+        }
+        _ => return Err(StoreError::Corrupt.into()),
+    };
+    if engine(&value.spec)
+        || value.spec.name != spec.name
+        || (value.managed_by != manager && !(adopt && value.managed_by.is_direct()))
+    {
+        return Err(ErrorCode::PermanentManagementConflict.into());
+    }
+    if value.state == PermanentState::Deleting {
+        return Err(ErrorCode::PermanentBusy.into());
+    }
+    validate_release_settings(
+        reader,
+        Identity::Internal,
+        project,
+        manager,
+        Some(&value),
+        spec,
+    )?;
+
+    let earlier_images = storage::pinned_images(reader, object, value.generation)?;
+    let different_pins = version.images.is_some() && version.images != earlier_images;
+    if value.spec.stopped()
+        && !spec.stopped()
+        && value
+            .conditions
+            .iter()
+            .any(|condition| condition.kind == PermanentConditionType::Stopping)
+    {
+        return Err(ErrorCode::PermanentBusy.into());
+    }
+    if release_requires_stop(&value.spec, spec) {
+        let mut stopped = value.spec.clone();
+        let PermanentConfig::Service(service) = &mut stopped.workload else {
+            return Err(StoreError::Corrupt.into());
+        };
+        service.stopped = true;
+        container::history::record(&mut plan, reader, object, &value, None)?;
+        respec(
+            &mut plan,
+            reader,
+            quota,
+            object,
+            &mut value,
+            Next {
+                spec: stopped,
+                images: NextImages::Known(earlier_images),
+                in_steps: true,
+            },
+        )?;
+        container::history::set_stack_stopped(&mut plan, reader, object, true)?;
+        publish(&mut plan, object, value)?;
+        return Ok((plan, false));
+    }
+
+    if &value.spec != spec || different_pins {
+        let version_changed = different_pins || !same_copies(&value.spec, spec);
+        let change = version_changed.then(change);
+        container::history::record(&mut plan, reader, object, &value, change)?;
+        let images = if different_pins {
+            NextImages::Restored(version.images.clone())
+        } else {
+            NextImages::Known(version.images.clone())
+        };
+        respec(
+            &mut plan,
+            reader,
+            quota,
+            object,
+            &mut value,
+            Next {
+                spec: spec.clone(),
+                images,
+                in_steps: true,
+            },
+        )?;
+        if version_changed {
+            container::history::set_stack_written(&mut plan, reader, object, true)?;
+        }
+    } else if value.managed_by == manager && value.drift.is_none() {
+        if spec.stopped() {
+            container::history::set_stack_stopped(&mut plan, reader, object, false)?;
+        }
+        plan.outcome = Applied::Resource(Resource::Permanent(Box::new(value)));
+        return Ok((plan, true));
+    }
+    if spec.stopped() {
+        container::history::set_stack_stopped(&mut plan, reader, object, false)?;
+    }
+    value.managed_by = manager;
+    value.drift = None;
+    publish(&mut plan, object, value)?;
+    Ok((plan, true))
+}
+
+/// Release rollback can retire a service from its own stack. This does not
+/// remove or change any volume or database the service used.
+pub(super) fn remove_release_service(
+    reader: &impl Reader,
+    mut value: PermanentResource,
+    manager: PermanentManager,
+) -> Decision<Plan> {
+    let object = resource_object(&value);
+    if value.spec.kind() != PermanentKind::Service
+        || engine(&value.spec)
+        || value.managed_by != manager
+    {
+        return Err(ErrorCode::PermanentManagementConflict.into());
+    }
+    database::require_unbound(reader, object)?;
+    value.state = PermanentState::Deleting;
+    let mut plan = Plan::new(Applied::Empty);
+    publish(&mut plan, object, value)?;
+    Ok(plan)
 }
 
 /// Whether a change from `earlier` to `next` leaves the settings of each copy
@@ -3085,6 +3330,13 @@ fn respec(
     if count_only && !(retiring && next_count > previous_count) {
         if next_count > previous_count {
             update_quota(plan, reader, quota, project, Some(&value.spec), Some(&spec))?;
+        } else {
+            environment::withdraw_permanent_holds(
+                plan,
+                reader,
+                object,
+                next_count..previous_count,
+            )?;
         }
     } else {
         let same_shape = cluster_vm || value.spec.placement_shape() == spec.placement_shape();
@@ -3142,6 +3394,12 @@ fn respec(
         if let Some(images) = images {
             storage::pin_images(plan, object, generation, images);
         }
+        environment::withdraw_permanent_holds(
+            plan,
+            reader,
+            object,
+            (0..span).chain(standins.iter().copied()),
+        )?;
         value.generation = generation;
     }
     value.spec = spec;
@@ -3192,22 +3450,24 @@ pub(super) fn prepare_under(
     else {
         return Err(ErrorCode::InvalidRequest.into());
     };
-    if matches!(
-        command.mutation,
-        CreatePermanent {
-            manager: PermanentManager::Stack { .. },
-            ..
-        } | CreateClusterVm {
-            manager: PermanentManager::Stack { .. },
-            ..
-        } | EditPermanent {
-            manager: PermanentManager::Stack { .. },
-            ..
-        } | RollBackService {
-            manager: PermanentManager::Stack { .. },
-            ..
-        }
-    ) {
+    if !matches!(identity, Identity::Internal)
+        && matches!(
+            command.mutation,
+            CreatePermanent {
+                manager: PermanentManager::Stack { .. },
+                ..
+            } | CreateClusterVm {
+                manager: PermanentManager::Stack { .. },
+                ..
+            } | EditPermanent {
+                manager: PermanentManager::Stack { .. },
+                ..
+            } | RollBackService {
+                manager: PermanentManager::Stack { .. },
+                ..
+            }
+        )
+    {
         check(
             reader,
             identity,
@@ -3286,7 +3546,7 @@ pub(super) fn prepare_under(
         )?;
         if kind == PermanentKind::Service && rules.service_history() {
             let change = container::history::change(reader, identity, proposed_at)?;
-            container::history::begin(&mut plan, object, change);
+            container::history::begin(&mut plan, reader, object, change)?;
         }
         if rules.service_steps() {
             container::rollout::create(&mut plan, object, spec);
@@ -3371,6 +3631,7 @@ pub(super) fn prepare_under(
                 return Ok(plan);
             }
             put_protection(&mut plan, object, Some(*class));
+            withdraw_placement_holds(&mut plan, reader, object, value.spec.replica_count())?;
             // Every copy starts again under the new protection.
             container::rollout::forget(&mut plan, object);
             value.generation = value.generation.checked_add(1).ok_or(StoreError::Corrupt)?;
@@ -3409,6 +3670,9 @@ pub(super) fn prepare_under(
                         .then(|| container::history::change(reader, identity, proposed_at))
                         .transpose()?;
                     container::history::record(&mut plan, reader, object, &value, change)?;
+                    if !count_only {
+                        container::history::set_stack_written(&mut plan, reader, object, false)?;
+                    }
                 }
                 let next = Next {
                     spec,
@@ -3423,6 +3687,12 @@ pub(super) fn prepare_under(
                     value.drift = Some(*manager);
                 }
             }
+            if kind == PermanentKind::Service
+                && matches!(&command.mutation, EditPermanent { patch, .. }
+                    if patch.pointer("/workload/config/stopped").is_some())
+            {
+                container::history::set_stack_stopped(&mut plan, reader, object, false)?;
+            }
         }
         DeletePermanent { .. } => {
             if kind == PermanentKind::Service {
@@ -3431,6 +3701,7 @@ pub(super) fn prepare_under(
             if value.managed_by != PermanentManager::Direct || value.drift.is_some() {
                 return Err(ErrorCode::PermanentManagementConflict.into());
             }
+            withdraw_placement_holds(&mut plan, reader, object, value.spec.replica_count())?;
             value.state = PermanentState::Deleting;
         }
         ManagePermanent { manager, .. } => {
@@ -3638,6 +3909,7 @@ pub(super) fn prepare_under(
             }
             plan.put(RecordKey::PermanentPermit(object, *replica), Record::Pruned);
             put_restart(&mut plan, object, *replica, None);
+            environment::priority_preemption::clear_stop(&mut plan, reader, object, *replica)?;
             put_restart_streak(&mut plan, object, *replica);
             let remaining = *replica;
             let span = (remaining > value.spec.replica_count()).then_some(remaining);
@@ -3674,6 +3946,9 @@ pub(super) fn prepare_under(
                 database::require_unbound(reader, object)?;
             }
             ensure_unbound(&mut plan, reader, object, &value, 0..span)?;
+            for replica in 0..span {
+                environment::priority_preemption::clear_stop(&mut plan, reader, object, replica)?;
+            }
             update_quota(&mut plan, reader, quota, project, Some(&value.spec), None)?;
             storage::update_references(
                 &mut plan,
@@ -3696,7 +3971,7 @@ pub(super) fn prepare_under(
             put_protection(&mut plan, object, None);
             storage::forget_images(&mut plan, object);
             container::rollout::forget(&mut plan, object);
-            container::history::forget(&mut plan, object);
+            container::history::forget(&mut plan, reader, object)?;
             plan.delete(object, value.version)?;
             return Ok(plan);
         }
@@ -3732,6 +4007,7 @@ pub(super) fn replace_execution(
         container::history::record(plan, reader, object, &value, None)?;
     }
     let images = storage::pinned_images(reader, object, value.generation)?;
+    withdraw_placement_holds(plan, reader, object, value.spec.replica_count())?;
     value.generation = value.generation.checked_add(1).ok_or(StoreError::Corrupt)?;
     if let Some(images) = images {
         storage::pin_images(plan, object, value.generation, images);
@@ -3740,6 +4016,16 @@ pub(super) fn replace_execution(
         .conditions
         .retain(|condition| !is_volume_condition(condition));
     publish(plan, object, value)
+}
+
+pub(in crate::apply) fn withdraw_placement_holds(
+    plan: &mut Plan,
+    reader: &impl Reader,
+    object: Object,
+    replicas: u16,
+) -> Decision<()> {
+    let standins = container::moves::standin_slots(reader, object)?;
+    environment::withdraw_permanent_holds(plan, reader, object, (0..replicas).chain(standins))
 }
 
 fn redact_write(plan: &mut Plan, identity: Identity) {

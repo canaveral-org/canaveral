@@ -164,6 +164,8 @@ pub(crate) const LEGACY_FOREIGN_WRITES: &[ForeignWrite] = &[
     row(C, E, "ephemeral_assignment", Legacy("CVRL-95")),
     row(C, E, "ephemeral_hold", Legacy("CVRL-95")),
     row(C, E, "ephemeral_usage", Legacy("CVRL-95")),
+    row(C, E, "priority_placement", Composed),
+    row(C, E, "priority_stop", Composed),
     row(C, E, "subject", Legacy("CVRL-95")),
     row(C, Cm, "subject", Legacy("CVRL-95")),
     row(C, Ct, "subject", Legacy("CVRL-95")),
@@ -181,6 +183,7 @@ pub(crate) const LEGACY_FOREIGN_WRITES: &[ForeignWrite] = &[
     row(Cm, C, "permanent_execution_fence", Legacy("CVRL-97")),
     row(Cm, C, "permanent_permit", Legacy("CVRL-97")),
     row(Cm, C, "permanent_usage", Legacy("CVRL-97")),
+    row(Cm, E, "priority_stop", Composed),
     row(Ct, C, "assignment_node", Legacy("CVRL-98")),
     row(Ct, C, "assignment_revision", Legacy("CVRL-98")),
     row(Ct, C, "capacity_ledger", Legacy("CVRL-98")),
@@ -190,6 +193,10 @@ pub(crate) const LEGACY_FOREIGN_WRITES: &[ForeignWrite] = &[
     row(Ct, C, "permanent_reservation", Legacy("CVRL-98")),
     row(Ct, C, "permanent_usage", Legacy("CVRL-98")),
     row(Ct, C, "subject", Legacy("CVRL-98")),
+    row(Ct, E, "ephemeral_hold", Composed),
+    row(Ct, E, "priority_placement", Composed),
+    row(Ct, E, "priority_stop", Composed),
+    row(Ct, E, "subject", Composed),
     // Hosts run services and Linux VMs through one placement path.
     row(Ct, Cm, "subject", Composed),
     row(S, C, "capacity_ledger", Legacy("CVRL-96")),
@@ -294,6 +301,8 @@ pub(crate) fn key_owner(key: &RecordKey) -> Owner {
         | K::ServiceHealth(_)
         | K::ServiceMoves(_)
         | K::ServiceHistory(_)
+        | K::StackReleaseHistory(..)
+        | K::StackReleasePlan(..)
         | K::ServiceRollout(_) => Owner::Container,
         K::CapacityLedger(_)
         | K::AssignmentNode(_)
@@ -335,7 +344,10 @@ pub(crate) fn key_owner(key: &RecordKey) -> Owner {
         | K::EphemeralRefusals(_)
         | K::EphemeralGeneration(_)
         | K::EphemeralHold(_)
-        | K::EphemeralTrigger(_) => Owner::Environment,
+        | K::EphemeralTrigger(_)
+        | K::PriorityPlacement(_)
+        | K::PriorityStop(..)
+        | K::PrioritySearchLimit(_) => Owner::Environment,
         K::PermanentRuns(object)
         | K::PermanentRestart(object, _)
         | K::PermanentProtection(object)
@@ -416,10 +428,14 @@ fn object_owner(object: &Object) -> Owner {
         | Collection::LiveVolumeSnapshots { .. }
         | Collection::VolumeSnapshotWork { .. } => Owner::Storage,
         Collection::HostnameReconcile => Owner::Network,
+        Collection::ActiveStackReleases | Collection::ProjectStackReleases { .. } => {
+            Owner::Container
+        }
         Collection::Ephemeral { .. }
         | Collection::EphemeralWaiting
         | Collection::EphemeralTerminal
         | Collection::EphemeralHoldDeadline
+        | Collection::EphemeralNoticeDeadline
         | Collection::EphemeralRank { .. }
         | Collection::EphemeralShapes { .. }
         | Collection::EphemeralShapeQueue { .. }
@@ -453,6 +469,7 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         M::Tunnel { .. }
         | M::SetHostnameLimits { .. }
         | M::SetSharedWebListeners { .. }
+        | M::MoveHostnameAddress { .. }
         | M::ClaimHostname { .. }
         | M::VerifyHostname { .. }
         | M::RefreshHostnameProof { .. }
@@ -528,6 +545,7 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::FinishServiceScaleDown { object, .. }
         | M::ConfirmPermanentRemoval { object } => by_kind(object),
         M::UpdatePermanentRun { work, .. } => by_kind(&work.object),
+        M::StackRelease { .. } => Owner::Composition,
         M::ReportServiceProbe { .. } | M::RefreshServiceReadiness { .. } => Owner::Container,
         M::ShowApp { .. }
         | M::HideApp { .. }
@@ -614,6 +632,8 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::RenewEphemeral { .. }
         | M::ReleaseEphemeral { .. }
         | M::ExpireEphemeral { .. }
+        | M::SchedulePriorityPreemption { .. }
+        | M::SchedulePermanentPreemption { .. }
         | M::NoticeEphemeralPreemption { .. }
         | M::CancelEphemeralPreemption { .. }
         | M::FinishEphemeralPreemption { .. }

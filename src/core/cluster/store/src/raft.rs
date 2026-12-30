@@ -9,7 +9,8 @@ use crate::{
     snapshot::{self, SNAPSHOT_META},
 };
 use canaveral_domain::{
-    apply_under, Applied, Command, CommandRules, ErrorCode, Outcome, StorageResult, StoreError,
+    apply_under_with_executor_slots, Applied, Command, CommandRules, ErrorCode, Outcome,
+    StorageResult, StoreError,
 };
 use futures_util::{Stream, TryStreamExt};
 use openraft::{
@@ -556,8 +557,8 @@ impl Backend {
         let (Some(start), Some(end)) = (start, end) else {
             return Ok(Vec::new());
         };
-        self.0.run(move |handle| {
-            let mut statement = handle.connection.prepare(
+        self.0.read_connection(move |connection| {
+            let mut statement = connection.prepare(
                 "SELECT position, entry FROM raft_log WHERE position BETWEEN ?1 AND ?2 ORDER BY position LIMIT ?3",
             ).map_err(sql_error)?;
             let limit = if bounded { crate::replication::MAX_APPEND_ENTRIES as i64 } else { -1 };
@@ -596,7 +597,7 @@ impl RaftLogReader<Types> for Backend {
 
     async fn read_vote(&mut self) -> io::Result<Option<Vote>> {
         self.0
-            .run(|handle| raft_state(&handle.connection, VOTE))
+            .read_connection(|connection| raft_state(connection, VOTE))
             .await
             .map_err(io_error)
     }
@@ -607,9 +608,8 @@ impl RaftLogStorage<Types> for Backend {
 
     async fn get_log_state(&mut self) -> io::Result<LogState<Types>> {
         self.0
-            .run(|handle| {
-                let last = handle
-                    .connection
+            .read_connection(|connection| {
+                let last = connection
                     .query_row(
                         "SELECT position, entry FROM raft_log ORDER BY position DESC LIMIT 1",
                         [],
@@ -626,7 +626,7 @@ impl RaftLogStorage<Types> for Backend {
                         Ok(entry.log_id)
                     })
                     .transpose()?;
-                let last_purged_log_id = raft_state(&handle.connection, PURGED)?;
+                let last_purged_log_id = raft_state(connection, PURGED)?;
                 Ok(LogState {
                     last_log_id: last_log_id.or(last_purged_log_id),
                     last_purged_log_id,
@@ -681,8 +681,7 @@ impl RaftLogStorage<Types> for Backend {
 
     async fn read_committed(&mut self) -> io::Result<Option<LogId>> {
         self.0
-            .run(|handle| {
-                let connection = &handle.connection;
+            .read_connection(|connection| {
                 Ok(
                     crate::replication::renewal::recover_committed(connection)?.max(
                         crate::replication::loss_history::recover_committed(connection)?,
@@ -971,13 +970,14 @@ fn apply_domain_command(
     mut rows: Rows<'_>,
     command: Command,
     rules: CommandRules,
+    executor_slots: bool,
     loss: Option<(
         &dyn crate::replication::ConsensusGate,
         &crate::replication::LossApplyEvidence,
     )>,
 ) -> StorageResult<Outcome> {
     if !database.is_replicated() {
-        return apply_under(&mut rows, command, rules);
+        return apply_under_with_executor_slots(&mut rows, command, rules, executor_slots);
     }
     let effect = database.membership_domain_effect();
     let retirement = database
@@ -998,7 +998,7 @@ fn apply_domain_command(
     }
     let outcome = match custom {
         Some(outcome) => outcome,
-        None => apply_under(&mut rows, command, rules)?,
+        None => apply_under_with_executor_slots(&mut rows, command, rules, executor_slots)?,
     };
     if let Some(code) =
         crate::replication::node_write_rejection(tx, database.marker(), &rows, effect)?
@@ -1028,8 +1028,7 @@ impl RaftStateMachine<Types> for Backend {
 
     async fn applied_state(&mut self) -> io::Result<(Option<LogId>, Membership)> {
         self.0
-            .run(move |handle| {
-                let db = &handle.connection;
+            .read_connection(|db| {
                 let position = last_applied(db)?;
                 let membership: Option<Membership> = raft_state(db, MEMBERSHIP)?;
                 if position.is_some() && membership.is_none() {
@@ -1157,7 +1156,7 @@ impl RaftStateMachine<Types> for Backend {
                                 // only through its confirmation entry.
                                 crate::replication::rejected_leader_command()
                             } else if admitted {
-                                let outcome = apply_domain_command(&database, &tx, Rows::new(&tx, #[cfg(test)] handle.fault.as_ref()), *command, rules, None)?;
+                                let outcome = apply_domain_command(&database, &tx, Rows::new(&tx, #[cfg(test)] handle.fault.as_ref()), *command, rules, rules == CommandRules::ExecutorSlots, None)?;
                                 // Every test checks the whole ephemeral state
                                 // after each command, as the domain does.
                                 #[cfg(test)]
@@ -1242,7 +1241,7 @@ impl RaftStateMachine<Types> for Backend {
                                         let evidence = crate::replication::loss_history::apply_evidence(
                                             &tx, &database, entry.log_id, intent, &request, subject,
                                         )?;
-                                        apply_domain_command(&database, &tx, rows, request.command.clone(), LEADER_COMMAND_RULES, Some((gate.as_ref(), &evidence)))?
+                                        apply_domain_command(&database, &tx, rows, request.command.clone(), LEADER_COMMAND_RULES, request.executor_slots, Some((gate.as_ref(), &evidence)))?
                                     }
                                 } else if let Some(code) = crate::replication::renewal::retention_refusal(&tx, renewal_key)? {
                                     Applied::Rejected(code).into()
@@ -1252,7 +1251,7 @@ impl RaftStateMachine<Types> for Backend {
                                         tx.execute_batch("SAVEPOINT keyed_renewal").map_err(sql_error)?;
                                     }
                                     let mut quota_refused = false;
-                                    let mut outcome = apply_domain_command(&database, &tx, rows, request.command.clone(), LEADER_COMMAND_RULES, None)?;
+                                    let mut outcome = apply_domain_command(&database, &tx, rows, request.command.clone(), LEADER_COMMAND_RULES, request.executor_slots, None)?;
                                     if renewal && !matches!(outcome, Outcome::V1(Applied::Rejected(_))) {
                                         retained = crate::replication::renewal::applied(
                                             &tx, &database, &request,
@@ -1427,6 +1426,10 @@ impl RaftStateMachine<Types> for Backend {
                     fault.reach(crate::tests::Point::AfterLossResolutionCommit);
                 }
                 if trust_changed {
+                    #[cfg(test)]
+                    if let Some(fault) = &handle.fault {
+                        fault.reach(crate::tests::Point::BeforeTrustReconcile);
+                    }
                     database.reconcile_trust(&handle.connection)?;
                 }
 
@@ -1586,6 +1589,15 @@ struct RuleCommand {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 enum EncodedCommand {
+    ExecutorSlots {
+        executor_slots: RuleCommand,
+    },
+    PriorityPreemption {
+        priority_preemption: RuleCommand,
+    },
+    FenceRemovedIngress {
+        fence_removed_ingress: RuleCommand,
+    },
     // Schema 98 combines rolling replacements and paused microVM settings.
     ServiceRollouts {
         service_rollouts: RuleCommand,
@@ -1741,6 +1753,25 @@ impl From<EncodedCommand> for Prepared {
                 command: Box::new(service_clients.command),
                 forwarded_by: service_clients.forwarded_by,
                 rules: CommandRules::ServiceClients,
+            },
+            EncodedCommand::ExecutorSlots { executor_slots } => Self::Command {
+                command: Box::new(executor_slots.command),
+                forwarded_by: executor_slots.forwarded_by,
+                rules: CommandRules::ExecutorSlots,
+            },
+            EncodedCommand::PriorityPreemption {
+                priority_preemption,
+            } => Self::Command {
+                command: Box::new(priority_preemption.command),
+                forwarded_by: priority_preemption.forwarded_by,
+                rules: CommandRules::PriorityPreemption,
+            },
+            EncodedCommand::FenceRemovedIngress {
+                fence_removed_ingress,
+            } => Self::Command {
+                command: Box::new(fence_removed_ingress.command),
+                forwarded_by: fence_removed_ingress.forwarded_by,
+                rules: CommandRules::FenceRemovedIngress,
             },
             EncodedCommand::ServiceRollouts { service_rollouts } => Self::Command {
                 command: Box::new(service_rollouts.command),
@@ -1923,6 +1954,36 @@ impl From<Prepared> for EncodedCommand {
                 rules: CommandRules::ServiceClients,
             } => Self::ServiceClients {
                 service_clients: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::ExecutorSlots,
+            } => Self::ExecutorSlots {
+                executor_slots: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::PriorityPreemption,
+            } => Self::PriorityPreemption {
+                priority_preemption: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::FenceRemovedIngress,
+            } => Self::FenceRemovedIngress {
+                fence_removed_ingress: RuleCommand {
                     forwarded_by,
                     command: *command,
                 },

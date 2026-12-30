@@ -5325,6 +5325,8 @@ pub struct EphemeralLease {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pause_problem: Option<EphemeralLeasePauseProblem>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority_interrupted: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resumed_until: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub silent_since: Option<u64>,
@@ -5344,6 +5346,7 @@ impl Validate for EphemeralLease {
         self.max_deadline.validate().map_err(|e| e.within("maxDeadline"))?;
         self.notice_deadline.validate().map_err(|e| e.within("noticeDeadline"))?;
         self.pause_problem.validate().map_err(|e| e.within("pauseProblem"))?;
+        self.priority_interrupted.validate().map_err(|e| e.within("priorityInterrupted"))?;
         validate::field(&self.resumed_until, "resumedUntil", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
         self.resumed_until.validate().map_err(|e| e.within("resumedUntil"))?;
         validate::field(&self.silent_since, "silentSince", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
@@ -5943,6 +5946,16 @@ pub enum ErrorCode {
     SharedWebListenerRequired,
     #[serde(rename = "shared_web_listener_in_use")]
     SharedWebListenerInUse,
+    #[serde(rename = "hostname_address_source_unconfirmed")]
+    HostnameAddressSourceUnconfirmed,
+    #[serde(rename = "hostname_address_source_mismatch")]
+    HostnameAddressSourceMismatch,
+    #[serde(rename = "hostname_address_target_unavailable")]
+    HostnameAddressTargetUnavailable,
+    #[serde(rename = "hostname_address_tunnel")]
+    HostnameAddressTunnel,
+    #[serde(rename = "hostname_address_in_use")]
+    HostnameAddressInUse,
     #[serde(rename = "ingress_invalid")]
     IngressInvalid,
     #[serde(rename = "ingress_already_published")]
@@ -6255,6 +6268,16 @@ pub enum ErrorCode {
     PermanentPlacementStale,
     #[serde(rename = "service_version_not_kept")]
     ServiceVersionNotKept,
+    #[serde(rename = "service_release_requires_stop")]
+    ServiceReleaseRequiresStop,
+    #[serde(rename = "stack_history_full")]
+    StackHistoryFull,
+    #[serde(rename = "volume_swap_unsupported")]
+    VolumeSwapUnsupported,
+    #[serde(rename = "release_no_progress")]
+    ReleaseNoProgress,
+    #[serde(rename = "release_no_room")]
+    ReleaseNoRoom,
     #[serde(rename = "service_version_volume_missing")]
     ServiceVersionVolumeMissing,
     #[serde(rename = "ephemeral_intent_conflict")]
@@ -6289,6 +6312,8 @@ pub enum ErrorCode {
     ClientDeviceRevoked,
     #[serde(rename = "client_no_healthy_copy")]
     ClientNoHealthyCopy,
+    #[serde(rename = "release_service_unready")]
+    ReleaseServiceUnready,
     #[serde(rename = "client_host_unreachable")]
     ClientHostUnreachable,
     #[serde(rename = "client_copy_lost")]
@@ -6334,7 +6359,7 @@ pub enum ErrorCode {
 }
 
 impl ErrorCode {
-    pub const ALL: &'static [Self] = &[Self::HostnameReserved, Self::HostnameVerificationLimited, Self::HostnameInvalid, Self::TunnelProviderConfigurationInvalid, Self::HostnameAlreadyClaimed, Self::HostnameUnavailable, Self::TunnelProviderMissing, Self::TunnelProviderInUse, Self::TunnelScopeChanged, Self::TunnelDelegationConflict, Self::TunnelOrganisationInactive, Self::TunnelNoEligibleNode, Self::TunnelConnectorConflict, Self::HostnameProofStale, Self::HostnameLimit, Self::HostnameConnectionLimit, Self::HostnameProjectOrderLimit, Self::HostnameInstallationOrderLimit, Self::HostnameOrderNotDue, Self::HostnameOrderTransition, Self::HostnameOrderPending, Self::SharedWebListenerRequired, Self::SharedWebListenerInUse, Self::IngressInvalid, Self::IngressAlreadyPublished, Self::IngressRefreshRateTooLow, Self::IngressWildcardAddress, Self::IngressLoopbackAddress, Self::IngressMeshAddress, Self::IngressProjectAddress, Self::IngressAddressDenied, Self::IngressPortNotDelegated, Self::TunnelProviderKeyDenied, Self::TunnelHostnameNotDelegated, Self::IngressPortTaken, Self::IngressRouteLimit, Self::IngressListenerLimit, Self::IngressAttachmentUnavailable, Self::HostProjectNetworkLimit, Self::ProjectHostAddressesExhausted, Self::ProjectHostSlicesExhausted, Self::ProjectNetworkPoolExhausted, Self::ProjectNetworkCleanupPending, Self::IngressNodeUnavailable, Self::IngressPlatformUnavailable, Self::IngressWithdrawalPending, Self::IngressClaimStale, Self::VolumeSizeInvalid, Self::VolumeShrink, Self::VolumeNameTaken, Self::VolumeTopologyUnsupported, Self::VolumeQuota, Self::VolumeContribution, Self::VolumeReferenced, Self::VolumeNotReady, Self::VolumeWriterBusy, Self::VolumeDetachHeld, Self::VolumeMoving, Self::VolumeMoveRefused, Self::VolumeMoveFinished, Self::VolumeReportStale, Self::VolumeReportAuthority, Self::SystemImageQuota, Self::SystemImageInUse, Self::VolumeSnapshotInProgress, Self::VolumeSnapshotInUse, Self::VolumeSnapshotNotReady, Self::VolumeSnapshotUnsupported, Self::SecretQuota, Self::SecretInUse, Self::SecretUnresolved, Self::SecretsSingleControl, Self::SecretsKeyUnavailable, Self::SecretsKeyChanging, Self::LeaseKeyAlreadyIssued, Self::LeaseKeyClaimRaced, Self::CapabilityNotFound, Self::CapabilityUnsupported, Self::CapabilityUnavailable, Self::CapabilityRemote, Self::CapabilityBusy, Self::CapabilityLeaseEnded, Self::CapabilityChannelLost, Self::CapabilityPublishUncertain, Self::SshHostKeyChanged, Self::InvalidPath, Self::PermissionDenied, Self::Conflict, Self::LimitExceeded, Self::DisplaySizeExceeded, Self::IntegrityMismatch, Self::Cancelled, Self::DeadlineExceeded, Self::Io, Self::SettingUnknown, Self::SettingLevel, Self::SettingType, Self::SettingOutOfRange, Self::SettingOutsideLimits, Self::InvalidRequest, Self::Unauthenticated, Self::InvalidCredentials, Self::Forbidden, Self::OriginRejected, Self::NotFound, Self::MethodNotAllowed, Self::RequestTimeout, Self::OperationConflict, Self::ControlMembershipRequired, Self::RenewalLeaderOff, Self::RenewalVoterModeUnknown, Self::RenewalPromisesDraining, Self::ControlCheckpointRequired, Self::ControlLeafKeyInactive, Self::AlreadyExists, Self::FirstOwnerSetupComplete, Self::ParentNotEmpty, Self::MembershipFanoutExceeded, Self::LastOwner, Self::LastAdmin, Self::AppLimit, Self::AppTargetInvalid, Self::LastOperator, Self::CursorExpired, Self::VersionConflict, Self::PayloadTooLarge, Self::UnsupportedMediaType, Self::UpgradeRequired, Self::PreconditionRequired, Self::ImageNameInvalid, Self::ImageNotFound, Self::ImageAccessDenied, Self::ImageUnsupported, Self::ImageRegistryUnavailable, Self::ReceiptQuotaExceeded, Self::RateLimited, Self::CertificateChangeForbidden, Self::RecoveryKeySignatureInvalid, Self::RecoveryKeyNonceUsed, Self::NodeIdentityInUse, Self::UntrustedCertificateIssuer, Self::RoleHasReservations, Self::AssignmentAlreadyReserved, Self::ReservationLimitExceeded, Self::StaleIncarnation, Self::LastControlNode, Self::NodeHasReservations, Self::NodeHasDirectReservations, Self::NodeNotActive, Self::NoEligibleNode, Self::NodeAffinityMismatch, Self::NodeExcluded, Self::NodeFenced, Self::NodeDraining, Self::NodeOverCommitted, Self::NodeTenancyMismatch, Self::PlatformMismatch, Self::MacosGuestLimit, Self::PreemptionRequired, Self::NoRole, Self::ArchitectureMismatch, Self::InsufficientCpu, Self::InsufficientMemory, Self::InsufficientDisk, Self::InsufficientGpuMemory, Self::InsufficientFailoverReserve, Self::FailoverReserveOccupied, Self::BudgetCpuExceeded, Self::BudgetMemoryExceeded, Self::BudgetDiskExceeded, Self::BudgetGpuMemoryExceeded, Self::InvalidFailoverReserve, Self::PermanentQuota, Self::PermanentBusy, Self::PermanentManagementConflict, Self::PermanentReportAuthority, Self::PermanentReportStale, Self::PermanentPlacementStale, Self::ServiceVersionNotKept, Self::ServiceVersionVolumeMissing, Self::EphemeralIntentConflict, Self::EphemeralTransition, Self::EphemeralPauseUnsupported, Self::EphemeralPausedDiskFull, Self::EphemeralQuota, Self::EphemeralClockUnavailable, Self::ServiceClockUnavailable, Self::HostnameWrappingKeyUnavailable, Self::PriorityLevelNotAllowed, Self::ClientPortClosed, Self::ClientHistoryUnavailable, Self::ClientDeviceLimit, Self::ClientDeviceRequired, Self::ClientDeviceSignIn, Self::ClientDeviceRevoked, Self::ClientNoHealthyCopy, Self::ClientHostUnreachable, Self::ClientCopyLost, Self::ClientConnectionRefused, Self::ClientConnectionLimit, Self::EphemeralPolicyDenied, Self::EphemeralUnsatisfiable, Self::EphemeralAdmissionChanged, Self::Internal, Self::ModelInUse, Self::ModelRemoving, Self::ModelUnresolved, Self::ModelNotFound, Self::ModelPublisherUnavailable, Self::Unavailable, Self::VoterRequired, Self::MeshFenceCapacity, Self::LossRetentionFull, Self::ControlQuorumUnavailable, Self::ControlLeaderRequired, Self::ControlLeaderAddressUnavailable, Self::EnrolmentUnavailable];
+    pub const ALL: &'static [Self] = &[Self::HostnameReserved, Self::HostnameVerificationLimited, Self::HostnameInvalid, Self::TunnelProviderConfigurationInvalid, Self::HostnameAlreadyClaimed, Self::HostnameUnavailable, Self::TunnelProviderMissing, Self::TunnelProviderInUse, Self::TunnelScopeChanged, Self::TunnelDelegationConflict, Self::TunnelOrganisationInactive, Self::TunnelNoEligibleNode, Self::TunnelConnectorConflict, Self::HostnameProofStale, Self::HostnameLimit, Self::HostnameConnectionLimit, Self::HostnameProjectOrderLimit, Self::HostnameInstallationOrderLimit, Self::HostnameOrderNotDue, Self::HostnameOrderTransition, Self::HostnameOrderPending, Self::SharedWebListenerRequired, Self::SharedWebListenerInUse, Self::HostnameAddressSourceUnconfirmed, Self::HostnameAddressSourceMismatch, Self::HostnameAddressTargetUnavailable, Self::HostnameAddressTunnel, Self::HostnameAddressInUse, Self::IngressInvalid, Self::IngressAlreadyPublished, Self::IngressRefreshRateTooLow, Self::IngressWildcardAddress, Self::IngressLoopbackAddress, Self::IngressMeshAddress, Self::IngressProjectAddress, Self::IngressAddressDenied, Self::IngressPortNotDelegated, Self::TunnelProviderKeyDenied, Self::TunnelHostnameNotDelegated, Self::IngressPortTaken, Self::IngressRouteLimit, Self::IngressListenerLimit, Self::IngressAttachmentUnavailable, Self::HostProjectNetworkLimit, Self::ProjectHostAddressesExhausted, Self::ProjectHostSlicesExhausted, Self::ProjectNetworkPoolExhausted, Self::ProjectNetworkCleanupPending, Self::IngressNodeUnavailable, Self::IngressPlatformUnavailable, Self::IngressWithdrawalPending, Self::IngressClaimStale, Self::VolumeSizeInvalid, Self::VolumeShrink, Self::VolumeNameTaken, Self::VolumeTopologyUnsupported, Self::VolumeQuota, Self::VolumeContribution, Self::VolumeReferenced, Self::VolumeNotReady, Self::VolumeWriterBusy, Self::VolumeDetachHeld, Self::VolumeMoving, Self::VolumeMoveRefused, Self::VolumeMoveFinished, Self::VolumeReportStale, Self::VolumeReportAuthority, Self::SystemImageQuota, Self::SystemImageInUse, Self::VolumeSnapshotInProgress, Self::VolumeSnapshotInUse, Self::VolumeSnapshotNotReady, Self::VolumeSnapshotUnsupported, Self::SecretQuota, Self::SecretInUse, Self::SecretUnresolved, Self::SecretsSingleControl, Self::SecretsKeyUnavailable, Self::SecretsKeyChanging, Self::LeaseKeyAlreadyIssued, Self::LeaseKeyClaimRaced, Self::CapabilityNotFound, Self::CapabilityUnsupported, Self::CapabilityUnavailable, Self::CapabilityRemote, Self::CapabilityBusy, Self::CapabilityLeaseEnded, Self::CapabilityChannelLost, Self::CapabilityPublishUncertain, Self::SshHostKeyChanged, Self::InvalidPath, Self::PermissionDenied, Self::Conflict, Self::LimitExceeded, Self::DisplaySizeExceeded, Self::IntegrityMismatch, Self::Cancelled, Self::DeadlineExceeded, Self::Io, Self::SettingUnknown, Self::SettingLevel, Self::SettingType, Self::SettingOutOfRange, Self::SettingOutsideLimits, Self::InvalidRequest, Self::Unauthenticated, Self::InvalidCredentials, Self::Forbidden, Self::OriginRejected, Self::NotFound, Self::MethodNotAllowed, Self::RequestTimeout, Self::OperationConflict, Self::ControlMembershipRequired, Self::RenewalLeaderOff, Self::RenewalVoterModeUnknown, Self::RenewalPromisesDraining, Self::ControlCheckpointRequired, Self::ControlLeafKeyInactive, Self::AlreadyExists, Self::FirstOwnerSetupComplete, Self::ParentNotEmpty, Self::MembershipFanoutExceeded, Self::LastOwner, Self::LastAdmin, Self::AppLimit, Self::AppTargetInvalid, Self::LastOperator, Self::CursorExpired, Self::VersionConflict, Self::PayloadTooLarge, Self::UnsupportedMediaType, Self::UpgradeRequired, Self::PreconditionRequired, Self::ImageNameInvalid, Self::ImageNotFound, Self::ImageAccessDenied, Self::ImageUnsupported, Self::ImageRegistryUnavailable, Self::ReceiptQuotaExceeded, Self::RateLimited, Self::CertificateChangeForbidden, Self::RecoveryKeySignatureInvalid, Self::RecoveryKeyNonceUsed, Self::NodeIdentityInUse, Self::UntrustedCertificateIssuer, Self::RoleHasReservations, Self::AssignmentAlreadyReserved, Self::ReservationLimitExceeded, Self::StaleIncarnation, Self::LastControlNode, Self::NodeHasReservations, Self::NodeHasDirectReservations, Self::NodeNotActive, Self::NoEligibleNode, Self::NodeAffinityMismatch, Self::NodeExcluded, Self::NodeFenced, Self::NodeDraining, Self::NodeOverCommitted, Self::NodeTenancyMismatch, Self::PlatformMismatch, Self::MacosGuestLimit, Self::PreemptionRequired, Self::NoRole, Self::ArchitectureMismatch, Self::InsufficientCpu, Self::InsufficientMemory, Self::InsufficientDisk, Self::InsufficientGpuMemory, Self::InsufficientFailoverReserve, Self::FailoverReserveOccupied, Self::BudgetCpuExceeded, Self::BudgetMemoryExceeded, Self::BudgetDiskExceeded, Self::BudgetGpuMemoryExceeded, Self::InvalidFailoverReserve, Self::PermanentQuota, Self::PermanentBusy, Self::PermanentManagementConflict, Self::PermanentReportAuthority, Self::PermanentReportStale, Self::PermanentPlacementStale, Self::ServiceVersionNotKept, Self::ServiceReleaseRequiresStop, Self::StackHistoryFull, Self::VolumeSwapUnsupported, Self::ReleaseNoProgress, Self::ReleaseNoRoom, Self::ServiceVersionVolumeMissing, Self::EphemeralIntentConflict, Self::EphemeralTransition, Self::EphemeralPauseUnsupported, Self::EphemeralPausedDiskFull, Self::EphemeralQuota, Self::EphemeralClockUnavailable, Self::ServiceClockUnavailable, Self::HostnameWrappingKeyUnavailable, Self::PriorityLevelNotAllowed, Self::ClientPortClosed, Self::ClientHistoryUnavailable, Self::ClientDeviceLimit, Self::ClientDeviceRequired, Self::ClientDeviceSignIn, Self::ClientDeviceRevoked, Self::ClientNoHealthyCopy, Self::ReleaseServiceUnready, Self::ClientHostUnreachable, Self::ClientCopyLost, Self::ClientConnectionRefused, Self::ClientConnectionLimit, Self::EphemeralPolicyDenied, Self::EphemeralUnsatisfiable, Self::EphemeralAdmissionChanged, Self::Internal, Self::ModelInUse, Self::ModelRemoving, Self::ModelUnresolved, Self::ModelNotFound, Self::ModelPublisherUnavailable, Self::Unavailable, Self::VoterRequired, Self::MeshFenceCapacity, Self::LossRetentionFull, Self::ControlQuorumUnavailable, Self::ControlLeaderRequired, Self::ControlLeaderAddressUnavailable, Self::EnrolmentUnavailable];
 
     /// The value on the wire.
     pub fn as_str(self) -> &'static str {
@@ -6362,6 +6387,11 @@ impl ErrorCode {
             Self::HostnameOrderPending => "hostname_order_pending",
             Self::SharedWebListenerRequired => "shared_web_listener_required",
             Self::SharedWebListenerInUse => "shared_web_listener_in_use",
+            Self::HostnameAddressSourceUnconfirmed => "hostname_address_source_unconfirmed",
+            Self::HostnameAddressSourceMismatch => "hostname_address_source_mismatch",
+            Self::HostnameAddressTargetUnavailable => "hostname_address_target_unavailable",
+            Self::HostnameAddressTunnel => "hostname_address_tunnel",
+            Self::HostnameAddressInUse => "hostname_address_in_use",
             Self::IngressInvalid => "ingress_invalid",
             Self::IngressAlreadyPublished => "ingress_already_published",
             Self::IngressRefreshRateTooLow => "ingress_refresh_rate_too_low",
@@ -6518,6 +6548,11 @@ impl ErrorCode {
             Self::PermanentReportStale => "permanent_report_stale",
             Self::PermanentPlacementStale => "permanent_placement_stale",
             Self::ServiceVersionNotKept => "service_version_not_kept",
+            Self::ServiceReleaseRequiresStop => "service_release_requires_stop",
+            Self::StackHistoryFull => "stack_history_full",
+            Self::VolumeSwapUnsupported => "volume_swap_unsupported",
+            Self::ReleaseNoProgress => "release_no_progress",
+            Self::ReleaseNoRoom => "release_no_room",
             Self::ServiceVersionVolumeMissing => "service_version_volume_missing",
             Self::EphemeralIntentConflict => "ephemeral_intent_conflict",
             Self::EphemeralTransition => "ephemeral_transition",
@@ -6535,6 +6570,7 @@ impl ErrorCode {
             Self::ClientDeviceSignIn => "client_device_sign_in",
             Self::ClientDeviceRevoked => "client_device_revoked",
             Self::ClientNoHealthyCopy => "client_no_healthy_copy",
+            Self::ReleaseServiceUnready => "release_service_unready",
             Self::ClientHostUnreachable => "client_host_unreachable",
             Self::ClientCopyLost => "client_copy_lost",
             Self::ClientConnectionRefused => "client_connection_refused",
@@ -7123,6 +7159,23 @@ impl HostRoleV1 {
 
 impl Validate for HostRoleV1 {
     fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HostnameAddressMove {
+    pub address: String,
+    pub source_node_id: Id,
+    pub target_node_id: Id,
+}
+
+impl Validate for HostnameAddressMove {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.address.validate().map_err(|e| e.within("address"))?;
+        self.source_node_id.validate().map_err(|e| e.within("sourceNodeId"))?;
+        self.target_node_id.validate().map_err(|e| e.within("targetNodeId"))?;
         Ok(())
     }
 }
@@ -11702,6 +11755,8 @@ pub struct PermanentHealthCheck {
     pub path: Option<String>,
     pub port: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_period_seconds: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub success_threshold: Option<u64>,
     pub timeout_seconds: u64,
 }
@@ -11716,6 +11771,8 @@ impl Validate for PermanentHealthCheck {
         self.path.validate().map_err(|e| e.within("path"))?;
         validate::field(&self.port, "port", &[Check::MinLength(1), Check::MaxLength(63), Check::Pattern("^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$")])?;
         self.port.validate().map_err(|e| e.within("port"))?;
+        validate::field(&self.start_period_seconds, "startPeriodSeconds", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(3600))])?;
+        self.start_period_seconds.validate().map_err(|e| e.within("startPeriodSeconds"))?;
         validate::field(&self.success_threshold, "successThreshold", &[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(20))])?;
         self.success_threshold.validate().map_err(|e| e.within("successThreshold"))?;
         validate::field(&self.timeout_seconds, "timeoutSeconds", &[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(3600))])?;
@@ -12621,6 +12678,8 @@ pub enum PlacementBlockReason {
     ArchitectureMismatch,
     #[serde(rename = "insufficient_budget")]
     InsufficientBudget,
+    #[serde(rename = "executor_capacity")]
+    ExecutorCapacity,
     #[serde(rename = "image_source_not_allowed")]
     ImageSourceNotAllowed,
     #[serde(rename = "images_unresolved")]
@@ -12636,7 +12695,7 @@ pub enum PlacementBlockReason {
 }
 
 impl PlacementBlockReason {
-    pub const ALL: &'static [Self] = &[Self::NoEligibleHost, Self::TenancyNotDedicated, Self::PlatformUnsupported, Self::RoleMissing, Self::HostJoining, Self::HostRemoved, Self::HostFenced, Self::HostDraining, Self::HostNotEnrolled, Self::HostOutdated, Self::MeshAdmissionMissing, Self::InternetAccessUnavailable, Self::ProjectNetworkPoolExhausted, Self::ProjectHostSlicesExhausted, Self::ProjectHostAddressesExhausted, Self::HostProjectNetworkLimit, Self::ProjectNetworkCleanupPending, Self::VolumeHostMismatch, Self::ModelNotReady, Self::CapacityHeld, Self::ArchitectureMismatch, Self::InsufficientBudget, Self::ImageSourceNotAllowed, Self::ImagesUnresolved, Self::VolumeUnavailable, Self::OrdinaryRenewalDisabled, Self::OrdinaryRenewalWaitingForVoters, Self::OrdinaryRenewalRequiresReplication];
+    pub const ALL: &'static [Self] = &[Self::NoEligibleHost, Self::TenancyNotDedicated, Self::PlatformUnsupported, Self::RoleMissing, Self::HostJoining, Self::HostRemoved, Self::HostFenced, Self::HostDraining, Self::HostNotEnrolled, Self::HostOutdated, Self::MeshAdmissionMissing, Self::InternetAccessUnavailable, Self::ProjectNetworkPoolExhausted, Self::ProjectHostSlicesExhausted, Self::ProjectHostAddressesExhausted, Self::HostProjectNetworkLimit, Self::ProjectNetworkCleanupPending, Self::VolumeHostMismatch, Self::ModelNotReady, Self::CapacityHeld, Self::ArchitectureMismatch, Self::InsufficientBudget, Self::ExecutorCapacity, Self::ImageSourceNotAllowed, Self::ImagesUnresolved, Self::VolumeUnavailable, Self::OrdinaryRenewalDisabled, Self::OrdinaryRenewalWaitingForVoters, Self::OrdinaryRenewalRequiresReplication];
 
     /// The value on the wire.
     pub fn as_str(self) -> &'static str {
@@ -12663,6 +12722,7 @@ impl PlacementBlockReason {
             Self::CapacityHeld => "capacity_held",
             Self::ArchitectureMismatch => "architecture_mismatch",
             Self::InsufficientBudget => "insufficient_budget",
+            Self::ExecutorCapacity => "executor_capacity",
             Self::ImageSourceNotAllowed => "image_source_not_allowed",
             Self::ImagesUnresolved => "images_unresolved",
             Self::VolumeUnavailable => "volume_unavailable",
@@ -14080,6 +14140,8 @@ pub struct RunningWork {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub node_id: Option<Id>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority_interruption: Option<RunningWorkPriorityInterruption>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub until: Option<RunningWorkUntil>,
     pub work: WorkRef,
 }
@@ -14087,8 +14149,44 @@ pub struct RunningWork {
 impl Validate for RunningWork {
     fn validate(&self) -> Result<(), Invalid> {
         self.node_id.validate().map_err(|e| e.within("nodeId"))?;
+        self.priority_interruption.validate().map_err(|e| e.within("priorityInterruption"))?;
         self.until.validate().map_err(|e| e.within("until"))?;
         self.work.validate().map_err(|e| e.within("work"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum RunningWorkPriorityInterruption {
+    #[serde(rename = "notice")]
+    Notice,
+    #[serde(rename = "pausing")]
+    Pausing,
+    #[serde(rename = "paused")]
+    Paused,
+    #[serde(rename = "stopping")]
+    Stopping,
+    #[serde(rename = "stopped")]
+    Stopped,
+}
+
+impl RunningWorkPriorityInterruption {
+    pub const ALL: &'static [Self] = &[Self::Notice, Self::Pausing, Self::Paused, Self::Stopping, Self::Stopped];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Notice => "notice",
+            Self::Pausing => "pausing",
+            Self::Paused => "paused",
+            Self::Stopping => "stopping",
+            Self::Stopped => "stopped",
+        }
+    }
+}
+
+impl Validate for RunningWorkPriorityInterruption {
+    fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
 }
@@ -16084,6 +16182,512 @@ impl Validate for ShownApps {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackRelease {
+    pub changed_services: Vec<String>,
+    pub created_at: Timestamp,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_by: Option<ServiceChangeActor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intent: Option<Id>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interrupted_services: Option<Vec<String>>,
+    pub kept_services: Vec<String>,
+    pub number: StackReleaseNumber,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending: Option<StackReleasePending>,
+    pub removed_services: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restored_from: Option<StackReleaseNumber>,
+    pub result: StackReleaseResult,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rollback_of: Option<StackReleaseNumber>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rolled_back: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub room_risks: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub room_unknown: Option<Vec<String>>,
+    pub services: Vec<StackReleaseMember>,
+    pub stack: String,
+    pub steps: Vec<StackReleaseStep>,
+}
+
+impl Validate for StackRelease {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.changed_services.validate().map_err(|e| e.within("changedServices"))?;
+        self.created_at.validate().map_err(|e| e.within("createdAt"))?;
+        self.created_by.validate().map_err(|e| e.within("createdBy"))?;
+        self.current.validate().map_err(|e| e.within("current"))?;
+        self.intent.validate().map_err(|e| e.within("intent"))?;
+        self.interrupted_services.validate().map_err(|e| e.within("interruptedServices"))?;
+        self.kept_services.validate().map_err(|e| e.within("keptServices"))?;
+        self.number.validate().map_err(|e| e.within("number"))?;
+        self.pending.validate().map_err(|e| e.within("pending"))?;
+        self.removed_services.validate().map_err(|e| e.within("removedServices"))?;
+        self.restored_from.validate().map_err(|e| e.within("restoredFrom"))?;
+        self.result.validate().map_err(|e| e.within("result"))?;
+        self.rollback_of.validate().map_err(|e| e.within("rollbackOf"))?;
+        self.rolled_back.validate().map_err(|e| e.within("rolledBack"))?;
+        self.room_risks.validate().map_err(|e| e.within("roomRisks"))?;
+        self.room_unknown.validate().map_err(|e| e.within("roomUnknown"))?;
+        self.services.validate().map_err(|e| e.within("services"))?;
+        self.stack.validate().map_err(|e| e.within("stack"))?;
+        self.steps.validate().map_err(|e| e.within("steps"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackReleaseApply {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirm: Option<bool>,
+    pub intent: Id,
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<bool>,
+    pub removals: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resources: Option<Vec<StackReleaseResource>>,
+    pub services: Vec<StackReleaseTarget>,
+}
+
+impl Validate for StackReleaseApply {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.confirm.validate().map_err(|e| e.within("confirm"))?;
+        self.intent.validate().map_err(|e| e.within("intent"))?;
+        validate::field(&self.kind, "kind", &[Check::Const("\"apply\"")])?;
+        self.kind.validate().map_err(|e| e.within("kind"))?;
+        self.preview.validate().map_err(|e| e.within("preview"))?;
+        validate::field(&self.removals, "removals", &[Check::MaxItems(64)])?;
+        self.removals.validate().map_err(|e| e.within("removals"))?;
+        validate::field(&self.resources, "resources", &[Check::MaxItems(64)])?;
+        self.resources.validate().map_err(|e| e.within("resources"))?;
+        validate::field(&self.services, "services", &[Check::MaxItems(64)])?;
+        self.services.validate().map_err(|e| e.within("services"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackReleaseMember {
+    pub adopt: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub images: Option<BTreeMap<String, String>>,
+    pub name: String,
+    pub revision: Version,
+    pub service: Id,
+}
+
+impl Validate for StackReleaseMember {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.adopt.validate().map_err(|e| e.within("adopt"))?;
+        self.images.validate().map_err(|e| e.within("images"))?;
+        self.name.validate().map_err(|e| e.within("name"))?;
+        self.revision.validate().map_err(|e| e.within("revision"))?;
+        self.service.validate().map_err(|e| e.within("service"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "u64", into = "u64")]
+pub struct StackReleaseNumber(u64);
+
+impl StackReleaseNumber {
+    pub const CHECKS: &'static [Check] = &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))];
+
+    /// The value, once it meets the contract.
+    pub fn new(value: u64) -> Result<Self, Invalid> {
+        validate::value(&value, Self::CHECKS)?;
+        Ok(Self(value))
+    }
+
+    pub fn get(&self) -> &u64 {
+        &self.0
+    }
+
+    pub fn into_inner(self) -> u64 {
+        self.0
+    }
+}
+
+impl TryFrom<u64> for StackReleaseNumber {
+    type Error = Invalid;
+
+    fn try_from(value: u64) -> Result<Self, Invalid> {
+        Self::new(value)
+    }
+}
+
+impl From<StackReleaseNumber> for u64 {
+    fn from(value: StackReleaseNumber) -> Self {
+        value.0
+    }
+}
+
+impl Validate for StackReleaseNumber {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackReleasePending {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub reason: StackReleasePendingReason,
+}
+
+impl Validate for StackReleasePending {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.name.validate().map_err(|e| e.within("name"))?;
+        self.reason.validate().map_err(|e| e.within("reason"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum StackReleasePendingReason {
+    #[serde(rename = "starting_step")]
+    StartingStep,
+    #[serde(rename = "stopping_copies")]
+    StoppingCopies,
+    #[serde(rename = "moving_volume")]
+    MovingVolume,
+    #[serde(rename = "pulling_images")]
+    PullingImages,
+    #[serde(rename = "starting_copy")]
+    StartingCopy,
+    #[serde(rename = "readiness")]
+    Readiness,
+    #[serde(rename = "extra_capacity")]
+    ExtraCapacity,
+    #[serde(rename = "executor_capacity")]
+    ExecutorCapacity,
+    #[serde(rename = "executor_slot_held")]
+    ExecutorSlotHeld,
+    #[serde(rename = "removal")]
+    Removal,
+    #[serde(rename = "restoring")]
+    Restoring,
+}
+
+impl StackReleasePendingReason {
+    pub const ALL: &'static [Self] = &[Self::StartingStep, Self::StoppingCopies, Self::MovingVolume, Self::PullingImages, Self::StartingCopy, Self::Readiness, Self::ExtraCapacity, Self::ExecutorCapacity, Self::ExecutorSlotHeld, Self::Removal, Self::Restoring];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::StartingStep => "starting_step",
+            Self::StoppingCopies => "stopping_copies",
+            Self::MovingVolume => "moving_volume",
+            Self::PullingImages => "pulling_images",
+            Self::StartingCopy => "starting_copy",
+            Self::Readiness => "readiness",
+            Self::ExtraCapacity => "extra_capacity",
+            Self::ExecutorCapacity => "executor_capacity",
+            Self::ExecutorSlotHeld => "executor_slot_held",
+            Self::Removal => "removal",
+            Self::Restoring => "restoring",
+        }
+    }
+}
+
+impl Validate for StackReleasePendingReason {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackReleaseRequest {
+    pub action: StackReleaseRequestAction,
+    pub name: String,
+}
+
+impl Validate for StackReleaseRequest {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.action.validate().map_err(|e| e.within("action"))?;
+        validate::field(&self.name, "name", &[Check::MinLength(1), Check::MaxLength(128)])?;
+        self.name.validate().map_err(|e| e.within("name"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum StackReleaseRequestAction {
+    StackReleaseApply(StackReleaseApply),
+    StackReleaseRollback(StackReleaseRollback),
+}
+
+impl<'de> Deserialize<'de> for StackReleaseRequestAction {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        let mut fallback = None;
+        if let Some((variant, valid)) = validate::variant::<StackReleaseApply>(&value) {
+            if valid {
+                return Ok(Self::StackReleaseApply(variant));
+            }
+            fallback.get_or_insert(Self::StackReleaseApply(variant));
+        }
+        if let Some((variant, valid)) = validate::variant::<StackReleaseRollback>(&value) {
+            if valid {
+                return Ok(Self::StackReleaseRollback(variant));
+            }
+            fallback.get_or_insert(Self::StackReleaseRollback(variant));
+        }
+        fallback.ok_or_else(|| serde::de::Error::custom("the value matches no variant of StackReleaseRequestAction"))
+    }
+}
+
+impl Validate for StackReleaseRequestAction {
+    fn validate(&self) -> Result<(), Invalid> {
+        match self {
+            Self::StackReleaseApply(value) => value.validate(),
+            Self::StackReleaseRollback(value) => value.validate(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackReleaseResource {
+    pub name: String,
+    pub object: BTreeMap<String, serde_json::Value>,
+    pub operations: Vec<BTreeMap<String, serde_json::Value>>,
+}
+
+impl Validate for StackReleaseResource {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.name.validate().map_err(|e| e.within("name"))?;
+        self.object.validate().map_err(|e| e.within("object"))?;
+        validate::field(&self.operations, "operations", &[Check::MinItems(1), Check::MaxItems(2)])?;
+        self.operations.validate().map_err(|e| e.within("operations"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackReleaseResult {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<Timestamp>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<ServiceChangeActor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<StackReleaseNumber>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery_error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<String>,
+    pub state: StackReleaseResultState,
+}
+
+impl Validate for StackReleaseResult {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.at.validate().map_err(|e| e.within("at"))?;
+        self.by.validate().map_err(|e| e.within("by"))?;
+        self.number.validate().map_err(|e| e.within("number"))?;
+        validate::field(&self.position, "position", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(192))])?;
+        self.position.validate().map_err(|e| e.within("position"))?;
+        self.reason.validate().map_err(|e| e.within("reason"))?;
+        self.recovery_error.validate().map_err(|e| e.within("recoveryError"))?;
+        self.service.validate().map_err(|e| e.within("service"))?;
+        self.state.validate().map_err(|e| e.within("state"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum StackReleaseResultState {
+    #[serde(rename = "installing")]
+    Installing,
+    #[serde(rename = "installed")]
+    Installed,
+    #[serde(rename = "stopped")]
+    Stopped,
+    #[serde(rename = "replaced")]
+    Replaced,
+}
+
+impl StackReleaseResultState {
+    pub const ALL: &'static [Self] = &[Self::Installing, Self::Installed, Self::Stopped, Self::Replaced];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Installing => "installing",
+            Self::Installed => "installed",
+            Self::Stopped => "stopped",
+            Self::Replaced => "replaced",
+        }
+    }
+}
+
+impl Validate for StackReleaseResultState {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackReleaseRollback {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirm: Option<bool>,
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<bool>,
+    pub remove: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<StackReleaseNumber>,
+}
+
+impl Validate for StackReleaseRollback {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.confirm.validate().map_err(|e| e.within("confirm"))?;
+        validate::field(&self.kind, "kind", &[Check::Const("\"roll_back\"")])?;
+        self.kind.validate().map_err(|e| e.within("kind"))?;
+        self.preview.validate().map_err(|e| e.within("preview"))?;
+        self.remove.validate().map_err(|e| e.within("remove"))?;
+        self.to.validate().map_err(|e| e.within("to"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackReleaseStep {
+    pub action: StackReleaseStepAction,
+    pub at: Timestamp,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<ServiceChangeActor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<Id>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<StackReleaseStepKind>,
+    pub service: String,
+}
+
+impl Validate for StackReleaseStep {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.action.validate().map_err(|e| e.within("action"))?;
+        self.at.validate().map_err(|e| e.within("at"))?;
+        self.by.validate().map_err(|e| e.within("by"))?;
+        self.id.validate().map_err(|e| e.within("id"))?;
+        self.kind.validate().map_err(|e| e.within("kind"))?;
+        self.service.validate().map_err(|e| e.within("service"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum StackReleaseStepAction {
+    #[serde(rename = "started")]
+    Started,
+    #[serde(rename = "parking")]
+    Parking,
+    #[serde(rename = "waiting_for_room")]
+    WaitingForRoom,
+    #[serde(rename = "installed")]
+    Installed,
+    #[serde(rename = "removed")]
+    Removed,
+    #[serde(rename = "deletion_pending")]
+    DeletionPending,
+    #[serde(rename = "restoring")]
+    Restoring,
+    #[serde(rename = "restored")]
+    Restored,
+    #[serde(rename = "stopped")]
+    Stopped,
+}
+
+impl StackReleaseStepAction {
+    pub const ALL: &'static [Self] = &[Self::Started, Self::Parking, Self::WaitingForRoom, Self::Installed, Self::Removed, Self::DeletionPending, Self::Restoring, Self::Restored, Self::Stopped];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Started => "started",
+            Self::Parking => "parking",
+            Self::WaitingForRoom => "waiting_for_room",
+            Self::Installed => "installed",
+            Self::Removed => "removed",
+            Self::DeletionPending => "deletion_pending",
+            Self::Restoring => "restoring",
+            Self::Restored => "restored",
+            Self::Stopped => "stopped",
+        }
+    }
+}
+
+impl Validate for StackReleaseStepAction {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum StackReleaseStepKind {
+    #[serde(rename = "route")]
+    Route,
+    #[serde(rename = "volume")]
+    Volume,
+}
+
+impl StackReleaseStepKind {
+    pub const ALL: &'static [Self] = &[Self::Route, Self::Volume];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Route => "route",
+            Self::Volume => "volume",
+        }
+    }
+}
+
+impl Validate for StackReleaseStepKind {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackReleaseTarget {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adopt: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overwrite: Option<bool>,
+    pub service: Id,
+    pub spec: ServiceSpec,
+}
+
+impl Validate for StackReleaseTarget {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.adopt.validate().map_err(|e| e.within("adopt"))?;
+        self.overwrite.validate().map_err(|e| e.within("overwrite"))?;
+        self.service.validate().map_err(|e| e.within("service"))?;
+        self.spec.validate().map_err(|e| e.within("spec"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SystemImage {
     pub architecture: SystemImageArchitecture,
     #[serde(deserialize_with = "validate::present")]
@@ -17851,7 +18455,11 @@ impl Validate for VolumeUsage {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WaitingWork {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept_state: Option<WaitingWorkKeptState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority_interruption: Option<WaitingWorkPriorityInterruption>,
     pub reason: WaitingWorkReason,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub room: Option<WaitingWorkRoom>,
@@ -17862,12 +18470,78 @@ pub struct WaitingWork {
 
 impl Validate for WaitingWork {
     fn validate(&self) -> Result<(), Invalid> {
+        self.kept_state.validate().map_err(|e| e.within("keptState"))?;
         validate::field(&self.position, "position", &[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(4294967295))])?;
         self.position.validate().map_err(|e| e.within("position"))?;
+        self.priority_interruption.validate().map_err(|e| e.within("priorityInterruption"))?;
         self.reason.validate().map_err(|e| e.within("reason"))?;
         self.room.validate().map_err(|e| e.within("room"))?;
         self.since.validate().map_err(|e| e.within("since"))?;
         self.work.validate().map_err(|e| e.within("work"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum WaitingWorkKeptState {
+    #[serde(rename = "paused")]
+    Paused,
+    #[serde(rename = "resuming")]
+    Resuming,
+    #[serde(rename = "stopped")]
+    Stopped,
+}
+
+impl WaitingWorkKeptState {
+    pub const ALL: &'static [Self] = &[Self::Paused, Self::Resuming, Self::Stopped];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Paused => "paused",
+            Self::Resuming => "resuming",
+            Self::Stopped => "stopped",
+        }
+    }
+}
+
+impl Validate for WaitingWorkKeptState {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum WaitingWorkPriorityInterruption {
+    #[serde(rename = "notice")]
+    Notice,
+    #[serde(rename = "pausing")]
+    Pausing,
+    #[serde(rename = "paused")]
+    Paused,
+    #[serde(rename = "stopping")]
+    Stopping,
+    #[serde(rename = "stopped")]
+    Stopped,
+}
+
+impl WaitingWorkPriorityInterruption {
+    pub const ALL: &'static [Self] = &[Self::Notice, Self::Pausing, Self::Paused, Self::Stopping, Self::Stopped];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Notice => "notice",
+            Self::Pausing => "pausing",
+            Self::Paused => "paused",
+            Self::Stopping => "stopping",
+            Self::Stopped => "stopped",
+        }
+    }
+}
+
+impl Validate for WaitingWorkPriorityInterruption {
+    fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
 }
@@ -17882,6 +18556,8 @@ pub enum WaitingWorkReason {
     Limit,
     #[serde(rename = "room")]
     Room,
+    #[serde(rename = "interruption_search_limit")]
+    InterruptionSearchLimit,
     #[serde(rename = "too_large")]
     TooLarge,
     #[serde(rename = "machine")]
@@ -17889,7 +18565,7 @@ pub enum WaitingWorkReason {
 }
 
 impl WaitingWorkReason {
-    pub const ALL: &'static [Self] = &[Self::Turn, Self::NotReady, Self::Limit, Self::Room, Self::TooLarge, Self::Machine];
+    pub const ALL: &'static [Self] = &[Self::Turn, Self::NotReady, Self::Limit, Self::Room, Self::InterruptionSearchLimit, Self::TooLarge, Self::Machine];
 
     /// The value on the wire.
     pub fn as_str(self) -> &'static str {
@@ -17898,6 +18574,7 @@ impl WaitingWorkReason {
             Self::NotReady => "not_ready",
             Self::Limit => "limit",
             Self::Room => "room",
+            Self::InterruptionSearchLimit => "interruption_search_limit",
             Self::TooLarge => "too_large",
             Self::Machine => "machine",
         }

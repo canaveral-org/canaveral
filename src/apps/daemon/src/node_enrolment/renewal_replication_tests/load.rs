@@ -6,6 +6,7 @@ use canaveral_supervisor::{renewal::RenewalGrant, Instant as LeaseInstant, Timin
 use futures_util::future::join_all;
 
 const BURST: usize = 64;
+const EXECUTIONS_PER_HOST: usize = 8;
 const SECOND: u64 = 1_000_000_000;
 
 struct Load {
@@ -29,7 +30,15 @@ impl Load {
         let leader = elected(&voters, &stores, None).await;
         let voter = &voters[leader];
         let store = &stores[leader];
-        let hosts = enrol_vm_hosts(store, operator, &voters[0].ca, voter.directory.path(), 4).await;
+        let host_count = count.div_ceil(EXECUTIONS_PER_HOST);
+        let hosts = enrol_vm_hosts(
+            store,
+            operator,
+            &voters[0].ca,
+            voter.directory.path(),
+            host_count as u128,
+        )
+        .await;
         // Share the tenant and spread the executions across hosts. Recreating
         // the tenant per VM would exhaust the operator's setup receipts.
         let mut heartbeats = Vec::with_capacity(count);

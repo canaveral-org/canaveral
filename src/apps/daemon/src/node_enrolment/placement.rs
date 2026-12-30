@@ -699,7 +699,25 @@ impl Member {
     {
         let subject = self.journal.subject;
         if let Some(Stage::Report { progress }) = self.journal.active {
-            let sent = send_report(subject, progress, probe, exchange).await;
+            let mut sent = send_report(subject, progress, probe, exchange).await;
+            if matches!(sent, Err(Failure::Network))
+                && matches!(
+                    progress.result,
+                    RemoteResult::Refused {
+                        reason: RemoteRefusal::ExecutorCapacity | RemoteRefusal::ExecutorSlotHeld,
+                    }
+                )
+            {
+                // Older voters close the connection on refusal reasons they
+                // cannot decode. Keep the precise receipt in the host journal.
+                let compatible = RemoteProgress {
+                    result: RemoteResult::Refused {
+                        reason: RemoteRefusal::ExecutorRefused,
+                    },
+                    ..progress
+                };
+                sent = send_report(subject, compatible, probe, exchange).await;
+            }
             self.record_contact(sent.as_ref().err());
             match sent {
                 Ok(()) => {
@@ -2202,6 +2220,88 @@ mod tests {
                 }))
             };
             member.pass(&probe, None, &mut poll).await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn detailed_executor_refusals_are_acknowledged_by_an_earlier_control() {
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "snake_case")]
+        enum EarlierRefusal {
+            NoExecutor,
+            ExecutorRefused,
+        }
+
+        let subject = subject();
+        let (probe, _) = mesh::probe_channel();
+        for reason in [
+            RemoteRefusal::ExecutorCapacity,
+            RemoteRefusal::ExecutorSlotHeld,
+        ] {
+            let directory = tempfile::tempdir().unwrap();
+            let mut member = Member::open(directory.path(), subject).unwrap();
+            let progress = RemoteProgress {
+                work: dispatch().work,
+                sequence: 2,
+                result: RemoteResult::Refused { reason },
+            };
+            member
+                .set(Journal {
+                    active: Some(Stage::Report { progress }),
+                    ..member.journal
+                })
+                .unwrap();
+            let mut reports = Vec::new();
+            let mut polls = 0;
+            let mut exchange = |request, _: mesh::Probe| {
+                ready(match request {
+                    Request::Report { nonce, progress } => {
+                        reports.push(progress);
+                        let wire = serde_json::to_value(progress).unwrap();
+                        match serde_json::from_value::<EarlierRefusal>(
+                            wire["result"]["reason"].clone(),
+                        ) {
+                            Ok(EarlierRefusal::ExecutorRefused) => Ok(Reply::Reported {
+                                nonce,
+                                recipient: subject,
+                                progress,
+                            }),
+                            Ok(EarlierRefusal::NoExecutor) => {
+                                panic!("a different refusal was sent")
+                            }
+                            Err(_) => Err(Failure::Network),
+                        }
+                    }
+                    Request::Poll { nonce, .. } => {
+                        polls += 1;
+                        Ok(Reply::Dispatch {
+                            nonce,
+                            controller: control(),
+                            recipient: subject,
+                            epoch: EPOCH,
+                            revision: 1,
+                            dispatch: None,
+                            next_after: None,
+                        })
+                    }
+                    _ => panic!("unexpected placement request"),
+                })
+            };
+            member.pass(&probe, None, &mut exchange).await.unwrap();
+            member.pass(&probe, None, &mut exchange).await.unwrap();
+            assert_eq!(polls, 1);
+            assert_eq!(
+                reports,
+                [
+                    progress,
+                    RemoteProgress {
+                        result: RemoteResult::Refused {
+                            reason: RemoteRefusal::ExecutorRefused
+                        },
+                        ..progress
+                    }
+                ]
+            );
         }
     }
 

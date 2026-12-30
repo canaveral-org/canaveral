@@ -4,7 +4,8 @@ use crate::apply::network::Gate;
 use crate::apply::permanent::TenantQuota;
 use crate::apply::*;
 use canaveral_domain_container::{
-    eligible, eligible_as, serves, serves_as, EXECUTOR_VOLUMES_FEATURE, MAX_SERVICE_REPLICAS,
+    eligible, eligible_as, serves, serves_as, EXECUTOR_VOLUMES_FEATURE, HOST_EXECUTION_SLOTS,
+    MAX_SERVICE_REPLICAS,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -357,8 +358,11 @@ fn place_with_settings(
                     true,
                 )? {
                     if matches!(
-                        explain_host_room(reader, &node, &request)?.decision,
-                        PlacementDecision::Place { .. }
+                        explain_host_room(reader, &node, &request, object, assignment)?,
+                        HostVerdict::Candidate(NodePlacementExplanation {
+                            decision: PlacementDecision::Place { .. },
+                            ..
+                        })
                     ) {
                         let candidate = (rank(node.id), reason);
                         waiting =
@@ -367,6 +371,36 @@ fn place_with_settings(
                 }
             }
             _ => {}
+        }
+    }
+    // A confirmed refusal applies to this generation on this host. Prefer
+    // another host that can actually take the copy, keeping the old one as
+    // an option when a volume or available capacity requires it.
+    if reader.executor_slots() && value.spec.kind() == PermanentKind::Service {
+        if let Some(refused) = super::progress(&OwnerView::reader(reader), object, replica)?
+            .filter(|progress| {
+                progress.work.generation() == value.generation
+                    && matches!(progress.result, RemoteResult::Refused { .. })
+            })
+            .map(|progress| progress.work.node())
+        {
+            let order = |id| (rank(id), id);
+            let refused_order = order(refused.node_id);
+            let retry = candidates
+                .iter()
+                .filter(|(candidate, _)| {
+                    candidate.node != refused
+                        && matches!(candidate.decision, PlacementDecision::Place { .. })
+                })
+                .map(|(candidate, _)| candidate.node)
+                .min_by_key(|node| {
+                    let candidate = order(node.node_id);
+                    (candidate <= refused_order, candidate)
+                });
+            if let Some(retry) = retry {
+                candidates.retain(|(candidate, _)| candidate.node == retry);
+                waiting = None;
+            }
         }
     }
     let best_homes = candidates
@@ -485,24 +519,100 @@ pub(in crate::apply) fn host_verdict(
         Ok(request) => request,
         Err(refusal) => return Ok(refusal),
     };
-    Ok(HostVerdict::Candidate(explain_host_room(
-        reader, node, &request,
-    )?))
+    explain_host_room(
+        reader,
+        node,
+        &request,
+        permanent::resource_object(value),
+        assignment,
+    )
 }
 
 fn explain_host_room(
     reader: &impl Reader,
     node: &Node,
     request: &PlacementRequest,
-) -> StorageResult<NodePlacementExplanation> {
+    object: Object,
+    assignment: Uuid,
+) -> Decision<HostVerdict> {
     let ledger = mutation::cluster_view::ledger(&OwnerView::reader(reader), node.id)?;
-    Ok(crate::cluster::explain_node(
+    if !has_executor_slot(reader, &ledger, request, Some(object), assignment)? {
+        return Ok(HostVerdict::Refused(PlacementBlockReason::ExecutorCapacity));
+    }
+    Ok(HostVerdict::Candidate(crate::cluster::explain_node(
         request,
         PlacementNode {
             node,
             ledger: &ledger,
         },
-    ))
+    )))
+}
+
+/// Count reservations from commitment through confirmed teardown. The same
+/// ledger includes stand-ins and copies still running under their old permit.
+pub(in crate::apply) fn has_executor_slot(
+    reader: &impl Reader,
+    ledger: &CapacityLedger,
+    request: &PlacementRequest,
+    object: Option<Object>,
+    assignment: Uuid,
+) -> StorageResult<bool> {
+    if ledger.reservations.contains_key(&assignment)
+        || !needs_executor_slot(reader, request, object)?
+    {
+        return Ok(true);
+    }
+    let mut occupied = 0;
+    for reservation in ledger.reservations.values() {
+        if reservation_uses_executor(reader, reservation)? {
+            occupied += 1;
+            if occupied == HOST_EXECUTION_SLOTS {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
+pub(in crate::apply) fn needs_executor_slot(
+    reader: &impl Reader,
+    request: &PlacementRequest,
+    object: Option<Object>,
+) -> StorageResult<bool> {
+    Ok(reader.executor_slots()
+        && request.bucket == Bucket::Permanent
+        && request.workload_kind == WorkloadKind::General
+        && uses_executor(request.role, object, reader)?)
+}
+
+pub(in crate::apply) fn reservation_uses_executor(
+    reader: &impl Reader,
+    reservation: &ReservationRequest,
+) -> StorageResult<bool> {
+    if reservation.bucket != Bucket::Permanent || reservation.workload_kind != WorkloadKind::General
+    {
+        return Ok(false);
+    }
+    let object = if reservation.role == HostRole::Vm {
+        value_reservation(reader, reservation.workload_id)?.map(|slot| slot.object)
+    } else {
+        None
+    };
+    uses_executor(reservation.role, object, reader)
+}
+
+fn uses_executor(
+    role: HostRole,
+    object: Option<Object>,
+    reader: &impl Reader,
+) -> StorageResult<bool> {
+    match (role, object) {
+        (HostRole::Container, _) => Ok(true),
+        (HostRole::Vm, Some(object)) => {
+            Ok(permanent::protection(reader, object)? == PermanentProtection::Local)
+        }
+        _ => Ok(false),
+    }
 }
 
 /// Every check of [`host_verdict`] apart from the host's room: what the
@@ -637,6 +747,208 @@ pub(in crate::apply) fn fits_on(
             ..
         })
     ))
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(in crate::apply) enum ReleaseRoom {
+    Available,
+    Unavailable,
+    ExecutorCapacity,
+    Unknown,
+}
+
+impl ReleaseRoom {
+    pub(in crate::apply) fn unavailable(self) -> bool {
+        matches!(self, Self::Unavailable | Self::ExecutorCapacity)
+    }
+}
+
+/// Check room for a stack update, counting returned reservations for a stop-first change.
+pub(in crate::apply) fn release_room(
+    reader: &impl Reader,
+    object: Object,
+    earlier: Option<&PermanentResource>,
+    spec: &PermanentSpec,
+    stopped_writers: &[Object],
+) -> Decision<ReleaseRoom> {
+    if spec.stopped() {
+        return Ok(ReleaseRoom::Available);
+    }
+    let Some(earlier) = earlier else {
+        let project = object.collection.project().ok_or(StoreError::Corrupt)?;
+        let candidate =
+            permanent::new_permanent(object, project, spec.clone(), PermanentManager::Direct);
+        return release_copies_fit(reader, &candidate, stopped_writers);
+    };
+    if earlier.spec.stopped() || permanent::release_requires_stop(&earlier.spec, spec) {
+        let mut candidate = earlier.clone();
+        candidate.spec = spec.clone();
+        let mut returning = stopped_writers.to_vec();
+        returning.push(object);
+        return release_copies_fit(reader, &candidate, &returning);
+    }
+    if earlier.spec.replica_count() < 2
+        || spec.replica_count() < 2
+        || !earlier.spec.volume_ids().is_empty()
+        || !spec.volume_ids().is_empty()
+        || permanent::same_copies(&earlier.spec, spec)
+    {
+        return Ok(ReleaseRoom::Available);
+    }
+    let mut candidate = earlier.clone();
+    candidate.spec = spec.clone();
+    let Some(slot) = moves::free_slot(reader, object, earlier)? else {
+        return Ok(ReleaseRoom::Unavailable);
+    };
+    if !permanent::quota_allows_one_more(reader, &environment::Quota, &candidate)? {
+        return Ok(ReleaseRoom::Unavailable);
+    }
+    let selection = place_with_settings(
+        reader,
+        &environment::Holds,
+        object,
+        slot,
+        earlier,
+        &candidate,
+        Gate::Committed,
+        true,
+        true,
+    )?;
+    if matches!(selection.decision, PlacementDecision::Place { .. }) || selection.waiting.is_some()
+    {
+        return Ok(ReleaseRoom::Available);
+    }
+    Ok(
+        if nodes(reader)?
+            .iter()
+            .any(|node| reports_release_room(node, &candidate))
+        {
+            ReleaseRoom::Unavailable
+        } else {
+            ReleaseRoom::Unknown
+        },
+    )
+}
+
+fn reports_release_room(node: &Node, value: &PermanentResource) -> bool {
+    node.inventory.platform == HostPlatform::Linux
+        && node.inventory.reported_at > 0
+        && node.inventory.logical_cpus > 0
+        && node.inventory.memory_bytes > 0
+        && node.cluster.state == NodeState::Active
+        && node.cluster.roles.host.contains(&HostRole::Container)
+        && node.cluster.identity.enrolment_public_key.is_some()
+        && node.cluster.tenancy
+            == (NodeTenancy::Dedicated {
+                organisation_id: value.project.organisation_id,
+            })
+}
+
+pub(in crate::apply) fn transfer_room(
+    reader: &impl Reader,
+    object: Object,
+    spec: &PermanentSpec,
+    stopped_writers: &[Object],
+) -> Decision<ReleaseRoom> {
+    let project = object.collection.project().ok_or(StoreError::Corrupt)?;
+    let candidate =
+        permanent::new_permanent(object, project, spec.clone(), PermanentManager::Direct);
+    release_copies_fit(reader, &candidate, stopped_writers)
+}
+
+/// Simulate all desired slots together on private ledgers. A stop-first
+/// change returns the old reservations, and each simulated copy takes room
+/// that the next copy cannot count again.
+fn release_copies_fit(
+    reader: &impl Reader,
+    value: &PermanentResource,
+    stopped_writers: &[Object],
+) -> Decision<ReleaseRoom> {
+    let object = permanent::resource_object(value);
+    let clock = maintenance::clock(reader)?.at;
+    let view = OwnerView::reader(reader);
+    let nodes = nodes(reader)?;
+    if !nodes.iter().any(|node| reports_release_room(node, value)) {
+        return Ok(ReleaseRoom::Unknown);
+    }
+    let mut returned = BTreeSet::new();
+    for &writer in stopped_writers {
+        if let Some(Resource::Permanent(earlier)) = object_resource(reader, writer)? {
+            let slots = 0..permanent::replica_span(reader, writer, &earlier)?;
+            returned.extend(
+                slots
+                    .chain(moves::standin_slots(reader, writer)?)
+                    .map(|slot| permanent_assignment(writer, slot)),
+            );
+        }
+    }
+    let mut ledgers = nodes
+        .into_iter()
+        .map(|node| {
+            let mut ledger = mutation::cluster_view::ledger(&view, node.id)?;
+            ledger
+                .reservations
+                .retain(|assignment, _| !returned.contains(assignment));
+            Ok((node, ledger))
+        })
+        .collect::<StorageResult<Vec<_>>>()?;
+    for replica in 0..value.spec.replica_count() {
+        let volumes = storage::requirements_after_stopping(
+            reader,
+            object,
+            value.project,
+            &value.spec.volume_ids(),
+            replica,
+            stopped_writers,
+        )?;
+        if matches!(volumes.access, VolumeAccess::Blocked(_)) {
+            return Ok(ReleaseRoom::Unavailable);
+        }
+        let assignment = permanent_assignment(object, replica);
+        let mut placed = false;
+        let mut executor_full = false;
+        for (node, ledger) in &mut ledgers {
+            let Ok(request) = host_request(
+                reader,
+                &environment::Holds,
+                node,
+                value,
+                assignment,
+                volumes.node,
+                clock,
+                Gate::Committed,
+                true,
+            )?
+            else {
+                continue;
+            };
+            let facts = AssignmentFacts {
+                slot: Ok(()),
+                hold: Ok(()),
+                reserved: ledger.reservations.contains_key(&assignment),
+            };
+            if let Ok(reservation) =
+                crate::cluster::admit_assignment(node, ledger, assignment, &request, &facts)
+            {
+                if !has_executor_slot(reader, ledger, &request, Some(object), assignment)? {
+                    executor_full = true;
+                    continue;
+                }
+                if ledger.reserve(node, ledger.revision, reservation).is_ok() {
+                    placed = true;
+                    break;
+                }
+            }
+        }
+        if !placed {
+            return Ok(if executor_full {
+                ReleaseRoom::ExecutorCapacity
+            } else {
+                ReleaseRoom::Unavailable
+            });
+        }
+    }
+    Ok(ReleaseRoom::Available)
 }
 
 /// Scheduler refusals left once every host check has passed.
@@ -819,7 +1131,8 @@ fn host_step(
                     | ProjectHostAddressesExhausted
                     | HostProjectNetworkLimit
                     | ProjectNetworkCleanupPending
-                    | CapacityHeld => fits_when_empty(value, node)?,
+                    | CapacityHeld
+                    | ExecutorCapacity => fits_when_empty(value, node)?,
                     // Only the host that holds the volumes counts, so its
                     // own reason is shown over every other host's mismatch.
                     VolumeHostMismatch => false,
@@ -2325,6 +2638,15 @@ fn fits_after_release(
     ledger
         .reservations
         .remove(&permanent_assignment(object, released));
+    if !has_executor_slot(
+        reader,
+        &ledger,
+        &request,
+        Some(object),
+        permanent_assignment(object, target),
+    )? {
+        return Ok(false);
+    }
     Ok(crate::cluster::allocation(
         &request,
         PlacementNode {
@@ -2659,7 +2981,7 @@ fn starting(
         || ran
         || !matches!(
             progress(reader, work)?.map(|entry| entry.result),
-            Some(RemoteResult::Accepted | RemoteResult::Unknown)
+            Some(RemoteResult::Accepted | RemoteResult::Downloading { .. } | RemoteResult::Unknown)
         )
     {
         return Err(ErrorCode::PermanentReportAuthority.into());
@@ -3249,9 +3571,30 @@ pub(in crate::apply) fn prepare(
                                     .is_some_and(|last| replica <= last))
                     };
                     if ready_to_clean {
+                        let move_refused = reader.executor_slots()
+                            && permanent::is_service(object)
+                            && receipt.is_some_and(|receipt| {
+                                matches!(receipt.result, RemoteResult::Refused { .. })
+                            })
+                            && !storage::has_grants(reader, permit)?
+                            && matches!(
+                                choose(reader, holds, controller, object, replica, &value, time, secret_files, service_steps)?,
+                                PlacementDecision::Place { node: next, .. } if next != node
+                            );
                         permanent::clean_retired_remote_run(
                             &mut plan, reader, value, work, receipt,
                         )?;
+                        // Cleanup staged the permit's retirement. Return the
+                        // reservation in the same commit, so the next visit
+                        // chooses a host instead of reoffering it here.
+                        if move_refused {
+                            let workload = permanent_assignment(object, replica);
+                            let revision = mutation::lease_revision(reader, node, workload)?;
+                            let released = compose::cluster::unassign(
+                                reader, node, workload, revision, clock,
+                            )?;
+                            plan.absorb(Owner::Cluster, released);
+                        }
                     }
                 }
                 return Ok(plan);
@@ -3710,6 +4053,7 @@ pub(in crate::apply) fn raise_generation(
     for replica in 0..value.spec.replica_count() {
         permanent::carry_restart(&mut plan, reader, object, replica, value.generation, raised)?;
     }
+    permanent::withdraw_placement_holds(&mut plan, reader, object, value.spec.replica_count())?;
     // Nobody has told the restored node how its replicas are.
     for report in &mut value.observed {
         if report.state == ReplicaState::Ready {
@@ -3753,7 +4097,9 @@ fn report(
     } else {
         next
     };
-    if previous == Some(next)
+    if (previous == Some(next)
+        || reader.executor_slots()
+            && previous.is_some_and(|prior| executor_refusal_retry(prior, next)))
         && matches!(
             next.result,
             RemoteResult::Exited { .. } | RemoteResult::Refused { .. } | RemoteResult::Absent
@@ -3791,7 +4137,8 @@ fn report(
         && previous.is_some()
         && matches!(
             next.result,
-            RemoteResult::Started
+            RemoteResult::Downloading { .. }
+                | RemoteResult::Started
                 | RemoteResult::Probe { .. }
                 | RemoteResult::Unknown
                 | RemoteResult::Absent
@@ -3810,7 +4157,7 @@ fn report(
         return Err(ErrorCode::PermanentReportStale.into());
     }
     use RemoteResult::*;
-    if retiring && matches!(next.result, Started | Probe { .. }) {
+    if retiring && matches!(next.result, Started | Probe { .. } | Downloading { .. }) {
         return Ok(Plan::new(Applied::Empty));
     }
     if let Exited { container, .. } = reported_result {
@@ -3843,7 +4190,19 @@ fn report(
                 unstarted: true,
             })
         }
-        (Some(Accepted | Started | Probe { .. } | Unknown), Started) => {
+        (Some(Accepted | Downloading { .. } | Unknown), Downloading { bytes })
+            if bytes > 0
+                && bytes <= MAX_API_INTEGER
+                && view
+                    .runs
+                    .iter()
+                    .any(|run| run.work == work && run.sample.is_none()) =>
+        {
+            let mut plan = Plan::new(Applied::Empty);
+            plan.stage(super::stage_progress(work.object, work.replica, Some(next)));
+            return Ok(plan);
+        }
+        (Some(Accepted | Downloading { .. } | Started | Probe { .. } | Unknown), Started) => {
             update(PermanentRunUpdate::Observe(PermanentObservation {
                 sequence: next.sequence,
                 exits: 0,
@@ -3857,7 +4216,7 @@ fn report(
             report: sample,
         },
         (
-            Some(Accepted | Started | Probe { .. } | Unknown),
+            Some(Accepted | Downloading { .. } | Started | Probe { .. } | Unknown),
             Exited {
                 container,
                 exit_status,
@@ -3880,10 +4239,13 @@ fn report(
             plan.stage(super::stage_progress(work.object, work.replica, Some(next)));
             return Ok(plan);
         }
-        (Some(Accepted | Started | Probe { .. }), Unknown) => {
+        (Some(Accepted | Downloading { .. } | Started | Probe { .. }), Unknown) => {
             update(PermanentRunUpdate::Hold(PermanentHold::Start))
         }
-        (Some(Accepted | Started | Probe { .. } | Unknown), Absent | Exited { .. }) => {
+        (
+            Some(Accepted | Downloading { .. } | Started | Probe { .. } | Unknown),
+            Absent | Exited { .. },
+        ) => {
             // Only a cleanup that proved stop, destroy and detach reports
             // absence. It clears a start hold and releases the permit for a
             // fresh offer through the same path as a refused launch.
@@ -3903,11 +4265,14 @@ fn report(
             plan.stage(super::stage_progress(work.object, work.replica, Some(next)));
             return Ok(plan);
         }
-        (Some(Accepted), Refused { reason })
+        (Some(Accepted | Downloading { .. }), Refused { reason })
         | (
             Some(Unknown),
             Refused {
-                reason: reason @ RemoteRefusal::ExecutorRefused,
+                reason:
+                    reason @ (RemoteRefusal::ExecutorRefused
+                    | RemoteRefusal::ExecutorCapacity
+                    | RemoteRefusal::ExecutorSlotHeld),
             },
         ) if view
             .runs
@@ -3916,11 +4281,7 @@ fn report(
         {
             let mut value = permanent::row(reader, work.object)?;
             value.conditions.push(PermanentCondition {
-                reason: match reason {
-                    RemoteRefusal::NoExecutor => "no_executor",
-                    RemoteRefusal::ExecutorRefused => "remote_executor_refused",
-                }
-                .into(),
+                reason: reason.reason().into(),
                 message: Some(permanent::refusal_message(work.replica, work.permit.id)),
                 ..PermanentConditionType::HostUncertain.condition()
             });
@@ -3951,7 +4312,7 @@ fn report(
     if service_steps
         && matches!(
             (previous.map(|last| last.result), next.result),
-            (None, Accepted) | (Some(Accepted), Started)
+            (None, Accepted) | (Some(Accepted | Downloading { .. }), Started)
         )
     {
         let clock = maintenance::clock(reader)?.at;
@@ -3960,4 +4321,32 @@ fn report(
         rollout::progress_home_trial(&mut plan, reader, work, clock, downloading)?;
     }
     Ok(plan)
+}
+
+// A host retries a detailed refusal as ExecutorRefused when it receives no
+// reply. Either acknowledgement can be lost. Recognize the original receipt
+// without changing the reason the leader first committed.
+fn executor_refusal_retry(previous: RemoteProgress, next: RemoteProgress) -> bool {
+    use RemoteRefusal::{ExecutorCapacity, ExecutorRefused, ExecutorSlotHeld};
+    use RemoteResult::Refused;
+    previous.work == next.work
+        && previous.sequence == next.sequence
+        && matches!(
+            (previous.result, next.result),
+            (
+                Refused {
+                    reason: ExecutorRefused
+                },
+                Refused {
+                    reason: ExecutorCapacity | ExecutorSlotHeld
+                }
+            ) | (
+                Refused {
+                    reason: ExecutorCapacity | ExecutorSlotHeld
+                },
+                Refused {
+                    reason: ExecutorRefused
+                }
+            )
+        )
 }

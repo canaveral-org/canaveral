@@ -395,6 +395,7 @@ fn contract_lint() {
                             | "manageRoute"
                             | "rollBackService"
                             | "verifyHostname"
+                            | "moveHostnameAddress"
                             | "setNodePlacement"
                             | "setDatabaseRunning"
                             | "startVolumeMove"

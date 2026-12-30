@@ -534,7 +534,9 @@ async fn request(
                 Err(refused)
                     if matches!(
                         refused.code,
-                        ErrorCode::ControlQuorumUnavailable | ErrorCode::Unavailable
+                        ErrorCode::ControlQuorumUnavailable
+                            | ErrorCode::ControlLeaderRequired
+                            | ErrorCode::Unavailable
                     ) =>
                 {
                     tokio::time::sleep(Duration::from_millis(20)).await;

@@ -141,6 +141,7 @@ impl DatabaseLaunch {
                 },
                 ports: vec![self.port.clone()],
                 health_check: Some(HealthCheck {
+                    start_period_seconds: 0,
                     port: self.port.name.clone(),
                     interval_seconds: 5,
                     timeout_seconds: 3,

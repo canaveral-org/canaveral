@@ -1679,6 +1679,7 @@ async fn run(case: Case) {
                                 clients: None,
                             }],
                             health_check: volume.is_none().then_some(HealthCheck {
+                                start_period_seconds: 0,
                                 port: "http".into(),
                                 interval_seconds: 5,
                                 timeout_seconds: 1,
@@ -2478,7 +2479,9 @@ async fn run(case: Case) {
                         assert_eq!(work.object, object);
                         assert_eq!(work.node(), subject.actor());
                         match progress.result {
-                            RemoteResult::Accepted | RemoteResult::Started => {
+                            RemoteResult::Accepted
+                            | RemoteResult::Downloading { .. }
+                            | RemoteResult::Started => {
                                 assert!(copy
                                     .attachment
                                     .is_some_and(|a| a.attached && a.work == work));

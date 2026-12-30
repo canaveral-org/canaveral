@@ -6,10 +6,10 @@ use std::collections::BTreeMap;
 use canaveral_sdk::types::{
     CanvasPlace, PermanentRouteConfigListener, ProjectCanvas, VolumeResource,
 };
-use gpui_kit::WeakEntity;
 use tokio::task::JoinSet;
 
 use super::*;
+use crate::api::pacing::OVERVIEW_REPORT_INTERVAL;
 
 /// How many things are read at the same time.
 const AT_ONCE: usize = 6;
@@ -44,13 +44,24 @@ impl ProjectThings {
             && self.routes.is_empty()
             && self.secrets.is_empty()
     }
+
+    fn unsettled(&self) -> bool {
+        self.services.iter().any(services::unsettled)
+            || self.vms.iter().any(vm_unsettled)
+            || self.volumes.iter().any(volume_model::unsettled)
+            || self
+                .routes
+                .iter()
+                .any(|route| route.state == PermanentState::Deleting)
+            || self.hostnames.iter().any(ingress::hostname_unsettled)
+    }
 }
 
 /// The things of a project: its routes, then its services and virtual
 /// machines, then its volumes and secrets, so whatever one of them names was
 /// there to be read after it.
 pub fn project_things(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<ProjectThings>> {
-    let read: Read<ProjectThings> = Arc::new(move |client| {
+    let read: SharedRead<ProjectThings> = Arc::new(move |client| {
         let client = client.clone();
         Box::pin(async move {
             let routes = items(&client, move |client, page| {
@@ -90,13 +101,27 @@ pub fn project_things(organisation: Id, project: Id, cx: &mut App) -> Entity<Liv
             })
         })
     });
-    let things = cx.new(|cx| Live::new(read, |_| false, cx).described(errors::describe_services));
+    let things = cx.new(|cx| {
+        Live::shared(read, |_| false, cx)
+            .described(errors::describe_services)
+            .while_unsettled(ProjectThings::unsettled)
+            .watching(
+                Filter::project(
+                    (organisation, project),
+                    &["service", "vm", "route", "volume", "secret"],
+                    None,
+                ),
+                cx,
+            )
+            // A canvas reads each service separately. Give those reads time
+            // to settle before asking for the whole canvas again.
+            .watch_interval(OVERVIEW_REPORT_INTERVAL)
+    });
     cx.set_global(Shown(organisation, project, things.downgrade()));
     things
 }
 
-/// The canvas opened last. It has a list of its own beside the shared ones, so
-/// a change made beside it reads both again.
+/// The canvas opened last. A change to one of its things refreshes this view too.
 struct Shown(Id, Id, WeakEntity<Live<ProjectThings>>);
 
 impl Global for Shown {}
@@ -111,14 +136,10 @@ pub fn reload_things(organisation: Id, project: Id, cx: &mut App) {
 }
 
 async fn items<R: 'static>(
-    client: &CanaveralClient,
+    client: &ReadClient,
     page: impl Fn(&CanaveralClient, ListOptions) -> Call<R> + Send + Sync + 'static,
 ) -> Result<Vec<Value>, Error> {
-    let client = client.clone();
-    let pages = collect_pages(move |cursor| {
-        let limit = None;
-        page(&client, ListOptions { cursor, limit })
-    });
+    let pages = client.list(page);
     Ok(pages.await?.items)
 }
 
@@ -130,7 +151,7 @@ fn decoded<T: Decode>(items: Vec<Value>) -> Result<Vec<T>, Error> {
 }
 
 async fn secrets(
-    client: &CanaveralClient,
+    client: &ReadClient,
     organisation: Id,
     project: Id,
 ) -> Result<Vec<SecretResource>, Error> {
@@ -152,7 +173,7 @@ async fn secrets(
 
 /// The services of a project, and the spec of each as the API sent it.
 async fn services(
-    client: &CanaveralClient,
+    client: &ReadClient,
     organisation: Id,
     project: Id,
 ) -> Result<(Vec<ServiceResource>, BTreeMap<Id, Value>), Error> {
@@ -167,7 +188,7 @@ async fn services(
             id.and_then(|id| id.parse().ok()).ok_or(invalid(200))
         })
         .collect();
-    let read: Vec<Value> = each(ids?, |id| {
+    let read: Vec<Value> = each(client, ids?, |id| {
         client.get_service(organisation, project, id, GetServiceOptions::default())
     })
     .await?;
@@ -180,7 +201,7 @@ async fn services(
 
 /// The claims of the routes that listen on a hostname.
 async fn hostnames(
-    client: &CanaveralClient,
+    client: &ReadClient,
     organisation: Id,
     project: Id,
     routes: &[RouteResource],
@@ -193,12 +214,16 @@ async fn hostnames(
         })
         .map(|route| route.id)
         .collect();
-    each(claimed, |id| client.get_hostname(organisation, project, id)).await
+    each(client, claimed, |id| {
+        client.get_hostname(organisation, project, id)
+    })
+    .await
 }
 
 /// Reads each of `ids` by itself. What does not exist, or no longer, is left
 /// out.
 async fn each<R: 'static, T: Decode + Send + 'static>(
+    client: &ReadClient,
     ids: Vec<Id>,
     read: impl Fn(Id) -> Call<R>,
 ) -> Result<Vec<T>, Error> {
@@ -212,8 +237,9 @@ async fn each<R: 'static, T: Decode + Send + 'static>(
                 break;
             };
             let call = read(id);
+            let client = client.clone();
             reads.spawn(async move {
-                match call.await {
+                match client.get(call).await {
                     Ok(response) => {
                         let thing = T::decode(response.data);
                         thing.map(Some).ok_or_else(|| invalid(response.status))
@@ -235,11 +261,21 @@ async fn each<R: 'static, T: Decode + Send + 'static>(
 /// Where the blocks of a project's canvas stand: `getProjectCanvas`. A cluster
 /// from before that call answers that it is not there, and keeps no places.
 pub(in crate::api) async fn read_places(
-    client: &CanaveralClient,
+    client: &ReadClient,
     organisation: Id,
     project: Id,
 ) -> Result<Option<Vec<CanvasPlace>>, Error> {
-    match client.get_project_canvas(organisation, project).await {
+    places(
+        client
+            .get(client.get_project_canvas(organisation, project))
+            .await,
+    )
+}
+
+fn places(
+    answer: Result<canaveral_sdk::ApiResponse, Error>,
+) -> Result<Option<Vec<CanvasPlace>>, Error> {
+    match answer {
         Ok(response) => serde_json::from_value::<ProjectCanvas>(response.data)
             .map(|canvas| Some(canvas.places))
             .map_err(|_| invalid(response.status)),
@@ -254,9 +290,9 @@ pub fn project_places(
     project: Id,
     cx: &mut App,
 ) -> Entity<Live<Option<Vec<CanvasPlace>>>> {
-    let read: Read<Option<Vec<CanvasPlace>>> = Arc::new(move |client| {
+    let read: SharedRead<Option<Vec<CanvasPlace>>> = Arc::new(move |client| {
         let client = client.clone();
         Box::pin(async move { read_places(&client, organisation, project).await })
     });
-    cx.new(|cx| Live::new(read, |_| false, cx))
+    cx.new(|cx| Live::shared(read, |_| false, cx))
 }

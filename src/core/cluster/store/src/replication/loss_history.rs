@@ -889,9 +889,8 @@ impl SqliteStore {
         entry: EntryIdentity,
     ) -> StorageResult<Option<AssignedConfiguration>> {
         self.database
-            .run(move |handle| {
-                let bytes: Option<Vec<u8>> = handle
-                    .connection
+            .read_connection(move |connection| {
+                let bytes: Option<Vec<u8>> = connection
                     .query_row(
                         "SELECT evidence FROM loss_positions WHERE position = ?1",
                         [sql_index(entry.position.index)?],
@@ -912,9 +911,8 @@ impl SqliteStore {
     /// A suffix overwrite can leave more than one historical entry here.
     pub async fn historical_loss_pins(&self, index: u64) -> StorageResult<Vec<HistoricalLossPin>> {
         self.database
-            .run(move |handle| {
-                let mut query = handle
-                    .connection
+            .read_connection(move |connection| {
+                let mut query = connection
                     .prepare("SELECT evidence FROM loss_pins WHERE position = ?1 ORDER BY digest")
                     .map_err(sql_error)?;
                 let rows = query
@@ -929,9 +927,8 @@ impl SqliteStore {
     /// position cannot install without a per-slot resolution proof.
     pub async fn oldest_historical_loss_pin(&self) -> StorageResult<Option<u64>> {
         self.database
-            .run(|handle| {
-                let position: Option<i64> = handle
-                    .connection
+            .read_connection(|connection| {
+                let position: Option<i64> = connection
                     .query_row("SELECT min(position) FROM loss_pins", [], |row| row.get(0))
                     .map_err(sql_error)?;
                 position
@@ -942,14 +939,13 @@ impl SqliteStore {
     }
 
     /// Summarize this replica's unresolved historical loss pins for local
-    /// diagnostics. One statement reads the durable table on the writer, so
+    /// diagnostics. One statement reads a committed snapshot, so
     /// the count and the listed slots agree. It needs no quorum, applied view
     /// or leader, and confers no authority.
     pub async fn loss_pin_summary(&self) -> StorageResult<LossPinSummary> {
         self.database
-            .run(|handle| {
-                let mut query = handle
-                    .connection
+            .read_connection(|connection| {
+                let mut query = connection
                     .prepare(
                         "SELECT position, evidence, count(*) OVER () FROM loss_pins \
                          ORDER BY position, digest LIMIT ?1",
@@ -991,9 +987,8 @@ impl SqliteStore {
         entry: EntryIdentity,
     ) -> StorageResult<Option<LossCommitEvidence>> {
         self.database
-            .run(move |handle| {
-                let bytes: Option<Vec<u8>> = handle
-                    .connection
+            .read_connection(move |connection| {
+                let bytes: Option<Vec<u8>> = connection
                     .query_row(
                         "SELECT commit_evidence FROM loss_positions WHERE position = ?1",
                         [sql_index(entry.position.index)?],

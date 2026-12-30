@@ -228,6 +228,7 @@ impl Fixture {
                     notice_deadline: None,
                     notice_from: None,
                     notice_hold: None,
+                    priority_interrupted: false,
                     ended_as: None,
                     fenced: false,
                     startup_millis: None,
@@ -1106,4 +1107,29 @@ fn a_lease_ends_at_an_earlier_deadline_that_a_restored_control_node_knows() {
         apply(&runtime, &restored, 20).unwrap(),
         LeaseProgress::Removed
     );
+}
+
+#[test]
+fn priority_notice_leaves_the_microvm_and_disk_until_pause_is_committed() {
+    let mut fx = Fixture::new();
+    assert!(matches!(fx.now(10), LeaseProgress::Ready { .. }));
+    let instance = fx.instance();
+    fx.change(EphemeralState::PreemptionNotice, |lease| {
+        lease.priority_interrupted = true;
+        lease.notice_from = Some(EphemeralState::Ready);
+        lease.notice_deadline = Some(12);
+        lease.notice_hold = Some(Uuid::from_u128(77));
+    });
+    let _ = fx.now(11);
+    assert_eq!(fx.observe().state, VmState::Running);
+    let _ = fx.now(12);
+    assert_eq!(fx.observe().state, VmState::Running);
+    fx.change(EphemeralState::Pausing, |lease| {
+        lease.notice_from = None;
+        lease.notice_deadline = None;
+        lease.notice_hold = None;
+    });
+    assert_eq!(fx.now(13), LeaseProgress::Kept);
+    assert_eq!(fx.observe().state, VmState::Stopped);
+    assert_eq!(fx.instance(), instance);
 }

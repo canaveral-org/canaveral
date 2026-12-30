@@ -59,6 +59,39 @@ async fn on_web(
     on_route(cx, fixture, (WEB, common::web()), ("getHostname", hostname)).await
 }
 
+#[gpui_kit::test]
+async fn a_pending_hostname_is_read_again_after_five_seconds(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let _ = on_web(cx, &fixture, FakeResponse::new(200, common::hostname())).await;
+    let reads = || {
+        operations(&fixture)
+            .into_iter()
+            .filter(|operation| operation == "getHostname")
+            .count()
+    };
+    let before = reads();
+    let mut active = common::hostname();
+    active["state"] = json!("active");
+    active["readyNodes"] = json!([NODE_ONE]);
+    active["certificate"]["state"] = json!("ready");
+    fixture
+        .api
+        .reply("getHostname", FakeResponse::new(200, active));
+    cx.executor().advance_clock(Duration::from_secs(4));
+    settle(cx);
+    assert_eq!(reads(), before);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    settle(cx);
+    assert_eq!(reads(), before + 1);
+    cx.executor().advance_clock(Duration::from_secs(5));
+    settle(cx);
+    assert_eq!(
+        reads(),
+        before + 1,
+        "an active hostname returns to ordinary polling"
+    );
+}
+
 async fn on_database(
     cx: &mut TestAppContext,
     fixture: &Fixture,
@@ -910,9 +943,15 @@ async fn a_route_edited_meanwhile_is_read_again(cx: &mut TestAppContext) {
     fixture
         .api
         .reply("editRoute", FakeResponse::problem(412, "version_conflict"));
+    let mut newer = common::web();
+    newer["version"] = json!(3);
+    newer["spec"]["newSetting"] = json!("changed meanwhile");
+    fixture
+        .api
+        .reply("getRoute", FakeResponse::new(200, newer.clone()));
     answer_reload(
         &fixture,
-        common::web(),
+        newer,
         ("getHostname", FakeResponse::new(200, common::hostname())),
     );
     click(cx, window, "submit");
@@ -925,7 +964,8 @@ async fn a_route_edited_meanwhile_is_read_again(cx: &mut TestAppContext) {
         stage(cx, &edit),
         Stage::Editing(Some(errors::CHANGED_MEANWHILE))
     );
-    assert_eq!(count(&fixture, "getRoute"), 2);
+    assert_eq!(count(&fixture, "getRoute"), 3);
+    assert_eq!(count(&fixture, "editRoute"), 1);
 }
 
 #[gpui_kit::test]

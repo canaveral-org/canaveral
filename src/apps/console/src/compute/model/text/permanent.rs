@@ -135,6 +135,7 @@ pub fn block_reason(reason: &PlacementBlockReason) -> String {
         ModelNotReady => "no machine has its AI model yet",
         CapacityHeld => "the room it needs is held",
         ArchitectureMismatch => "no machine has the processor it needs",
+        ExecutorCapacity => "all container executor places are in use",
         InsufficientBudget => "no machine has enough room left",
         ImageSourceNotAllowed => "its image source is not allowed",
         ImagesUnresolved => "looking up its image",

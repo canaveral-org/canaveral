@@ -383,6 +383,23 @@ impl Served {
 }
 
 #[test]
+fn database_prefers_a_host_with_an_executor_place() {
+    for (second_full, expected) in [(false, SECOND), (true, HOST)] {
+        let mut fixture = Served::hosts();
+        let project = fixture.project;
+        occupy_executor_slots(&mut fixture.tx, HOST, project);
+        if second_full {
+            occupy_executor_slots(&mut fixture.tx, SECOND, project);
+        }
+        attest(&mut fixture.tx, HOST);
+        attest(&mut fixture.tx, SECOND);
+        let database = fixture.database;
+        database_reply(fixture.send(None, postgresql(database, "orders", small())));
+        assert_eq!(fixture.host(), expected);
+    }
+}
+
+#[test]
 fn a_created_database_has_a_volume_and_a_pinned_server_on_one_node() {
     let mut f = Served::hosts();
     let object = f.database;

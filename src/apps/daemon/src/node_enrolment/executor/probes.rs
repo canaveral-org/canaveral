@@ -574,6 +574,7 @@ mod tests {
                 clients: None,
             }],
             health_check: Some(HealthCheck {
+                start_period_seconds: 0,
                 port: "http".into(),
                 interval_seconds: 5,
                 timeout_seconds: 1,
@@ -694,6 +695,7 @@ mod tests {
                 clients: None,
             }],
             health_check: Some(HealthCheck {
+                start_period_seconds: 0,
                 port: "http".into(),
                 interval_seconds: 5,
                 timeout_seconds: 1,
@@ -789,6 +791,7 @@ mod tests {
                     clients: None,
                 }],
                 health_check: Some(HealthCheck {
+                    start_period_seconds: 0,
                     port: "http".into(),
                     interval_seconds: *interval,
                     timeout_seconds: *timeout,

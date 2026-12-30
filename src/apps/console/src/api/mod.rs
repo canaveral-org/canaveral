@@ -9,8 +9,10 @@ mod changes;
 mod compatibility;
 #[path = "../storage/api/databases.rs"]
 mod databases;
+pub(crate) mod displayed;
 #[path = "../compute/api/ephemeral.rs"]
 mod ephemeral;
+pub(crate) mod followers;
 #[path = "../compute/api/images.rs"]
 mod images;
 #[path = "../networking/api/ingress.rs"]
@@ -27,6 +29,7 @@ mod mutations;
 mod nodes;
 #[path = "../project_canvas/api/outlines.rs"]
 mod outlines;
+mod pacing;
 #[path = "../compute/api/permanent.rs"]
 mod permanent;
 #[path = "../access/api/places.rs"]
@@ -35,9 +38,11 @@ mod places;
 mod profiles;
 #[path = "../project_canvas/api/write.rs"]
 mod project_canvas;
+mod revisions;
 #[path = "../storage/api/secrets.rs"]
 mod secrets;
 pub(crate) mod service_logs;
+mod shared_reads;
 #[path = "../access/api/sign_in.rs"]
 mod sign_in;
 #[path = "../compute/api/simulator_screen.rs"]
@@ -49,7 +54,7 @@ use std::{ffi::OsString, fmt, path::PathBuf, sync::Arc, time::Duration};
 
 use canaveral_sdk::{
     stored::{read_ca_certificate, Profile, ProfileName, ProfileStore, SessionStore, StoreError},
-    types::Id,
+    types::{Id, Me},
     ApiOrigin, CanaveralClient, ClientOptions, ConfigError, Credentials, Error, ErrorCode, Url,
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, Task};
@@ -70,7 +75,7 @@ pub use ingress::{
     claim_hostname, publish, published, verify_hostname, withdraw_hostname, withdraw_publication,
     Published,
 };
-pub use live::{change_setting, Live, WithSpec};
+pub use live::{change_setting, LastRead, Live, WithSpec};
 pub(crate) use local_ports::open_app_port;
 pub use local_ports::{close_local_port, open_local_port, LocalPortState, LocalPorts};
 pub use map::{all_work, cluster_work, machine_hour, node_metrics, node_usages, service_uses};
@@ -79,7 +84,7 @@ pub use nodes::{
     create_join_token, edit_node, manage_control, remove_node, revoke_join_token, rotate_identity,
     set_draining, set_node_defaults, Membership,
 };
-pub use outlines::{project_lists, Look, ProjectLists};
+pub use outlines::{project_picture, Look, ProjectLists};
 pub(crate) use permanent::change_canvas_service;
 pub(crate) use permanent::link_canvas_address;
 pub use permanent::{
@@ -88,6 +93,7 @@ pub use permanent::{
     manage, new_id, restart, roll_back_service, set_internet, set_stopped, spec_text, Kind, Place,
 };
 pub use project_canvas::place_blocks;
+pub use revisions::Revision;
 pub use secrets::{create_secret, delete_secret, replace_secret};
 pub use simulator_screen::{SimulatorPicture, SimulatorScreen, SimulatorState};
 pub(crate) use volumes::manage_volume;
@@ -485,14 +491,19 @@ pub struct Session {
     generation: Option<u64>,
     /// The authenticated client, retained during a recoverable connection loss.
     client: Option<CanaveralClient>,
+    shared_reads: shared_reads::SharedReads,
     /// Separates reads across sign-ins and recovered connections.
     epoch: u64,
     /// The confirmed sign-in, which stays the same during a connection loss.
     confirmed_sign_in: Option<(Id, u64)>,
+    read_permissions_version: u64,
+    /// Permissions to compare with the next answer after a recoverable loss.
+    disconnected_me: Option<Me>,
     ending_sign_in: bool,
     /// Reads who is signed in again, or waits before the next check.
     refreshing: Option<Task<()>>,
-    refresh: live::Refresh,
+    reload_organisations_after_me: bool,
+    refresh: pacing::Refresh,
     /// The session's credentials, while signed in.
     credentials: Option<Credentials>,
     /// The client without credentials and the session file, once the address
@@ -543,11 +554,15 @@ pub fn init(connection: Connection, cx: &mut App) {
             profile: None,
             generation: None,
             client: None,
+            shared_reads: Default::default(),
             epoch: 0,
             confirmed_sign_in: None,
+            read_permissions_version: 0,
+            disconnected_me: None,
             ending_sign_in: false,
             refreshing: None,
-            refresh: live::Refresh::default(),
+            reload_organisations_after_me: false,
+            refresh: pacing::Refresh::default(),
             credentials: None,
             signing: None,
             profiles: None,
@@ -654,7 +669,8 @@ impl Session {
         self.client = None;
         self.credentials = None;
         self.refreshing = None;
-        self.refresh = live::Refresh::default();
+        self.reload_organisations_after_me = false;
+        self.refresh = pacing::Refresh::default();
         self.set(model::Session::Connecting, cx);
         let connection = self.connection.clone();
         self.connection.remember = false;
@@ -779,9 +795,15 @@ impl Session {
     /// Asks the API again who is signed in, including after a local change
     /// to the account or its memberships.
     pub fn refresh_me(&mut self, cx: &mut Context<Self>) {
-        if self.refresh.can_reload() {
+        if self.refresh.can_reload(cx.background_executor().now()) {
             self.read_me(cx);
         }
+    }
+
+    fn refresh_memberships(&mut self, cx: &mut Context<Self>) {
+        live::invalidate_organisations(cx);
+        self.reload_organisations_after_me = true;
+        self.refresh_me(cx);
     }
 
     fn schedule_me(&mut self, delay: Duration, cx: &mut Context<Self>) {
@@ -807,15 +829,28 @@ impl Session {
                 if this.client.is_none() || this.epoch != epoch {
                     return;
                 }
-                let delay = this.refresh.next(&answer);
+                let delay = this.refresh.next(&answer, cx.background_executor().now());
                 match answer {
                     Ok(me) => {
-                        let state = model::Session::SignedIn(me);
-                        if this.state.me().is_none() {
+                        let permissions = this.read_permissions_version;
+                        if this
+                            .state
+                            .me()
+                            .is_none_or(|before| before.account.id != me.account.id)
+                        {
                             this.epoch += 1;
                         }
+                        let state = model::Session::SignedIn(me);
                         if this.state != state {
                             this.set(state, cx);
+                        }
+                        // A new sign-in or new permissions already cause a
+                        // fresh read of the shared organisations.
+                        if std::mem::take(&mut this.reload_organisations_after_me)
+                            && this.epoch == epoch
+                            && this.read_permissions_version == permissions
+                        {
+                            cx.defer(live::reload_organisations);
                         }
                     }
                     Err(error) if delay.is_some() => {
@@ -834,24 +869,54 @@ impl Session {
     }
 
     fn failed(&mut self, error: &Error, cx: &mut Context<Self>) {
-        self.client = None;
-        self.credentials = None;
-        self.refreshing = None;
         let state = if expired(error) {
             model::Session::Expired
         } else {
             model::Session::ConnectionLost(errors::describe(error))
         };
+        self.end_connection(state, cx);
+    }
+
+    fn end_connection(&mut self, state: model::Session, cx: &mut Context<Self>) {
+        self.client = None;
+        self.credentials = None;
+        self.refreshing = None;
+        self.reload_organisations_after_me = false;
         self.set(state, cx);
     }
 
     fn set(&mut self, state: model::Session, cx: &mut Context<Self>) {
+        let changed = |old: Option<&Me>, new: Option<&Me>| match (old, new) {
+            (Some(old), Some(new)) => {
+                old.account.id != new.account.id
+                    || old.account.operator != new.account.operator
+                    || old.memberships != new.memberships
+            }
+            (None, None) => false,
+            _ => true,
+        };
+        let disconnected =
+            self.client.is_some() && matches!(state, model::Session::ConnectionLost(_));
+        if disconnected {
+            if self.disconnected_me.is_none() {
+                // Each screen drops what it read, and reads again once the
+                // account is confirmed.
+                self.disconnected_me = self.state.me().cloned();
+            }
+        } else {
+            let before = self.disconnected_me.as_ref().or_else(|| self.state.me());
+            if changed(before, state.me()) {
+                self.shared_reads = Default::default();
+                self.read_permissions_version += 1;
+            }
+            self.disconnected_me = None;
+        }
         if let Some(me) = state.me() {
             let account = me.account.id;
             if self.confirmed_sign_in.is_none_or(|(id, _)| id != account) {
                 self.confirmed_sign_in = Some((account, self.epoch));
             }
-        } else if self.client.is_none() || !matches!(state, model::Session::ConnectionLost(_)) {
+        } else if !disconnected {
             self.confirmed_sign_in = None;
         }
         if state != model::Session::Connecting {

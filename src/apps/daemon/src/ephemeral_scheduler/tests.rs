@@ -209,6 +209,30 @@ impl<S: Store> Fixture<S> {
         workload_kind: WorkloadKind,
         image: &str,
     ) -> EphemeralExpiryTarget {
+        let spec = EphemeralSpec {
+            kind,
+            image: image.into(),
+            image_source: ImageSource::Installation,
+            architecture: "aarch64".into(),
+            workload_kind,
+            resources: self.slot,
+            duration_seconds: 10,
+            access: Default::default(),
+            priority: 1,
+            level: None,
+            preemptible: true,
+            pause_at_end: false,
+            queue_deadline: START + 100,
+        };
+        self.enqueue_spec(project, id, spec).await
+    }
+
+    async fn enqueue_spec(
+        &self,
+        project: ProjectScope,
+        id: u128,
+        spec: EphemeralSpec,
+    ) -> EphemeralExpiryTarget {
         let request_id = Uuid::from_u128(id);
         let Resource::Ephemeral(request) = self
             .write(
@@ -217,21 +241,7 @@ impl<S: Store> Fixture<S> {
                 Mutation::SubmitEphemeral {
                     project,
                     request_id,
-                    spec: EphemeralSpec {
-                        kind,
-                        image: image.into(),
-                        image_source: ImageSource::Installation,
-                        architecture: "aarch64".into(),
-                        workload_kind,
-                        resources: self.slot,
-                        duration_seconds: 10,
-                        access: Default::default(),
-                        priority: 1,
-                        level: None,
-                        preemptible: true,
-                        pause_at_end: false,
-                        queue_deadline: START + 100,
-                    },
+                    spec,
                 },
             )
             .await
@@ -980,6 +990,82 @@ async fn a_resumed_environment_that_never_starts_is_paused_again_at_its_deadline
     assert_eq!(kept.unwrap().resumed_until, lease.resumed_until);
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_refused_resume_retries_as_soon_as_room_returns_ahead_of_newer_work() {
+    let mut scheduler = Scheduler::default();
+    let mut fixture = Fixture::new(2).await;
+    let project = fixture.project(100).await;
+    let target = fixture.enqueue(project, 50).await;
+    fixture.offer_for(target).await;
+    assert_eq!(
+        scheduler.step(&fixture).await.unwrap().admission,
+        Admission::Admitted
+    );
+    let lease_id = fixture.request(target).await.1.unwrap().id;
+    fixture.pause_and_resume(target, lease_id).await;
+
+    // Let another request take both CPUs after the resume read, while there
+    // is still disk for the paused environment.
+    fixture.slot.cpu_millicores *= 2;
+    fixture.offers[0].largest = fixture.slot;
+    let other = fixture.enqueue(project, 51).await;
+    let expected = fixture.offer_for(other).await;
+    let actor = Actor::Node(NODE);
+    let competing_lease = Uuid::new_v4();
+    *fixture.before_commit.get_mut().unwrap() = Some(command(
+        actor,
+        None,
+        Mutation::AdmitOfferedEphemeral {
+            expected,
+            lease_id: competing_lease,
+        },
+    ));
+    assert!(matches!(
+        scheduler.step(&fixture).await.unwrap().admission,
+        Admission::CandidateChanged | Admission::NoCandidate
+    ));
+    assert!(matches!(
+        fixture.proposals.get_mut().unwrap().pop(),
+        Some(Mutation::AdmitResumedEphemeral { request_id, .. }) if request_id == target.request_id
+    ));
+    let newer = fixture.enqueue(project, 52).await;
+    tokio::time::advance(Duration::from_secs(1)).await;
+    let proposals = fixture.proposals.get_mut().unwrap().len();
+    for _ in 0..2 {
+        assert_eq!(
+            scheduler.step(&fixture).await.unwrap().admission,
+            Admission::NoCandidate
+        );
+    }
+    assert_eq!(fixture.proposals.get_mut().unwrap().len(), proposals);
+
+    let failed = fixture
+        .store
+        .propose(command(
+            actor,
+            None,
+            Mutation::FailEphemeral {
+                project,
+                request_id: other.request_id,
+                generation: other.generation,
+                lease_id: competing_lease,
+            },
+        ))
+        .await
+        .unwrap();
+    assert!(matches!(
+        failed,
+        Outcome::V1(Applied::Resource(_) | Applied::Recorded { .. })
+    ));
+
+    assert_eq!(
+        scheduler.step(&fixture).await.unwrap().admission,
+        Admission::Resumed
+    );
+    assert_eq!(fixture.request(target).await.1.unwrap().id, lease_id);
+    assert_eq!(fixture.request(newer).await.0, EphemeralState::Waiting);
+}
+
 /// A node that has no place for a new microVM still offers to start its paused
 /// ones: they already have a place.
 #[tokio::test]
@@ -1103,4 +1189,321 @@ fn silence_starts_after_fifteen_seconds_of_attending_and_tracks_incarnations() {
     let woken = now + SILENCE + STALLED;
     restarted.attend(true, woken);
     assert_eq!(restarted.silence(NODE, woken + SILENCE / 2), None);
+}
+
+#[tokio::test]
+async fn priority_pause_keeps_the_lease_and_resumes_it_after_the_waiter() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = SqliteStore::create(
+        &directory.path().join("store.db"),
+        OpenOptions {
+            installation_id: Some(INSTALLATION_ID),
+            node_id: Some(NODE_ID),
+        },
+    )
+    .await
+    .unwrap();
+    let mut fixture = Fixture::seed(store, 2, HostPlatform::Linux).await;
+    let project = fixture.project(100).await;
+    let mut scheduler = Scheduler::default();
+    let high_level =
+        canaveral_domain::PriorityLevels::default().defaults[&canaveral_domain::LevelKind::App];
+    let borrowed = EphemeralSpec {
+        kind: EphemeralKind::LinuxSandbox,
+        image: IMAGE.into(),
+        image_source: ImageSource::Installation,
+        architecture: "aarch64".into(),
+        workload_kind: WorkloadKind::General,
+        resources: Resources {
+            cpu_millicores: 2000,
+            ..SLOT
+        },
+        duration_seconds: 300,
+        access: Default::default(),
+        priority: 0,
+        level: Some(0),
+        preemptible: false,
+        pause_at_end: false,
+        queue_deadline: START + 100,
+    };
+    let low = fixture.enqueue_spec(project, 50, borrowed.clone()).await;
+    fixture.slot.cpu_millicores = 3000;
+    fixture.offer_for(low).await;
+    assert_eq!(
+        scheduler.step(&fixture).await.unwrap().admission,
+        Admission::Admitted
+    );
+    let id = fixture.request(low).await.1.unwrap().id;
+    let high_spec = EphemeralSpec {
+        resources: SLOT,
+        level: Some(high_level),
+        ..borrowed.clone()
+    };
+    let high = fixture.enqueue_spec(project, 52, high_spec.clone()).await;
+    assert_eq!(
+        scheduler.step(&fixture).await.unwrap().admission,
+        Admission::NoCandidate
+    );
+    assert_eq!(fixture.request(low).await.0, EphemeralState::Admitted);
+    fixture
+        .write(
+            operator_session(),
+            None,
+            Mutation::CancelEphemeral {
+                project,
+                request_id: high.request_id,
+                generation: high.generation,
+            },
+        )
+        .await;
+    fixture
+        .write(
+            Actor::Node(NODE),
+            None,
+            Mutation::ReadyEphemeral {
+                project,
+                request_id: low.request_id,
+                generation: low.generation,
+                lease_id: id,
+                startup_millis: None,
+                admitted_at: None,
+            },
+        )
+        .await;
+
+    // Even giving away the sandbox's processor would still leave its disk.
+    let too_large = fixture
+        .enqueue_spec(
+            project,
+            51,
+            EphemeralSpec {
+                resources: Resources {
+                    disk_bytes: 2 * SLOT.disk_bytes,
+                    ..SLOT
+                },
+                level: Some(high_level),
+                ..borrowed.clone()
+            },
+        )
+        .await;
+    fixture.offers[0].largest.disk_bytes = 2 * SLOT.disk_bytes;
+    assert_eq!(
+        scheduler.step(&fixture).await.unwrap().admission,
+        Admission::NoCandidate
+    );
+    assert_eq!(fixture.request(low).await.0, EphemeralState::Ready);
+    fixture
+        .write(
+            operator_session(),
+            None,
+            Mutation::CancelEphemeral {
+                project,
+                request_id: too_large.request_id,
+                generation: too_large.generation,
+            },
+        )
+        .await;
+
+    let high = fixture.enqueue_spec(project, 53, high_spec.clone()).await;
+    let next = fixture.enqueue_spec(project, 54, high_spec).await;
+    let step = scheduler.step(&fixture).await.unwrap();
+    assert_eq!(step.admission, Admission::Noticed);
+    let signal = crate::ChangeSignal::default();
+    let watcher = signal.subscribe();
+    step.notify_changes(&signal);
+    assert!(watcher.has_changed().unwrap());
+    let (state, lease) = fixture.request(low).await;
+    let lease = lease.unwrap();
+    assert_eq!(state, EphemeralState::PreemptionNotice);
+    assert!(lease.priority_interrupted);
+    assert!(lease.notice_hold.is_some());
+    let notice = lease.notice_deadline.unwrap();
+    tick_to(&fixture.store, notice - 1).await;
+    assert_eq!(scheduler.step(&fixture).await.unwrap().expired, 0);
+    assert_eq!(
+        fixture.request(low).await.0,
+        EphemeralState::PreemptionNotice
+    );
+    tick_to(&fixture.store, notice).await;
+    assert_eq!(fixture.request(low).await.0, EphemeralState::Pausing);
+    assert_eq!(scheduler.step(&fixture).await.unwrap().expired, 0);
+    assert_eq!(fixture.request(high).await.0, EphemeralState::Waiting);
+    // The host acknowledges the pause after the original hold expires.
+    tick_to(&fixture.store, notice + 50).await;
+    assert_eq!(fixture.request(low).await.0, EphemeralState::Pausing);
+    assert_eq!(
+        scheduler.step(&fixture).await.unwrap().admission,
+        Admission::NoCandidate
+    );
+    fixture
+        .write(
+            Actor::Node(NODE),
+            None,
+            Mutation::PausedEphemeral {
+                project,
+                request_id: low.request_id,
+                generation: low.generation,
+                lease_id: id,
+                files_missing: false,
+            },
+        )
+        .await;
+    let (state, lease) = fixture.request(low).await;
+    assert_eq!(state, EphemeralState::Resuming);
+    let lease = lease.unwrap();
+    assert_eq!(lease.id, id);
+    assert!(lease.kept_until.is_some());
+    assert_eq!(
+        scheduler.step(&fixture).await.unwrap().admission,
+        Admission::Admitted
+    );
+    assert_eq!(fixture.request(high).await.0, EphemeralState::Admitted);
+    assert_eq!(fixture.request(low).await.0, EphemeralState::Resuming);
+
+    for target in [high, next] {
+        assert_eq!(fixture.request(target).await.0, EphemeralState::Admitted);
+        assert_eq!(fixture.request(low).await.0, EphemeralState::Resuming);
+        let id = fixture.request(target).await.1.unwrap().id;
+        let result = fixture
+            .store
+            .propose(command(
+                Actor::Node(NODE),
+                None,
+                Mutation::FailEphemeral {
+                    project,
+                    request_id: target.request_id,
+                    generation: target.generation,
+                    lease_id: id,
+                },
+            ))
+            .await
+            .unwrap();
+        assert!(matches!(
+            result,
+            Outcome::V1(Applied::Resource(_) | Applied::Recorded { .. })
+        ));
+        assert_eq!(
+            scheduler.step(&fixture).await.unwrap().admission,
+            if target == high {
+                Admission::Admitted
+            } else {
+                Admission::Resumed
+            }
+        );
+    }
+    let (state, lease) = fixture.request(low).await;
+    assert_eq!(state, EphemeralState::Admitted);
+    let lease = lease.unwrap();
+    assert_eq!(lease.id, id);
+    assert!(lease.resumed_until.is_some());
+    fixture.store.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn priority_notice_is_withdrawn_when_an_unrelated_lease_frees_room() {
+    let mut fixture = Fixture::new(2).await;
+    let project = fixture.project(100).await;
+    let mut scheduler = Scheduler::default();
+    let high_level =
+        canaveral_domain::PriorityLevels::default().defaults[&canaveral_domain::LevelKind::App];
+    let spec = EphemeralSpec {
+        kind: EphemeralKind::LinuxSandbox,
+        image: IMAGE.into(),
+        image_source: ImageSource::Installation,
+        architecture: "aarch64".into(),
+        workload_kind: WorkloadKind::General,
+        resources: Resources {
+            disk_bytes: SLOT.disk_bytes / 2,
+            ..SLOT
+        },
+        duration_seconds: 300,
+        access: Default::default(),
+        priority: 0,
+        level: Some(0),
+        preemptible: false,
+        pause_at_end: false,
+        queue_deadline: START + 100,
+    };
+    let mut admitted = Vec::new();
+    for (id, level) in [(50, 0), (51, high_level)] {
+        let target = fixture
+            .enqueue_spec(
+                project,
+                id,
+                EphemeralSpec {
+                    level: Some(level),
+                    ..spec.clone()
+                },
+            )
+            .await;
+        fixture.offer_for(target).await;
+        assert_eq!(
+            scheduler.step(&fixture).await.unwrap().admission,
+            Admission::Admitted
+        );
+        let id = fixture.request(target).await.1.unwrap().id;
+        fixture
+            .write(
+                Actor::Node(NODE),
+                None,
+                Mutation::ReadyEphemeral {
+                    project,
+                    request_id: target.request_id,
+                    generation: target.generation,
+                    lease_id: id,
+                    startup_millis: None,
+                    admitted_at: None,
+                },
+            )
+            .await;
+        admitted.push(target);
+    }
+    let [low, blocker]: [_; 2] = admitted.try_into().unwrap();
+
+    let high = fixture
+        .enqueue_spec(
+            project,
+            52,
+            EphemeralSpec {
+                level: Some(high_level),
+                ..spec
+            },
+        )
+        .await;
+    assert_eq!(
+        scheduler.step(&fixture).await.unwrap().admission,
+        Admission::Noticed
+    );
+    let (state, lease) = fixture.request(low).await;
+    assert_eq!(state, EphemeralState::PreemptionNotice);
+    let deadline = lease.unwrap().notice_deadline.unwrap();
+    let id = fixture.request(blocker).await.1.unwrap().id;
+    let outcome = fixture
+        .store
+        .propose(command(
+            Actor::Node(NODE),
+            None,
+            Mutation::FailEphemeral {
+                project,
+                request_id: blocker.request_id,
+                generation: blocker.generation,
+                lease_id: id,
+            },
+        ))
+        .await
+        .unwrap();
+    assert!(matches!(
+        outcome,
+        Outcome::V1(Applied::Resource(_) | Applied::Recorded { .. })
+    ));
+
+    tick_to(&fixture.store, deadline).await;
+    let (state, lease) = fixture.request(low).await;
+    assert_eq!(state, EphemeralState::Ready);
+    assert!(!lease.unwrap().priority_interrupted);
+    assert_eq!(
+        scheduler.step(&fixture).await.unwrap().admission,
+        Admission::Admitted
+    );
+    assert_eq!(fixture.request(high).await.0, EphemeralState::Admitted);
 }

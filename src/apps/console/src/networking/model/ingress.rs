@@ -1,7 +1,29 @@
 //! Whether a TCP route takes visitors, for every screen that shows one. How an
 //! HTTPS route does is in the claim of its hostname.
 
-use canaveral_sdk::types::{IngressStatus, IngressStatusReason, IngressStatusState};
+use canaveral_sdk::types::{
+    HostnameCertificateStatusState, HostnameState, HostnameStatus, IngressStatus,
+    IngressStatusReason, IngressStatusState,
+};
+
+pub(crate) fn hostname_unsettled(status: &HostnameStatus) -> bool {
+    matches!(
+        status.state,
+        HostnameState::Pending | HostnameState::Verified | HostnameState::Withdrawing
+    ) || matches!(
+        status.certificate.state,
+        HostnameCertificateStatusState::Issuing
+            | HostnameCertificateStatusState::Renewing
+            | HostnameCertificateStatusState::Withdrawing
+    )
+}
+
+pub(crate) fn publication_unsettled(status: &IngressStatus) -> bool {
+    matches!(
+        status.state,
+        IngressStatusState::Pending | IngressStatusState::Withdrawing
+    )
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Open {

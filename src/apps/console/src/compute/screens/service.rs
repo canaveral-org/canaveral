@@ -173,10 +173,10 @@ impl ServiceScreen {
         let (service, read) = (self.service.clone(), read.clone());
         Rc::new(move |cx| {
             let now = service.read(cx).state().loaded().unwrap_or(&read);
-            if now.spec != read.spec || now.resource.managed_by != read.resource.managed_by {
+            if !read.revision.same_settings(&now.revision) {
                 return Err(errors::REOPEN_CHANGED);
             }
-            Ok(now.resource.version)
+            Ok(now.revision.clone())
         })
     }
 
@@ -302,7 +302,7 @@ impl ServiceScreen {
             return;
         };
         let (place, version, reload) = (self.place, self.version(&read), self.reload(cx));
-        let WithSpec { resource, spec } = read;
+        let WithSpec { resource, spec, .. } = read;
         let nodes = self.nodes.as_ref().map(|nodes| nodes.live.clone());
         let size = cx.new(|cx| SizeForm::new(&resource.spec, place.0, nodes, window, cx));
         let intro = match services::rest(&resource) {
@@ -342,7 +342,7 @@ impl ServiceScreen {
             return;
         };
         let version = self.version(&read);
-        let WithSpec { resource, spec } = read;
+        let WithSpec { resource, spec, .. } = read;
         let Some(fill) = service_forms::container_fill(&resource.spec, index) else {
             return;
         };
@@ -664,11 +664,14 @@ impl ServiceScreen {
             }
             match newest.read(cx).state() {
                 LiveState::Failed(problem) => Err(problem.clone()),
-                LiveState::Loaded(now) if now.resource.generation != opened => {
+                LiveState::Loaded(now)
+                    if now.resource.generation != opened
+                        || !now.revision.same_settings(&read.revision) =>
+                {
                     Err(errors::REOPEN_CHANGED)
                 }
-                LiveState::Loaded(now) => Ok(now.resource.version),
-                _ => Ok(read.resource.version),
+                LiveState::Loaded(now) => Ok(now.revision.clone()),
+                _ => Ok(read.revision.clone()),
             }
         };
         let generation = earlier.generation;
@@ -847,8 +850,9 @@ fn still_free(
     let volumes = live::volumes(organisation, project, cx);
     let services = live::service_resources(organisation, project, cx);
     // Nothing read them for a volume that was just made, which none has.
-    let vms = match live::known_vms(organisation, project, cx) {
-        Some(vms) => vms.state().items(),
+    let known_vms = live::known_vms(organisation, project, cx);
+    let vms = match &known_vms {
+        Some(vms) => vms.read(cx).state().items(),
         None => Some(&[][..]),
     };
     let volumes = volumes.read(cx).state().items();

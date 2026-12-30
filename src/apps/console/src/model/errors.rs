@@ -1555,6 +1555,30 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "This earlier version of the service is no longer kept.",
             "Choose another version.",
         ),
+        StackHistoryFull => w(
+            "Every recorded stack in this project is still in use.",
+            "Remove an app before installing another stack in the project.",
+        ),
+        VolumeSwapUnsupported => w(
+            "A release cannot swap volume writers between services.",
+            "Move the volumes in separate releases.",
+        ),
+        ReleaseNoProgress => w(
+            "The release made no progress for ten minutes.",
+            "Check service placement and logs before trying the release again.",
+        ),
+        ReleaseNoRoom => w(
+            "No node had room for an extra service copy.",
+            "Free room on a node and try the release again.",
+        ),
+        ServiceReleaseRequiresStop => w(
+            "This release needs to stop or remove services.",
+            "Review the affected services and confirm the release.",
+        ),
+        ReleaseServiceUnready => w(
+            "A service in this release did not become ready in time.",
+            "Check the service's health check and logs before trying again.",
+        ),
         ServiceVersionVolumeMissing => w(
             "A volume that this version uses no longer exists.",
             "Choose another version, or change the settings yourself.",
@@ -1958,6 +1982,26 @@ fn known(code: &ErrorCode) -> Option<Wording> {
         SharedWebListenerInUse => w(
             "Hostnames still use this shared web listener.",
             "Move or remove them first.",
+        ),
+        HostnameAddressSourceUnconfirmed => w(
+            "The source node may still serve this address.",
+            "Remove the source node first.",
+        ),
+        HostnameAddressSourceMismatch => w(
+            "The source needs the hostname and a reservation for this single address on ports 80 and 443.",
+            "If the reservation changed, withdraw the hostname, then claim it on the replacement.",
+        ),
+        HostnameAddressTargetUnavailable => w(
+            "The replacement cannot serve this address for this organisation.",
+            "Choose an active Linux ingress node that accepts this organisation and can reserve ports 80 and 443 for this address.",
+        ),
+        HostnameAddressTunnel => w(
+            "A tunnel hostname has no host address to move.",
+            "Manage the hostname through its tunnel.",
+        ),
+        HostnameAddressInUse => w(
+            "A third node already holds or uses this address.",
+            "Check where this address is configured and which routes use it.",
         ),
         // Settings.
         SettingUnknown => w(

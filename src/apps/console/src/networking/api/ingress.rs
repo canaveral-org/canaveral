@@ -10,18 +10,19 @@ use canaveral_sdk::{
     types::{
         ClaimHostname, HostnameStatus, Id, IngressPublish, IngressPublishBindsItem, IngressStatus,
     },
-    CanaveralClient, Error, ErrorCode,
+    Error, ErrorCode,
 };
 use gpui_kit::{App, AppContext as _, Entity};
 
 use super::{
     changes::{client, send},
     live::Live,
-    map::{each, one},
+    map::each,
     permanent::Place,
+    shared_reads::ReadClient,
     MutationId,
 };
-use crate::model::errors::Wording;
+use crate::model::{errors::Wording, ingress};
 
 /// What a route publishes, or none where it publishes nothing.
 #[derive(Clone, Debug, PartialEq)]
@@ -40,8 +41,8 @@ pub fn published(
     cx: &mut App,
 ) -> Entity<Live<BTreeMap<Id, Option<Published>>>> {
     cx.new(|cx| {
-        Live::new(
-            Arc::new(move |client: &CanaveralClient| {
+        Live::shared(
+            Arc::new(move |client: &ReadClient| {
                 let (client, routes) = (client.clone(), routes.clone());
                 Box::pin(async move {
                     let read = each(routes, |(id, has_hostname)| {
@@ -49,24 +50,35 @@ pub fn published(
                         async move {
                             let published = if has_hostname {
                                 let call = client.get_hostname(organisation, project, id);
-                                let read = one(call, |value| serde_json::from_value(value).ok());
-                                found(read.await)?
-                                    .map(|claim| Published::Hostname(claim.map(Box::new)))
+                                let read =
+                                    client.get(call).await.and_then(|answer| answer.decode());
+                                found(read)?.map(|claim| Published::Hostname(claim.map(Box::new)))
                             } else {
                                 let call =
                                     client.get_ingress_publication(organisation, project, id);
-                                let read = one(call, |value| serde_json::from_value(value).ok());
-                                found(read.await)?.map(Published::Port)
+                                let read =
+                                    client.get(call).await.and_then(|answer| answer.decode());
+                                found(read)?.map(Published::Port)
                             };
                             Ok((id, published))
                         }
                     });
-                    Ok(read.await?.into_iter().collect())
+                    Ok(read.await?.into_iter().collect::<BTreeMap<_, _>>())
                 })
             }),
             |_| false,
             cx,
         )
+        .while_unsettled(|routes| {
+            routes.values().flatten().any(|published| match published {
+                Published::Hostname(status) => {
+                    status.as_deref().is_some_and(ingress::hostname_unsettled)
+                }
+                Published::Port(status) => {
+                    status.as_ref().is_some_and(ingress::publication_unsettled)
+                }
+            })
+        })
     })
 }
 

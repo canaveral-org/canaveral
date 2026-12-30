@@ -147,7 +147,7 @@ impl ServicesScreen {
                 loading: words::LOADING,
                 empty: vec![words::EMPTY.into(), words::EMPTY_THEN.into()],
             },
-            move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
+            move |_, _, cx| reload.update(cx, |live, cx| live.try_again(cx)),
             |services| {
                 let cards = services
                     .iter()

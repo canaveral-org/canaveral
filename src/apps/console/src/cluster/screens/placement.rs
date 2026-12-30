@@ -360,7 +360,7 @@ impl Render for PlacementScreen {
                     loading: cluster::LOADING_PLACEMENT,
                     empty: Vec::new(),
                 },
-                move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
+                move |_, _, cx| reload.update(cx, |live, cx| live.try_again(cx)),
                 |explanation| {
                     let rows: Vec<_> = explanation
                         .nodes

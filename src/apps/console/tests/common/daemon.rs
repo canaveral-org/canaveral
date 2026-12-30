@@ -303,6 +303,19 @@ impl Installation {
         })
     }
 
+    pub fn cli(&self) -> Command {
+        let daemon = PathBuf::from(
+            std::env::var_os("CANAVERAL_CONSOLE_TEST_DAEMON")
+                .expect("daemon-integration requires CANAVERAL_CONSOLE_TEST_DAEMON"),
+        );
+        let mut cli = Command::new(daemon.with_file_name("canaveral"));
+        cli.args(["--output", "json", "--api"])
+            .arg(self.client.origin().to_string())
+            .arg("--session-file")
+            .arg(self._work.path().join("session.json"));
+        cli
+    }
+
     pub fn organisation(&self) -> Id {
         self.read(create_organisation(
             &self.client,

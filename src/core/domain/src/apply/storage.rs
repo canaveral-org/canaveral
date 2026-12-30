@@ -899,6 +899,39 @@ pub(super) fn requirements(
     replica: u16,
     permit: Option<ReportPermit>,
 ) -> Decision<VolumeRequirements> {
+    volume_requirements(reader, consumer, project, volume_ids, replica, permit, &[])
+}
+
+/// Forecast placement after the plan has stopped these writers. The
+/// committed placement path still waits for their actual detach.
+pub(super) fn requirements_after_stopping(
+    reader: &impl Reader,
+    consumer: Object,
+    project: ProjectScope,
+    volume_ids: &BTreeSet<Uuid>,
+    replica: u16,
+    stopped_writers: &[Object],
+) -> Decision<VolumeRequirements> {
+    volume_requirements(
+        reader,
+        consumer,
+        project,
+        volume_ids,
+        replica,
+        None,
+        stopped_writers,
+    )
+}
+
+fn volume_requirements(
+    reader: &impl Reader,
+    consumer: Object,
+    project: ProjectScope,
+    volume_ids: &BTreeSet<Uuid>,
+    replica: u16,
+    permit: Option<ReportPermit>,
+    stopped_writers: &[Object],
+) -> Decision<VolumeRequirements> {
     let mut result = VolumeRequirements {
         node: None,
         access: VolumeAccess::Ready,
@@ -927,10 +960,11 @@ pub(super) fn requirements(
             if attachment.held {
                 return blocked(ErrorCode::VolumeDetachHeld);
             }
-            if !mine {
+            let returning = stopped_writers.contains(&attachment.work.object);
+            if !mine && !returning {
                 return blocked(ErrorCode::VolumeWriterBusy);
             }
-            if !attachment.attached {
+            if returning || !attachment.attached {
                 result.access = VolumeAccess::RequiresAttachment;
             }
         } else {
@@ -1300,7 +1334,9 @@ pub(super) fn prepare(
         if !manager.enabled() {
             return Err(ErrorCode::InvalidRequest.into());
         }
-        if matches!(manager, PermanentManager::Stack { .. }) {
+        if !matches!(identity, Identity::Internal)
+            && matches!(manager, PermanentManager::Stack { .. })
+        {
             check(
                 reader,
                 identity,

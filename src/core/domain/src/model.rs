@@ -1,12 +1,12 @@
 use crate::{
-    Account, Actor, CanvasPlace, ControlCaIssuer, EphemeralAdmission, EphemeralPolicy,
-    EphemeralPreemption, EphemeralRequest, EphemeralScope, EphemeralSpec, Installation, JoinToken,
-    KeyAction, LeaseScope, LevelId, LevelKind, Node, NodeActor, NodeBudgets, NodeDefaults,
-    NodeInventory, NodeRoles, NodeTenancy, Operator, Organisation, OrganisationMember,
-    OrganisationRole, OrganisationState, PasswordHash, PermanentManager, PermanentResource,
-    PermanentSpec, PlacementHold, PlacementRequest, PriorityLevels, PriorityLevelsEdit, Project,
-    ProjectKey, ProjectMember, ProjectRole, PublicControlCa, PublicNodeIdentity, ReplicaReport,
-    Session, SetupAudit, SetupGrant, Verifier,
+    Account, Actor, CanvasPlace, ControlCaIssuer, EphemeralAdmission, EphemeralOffer,
+    EphemeralPolicy, EphemeralPreemption, EphemeralRequest, EphemeralScope, EphemeralSpec,
+    Installation, JoinToken, KeyAction, LeaseScope, LevelId, LevelKind, Node, NodeActor,
+    NodeBudgets, NodeDefaults, NodeInventory, NodeRoles, NodeTenancy, Operator, Organisation,
+    OrganisationMember, OrganisationRole, OrganisationState, PasswordHash, PermanentManager,
+    PermanentResource, PermanentSpec, PlacementHold, PlacementRequest, PriorityLevels,
+    PriorityLevelsEdit, Project, ProjectKey, ProjectMember, ProjectRole, PublicControlCa,
+    PublicNodeIdentity, ReplicaReport, Session, SetupAudit, SetupGrant, Verifier,
 };
 pub use canaveral_domain_foundation::{
     committed_seconds, issuer_deadline, Collection, ErrorCode, Fingerprint, Object, Problem,
@@ -169,6 +169,12 @@ pub enum Mutation {
     SetSharedWebListeners {
         node_id: Uuid,
         listeners: crate::SharedWebListeners,
+    },
+    MoveHostnameAddress {
+        route: Object,
+        source_node_id: Uuid,
+        target_node_id: Uuid,
+        address: std::net::IpAddr,
     },
     ClaimHostname {
         route: Object,
@@ -499,6 +505,12 @@ pub enum Mutation {
         object: Object,
         patch: serde_json::Value,
         manager: PermanentManager,
+    },
+    /// Records or advances an installation of a stack's services.
+    StackRelease {
+        project: ProjectScope,
+        name: String,
+        action: crate::StackReleaseAction,
     },
     /// Gives a service the settings and images of an earlier generation.
     RollBackService {
@@ -935,6 +947,9 @@ pub enum Mutation {
         project: ProjectScope,
         request_id: Uuid,
         generation: u64,
+        /// The other work its node can admit during a priority resumption.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        offers: Vec<EphemeralOffer>,
     },
     /// Claims the lease key of `scope`. Like the other client lifecycle
     /// commands it names the request generation it acts on.
@@ -948,6 +963,17 @@ pub enum Mutation {
         project: ProjectScope,
         request_id: Uuid,
         generation: u64,
+    },
+    /// Makes room for the first eligible waiting request on the offered nodes.
+    SchedulePriorityPreemption {
+        offers: Vec<EphemeralOffer>,
+    },
+    SchedulePermanentPreemption {
+        object: Object,
+        replica: u16,
+        generation: Version,
+        time: crate::PlacementTime,
+        observed_at: Timestamp,
     },
     NoticeEphemeralPreemption {
         trigger: EphemeralPreemption,
@@ -1036,6 +1062,11 @@ pub enum Command {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum Applied {
+    StackRelease(Box<crate::StackRelease>),
+    StackReleaseRefused {
+        reason: ErrorCode,
+        detail: String,
+    },
     IngressProjection(Box<crate::IngressProjection>),
     IngressStatus(crate::IngressStatus),
     HostnameStatus(Box<crate::HostnameStatus>),

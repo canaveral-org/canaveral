@@ -466,7 +466,13 @@ impl MapView {
             }
             _ => None,
         };
-        usage.into_iter().chain(metrics).chain(work).collect()
+        let before = self.work.read(cx).catching_up()
+            || self.metrics.read(cx).catching_up()
+            || (self.usage.as_ref()).is_some_and(|usage| usage.live.read(cx).catching_up());
+        let before = before.then(|| {
+            machine_map::note("map-before", words::CATCHING_UP.into(), cx).into_any_element()
+        });
+        (before.into_iter().chain(usage).chain(metrics).chain(work)).collect()
     }
 }
 
@@ -504,7 +510,7 @@ pub(super) fn failed<T: Send + 'static>(
             crate::model::text::TRY_AGAIN,
             ButtonKind::Usual,
             ButtonState::Ready,
-            move |_, _, cx| live.update(cx, |live, cx| live.reload(cx)),
+            move |_, _, cx| live.update(cx, |live, cx| live.try_again(cx)),
         ))
         .into_any_element()
 }
@@ -537,7 +543,7 @@ impl Render for MapView {
                         loading: words::LOADING,
                         empty: vec![words::EMPTY.into()],
                     },
-                    move |_, _, cx| nodes.update(cx, |live, cx| live.reload(cx)),
+                    move |_, _, cx| nodes.update(cx, |live, cx| live.try_again(cx)),
                     |_| div().into_any_element(),
                     cx,
                 ))

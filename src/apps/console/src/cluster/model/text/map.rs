@@ -48,6 +48,8 @@ pub const WAITING: &str = "Work without a machine";
 pub const ELSEWHERE: &str = "Machine not known";
 pub const ELSEWHERE_WHY: &str = "The cluster does not say yet on which machine these are.";
 pub const WORK_LOADING: &str = "Looking for what runs…";
+/// Back on the map, while it still shows what it said before.
+pub const CATCHING_UP: &str = "Shown as it was before. Looking again…";
 pub const WORK_FAILED: &str = "What runs on the machines could not be read.";
 pub const METRICS_FAILED: &str = "What the machines use could not be read.";
 pub const USAGE_FAILED: &str = "What is reserved on the machines could not be read.";
