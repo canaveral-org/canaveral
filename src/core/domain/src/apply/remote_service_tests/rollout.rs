@@ -1209,17 +1209,49 @@ fn an_in_place_replacement_waits_for_the_other_copies_to_stay_healthy() {
 }
 
 #[test]
+fn superseded_drain_copies_release_room_for_corrected_settings() {
+    for seed in [386, 774] {
+        shuffled_rollout(seed);
+    }
+}
+
+#[test]
+fn an_extra_copy_only_covers_one_home_during_replacement() {
+    for seed in [768, 1794, 2321, 3133, 4123] {
+        shuffled_rollout(seed);
+    }
+}
+
+#[test]
+fn a_healthy_cover_stays_while_another_home_tries_the_current_settings() {
+    for seed in [1730, 3358, 3860, 4492, 4719, 4982] {
+        shuffled_rollout(seed);
+    }
+}
+
+#[test]
+fn a_removed_hosts_ready_report_does_not_replace_a_live_cover() {
+    shuffled_rollout(2012);
+}
+
+#[test]
+fn a_home_trial_keeps_its_room_and_settings_through_restoration() {
+    shuffled_rollout(4224);
+}
+
+#[test]
 #[ignore = "extended local rollout matrix"]
 fn shuffled_rollout_events_recover_across_five_thousand_seeds() {
     use std::sync::atomic::{AtomicUsize, Ordering};
-    const SEQUENCES: usize = 5_000;
+    const SEQUENCES: u64 = 5_000;
     let failed = AtomicUsize::new(0);
     std::thread::scope(|scope| {
         for worker in 0..3 {
             let failed = &failed;
             scope.spawn(move || {
                 for seed in (worker..SEQUENCES).step_by(3) {
-                    if std::panic::catch_unwind(|| shuffled_rollout(seed as u64)).is_err() {
+                    if std::panic::catch_unwind(|| shuffled_rollout(seed)).is_err() {
+                        eprintln!("rollout seed {seed} failed");
                         failed.fetch_add(1, Ordering::Relaxed);
                     }
                 }

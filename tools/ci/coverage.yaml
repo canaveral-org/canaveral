@@ -17958,6 +17958,11 @@ coverage:
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::stale_preparation_can_end_while_an_added_replica_waits_for_room
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_covered_home_can_replace_its_hung_settings_after_the_host_returns
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::an_in_place_replacement_waits_for_the_other_copies_to_stay_healthy
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::superseded_drain_copies_release_room_for_corrected_settings
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::an_extra_copy_only_covers_one_home_during_replacement
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_healthy_cover_stays_while_another_home_tries_the_current_settings
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_removed_hosts_ready_report_does_not_replace_a_live_cover
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_home_trial_keeps_its_room_and_settings_through_restoration
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::rollout_moves_keep_the_rule_that_was_logged
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::mixed_rollout_events_recover_with_tight_and_spare_room
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_healthy_extra_copy_moves_while_a_later_change_is_stuck

@@ -15,6 +15,8 @@ pub(in crate::apply) struct Copy {
     /// It runs earlier settings and has to be replaced.
     pub old: bool,
     pub healthy: bool,
+    /// It is still preparing earlier settings or backing off after an exit.
+    pub replaceable: bool,
     /// It ended, and the restart policy starts nothing more in this slot. A
     /// new copy counts only when it ended without an error.
     pub ended: bool,
@@ -52,8 +54,9 @@ pub(in crate::apply) enum Due {
 /// The next step of a change. `copies` are the desired copies in slot order.
 pub(in crate::apply) fn due(copies: &[Copy], extra: Option<Extra>) -> Due {
     let old = || copies.iter().filter(|copy| copy.old);
-    // An old copy that ended for good needs no cover.
-    if let Some(copy) = old().find(|copy| copy.ended && !copy.healthy) {
+    // Superseded work that does not serve can give its room to the new
+    // settings without using up one of the service's healthy covers.
+    if let Some(copy) = old().find(|copy| !copy.healthy && (copy.ended || copy.replaceable)) {
         return Due::Replace { slot: copy.slot };
     }
     // An overtaken extra that never proved its settings can give its room
@@ -108,6 +111,7 @@ mod tests {
                 slot,
                 old,
                 healthy: true,
+                replaceable: false,
                 ended: false,
             })
             .collect()
