@@ -155,7 +155,14 @@ fn named(profile: Option<&str>) -> Option<&str> {
     profile.filter(|profile| *profile != "default")
 }
 
+/// Who else uses this sign-in: nobody, because the browser keeps it to itself.
+#[cfg(target_arch = "wasm32")]
+fn shared(_: Option<&str>) -> String {
+    "This sign-in is for this browser only.".into()
+}
+
 /// The command line tool uses the same sign-in, and how to name it there.
+#[cfg(not(target_arch = "wasm32"))]
 fn shared(profile: Option<&str>) -> String {
     match named(profile) {
         None => "The canaveral command shares this sign-in.".into(),

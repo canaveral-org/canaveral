@@ -9068,6 +9068,7 @@ coverage:
           - accessibility::the_form_of_a_new_service_works_with_only_a_keyboard
           - app_menu::the_menus_lead_to_every_place_with_only_a_keyboard
           - app_menu::escape_leads_back_from_the_menus
+          - app_menu::a_browser_keeps_its_own_keys
           - app_menu::the_menus_fit_in_the_bar_at_every_text_size
           - app_menu::back_and_forward_are_offered_only_where_they_lead_somewhere
           - app_menu::a_screen_below_the_menus_works_with_only_a_keyboard
@@ -10045,6 +10046,7 @@ coverage:
           - release::the browser Console keeps its files in a folder named after them
           - release::the page of the browser Console runs nothing of its own inline
           - release::the browser Console is bound with the version it is locked to
+          - release::the browser Console counts as open once it is drawn and nothing covers it
           - release::the SBOM lists what the browser Console in the daemon is made of
   - capabilities:
       - feature:console-debian-package

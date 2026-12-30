@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { gunzipSync } from 'node:zlib';
-import { FILES, WEB, assemble, lockedVersion, unpackFont } from './console-web.mjs';
+import { FILES, WEB, assemble, isOpen, lockedVersion, unpackFont } from './console-web.mjs';
 
 const page = change => Object.fromEntries(FILES.map(name => [name, Buffer.from(name === change ? 'changed' : name)]));
 const temporary = t => {
@@ -57,6 +57,14 @@ test('the page of the browser Console runs nothing of its own inline', () => {
   assert.doesNotMatch(index, /<style|\sstyle=|\son[a-z]+=|<script(?![^>]*\ssrc=)/);
   assert.match(index, /<script type="module" src="\{\{assets\}\}\/start\.js">/);
   for (const [, name] of index.matchAll(/\{\{assets\}\}\/([^"]+)"/g)) assert.ok(FILES.includes(name), name);
+});
+
+test('the browser Console counts as open once it is drawn and nothing covers it', () => {
+  const index = readFileSync(join(WEB, 'index.html'), 'utf8'), canvas = '<canvas tabindex="0"></canvas>';
+  assert.equal(isOpen(index), false);
+  assert.equal(isOpen(index + canvas), false);
+  assert.equal(isOpen(index.replace('role="status"', 'role="status" hidden=""')), false);
+  assert.equal(isOpen(index.replace('role="status"', 'role="status" hidden=""') + canvas), true);
 });
 
 test('the browser Console is bound with the version it is locked to', () => {

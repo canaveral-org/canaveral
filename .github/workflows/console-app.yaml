@@ -1,5 +1,6 @@
 name: Console app
-# Builds the Console as a macOS app and as a Debian package, and checks both. A
+# Builds the Console as a macOS app, as a Debian package and as the page that
+# canaverald serves, and checks each. A
 # pull request builds the app with an ad-hoc signature: no job here can reach a
 # signing key, and none publishes.
 on:
@@ -8,6 +9,8 @@ on:
     paths:
       - .github/workflows/console-app.yaml
       - src/apps/console/**
+      - src/apps/daemon/build.rs
+      - src/apps/daemon/src/console.rs
       - src/sdk/rust/**
       - tools/build/console-app/**
       - tools/release/console-app.mjs
@@ -19,6 +22,8 @@ on:
       - tools/release/toolchain.mjs
       - tools/release/version.mjs
       - tools/release/console-deb.mjs
+      - tools/release/console-web.mjs
+      - tools/release/console-web.sh
   workflow_dispatch:
 permissions: {}
 concurrency:
@@ -89,5 +94,32 @@ jobs:
         with:
           name: console-deb
           path: ${{ runner.temp }}/console-deb/*.deb
+          if-no-files-found: error
+          retention-days: 7
+  web:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24.11.0'
+      - name: Build the page
+        run: tools/release/console-web.sh "$RUNNER_TEMP/console-web"
+      - name: Build a daemon that carries it
+        run: |
+          tools/ci/retry.sh rustup toolchain install
+          CANAVERAL_CONSOLE_WEB="$RUNNER_TEMP/console-web" cargo build --locked -p canaverald --bin canaverald
+      - name: Open it in a browser
+        run: node tools/release/console-web.mjs check --daemon target/debug/canaverald --browser "$(command -v google-chrome)"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: console-web
+          path: ${{ runner.temp }}/console-web
           if-no-files-found: error
           retention-days: 7

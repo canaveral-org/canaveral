@@ -1,13 +1,12 @@
 //! The browser signs in to the installation serving this page.
 
 use gpui_kit::{
-    div, AnyElement, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
-    Subscription, Window,
+    AnyElement, Context, Entity, IntoElement, ParentElement as _, Render, Subscription, Window,
 };
 
 use crate::{
     api::Session,
-    kit::{self, Field},
+    kit::{self, ButtonKind, ButtonState, Field, Gap},
     model::{errors::Wording, forms, session::Attempt, text},
 };
 
@@ -62,23 +61,29 @@ impl ConnectionScreen {
     }
 
     fn form(&self, address: &str, sending: bool, cx: &mut Context<Self>) -> AnyElement {
-        let form = div()
-            .flex()
-            .flex_col()
-            .gap_3()
+        let form = kit::column("sign-in-fields", Gap::Related)
             .child(self.account.render(cx))
             .child(self.password.render(cx))
-            .child(kit::main_action(
+            .child(kit::button_of(
                 "sign-in",
                 if sending {
                     text::SIGNING_IN
                 } else {
                     text::SIGN_IN
                 },
-                !sending,
+                ButtonKind::Main,
+                busy(sending),
                 cx.listener(|this, _, window, cx| this.sign_in(window, cx)),
             ));
         kit::wide_section("sign-in-form", text::sign_in_to(address), form, cx).into_any_element()
+    }
+}
+
+fn busy(sending: bool) -> ButtonState<'static> {
+    if sending {
+        ButtonState::Busy
+    } else {
+        ButtonState::Ready
     }
 }
 
@@ -92,10 +97,7 @@ impl Render for ConnectionScreen {
             Attempt::Failed(wording) => Some(wording),
             _ => None,
         });
-        let mut screen = div()
-            .flex()
-            .flex_col()
-            .gap_6()
+        let mut screen = kit::page("connection-page")
             .children(refused.map(|wording| kit::problem("problem", wording, cx)));
         if state.can_sign_in() {
             return screen.child(self.form(&address, sending, cx));
@@ -106,24 +108,25 @@ impl Render for ConnectionScreen {
             cx,
         ));
         if state.me().is_some() {
-            screen.child(kit::action(
+            screen.child(kit::button_of(
                 "sign-out",
                 if sending {
                     text::SIGNING_OUT
                 } else {
                     text::SIGN_OUT
                 },
-                None,
-                !sending,
+                ButtonKind::Usual,
+                busy(sending),
                 cx.listener(|this, _, _, cx| {
                     this.session.update(cx, |session, cx| session.sign_out(cx))
                 }),
             ))
         } else if state.can_retry() {
-            screen.child(kit::main_action(
+            screen.child(kit::button_of(
                 "retry-connection",
                 text::TRY_AGAIN,
-                !sending,
+                ButtonKind::Main,
+                busy(sending),
                 cx.listener(|this, _, _, cx| {
                     this.session
                         .update(cx, |session, cx| session.retry_connection(cx))

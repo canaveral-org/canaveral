@@ -11,8 +11,9 @@ use canaveral_sdk::types::Id;
 use gpui_kit::{
     div, prelude::FluentBuilder as _, Action as _, AnyElement, App, AppContext as _, Context,
     Entity, FocusHandle, InteractiveElement as _, IntoElement, KeyBinding,
-    KeyBindingContextPredicate, Menu, MenuItem, ParentElement as _, Render, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window,
+    KeyBindingContextPredicate, Menu, MenuItem, ParentElement as _, PlatformTarget, Render, Role,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _,
+    Window,
 };
 
 use crate::{
@@ -57,14 +58,16 @@ const CONTEXT: &str = "Shell";
 const OFF_CANVAS: &str = "!Canvas";
 
 /// Binds the keys and sets the application menu. The menu shows each key.
-/// `secondary` is Command on macOS and Control elsewhere.
+/// `secondary` is Command on macOS and Control elsewhere. A browser keeps its
+/// own keys for leaving, for its tabs and for Back and Forward with Alt.
 pub(crate) fn init(cx: &mut App) {
     cx.on_action(|_: &Quit, cx| cx.quit());
     cx.on_action(|_: &LargerText, cx| step_text(true, cx));
     cx.on_action(|_: &SmallerText, cx| step_text(false, cx));
     cx.on_action(|_: &UsualText, cx| set_text(100, cx));
+    let platform = cx.platform_info();
+    let browser = platform.target == PlatformTarget::Web;
     let mut keys = vec![
-        ("secondary-q".into(), Quit.boxed_clone(), None),
         ("secondary-k".into(), FindOrDo.boxed_clone(), Some(CONTEXT)),
         ("f10".into(), OpenMenus.boxed_clone(), Some(CONTEXT)),
         ("secondary-[".into(), GoBack.boxed_clone(), Some(CONTEXT)),
@@ -84,7 +87,10 @@ pub(crate) fn init(cx: &mut App) {
     for key in ["secondary-=", "secondary-shift-=", "secondary-+"] {
         keys.push((key.into(), LargerText.boxed_clone(), Some(OFF_CANVAS)));
     }
-    if !cfg!(target_os = "macos") {
+    if !browser {
+        keys.push(("secondary-q".into(), Quit.boxed_clone(), None));
+    }
+    if !browser && !platform.is_mac() {
         keys.push(("alt-left".into(), GoBack.boxed_clone(), Some(CONTEXT)));
         keys.push(("alt-right".into(), GoForward.boxed_clone(), Some(CONTEXT)));
     }
@@ -98,7 +104,7 @@ pub(crate) fn init(cx: &mut App) {
         Route::Placement,
         Route::Organisations,
     ];
-    for (digit, route) in (1..).zip(shortcuts) {
+    for (digit, route) in (1..).zip(shortcuts).filter(|_| !browser) {
         let key = format!("secondary-{digit}");
         keys.push((key, GoTo(route).boxed_clone(), Some(CONTEXT)));
     }

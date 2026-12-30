@@ -3,13 +3,16 @@
  * Builds the Console for a browser: the page that canaverald carries and
  * serves. `CANAVERAL_CONSOLE_WEB=<output>` compiles it into the daemon.
  */
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseArgs } from 'node:util';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { parseArgs, promisify } from 'node:util';
 import { gzipSync, inflateSync } from 'node:zlib';
 import { STD_NOTICES } from './assets.mjs';
 import { ASSETS, CONSOLE, EXECUTABLE, notices } from './console-app.mjs';
@@ -35,7 +38,8 @@ export const FILES = [
   'style.css',
 ].sort();
 
-const USAGE = 'Usage: node tools/release/console-web.mjs build --output <new directory>';
+const USAGE = `Usage: node tools/release/console-web.mjs build --output <new directory>
+       node tools/release/console-web.mjs check --daemon <canaverald> --browser <Chrome or Chromium>`;
 
 /** The TrueType font in a WOFF 1.0 file: the same tables, each packed by itself. */
 export function unpackFont(woff) {
@@ -156,11 +160,53 @@ function build(args) {
   }
 }
 
+/** Whether a page that a browser wrote out shows the Console: it is drawn, and no notice covers it. */
+export function isOpen(page) {
+  return /<canvas[ >]/.test(page) && /<div id="notice"[^>]* hidden=""/.test(page);
+}
+
+async function freePort() {
+  const server = createServer().listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const { port } = server.address();
+  server.close();
+  await once(server, 'close');
+  return port;
+}
+
+/** Starts a disposable daemon and opens its page in a browser that has no display or graphics card. */
+async function check(args) {
+  const { values: { daemon, browser } } = parseArgs({ args, options: { daemon: { type: 'string' }, browser: { type: 'string' } } });
+  if (!daemon || !browser) throw new Error(USAGE);
+  // The daemon keeps a socket in here, and the path of a socket has to be short.
+  const work = mkdtempSync('/tmp/canaveral-page-'), address = `http://127.0.0.1:${await freePort()}/`;
+  writeFileSync(join(work, 'config.json'), '{}');
+  const options = [`--bind=${new URL(address).host}`, '--config=config.json', '--state-dir=state', '--runtime-dir=run', '--control=true', '--host=false'];
+  const child = spawn(resolve(daemon), ['serve', ...options], { cwd: work, stdio: 'ignore' }), ended = once(child, 'exit');
+  try {
+    let status = 'nothing';
+    for (let attempt = 0; attempt < 60 && status !== 200 && child.exitCode === null; attempt++) {
+      await sleep(500);
+      status = await fetch(address).then(response => response.status, () => status);
+    }
+    if (status !== 200) throw new Error(`${address} answered ${status}, not 200.`);
+    const flags = ['--headless', '--no-first-run', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--virtual-time-budget=30000', `--user-data-dir=${join(work, 'browser')}`];
+    const { stdout } = await promisify(execFile)(browser, [...flags, '--dump-dom', address], { timeout: 120_000, maxBuffer: 16 * 1024 ** 2 });
+    if (!isOpen(stdout)) throw new Error(`The Console did not open. The page was:\n${stdout}`);
+    console.log('The Console opens in the browser.');
+  } finally {
+    child.kill();
+    await ended;
+    rmSync(work, { recursive: true, force: true, maxRetries: 5 });
+  }
+}
+
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
   const [command, ...args] = process.argv.slice(2);
   try {
-    if (command !== 'build') throw new Error(USAGE);
-    build(args);
+    if (command === 'build') build(args);
+    else if (command === 'check') await check(args);
+    else throw new Error(USAGE);
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

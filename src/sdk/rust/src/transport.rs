@@ -198,6 +198,7 @@ mod tests {
             authorization: None,
             #[cfg(target_arch = "wasm32")]
             browser_session: false,
+            client_device: None,
             body: None,
         };
         let url = url::Url::parse(&request.url("wss://example.test/api/v1")).unwrap();

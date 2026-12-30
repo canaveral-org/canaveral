@@ -1203,7 +1203,7 @@ pub fn find_button(
                 gpui_kit::component::tooltip::Tooltip::new(name.clone()).build(window, cx)
             })
     } else {
-        let hint = if cfg!(target_os = "macos") {
+        let hint = if cx.platform_info().is_mac() {
             frame::FIND_MAC
         } else {
             frame::FIND_OTHER

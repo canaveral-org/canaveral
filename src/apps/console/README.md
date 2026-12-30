@@ -80,6 +80,7 @@ cargo install --locked wasm-bindgen-cli --version 0.2.130   # as in Cargo.lock
 page=$(mktemp -d)/console-web
 node ../../../tools/release/console-web.mjs build --output "$page"
 cd ../../.. && CANAVERAL_CONSOLE_WEB="$page" cargo build --locked -p canaverald
+node tools/release/console-web.mjs check --daemon target/debug/canaverald --browser "$(command -v google-chrome)"
 ```
 
 In a browser, the Console has no simulator screens, opens no private apps on

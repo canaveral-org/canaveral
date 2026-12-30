@@ -36,7 +36,9 @@ const HEADERS: [(HeaderName, &str); 7] = [
     ),
     (header::X_FRAME_OPTIONS, "DENY"),
     (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-    (header::REFERRER_POLICY, "no-referrer"),
+    // With `no-referrer`, browsers send `Origin: null` to the API, which then
+    // refuses every change.
+    (header::REFERRER_POLICY, "same-origin"),
     (
         HeaderName::from_static("cross-origin-opener-policy"),
         "same-origin",
@@ -187,6 +189,7 @@ mod tests {
             assert!(policy.contains("frame-ancestors 'none'"));
             assert!(!policy.contains("unsafe-inline"));
             assert_eq!(header_of(&response, header::X_FRAME_OPTIONS), "DENY");
+            assert_eq!(header_of(&response, header::REFERRER_POLICY), "same-origin");
             let bytes = to_bytes(response.into_body(), 100).await.unwrap();
             assert_eq!(bytes, body);
         }
