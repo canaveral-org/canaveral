@@ -32,7 +32,7 @@ jiff = "0.2"
 # Checks the signature and the digest of an update. The SDK's TLS uses it too.
 ring = "0.17"
 # Exchanges the app and its update in one step, and keeps the track on the app.
-rustix = { version = "1", features = ["fs"] }
+rustix = { version = "1", features = ["fs", "process"] }
 # The folder in which an update is prepared.
 tempfile = "3"
 # The runtime the SDK's futures run on. See src/bridge.rs.

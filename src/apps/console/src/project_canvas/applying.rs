@@ -597,6 +597,13 @@ impl ProjectCanvas {
             .py_4()
             // Said by itself, so it goes when it is not true any more.
             .child(kit::announcement("changes-said", texts.join(" ")))
+            .children((count > 0 && !sending).then(|| {
+                div()
+                    .size_2()
+                    .flex_none()
+                    .rounded_full()
+                    .bg(gpui_kit::rgb(kit::palette(cx).change.0))
+            }))
             .child(kit::note("changes", texts, cx))
             .children((count > 0).then(|| {
                 let review = move |_: &_, window: &mut Window, cx: &mut App| review(window, cx);
