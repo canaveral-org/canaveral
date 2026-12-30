@@ -251,7 +251,18 @@ fn dispatch(
 
 #[test]
 fn the_controller_must_find_a_local_pin_to_a_member() {
-    let (mut tx, service, owner, _) = fixture_with_hosts(&[HOST], 1, None);
+    finds_a_volume_for_a_member(VolumePlacement::Local {
+        node_id: HOST.node_id,
+    });
+}
+
+#[test]
+fn enrolled_hosts_discover_scheduled_volumes() {
+    finds_a_volume_for_a_member(VolumePlacement::Scheduled);
+}
+
+fn finds_a_volume_for_a_member(placement: VolumePlacement) {
+    let (mut tx, service, owner, mut spec) = fixture_with_hosts(&[HOST, SECOND], 1, None);
     let project = service.collection.project().unwrap();
     let tenant = project.organisation_id;
     let mut node = fixture_node(&tx, HOST);
@@ -270,15 +281,24 @@ fn the_controller_must_find_a_local_pin_to_a_member() {
         spec: VolumeSpec {
             name: String::new(),
             size_bytes: 4096,
-            placement: VolumePlacement::Local {
-                node_id: HOST.node_id,
-            },
+            placement,
         },
     };
     assert!(matches!(
         run(&mut tx, command(owner, 23, None, create)),
         Applied::Resource(Resource::Volume(_))
     ));
+    if placement == VolumePlacement::Scheduled {
+        let PermanentConfig::Service(consumer) = &mut spec.workload else {
+            unreachable!()
+        };
+        consumer.containers[0].volumes.push(ServiceVolumeRef {
+            id: object.id,
+            destination: None,
+        });
+        let mut sequence = 23;
+        scheduled_volumes::edit_consumer(&mut tx, service, owner, &spec, &mut sequence);
+    }
     let actor = Actor::Node(CONTROL);
     let cursor = Some(LocalVolumeCursor::Volumes {
         project,
@@ -321,6 +341,24 @@ fn the_controller_must_find_a_local_pin_to_a_member() {
     ));
     let plan = read_as(&tx, actor, QueryKind::PlanVolume { object }).unwrap();
     assert!(matches!(plan, View::VolumeAllocation(Some(plan)) if plan.node == HOST));
+    if matches!(placement, VolumePlacement::Scheduled) {
+        let mut other = fixture_node(&tx, SECOND);
+        other.cluster.roles.host.insert(HostRole::Volume);
+        other.cluster.budgets.volume_bytes = 8192;
+        other.inventory.disk = node.inventory.disk.clone();
+        put_node(&mut tx, other);
+        attest(&mut tx, SECOND);
+        assert_eq!(
+            read_as(&tx, actor, scan(SECOND, HOST_KEY, tenant, SAMPLE, cursor)),
+            Ok(View::LocalVolumeCandidate {
+                object: None,
+                next: Some(LocalVolumeCursor::Volumes {
+                    project,
+                    after: Some(object.id)
+                })
+            })
+        );
+    }
     let end = Some(LocalVolumeCursor::Projects {
         organisation_id: tenant,
         after: Some(project.project_id),
@@ -349,8 +387,16 @@ fn the_controller_must_find_a_local_pin_to_a_member() {
         organisation_id: id(777),
         after: None,
     });
+    let foreign_project = Some(LocalVolumeCursor::Volumes {
+        project: ProjectScope {
+            organisation_id: id(777),
+            project_id: project.project_id,
+        },
+        after: None,
+    });
     for query in [
         scan(HOST, HOST_KEY, tenant, SAMPLE, foreign),
+        scan(HOST, HOST_KEY, tenant, SAMPLE, foreign_project),
         scan(previous, HOST_KEY, tenant, SAMPLE, cursor),
         scan(HOST, "different", tenant, SAMPLE, cursor),
         scan(HOST, HOST_KEY, id(777), SAMPLE, cursor),
@@ -392,6 +438,14 @@ fn the_controller_must_find_a_local_pin_to_a_member() {
         object: None,
         next: None,
     };
+    let skipped = View::LocalVolumeCandidate {
+        object: None,
+        next: Some(LocalVolumeCursor::Volumes {
+            project,
+            after: Some(object.id),
+        }),
+    };
+    let scheduled = placement == VolumePlacement::Scheduled;
     for (close, expected) in [
         (
             (|n| n.cluster.budgets.volume_bytes = 0) as fn(&mut Node),
@@ -399,7 +453,10 @@ fn the_controller_must_find_a_local_pin_to_a_member() {
         ),
         (|n| n.cluster.placement.draining = true, &nothing),
         // A page is only a hint. The plan compares the size with the budget.
-        (|n| n.cluster.budgets.volume_bytes = 2048, &candidate),
+        (
+            |n| n.cluster.budgets.volume_bytes = 2048,
+            if scheduled { &skipped } else { &candidate },
+        ),
     ] {
         let mut closed = node.clone();
         close(&mut closed);
@@ -407,11 +464,14 @@ fn the_controller_must_find_a_local_pin_to_a_member() {
         assert_eq!(page(&tx, cursor).as_ref(), Ok(expected));
         assert!(page(&tx, foreign).is_err());
         assert_eq!(
-            read_as(&tx, actor, QueryKind::PlanVolume { object }),
-            Ok(View::VolumeAllocation(None))
+            scheduled_volumes::planned_volume(&tx, object).map(|plan| plan.node),
+            scheduled.then_some(SECOND)
         );
     }
 }
+
+#[path = "remote_service_tests/scheduled_volumes.rs"]
+mod scheduled_volumes;
 
 #[path = "remote_service_tests/databases.rs"]
 mod databases;

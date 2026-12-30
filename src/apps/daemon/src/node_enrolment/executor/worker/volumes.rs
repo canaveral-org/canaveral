@@ -98,11 +98,14 @@ impl Mount {
     }
 }
 
+type DiskPass = (MemberDisk, Option<(&'static str, ErrorCode)>);
+
 #[derive(Default)]
 pub(super) struct Sweep {
-    job: Option<std::thread::JoinHandle<Option<MemberDisk>>>,
+    job: Option<std::thread::JoinHandle<Option<DiskPass>>>,
     disk: Option<MemberDisk>,
     next: Option<std::time::Instant>,
+    held: Option<(&'static str, ErrorCode)>,
 }
 
 impl Sweep {
@@ -115,7 +118,20 @@ impl Sweep {
             return Ok(());
         };
         if self.job.as_ref().is_some_and(|job| job.is_finished()) {
-            self.disk = self.job.take().unwrap().join().ok().flatten();
+            if let Some((disk, held)) = self.job.take().unwrap().join().ok().flatten() {
+                self.disk = Some(disk);
+                if self.held != held {
+                    self.held = held;
+                    if let Some((step, code)) = held {
+                        tracing::warn!(
+                            condition = "host_executor_local_volume_held",
+                            step,
+                            ?code,
+                            "executor held or refused local volume work"
+                        );
+                    }
+                }
+            }
         }
         if stopping && self.idle() {
             // Ends a snapshot that is being made, and its pause.
@@ -143,14 +159,24 @@ impl Sweep {
         let host = host.clone();
         self.job = Some(
             threads::spawn("host-local-volumes", move || {
-                if let Err(code) = host.io.block_on(disk.worker_step(
+                let mut step = "local_disk";
+                let result = host.io.block_on(disk.worker_step(
                     host.writers.as_deref(),
                     &host.runtime,
-                    async |request| host.volume_exchange(request).await,
-                )) {
-                    tracing::debug!(?code, "local volume work is held");
-                }
-                disk
+                    async |request| {
+                        step = match &request {
+                            Request::Floors { .. } => "floors",
+                            Request::Next { .. } => "next",
+                            Request::Writer { .. } => "writer",
+                            Request::Report { .. } => "report",
+                            Request::Move { .. } | Request::MoveReport { .. } => "move",
+                            Request::Snapshot { .. } | Request::SnapshotReport { .. } => "snapshot",
+                            Request::Usage { .. } => "usage",
+                        };
+                        host.volume_exchange(request).await
+                    },
+                ));
+                (disk, result.err().map(|code| (step, code)))
             })
             .map_err(engine_unavailable)?,
         );

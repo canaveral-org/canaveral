@@ -4257,7 +4257,9 @@ async fn volume_first_create_waits_for_the_whole_replica_attachment() {
                 spec: VolumeSpec {
                     name: String::new(),
                     size_bytes: 4096,
-                    placement: VolumePlacement::Scheduled,
+                    placement: VolumePlacement::Local {
+                        node_id: f.node.node_id,
+                    },
                 },
             },
             None,

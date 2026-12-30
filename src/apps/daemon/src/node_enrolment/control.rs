@@ -1104,7 +1104,49 @@ struct Admission {
     ingress_withdrawals: std::sync::Mutex<MemberWindow>,
     placement_attestations: std::sync::Mutex<BTreeMap<Uuid, MeshPlacementAdmission>>,
     pins: std::sync::Mutex<PinCursors>,
+    volume_warnings: VolumeWarnings,
     store_unavailable: StoreUnavailable,
+}
+
+type VolumeWarningKey = (NodeActor, Option<Object>, &'static str);
+
+/// Bounded, local diagnostic state. A successful answer clears its reason.
+#[derive(Default)]
+struct VolumeWarnings(
+    std::sync::Mutex<BTreeMap<VolumeWarningKey, canaverald::member_volumes::WorkHold>>,
+);
+
+impl VolumeWarnings {
+    fn answered(
+        &self,
+        host: NodeActor,
+        object: Option<Object>,
+        step: &'static str,
+        reason: Option<canaverald::member_volumes::WorkHold>,
+    ) {
+        let key = (host, object, step);
+        let mut last = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(reason) = reason else {
+            last.remove(&key);
+            return;
+        };
+        if last.len() >= canaveral_mesh::MAX_PEERS && !last.contains_key(&key) {
+            last.clear();
+        }
+        if last.insert(key, reason) != Some(reason) {
+            tracing::warn!(
+                condition = "control_volume_work_held",
+                node_id = %host.node_id,
+                volume_id = ?object.map(|object| object.id),
+                step,
+                ?reason,
+                "control held or refused volume work"
+            );
+        }
+    }
 }
 
 /// Control answered a host's report or mesh plan fetch `Unavailable`. The
@@ -1259,6 +1301,7 @@ impl Default for Admission {
             ingress_withdrawals: MemberWindow::new(64).into(),
             placement_attestations: std::sync::Mutex::default(),
             pins: std::sync::Mutex::default(),
+            volume_warnings: VolumeWarnings::default(),
             store_unavailable: StoreUnavailable::default(),
         }
     }
@@ -2733,9 +2776,27 @@ async fn placement_reply(
                             signal.notify_placement();
                         }
                     },
+                    |object, step, reason| {
+                        services.limits.volume_warnings.answered(
+                            subject.actor(),
+                            Some(object),
+                            step,
+                            reason,
+                        );
+                    },
                 )
-                .await
-                .map_err(Failure::Api)?;
+                .await;
+            services.limits.volume_warnings.answered(
+                subject.actor(),
+                None,
+                "exchange",
+                result
+                    .as_ref()
+                    .err()
+                    .copied()
+                    .map(canaverald::member_volumes::WorkHold::Refused),
+            );
+            let result = result.map_err(Failure::Api)?;
             if advances {
                 let mut pins = pins.lock().expect("volume cursor");
                 if let Some(next) = cursor {
@@ -4922,20 +4983,22 @@ pub(super) mod tests {
         host.probe_task.abort();
     }
 
-    #[tokio::test]
-    async fn two_hosts_pull_durable_service_placement_over_mtls() {
-        remote_placement_fixture(PlacementCase::Service).await;
+    #[test]
+    fn two_hosts_pull_durable_service_placement_over_mtls() {
+        placement_case(PlacementCase::Service);
     }
 
-    #[tokio::test]
-    async fn registry_lookup_does_not_delay_placement_or_cleanup() {
-        remote_placement_fixture(PlacementCase::Registry).await;
+    #[test]
+    fn registry_lookup_does_not_delay_placement_or_cleanup() {
+        placement_case(PlacementCase::Registry);
     }
 
     enum PlacementCase {
         Service,
         Registry,
         LocalVolume,
+        ScheduledVolume,
+        ScheduledVolumeWithVoters,
         VolumeWriter,
         Drain,
         /// The host takes no new volumes while it finishes these.
@@ -4948,13 +5011,13 @@ pub(super) mod tests {
 
     /// The operator drains the host a service runs on. Its copy leaves for
     /// the other host and comes back, and one copy is ready all the time.
-    #[tokio::test]
-    async fn a_drained_host_hands_its_service_over_and_takes_it_back_over_mtls() {
-        remote_placement_fixture(PlacementCase::Drain).await;
+    #[test]
+    fn a_drained_host_hands_its_service_over_and_takes_it_back_over_mtls() {
+        placement_case(PlacementCase::Drain);
     }
 
-    /// The calls of a volume case nest deeper than the 2 MiB of a test thread.
-    fn volume_case(case: PlacementCase) {
+    /// The shared fixture's debug poll frame and nested calls exceed 2 MiB.
+    fn placement_case(case: PlacementCase) {
         let run = || {
             tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -4972,35 +5035,45 @@ pub(super) mod tests {
 
     #[test]
     fn enrolled_host_provisions_its_pin_over_mtls_and_replays_a_lost_report() {
-        volume_case(PlacementCase::LocalVolume);
+        placement_case(PlacementCase::LocalVolume);
+    }
+
+    #[test]
+    fn enrolled_host_provisions_and_attaches_its_scheduled_copy_over_mtls() {
+        placement_case(PlacementCase::ScheduledVolume);
+    }
+
+    #[test]
+    fn three_voters_serve_a_scheduled_volume_to_its_enrolled_writer() {
+        placement_case(PlacementCase::ScheduledVolumeWithVoters);
     }
 
     #[test]
     fn enrolled_writer_blocks_launch_until_attachment_and_release_until_stop() {
-        volume_case(PlacementCase::VolumeWriter);
+        placement_case(PlacementCase::VolumeWriter);
     }
 
     #[test]
     fn enrolled_host_without_a_budget_and_draining_still_detaches_its_volume() {
-        volume_case(PlacementCase::ClosedVolumeWriter);
+        placement_case(PlacementCase::ClosedVolumeWriter);
     }
 
     #[test]
     fn enrolled_host_without_a_budget_and_draining_still_deletes_its_volume() {
-        volume_case(PlacementCase::ClosedVolumeRemoval);
+        placement_case(PlacementCase::ClosedVolumeRemoval);
     }
 
-    #[tokio::test]
-    async fn a_volume_moves_between_enrolled_hosts_and_keeps_its_data() {
-        remote_placement_fixture(PlacementCase::VolumeMove).await;
+    #[test]
+    fn a_volume_moves_between_enrolled_hosts_and_keeps_its_data() {
+        placement_case(PlacementCase::VolumeMove);
     }
 
     /// The same move through the sockets that a node opens for it.
     #[cfg(all(target_os = "linux", feature = "native-host-fixture"))]
-    #[tokio::test]
+    #[test]
     #[ignore = "requires root and a network namespace of its own"]
-    async fn a_volume_moves_over_the_cluster_network() {
-        remote_placement_fixture(PlacementCase::VolumeMoveNetwork).await;
+    fn a_volume_moves_over_the_cluster_network() {
+        placement_case(PlacementCase::VolumeMoveNetwork);
     }
 
     async fn remote_placement_fixture(case: PlacementCase) {
@@ -5015,6 +5088,8 @@ pub(super) mod tests {
             || matches!(
                 case,
                 PlacementCase::LocalVolume
+                    | PlacementCase::ScheduledVolume
+                    | PlacementCase::ScheduledVolumeWithVoters
                     | PlacementCase::VolumeWriter
                     | PlacementCase::ClosedVolumeWriter
                     | PlacementCase::ClosedVolumeRemoval
@@ -5024,18 +5099,75 @@ pub(super) mod tests {
         use crate::remote_placement::{boot_time, submit, PlacementReconciler};
         use std::cell::Cell;
 
-        let directory = tempfile::tempdir().unwrap();
-        let db = directory.path().join("store");
-        let (store, operator) = fixture(directory.path(), &db).await;
-        let authority = control_identity(&store, directory.path(), true, None)
-            .await
-            .unwrap()
-            .unwrap();
-        let controller = authority.node;
-        let trusted = [authority.certificate.clone()];
-        let (endpoint, stop, listener) =
-            test_listener(&store, directory.path(), TestPeers::default()).await;
-        let mut inventory = canaverald::inventory(directory.path(), true).await.unwrap();
+        use super::renewal_replication_tests::{volume_voters, CLUSTER};
+        let replicated = matches!(case, PlacementCase::ScheduledVolumeWithVoters);
+        let scheduled = replicated || matches!(case, PlacementCase::ScheduledVolume);
+        let _cluster = if replicated {
+            Some(CLUSTER.lock().await)
+        } else {
+            None
+        };
+        let single = tempfile::tempdir().unwrap();
+        let db = single.path().join("store");
+        let mut multiple = if replicated {
+            // All placement cases share this future layout. Keep Raft setup on the heap.
+            Some(Box::pin(volume_voters()).await)
+        } else {
+            None
+        };
+        let (directory, store, operator) =
+            if let Some((voters, stores, leader, operator, _)) = &multiple {
+                (
+                    voters[*leader].fixture_directory().to_path_buf(),
+                    Arc::clone(&stores[*leader]),
+                    *operator,
+                )
+            } else {
+                let directory = single.path();
+                let (store, operator) = fixture(directory, &db).await;
+                (directory.to_path_buf(), store, operator)
+            };
+        let (controller, trusted) = if let Some((_, _, _, _, checkpoint)) = &multiple {
+            // The learner already has its private CA. Only the replicated
+            // listener may publish it against the committed roster.
+            let authority: Authority = load(&directory.join(CA_FILE)).unwrap().unwrap();
+            (
+                authority.node,
+                checkpoint.authorities.values().cloned().collect::<Vec<_>>(),
+            )
+        } else {
+            let authority = control_identity(&store, &directory, true, None)
+                .await
+                .unwrap()
+                .unwrap();
+            (authority.node, vec![authority.certificate])
+        };
+        let mut other_listeners = Vec::new();
+        let (endpoint, stop, listener) = if let Some((voters, stores, leader, _, _)) = &mut multiple
+        {
+            let mut listeners = Vec::new();
+            for (voter, store) in voters.iter_mut().zip(stores) {
+                let endpoint = voter.address();
+                let listener = Listener {
+                    socket: voter.listener.take(),
+                    replicated: true,
+                    ..Listener::new(None)
+                };
+                let (stop, receiver) = tokio::sync::watch::channel(());
+                let directory = voter.fixture_directory().to_path_buf();
+                let store = Arc::clone(store);
+                let server = tokio::spawn(async move {
+                    listen(listener, store, &directory, true, 600, None, receiver).await;
+                });
+                listeners.push((endpoint, stop, server));
+            }
+            let selected = listeners.remove(*leader);
+            other_listeners = listeners;
+            selected
+        } else {
+            test_listener(&store, single.path(), TestPeers::default()).await
+        };
+        let mut inventory = canaverald::inventory(&directory, true).await.unwrap();
         inventory.platform = HostPlatform::Linux;
         inventory.architecture = "aarch64".into();
         inventory.features.extend([
@@ -5215,6 +5347,45 @@ pub(super) mod tests {
             hosts.push((signing, certificate));
         }
         hosts.sort_by_key(|(_, certificate)| certificate.subject.node_id);
+        if scheduled {
+            // The common fixture gives its second peer the volume work.
+            hosts.reverse();
+        }
+        if scheduled {
+            // The first worker has disk room but no workload budget. It
+            // may request volume work, but only the second can run this consumer.
+            let peer = hosts[0].1.subject.actor();
+            let version = cluster(&store)
+                .await
+                .unwrap()
+                .nodes
+                .into_iter()
+                .find(|node| node.id == peer.node_id)
+                .unwrap()
+                .version;
+            assert!(matches!(
+                store
+                    .propose(Command::V2(CommandV2 {
+                        actor: operator,
+                        at: now(),
+                        if_match: Some(version),
+                        operation: operation(b"limit the other volume peer's workload budget"),
+                        mutation: Mutation::ConfigureNode {
+                            node: peer,
+                            name: None,
+                            roles: None,
+                            budgets: Some(NodeBudgets {
+                                volume_bytes: 1 << 20,
+                                ..NodeBudgets::default()
+                            }),
+                            tenancy: None,
+                        },
+                    }))
+                    .await
+                    .unwrap(),
+                Outcome::V1(Applied::Resource(_))
+            ));
+        }
         let blob = RegistryBlob {
             digest: format!("sha256:{}", "bc".repeat(32)),
             size: 900,
@@ -5296,13 +5467,19 @@ pub(super) mod tests {
                 let _ = response.send(Some(mesh::placement_test_grant(15_000)));
             }
         });
+        let host_state = |certificate: &Issued| {
+            if let Some((_, _, _, _, checkpoint)) = &multiple {
+                MemberState::vm_pair_fixture(certificate.clone(), checkpoint, vec![endpoint])
+            } else {
+                MemberState::placement_fixture(endpoint, trusted[0].clone(), certificate.clone())
+            }
+        };
         let poll = || placement::Request::Poll {
             nonce: Uuid::new_v4(),
             after: None,
         };
         for (signing, certificate) in &hosts {
-            let state =
-                MemberState::placement_fixture(endpoint, trusted[0].clone(), certificate.clone());
+            let state = host_state(certificate);
             tokio::time::timeout(Duration::from_secs(8), async {
                 loop {
                     match contact_placement(&state, signing, poll(), probe.clone()).await {
@@ -5310,7 +5487,8 @@ pub(super) mod tests {
                         Err(Failure::Network | Failure::Local(_)) => {
                             tokio::time::sleep(Duration::from_millis(25)).await
                         }
-                        _ => panic!("unexpected initial dispatch"),
+                        Err(error) => panic!("unexpected initial dispatch error: {error:?}"),
+                        Ok(_) => panic!("unexpected initial dispatch reply"),
                     }
                 }
             })
@@ -5318,14 +5496,10 @@ pub(super) mod tests {
             .expect("TLS snapshot did not observe host");
         }
         if volume_test {
+            let mut scheduled_copy = None;
             let peers = hosts
                 .iter()
-                .map(|(key, cert)| {
-                    (
-                        key,
-                        MemberState::placement_fixture(endpoint, trusted[0].clone(), cert.clone()),
-                    )
-                })
+                .map(|(key, cert)| (key, host_state(cert)))
                 .collect::<Vec<_>>();
             let rpc = async |index: usize, tenant: Uuid, action| {
                 let (key, state) = &peers[index];
@@ -5350,21 +5524,35 @@ pub(super) mod tests {
                     volume_fixture::loopback()
                 };
                 let actors = (operator, controller, nodes);
-                volume_fixture::moved(&store, actors, project, networks, &rpc, renew).await;
+                Box::pin(volume_fixture::moved(
+                    &store, actors, project, networks, &rpc, renew,
+                ))
+                .await;
             } else {
-                // Pin to the second of two eligible hosts, regardless of
-                // ranking.
-                let (disks, pin) = volume_fixture::run(
+                let placement = if scheduled {
+                    VolumePlacement::Scheduled
+                } else {
+                    VolumePlacement::Local {
+                        node_id: second.subject.node_id,
+                    }
+                };
+                let (disks, pin, report) = Box::pin(volume_fixture::run(
                     &store,
                     operator,
                     controller,
                     second.subject.actor(),
-                    (object, spec, images),
+                    (object, spec, images, placement, replicated),
                     &rpc,
-                )
+                    async || {
+                        let (key, state) = &peers[1];
+                        contact_placement(state, key, poll(), probe.clone())
+                            .await
+                            .unwrap();
+                    },
+                ))
                 .await;
                 if matches!(case, PlacementCase::ClosedVolumeRemoval) {
-                    volume_fixture::removal(
+                    Box::pin(volume_fixture::removal(
                         &store,
                         operator,
                         controller,
@@ -5372,12 +5560,15 @@ pub(super) mod tests {
                         (object, pin),
                         disks.path(),
                         &rpc,
-                    )
+                    ))
                     .await;
+                }
+                if scheduled {
+                    scheduled_copy = Some((pin, report));
                 }
             }
             let closed = matches!(case, PlacementCase::ClosedVolumeWriter);
-            if closed || matches!(case, PlacementCase::VolumeWriter) {
+            if closed || scheduled || matches!(case, PlacementCase::VolumeWriter) {
                 let ready = async || {
                     let (key, state) = &peers[1];
                     let placement::Reply::Dispatch { dispatch, .. } =
@@ -5389,27 +5580,289 @@ pub(super) mod tests {
                     };
                     dispatch.map(|d| d.work)
                 };
-                volume_fixture::writer(
+                Box::pin(volume_fixture::writer(
                     &store,
                     operator,
                     controller,
                     second.subject.actor(),
-                    (object, closed),
-                    rpc,
-                    ready,
+                    (object, closed, replicated),
+                    &rpc,
+                    &ready,
+                ))
+                .await;
+                if let Some((pin, _)) = &scheduled_copy {
+                    volume_fixture::release_scheduled(
+                        &store,
+                        controller,
+                        object,
+                        second.subject.actor(),
+                        replicated,
+                    )
+                    .await;
+                    volume_fixture::delete_scheduled(
+                        &store,
+                        operator,
+                        *pin,
+                        second.subject.actor(),
+                        &rpc,
+                        &ready,
+                    )
+                    .await;
+                }
+            }
+            if scheduled {
+                let other = Uuid::new_v4();
+                assert!(matches!(
+                    propose(
+                        store.as_ref(),
+                        None,
+                        operator,
+                        Mutation::CreateOrganisation {
+                            organisation_id: other,
+                            first_owner_id: Uuid::new_v4(),
+                            name: "Other volume tenant".into(),
+                            setup: None,
+                        },
+                        operation(b"other volume tenant"),
+                    )
+                    .await
+                    .unwrap(),
+                    Applied::Resource(_)
+                ));
+                let peer = first.subject.actor();
+                let version = cluster(&store)
+                    .await
+                    .unwrap()
+                    .nodes
+                    .into_iter()
+                    .find(|node| node.id == peer.node_id)
+                    .unwrap()
+                    .version;
+                assert!(matches!(
+                    store
+                        .propose(Command::V2(CommandV2 {
+                            actor: operator,
+                            at: now(),
+                            if_match: Some(version),
+                            operation: operation(b"change volume peer tenancy"),
+                            mutation: Mutation::ConfigureNode {
+                                node: peer,
+                                name: None,
+                                roles: None,
+                                budgets: None,
+                                tenancy: Some(NodeTenancy::Dedicated {
+                                    organisation_id: other
+                                }),
+                            },
+                        }))
+                        .await
+                        .unwrap(),
+                    Outcome::V1(Applied::Resource(_))
+                ));
+                let (key, state) = &peers[0];
+                contact_placement(state, key, poll(), probe.clone())
+                    .await
+                    .unwrap();
+                let next = || canaverald::member_volumes::Request::Next { after: None };
+                assert!(rpc(0, project.organisation_id, next()).await.is_err());
+                assert!(matches!(
+                    rpc(0, other, next()).await,
+                    Ok(canaverald::member_volumes::Reply::Next { work: None, .. })
+                ));
+            }
+            if matches!(case, PlacementCase::ScheduledVolume) {
+                let (pin, previous_report) = scheduled_copy.unwrap();
+                let previous = second.subject.actor();
+                let (networks, _) = store.host_project_networks(previous, None).await.unwrap();
+                for network in networks {
+                    let project = network.project;
+                    let generation = network.slice.generation;
+                    assert!(network.slice.empty);
+                    for address in network.retired {
+                        submit(
+                            &store,
+                            false,
+                            controller,
+                            RemotePlacement::ReleaseNetworkAddress {
+                                project,
+                                node: previous,
+                                generation,
+                                retirement: address.retirement,
+                            },
+                            None,
+                        )
+                        .await
+                        .unwrap();
+                    }
+                    submit(
+                        &store,
+                        false,
+                        controller,
+                        RemotePlacement::ReleaseNetwork {
+                            project,
+                            node: previous,
+                            generation,
+                        },
+                        None,
+                    )
+                    .await
+                    .unwrap();
+                }
+                let current = cluster(&store).await.unwrap();
+                let version = current
+                    .nodes
+                    .iter()
+                    .find(|row| row.id == previous.node_id)
+                    .unwrap()
+                    .version;
+                assert!(matches!(
+                    store
+                        .propose(Command::V2(CommandV2 {
+                            actor: operator,
+                            at: now(),
+                            if_match: Some(version),
+                            operation: operation(b"remove the retired volume worker"),
+                            mutation: Mutation::RemoveNode {
+                                node: previous,
+                                force: false
+                            },
+                        }))
+                        .await
+                        .unwrap(),
+                    Outcome::V1(Applied::Empty)
+                ));
+                let mesh_key = [23; 32];
+                let (signing, certificate) = enrol_host(
+                    &store,
+                    operator,
+                    &inventory,
+                    endpoint,
+                    &trusted,
+                    mesh_key,
+                    (HostRole::Container, Some(previous)),
                 )
                 .await;
+                let subject = certificate.subject;
+                let current = cluster(&store).await.unwrap();
+                let version = current
+                    .nodes
+                    .iter()
+                    .find(|node| node.id == subject.node_id)
+                    .unwrap()
+                    .version;
+                assert_eq!(subject.incarnation, previous.incarnation + 1);
+                assert!(matches!(
+                    store
+                        .propose(Command::V2(CommandV2 {
+                            actor: operator,
+                            at: now(),
+                            if_match: Some(version),
+                            operation: operation(b"configure the re-enrolled volume worker"),
+                            mutation: Mutation::ConfigureNode {
+                                node: subject.actor(),
+                                name: None,
+                                roles: Some(NodeRoles {
+                                    control: false,
+                                    host: [HostRole::Container, HostRole::Volume].into()
+                                }),
+                                budgets: Some(NodeBudgets {
+                                    volume_bytes: 1 << 20,
+                                    permanent: resources,
+                                    ..NodeBudgets::default()
+                                }),
+                                tenancy: Some(NodeTenancy::Dedicated {
+                                    organisation_id: project.organisation_id
+                                }),
+                            },
+                        }))
+                        .await
+                        .unwrap(),
+                    Outcome::V1(Applied::Resource(_))
+                ));
+                publish_mesh(
+                    &store,
+                    false,
+                    None,
+                    cluster(&store).await.unwrap(),
+                    subject,
+                    &mesh::Request {
+                        nonce: Uuid::new_v4(),
+                        public_key: mesh_key,
+                        endpoint: SocketAddr::from(([192, 0, 2, 23], 51820)),
+                        publish_new_key: true,
+                        previous_public: None,
+                        floor: None,
+                        applied: None,
+                    },
+                )
+                .await
+                .unwrap();
+                let new_peer = host_state(&certificate);
+                tokio::time::timeout(Duration::from_secs(8), async {
+                    loop {
+                        if contact_placement(&new_peer, &signing, poll(), probe.clone())
+                            .await
+                            .is_ok()
+                        {
+                            break;
+                        }
+                        tokio::time::sleep(Duration::from_millis(25)).await;
+                    }
+                })
+                .await
+                .expect("the re-enrolled worker never obtained a mesh proof");
+                let request = || canaverald::member_volumes::Request::Next { after: None };
+                let tenant = project.organisation_id;
+                assert!(rpc(1, tenant, request()).await.is_err());
+                for _ in 0..3 {
+                    assert!(matches!(
+                        member::volume_exchange(&new_peer, &signing, tenant, request()).await,
+                        Ok(canaverald::member_volumes::Reply::Next { work: None, .. })
+                    ));
+                }
+                assert!(
+                    member::volume_exchange(&new_peer, &signing, tenant, previous_report)
+                        .await
+                        .is_err()
+                );
+                assert!(matches!(
+                    store
+                        .read(Query {
+                            actor: Actor::Node(controller),
+                            at: 0,
+                            kind: QueryKind::VolumeCopy { object: pin }
+                        })
+                        .await
+                        .unwrap(),
+                    Err(ErrorCode::NotFound)
+                ));
             }
             probe_task.abort();
             let _ = probe_task.await;
             let _ = stop.send(());
             listener.await.unwrap();
-            Arc::try_unwrap(store)
-                .ok()
-                .unwrap()
-                .shutdown()
-                .await
-                .unwrap();
+            for (_, stop, listener) in other_listeners {
+                let _ = stop.send(());
+                listener.await.unwrap();
+            }
+            if let Some((_voters, stores, _, _, _)) = multiple {
+                drop(store);
+                for store in stores {
+                    Arc::try_unwrap(store)
+                        .ok()
+                        .unwrap()
+                        .shutdown()
+                        .await
+                        .unwrap();
+                }
+            } else {
+                Arc::try_unwrap(store)
+                    .ok()
+                    .unwrap()
+                    .shutdown()
+                    .await
+                    .unwrap();
+            }
             return;
         }
         if matches!(case, PlacementCase::Drain) {
@@ -5515,15 +5968,9 @@ pub(super) mod tests {
             Err(Failure::Api(ErrorCode::PermanentReportAuthority))
         ));
 
-        let (store, endpoint, stop, listener) = restart_test_control(
-            store,
-            directory.path(),
-            &db,
-            stop,
-            listener,
-            TestPeers::default(),
-        )
-        .await;
+        let (store, endpoint, stop, listener) =
+            restart_test_control(store, &directory, &db, stop, listener, TestPeers::default())
+                .await;
         let state = MemberState::placement_fixture(endpoint, trusted[0].clone(), first.clone());
         let path = crate::node_enrolment::private_scratch();
         let mut host = placement::Member::open(path.path(), first.subject).unwrap();
