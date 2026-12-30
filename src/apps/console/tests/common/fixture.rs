@@ -572,7 +572,10 @@ impl Fixture {
     }
 
     /// Nothing is in the projects of [`projects`], as their cards read it once.
+    /// The health overview has nothing else to look through unless a test
+    /// provides an organisation list.
     pub fn answer_empty_projects(&self) {
+        self.answer_no_health_organisations();
         self.answer_empty_project_extras();
         let nothing = json!({ "items": [], "nextCursor": null, "watchCursor": "c1" });
         for list in ["listRoutes", "listServices", "listVms", "listVolumes"] {
@@ -611,9 +614,7 @@ impl Fixture {
     /// list itself through the queued replies.
     pub fn answer_quiet_health(&self) {
         self.answer_empty_project_extras();
-        self.api.reply_by("listOrganisations", |_| {
-            FakeResponse::new(200, json!({ "items": [], "nextCursor": null }))
-        });
+        self.answer_no_health_organisations();
         self.api.reply_by("listProjects", |request| {
             let body = if request.path.contains(LAB) {
                 projects()
@@ -632,6 +633,12 @@ impl Fixture {
         });
         self.api.reply_by("listNodeMetrics", |_| {
             FakeResponse::new(200, json!({ "nodes": [] }))
+        });
+    }
+
+    fn answer_no_health_organisations(&self) {
+        self.api.reply_by("listOrganisations", |_| {
+            FakeResponse::new(200, json!({ "items": [], "nextCursor": null }))
         });
     }
 
