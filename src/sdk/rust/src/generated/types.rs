@@ -4491,6 +4491,25 @@ string_enum! {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HostnameAddressMove {
+    #[serde(rename = "address")]
+    pub address: String,
+    #[serde(rename = "sourceNodeId")]
+    pub source_node_id: Id,
+    #[serde(rename = "targetNodeId")]
+    pub target_node_id: Id,
+}
+
+impl Fits for HostnameAddressMove {
+    fn fits(&self) -> bool {
+        true
+            && self.address.fits()
+            && self.source_node_id.fits()
+            && self.target_node_id.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct HostnameCertificateStatus {
     #[serde(rename = "expiresAt")]
     pub expires_at: Option<u64>,
@@ -12959,6 +12978,7 @@ pub fn round_trip(
         "GrantCandidate" => again::<GrantCandidate>(value),
         "GrantCandidatePage" => again::<GrantCandidatePage>(value),
         "HostRoleV1" => again::<HostRoleV1>(value),
+        "HostnameAddressMove" => again::<HostnameAddressMove>(value),
         "HostnameCertificateStatus" => again::<HostnameCertificateStatus>(value),
         "HostnameCertificateStatusFailureReason" => again::<HostnameCertificateStatusFailureReason>(value),
         "HostnameCertificateStatusState" => again::<HostnameCertificateStatusState>(value),

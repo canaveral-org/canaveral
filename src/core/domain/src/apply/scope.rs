@@ -453,6 +453,7 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         M::Tunnel { .. }
         | M::SetHostnameLimits { .. }
         | M::SetSharedWebListeners { .. }
+        | M::MoveHostnameAddress { .. }
         | M::ClaimHostname { .. }
         | M::VerifyHostname { .. }
         | M::RefreshHostnameProof { .. }

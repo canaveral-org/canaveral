@@ -1678,6 +1678,7 @@ fn migrate(
             // Format 97 records client devices and durable connection history.
             // Format 98 records which service copies run earlier settings.
             // Format 99 gates provider-managed hostnames.
+            // Format 100 gates moving a hostname's public address.
             // None of them changes the SQLite tables.
             56..=SCHEMA_VERSION => {
                 snapshot::migrate_snapshot_format(&tx, directory)

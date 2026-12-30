@@ -677,7 +677,7 @@ fn read_stored_chunks(tx: &Connection, file: &mut File) -> io::Result<u64> {
 /// Upgrade the stored image in the same transaction as the schema. The
 /// snapshot checksum covers the magic, so changing only the first chunk
 /// would leave a compacted store without a valid snapshot to serve.
-/// Earlier supported snapshots through `CNVSNP86` share the current framing
+/// Earlier supported snapshots through `CNVSNP87` share the current framing
 /// and are resealed under the current marker.
 pub(crate) fn migrate_snapshot_format(
     tx: &Connection,
@@ -746,6 +746,7 @@ pub(crate) fn migrate_snapshot_format(
             | b"CNVSNP84"
             | b"CNVSNP85"
             | b"CNVSNP86"
+            | b"CNVSNP87"
     ) {
         return Err(invalid("unsupported snapshot format"));
     }

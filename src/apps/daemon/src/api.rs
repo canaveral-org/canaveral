@@ -186,6 +186,7 @@ impl<S: Store> State<S> {
 enum Endpoint {
     HostnameLimits,
     SharedWebListeners,
+    HostnameAddressMove,
     Hostname,
     HostnameVerification,
     TunnelProvider,
@@ -972,6 +973,7 @@ async fn dispatch<S: Store + 'static>(
             | Endpoint::ServiceRollback
             | Endpoint::VolumeSnapshotSchedule
             | Endpoint::HostnameVerification
+            | Endpoint::HostnameAddressMove
             | Endpoint::NodePlacement
             | Endpoint::DatabaseRunning
             | Endpoint::PriorityLevels

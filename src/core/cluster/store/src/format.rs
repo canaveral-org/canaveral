@@ -1,5 +1,7 @@
 //! Coupled persistent and replication formats.
 //!
+//! Schema 100 gates the command that moves a hostname's public address.
+//!
 //! Schema 99 gates provider-managed hostname state and its leader commands.
 //!
 //! Schema 98 gates replacing the copies of a service one by one. Earlier readers
@@ -144,13 +146,21 @@
 //! entry alone decides, so voters that applied different prefixes before the
 //! upgrade still agree. Older entries are read as they are, so the log keeps
 //! its format number.
-pub(crate) const SCHEMA_VERSION: u32 = 99;
+pub(crate) const SCHEMA_VERSION: u32 = 100;
 pub(crate) const RAFT_FORMAT: u32 = 47;
-pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP87";
+pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP88";
 pub(crate) const FRAME_MAGIC: &[u8; 4] = b"CNVV";
-pub(crate) const ALPN: &[u8] = b"canaveral-store/75";
+pub(crate) const ALPN: &[u8] = b"canaveral-store/76";
 /// The same protocol, offered by a peer that supports protected VM dispatch.
-pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/75-vm-dispatch";
+pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/76-vm-dispatch";
+
+#[cfg(test)]
+pub(crate) mod before_hostname_address_move {
+    pub(crate) const SCHEMA_VERSION: u32 = 99;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP87";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/75";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/75-vm-dispatch";
+}
 
 #[cfg(test)]
 pub(crate) mod before_tunnels {

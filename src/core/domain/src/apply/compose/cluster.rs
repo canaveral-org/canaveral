@@ -127,7 +127,7 @@ pub(in crate::apply) fn prepare(
             node,
             expected_revision,
             hold,
-        } => set_placement_hold(reader, holds, *node, *expected_revision, *hold, at),
+        } => set_placement_hold(reader, holds, *node, *expected_revision, *hold, at, rules),
         Mutation::SetNodeDraining { node, draining } => {
             set_node_draining(reader, holds, *node, *draining, command.if_match, rules, at)
         }
@@ -170,6 +170,11 @@ pub(in crate::apply) fn prepare(
                 holds.finish_fence(&mut plan, returned);
             }
             storage::mark_node_copies_stale(&mut plan, reader, *node, &copies)?;
+            if rules.fence_removed_ingress() {
+                network::fence_node(&mut plan, reader, *node, rules)?;
+            } else {
+                network::forget_tunnel_platform(&mut plan, reader, *node)?;
+            }
             permanent::prune_node_cleanup(&mut plan, reader, *node)?;
             mutation::settings::forget(
                 &mut plan,
@@ -179,7 +184,6 @@ pub(in crate::apply) fn prepare(
                 },
             )?;
             storage::models::forget_node(&mut plan, reader, node.node_id)?;
-            network::forget_tunnel_platform(&mut plan, reader, *node)?;
             plan.outcome = Applied::Empty;
             Ok(plan)
         }
@@ -306,6 +310,7 @@ fn set_placement_hold(
     expected_revision: Version,
     hold: PlacementHold,
     at: Timestamp,
+    rules: CommandRules,
 ) -> Decision<Plan> {
     let ingress_claims = || network::node_has_ingress_claims(reader, node);
     let Some((mut plan, exclusion)) =
@@ -317,7 +322,7 @@ fn set_placement_hold(
         permanent::drain(&mut plan, reader, node)?;
     }
     if let Some(exclusion) = exclusion {
-        fence(&mut plan, reader, holds, &exclusion)?;
+        fence(&mut plan, reader, holds, &exclusion, rules)?;
     }
     Ok(plan)
 }
@@ -343,7 +348,7 @@ fn set_node_draining(
         fenced: false,
         draining,
     };
-    set_placement_hold(reader, holds, node, revision, hold, at)
+    set_placement_hold(reader, holds, node, revision, hold, at, rules)
 }
 
 /// Carries a committed fence to every owner that holds state on the node.
@@ -352,11 +357,12 @@ fn fence(
     reader: &impl Reader,
     holds: &impl PlacementHolds,
     exclusion: &NodeExclusion,
+    rules: CommandRules,
 ) -> Decision<()> {
     let node = exclusion.node;
     permanent::fence(plan, reader, node)?;
     project_network::fence(plan, reader, node)?;
-    network::fence_node(plan, reader, node)?;
+    network::fence_node(plan, reader, node, rules)?;
     let mut returned = <_>::default();
     for &workload in &exclusion.released {
         permanent::retire_released_vm(plan, reader, workload, node)?;

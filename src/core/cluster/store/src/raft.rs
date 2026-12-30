@@ -1586,6 +1586,9 @@ struct RuleCommand {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 enum EncodedCommand {
+    FenceRemovedIngress {
+        fence_removed_ingress: RuleCommand,
+    },
     // Schema 98 combines rolling replacements and paused microVM settings.
     ServiceRollouts {
         service_rollouts: RuleCommand,
@@ -1741,6 +1744,13 @@ impl From<EncodedCommand> for Prepared {
                 command: Box::new(service_clients.command),
                 forwarded_by: service_clients.forwarded_by,
                 rules: CommandRules::ServiceClients,
+            },
+            EncodedCommand::FenceRemovedIngress {
+                fence_removed_ingress,
+            } => Self::Command {
+                command: Box::new(fence_removed_ingress.command),
+                forwarded_by: fence_removed_ingress.forwarded_by,
+                rules: CommandRules::FenceRemovedIngress,
             },
             EncodedCommand::ServiceRollouts { service_rollouts } => Self::Command {
                 command: Box::new(service_rollouts.command),
@@ -1923,6 +1933,16 @@ impl From<Prepared> for EncodedCommand {
                 rules: CommandRules::ServiceClients,
             } => Self::ServiceClients {
                 service_clients: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::FenceRemovedIngress,
+            } => Self::FenceRemovedIngress {
+                fence_removed_ingress: RuleCommand {
                     forwarded_by,
                     command: *command,
                 },
