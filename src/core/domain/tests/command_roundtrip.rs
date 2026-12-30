@@ -2498,6 +2498,7 @@ fn samples() -> Golden {
                     notice_from: None,
                     notice_hold: (state == EphemeralState::PreemptionNotice).then_some(id),
                     kept_until: (state == EphemeralState::Paused).then_some(at),
+                    paused_since: None,
                     resumed_until: None,
                     pause_problem: (state == EphemeralState::Paused).then_some(PauseProblem::FilesMissing),
                     fenced: false, startup_millis: None })

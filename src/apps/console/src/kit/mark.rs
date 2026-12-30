@@ -17,12 +17,28 @@ pub fn color(tone: Tone, cx: &App) -> Hsla {
 
 /// A mark `size` points wide. What it means is said beside it.
 pub fn mark(tone: Tone, size: f32) -> impl IntoElement {
+    drawn(size, move |center, radius, window, cx| {
+        draw(tone, center, radius, color(tone, cx), window);
+    })
+}
+
+/// The same mark in the colour of another palette, such as in a preview.
+pub fn mark_in(tone: Tone, size: f32, color: Hsla) -> impl IntoElement {
+    drawn(size, move |center, radius, window, _| {
+        draw(tone, center, radius, color, window);
+    })
+}
+
+fn drawn(
+    size: f32,
+    mark: impl FnOnce(Point<Pixels>, f32, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
     canvas(
         |_, _, _| {},
         move |bounds, _, window, cx| {
             // Its box grows with the text, and the mark with it.
             let radius = f32::from(bounds.size.width) / 2.;
-            draw(tone, bounds.center(), radius, color(tone, cx), window);
+            mark(bounds.center(), radius, window, cx);
         },
     )
     .flex_none()

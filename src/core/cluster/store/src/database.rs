@@ -1521,9 +1521,10 @@ fn migrate(
             // Format 90 gates the earlier settings of a service.
             // Format 91 gates environments that pause at their end.
             // Format 92 records microVM start times and gates forced lease return.
-            // Format 93 records which service copies still run earlier settings.
+            // Format 95 gates effective settings for paused microVMs.
+            // Format 96 records which service copies run earlier settings.
             // None of them changes the SQLite tables.
-            56..=93 => {
+            56..=SCHEMA_VERSION => {
                 snapshot::migrate_snapshot_format(&tx, directory)
                     .map_err(|_| OpenError::InvalidSchema)?;
             }

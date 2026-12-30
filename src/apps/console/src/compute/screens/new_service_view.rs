@@ -557,9 +557,11 @@ impl NewServiceScreen {
             .flex_none();
         if !wide {
             let kind = service_kind();
-            let color = kind
-                .color
-                .shown(kit::theme::shown(cx), kit::system::contrast(cx));
+            let color = kind.color.shown(
+                kit::theme::shown(cx),
+                kit::system::contrast(cx),
+                kit::palette(cx),
+            );
             let marks = (copies <= MOST_MARKS).then(|| {
                 let tones = vec![Tone::Active; copies];
                 kit::copies("marks", "", &tones, Kind::Service, cx)

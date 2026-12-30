@@ -1083,3 +1083,154 @@ async fn container_lease_follows_one_voter_to_three_and_back() {
             .unwrap();
     }
 }
+
+#[tokio::test]
+async fn public_dns_settings_reach_the_executor_and_survive_a_control_outage() {
+    use crate::node_enrolment::executor::public_dns::ResolverSettings;
+    use canaveral_domain::settings::{edit, SettingsPlace, PUBLIC_DNS_RESOLVERS};
+    use std::net::Ipv4Addr;
+
+    let _cluster = CLUSTER.lock().await;
+    let network = MemoryNetwork::new(SEED, Arc::new(TokioClock));
+    let mut voter = TestVoter::new(78, tempfile::tempdir().unwrap()).await;
+    let feature = OrdinaryRenewal::LeaseAware;
+    let first = voter.subject;
+    let endpoint = voter.address();
+    let options = voter_options(voter.options(&network, &voter, feature).await, &voter);
+    let store = Arc::new(
+        SqliteStore::create_replicated(
+            voter.path(),
+            OpenOptions {
+                installation_id: Some(first.installation_id),
+                node_id: Some(first.node_id),
+            },
+            options,
+        )
+        .await
+        .unwrap(),
+    );
+    let operator = tests::bootstrap_operator(&store, voter.directory.path()).await;
+    tests::setup_write(
+        &store,
+        None,
+        Actor::Node(first.actor()),
+        Mutation::PublishControlCa {
+            node: first.actor(),
+            ca: voter.ca.certificate.clone(),
+            enrolment_public_key: Some(public_key(&voter.leaf_key)),
+        },
+        operation(105),
+    )
+    .await;
+    let (stop, server) = voter.serve_with(store.clone(), feature);
+    let project = ProjectScope {
+        organisation_id: Uuid::from_u128(91),
+        project_id: Uuid::from_u128(92),
+    };
+    let (key, issued) = container_host(
+        &store,
+        operator,
+        first.actor(),
+        (endpoint, &voter.ca.certificate),
+        &[(project, "Shop")],
+        PlacementTime {
+            boot: Uuid::from_u128(94),
+            elapsed_nanos: 1,
+        },
+    )
+    .await;
+    let host = tempfile::tempdir().unwrap();
+    let state = host.path().join("state");
+    let queue = host.path().join("queue");
+    crate::private_file::private_state_dir(&state).unwrap();
+    crate::private_file::private_state_dir(&queue).unwrap();
+    let subject = issued.subject;
+    let checkpoint = control_proof::current(&store).await.unwrap();
+    let member = MemberState::enrolled_fixture(&state, &key, issued, &checkpoint, vec![endpoint]);
+    let read = async || {
+        let request = placement::Request::PublicDnsResolvers {
+            nonce: Uuid::new_v4(),
+        };
+        let (probe, _) = mesh::probe_channel();
+        let placement::Reply::PublicDnsResolvers { resolvers, .. } =
+            member::contact_placement(&member, &key, request, probe).await?
+        else {
+            return Err(crypto_error());
+        };
+        Ok(resolvers)
+    };
+
+    let mut settings = ResolverSettings::open(&queue, subject).unwrap();
+    let defaults = Vec::from([[1, 1, 1, 1].into(), [9, 9, 9, 9].into()]);
+    let chosen: Vec<Ipv4Addr> = Vec::from([
+        [8, 8, 8, 8].into(),
+        [1, 0, 0, 1].into(),
+        [208, 67, 222, 222].into(),
+    ]);
+    // The listener's next trust refresh admits the newly enrolled certificate.
+    let initial = tokio::time::timeout(PATIENCE, async {
+        loop {
+            match read().await {
+                Err(Failure::Network | Failure::Api(ErrorCode::Unavailable)) => {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+                answer => break answer,
+            }
+        }
+    })
+    .await
+    .expect("listener did not accept the newly enrolled host");
+    assert!(settings.refresh(initial).unwrap());
+    assert_eq!(settings.resolvers(), defaults);
+    let place = SettingsPlace::Cluster;
+    let key = PUBLIC_DNS_RESOLVERS.key;
+    for (version, value, expected) in [
+        (1, Some(serde_json::json!(chosen)), &chosen),
+        (2, None, &defaults),
+    ] {
+        let edit = edit(place, key, value.is_none(), value, None).unwrap();
+        assert_eq!(
+            tests::setup_write(
+                &store,
+                Some(version),
+                operator,
+                Mutation::ChangeSetting {
+                    place,
+                    key: key.into(),
+                    edit
+                },
+                operation(110 + u128::from(version)),
+            )
+            .await,
+            Applied::Empty
+        );
+        assert!(settings.refresh(read().await).unwrap());
+        assert_eq!(settings.resolvers(), expected);
+        assert_eq!(
+            ResolverSettings::open(&queue, subject).unwrap().resolvers(),
+            expected
+        );
+    }
+    stop.send(()).unwrap();
+    server.await.unwrap();
+    assert!(settings.refresh(read().await).is_err());
+    assert_eq!(settings.resolvers(), defaults);
+    assert_eq!(
+        ResolverSettings::open(&queue, subject).unwrap().resolvers(),
+        defaults
+    );
+    let another = SubjectId {
+        incarnation: subject.incarnation + 1,
+        ..subject
+    };
+    assert!(ResolverSettings::open(&queue, another)
+        .unwrap()
+        .resolvers()
+        .is_empty());
+    Arc::try_unwrap(store)
+        .ok()
+        .unwrap()
+        .shutdown()
+        .await
+        .unwrap();
+}

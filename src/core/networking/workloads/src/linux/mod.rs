@@ -374,7 +374,7 @@ impl Linux {
         config.conntrack.verify()?;
         let boot = boot_id()?;
         let upstream = upstream::Upstream {
-            resolvers: config.upstream.clone(),
+            resolvers: Arc::new(std::sync::RwLock::new(config.upstream.clone())),
             link: None,
         };
         Ok(Self {
@@ -1547,6 +1547,21 @@ pub struct DnsServer {
 }
 
 impl DnsServer {
+    /// Switch all listeners to the public resolvers checked by the routed link.
+    pub fn use_public_resolvers(&self, resolvers: &[Ipv4Addr]) -> Result<(), Error> {
+        if self.upstream.link.is_none()
+            || resolvers.len() > upstream::MAX_RESOLVERS
+            || resolvers.iter().any(|address| !policy::public(*address))
+        {
+            return Err(Error::Engine);
+        }
+        *self.upstream.resolvers.write().map_err(|_| Error::Engine)? = resolvers
+            .iter()
+            .map(|&address| SocketAddrV4::new(address, 53))
+            .collect();
+        Ok(())
+    }
+
     /// The view this resolver answers from, and its fenced set.
     pub fn snapshot(&self) -> &DnsSnapshot {
         &self.snapshot
@@ -1646,8 +1661,8 @@ impl DnsServer {
                     if endpoint.handle != handle {
                         return None;
                     }
-                    let outbound = endpoint.spec.egress == Egress::Outbound
-                        && !self.upstream.resolvers.is_empty();
+                    let outbound =
+                        endpoint.spec.egress == Egress::Outbound && self.upstream.available();
                     match crate::resolver::resolve_tcp(query, outbound, |name| {
                         rotation.answer(
                             handle.attachment(),
@@ -1700,7 +1715,7 @@ impl DnsServer {
                     *source.ip(),
                     query,
                     now,
-                    !self.upstream.resolvers.is_empty(),
+                    self.upstream.available(),
                     |view, network, name, clock| {
                         rotation.answer(client, &name.label, lookup(view, network, name, clock))
                     },
@@ -1756,4 +1771,38 @@ fn tool_output_stays_in_memory() {
     let mut read = String::new();
     file.read_to_string(&mut read).unwrap();
     assert_eq!(read, "table");
+}
+
+#[test]
+fn routed_dns_listeners_share_a_changed_public_resolver_list() {
+    let namespace = NetNamespace(File::open("/proc/self/ns/net").unwrap());
+    let server = DnsServer {
+        boot: Uuid::nil(),
+        upstream: upstream::Upstream {
+            link: Some((Arc::new(namespace), crate::INTERNET_LINK)),
+            ..Default::default()
+        },
+        sockets: Arc::default(),
+        snapshot: DnsSnapshot::default(),
+    };
+    let listener = server.clone();
+    let defaults = [[1, 1, 1, 1].into(), [9, 9, 9, 9].into()];
+    let chosen = [
+        [8, 8, 8, 8].into(),
+        [1, 0, 0, 1].into(),
+        [208, 67, 222, 222].into(),
+    ];
+    for list in [&defaults[..], &chosen, &defaults] {
+        server.use_public_resolvers(list).unwrap();
+        assert_eq!(
+            *listener.upstream.resolvers.read().unwrap(),
+            list.iter()
+                .map(|&address| SocketAddrV4::new(address, 53))
+                .collect::<Vec<_>>()
+        );
+    }
+    assert!(server
+        .use_public_resolvers(&[[127, 0, 0, 1].into()])
+        .is_err());
+    assert_eq!(listener.upstream.resolvers.read().unwrap().len(), 2);
 }

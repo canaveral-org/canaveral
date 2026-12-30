@@ -12,12 +12,13 @@ struct World {
     tx: MemoryTransaction,
     owner: Actor,
     member: Actor,
+    operator: Actor,
     op: u64,
 }
 
 impl World {
     fn new() -> Self {
-        let (mut tx, _, owner, account) = world();
+        let (mut tx, operator, owner, account) = world();
         let (member, other) = put_person(&mut tx, 21, false);
         put_tenant(
             &mut tx,
@@ -34,6 +35,7 @@ impl World {
             tx,
             owner,
             member,
+            operator,
             op: 0,
         }
     }
@@ -42,6 +44,47 @@ impl World {
         self.op += 1;
         let at = now(&self.tx);
         send(&mut self.tx, actor, self.op, at, mutation)
+    }
+
+    fn setting(
+        &mut self,
+        actor: Actor,
+        place: crate::settings::SettingsPlace,
+        version: Version,
+        setting: &crate::settings::Setting,
+        value: Option<u64>,
+        limits: Option<crate::settings::SettingLimits>,
+    ) {
+        let edit = crate::settings::edit(
+            place,
+            setting.key,
+            value.is_none() && limits.is_none(),
+            value.map(Into::into),
+            limits,
+        )
+        .unwrap();
+        self.op += 1;
+        let mut change = command(
+            actor,
+            self.op,
+            Some(version),
+            Mutation::ChangeSetting {
+                place,
+                key: setting.key.into(),
+                edit,
+            },
+        );
+        change.at = now(&self.tx);
+        assert_eq!(run(&mut self.tx, change), Applied::Empty);
+    }
+
+    fn set_clock(&mut self, at: Timestamp) {
+        let mut clock = maintenance::clock(&self.tx).unwrap();
+        assert!(clock.at <= at);
+        clock.at = at;
+        self.tx
+            .put(RecordKey::Maintenance, Record::Maintenance(clock))
+            .unwrap();
     }
 
     fn request(&self, request: u128) -> EphemeralRequest {
@@ -583,6 +626,150 @@ fn a_resumption_waits_for_its_own_machine_to_offer() {
 }
 
 #[test]
+fn paused_settings_extend_existing_deadlines_and_apply_shorter_times_to_new_pauses() {
+    use crate::settings::{SettingLimits, SettingsPlace, PAUSED_MICROVM_RETENTION};
+
+    let mut world = World::new();
+    let cluster = SettingsPlace::Cluster;
+    let project = SettingsPlace::Project { project: PROJECT };
+    let retention = &PAUSED_MICROVM_RETENTION;
+    world.setting(world.operator, cluster, 1, retention, Some(10), None);
+    world.setting(world.owner, project, 1, retention, Some(4), None);
+    world.ready(1, size(100, 100));
+    world.paused(1);
+
+    let day = 86_400;
+    let since = world.lease(1).paused_since.unwrap();
+    let four_days = issuer_deadline(since, 4 * day).unwrap();
+    assert_eq!(world.lease(1).kept_until, Some(four_days));
+    world.setting(world.owner, project, 2, retention, Some(8), None);
+    // A later cluster limit applies to a choice a project already made.
+    world.setting(
+        world.operator,
+        cluster,
+        2,
+        retention,
+        None,
+        Some(SettingLimits {
+            minimum: None,
+            maximum: Some(6),
+        }),
+    );
+    let six_days = issuer_deadline(since, 6 * day).unwrap();
+    state(world.expire(1), EphemeralState::Paused);
+    assert_eq!(world.lease(1).kept_until, Some(six_days));
+
+    world.setting(
+        world.operator,
+        cluster,
+        3,
+        retention,
+        Some(1),
+        Some(SettingLimits {
+            minimum: None,
+            maximum: Some(1),
+        }),
+    );
+    world.ready(2, size(100, 100));
+    world.paused(2);
+    assert_eq!(
+        world.lease(2).kept_until,
+        issuer_deadline(now(&world.tx), day)
+    );
+    assert_eq!(world.lease(1).kept_until, Some(six_days));
+    world.set_clock(four_days);
+    let unchanged = Applied::Rejected(ErrorCode::EphemeralTransition);
+    assert_eq!(world.expire(1), unchanged);
+    assert_eq!(world.lease(1).kept_until, Some(six_days));
+    world.set_clock(six_days);
+    state(world.expire(1), EphemeralState::Expired);
+}
+
+#[test]
+fn paused_reports_keep_their_retention_rule_when_service_rollouts_are_available() {
+    use crate::settings::{SettingsPlace, PAUSED_MICROVM_RETENTION};
+
+    let day = 86_400;
+    for (rules, retention_days) in [
+        (CommandRules::ServiceSteps, 14),
+        (CommandRules::PausedSettings, 1),
+        (CommandRules::CURRENT, 1),
+    ] {
+        let mut world = World::new();
+        world.setting(
+            world.operator,
+            SettingsPlace::Cluster,
+            1,
+            &PAUSED_MICROVM_RETENTION,
+            Some(1),
+            None,
+        );
+        world.ready(1, size(100, 100));
+        state(world.pause(world.owner, 1), EphemeralState::Pausing);
+        let at = now(&world.tx);
+        let report = command(
+            HOST_ACTOR,
+            world.op + 1,
+            None,
+            Mutation::PausedEphemeral {
+                project: PROJECT,
+                request_id: id(1),
+                generation: world.request(1).generation,
+                lease_id: world.lease(1).id,
+                files_missing: false,
+            },
+        );
+        apply_under(&mut world.tx, Command::V2(report), rules).unwrap();
+        assert_eq!(world.request(1).state, EphemeralState::Paused);
+        assert_eq!(
+            world.lease(1).kept_until,
+            issuer_deadline(at, retention_days * day)
+        );
+        assert_eq!(
+            world.lease(1).paused_since,
+            (retention_days == 1).then_some(at)
+        );
+    }
+}
+
+#[test]
+fn a_machine_disk_setting_governs_new_pauses_without_dropping_existing_files() {
+    use crate::settings::{SettingLimits, SettingsPlace, PAUSED_MICROVM_DISK_BUDGET};
+
+    let mut world = World::new();
+    let cluster = SettingsPlace::Cluster;
+    let machine = SettingsPlace::Machine {
+        node_id: HOST.node_id,
+    };
+    let disk = &PAUSED_MICROVM_DISK_BUDGET;
+    world.setting(world.operator, cluster, 1, disk, Some(5), None);
+    world.ready(1, size(100, 100));
+    let full = Applied::Rejected(ErrorCode::EphemeralPausedDiskFull);
+    assert_eq!(world.pause(world.owner, 1), full);
+    world.setting(world.operator, machine, 1, disk, Some(20), None);
+    world.paused(1);
+
+    world.setting(
+        world.operator,
+        cluster,
+        2,
+        disk,
+        None,
+        Some(SettingLimits {
+            minimum: None,
+            maximum: Some(5),
+        }),
+    );
+    world.ready(2, size(100, 1));
+    assert_eq!(world.pause(world.owner, 2), full);
+    assert_eq!(world.request(1).state, EphemeralState::Paused);
+    assert_eq!(world.held(1).1, Some(size(0, 100)));
+    world.setting(world.operator, cluster, 3, disk, None, None);
+    world.setting(world.operator, machine, 2, disk, None, None);
+    world.paused(2);
+}
+
+#[test]
 fn a_paused_environment_holds_only_its_disk_until_its_node_has_room_again() {
     let mut world = World::new();
     let whole = size(700, 100);
@@ -826,16 +1013,10 @@ fn a_paused_environment_ends_when_its_time_is_over_or_when_it_is_released() {
     tick_until(&mut world.tx, deadline + 10);
     let early = Applied::Rejected(ErrorCode::EphemeralTransition);
     assert_eq!(world.expire(1), early);
-    let mut value = world.request(1);
-    value.lease.as_mut().unwrap().kept_until = Some(now(&world.tx));
-    put_resource(
-        &mut world.tx,
-        Subject::Object(obj(Collection::Ephemeral { project: PROJECT }, id(1))),
-        Resource::Ephemeral(Box::new(value)),
-    );
-    assert_eq!(world.resume(world.owner, 1), early);
-    state(world.expire(1), EphemeralState::Expired);
     state(world.release(2), EphemeralState::Released);
+    // Move the fixture clock to the deadline previously shown to its owner.
+    world.set_clock(world.lease(1).kept_until.unwrap());
+    state(world.expire(1), EphemeralState::Expired);
     world.removed(1);
     world.removed(2);
     assert_eq!(world.held(1), (Resources::default(), None));

@@ -1,5 +1,6 @@
 // Leader confirmations carry node, clock, hostname or placement work.
-// Their decisions do not depend on a person's project role.
+// The ephemeral scheduler uses ordinary proposals, which log their rule in
+// Prepared::Command. Confirmations keep their historical rules.
 const LEADER_COMMAND_RULES: CommandRules = CommandRules::OwnersBuild;
 
 use crate::{
@@ -1585,9 +1586,16 @@ struct RuleCommand {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 enum EncodedCommand {
+    // Schema 96 combines rolling replacements and paused microVM settings.
+    ServiceRollouts {
+        service_rollouts: RuleCommand,
+    },
     // Schema 93 can replace service copies one at a time.
     ServiceSteps {
         service_steps: RuleCommand,
+    },
+    PausedSettings {
+        paused_settings: RuleCommand,
     },
     // Schema 88 recognizes an AI model and an HTTP health path in raw service
     // patches.
@@ -1734,10 +1742,20 @@ impl From<EncodedCommand> for Prepared {
                 forwarded_by: service_clients.forwarded_by,
                 rules: CommandRules::ServiceClients,
             },
+            EncodedCommand::ServiceRollouts { service_rollouts } => Self::Command {
+                command: Box::new(service_rollouts.command),
+                forwarded_by: service_rollouts.forwarded_by,
+                rules: CommandRules::ServiceRollouts,
+            },
             EncodedCommand::ServiceSteps { service_steps } => Self::Command {
                 command: Box::new(service_steps.command),
                 forwarded_by: service_steps.forwarded_by,
                 rules: CommandRules::ServiceSteps,
+            },
+            EncodedCommand::PausedSettings { paused_settings } => Self::Command {
+                command: Box::new(paused_settings.command),
+                forwarded_by: paused_settings.forwarded_by,
+                rules: CommandRules::PausedSettings,
             },
             EncodedCommand::FenceRemovedEphemerals {
                 fence_removed_ephemerals,
@@ -1912,9 +1930,29 @@ impl From<Prepared> for EncodedCommand {
             Prepared::Command {
                 command,
                 forwarded_by,
+                rules: CommandRules::ServiceRollouts,
+            } => Self::ServiceRollouts {
+                service_rollouts: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
                 rules: CommandRules::ServiceSteps,
             } => Self::ServiceSteps {
                 service_steps: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::PausedSettings,
+            } => Self::PausedSettings {
+                paused_settings: RuleCommand {
                     forwarded_by,
                     command: *command,
                 },

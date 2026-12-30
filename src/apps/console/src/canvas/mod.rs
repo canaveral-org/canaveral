@@ -34,7 +34,7 @@
 //! let kind = BlockKind {
 //!     name: "lamp",
 //!     icon: "icons/sun.svg",
-//!     color: BlockColor { light: Rgb(0x6b4fa0), dark: Rgb(0xb9a2e8) },
+//!     color: BlockColor::Fixed { light: Rgb(0x6b4fa0), dark: Rgb(0xb9a2e8) },
 //!     ports: &[Port {
 //!         name: "power",
 //!         side: Side::Left,

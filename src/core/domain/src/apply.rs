@@ -954,19 +954,33 @@ pub enum CommandRules {
     ServiceHistory,
     /// Forced node removal returns that machine's borrowed environments.
     FenceRemovedEphemerals,
-    /// An edit replaces the copies of a service one by one.
+    /// Paused microVMs use their effective retention and disk budget.
+    PausedSettings,
+    /// The earlier rollout envelope kept the pause rules from before schema 95.
     ServiceSteps,
+    /// Service rollouts with the paused microVM rules from schema 95.
+    ServiceRollouts,
 }
 
 impl CommandRules {
-    pub const CURRENT: Self = Self::ServiceSteps;
+    pub const CURRENT: Self = Self::ServiceRollouts;
 
     fn service_steps(self) -> bool {
-        self == Self::ServiceSteps
+        matches!(self, Self::ServiceSteps | Self::ServiceRollouts)
+    }
+
+    fn paused_settings(self) -> bool {
+        matches!(self, Self::PausedSettings | Self::ServiceRollouts)
     }
 
     fn fence_removed_ephemerals(self) -> bool {
-        matches!(self, Self::FenceRemovedEphemerals | Self::ServiceSteps)
+        matches!(
+            self,
+            Self::FenceRemovedEphemerals
+                | Self::PausedSettings
+                | Self::ServiceSteps
+                | Self::ServiceRollouts
+        )
     }
 
     fn service_folders(self) -> bool {
@@ -990,7 +1004,9 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::ServiceSteps => true,
+            | Self::PausedSettings
+            | Self::ServiceSteps
+            | Self::ServiceRollouts => true,
         }
     }
 
@@ -1014,7 +1030,9 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::ServiceSteps => true,
+            | Self::PausedSettings
+            | Self::ServiceSteps
+            | Self::ServiceRollouts => true,
         }
     }
 
@@ -1036,7 +1054,9 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::ServiceSteps => true,
+            | Self::PausedSettings
+            | Self::ServiceSteps
+            | Self::ServiceRollouts => true,
         }
     }
 
@@ -1061,7 +1081,9 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::ServiceSteps => true,
+            | Self::PausedSettings
+            | Self::ServiceSteps
+            | Self::ServiceRollouts => true,
         }
     }
 
@@ -1086,7 +1108,9 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::ServiceSteps => true,
+            | Self::PausedSettings
+            | Self::ServiceSteps
+            | Self::ServiceRollouts => true,
         }
     }
 
@@ -1111,7 +1135,9 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::ServiceSteps => true,
+            | Self::PausedSettings
+            | Self::ServiceSteps
+            | Self::ServiceRollouts => true,
         }
     }
 
@@ -1137,7 +1163,9 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::ServiceSteps => true,
+            | Self::PausedSettings
+            | Self::ServiceSteps
+            | Self::ServiceRollouts => true,
         }
     }
 
@@ -1162,7 +1190,9 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::ServiceSteps => true,
+            | Self::PausedSettings
+            | Self::ServiceSteps
+            | Self::ServiceRollouts => true,
         }
     }
 
@@ -1187,7 +1217,9 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::ServiceSteps => true,
+            | Self::PausedSettings
+            | Self::ServiceSteps
+            | Self::ServiceRollouts => true,
         }
     }
 
@@ -1211,7 +1243,11 @@ impl CommandRules {
             | Self::Settings
             | Self::ServiceFolders
             | Self::ServiceModels => false,
-            Self::ServiceHistory | Self::FenceRemovedEphemerals | Self::ServiceSteps => true,
+            Self::ServiceHistory
+            | Self::FenceRemovedEphemerals
+            | Self::ServiceSteps
+            | Self::PausedSettings
+            | Self::ServiceRollouts => true,
         }
     }
 
@@ -1236,7 +1272,9 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::ServiceSteps => true,
+            | Self::PausedSettings
+            | Self::ServiceSteps
+            | Self::ServiceRollouts => true,
         }
     }
 
@@ -1261,7 +1299,9 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::ServiceSteps => true,
+            | Self::PausedSettings
+            | Self::ServiceSteps
+            | Self::ServiceRollouts => true,
         }
     }
 
@@ -1286,7 +1326,9 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::ServiceSteps => true,
+            | Self::PausedSettings
+            | Self::ServiceSteps
+            | Self::ServiceRollouts => true,
         }
     }
 
@@ -1311,7 +1353,9 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::ServiceSteps => true,
+            | Self::PausedSettings
+            | Self::ServiceSteps
+            | Self::ServiceRollouts => true,
         }
     }
 
@@ -1336,7 +1380,9 @@ impl CommandRules {
             Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::ServiceSteps => true,
+            | Self::PausedSettings
+            | Self::ServiceSteps
+            | Self::ServiceRollouts => true,
         }
     }
 
@@ -1360,7 +1406,9 @@ impl CommandRules {
             | Self::ServiceModels
             | Self::ServiceHistory
             | Self::FenceRemovedEphemerals
-            | Self::ServiceSteps => ProjectRules::AdminsBuild,
+            | Self::PausedSettings
+            | Self::ServiceSteps
+            | Self::ServiceRollouts => ProjectRules::AdminsBuild,
         }
     }
 }

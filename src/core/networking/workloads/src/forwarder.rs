@@ -17,7 +17,7 @@ const MAX_RUNNING: usize = 96;
 const PROJECT_RUNNING: usize = 32;
 static RUNNING: Mutex<BTreeMap<ProjectId, usize>> = Mutex::new(BTreeMap::new());
 /// Longer than [`crate::upstream`] takes for all resolvers together.
-pub(crate) const FORWARD_WINDOW: Duration = Duration::from_millis(2500);
+pub(crate) const FORWARD_WINDOW: Duration = Duration::from_millis(3500);
 
 /// One of the exchanges that run, until its thread ends.
 struct Running(ProjectId);

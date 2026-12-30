@@ -4546,6 +4546,26 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
             CommandRules::ServiceSteps,
         ),
         (
+            serde_json::json!({"paused_settings": {"command": bare}}),
+            None,
+            CommandRules::PausedSettings,
+        ),
+        (
+            serde_json::json!({"paused_settings": {"forwarded_by": peer_value, "command": bare}}),
+            Some(peer),
+            CommandRules::PausedSettings,
+        ),
+        (
+            serde_json::json!({"service_rollouts": {"command": bare}}),
+            None,
+            CommandRules::ServiceRollouts,
+        ),
+        (
+            serde_json::json!({"service_rollouts": {"forwarded_by": peer_value, "command": bare}}),
+            Some(peer),
+            CommandRules::ServiceRollouts,
+        ),
+        (
             serde_json::json!({"service_history": {"command": bare}}),
             None,
             CommandRules::ServiceHistory,
@@ -4577,7 +4597,7 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
         (Prepared::proposed(command.clone(), Some(peer)), Some(peer)),
     ] {
         assert!(
-            matches!(new, Prepared::Command { forwarded_by, rules: CommandRules::ServiceSteps, .. } if forwarded_by == origin)
+            matches!(new, Prepared::Command { forwarded_by, rules: CommandRules::ServiceRollouts, .. } if forwarded_by == origin)
         );
     }
     // A rule this version does not know is refused, not read as an earlier one.

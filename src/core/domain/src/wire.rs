@@ -49,6 +49,7 @@ impl Resource {
                     lease.remove("node");
                     lease.remove("noticeFrom");
                     lease.remove("noticeHold");
+                    lease.remove("pausedSince");
                 }
                 Ok(body)
             }

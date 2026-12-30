@@ -370,6 +370,10 @@ fn an_extra_copy_that_lost_its_room_does_not_hold_up_the_change() {
 
 /// Edits the name the way an entry from before the steps was applied.
 fn rename_before_steps(cluster: &mut Cluster, name: &str) {
+    rename_under(cluster, name, CommandRules::FenceRemovedEphemerals);
+}
+
+fn rename_under(cluster: &mut Cluster, name: &str, rules: CommandRules) {
     let object = cluster.service();
     let version = permanent::row(&cluster.tx, object).ok().unwrap().version;
     let mut edit = command(
@@ -379,16 +383,31 @@ fn rename_before_steps(cluster: &mut Cluster, name: &str) {
         patch_spec(object, json!({ "name": name })),
     );
     edit.at = maintenance::clock(&cluster.tx).unwrap().at;
-    let outcome = apply_under(
-        &mut cluster.tx,
-        Command::V2(edit),
-        CommandRules::FenceRemovedEphemerals,
-    )
-    .unwrap();
+    let outcome = apply_under(&mut cluster.tx, Command::V2(edit), rules).unwrap();
     assert!(
         matches!(outcome, Outcome::V1(Applied::Resource(_))),
         "{outcome:?}"
     );
+}
+
+#[test]
+fn service_edits_keep_their_rollout_rule_when_pause_settings_are_available() {
+    for (rules, keeps_old) in [
+        (CommandRules::PausedSettings, false),
+        (CommandRules::ServiceSteps, true),
+        (CommandRules::CURRENT, true),
+    ] {
+        let mut cluster = Cluster::new(&HOSTS, 2);
+        let service = cluster.service();
+        let before = copies(&cluster, 2);
+        rename_under(&mut cluster, "renamed", rules);
+        if keeps_old {
+            assert_eq!(copies(&cluster, 2), before);
+        } else {
+            assert_eq!(kept(&cluster), 0);
+            assert!(cluster.serving(service).is_empty());
+        }
+    }
 }
 
 /// The rule comes from the log entry, so every voter replays it the same way.

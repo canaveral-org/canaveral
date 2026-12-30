@@ -178,7 +178,10 @@ mod tests {
     #[test]
     fn every_screen_but_the_consoles_own_names_what_it_reads() {
         for route in Route::all() {
-            let own = matches!(route, Route::Connection | Route::Account);
+            let own = matches!(
+                route,
+                Route::Connection | Route::Account | Route::Appearance
+            );
             assert_eq!(reads(route).is_none(), own, "{route:?}");
         }
     }
