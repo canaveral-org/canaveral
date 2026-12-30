@@ -27,6 +27,9 @@ pub(super) enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         connector_ready: Option<bool>,
     },
+    TunnelCapability {
+        nonce: Uuid,
+    },
     Certificate {
         nonce: Uuid,
         listener: IngressRetirement,
@@ -41,6 +44,7 @@ impl Request {
     pub(super) fn nonce(&self) -> Uuid {
         match self {
             Self::Snapshot { nonce, .. }
+            | Self::TunnelCapability { nonce }
             | Self::Certificate { nonce, .. }
             | Self::Withdrawn { nonce, .. } => *nonce,
         }
@@ -434,6 +438,7 @@ where
     let (mut journal, mut created) = load_withdrawals(&file, recipient)?;
     let mut capacity_refused = false;
     let mut connector_health = tunnel_node::ConnectorHealth::default();
+    let mut tunnel_support = tunnel_node::ProtocolSupport::new();
     let mut cadence = Duration::from_millis(INGRESS_FASTEST_REFRESH_MILLIS);
     let mut answered = tokio::time::Instant::now();
     let mut observations = IngressObservations::default();
@@ -456,7 +461,23 @@ where
             continue;
         };
         let serves_https = announcement.made();
-        let connector_ready = if tunnels_enabled {
+        if tunnels_enabled && tunnel_support.should_probe(tokio::time::Instant::now()) {
+            let probe = tokio::time::timeout(
+                Duration::from_millis(150),
+                contact(Request::TunnelCapability {
+                    nonce: Uuid::new_v4(),
+                }),
+            )
+            .await;
+            tunnel_support.probed(
+                tokio::time::Instant::now(),
+                probe
+                    .ok()
+                    .and_then(Result::ok)
+                    .map(|reply| reply.controller),
+            );
+        }
+        let connector_ready = if tunnels_enabled && tunnel_support.supported() {
             let answer = tunnel_node::ready().await;
             connector_health.observe(tokio::time::Instant::now(), answer)
         } else {
@@ -472,7 +493,28 @@ where
             serves_https,
             connector_ready,
         };
-        let reply = contact(request).await;
+        let mut reply = contact(request.clone()).await;
+        if connector_ready.is_some() && reply.is_err() {
+            // The route may have changed controllers between the probe and
+            // this request. Refresh direct ingress without the extension.
+            tunnel_support.probed(tokio::time::Instant::now(), None);
+            if let Request::Snapshot {
+                observations,
+                challenge_ack,
+                serves_https,
+                ..
+            } = request
+            {
+                reply = contact(Request::Snapshot {
+                    nonce: Uuid::new_v4(),
+                    observations,
+                    challenge_ack,
+                    serves_https,
+                    connector_ready: None,
+                })
+                .await;
+            }
+        }
         answered = tokio::time::Instant::now();
         announcement.answered(serves_https, &reply);
         let reply = match reply {
@@ -493,6 +535,7 @@ where
             }
             Err(_) => continue,
         };
+        tunnel_support.observed(reply.controller, answered);
         let Some(mut projection) = reply.projection.map(|projection| *projection) else {
             continue;
         };

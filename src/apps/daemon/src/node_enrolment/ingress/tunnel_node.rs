@@ -12,6 +12,44 @@ pub(super) fn directory() -> Option<TunnelDirectory> {
     None
 }
 
+/// Negotiate this extension independently of direct ingress snapshots.
+pub(super) struct ProtocolSupport {
+    controller: Option<NodeActor>,
+    supported: bool,
+    probe_at: Instant,
+}
+
+impl ProtocolSupport {
+    pub(super) fn new() -> Self {
+        Self {
+            controller: None,
+            supported: false,
+            probe_at: Instant::now(),
+        }
+    }
+
+    pub(super) fn observed(&mut self, controller: NodeActor, now: Instant) {
+        if self.controller != Some(controller) {
+            self.controller = Some(controller);
+            self.supported = false;
+            self.probe_at = now;
+        }
+    }
+
+    pub(super) fn should_probe(&self, now: Instant) -> bool {
+        self.controller.is_some() && now >= self.probe_at
+    }
+
+    pub(super) fn probed(&mut self, now: Instant, controller: Option<NodeActor>) {
+        self.supported = controller.is_some() && controller == self.controller;
+        self.probe_at = now + Duration::from_secs(30);
+    }
+
+    pub(super) fn supported(&self) -> bool {
+        self.supported
+    }
+}
+
 /// A missed executor answer keeps one recent observation. A real negative
 /// observation still takes effect immediately.
 #[derive(Default)]
@@ -83,6 +121,34 @@ pub(super) async fn renew(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn connector_status_requires_a_probe_of_the_current_controller() {
+        let start = Instant::now();
+        let first = NodeActor {
+            node_id: Uuid::from_u128(1),
+            incarnation: 1,
+        };
+        let other = NodeActor {
+            node_id: Uuid::from_u128(2),
+            incarnation: 1,
+        };
+        let mut support = ProtocolSupport::new();
+        assert!(!support.should_probe(start));
+        assert!(!support.supported());
+        support.observed(first, start);
+        assert!(support.should_probe(start));
+        support.probed(start, None);
+        assert!(!support.supported());
+        assert!(!support.should_probe(start));
+        support.probed(start, Some(first));
+        assert!(support.supported());
+        support.observed(other, start);
+        assert!(support.should_probe(start));
+        assert!(!support.supported());
+        support.probed(start, Some(first));
+        assert!(!support.supported());
+    }
 
     #[test]
     fn one_missed_executor_reply_preserves_only_a_recent_observation() {

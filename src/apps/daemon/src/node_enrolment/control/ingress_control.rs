@@ -117,6 +117,7 @@ pub(super) async fn reply(
             }
             (Some(projection), Some(index))
         }
+        ingress::Request::TunnelCapability { .. } => (None, None),
         ingress::Request::Certificate { listener, .. } => {
             if !store.ephemeral_clock_available().await.unwrap_or(false) {
                 return Err(Failure::Api(ErrorCode::ServiceClockUnavailable));

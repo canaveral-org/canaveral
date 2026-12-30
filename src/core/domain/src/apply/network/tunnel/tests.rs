@@ -396,6 +396,7 @@ fn failed_dns_cleanup_does_not_delay_another_publication() {
             retry_at: 130,
         },
     )
+    .ok()
     .unwrap();
     assert_eq!(row.publications[0].dns_id.as_deref(), Some("previous"));
     assert_eq!(
@@ -427,6 +428,7 @@ fn a_missing_tunnel_is_recreated_and_its_dns_target_is_retained_for_cleanup() {
         110,
         &TunnelEffectResult::MissingTunnel,
     )
+    .ok()
     .unwrap();
     assert_eq!(row.next_effect(101), Some(TunnelEffect::EnsureTunnel));
     assert!(row.routes.is_empty());
@@ -451,7 +453,7 @@ fn an_incompatible_organisation_cannot_displace_live_connectors() {
     };
     tx.put(
         RecordKey::Subject(Subject::Object(obj(Collection::Nodes, FIRST))),
-        Record::Resource(Resource::Node(Box::new(node))),
+        Record::Resource(Resource::Node(node)),
     )
     .unwrap();
     row.connectors.push(TunnelConnector {
@@ -464,8 +466,8 @@ fn an_incompatible_organisation_cannot_displace_live_connectors() {
         organisation_id: SECOND,
         ..PROJECT
     };
-    assert!(claim_fits(&tx, &row, PROJECT, 100).unwrap());
-    assert!(!claim_fits(&tx, &row, other, 100).unwrap());
+    assert!(matches!(claim_fits(&tx, &row, PROJECT, 100), Ok(true)));
+    assert!(matches!(claim_fits(&tx, &row, other, 100), Ok(false)));
     assert!(serves(&row, ROUTE, actor, 100));
 }
 
