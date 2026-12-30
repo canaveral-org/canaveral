@@ -3835,7 +3835,9 @@ fn project_answers_keep_possible_names_unavailable_and_impossible_ones_absent() 
         let answer = |view: &DnsView, network, name: &ProjectName, now| {
             let querier = querier.expect("only a live member is looked up");
             let found = lookup(view, network, name, now, local);
-            rotation.borrow_mut().answer(querier, &name.label, found)
+            rotation
+                .borrow_mut()
+                .answer(querier, &name.label, &query, found)
         };
         if tcp {
             querier?;

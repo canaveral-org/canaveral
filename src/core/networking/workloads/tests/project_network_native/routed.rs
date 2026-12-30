@@ -37,24 +37,24 @@ pub(super) fn try_tcp(address: &str) {
 }
 
 pub(super) fn tcp_dns(gateway: &str, name: &str) {
-    let (question, response) = tcp_exchange(gateway, name);
+    let (question, response) = tcp_exchange(gateway, name, A);
     assert_eq!(&response[..2], &question[..2]);
     assert_eq!(&response[6..8], &[0, 32]);
 }
 
 /// The TCP counterpart of `--dns`: prints the answer to one query.
-pub(super) fn tcp_dns_answer(gateway: &str, name: &str) {
-    let (question, response) = tcp_exchange(gateway, name);
+pub(super) fn tcp_dns_answer(gateway: &str, name: &str, kind: u8) {
+    let (question, response) = tcp_exchange(gateway, name, kind);
     assert_eq!(&response[..2], &question[..2]);
     println!("{}", answer(&response, question.len(), name));
 }
 
-fn tcp_exchange(gateway: &str, name: &str) -> (Vec<u8>, Vec<u8>) {
+fn tcp_exchange(gateway: &str, name: &str, kind: u8) -> (Vec<u8>, Vec<u8>) {
     let mut stream = TcpStream::connect((gateway, DNS)).unwrap();
     stream
         .set_read_timeout(Some(Duration::from_secs(4)))
         .unwrap();
-    let question = dns_query(name);
+    let question = dns_query_for(name, kind);
     let mut frame = (question.len() as u16).to_be_bytes().to_vec();
     frame.extend_from_slice(&question);
     stream.write_all(&frame).unwrap();
@@ -265,6 +265,19 @@ fn routed_project_answers(
         });
         answers.sort();
         assert_eq!(answers, ordered, "{mode}");
+    }
+    // They alternate as well for a client that also asks for IPv6 before
+    // each connection. The name exists, so that answer is empty.
+    for (mode, ipv6) in [
+        ("--dns", "--dns-ipv6"),
+        ("--routed-tcp-answer", "--routed-tcp-answer-ipv6"),
+    ] {
+        let mut answers = [(); 2].map(|()| {
+            check(ipv6, "routed", "cvl", "rcode 0");
+            ask(mode, "routed.cvl", local, &remote).0
+        });
+        answers.sort();
+        assert_eq!(answers, ordered, "{mode} after {ipv6}");
     }
     // A readable name answers with the replicas of its service, alone and
     // with the project's label. Another project's label finds nothing, for

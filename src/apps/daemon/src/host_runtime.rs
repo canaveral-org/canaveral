@@ -49,6 +49,10 @@ pub(crate) const STATE: &str = "/var/lib/canaveral-containers";
 /// Settings from a setup that this one took over.
 #[cfg(target_os = "linux")]
 const KEPT_SETTINGS: &str = "adopted.json";
+/// Every machine can publish services. Control only gives routes to one that
+/// has the ingress role and an address for them.
+#[cfg(target_os = "linux")]
+const SERVES_ROUTES: bool = true;
 
 #[cfg(not(target_os = "linux"))]
 impl HostRuntime {
@@ -271,6 +275,7 @@ mod linux {
                     "meshRuntime": self.daemon_runtime_dir,
                     "projectGuard": self.executor_dir.join("project-guard.json"),
                 },
+                "ingress": SERVES_ROUTES,
                 "ctr": pinned("ctr")?,
                 "shim": pinned("containerd-shim-runc-v2")?,
                 "runc": self.runc(runtime)?,
@@ -831,7 +836,7 @@ mod linux {
         }
 
         #[test]
-        fn a_replaced_setup_keeps_its_address_range() {
+        fn a_replaced_setup_keeps_its_address_range_and_its_choice_about_routes() {
             #[cfg(feature = "installer")]
             assert_eq!(KEPT_SETTINGS, canaveral_install::KEPT_SETTINGS);
             let directory = tempfile::tempdir().unwrap();
@@ -844,6 +849,13 @@ mod linux {
             keep(&mut settings, &path).unwrap();
             assert_eq!(settings["range"]["base"], "10.90.0.0");
             assert_eq!(settings["cpuMillis"], 4000);
+            // An administrator who kept routes off a machine still decides.
+            let mut settings = json!({"ingress": SERVES_ROUTES});
+            keep(&mut settings, &path).unwrap();
+            assert_eq!(settings["ingress"], true);
+            std::fs::write(&path, r#"{"ingress":false}"#).unwrap();
+            keep(&mut settings, &path).unwrap();
+            assert_eq!(settings["ingress"], false);
             // Without them, the executor would refuse its own records.
             std::fs::write(&path, "broken").unwrap();
             assert!(keep(&mut settings, &path).is_err());
