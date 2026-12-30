@@ -365,7 +365,7 @@ fn secrets_key_replacement_resumes_each_phase_with_concurrent_secret_edits() {
                 None,
                 create(secret_object(f.project, id(805)), "late")
             ),
-            Applied::Rejected(ErrorCode::SecretsKeyUnavailable)
+            Applied::Rejected(ErrorCode::SecretsKeyChanging)
         );
         let old = |f: &Fixture| match read_as(
             &f.tx,
@@ -541,6 +541,29 @@ fn secrets_key_replacement_lists_only_values_that_need_reentry() {
             old_key_lost: true,
         },
     );
+    step(
+        &mut f.tx,
+        SecretsKeyStep::Waiting {
+            request: id(u128::from(request)),
+            problem: SecretsRotationProblem {
+                node: id(1),
+                reason: SecretsRotationReason::KeyUnavailableOnLeader,
+            },
+        },
+    );
+    step(
+        &mut f.tx,
+        SecretsKeyStep::Unreadable {
+            object: expired,
+            revision: 1,
+        },
+    );
+    let Ok(View::SecretsKeyStatus(resumed)) = read_as(&f.tx, operator, QueryKind::SecretsKeyStatus)
+    else {
+        panic!("no status after the unreadable value was recorded");
+    };
+    assert_eq!(resumed.reason, Some("previous_key_lost"));
+    assert!(resumed.reason_node.is_none());
     secret(f.send(
         f.owner,
         Some(1),

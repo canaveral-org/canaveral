@@ -419,6 +419,255 @@ pub(crate) async fn hold(state: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{service_secrets::Custody, state_backup::Settings};
+    use canaveral_domain::{
+        secret_object, testing::journal, Applied, Command, CommandV2, Fingerprint, Mutation,
+        Operation, Outcome, ProjectScope, SealedServiceSecret, ServiceSecrets, Store,
+    };
+    use canaveral_store::{SnapshotLimits, SqliteStore};
+    use canaverald::{SecretCustody, SecretIntent};
+    use curve25519_dalek::montgomery::MontgomeryPoint;
+    use ed25519_dalek::SigningKey;
+    use std::{net::SocketAddr, sync::Arc};
+    use uuid::Uuid;
+
+    async fn open_control(state: &Path, bind: SocketAddr) -> SqliteStore {
+        let database = state.join(STORE);
+        let mut replica = BootstrapReplica::prepare(state, &database, Some(bind))
+            .unwrap()
+            .unwrap();
+        let (store, _) = replica
+            .open(
+                state,
+                &database,
+                SnapshotLimits::default(),
+                3_600,
+                Vec::new(),
+                Some(bind),
+            )
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while !matches!(store.local_raft_role_term(), Some(("leader", _))) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the sole voter became leader");
+        store
+    }
+
+    async fn write_secret(
+        store: &SqliteStore,
+        custody: &Custody,
+        project: ProjectScope,
+        name: &str,
+    ) -> SealedServiceSecret {
+        let id = Uuid::new_v4();
+        let operation_id = Uuid::new_v4();
+        let (sealed, fingerprint) = custody
+            .seal(SecretIntent {
+                project,
+                secret_id: id,
+                operation_id,
+                revision: 1,
+                name: Some(name),
+                value: name.as_bytes(),
+            })
+            .await
+            .unwrap();
+        let created = store
+            .propose(Command::V2(CommandV2 {
+                actor: journal::owner_session(),
+                at: journal::START,
+                operation: Some(Operation {
+                    id: operation_id,
+                    fingerprint,
+                }),
+                if_match: None,
+                mutation: Mutation::CreateSecret {
+                    object: secret_object(project, id),
+                    name: name.into(),
+                    sealed: sealed.clone(),
+                },
+            }))
+            .await
+            .unwrap();
+        assert!(matches!(created, Outcome::V1(Applied::Resource(_))));
+        SealedServiceSecret {
+            id,
+            name: name.into(),
+            revision: 1,
+            sealed,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_backup_during_replacement_restores_both_values_and_finishes_resealing() {
+        let source = tempfile::tempdir().unwrap();
+        let bind = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap();
+        let store = Arc::new(open_control(source.path(), bind).await);
+        let project = {
+            let mut project = None;
+            for step in journal::first_release_journal() {
+                let Command::V2(mut command) = step.command;
+                command.at = journal::START;
+                match &mut command.mutation {
+                    Mutation::Initialise {
+                        installation_id,
+                        node_id,
+                        ..
+                    } => {
+                        *installation_id = store.identity().installation_id;
+                        *node_id = store.identity().node_id;
+                    }
+                    Mutation::CreateProject { project: scope, .. } => project = Some(*scope),
+                    _ => {}
+                }
+                let applied = store.propose(Command::V2(command)).await.unwrap();
+                if project.is_some() {
+                    assert!(matches!(applied, Outcome::V1(Applied::Resource(_))));
+                    break;
+                }
+            }
+            project.unwrap()
+        };
+        let recovery = SigningKey::from_bytes(&[7; 32]);
+        let request = Uuid::new_v4();
+        let propose = async |id: Uuid, mutation| {
+            assert_eq!(
+                store
+                    .propose(Command::V2(CommandV2 {
+                        actor: journal::operator_session(),
+                        at: journal::START,
+                        operation: Some(Operation {
+                            id,
+                            fingerprint: Fingerprint::of(id.as_bytes()),
+                        }),
+                        if_match: None,
+                        mutation,
+                    }))
+                    .await
+                    .unwrap(),
+                Applied::Empty.into()
+            );
+        };
+        propose(
+            Uuid::new_v4(),
+            Mutation::RegisterRecoveryKey {
+                public_key: recovery.verifying_key().to_bytes(),
+            },
+        )
+        .await;
+        let keys = source.path().join(SECRETS_KEY);
+        let custody = Custody::new(store.clone(), keys.clone());
+        let old = write_secret(&store, &custody, project, "before").await;
+        propose(request, Mutation::ReplaceSecretsKey).await;
+        custody.rotate_once().await.unwrap();
+        custody.rotate_once().await.unwrap();
+        let new = write_secret(&store, &custody, project, "during").await;
+        assert_ne!(old.sealed.key_id(), new.sealed.key_id());
+        let keys_before = read(&store, secrets_query()).await;
+        assert_eq!(
+            keys_before,
+            View::SecretsBackupKeys(vec![(new.sealed.key_id(), 1), (old.sealed.key_id(), 1)])
+        );
+        let (backup, warning) = super::super::create(
+            &store,
+            &Settings {
+                state: source.path().into(),
+                wrapping_keys: [source.path().join(WRAPPING_KEYS[0]), keys],
+                folder: None,
+                every: Duration::ZERO,
+            },
+            journal::START,
+        )
+        .await
+        .unwrap();
+        assert!(warning.is_none());
+        drop(custody);
+        Arc::try_unwrap(store)
+            .ok()
+            .unwrap()
+            .shutdown()
+            .await
+            .unwrap();
+
+        let destination = tempfile::tempdir().unwrap();
+        let mut file = BufReader::new(File::open(backup).unwrap());
+        let (header, bytes) = sealed::read_header(&mut file).unwrap();
+        let key = Zeroizing::new(
+            header
+                .request
+                .key(
+                    &MontgomeryPoint(header.request.ephemeral)
+                        .mul_clamped(recovery.to_scalar_bytes())
+                        .to_bytes(),
+                )
+                .unwrap(),
+        );
+        let (_, warnings) = restore(
+            destination.path(),
+            Vec::new(),
+            sealed::Opener::new(file, bytes, &key),
+            header.request.installation_id,
+            0,
+        )
+        .await
+        .unwrap();
+        assert!(warnings.is_empty());
+        let store = Arc::new(open_control(destination.path(), bind).await);
+        let custody = Custody::new(store.clone(), destination.path().join(SECRETS_KEY));
+        assert_eq!(read(&store, secrets_query()).await, keys_before);
+        let current = new.sealed.key_id();
+        let opened = custody
+            .open(&ServiceSecrets {
+                project,
+                revisions: [(old.id, old.revision), (new.id, new.revision)].into(),
+                values: vec![old, new],
+            })
+            .await
+            .unwrap();
+        assert_eq!(opened.len(), 2);
+        assert!(opened[0].value.expose() == b"before");
+        assert!(opened[1].value.expose() == b"during");
+        for _ in 0..4 {
+            custody.rotate_once().await.unwrap();
+        }
+        let View::SecretsKeyStatus(status) = read(
+            &store,
+            Query {
+                actor: journal::operator_session(),
+                at: journal::START,
+                kind: QueryKind::SecretsKeyStatus,
+            },
+        )
+        .await
+        else {
+            panic!("missing replacement status");
+        };
+        assert_eq!(status.request, Some(request));
+        assert!(status.old_key_retired);
+        assert!(status.reentry.is_empty());
+        assert_eq!(
+            read(&store, secrets_query()).await,
+            View::SecretsBackupKeys(vec![(current, 2)])
+        );
+        drop(custody);
+        Arc::try_unwrap(store)
+            .ok()
+            .unwrap()
+            .shutdown()
+            .await
+            .unwrap();
+    }
+
+    async fn read(store: &SqliteStore, query: Query) -> View {
+        store.read(query).await.unwrap().unwrap().value
+    }
 
     fn names(state: &Path) -> Vec<String> {
         let mut names: Vec<_> = fs::read_dir(state)

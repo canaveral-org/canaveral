@@ -413,6 +413,14 @@ fn change_key(reader: &impl Reader, step: &SecretsKeyStep) -> Decision<Plan> {
                         unreadable: true,
                     },
                 );
+                if let Some(mut rotation) = state.rotation.filter(|rotation| {
+                    rotation.problem.is_some_and(|problem| {
+                        problem.reason == SecretsRotationReason::KeyUnavailableOnLeader
+                    })
+                }) {
+                    rotation.problem = None;
+                    put_rotation(&mut plan, rotation);
+                }
             }
             return Ok(plan);
         }
@@ -530,10 +538,20 @@ fn register_key(reader: &impl Reader, key_id: SecretsKeyId) -> Decision<Plan> {
 }
 
 fn require_key(reader: &impl Reader, sealed: &SealedSecret) -> Decision<()> {
-    if key(reader)?.map(|state| state.sealing()) != Some(sealed.key_id()) {
-        return Err(ErrorCode::SecretsKeyUnavailable.into());
+    let state = key(reader)?.ok_or(ErrorCode::SecretsKeyUnavailable)?;
+    let key_id = sealed.key_id();
+    if key_id == state.sealing() {
+        return Ok(());
     }
-    Ok(())
+    let previous = match state.change() {
+        Some(SecretsKeyChange::Sealing { .. }) => Some(state.key_id),
+        Some(SecretsKeyChange::Retiring { from }) => Some(from),
+        _ => None,
+    };
+    if previous == Some(key_id) {
+        return Err(ErrorCode::SecretsKeyChanging.into());
+    }
+    Err(ErrorCode::SecretsKeyUnavailable.into())
 }
 
 fn create(

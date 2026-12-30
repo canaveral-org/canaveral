@@ -262,7 +262,7 @@ errors! {
     SettingType => ("setting_type", 422, "This is not a value of the type of the setting"),
     SettingOutOfRange => ("setting_out_of_range", 422, "Value is outside the allowed range of the setting"),
     SettingOutsideLimits => ("setting_outside_limits", 422, "Value is outside the limits that the cluster allows"),
-    SecretsKeyChanging => ("secrets_key_changing", 409, "The secrets key is already being replaced"),
+    SecretsKeyChanging => ("secrets_key_changing", 409, "The secrets key is changing. Try again."),
     InvalidRequest => ("invalid_request", 400, "Invalid request"),
     Unauthenticated => ("unauthenticated", 401, "Authentication required"),
     InvalidCredentials => ("invalid_credentials", 401, "Invalid credentials"),

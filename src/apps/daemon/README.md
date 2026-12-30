@@ -227,6 +227,10 @@ value that the status says could not be opened. If an absent voter blocks the
 replacement, remove it from the voter set. Remove multiple absent voters
 together in one membership change.
 
+If every copy of the new key is lost while values are being resealed, recover
+that key to finish the replacement. Recover it from a control node or a
+backup that includes it.
+
 A daemon that you start yourself can keep project secrets keys outside the
 state directory. Stop the daemon, move the canonical file and its companion
 files together, set `service_secrets_key_file` to the canonical path, and

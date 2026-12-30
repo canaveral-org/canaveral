@@ -19925,6 +19925,9 @@ coverage:
           - canaverald-bin::service_secrets::tests::retirement_keeps_every_previous_copy_until_the_successor_is_on_disk
           - canaverald-bin::service_secrets::tests::rotation_names_a_blocked_key_directory_and_skips_an_unreadable_value
           - canaverald-bin::service_secrets::handover::tests::a_voter_that_does_not_reply_has_not_retired_its_key
+          - canaverald-bin::service_secrets::handover::tests::a_voter_must_explicitly_report_that_it_has_lost_a_key
+          - canaverald-bin::service_secrets::handover::tests::resealing_requires_the_key_on_every_proposed_voter
+          - canaverald-bin::state_backup::restore::tests::a_backup_during_replacement_restores_both_values_and_finishes_resealing
           - durable::state_backup::a_lost_control_node_comes_back_on_a_new_machine
           - canaverald-bin::node_enrolment::control::renewal_tests::project_endpoint_tests::an_accepted_start_receives_its_secrets_once_they_are_on_record
           - durable::secrets::a_secret_leaves_no_trace_of_its_value

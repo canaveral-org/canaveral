@@ -186,7 +186,11 @@ fn keeps_the_key(
     before: &BTreeSet<Uuid>,
     after: &BTreeSet<Uuid>,
     holders: &BTreeSet<Uuid>,
+    change: Option<SecretsKeyChange>,
 ) -> bool {
+    if matches!(change, Some(SecretsKeyChange::Sealing { .. })) {
+        return after.is_subset(holders);
+    }
     before.is_disjoint(holders)
         || (after.difference(before).all(|node| holders.contains(node))
             && !after.is_disjoint(holders))
@@ -318,11 +322,7 @@ impl Custody {
     pub(super) async fn all_missing(&self, nodes: &BTreeSet<Uuid>, key_id: SecretsKeyId) -> bool {
         !self.files.has(key_id)
             && join_all(nodes.iter().map(|node| async move {
-                matches!(
-                    tokio::time::timeout(PATIENCE, self.ask(*node, &Question::Have { key_id }))
-                        .await,
-                    Ok(Ok(Answer::No { .. }))
-                )
+                confirms_absence(self.ask(*node, &Question::Have { key_id })).await
             }))
             .await
             .into_iter()
@@ -635,12 +635,7 @@ impl Custody {
                 missing.insert(local);
             }
             let holders = &everyone - &missing;
-            let ready = if matches!(state.change(), Some(SecretsKeyChange::Sealing { .. })) {
-                after.is_subset(&holders)
-            } else {
-                keeps_the_key(before, after, &holders)
-            };
-            if !ready {
+            if !keeps_the_key(before, after, &holders, state.change()) {
                 tracing::warn!(
                     condition = "secrets_key_not_shared",
                     ?missing,
@@ -676,6 +671,13 @@ async fn confirms_retirement(reply: impl std::future::Future<Output = io::Result
     )
 }
 
+async fn confirms_absence(reply: impl std::future::Future<Output = io::Result<Answer>>) -> bool {
+    matches!(
+        tokio::time::timeout(PATIENCE, reply).await,
+        Ok(Ok(Answer::No { .. }))
+    )
+}
+
 impl AnswerPeers for Custody {
     fn answer<'a>(
         &'a self,
@@ -701,6 +703,14 @@ mod tests {
     async fn a_voter_that_does_not_reply_has_not_retired_its_key() {
         assert!(!confirms_retirement(std::future::pending()).await);
         assert!(confirms_retirement(async { Ok(Answer::Yes) }).await);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_voter_must_explicitly_report_that_it_has_lost_a_key() {
+        assert!(!confirms_absence(std::future::pending()).await);
+        assert!(!confirms_absence(async { Err(io::ErrorKind::ConnectionReset.into()) }).await);
+        assert!(!confirms_absence(async { Ok(Answer::Yes) }).await);
+        assert!(confirms_absence(async { Ok(Answer::No { public: [1; 32] }) }).await);
     }
 
     /// What the receiver believes, against what was sealed.
@@ -770,11 +780,26 @@ mod tests {
             (&[1], &[1, 2], &[2], true),
         ] {
             assert_eq!(
-                keeps_the_key(&set(before), &set(after), &set(holders)),
+                keeps_the_key(&set(before), &set(after), &set(holders), None),
                 kept,
                 "{before:?} {after:?} {holders:?}"
             );
         }
+    }
+
+    #[test]
+    fn resealing_requires_the_key_on_every_proposed_voter() {
+        let set = |ids: &[u128]| ids.iter().copied().map(Uuid::from_u128).collect();
+        let before = set(&[1, 2, 3]);
+        let after = set(&[1, 2]);
+        let only_one = set(&[1]);
+        let sealing = Some(SecretsKeyChange::Sealing {
+            to: SecretsKeyId([3; 32]),
+            left: 1,
+        });
+        assert!(keeps_the_key(&before, &after, &only_one, None));
+        assert!(!keeps_the_key(&before, &after, &only_one, sealing));
+        assert!(keeps_the_key(&before, &after, &after, sealing));
     }
 
     #[test]
