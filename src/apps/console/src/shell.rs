@@ -166,10 +166,11 @@ pub struct Shell {
     project_menu: FocusHandle,
     project_places: [FocusHandle; 2],
     find_button: FocusHandle,
-    frame_menu: Option<kit::menu::Menu>,
+    frame_menu: Option<Entity<kit::menu::FrameMenu>>,
     frame_menu_from: Option<FocusHandle>,
-    project_choices: Option<Subscription>,
+    menu_refresh: Option<Subscription>,
     find_volume: Option<Subscription>,
+    find_cache: Option<(std::time::Instant, Entity<find::SearchIndex>)>,
     /// One for each place in the side bar.
     places: Vec<FocusHandle>,
     /// One for each screen that a tab leads to, in the order of the places.
@@ -249,8 +250,9 @@ impl Shell {
             find_button: cx.focus_handle(),
             frame_menu: None,
             frame_menu_from: None,
-            project_choices: None,
+            menu_refresh: None,
             find_volume: None,
+            find_cache: None,
             places: AREAS.iter().map(|_| cx.focus_handle()).collect(),
             tabs: Route::all().map(|_| cx.focus_handle()).collect(),
             leads_home: home,
@@ -487,9 +489,7 @@ impl Shell {
         }
         // The workload screens open on the project someone came from, each
         // time they come from it.
-        if let Route::ProjectCanvas(organisation, project) | Route::Project(organisation, project) =
-            self.route()
-        {
+        if let Some((organisation, project)) = self.route().project_scope() {
             ProjectChoice::shared(cx).update(cx, |choice, cx| {
                 choice.choose_organisation(organisation, cx);
                 choice.choose_project(project, cx);
@@ -497,7 +497,7 @@ impl Shell {
         }
         self.find_volume = None;
         self.frame_menu = None;
-        self.project_choices = None;
+        self.menu_refresh = None;
         self.screens.reopened(self.route(), cx);
         self.screens.left_for(self.route(), cx);
         // Where they work is not where they are only for now.
@@ -696,44 +696,49 @@ impl Shell {
 
     fn top_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let compact = bars::narrow_bar(window, cx);
-        let destination = if self.route().project_scope().is_some() {
+        let in_project = self.route().project_scope().is_some();
+        let destination = if in_project {
             Route::Projects
         } else if self.audience == Audience::Members {
             Route::Dashboard
         } else {
             Route::Home
         };
-        let name = destination.title();
-        let rocket = bars::frame_button(
-            "rocket",
-            name.into(),
+        let name = if in_project {
+            text::frame::ALL_PROJECTS
+        } else {
+            destination.title()
+        };
+        let (tone, status) = self.connection_mark(cx);
+        let shows_status = self.route().project_scope().is_some() && tone != Tone::Active;
+        let rocket = bars::rocket_button(
+            name,
+            shows_status.then_some((tone, status)),
             &self.rocket,
+            window,
             cx.listener(move |shell, _, window, cx| shell.go_to(destination, window, cx)),
             cx,
-        )
-        .w(kit::points(32.))
-        .justify_center()
-        .child(bars::rail_icon("rocket-icon", Symbol::Rocket, cx));
-        let back = kit::icon_button_sized(
+        );
+        let back = bars::history_button(
             "back",
-            Icon::ChevronLeft,
-            text::BACK,
+            (Icon::ChevronLeft, text::BACK),
             self.history.can_go_back(),
             &self.back,
-            true,
+            window,
             cx.listener(|shell, _, window, cx| shell.go_back(window, cx)),
+            cx,
         );
-        let forward = kit::icon_button_sized(
+        let forward = bars::history_button(
             "forward",
-            Icon::ChevronRight,
-            text::FORWARD,
+            (Icon::ChevronRight, text::FORWARD),
             self.history.can_go_forward(),
             &self.forward,
-            true,
+            window,
             cx.listener(|shell, _, window, cx| shell.go_forward(window, cx)),
+            cx,
         );
         let project = self.route().project_scope().map(|(organisation, project)| {
-            self.project_button(organisation, project, cx)
+            self.project_button(organisation, project, window, cx)
                 .into_any_element()
         });
         let find = bars::find_button(
@@ -748,7 +753,7 @@ impl Shell {
         );
 
         bars::top_bar(
-            bars::reveal_control(rocket).into_any_element(),
+            rocket.into_any_element(),
             project,
             vec![back.into_any_element(), forward.into_any_element()],
             bars::reveal_control(find).into_any_element(),
@@ -762,6 +767,7 @@ impl Shell {
         let content = self.content(route, window, cx);
         let service_logs = self.screens.showing_service_logs(route, cx);
         let low = kit::is_low(window, cx);
+        let in_project = route.project_scope().is_some();
         // A canvas reaches the edges and moves by itself. The form keeps its
         // buttons in sight below what moves. The map and the panel beside it
         // each scroll by themselves.
@@ -770,17 +776,13 @@ impl Shell {
                 route,
                 Route::ProjectCanvas(..) | Route::NewService(..) | Route::Nodes | Route::Node(_)
             );
-        let bars = div()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .gap_2()
-            .px(kit::points(24.))
-            .pt(kit::points(16.))
-            .child(bars::heading(
+        let is_canvas = matches!(route, Route::ProjectCanvas(..));
+        let compact_heading = low && service_logs;
+        let heading = (!is_canvas).then(|| {
+            bars::screen_heading(
                 self.title(cx),
                 self.screens.place(route, cx),
-                if service_logs || matches!(route, Route::ProjectCanvas(..)) {
+                if service_logs {
                     (None, None)
                 } else {
                     (
@@ -788,10 +790,11 @@ impl Shell {
                         self.screens.main_action(route, cx),
                     )
                 },
-            ))
-            .children(self.tabs(window, cx));
-        let is_canvas = matches!(route, Route::ProjectCanvas(..));
-        let heading = (!is_canvas && !service_logs).then_some(bars);
+                (!compact_heading).then(|| self.tabs(window, cx)).flatten(),
+                in_project,
+                compact_heading,
+            )
+        });
         let session = self.session.read(cx);
         let keeps_canvas = session.state().me().is_some() || session.is_reconnecting();
         let below = (is_canvas && !service_logs && keeps_canvas)
@@ -811,7 +814,7 @@ impl Shell {
             // No bar stays in its place. A screen that scrolls by itself keeps
             // most of the window, which the keyboard brings into view.
             let around = around.child(match route {
-                _ if scrolls => div().p_6().child(content),
+                _ if scrolls => bars::screen_inset(content, in_project),
                 Route::NewService(..) => div().child(content),
                 _ => div().h(window.viewport_size().height * 0.75).child(content),
             });
@@ -824,7 +827,10 @@ impl Shell {
         } else {
             let around = around.flex_1().min_h_0().map(|this| {
                 if scrolls {
-                    this.child(kit::scrolling(place, div().p_6().child(content)))
+                    this.child(kit::scrolling(
+                        place,
+                        bars::screen_inset(content, in_project),
+                    ))
                 } else {
                     this.child(content)
                 }
@@ -929,7 +935,7 @@ impl Render for Shell {
             })
             .on_action(cx.listener(|shell, _: &FindOrDo, window, cx| shell.open_find(window, cx)))
             .child(surround)
-            .children(self.frame_menu.as_ref().map(kit::menu::Menu::render))
+            .children(self.frame_menu.clone())
     }
 }
 

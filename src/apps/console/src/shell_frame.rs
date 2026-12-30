@@ -1,14 +1,10 @@
 //! Menus in the window surround.
 
-use gpui_kit::{
-    div, App, ClickEvent, Context, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
-    TestSupportExt as _, Window,
-};
+use gpui_kit::{AnyElement, App, Bounds, Context, FocusHandle, IntoElement, Pixels, Window};
 
 use super::{bars, kit, LiveState, ProjectChoice, Route, Shell, State};
 use crate::{
-    kit::menu::{Menu, MenuEntry},
+    kit::menu::{FrameEntry, FrameMenu},
     model::text::{self, frame},
 };
 
@@ -18,13 +14,20 @@ impl Shell {
         narrow: bool,
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> AnyElement {
         let session = self.session.read(cx);
-        let title = session.title();
-        let title = if title.is_empty() {
+        let full = session.title();
+        let local = full == crate::model::session::THIS_COMPUTER
+            || session
+                .profiles()
+                .iter()
+                .any(|row| row.current && row.this_computer);
+        let title = if local {
+            frame::LOCAL
+        } else if full.is_empty() {
             frame::CLUSTER
         } else {
-            title
+            full
         };
         let (tone, state) = self.connection_mark(cx);
         let notice = session
@@ -32,77 +35,22 @@ impl Shell {
             .me()
             .is_none()
             .then(|| self.session_status(cx));
-        let name = SharedString::from(frame::cluster(title, state));
-        let mark = div()
-            .id("cluster-mark")
-            .test_support()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size(kit::points(16.))
-            .child(kit::mark::mark(tone, 10.));
-        let button = bars::frame_button(
-            "cluster-menu",
-            name.clone(),
+        bars::cluster_button(
+            bars::ClusterControl {
+                title,
+                full,
+                tone,
+                state,
+                notice,
+                narrow,
+                expanded: self.menu_from(&self.cluster),
+            },
             &self.cluster,
-            cx.listener(|shell, event, window, cx| shell.open_cluster(event, window, cx)),
+            window,
+            cx.listener(|shell, anchor, window, cx| shell.open_cluster(anchor, window, cx)),
             cx,
         )
-        .aria_expanded(self.menu_from(&self.cluster));
-        let button = if narrow {
-            bars::rail_tip(
-                button.size(kit::points(32.)).justify_center().child(mark),
-                name,
-                &self.cluster,
-                window,
-                cx,
-            )
-        } else {
-            button
-                .w(kit::points(192.))
-                .pl(gpui_kit::px(8. * kit::text_size::scale(cx) - 1.))
-                .pr(kit::points(7.))
-                .gap(kit::points(16.))
-                .child(mark)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_size(kit::points(13.))
-                        .child(
-                            div()
-                                .truncate()
-                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                .child(title.to_owned()),
-                        )
-                        .child(
-                            div()
-                                .id(if notice.is_some() {
-                                    "session"
-                                } else {
-                                    "cluster-state"
-                                })
-                                .test_support()
-                                .role(Role::Label)
-                                .aria_label(notice.unwrap_or_else(|| state.into()))
-                                .truncate()
-                                .text_size(kit::points(11.))
-                                .child(state),
-                        ),
-                )
-                .child(bars::frame_icon(kit::Icon::ChevronDown, 14., cx))
-        };
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .h(kit::points(48.))
-            .relative()
-            .children((!narrow).then(|| bars::bar_edge(cx).bottom_0()))
-            .pt(kit::points(if narrow { 16. } else { 0. }))
-            .pl(kit::points(8.))
-            .child(bars::reveal_control(button))
+        .into_any_element()
     }
 
     pub(super) fn person_button(
@@ -110,67 +58,34 @@ impl Shell {
         narrow: bool,
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let me = self.session.read(cx).state().me();
-        let (name, mark) = match me {
-            Some(me) => {
-                let name = &me.account.display_name;
-                (
-                    name.as_str(),
-                    bars::initials(initials(name), cx).into_any_element(),
-                )
-            }
-            None => (
-                frame::ACCOUNT,
-                bars::rail_icon("initials", kit::Symbol::Account, cx).into_any_element(),
-            ),
-        };
-        let label = SharedString::from(me.map_or_else(|| name.into(), |_| frame::account(name)));
-        let button = bars::frame_button(
-            "person-menu",
-            label.clone(),
+    ) -> AnyElement {
+        let me = self.session.read(cx).state().me().map(|me| {
+            let name = me.account.display_name.as_str();
+            (name, initials(name))
+        });
+        bars::account_button(
+            bars::AccountControl {
+                me,
+                narrow,
+                selected: self.route().area() == Route::Account.area(),
+                expanded: self.menu_from(&self.person_menu),
+                notice: self.session_status(cx),
+            },
             &self.person_menu,
-            cx.listener(|shell, event, window, cx| shell.open_person(event, window, cx)),
+            window,
+            cx.listener(|shell, anchor, window, cx| shell.open_person(anchor, window, cx)),
             cx,
         )
-        .aria_expanded(self.menu_from(&self.person_menu))
-        .aria_description(self.session_status(cx));
-        let button = if narrow {
-            bars::rail_tip(
-                button.size(kit::points(32.)).justify_center().child(mark),
-                label,
-                &self.person_menu,
-                window,
-                cx,
-            )
-        } else {
-            let leading = if me.is_some() { 4. } else { 8. };
-            let gap = if me.is_some() { 12. } else { 16. };
-            button
-                .w(kit::points(192.))
-                .pl(gpui_kit::px(leading * kit::text_size::scale(cx) - 1.))
-                .pr(kit::points(7.))
-                .gap(kit::points(gap))
-                .child(mark)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(kit::points(13.))
-                        .child(name.to_owned()),
-                )
-                .child(bars::frame_icon(kit::Icon::Ellipsis, 16., cx))
-        };
-        bars::reveal_control(button)
+        .into_any_element()
     }
 
     pub(super) fn project_button(
         &self,
         organisation: super::Id,
         project: super::Id,
+        window: &Window,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> AnyElement {
         let route = Route::ProjectCanvas(organisation, project);
         // A list can still know the old name after this project denied access.
         let name = match self.route() {
@@ -184,68 +99,77 @@ impl Shell {
         }
         .unwrap_or_else(|| route.title().to_owned());
         let is_canvas = matches!(self.route(), Route::ProjectCanvas(..));
-        let button = bars::frame_button(
-            "project-menu",
-            frame::project(&name).into(),
+        bars::project_button(
+            name,
+            is_canvas,
+            self.menu_from(&self.project_menu),
             &self.project_menu,
-            cx.listener(move |shell, event, window, cx| {
-                shell.open_project(organisation, project, event, window, cx)
+            window,
+            cx.listener(move |shell, anchor, window, cx| {
+                shell.open_project(organisation, project, anchor, window, cx)
             }),
             cx,
         )
-        .aria_expanded(self.menu_from(&self.project_menu))
-        .flex_shrink(1.)
-        .min_w_0()
-        .gap_2()
-        .ml(gpui_kit::px(-1.))
-        .text_size(kit::points(14.))
-        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-        .child(
-            div()
-                .id("project-name")
-                .test_support()
-                .truncate()
-                .child(if is_canvas {
-                    div()
-                        .id("screen-title")
-                        .test_support()
-                        .role(Role::Heading)
-                        .aria_level(1)
-                        .aria_label(name.clone())
-                        .truncate()
-                        .child(name)
-                        .into_any_element()
-                } else {
-                    div().child(name).into_any_element()
-                }),
-        )
-        .child(bars::frame_icon(kit::Icon::ChevronDown, 14., cx));
-        bars::reveal_control(button)
+        .into_any_element()
     }
 
     fn menu_from(&self, focus: &FocusHandle) -> bool {
         self.frame_menu_from.as_ref() == Some(focus) && self.frame_menu.is_some()
     }
 
-    fn open_cluster(&mut self, event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_cluster(
+        &mut self,
+        button: &Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.menu_refresh = None;
+        self.show_cluster(*button, window, cx);
+        let button = *button;
+        self.menu_refresh =
+            Some(
+                cx.observe_in(&self.session, window, move |shell, _, window, cx| {
+                    if shell.menu_from(&shell.cluster) {
+                        shell.show_cluster(button, window, cx);
+                    }
+                }),
+            );
+    }
+
+    fn show_cluster(
+        &mut self,
+        button: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let session = self.session.read(cx);
         let busy = session.attempt().is_sending() || session.is_reconnecting();
         let (entries, choices): (Vec<_>, Vec<_>) = session
             .profiles()
             .iter()
             .map(|row| {
-                let name = row
-                    .current
-                    .then_some(session.state().me())
-                    .flatten()
-                    .map(|me| me.account.display_name.as_str());
-                let label = frame::profile(row.title(), text::profile_state(row), name);
-                let reason = if row.current {
-                    Some(text::IN_USE)
+                let status = if row.current {
+                    self.connection_mark(cx).1
+                } else if row.signed_in {
+                    frame::SAVED_SIGN_IN
                 } else {
-                    busy.then_some(frame::WAIT)
+                    frame::SIGNED_OUT
                 };
-                (entry(label, reason), Choice::Connection(row.name.clone()))
+                let title = if row.this_computer {
+                    frame::LOCAL
+                } else {
+                    row.title()
+                };
+                let detail = (title != row.title()).then(|| row.title().to_owned());
+                (
+                    FrameEntry {
+                        title: title.into(),
+                        status: Some(status),
+                        detail,
+                        unavailable: row.current || busy,
+                    },
+                    Choice::Connection(row.name.clone()),
+                )
             })
             .unzip();
         let mut actions = Vec::new();
@@ -265,13 +189,19 @@ impl Shell {
             self.cluster.clone(),
             vec![entries, action_entries],
             choices.into_iter().chain(action_choices).collect(),
-            event.position(),
+            button,
             window,
             cx,
         );
     }
 
-    fn open_person(&mut self, event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_person(
+        &mut self,
+        button: &Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.menu_refresh = None;
         let session = self.session.read(cx);
         let mut choices = vec![
             (entry(frame::ACCOUNT, None), Choice::Route(Route::Account)),
@@ -300,7 +230,7 @@ impl Shell {
             self.person_menu.clone(),
             vec![entries],
             choices,
-            event.position(),
+            *button,
             window,
             cx,
         );
@@ -310,7 +240,7 @@ impl Shell {
         &mut self,
         organisation: super::Id,
         project: super::Id,
-        event: &ClickEvent,
+        button: &Bounds<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -318,16 +248,22 @@ impl Shell {
         choice.update(cx, |choice, cx| {
             choice.choose_organisation(organisation, cx)
         });
-        let at = event.position();
+        self.menu_refresh = None;
+        let at = *button;
         self.show_projects(organisation, project, at, window, cx);
         if matches!(Self::project_read(&choice, cx), Some(LiveState::Loading)) {
-            self.project_choices = Some(cx.observe_in(
+            let epoch = self.session.read(cx).epoch();
+            self.menu_refresh = Some(cx.observe_in(
                 &choice,
                 window,
                 move |shell, choice, window, cx| {
-                    if !shell.menu_from(&shell.project_menu) {
-                        shell.project_choices = None;
+                    if !shell.menu_from(&shell.project_menu)
+                        || shell.session.read(cx).epoch() != epoch
+                        || choice.read(cx).organisation() != Some(organisation)
+                    {
+                        shell.menu_refresh = None;
                     } else if !matches!(Self::project_read(&choice, cx), Some(LiveState::Loading)) {
+                        shell.menu_refresh = None;
                         shell.show_projects(organisation, project, at, window, cx);
                     }
                 },
@@ -346,7 +282,7 @@ impl Shell {
         &mut self,
         organisation: super::Id,
         project: super::Id,
-        at: gpui_kit::Point<gpui_kit::Pixels>,
+        at: Bounds<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -416,9 +352,9 @@ impl Shell {
         &mut self,
         label: &'static str,
         restore: FocusHandle,
-        sections: Vec<Vec<MenuEntry>>,
+        sections: Vec<Vec<FrameEntry>>,
         choices: Vec<Choice>,
-        mut at: gpui_kit::Point<gpui_kit::Pixels>,
+        at: Bounds<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -426,29 +362,37 @@ impl Shell {
             return;
         }
         let restore_on_choose = restore.clone();
-        self.project_choices = None;
-        at.y += gpui_kit::px(4.);
+        let shell = cx.weak_entity();
+        let close_shell = shell.clone();
+        let above = restore == self.person_menu;
+        let pinned = restore == self.project_menu;
         self.frame_menu_from = Some(restore.clone());
-        self.frame_menu = Some(Menu::open(
+        self.frame_menu = Some(FrameMenu::open(
             label,
             sections,
+            pinned,
             at,
-            move |shell, index, window, cx| {
-                shell.frame_menu = None;
-                shell.project_choices = None;
-                window.focus(&restore_on_choose, cx);
-                if let Some(choice) = choices.get(index) {
-                    shell.frame_choice(choice, window, cx);
-                }
-                cx.notify();
-            },
-            move |shell, window, cx| {
-                if shell.frame_menu.take().is_some() {
-                    shell.project_choices = None;
-                    window.focus(&restore, cx);
+            above,
+            std::rc::Rc::new(move |index, window, cx| {
+                let _ = shell.update(cx, |shell, cx| {
+                    shell.frame_menu = None;
+                    shell.menu_refresh = None;
+                    window.focus(&restore_on_choose, cx);
+                    if let Some(choice) = choices.get(index) {
+                        shell.frame_choice(choice, window, cx);
+                    }
                     cx.notify();
-                }
-            },
+                });
+            }),
+            std::rc::Rc::new(move |window, cx| {
+                let _ = close_shell.update(cx, |shell, cx| {
+                    if shell.frame_menu.take().is_some() {
+                        shell.menu_refresh = None;
+                        window.focus(&restore, cx);
+                        cx.notify();
+                    }
+                });
+            }),
             window,
             cx,
         ));
@@ -507,11 +451,12 @@ enum Choice {
     Unavailable,
 }
 
-fn entry(label: impl Into<String>, unavailable: Option<&str>) -> MenuEntry {
-    MenuEntry {
-        label: label.into(),
-        unavailable: unavailable.map(str::to_owned),
-        danger: false,
+fn entry(label: impl Into<String>, unavailable: Option<&'static str>) -> FrameEntry {
+    FrameEntry {
+        title: label.into(),
+        status: unavailable.filter(|reason| !reason.is_empty()),
+        detail: None,
+        unavailable: unavailable.is_some(),
     }
 }
 

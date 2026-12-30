@@ -11,10 +11,10 @@ use gpui_kit::{
         menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
         ActiveTheme as _, Disableable as _, IconName, Sizable as _,
     },
-    deferred, div, px, Anchor, App, Context, DismissEvent, ElementId, Entity, FocusHandle,
-    Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _,
-    Window,
+    deferred, div, px, Anchor, App, AppContext as _, Context, DismissEvent, ElementId, Entity,
+    FocusHandle, Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
+    Point, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
+    TestSupportExt as _, Window,
 };
 
 use super::OnSelect;
@@ -123,6 +123,274 @@ fn item(entry: MenuEntry) -> PopupMenuItem {
     })
     .accessibility_label(name)
     .disabled(true)
+}
+
+/// A row in the frame menus. A connection has a title and an independent
+/// status, so neither the menu nor assistive technology repeats the state.
+pub struct FrameEntry {
+    pub title: String,
+    pub status: Option<&'static str>,
+    pub detail: Option<String>,
+    pub unavailable: bool,
+}
+
+impl FrameEntry {
+    fn label(&self) -> String {
+        let mut label = self.title.clone();
+        if let Some(status) = self.status {
+            label.push_str(", ");
+            label.push_str(status);
+        }
+        if let Some(detail) = &self.detail {
+            label.push_str(", ");
+            label.push_str(detail);
+        }
+        label
+    }
+}
+
+type MenuAction = Rc<dyn Fn(&mut Window, &mut App)>;
+type ChooseRow = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+
+/// A menu fixed to the control that opened it. The project list can move
+/// independently of its footer.
+pub struct FrameMenu {
+    name: &'static str,
+    rows: Vec<FrameEntry>,
+    breaks: Vec<usize>,
+    pinned: Option<usize>,
+    button: gpui_kit::Bounds<Pixels>,
+    above: bool,
+    focus: FocusHandle,
+    scroll: gpui_kit::ScrollHandle,
+    selected: Option<usize>,
+    choose: ChooseRow,
+    close: MenuAction,
+}
+
+impl FrameMenu {
+    #[allow(clippy::too_many_arguments)]
+    pub fn open(
+        name: &'static str,
+        sections: Vec<Vec<FrameEntry>>,
+        pinned: bool,
+        button: gpui_kit::Bounds<Pixels>,
+        above: bool,
+        choose: ChooseRow,
+        close: MenuAction,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Entity<Self> {
+        let mut rows = Vec::new();
+        let mut breaks = Vec::new();
+        for section in sections.into_iter().filter(|section| !section.is_empty()) {
+            if !rows.is_empty() {
+                breaks.push(rows.len());
+            }
+            rows.extend(section);
+        }
+        let menu = cx.new(|cx| Self {
+            name,
+            pinned: pinned.then(|| rows.len().saturating_sub(1)),
+            rows,
+            breaks,
+            button,
+            above,
+            focus: cx.focus_handle(),
+            scroll: gpui_kit::ScrollHandle::new(),
+            selected: None,
+            choose,
+            close,
+        });
+        let focus = menu.read(cx).focus.clone();
+        window.focus(&focus, cx);
+        menu
+    }
+
+    fn key(&mut self, event: &gpui_kit::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let key = event.keystroke.key.as_str();
+        let mut choices = (0..self.rows.len()).filter(|&i| !self.rows[i].unavailable);
+        let selected = match key {
+            "up" => choices.rfind(|&i| self.selected.is_none_or(|selected| i < selected)),
+            "down" => choices.find(|&i| self.selected.is_none_or(|selected| i > selected)),
+            "home" => choices.next(),
+            "end" => choices.next_back(),
+            "enter" | "space" => {
+                if let Some(selected) = self.selected {
+                    (self.choose)(selected, window, cx);
+                }
+                None
+            }
+            "escape" | "tab" => {
+                (self.close)(window, cx);
+                None
+            }
+            _ => return,
+        };
+        cx.stop_propagation();
+        if let Some(selected) = selected {
+            self.selected = Some(selected);
+            if Some(selected) != self.pinned {
+                self.scroll.scroll_to_item(selected);
+            }
+            cx.notify();
+        }
+    }
+
+    fn row(&self, index: usize, cx: &App) -> impl IntoElement {
+        use gpui_kit::{base::A11yDisabledExt as _, prelude::FluentBuilder as _};
+        let row = &self.rows[index];
+        let name = row.label();
+        let choose = self.choose.clone();
+        let selected = self.selected == Some(index);
+        let (ink, quiet) = (cx.theme().popover_foreground, cx.theme().muted_foreground);
+        let palette = super::palette(cx);
+        div()
+            .id(("frame-menu-item", index))
+            .test_support()
+            .role(Role::MenuItem)
+            .aria_label(name.clone())
+            .aria_selected(selected)
+            .when(selected, |row| {
+                row.aria_active_descendant()
+                    .bg(super::look::hsla(palette.selected))
+            })
+            .flex()
+            .flex_none()
+            .flex_col()
+            .justify_center()
+            .min_h(super::points(32.))
+            .px(super::points(8.))
+            .py(super::points(4.))
+            .rounded(px(5.))
+            .when(self.breaks.contains(&index), |row| {
+                row.relative().child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .top_0()
+                        .h(px(1.))
+                        .bg(super::look::hsla(palette.edge)),
+                )
+            })
+            .text_size(super::points(13.))
+            .text_color(if row.status.is_some() || !row.unavailable {
+                ink
+            } else {
+                quiet
+            })
+            .child(div().truncate().child(row.title.clone()))
+            .children(row.status.map(|state| {
+                div()
+                    .id("profile-state")
+                    .test_support()
+                    .truncate()
+                    .text_size(super::points(11.))
+                    .text_color(quiet)
+                    .child(state)
+            }))
+            .tooltip(move |window, cx| {
+                gpui_kit::component::tooltip::Tooltip::new(name.clone()).build(window, cx)
+            })
+            .when(!row.unavailable, |row| {
+                row.cursor_pointer()
+                    .hover(|style| style.bg(super::look::hsla(palette.hover)))
+                    .on_click(move |_, window, cx| choose(index, window, cx))
+            })
+            .a11y_disabled(row.unavailable)
+    }
+}
+
+/// A short list whose caller can reveal a particular row using its scroll handle.
+pub(super) fn scroll_rows(
+    list: gpui_kit::base::ObservedElement<gpui_kit::Stateful<gpui_kit::Div>>,
+    height: Pixels,
+    scroll: &gpui_kit::ScrollHandle,
+) -> impl IntoElement {
+    div()
+        .relative()
+        .flex()
+        .flex_col()
+        .min_h_0()
+        .max_h(height)
+        .child(
+            list.flex()
+                .flex_col()
+                .min_h_0()
+                .max_h(height)
+                .track_scroll(scroll)
+                .overflow_y_scroll(),
+        )
+        .child(super::scrollbar("row-scrollbar", scroll))
+}
+
+impl gpui_kit::Render for FrameMenu {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use gpui_kit::prelude::FluentBuilder as _;
+        let viewport = window.viewport_size();
+        let gap = super::points(4.).to_pixels(window.rem_size());
+        let y = if self.above {
+            self.button.top() - gap
+        } else {
+            self.button.bottom() + gap
+        };
+        let available = if self.above { y } else { viewport.height - y };
+        let list_end = self.pinned.unwrap_or(self.rows.len());
+        let footer = if self.pinned.is_some() {
+            super::points(32.).to_pixels(window.rem_size())
+        } else {
+            px(0.)
+        };
+        let list_height = (available - footer - 2. * gap - px(2.)).max(px(0.));
+        let surface = div()
+            .id("popup-menu")
+            .test_support()
+            .role(Role::Menu)
+            .aria_label(self.name)
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::key))
+            .on_mouse_down_out({
+                let close = self.close.clone();
+                move |_, window, cx| close(window, cx)
+            })
+            .occlude()
+            .flex()
+            .flex_col()
+            .min_h_0()
+            .w(super::points(248.)
+                .to_pixels(window.rem_size())
+                .min(viewport.width - self.button.left() - gap))
+            .max_h(available)
+            .p(gap)
+            .rounded(px(8.))
+            .shadow_md()
+            .border_1()
+            .border_color(super::look::hsla(super::palette(cx).edge))
+            .bg(cx.theme().popover)
+            .when(list_end != 0, |menu| {
+                menu.child(scroll_rows(
+                    div()
+                        .id("frame-menu-list")
+                        .test_support()
+                        .children((0..list_end).map(|index| self.row(index, cx))),
+                    list_height,
+                    &self.scroll,
+                ))
+            })
+            .children(self.pinned.map(|index| self.row(index, cx)));
+        deferred(
+            anchored()
+                .anchor(if self.above {
+                    Anchor::BottomLeft
+                } else {
+                    Anchor::TopLeft
+                })
+                .position(gpui_kit::point(self.button.left(), y))
+                .child(surface),
+        )
+        .with_priority(1)
+    }
 }
 
 /// Three dots that open a menu of what is seldom done, such as removing.

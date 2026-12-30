@@ -20,7 +20,7 @@ use canaveral_sdk::{
         InstallationDiagnostics, JoinMaterial, JoinToken, Node, NodeDefaults, NodeUsage,
         Organisation, OrganisationListItem, OrganisationMember, PlacementExplanation, Project,
         ProjectKey, ProjectMember, ProjectRoleChange, RouteResource, SecretResource,
-        ServiceMetrics, ServiceResource, SetupAudit, VmResource, VolumeResource,
+        ServiceMetrics, ServiceResource, SetupAudit, ShownApps, VmResource, VolumeResource,
     },
     Call, CanaveralClient, Error, ErrorCode, ExplainPlacementBucket, ExplainPlacementOptions,
     GetServiceMetricsOptions, GetServiceOptions, GetServiceOutput, InvalidResponseError,
@@ -159,6 +159,7 @@ pub struct Live<T> {
     suspected: Option<u64>,
     /// The wait after a read that succeeded.
     every: Duration,
+    once: bool,
     sight: Option<Sight>,
     _session: Subscription,
 }
@@ -184,6 +185,7 @@ impl<T: Send + 'static> Live<T> {
             always_there: false,
             suspected: None,
             every: REFRESH_INTERVAL,
+            once: false,
             sight: None,
             _session: observing,
         };
@@ -347,7 +349,7 @@ impl<T: Send + 'static> Live<T> {
                     this.session
                         .update(cx, |session, cx| session.suspect(error, listed, cx))
                 });
-                let delay = this.refresh.next(&answer);
+                let delay = (!this.once).then(|| this.refresh.next(&answer)).flatten();
                 if let Some(sight) = &mut this.sight {
                     sight.seen = false;
                 }
@@ -649,7 +651,7 @@ impl Decode for Value {
 }
 
 /// A generated type that a [`Live`] reads.
-trait Decode: Sized {
+pub(crate) trait Decode: Sized {
     fn decode(value: Value) -> Option<Self>;
 }
 
@@ -664,6 +666,8 @@ macro_rules! decode {
 }
 
 decode!(
+    OrganisationListItem,
+    Node,
     OrganisationMember,
     SetupAudit,
     Project,
@@ -755,6 +759,112 @@ fn list<T: Decode + Send + 'static, R: 'static>(
             cx,
         )
     })
+}
+
+/// A short-lived search owns its reads and has its own request budget.
+pub(crate) struct FindReads(Arc<tokio::sync::Semaphore>);
+
+impl Default for FindReads {
+    fn default() -> Self {
+        Self(Arc::new(tokio::sync::Semaphore::new(8)))
+    }
+}
+
+impl FindReads {
+    pub fn list<T: Decode + Send + 'static, R: 'static>(
+        &self,
+        page: impl Fn(&CanaveralClient, ListOptions) -> Call<R> + Send + Sync + 'static,
+        cx: &mut App,
+    ) -> Entity<Live<Vec<T>>> {
+        let page = Arc::new(page);
+        self.read(
+            move |client| {
+                let client = client.clone();
+                let page = page.clone();
+                Box::pin(async move {
+                    let collected = collect_pages(move |cursor| {
+                        page(
+                            &client,
+                            ListOptions {
+                                cursor,
+                                limit: None,
+                            },
+                        )
+                    })
+                    .await?;
+                    collected
+                        .items
+                        .into_iter()
+                        .map(|item| decode::<T>(item).ok_or_else(|| invalid(200)))
+                        .collect()
+                })
+            },
+            cx,
+        )
+    }
+
+    pub fn apps(
+        &self,
+        organisation: Id,
+        project: Id,
+        cx: &mut App,
+    ) -> Entity<Live<Vec<ShownApps>>> {
+        self.read(
+            move |client| {
+                let call = client.list_shown_apps(organisation, project);
+                Box::pin(async move {
+                    match call.await {
+                        Ok(answer) => serde_json::from_value::<ShownApps>(answer.data)
+                            .map(|apps| vec![apps])
+                            .map_err(|_| invalid(200)),
+                        Err(error)
+                            if matches!(
+                                error.code(),
+                                Some(ErrorCode::Forbidden | ErrorCode::NotFound)
+                            ) =>
+                        {
+                            Ok(Vec::new())
+                        }
+                        Err(error) => Err(error),
+                    }
+                })
+            },
+            cx,
+        )
+    }
+
+    fn read<T: Send + 'static>(
+        &self,
+        read: impl Fn(&CanaveralClient) -> Answer<Vec<T>> + Send + Sync + 'static,
+        cx: &mut App,
+    ) -> Entity<Live<Vec<T>>> {
+        let permits = self.0.clone();
+        let read = Arc::new(read);
+        let limited: Read<Vec<T>> = Arc::new(move |client| {
+            let client = client.clone();
+            let permits = permits.clone();
+            let read = read.clone();
+            Box::pin(async move {
+                let _permit = permits
+                    .acquire()
+                    .await
+                    .expect("Find never closes its semaphore");
+                read(&client).await
+            })
+        });
+        cx.new(|cx| {
+            let mut live = Live::new(limited, Vec::is_empty, cx);
+            live.once = true;
+            live
+        })
+    }
+
+    pub fn projects(&self, organisation: Id, cx: &mut App) -> Entity<Live<Vec<Project>>> {
+        self.list(
+            move |client, page| client.list_projects(organisation, page),
+            cx,
+        )
+    }
 }
 
 /// One thing of type `T`, read with `call`.

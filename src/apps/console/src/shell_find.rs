@@ -3,18 +3,19 @@
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc, time::Duration};
 
 use canaveral_sdk::types::{
-    DatabaseResource, Id, Node, OrganisationListItem, Project, VmResource, VolumeResource,
+    DatabaseResource, Id, Node, OrganisationListItem, Project, ShownApps, VmResource,
+    VolumeResource,
 };
 use gpui_kit::{
-    div, px, AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _,
-    Render, ScrollHandle, Styled as _, Subscription, Task, WeakEntity, Window,
+    AnyElement, App, AppContext as _, Context, Entity, IntoElement, Render, ScrollHandle,
+    Subscription, Task, WeakEntity, Window,
 };
 
 use super::{api, apps, kit, step_text, Audience, Live, LiveState, Route, Shell, State};
 use crate::{
+    api::live::FindReads,
     kit::search::{SearchField, SearchKey},
     model::{
-        apps::ProjectApps,
         databases::ServiceName,
         find::Query,
         text::{self, frame as words},
@@ -22,6 +23,7 @@ use crate::{
     project_canvas::map::Thing,
 };
 
+const CACHE_AGE: Duration = Duration::from_secs(60);
 const QUIET: Duration = Duration::from_millis(240);
 
 impl Shell {
@@ -30,11 +32,20 @@ impl Shell {
             return;
         }
         if self.frame_menu.take().is_some() {
-            self.project_choices = None;
+            self.menu_refresh = None;
             window.focus(&self.find_button, cx);
         }
+        let now = cx.background_executor().now();
         let shell = cx.weak_entity();
-        let find = cx.new(|cx| Find::new(shell, self.audience, window, cx));
+        let cached = self.find_cache.as_ref().and_then(|(started, cache)| {
+            (now.duration_since(*started) < CACHE_AGE).then(|| cache.clone())
+        });
+        let index = cached.unwrap_or_else(|| {
+            let index = cx.new(|cx| SearchIndex::new(shell.clone(), self.audience, cx));
+            self.find_cache = Some((now, index.clone()));
+            index
+        });
+        let find = cx.new(|cx| Find::new(shell, index, window, cx));
         kit::open_dialog(words::FIND, find.into(), true, window, cx);
         cx.notify();
     }
@@ -74,7 +85,7 @@ impl Shell {
                     ));
                 }
             }
-            Target::App(url) => {
+            Target::App(_, url) => {
                 if let Some(url) = url {
                     cx.open_url(&url);
                 } else {
@@ -92,7 +103,7 @@ impl Shell {
 enum Target {
     Route(Route),
     Volume(Id, Id, Id),
-    App(Option<String>),
+    App(Id, Option<String>),
     Text(bool),
     UsualText,
     SignOut,
@@ -103,6 +114,35 @@ struct ResultRow {
     name: String,
     detail: String,
     target: Target,
+}
+
+type ResultGroups = [(&'static str, Vec<ResultRow>); 2];
+
+impl Target {
+    fn same(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::App(id, _), Self::App(other, _)) => id == other,
+            _ => self == other,
+        }
+    }
+
+    fn kind(&self) -> (&'static str, kit::Symbol) {
+        use crate::model::look::Kind;
+        match self {
+            Self::Route(Route::ProjectCanvas(..)) => (words::PROJECT, kit::Symbol::Projects),
+            Self::Route(Route::Service(..)) => {
+                (Kind::Service.word(), kit::Symbol::Kind(Kind::Service))
+            }
+            Self::Route(Route::Database(..)) => {
+                (Kind::Database.word(), kit::Symbol::Kind(Kind::Database))
+            }
+            Self::Route(Route::Vm(..)) => (Kind::Vm.word(), kit::Symbol::Kind(Kind::Vm)),
+            Self::Route(Route::Node(..)) => (words::MACHINE, kit::Symbol::Cluster),
+            Self::Volume(..) => (Kind::Volume.word(), kit::Symbol::Kind(Kind::Volume)),
+            Self::App(..) => (words::APP, kit::Symbol::Apps),
+            _ => (words::ACTION, kit::Symbol::Settings),
+        }
+    }
 }
 
 impl ResultRow {
@@ -124,7 +164,7 @@ struct Read<T: 'static> {
 }
 
 impl<T: Clone + Send + 'static> Read<T> {
-    fn new(live: Entity<Live<Vec<T>>>, cx: &mut Context<Find>) -> Self {
+    fn new(live: Entity<Live<Vec<T>>>, cx: &mut Context<SearchIndex>) -> Self {
         let known = Rc::new(RefCell::new(None));
         let latest = known.clone();
         let subscription = cx.observe(&live, move |find, live, cx| {
@@ -183,12 +223,41 @@ struct Workloads {
 }
 
 impl Workloads {
-    fn read(organisation: Id, project: Id, cx: &mut Context<Find>) -> Self {
+    fn read(
+        reads: &FindReads,
+        organisation: Id,
+        project: Id,
+        cx: &mut Context<SearchIndex>,
+    ) -> Self {
         Self {
-            services: Read::new(api::live::services(organisation, project, cx), cx),
-            databases: Read::new(api::live::databases(organisation, project, cx), cx),
-            volumes: Read::new(api::live::volumes(organisation, project, cx), cx),
-            vms: Read::new(api::live::vms(organisation, project, cx), cx),
+            services: Read::new(
+                reads.list(
+                    move |client, page| client.list_services(organisation, project, page),
+                    cx,
+                ),
+                cx,
+            ),
+            databases: Read::new(
+                reads.list(
+                    move |client, page| client.list_databases(organisation, project, page),
+                    cx,
+                ),
+                cx,
+            ),
+            volumes: Read::new(
+                reads.list(
+                    move |client, page| client.list_volumes(organisation, project, page),
+                    cx,
+                ),
+                cx,
+            ),
+            vms: Read::new(
+                reads.list(
+                    move |client, page| client.list_vms(organisation, project, page),
+                    cx,
+                ),
+                cx,
+            ),
         }
     }
 
@@ -225,43 +294,42 @@ impl Workloads {
 }
 
 struct Directory {
-    organisations: Option<Read<OrganisationListItem>>,
+    reads: FindReads,
+    organisations: Read<OrganisationListItem>,
+    can_manage: bool,
     projects: BTreeMap<Id, Read<Project>>,
     workloads: BTreeMap<(Id, Id), Workloads>,
     nodes: Option<Read<Node>>,
-    apps: Read<ProjectApps>,
+    apps: BTreeMap<(Id, Id), Read<ShownApps>>,
 }
 
 impl Directory {
-    fn read(audience: Audience, cx: &mut Context<Find>) -> Self {
+    fn read(audience: Audience, cx: &mut Context<SearchIndex>) -> Self {
+        let reads = FindReads::default();
         Self {
-            organisations: (audience != Audience::Members)
-                .then(|| Read::new(api::live::organisations(cx), cx)),
+            organisations: Read::new(
+                reads.list(|client, page| client.list_organisations(page), cx),
+                cx,
+            ),
+            can_manage: audience != Audience::Members,
             projects: BTreeMap::new(),
             workloads: BTreeMap::new(),
-            nodes: (audience == Audience::Operators).then(|| Read::new(api::live::nodes(cx), cx)),
-            apps: Read::new(api::shown_apps(cx), cx),
+            nodes: (audience == Audience::Operators)
+                .then(|| Read::new(reads.list(|client, page| client.list_nodes(page), cx), cx)),
+            apps: BTreeMap::new(),
+            reads,
         }
     }
 
-    fn expand(&mut self, cx: &mut Context<Find>) {
+    fn expand(&mut self, cx: &mut Context<SearchIndex>) {
         let mut progress = Progress::default();
-        let organisations: Vec<_> = self
-            .organisations
-            .iter()
-            .flat_map(|read| {
-                read.items(&mut progress, cx)
-                    .iter()
-                    .map(|item| item.id)
-                    .collect::<Vec<_>>()
-            })
-            .collect();
+        let organisations = self.organisations.items(&mut progress, cx);
         self.projects
-            .retain(|organisation, _| organisations.contains(organisation));
-        for organisation in organisations {
+            .retain(|organisation, _| organisations.iter().any(|item| item.id == *organisation));
+        for organisation in organisations.iter().map(|item| item.id) {
             self.projects
                 .entry(organisation)
-                .or_insert_with(|| Read::new(api::live::projects(organisation, cx), cx));
+                .or_insert_with(|| Read::new(self.reads.projects(organisation, cx), cx));
         }
         let projects: Vec<_> = self
             .projects
@@ -275,27 +343,33 @@ impl Directory {
             .collect();
         self.workloads
             .retain(|project, _| projects.contains(project));
+        self.apps.retain(|project, _| projects.contains(project));
         for (organisation, project) in projects {
-            self.workloads
+            if self.can_manage {
+                self.workloads
+                    .entry((organisation, project))
+                    .or_insert_with(|| Workloads::read(&self.reads, organisation, project, cx));
+            }
+            self.apps
                 .entry((organisation, project))
-                .or_insert_with(|| Workloads::read(organisation, project, cx));
+                .or_insert_with(|| Read::new(self.reads.apps(organisation, project, cx), cx));
         }
     }
 
     fn rows(&self, cx: &App) -> (Vec<ResultRow>, Progress) {
         let mut progress = Progress::default();
         let mut rows = Vec::new();
-        if let Some(read) = &self.organisations {
-            // Include the first read in the status even before there are projects.
-            read.items(&mut progress, cx);
-        }
+        // Include the first read in the status even before there are projects.
+        self.organisations.items(&mut progress, cx);
         for (&organisation, read) in &self.projects {
             for project in read.items(&mut progress, cx).iter() {
-                rows.push(ResultRow::new(
-                    &project.name,
-                    "",
-                    Target::Route(Route::ProjectCanvas(organisation, project.id)),
-                ));
+                if self.can_manage {
+                    rows.push(ResultRow::new(
+                        &project.name,
+                        "",
+                        Target::Route(Route::ProjectCanvas(organisation, project.id)),
+                    ));
+                }
                 if let Some(workloads) = self.workloads.get(&(organisation, project.id)) {
                     workloads.append(
                         (organisation, project.id),
@@ -304,6 +378,23 @@ impl Directory {
                         &mut progress,
                         cx,
                     );
+                }
+                if let Some(apps) = self.apps.get(&(organisation, project.id)) {
+                    for app in apps
+                        .items(&mut progress, cx)
+                        .iter()
+                        .flat_map(|shown| &shown.items)
+                    {
+                        let url = match apps::opening(app) {
+                            apps::Opening::Address(url) => Some(url.to_owned()),
+                            _ => None,
+                        };
+                        rows.push(ResultRow::new(
+                            &app.name,
+                            &project.name,
+                            Target::App(app.id, url),
+                        ));
+                    }
                 }
             }
         }
@@ -316,71 +407,45 @@ impl Directory {
                 ));
             }
         }
-        for project in self.apps.items(&mut progress, cx).iter() {
-            for app in &project.apps.items {
-                let url = match apps::opening(app) {
-                    apps::Opening::Address(url) => Some(url.to_owned()),
-                    _ => None,
-                };
-                rows.push(ResultRow::new(&app.name, &project.name, Target::App(url)));
-            }
-        }
         rows.sort_by(|a, b| (&a.name, &a.detail).cmp(&(&b.name, &b.detail)));
         (rows, progress)
     }
 }
 
-struct Find {
+/// Only API data survives the dialog. Its field, focus and result selection
+/// belong to a single presentation of Find.
+pub(super) struct SearchIndex {
     shell: WeakEntity<Shell>,
-    field: SearchField,
     directory: Option<Directory>,
     audience: Audience,
     account: Option<(Id, u64)>,
-    first: bool,
-    selected: Option<ResultRow>,
-    scroll: ScrollHandle,
-    said: String,
-    pause: Option<Task<()>>,
     _session: Subscription,
 }
 
-impl Find {
-    fn new(
-        shell: WeakEntity<Shell>,
-        audience: Audience,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
+impl SearchIndex {
+    fn new(shell: WeakEntity<Shell>, audience: Audience, cx: &mut Context<Self>) -> Self {
         let session = api::Session::global(cx);
-        let subscription = cx.observe(&session, |find, _, cx| find.refresh(cx));
-        let mut find = Self {
+        let subscription = cx.observe(&session, |index, _, cx| index.refresh(cx));
+        let mut index = Self {
             shell,
-            field: SearchField::new(words::FIND, words::FIND_HINT, Self::changed, window, cx),
             directory: None,
             audience,
             account: session.read(cx).confirmed_sign_in(),
-            first: true,
-            selected: None,
-            scroll: ScrollHandle::new(),
-            said: String::new(),
-            pause: None,
             _session: subscription,
         };
-        find.read(cx);
-        find
+        index.read(cx);
+        index
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let session = api::Session::global(cx);
-        let session = session.read(cx);
-        let account = session.confirmed_sign_in();
+        let account = session.read(cx).confirmed_sign_in();
         let audience = self
             .shell
             .upgrade()
             .map_or(Audience::Members, |shell| shell.read(cx).audience);
         if self.account != account || self.audience != audience {
             self.directory = None;
-            self.selected = None;
             self.account = account;
             self.audience = audience;
         }
@@ -388,20 +453,84 @@ impl Find {
     }
 
     fn read(&mut self, cx: &mut Context<Self>) {
-        if api::Session::global(cx).read(cx).epoch().is_some() {
+        if self.account.is_some() && api::Session::global(cx).read(cx).epoch().is_some() {
             let audience = self.audience;
             self.directory
                 .get_or_insert_with(|| Directory::read(audience, cx))
                 .expand(cx);
         }
-        self.announce_soon(cx);
         cx.notify();
+    }
+}
+
+struct Find {
+    shell: WeakEntity<Shell>,
+    field: SearchField,
+    index: Entity<SearchIndex>,
+    account: Option<(Id, u64)>,
+    first: bool,
+    selected: Option<Target>,
+    scroll: ScrollHandle,
+    said: String,
+    active: String,
+    pause: Option<Task<()>>,
+    _index_changed: Subscription,
+}
+
+impl Find {
+    fn new(
+        shell: WeakEntity<Shell>,
+        index: Entity<SearchIndex>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let account = index.read(cx).account;
+        let index_changed = cx.observe(&index, |find, _, cx| find.updated(cx));
+        let mut find = Self {
+            shell,
+            field: SearchField::new(words::FIND, words::FIND_HINT, Self::changed, window, cx),
+            index,
+            account,
+            first: true,
+            selected: None,
+            scroll: ScrollHandle::new(),
+            said: String::new(),
+            active: String::new(),
+            pause: None,
+            _index_changed: index_changed,
+        };
+        find.announce_soon(cx);
+        find
+    }
+
+    fn updated(&mut self, cx: &mut Context<Self>) {
+        let account = self.index.read(cx).account;
+        if self.account != account {
+            self.account = account;
+            self.changed(cx);
+        } else {
+            if let Some(selected) = &self.selected {
+                let (groups, _) = self.matches(cx);
+                let mut offset = 0;
+                for (_, rows) in groups.into_iter().filter(|(_, rows)| !rows.is_empty()) {
+                    offset += 1;
+                    if let Some(index) = rows.iter().position(|row| selected.same(&row.target)) {
+                        self.scroll.scroll_to_item(offset + index);
+                        break;
+                    }
+                    offset += rows.len();
+                }
+            }
+            self.announce_soon(cx);
+            cx.notify();
+        }
     }
 
     fn changed(&mut self, cx: &mut Context<Self>) {
         self.selected = None;
         self.scroll.scroll_to_item(0);
         self.said.clear();
+        self.active.clear();
         self.announce_soon(cx);
         cx.notify();
     }
@@ -410,8 +539,8 @@ impl Find {
         self.pause = Some(cx.spawn(async move |find, cx| {
             cx.background_executor().timer(QUIET).await;
             let _ = find.update(cx, |find, cx| {
-                let (things, actions, _) = find.matches(cx);
-                let said = words::results(things.len() + actions.len());
+                let (groups, _) = find.matches(cx);
+                let said = words::results(groups.iter().map(|(_, rows)| rows.len()).sum());
                 if said != find.said {
                     find.said = said;
                     cx.notify();
@@ -421,8 +550,9 @@ impl Find {
     }
 
     fn actions(&self, cx: &App) -> Vec<ResultRow> {
+        let index = self.index.read(cx);
         let mut actions: Vec<_> = Route::all()
-            .filter(|route| route.is_offered(self.audience))
+            .filter(|route| route.is_offered(index.audience))
             .map(|route| ResultRow::new(route.title(), "", Target::Route(route)))
             .collect();
         let can_sign_out = {
@@ -440,24 +570,35 @@ impl Find {
             actions.push(ResultRow::new(text::SMALLER_TEXT, "", Target::Text(false)));
             actions.push(ResultRow::new(text::USUAL_TEXT, "", Target::UsualText));
         }
-        if let Some(directory) = &self.directory {
+        if let Some(directory) = index.directory.as_ref().filter(|_| can_sign_out) {
             let mut progress = Progress::default();
-            for project in directory.apps.items(&mut progress, cx).iter() {
-                if can_sign_out && !progress.failed && project.apps.manages {
-                    let route = Route::NewService(project.organisation, project.project);
-                    actions.push(ResultRow::new(
-                        route.title(),
-                        &project.name,
-                        Target::Route(route),
-                    ));
+            for (&organisation, projects) in &directory.projects {
+                for project in projects.items(&mut progress, cx).iter() {
+                    let managed =
+                        directory
+                            .apps
+                            .get(&(organisation, project.id))
+                            .is_some_and(|read| {
+                                read.items(&mut progress, cx)
+                                    .iter()
+                                    .any(|shown| shown.manages)
+                            });
+                    if managed {
+                        let route = Route::NewService(organisation, project.id);
+                        actions.push(ResultRow::new(
+                            route.title(),
+                            &project.name,
+                            Target::Route(route),
+                        ));
+                    }
                 }
             }
         }
         actions
     }
 
-    fn matches(&self, cx: &App) -> (Vec<ResultRow>, Vec<ResultRow>, Progress) {
-        let (mut things, mut progress) = self.directory.as_ref().map_or_else(
+    fn matches(&self, cx: &App) -> (ResultGroups, Progress) {
+        let (mut things, mut progress) = self.index.read(cx).directory.as_ref().map_or_else(
             || (Vec::new(), Progress::default()),
             |directory| directory.rows(cx),
         );
@@ -467,11 +608,23 @@ impl Find {
             progress.reading = false;
         }
         let query = Query::new(&self.field.value(cx));
-        let matching = |row: &ResultRow| query.matches(&row.name, &row.detail);
-        things.retain(matching);
+        let rank = |row: &ResultRow| query.rank(&row.name, &row.detail);
         let mut actions = self.actions(cx);
-        actions.retain(matching);
-        (things, actions, progress)
+        for rows in [&mut things, &mut actions] {
+            rows.retain(|row| rank(row).is_some());
+            rows.sort_by_cached_key(rank);
+        }
+        let action_first = actions
+            .first()
+            .and_then(rank)
+            .zip(things.first().and_then(rank))
+            .is_some_and(|(action, thing)| action < thing);
+        let groups = if action_first {
+            [(words::ACTIONS, actions), (words::THINGS, things)]
+        } else {
+            [(words::THINGS, things), (words::ACTIONS, actions)]
+        };
+        (groups, progress)
     }
 
     fn key(&mut self, key: SearchKey, window: &mut Window, cx: &mut Context<Self>) {
@@ -479,15 +632,18 @@ impl Find {
             kit::close_dialog(window, cx);
             return;
         }
-        let (things, actions, _) = self.matches(cx);
-        let thing_count = things.len();
-        let rows: Vec<_> = things.into_iter().chain(actions).collect();
+        let (groups, _) = self.matches(cx);
+        let rows: Vec<_> = groups.iter().flat_map(|(_, rows)| rows).collect();
         if rows.is_empty() {
             return;
         }
         let selected = rows
             .iter()
-            .position(|row| self.selected.as_ref() == Some(row))
+            .position(|row| {
+                self.selected
+                    .as_ref()
+                    .is_some_and(|selected| selected.same(&row.target))
+            })
             .unwrap_or(0);
         let selected = match key {
             SearchKey::Next => (selected + 1).min(rows.len() - 1),
@@ -498,8 +654,14 @@ impl Find {
             }
             SearchKey::Close => unreachable!(),
         };
-        self.selected = Some(rows[selected].clone());
-        let headers = usize::from(thing_count > 0) + usize::from(selected >= thing_count);
+        self.selected = Some(rows[selected].target.clone());
+        self.active = words::result(
+            &rows[selected].name,
+            rows[selected].target.kind().0,
+            &rows[selected].detail,
+        );
+        let first_count = groups[0].1.len();
+        let headers = usize::from(first_count > 0) + usize::from(selected >= first_count);
         self.scroll.scroll_to_item(selected + headers);
         cx.notify();
     }
@@ -519,16 +681,20 @@ impl Render for Find {
                 let _ = find.update(cx, |find, cx| find.field.focus(window, cx));
             });
         }
-        let (things, actions, progress) = self.matches(cx);
-        let count = things.len() + actions.len();
+        let (groups, progress) = self.matches(cx);
+        let count: usize = groups.iter().map(|(_, items)| items.len()).sum();
         let mut rows: Vec<AnyElement> = Vec::new();
-        let selected = things
+        let selected = groups
             .iter()
-            .chain(&actions)
-            .position(|row| self.selected.as_ref() == Some(row))
+            .flat_map(|(_, rows)| rows)
+            .position(|row| {
+                self.selected
+                    .as_ref()
+                    .is_some_and(|selected| selected.same(&row.target))
+            })
             .unwrap_or(0);
         let mut index = 0;
-        for (title, items) in [(words::THINGS, things), (words::ACTIONS, actions)] {
+        for (title, items) in groups {
             if items.is_empty() {
                 continue;
             }
@@ -539,45 +705,41 @@ impl Render for Find {
                 target,
             } in items
             {
+                let kind = target.kind();
                 let on_click = cx.listener(move |find, _, window, cx| {
-                    let (things, actions, _) = find.matches(cx);
-                    if things
+                    let (groups, _) = find.matches(cx);
+                    if groups
                         .into_iter()
-                        .chain(actions)
+                        .flat_map(|(_, rows)| rows)
                         .any(|row| row.target == target)
                     {
                         find.choose(target.clone(), window, cx);
                     }
                 });
                 rows.push(
-                    kit::find::result(index, name, detail, index == selected, on_click, cx)
+                    kit::find::result(index, name, (kind, detail), index == selected, on_click, cx)
                         .into_any_element(),
                 );
                 index += 1;
             }
         }
-        let height =
-            (window.viewport_size().height * 0.48).min(px(300. * kit::text_size::scale(cx)));
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(self.field.render(Self::key, cx))
-            .children(
-                progress
-                    .reading
-                    .then(|| kit::note("find-reading", vec![words::READING.into()], cx)),
-            )
-            .children(
-                progress
-                    .failed
-                    .then(|| kit::note("find-incomplete", vec![words::INCOMPLETE.into()], cx)),
-            )
-            .children(
-                (count == 0 && !progress.reading)
-                    .then(|| kit::note("find-empty", vec![words::NO_RESULTS.into()], cx)),
-            )
-            .child(kit::find::results(words::FIND, rows, &self.scroll, height))
-            .child(kit::announcement("find-count", self.said.clone()))
+        let notices = [
+            progress.reading.then_some(("find-reading", words::READING)),
+            progress
+                .failed
+                .then_some(("find-incomplete", words::INCOMPLETE)),
+            (count == 0 && !progress.reading).then_some(("find-empty", words::NO_RESULTS)),
+        ];
+        kit::find::panel(
+            self.field.render(Self::key, cx),
+            notices.into_iter().flatten(),
+            (words::FIND, rows, &self.scroll),
+            [
+                ("find-count", self.said.clone()),
+                ("find-active", self.active.clone()),
+            ],
+            window,
+            cx,
+        )
     }
 }

@@ -114,44 +114,81 @@ fn main() {
     }
     // At 2x, the narrow rail can be compared directly to the full frame.
     let output = std::env::var_os("CANAVERAL_CONSOLE_SNAPSHOTS").map(std::path::PathBuf::from);
-    let draw_frame = |route, appearance| {
-        render(&Snapshot {
-            route,
-            appearance,
-            contrast: Contrast::Usual,
-            session: FakeSession::SignedIn,
-            service: FakeService::Mixed,
-            panel: false,
-            logs: false,
-            offline_logs: false,
-            text_size: 100,
-            size: (1056, 688),
-            scale: 2.,
-            machines: None,
-            projects: (route == Route::Projects).then_some(4),
-            steps: Vec::new(),
-            blocks: 12,
-            reported: false,
-            vms: 0,
-            lone: false,
-            canvas_databases: false,
-        })
-        .unwrap()
+    let frame_view = |route, appearance| Snapshot {
+        route,
+        appearance,
+        contrast: Contrast::Usual,
+        session: FakeSession::SignedIn,
+        service: FakeService::Mixed,
+        panel: false,
+        logs: false,
+        offline_logs: false,
+        text_size: 100,
+        size: (1056, 688),
+        scale: 2.,
+        machines: None,
+        projects: (route == Route::Projects).then_some(4),
+        steps: Vec::new(),
+        blocks: 12,
+        reported: false,
+        vms: 0,
+        lone: false,
+        canvas_databases: false,
     };
     for appearance in [Appearance::Light, Appearance::Dark] {
-        let image = draw_frame(render::detail("canvas").unwrap(), appearance);
+        let canvas = render::detail("canvas").unwrap();
+        let image = render(&frame_view(canvas, appearance)).unwrap();
         let palette = Palette::of(appearance, Contrast::Usual);
         let [_, r, g, b] = palette.chrome.0.to_be_bytes();
         assert_eq!(image.get_pixel(12, 144).0, [r, g, b, 255]);
         let [_, r, g, b] = palette.selected.0.to_be_bytes();
         assert_eq!(image.get_pixel(25, 144).0, [r, g, b, 255]);
         if let Some(output) = &output {
-            image
-                .save(output.join(format!("project-frame-{appearance:?}-2x.png")))
-                .unwrap();
-            draw_frame(Route::Projects, appearance)
-                .save(output.join(format!("projects-frame-{appearance:?}-2x.png")))
-                .unwrap();
+            use canaveral_console::model::text::frame;
+            let file = |name| output.join(format!("{name}-{appearance:?}-2x.png"));
+            let save = |name, snapshot| {
+                render(&snapshot)
+                    .unwrap_or_else(|error| panic!("{name}: {error}"))
+                    .save(file(name))
+                    .unwrap();
+            };
+            image.save(file("project-frame")).unwrap();
+            save("projects-frame", frame_view(Route::Projects, appearance));
+
+            let mut cluster = frame_view(Route::Projects, appearance);
+            cluster.steps.push(Step::Click(frame::cluster(
+                canaveral_console::model::session::THIS_COMPUTER,
+                frame::CONNECTED,
+            )));
+            save("cluster-menu", cluster);
+            let mut person = frame_view(Route::Projects, appearance);
+            person
+                .steps
+                .push(Step::Click(frame::account("Ada Example")));
+            save("person-menu", person);
+            let mut project = frame_view(canvas, appearance);
+            project
+                .steps
+                .push(Step::Click(frame::project("Example Website")));
+            save("project-menu", project);
+            let mut tooltip = frame_view(canvas, appearance);
+            tooltip.steps.push(Step::Focus(frame::CANVAS.into()));
+            save("rail-tooltip", tooltip);
+
+            for (file, query) in [("find-results", "appearance"), ("find-empty", "zzzzzz")] {
+                let mut find = frame_view(Route::Connection, appearance);
+                find.session = FakeSession::SignedOut;
+                find.steps
+                    .extend([Step::Press("secondary-k".into()), Step::Type(query.into())]);
+                save(file, find);
+            }
+            for (file, height) in [("service-logs", 688), ("service-logs-low", 280)] {
+                let mut logs = frame_view(render::detail("service").unwrap(), appearance);
+                logs.service = FakeService::Healthy;
+                logs.logs = true;
+                logs.size.1 = height;
+                save(file, logs);
+            }
         }
         images.push(image);
     }

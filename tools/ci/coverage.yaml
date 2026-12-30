@@ -8777,6 +8777,20 @@ coverage:
         tests:
           - window::a_click_goes_to_every_screen
           - window::the_frame_shares_its_grid_in_a_window_at_both_text_sizes
+          - window::the_frame_menus_anchor_to_the_button_and_escape_restores_focus
+          - window::the_project_menu_scrolls_at_720_by_480_with_a_fixed_footer
+          - window::a_late_project_list_cannot_reopen_a_closed_menu
+          - window::the_rail_tooltip_starts_clear_of_the_icon_and_focus_ring
+          - window::the_fifth_shortcut_opens_apps
+          - window::the_cluster_menu_shows_the_current_state_once_and_marks_lost_projects
+          - window::the_cluster_menu_keeps_each_clusters_place
+          - window::a_cluster_cannot_be_chosen_while_an_attempt_is_sending
+          - window::a_late_find_answer_from_an_old_profile_is_ignored
+          - window::find_uses_the_best_result_and_keeps_an_arrow_choice_when_more_arrives
+          - window::find_reads_once_for_a_minute_and_reopens_with_cached_results
+          - window::find_holds_at_most_eight_reads_in_flight
+          - window::service_logs_keep_the_service_heading_at_both_heights
+          - window::creating_resources_refreshes_open_lists_after_using_find
           - window::the_project_name_opens_another_project_or_all_projects
           - window::the_cluster_menu_switches_and_opens_the_existing_connection_form
           - window::find_uses_the_signed_in_projects_and_says_when_a_list_is_refused

@@ -1,6 +1,8 @@
 //! The bar of places at the left, and the bar above a screen: where you are,
 //! what else is there and the one main action.
 
+use std::{cell::Cell, rc::Rc};
+
 use gpui_kit::{
     anchored,
     base::{A11yDisabledExt as _, ObservedElement},
@@ -10,11 +12,13 @@ use gpui_kit::{
     },
     deferred, div, point,
     prelude::FluentBuilder as _,
-    px, AnyElement, App, AppContext as _, ClickEvent, Div, FocusHandle, Hsla,
-    InteractiveElement as _, IntoElement, KeyDownEvent, Orientation, ParentElement as _, Role,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
-    Window,
+    px, AnyElement, App, AppContext as _, Bounds, ClickEvent, Div, FocusHandle, Hsla,
+    InteractiveElement as _, IntoElement, KeyDownEvent, Orientation, ParentElement as _, Pixels,
+    Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
+    TestSupportExt as _, Window,
 };
+
+use crate::model::{look::Tone, text::frame};
 
 use super::{
     arrows,
@@ -95,26 +99,28 @@ pub fn chrome(cx: &App) -> Hsla {
     hsla(palette(cx).chrome)
 }
 
+fn quiet(cx: &App) -> Hsla {
+    hsla(palette(cx).quiet)
+}
+
 fn control(
     id: &'static str,
     name: SharedString,
     role: Role,
-    focus: &FocusHandle,
+    focus: Option<&FocusHandle>,
     cx: &App,
 ) -> FrameControl {
-    let ring = cx.theme().ring;
     div()
         .id(id)
         .test_support()
         .role(role)
         .aria_label(name)
-        .track_focus(focus)
+        .when_some(focus, |button, focus| button.track_focus(focus))
+        .relative()
         .flex()
         .items_center()
         .flex_none()
         .h(points(CONTROL))
-        .border_1()
-        .border_color(gpui_kit::transparent_black())
         .rounded(px(7.))
         .cursor_pointer()
         .hover(|style| {
@@ -122,33 +128,56 @@ fn control(
                 .bg(hsla(palette(cx).hover))
                 .text_color(cx.theme().foreground)
         })
-        .focus_visible(|style| style.border_color(ring))
+}
+
+/// Draw the outline over the control so pixel rounding cannot move its contents.
+fn frame_outline(
+    button: FrameControl,
+    color: Hsla,
+    focus: &FocusHandle,
+    window: &Window,
+    cx: &App,
+) -> FrameControl {
+    let edge = if focus.is_focused(window) && window.last_input_was_keyboard() {
+        cx.theme().ring
+    } else {
+        color
+    };
+    button.child(
+        div()
+            .absolute()
+            .inset_0()
+            .rounded(px(7.))
+            .border_1()
+            .border_color(edge),
+    )
 }
 
 fn tip(button: FrameControl, name: SharedString, focused: bool, cx: &App) -> FrameControl {
-    let scale = super::text_size::scale(cx);
     let ink = cx.theme().foreground;
     let surround = chrome(cx);
     let show = move |name| {
         div()
+            .id("rail-tip")
+            .test_support()
             .rounded(px(6.))
             .bg(ink)
             .text_color(surround)
             .text_size(points(12.))
             .px_2()
             .py_1()
-            .whitespace_nowrap()
+            .max_w(points(320.))
+            .truncate()
             .child(name)
+            .into_any_element()
     };
     if focused {
         button.child(
-            deferred(
-                anchored()
-                    .offset(point(px(36. * scale), px(4. * scale)))
-                    .snap_to_window_with_margin(px(8.))
-                    .child(show(name)),
-            )
-            .with_priority(2),
+            div()
+                .absolute()
+                .left(points(36.))
+                .top(points(4.))
+                .child(deferred(anchored().child(show(name))).with_priority(2)),
         )
     } else {
         button.tooltip(move |_, cx| {
@@ -163,25 +192,425 @@ struct RailTip<F> {
     show: F,
 }
 
-impl<F: Fn(SharedString) -> Div + 'static> gpui_kit::Render for RailTip<F> {
-    fn render(&mut self, _: &mut Window, _: &mut gpui_kit::Context<Self>) -> impl IntoElement {
-        (self.show)(self.name.clone())
+impl<F: Fn(SharedString) -> AnyElement + 'static> gpui_kit::Render for RailTip<F> {
+    fn render(&mut self, window: &mut Window, _: &mut gpui_kit::Context<Self>) -> impl IntoElement {
+        let y = window.mouse_position().y;
+        anchored()
+            .position(point(points(44.).to_pixels(window.rem_size()), y))
+            .snap_to_window_with_margin(px(8.))
+            .child((self.show)(self.name.clone()))
     }
 }
 
 /// A menu or action in the frame, with its icon on the same line as the rail.
-pub fn frame_button(
+fn frame_button(
     id: &'static str,
     name: SharedString,
     focus: &FocusHandle,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> FrameControl {
-    control(id, name, Role::Button, &focus.clone().tab_stop(true), cx).on_click(on_click)
+    control(
+        id,
+        name,
+        Role::Button,
+        Some(&focus.clone().tab_stop(true)),
+        cx,
+    )
+    .on_click(on_click)
 }
 
 pub fn reveal_control(button: FrameControl) -> impl IntoElement {
     button.a11y_disabled(false)
+}
+
+/// Passes the rendered button's bounds to its menu, including on a key press.
+fn anchored_menu_button(
+    id: &'static str,
+    name: SharedString,
+    focus: &FocusHandle,
+    on_click: impl Fn(&Bounds<Pixels>, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> (FrameControl, impl FnOnce(FrameControl) -> Div) {
+    let bounds = Rc::new(Cell::new(None));
+    let on_click = {
+        let bounds = bounds.clone();
+        move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+            if let Some(bounds) = bounds.get() {
+                on_click(&bounds, window, cx);
+            }
+        }
+    };
+    let wrap = move |button: FrameControl| {
+        div()
+            .flex()
+            .min_w_0()
+            .on_children_prepainted(move |children, _, _| bounds.set(children.first().copied()))
+            .child(reveal_control(button))
+    };
+    (frame_button(id, name, focus, on_click, cx), wrap)
+}
+
+pub struct ClusterControl<'a> {
+    pub title: &'a str,
+    pub full: &'a str,
+    pub tone: Tone,
+    pub state: &'static str,
+    pub notice: Option<String>,
+    pub narrow: bool,
+    pub expanded: bool,
+}
+
+pub fn cluster_button(
+    ClusterControl {
+        title,
+        full,
+        tone,
+        state,
+        notice,
+        narrow,
+        expanded,
+    }: ClusterControl<'_>,
+    focus: &FocusHandle,
+    window: &Window,
+    on_click: impl Fn(&Bounds<Pixels>, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> impl IntoElement {
+    let name = SharedString::from(frame::cluster(
+        if full.is_empty() { title } else { full },
+        state,
+    ));
+    let mark = div()
+        .id("cluster-mark")
+        .test_support()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(points(16.))
+        .child(super::mark::mark(tone, 10.));
+    let (button, wrap) = anchored_menu_button("cluster-menu", name.clone(), focus, on_click, cx);
+    let button = frame_outline(button, edge(false, cx), focus, window, cx).aria_expanded(expanded);
+    let button = if narrow {
+        button
+            .size(points(32.))
+            .child(rail_center(mark, 16.))
+            .when(!expanded, |button| {
+                rail_tip(button, name.clone(), focus, window, cx)
+            })
+    } else {
+        button
+            .w(points(192.))
+            .pl(points(8.))
+            .pr(points(8.))
+            .gap(points(16.))
+            .child(mark)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(points(13.))
+                    .child(
+                        div()
+                            .truncate()
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .child(title.to_owned()),
+                    )
+                    .child(
+                        div()
+                            .id(if notice.is_some() {
+                                "session"
+                            } else {
+                                "cluster-state"
+                            })
+                            .test_support()
+                            .role(Role::Label)
+                            .aria_label(notice.unwrap_or_else(|| state.into()))
+                            .truncate()
+                            .text_size(points(11.))
+                            .text_color(quiet(cx))
+                            .child(state),
+                    ),
+            )
+            .child(frame_icon(super::Icon::ChevronDown, 14., cx))
+            .when(!expanded, |button| {
+                button.tooltip(move |window, cx| {
+                    gpui_kit::component::tooltip::Tooltip::new(name.clone()).build(window, cx)
+                })
+            })
+    };
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .h(points(48.))
+        .relative()
+        .children((!narrow).then(|| bar_edge(cx).bottom_0()))
+        .pt(points(if narrow { 16. } else { 0. }))
+        .pl(points(8.))
+        .child(wrap(button))
+}
+
+pub struct AccountControl<'a> {
+    pub me: Option<(&'a str, String)>,
+    pub narrow: bool,
+    pub expanded: bool,
+    pub selected: bool,
+    pub notice: String,
+}
+
+pub fn account_button(
+    AccountControl {
+        me,
+        narrow,
+        expanded,
+        selected,
+        notice,
+    }: AccountControl<'_>,
+    focus: &FocusHandle,
+    window: &Window,
+    on_click: impl Fn(&Bounds<Pixels>, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> impl IntoElement {
+    let signed_in = me.is_some();
+    let (name, mark) = match me {
+        Some((name, initials_text)) => (name, initials(initials_text, cx).into_any_element()),
+        None => (
+            frame::ACCOUNT,
+            rail_icon("initials", Symbol::Account, cx).into_any_element(),
+        ),
+    };
+    let label = SharedString::from(if signed_in {
+        frame::account(name)
+    } else {
+        name.into()
+    });
+    let (button, wrap) = anchored_menu_button("person-menu", label.clone(), focus, on_click, cx);
+    let button = frame_outline(button, edge(selected, cx), focus, window, cx)
+        .aria_selected(selected)
+        .aria_expanded(expanded)
+        .aria_description(notice)
+        .when(selected, |button| button.bg(hsla(palette(cx).selected)));
+    let button = if narrow {
+        button
+            .size(points(32.))
+            .child(rail_center(mark, if signed_in { 24. } else { 16. }))
+            .when(!expanded, |button| {
+                rail_tip(button, label.clone(), focus, window, cx)
+            })
+    } else {
+        let leading = if signed_in { 4. } else { 8. };
+        let gap = if signed_in { 12. } else { 16. };
+        button
+            .w(points(192.))
+            .pl(points(leading))
+            .pr(points(8.))
+            .gap(points(gap))
+            .child(mark)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(points(13.))
+                    .child(name.to_owned()),
+            )
+            .child(frame_icon(super::Icon::Ellipsis, 16., cx))
+            .when(!expanded, |button| {
+                button.tooltip(move |window, cx| {
+                    gpui_kit::component::tooltip::Tooltip::new(label.clone()).build(window, cx)
+                })
+            })
+    };
+    wrap(button)
+}
+
+pub fn project_button(
+    name: String,
+    is_canvas: bool,
+    expanded: bool,
+    focus: &FocusHandle,
+    window: &Window,
+    on_click: impl Fn(&Bounds<Pixels>, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> impl IntoElement {
+    let (button, wrap) = anchored_menu_button(
+        "project-menu",
+        frame::project(&name).into(),
+        focus,
+        on_click,
+        cx,
+    );
+    let button = frame_outline(button, edge(false, cx), focus, window, cx)
+        .aria_expanded(expanded)
+        .flex_shrink(1.)
+        .min_w_0()
+        .gap_2()
+        .text_size(points(14.))
+        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+        .child(
+            div()
+                .id("project-name")
+                .test_support()
+                .truncate()
+                .child(if is_canvas {
+                    div()
+                        .id("screen-title")
+                        .test_support()
+                        .role(Role::Heading)
+                        .aria_level(1)
+                        .aria_label(name.clone())
+                        .truncate()
+                        .child(name)
+                        .into_any_element()
+                } else {
+                    div().child(name).into_any_element()
+                }),
+        )
+        .child(frame_icon(super::Icon::ChevronDown, 14., cx));
+    wrap(button)
+}
+
+pub fn rocket_button(
+    name: &'static str,
+    status: Option<(Tone, &'static str)>,
+    focus: &FocusHandle,
+    window: &Window,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> impl IntoElement {
+    let label = if let Some((_, status)) = status {
+        format!("{name}, {status}")
+    } else {
+        name.into()
+    };
+    // A glyph with an odd number of device pixels cannot sit across an
+    // integer centre line without moving half a pixel to one side.
+    let scale = window.scale_factor();
+    let size = points(20.).to_pixels(window.rem_size());
+    let width = px((f32::from(size) * scale / 2.).round() * 2. / scale);
+    let inset = (points(CONTROL).to_pixels(window.rem_size()) - width) / 2.;
+    let rocket = frame_button("rocket", name.into(), focus, on_click, cx)
+        .w(points(CONTROL))
+        .child(
+            div()
+                .absolute()
+                .left(inset)
+                .top(inset)
+                .size(width)
+                .child(frame_glyph("rocket-icon", Symbol::Rocket, width, cx)),
+        )
+        .children(status.map(|(tone, status)| {
+            div()
+                .id("rocket-status")
+                .test_support()
+                .role(Role::Label)
+                .aria_label(status)
+                .absolute()
+                .right(points(1.))
+                .bottom(points(1.))
+                .child(super::mark::mark(tone, 8.))
+        }));
+    let rocket = frame_outline(rocket, edge(false, cx), focus, window, cx);
+    reveal_control(rail_tip(rocket, label.into(), focus, window, cx))
+}
+
+fn screen_gutter(in_project: bool) -> f32 {
+    if in_project {
+        16.
+    } else {
+        24.
+    }
+}
+
+pub fn screen_inset(content: impl IntoElement, in_project: bool) -> Div {
+    div()
+        .px(points(screen_gutter(in_project)))
+        .py(points(24.))
+        .child(content)
+}
+
+pub fn screen_heading(
+    name: String,
+    place: Vec<AnyElement>,
+    actions: (Option<AnyElement>, Option<MainAction>),
+    tabs: Option<AnyElement>,
+    in_project: bool,
+    compact: bool,
+) -> impl IntoElement {
+    let title = if compact {
+        div()
+            .id("screen-title")
+            .test_support()
+            .role(Role::Heading)
+            .aria_level(1)
+            .aria_label(name.clone())
+            .truncate()
+            .text_size(points(14.))
+            .font_semibold()
+            .child(name)
+            .into_any_element()
+    } else {
+        heading(name, place, actions).into_any_element()
+    };
+    div()
+        .flex()
+        .flex_none()
+        .flex_col()
+        .gap_2()
+        .px(points(screen_gutter(in_project)))
+        .pt(points(if compact { 4. } else { 16. }))
+        .child(title)
+        .children(tabs)
+}
+
+/// Places the visual inside a square control on the same grid at every scale.
+fn rail_center(content: impl IntoElement, size: f32) -> Div {
+    let inset = points((CONTROL - size) / 2.);
+    div()
+        .absolute()
+        .left(inset)
+        .top(inset)
+        .size(points(size))
+        .child(content)
+}
+
+pub fn history_button(
+    id: &'static str,
+    (icon, label): (super::Icon, &'static str),
+    enabled: bool,
+    focus: &FocusHandle,
+    window: &Window,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> impl IntoElement {
+    let focus = focus.clone().tab_stop(true);
+    let button = control(
+        id,
+        label.into(),
+        Role::Button,
+        enabled.then_some(&focus),
+        cx,
+    )
+    .size(points(CONTROL))
+    .child(rail_center(
+        div()
+            .id("history-icon")
+            .test_support()
+            .size(points(ICON))
+            .child(frame_icon(icon, ICON, cx)),
+        ICON,
+    ));
+    if enabled {
+        frame_outline(button, edge(false, cx), &focus, window, cx)
+            .tooltip(move |window, cx| {
+                gpui_kit::component::tooltip::Tooltip::new(label).build(window, cx)
+            })
+            .on_click(on_click)
+            .a11y_disabled(false)
+    } else {
+        button.opacity(0.5).cursor_default().a11y_disabled(true)
+    }
 }
 
 pub fn rail_tip(
@@ -200,14 +629,31 @@ pub fn rail_tip(
 }
 
 pub fn frame_icon(icon: super::Icon, size: f32, cx: &App) -> impl IntoElement {
-    gpui_kit::component::Icon::new(icon)
-        .size(points(size))
+    div()
+        .id("frame-icon")
+        .test_support()
+        .flex()
         .flex_none()
-        .text_color(cx.theme().muted_foreground)
+        .items_center()
+        .justify_center()
+        .size(points(16.))
+        .child(
+            gpui_kit::component::Icon::new(icon)
+                .size(points(size))
+                .text_color(cx.theme().muted_foreground),
+        )
 }
 
 pub fn rail_icon(id: &'static str, symbol: Symbol, cx: &App) -> impl IntoElement {
-    let size = points(if symbol == Symbol::Rocket { 20. } else { ICON });
+    frame_glyph(id, symbol, points(ICON), cx)
+}
+
+fn frame_glyph(
+    id: &'static str,
+    symbol: Symbol,
+    size: impl Into<gpui_kit::Length> + Copy,
+    cx: &App,
+) -> impl IntoElement {
     div()
         .id(id)
         .test_support()
@@ -225,9 +671,15 @@ pub fn initials(initials: String, cx: &App) -> impl IntoElement {
         .items_center()
         .justify_center()
         .size(points(24.))
-        .rounded_full()
-        .border_1()
-        .border_color(hsla(palette(cx).control_edge))
+        .relative()
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded_full()
+                .border_1()
+                .border_color(hsla(palette(cx).control_edge)),
+        )
         .text_size(points(10.))
         .font_semibold()
         .child(initials)
@@ -257,11 +709,13 @@ pub fn side_bar(
             place.title,
             name.clone(),
             Role::Tab,
-            &place
-                .focus
-                .clone()
-                .tab_index(0)
-                .tab_stop(narrow || index == stop),
+            Some(
+                &place
+                    .focus
+                    .clone()
+                    .tab_index(0)
+                    .tab_stop(narrow || index == stop),
+            ),
             cx,
         )
         .aria_selected(place.current)
@@ -271,9 +725,8 @@ pub fn side_bar(
         } else {
             cx.theme().muted_foreground
         })
-        .when(place.current, |button| {
-            button.bg(chosen).border_color(edge(true, cx))
-        })
+        .when(place.current, |button| button.bg(chosen))
+        .map(|button| frame_outline(button, edge(place.current, cx), &place.focus, window, cx))
         .map(|button| {
             if narrow {
                 tip(
@@ -283,19 +736,22 @@ pub fn side_bar(
                     cx,
                 )
             } else {
-                button
-                    .pl(px(8. * super::text_size::scale(cx) - 1.))
-                    .gap(points(16.))
+                button.pl(points(8.)).gap(points(16.))
             }
         })
         .on_click(move |_: &ClickEvent, window, cx| on_select(window, cx))
         .children(place.symbol.map(|symbol| {
-            div()
+            let icon = div()
                 .id("navigation-icon")
                 .test_support()
                 .size(points(ICON))
                 .flex_none()
-                .child(symbol.icon().size(points(ICON)))
+                .child(symbol.icon().size(points(ICON)));
+            if narrow {
+                rail_center(icon, ICON).into_any_element()
+            } else {
+                icon.into_any_element()
+            }
         }))
         .when(!narrow, |button| {
             button.child(
@@ -417,24 +873,21 @@ pub fn top_bar(
                 .flex()
                 .flex_1()
                 .min_w_0()
+                .h_full()
+                .relative()
                 .items_center()
                 .child(
                     div()
                         .id("project-divider")
                         .test_support()
-                        .flex_none()
+                        .absolute()
+                        .left_0()
+                        .top(points((BAR - 18.) / 2.))
                         .w(px(1.))
                         .h(points(18.))
                         .bg(hsla(palette(cx).edge)),
                 )
-                .child(
-                    div()
-                        .flex()
-                        .min_w_0()
-                        .pl(points(16.))
-                        .ml(px(-1.))
-                        .child(project),
-                )
+                .child(div().flex().min_w_0().pl(points(16.)).child(project))
         }))
         .when(!has_project, |bar| bar.child(div().flex_1().min_w_0()))
         .child(
@@ -443,6 +896,7 @@ pub fn top_bar(
                 .flex_none()
                 .items_center()
                 .gap(points(INSET))
+                .mr(points(INSET))
                 .children(tools),
         )
         .child(find)
@@ -551,20 +1005,15 @@ pub fn find_button(
     use crate::model::text::frame;
     let name = SharedString::from(frame::FIND);
     let button = frame_button("find-or-do", name.clone(), focus, on_click, cx)
-        .border_color(hsla(palette(cx).edge))
         .text_color(cx.theme().muted_foreground);
+    let button = frame_outline(button, hsla(palette(cx).edge), focus, window, cx);
     if compact {
-        rail_tip(
-            button.w(points(CONTROL)).justify_center().child(frame_icon(
-                super::Icon::Search,
-                ICON,
-                cx,
-            )),
-            name,
-            focus,
-            window,
-            cx,
-        )
+        button
+            .w(points(CONTROL))
+            .child(rail_center(frame_icon(super::Icon::Search, ICON, cx), ICON))
+            .tooltip(move |window, cx| {
+                gpui_kit::component::tooltip::Tooltip::new(name.clone()).build(window, cx)
+            })
     } else {
         let hint = if cfg!(target_os = "macos") {
             frame::FIND_MAC
@@ -574,8 +1023,8 @@ pub fn find_button(
         button
             .w(points(208.))
             .justify_between()
-            .pl(points(11.))
-            .pr(points(7.))
+            .pl(points(12.))
+            .pr(points(8.))
             .text_size(points(12.5))
             .child(frame::FIND)
             .child(

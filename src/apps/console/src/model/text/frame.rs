@@ -5,6 +5,8 @@ pub const FIND_OTHER: &str = "Ctrl K";
 pub const CANVAS: &str = "Project canvas";
 pub const CLUSTER: &str = "Cluster connection";
 pub const CONNECTED: &str = "Connected";
+pub const LOCAL: &str = "This computer";
+pub const SAVED_SIGN_IN: &str = "Signed in";
 pub const SIGNED_OUT: &str = "Signed out";
 pub const SESSION_ENDED: &str = "Session ended";
 pub const CONNECTION_LOST: &str = "Connection lost";
@@ -41,9 +43,15 @@ pub fn project(name: &str) -> String {
     format!("{name}, project menu")
 }
 
-pub fn profile(title: &str, state: &str, name: Option<&str>) -> String {
-    match name {
-        Some(name) => format!("{title} · {state}, {name}"),
-        None => format!("{title} · {state}"),
+pub const PROJECT: &str = "Project";
+pub const MACHINE: &str = "Machine";
+pub const APP: &str = "App";
+pub const ACTION: &str = "Action";
+
+pub fn result(name: &str, kind: &str, project: &str) -> String {
+    if project.is_empty() {
+        format!("{name}, {kind}")
+    } else {
+        format!("{name}, {project}, {kind}")
     }
 }

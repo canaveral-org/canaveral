@@ -15,7 +15,16 @@ fn fold(text: &str) -> String {
             )
         })
         .flat_map(char::to_lowercase)
-        .collect()
+        .fold(String::new(), |mut folded, letter| {
+            match letter {
+                'ø' => folded.push('o'),
+                'ł' => folded.push('l'),
+                'đ' => folded.push('d'),
+                'ß' => folded.push_str("ss"),
+                _ => folded.push(letter),
+            }
+            folded
+        })
 }
 
 /// Matches each part of a query anywhere in the name or its project.
@@ -26,12 +35,26 @@ impl Query {
         Self(fold(text))
     }
 
-    pub fn matches(&self, name: &str, detail: &str) -> bool {
+    pub fn rank(&self, name: &str, detail: &str) -> Option<u8> {
         let name = fold(name);
         let detail = fold(detail);
-        self.0
-            .split_whitespace()
-            .all(|word| name.contains(word) || detail.contains(word))
+        self.0.split_whitespace().try_fold(0, |worst, word| {
+            let rank = if name.starts_with(word) {
+                0
+            } else if name
+                .split(|letter: char| !letter.is_alphanumeric())
+                .any(|part| part.starts_with(word))
+            {
+                1
+            } else if name.contains(word) {
+                2
+            } else if detail.contains(word) {
+                3
+            } else {
+                return None;
+            };
+            Some(worst.max(rank))
+        })
     }
 }
 
@@ -41,9 +64,21 @@ mod tests {
 
     #[test]
     fn search_matches_parts_of_names_and_projects_without_accents() {
-        assert!(Query::new("ecl CAF").matches("Éclair server", "Café Lab"));
-        assert!(Query::new("Ås").matches("A\u{30a}se", ""));
-        assert!(Query::new("tokyo").matches("Tokyo", ""));
-        assert!(!Query::new("ecl second").matches("Éclair server", "Café Lab"));
+        assert_eq!(
+            Query::new("lodz ost duss").rank("Łódź Øst Đuß", ""),
+            Some(1)
+        );
+        assert_eq!(Query::new("web").rank("Website", "Web"), Some(0));
+        assert_eq!(Query::new("web").rank("The website", ""), Some(1));
+        assert_eq!(Query::new("web").rank("Mywebsite", ""), Some(2));
+        assert_eq!(Query::new("web").rank("Front", "Web"), Some(3));
+        assert!(Query::new("ecl CAF")
+            .rank("Éclair server", "Café Lab")
+            .is_some());
+        assert!(Query::new("Ås").rank("A\u{30a}se", "").is_some());
+        assert!(Query::new("tokyo").rank("Tokyo", "").is_some());
+        assert!(!Query::new("ecl second")
+            .rank("Éclair server", "Café Lab")
+            .is_some());
     }
 }
