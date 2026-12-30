@@ -125,7 +125,7 @@ impl SettingRow {
                     .child(self.name),
             )
             .child(
-                // At a width below 720 points this group takes a second line.
+                // At a width below 480 points this group takes a second line.
                 div()
                     .flex()
                     .flex_grow(1.)
@@ -216,7 +216,7 @@ mod tests {
         for percent in [100, 200] {
             cx.update(|cx| crate::kit::text_size::set(percent, cx));
             let scale = f32::from(percent) / 100.;
-            for width in [1000., 700.] {
+            for (width, inline) in [(1000., true), (528., true), (527., false)] {
                 visual.simulate_resize(size(px(width * scale), px(480. * scale)));
                 cx.update_window(window, |_, window, cx| {
                     window.render_frame(cx);
@@ -230,8 +230,8 @@ mod tests {
                     assert_eq!(value.top(), change.top());
                     assert_eq!(name.size.height, value.size.height);
                     assert_eq!(value.size.height, change.size.height);
-                    if width == 1000. {
-                        assert_eq!(row.size.width, px(720. * scale));
+                    assert_eq!(row.size.width, px((width - 48.).min(720.) * scale));
+                    if inline {
                         assert_eq!(name.top(), value.top());
                         assert_eq!(value.left() - name.left(), px(200. * scale));
                     } else {
