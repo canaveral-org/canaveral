@@ -667,6 +667,7 @@ pub(crate) struct Replication {
     renewal_handoff: StateLock<Option<Instant>>,
     contacts: StateLock<std::collections::BTreeMap<Uuid, PeerContact>>,
     renewal_activation: StateLock<Option<LeaderCommandAuthority>>,
+    readiness_probes: activation::ReadinessProbes,
     witness_repairs: activation::WitnessRepairs,
     renewal_peer_losses: StateLock<std::collections::BTreeMap<Uuid, u64>>,
     loss_release_observation: StateLock<loss_retention::Observation>,
@@ -772,6 +773,7 @@ impl Replication {
             renewal_handoff: StateLock::default(),
             contacts: StateLock::default(),
             renewal_activation: StateLock::default(),
+            readiness_probes: Default::default(),
             witness_repairs: Default::default(),
             renewal_peer_losses: StateLock::default(),
             has_history: AtomicBool::new(false),
@@ -2161,26 +2163,7 @@ impl Replication {
             })
             .await
             .map_err(crate::raft::io_error)?;
-        let owner = self.local;
-        let database = self.database.clone();
-        // A rename alone is not a durable witness. Do not report it while
-        // remember_activation is still syncing the directory.
-        let witness = if witness_best_effort {
-            database.try_lock_renewal_witness()
-        } else {
-            Some(database.lock_renewal_witness().await)
-        };
-        let activated = if let Some(witness) = witness {
-            tokio::task::spawn_blocking(move || {
-                let _witness = witness;
-                activation::latest(&database, owner)
-            })
-            .await
-            .map_err(io::Error::other)?
-            .map_err(crate::raft::io_error)?
-        } else {
-            None
-        };
+        let activated = self.read_renewal_witness(witness_best_effort).await?;
         Ok(RenewalMode {
             enabled: self.options.gate.ordinary_renewal_enabled(),
             strict: self.options.gate.requires_membership_seal(),
@@ -2205,7 +2188,7 @@ impl Replication {
     ) -> io::Result<OrdinaryRenewalStatus> {
         if self.options.gate.automatic_ordinary_renewal() {
             let authority = self.command_authority().await?;
-            return Ok(if self.qualify_automatic_renewal(authority, false).await? {
+            return Ok(if self.shared_automatic_renewal(authority).await? {
                 OrdinaryRenewalStatus::Enabled
             } else {
                 OrdinaryRenewalStatus::WaitingForVoters

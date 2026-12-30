@@ -533,7 +533,7 @@ impl Replication {
             }
             // Transfer an active roster's proof to the two joint majorities
             // before a final entry can leave the old voters behind.
-            self.qualify_automatic_renewal(authority, true)
+            self.qualify_automatic_renewal(authority, true, None)
                 .await
                 .map_err(|_| MembershipError::Unavailable)?;
         }
