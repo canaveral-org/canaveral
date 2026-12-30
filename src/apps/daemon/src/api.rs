@@ -290,6 +290,7 @@ enum Endpoint {
     SettingChanges,
     ProjectSettingChanges,
     RecoveryKey,
+    SecretsKey,
     JoinTokens,
     JoinToken,
     Organisations,
@@ -1303,6 +1304,7 @@ async fn get<S: Store>(
         }
         View::ShownApps(apps) => Ok(Json(apps).into_response()),
         View::Me(me) => Ok(Json(me).into_response()),
+        View::SecretsKeyStatus(status) => Ok(Json(status).into_response()),
         View::RecoveryKey(status) => Ok(Json(status).into_response()),
         View::Settings(list) => {
             let version = list.version;
@@ -1843,6 +1845,7 @@ mod tests {
                     "getDatabase",
                     "getModel",
                     "getSecret",
+                    "getSecretsKey",
                     "getVolume",
                     "getVolumeRecovery",
                     "getVolumeSnapshot",
@@ -1859,6 +1862,7 @@ mod tests {
                     "removeVolumeMoveCopy",
                     "removeVolumeSnapshotSchedule",
                     "replaceSecret",
+                    "replaceSecretsKey",
                     "setDatabaseRunning",
                     "setModelNodes",
                     "setVolumeSnapshotSchedule",

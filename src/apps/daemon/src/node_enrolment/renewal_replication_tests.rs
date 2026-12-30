@@ -405,13 +405,20 @@ async fn commit_membership(
         let message = evidence
             .checkpoint_bytes(evidence.predecessor_digest())
             .unwrap();
-        // A joint predecessor needs signers from both of its sets.
+        // The retiring voters sign the joint entry. The final entry can only
+        // be signed by the voters it keeps.
         let previous = evidence.predecessor.as_ref().unwrap();
+        let signing_sets = match (
+            previous.voter_sets.as_slice(),
+            evidence.configuration.voter_sets.as_slice(),
+        ) {
+            ([_, target], [final_set]) if target == final_set => &evidence.configuration.voter_sets,
+            _ => &previous.voter_sets,
+        };
         voters
             .iter()
             .filter(|voter| {
-                previous
-                    .voter_sets
+                signing_sets
                     .iter()
                     .any(|set| set.contains(&voter.subject.node_id))
             })

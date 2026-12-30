@@ -57,7 +57,10 @@ pub(super) async fn reply(
             Err(ErrorCode::PermanentReportStale) => continue,
             Err(code) => return Err(Failure::Api(code)),
         };
-        let files = custody.open(&delivery).await.map_err(Failure::Api)?;
+        let files = match custody.open(&delivery).await {
+            Err(ErrorCode::SecretsKeyUnavailable) => continue,
+            result => result.map_err(Failure::Api)?,
+        };
         return Ok(placement::Reply::ServiceSecrets {
             nonce,
             controller,
