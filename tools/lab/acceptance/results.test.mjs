@@ -277,7 +277,7 @@ test('the first reservation of a service comes from any control node, after the 
 });
 
 test('HTTPS host loss requires four visits per second to each survivor and automatic fallback', async () => {
-  const {lossEvidence} = await import('./https-recovery.mjs');
+  const {lossEvidence, returnEvidence} = await import('./https-recovery.mjs');
   const addresses = ['192.0.2.14', '192.0.2.15', '192.0.2.16'];
   const [lost, first, second] = addresses;
   const from = 1000;
@@ -290,16 +290,30 @@ test('HTTPS host loss requires four visits per second to each survivor and autom
     healthy.push(response('any', at, first), response(first, at, first),
       response(second, at, second), response(lost, at, null));
   }
-  const result = lossEvidence(healthy, addresses, lost, from, to);
+  const result = lossEvidence(healthy, addresses, lost, from, from, to);
   assert.equal(result.passed, true);
   assert.equal(result.alternateMs, 20);
   assert.equal(result.visitors[first].requests, 520);
   assert.equal(result.visitors[second].longestGapMs, 250);
   assert.equal(result.visitors[lost].failed, 520);
   const sparse = healthy.filter(row => row.visitor !== second || row.at % 500 === 0);
-  assert.equal(lossEvidence(sparse, addresses, lost, from, to).passed, false);
-  assert.equal(lossEvidence(healthy.filter(row => row.visitor !== 'any'), addresses, lost, from, to).passed, false);
-  assert.equal(lossEvidence([...healthy, response(lost, from, lost)], addresses, lost, from, to).passed, false);
-  assert.equal(lossEvidence([...healthy, response('any', from, lost)], addresses, lost, from, to).passed, false);
-  assert.equal(lossEvidence(healthy, addresses, lost, from, to - 1).passed, false);
+  assert.equal(lossEvidence(sparse, addresses, lost, from, from, to).passed, false);
+  assert.equal(lossEvidence(healthy.filter(row => row.visitor !== 'any'), addresses, lost, from, from, to).passed, false);
+  assert.equal(lossEvidence([...healthy, response(lost, from, lost)], addresses, lost, from, from, to).passed, false);
+  assert.equal(lossEvidence([...healthy, response('any', from, lost)], addresses, lost, from, from, to).passed, false);
+  assert.equal(lossEvidence(healthy, addresses, lost, from, from, to - 1).passed, false);
+  // The power cut takes time. An answer of the lost host before its end counts for nobody.
+  const cut = from + 1000;
+  const cutting = [response(lost, from + 200, lost), response('any', from + 200, lost)];
+  for (let at = from; at < to + 1000; at += 250) {
+    cutting.push(response('any', at, first), response(first, at, first), response(second, at, second));
+    if (at >= cut) cutting.push(response(lost, at, null));
+  }
+  assert.equal(lossEvidence(cutting, addresses, lost, from, cut, to + 1000).passed, true);
+  // An app that still fails now and then at the end has not settled.
+  const flaky = healthy.map(row => row.visitor === first && row.at === to - 1000 ? response(first, row.at, null) : row);
+  assert.equal(lossEvidence(flaky, addresses, lost, from, from, to).passed, false);
+  assert.equal(returnEvidence(healthy, addresses, lost, from, to).passed, true);
+  const broken = healthy.map(row => row.visitor === second && row.at % 1000 === 0 ? response(second, row.at, null) : row);
+  assert.equal(returnEvidence(broken, addresses, lost, from, to).passed, false);
 });

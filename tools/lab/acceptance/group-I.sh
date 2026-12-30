@@ -41,6 +41,25 @@ ready_on_returned_host() {
   done | jq -cs '.'
 }
 
+# Five copies exist, so a sixth container is a copy that runs twice. The hosts
+# are counted from the moment the power returns. One that boots says "?".
+watch_counts() {
+  local address slot count line
+  while :; do
+    line=
+    for slot in 4 5 6; do
+      address=${addresses[slot-4]}
+      count=$(running_tasks "$address" 2>/dev/null) && [[ $count =~ ^[0-9]+$ ]] || count='?'
+      line+="${line:+,}n$slot:$count"
+    done
+    printf '%s\n' "$line"
+    sleep 1
+  done
+}
+most_running() {
+  awk -F'[:,]' '{sum=0; for (i=2; i<=NF; i+=2) if ($i != "?") sum+=$i; if (sum > most) most=sum} END {print most+0}' "$counts_file"
+}
+
 returned_with_copies() {
   local counts
   counts=$(ready_on_returned_host) &&
@@ -52,7 +71,7 @@ scenario() {
   : "${CVL_POWER:?}"
   local address node index slot service txt dns route generation
   local lost_slot lost_address lost_node old_boot old_copies loss_started loss_ended boot_started
-  local web_program api_program visitor samples running placed rejoined_ok=0
+  local web_program api_program visitor cut_done lost_copies counts_file=$scratch/counts rejoined_ok=0
   local -a addresses=() host_nodes=() claim_nodes=() ordered=()
   local logfile=$scratch/https-visits
   step='configure the local HTTPS authority on the installed control nodes'
@@ -84,7 +103,7 @@ WEB
 )
   api_program='mkdir -p /tmp/www; printf "api-online\n" >/tmp/www/backend; exec httpd -f -p 8080 -h /tmp/www'
   jq -cn --arg image "$CVL_IMAGE" --arg web "$web_program" --arg api "$api_program" '
-    [{name:"web",copies:3,cpu:"0.6",script:$web},{name:"api",copies:2,cpu:"0.15",script:$api}] |
+    [{name:"web",copies:3,cpu:"0.2",script:$web},{name:"api",copies:2,cpu:"0.15",script:$api}] |
     map({key:.name,value:{architecture:"x86_64",replicas:.copies,containers:{http:{
       image:$image,cpu:.cpu,memory:"32MiB",command:["/bin/sh","-ec"],args:[.script],ports:{http:8080}
     }}}}) | {stack:"https-rejoin",services:from_entries}' >"$app"
@@ -110,15 +129,16 @@ WEB
     return "$status"
   fi
 
-  step='choose a serving worker whose loss leaves an API copy available'
+  step='choose a worker that runs one copy of each service'
   for index in 0 1 2; do
     lost_slot=$((index + 4))
     lost_address=${addresses[index]}
     lost_node=${host_nodes[index]}
     old_copies=$(ready_on_returned_host)
-    if jq -e '(.[0] | length) == 1 and (.[1] | length) < 2' <<<"$old_copies" >/dev/null; then break; fi
+    if jq -e 'map(length) == [1,1]' <<<"$old_copies" >/dev/null; then break; fi
   done
-  jq -e '(.[0] | length) == 1 and (.[1] | length) < 2' <<<"$old_copies" >/dev/null
+  jq -e 'map(length) == [1,1]' <<<"$old_copies" >/dev/null
+  lost_copies=2
   old_boot=$(timeout 8 "$CVL_SSH" "$lost_address" cat /proc/sys/kernel/random/boot_id </dev/null)
   [[ $old_boot =~ ^[0-9a-f-]{36}$ ]]
   ordered=("$lost_address")
@@ -135,10 +155,23 @@ WEB
   wait_for 15 prefers_lost
 
   step='cut power without draining or removing the host'
-  bash "$CVL_POWER" off "$lost_slot"
   loss_started=$(date +%s%3N)
+  bash "$CVL_POWER" off "$lost_slot"
+  cut_done=$(date +%s%3N)
   sleep 130
   loss_ended=$(date +%s%3N)
+  step='count the copies on the surviving hosts before power returns'
+  surviving_copies() {
+    local address count total=0
+    for address in "${ordered[@]:1}"; do
+      count=$(running_tasks "$address") && [[ $count =~ ^[0-9]+$ ]] || return
+      total=$((total + count))
+    done
+    ((total == 5 - lost_copies))
+  }
+  wait_for 5 surviving_copies
+  watch_counts >"$counts_file" &
+  record_updater=$!
   step='restore power and observe automatic rejoin'
   boot_started=$(date +%s%3N)
   bash "$CVL_POWER" on "$lost_slot"
@@ -153,23 +186,37 @@ WEB
     printf 'https_ready_ms=%d\n' "$(($(date +%s%3N) - boot_started))"
     wait_for 120 returned_with_copies || return
     printf 'copies_ready_ms=%d returned_web_api_slots=%s\n' "$(($(date +%s%3N) - boot_started))" "$old_copies"
+    node "$here/https-recovery.mjs" return "$logfile" "$lost_address" "$boot_started" "$(date +%s%3N)" "${addresses[@]}"
   }
   if check 'the same host rejoins and serves HTTPS with its original copies' rejoin; then rejoined_ok=1; fi
   check 'HTTPS answers on surviving addresses during a 130-second power cut' \
-    node "$here/https-recovery.mjs" loss "$logfile" "$lost_address" "$loss_started" "$loss_ended" "${addresses[@]}" || true
+    node "$here/https-recovery.mjs" loss "$logfile" "$lost_address" "$loss_started" "$cut_done" "$loss_ended" "${addresses[@]}" || true
   if ((rejoined_ok)); then
+    # A host that starts its old copies again can also start one that control has
+    # moved. The count covers the return and 100 more seconds, longer than the
+    # lease of a start.
     no_duplicates() {
-      samples=0
-      local deadline=$((SECONDS + 100))
-      while ((SECONDS < deadline)); do
-        running=$(task_counts) && placed=$(placed_counts_for web api) || return
-        printf 'sample=%d running=%s placed=%s\n' "$samples" "$running" "$placed"
-        [[ $running == "$placed" ]] &&
-          awk -F'[:,]' '{for (i=2; i<=NF; i+=2) sum+=$i} END {exit sum != 5}' <<<"$running" || return 1
-        samples=$((samples + 1))
+      local samples=0 unanswered=0 until=$((SECONDS + 100)) running placed
+      while ((SECONDS < until)); do
+        if ! running=$(task_counts); then
+          printf 'containers=unreadable samples=%d' "$samples"
+          return 1
+        fi
+        if placed=$(placed_counts_for web api); then
+          if [[ $running != "$placed" ]]; then
+            printf 'running=%s placed=%s samples=%d' "$running" "$placed" "$samples"
+            return 1
+          fi
+          samples=$((samples + 1))
+        else
+          unanswered=$((unanswered + 1))
+        fi
         sleep 2
       done
-      ((samples >= 10)) && returned_with_copies
+      printf 'copies=5 most_running=%d counts_since_power=%d samples=%d control_unanswered=%d' \
+        "$(most_running)" "$(wc -l <"$counts_file")" "$samples" "$unanswered"
+      ((samples >= 10 && unanswered <= samples && $(wc -l <"$counts_file") >= 30 && $(most_running) == 5)) &&
+        kill -0 "$record_updater" 2>/dev/null && wait_for 5 returned_with_copies
     }
     check 'five copies run without duplicates after the host returns' no_duplicates || true
   else
