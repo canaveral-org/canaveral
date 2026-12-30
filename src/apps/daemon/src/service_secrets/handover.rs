@@ -386,24 +386,23 @@ impl Custody {
         match question {
             Question::Have { key_id } => {
                 let state = self
-                    .key_state()
+                    .store
+                    .applied_secrets_key()
                     .await
                     .map_err(|_| denied("no committed key"))?;
                 let allowed = state.as_ref().is_none_or(|state| state.allows(key_id));
                 if allowed && self.files.has(key_id) {
-                    if let Some(state) = state.filter(|state| state.next_key() == Some(key_id)) {
+                    if let Some(state) = state
+                        .as_ref()
+                        .filter(|state| state.next_key() == Some(key_id))
+                    {
                         let rotation = state
                             .rotation
+                            .as_ref()
                             .ok_or_else(|| denied("no requested replacement"))?;
                         self.files.named(rotation.request, key_id)?;
                     }
-                    self.files.promote_if_current(
-                        key_id,
-                        &self
-                            .key_state()
-                            .await
-                            .map_err(|_| denied("no committed key"))?,
-                    )?;
+                    self.files.promote_if_current(key_id, &state)?;
                     return Ok(Answer::Yes);
                 }
                 let (private, public) = fresh()?;
@@ -440,7 +439,8 @@ impl Custody {
                     self.files.promote_if_current(
                         key_id,
                         &self
-                            .key_state()
+                            .store
+                            .applied_secrets_key()
                             .await
                             .map_err(|_| denied("no committed key"))?,
                     )
