@@ -7053,23 +7053,23 @@ async fn uncommitted_membership_fork_never_yields_trust_evidence() {
 
 #[tokio::test(start_paused = true)]
 async fn abort_releases_a_stalled_membership_intent() {
-    let group = Group::start_config(246, 2, 1, GateMode::Test, true).await;
+    let group = Group::start_config(246, 3, 2, GateMode::Test, true).await;
     let leader = group.node(0);
     let revision = leader.view().await.unwrap().committed.revision.unwrap();
-    let peer = group.peer(1);
+    let peer = group.peer(2);
     let promotion = MembershipIntent {
         operation_id: Uuid::from_u128(601),
         expected_revision: revision,
         change: MembershipChange::Transition {
-            voters: BTreeSet::from([group.id(0), peer.identity.node_id]),
+            voters: group.ids(&[0, 1, 2]),
             departing: Default::default(),
         },
     };
     let prepared = leader.prepare_membership(promotion.clone()).await.unwrap();
     // Prepare saw a compatible voter. Lose its progress response before
     // applying so that this already committed intent can still be aborted.
-    group.network.cut(group.id(0), group.id(1), true);
-    group.network.cut(group.id(1), group.id(0), true);
+    group.network.cut(group.id(0), group.id(2), true);
+    group.network.cut(group.id(2), group.id(0), true);
     assert_eq!(
         leader
             .apply_membership(promotion.operation_id, revision)
@@ -7102,8 +7102,8 @@ async fn abort_releases_a_stalled_membership_intent() {
             .await,
         Ok(receipt)
     );
-    group.network.cut(group.id(0), group.id(1), false);
-    group.network.cut(group.id(1), group.id(0), false);
+    group.network.cut(group.id(0), group.id(2), false);
+    group.network.cut(group.id(2), group.id(0), false);
     let removal = MembershipIntent {
         operation_id: Uuid::from_u128(602),
         expected_revision: revision,

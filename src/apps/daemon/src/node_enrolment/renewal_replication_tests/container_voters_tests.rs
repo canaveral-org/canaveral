@@ -998,6 +998,7 @@ async fn container_lease_through_voter_changes(feature: OrdinaryRenewal) {
             let former = Arc::try_unwrap(stores.remove(follower)).ok().unwrap();
             let marker = former.marker();
             former.shutdown().await.unwrap();
+            voters[follower].listener = Some(TcpListener::bind(endpoints[follower]).await.unwrap());
             let options = voters[follower].options(&network, &voters[0], mode).await;
             let store = SqliteStore::open_replicated(
                 voters[follower].path(),
@@ -1007,7 +1008,6 @@ async fn container_lease_through_voter_changes(feature: OrdinaryRenewal) {
             .await
             .unwrap();
             stores.insert(follower, Arc::new(store));
-            voters[follower].listener = Some(TcpListener::bind(endpoints[follower]).await.unwrap());
             servers.insert(
                 follower,
                 voters[follower].serve_with(stores[follower].clone(), mode),

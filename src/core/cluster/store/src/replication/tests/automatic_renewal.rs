@@ -46,11 +46,19 @@ async fn renewal_starts_with_every_voter_and_keeps_quorum_after_restarts() {
             // A locally disabled voter still follows Raft, but does not count
             // as able to renew. Restart with its old local proof in place.
             group.gates[2].renewal_off.store(true, Ordering::Release);
+            group.stop(2).await;
             group.restart(2).await;
             let issued = tokio::time::timeout(Duration::from_secs(2), ready(group.node(0))).await;
             assert_eq!(issued.unwrap(), Ok(true));
             group.gates[2].renewal_off.store(false, Ordering::Release);
+            group.stop(2).await;
             group.restart(2).await;
+            group
+                .applied(
+                    2,
+                    group.node(0).leader_barrier().await.unwrap().through.index,
+                )
+                .await;
 
             // Both surviving voters must be able to renew in a fresh term,
             // even though one of them may not have witnessed the first round.
@@ -85,6 +93,7 @@ async fn renewal_witness_survives_reopen_but_does_not_follow_a_file_copy() {
     group.gates[0]
         .automatic_renewal
         .store(false, Ordering::Release);
+    group.stop(0).await;
     group.restart(0).await;
     assert_eq!(
         super::super::activation::latest(&group.node(0).database, owner).unwrap(),
@@ -130,21 +139,17 @@ async fn renewal_witnesses_survive_removing_or_replacing_a_dead_voter() {
         automatic(&group);
         assert!(ready(group.node(0)).await.unwrap());
         cut(&group, 2, true);
-        tokio::time::advance(Duration::from_secs(95)).await;
-        assert!(ready(group.node(0)).await.unwrap());
+        tokio::time::sleep(Duration::from_secs(95)).await;
+        let old_leader = group.leader(2).await;
+        let survivor = 1 - old_leader;
+        let store = group.node(old_leader);
+        assert!(ready(store).await.unwrap());
 
         let mut target = group.ids(&[0, 1]);
         if replace {
             target.insert(group.id(3));
         }
-        let stable = group
-            .node(0)
-            .view()
-            .await
-            .unwrap()
-            .committed
-            .revision
-            .unwrap();
+        let stable = store.view().await.unwrap().committed.revision.unwrap();
         let change = MembershipIntent {
             operation_id: Uuid::from_u128(55_923),
             expected_revision: stable,
@@ -153,40 +158,25 @@ async fn renewal_witnesses_survive_removing_or_replacing_a_dead_voter() {
                 departing: [(group.id(2), DepartingVoter::Remove)].into(),
             },
         };
-        group
-            .node(0)
-            .prepare_membership(change.clone())
-            .await
-            .unwrap();
+        store.prepare_membership(change.clone()).await.unwrap();
         assert!(matches!(
-            group
-                .node(0)
-                .apply_membership(change.operation_id, stable)
-                .await,
+            store.apply_membership(change.operation_id, stable).await,
             Err(MembershipError::CheckpointRequired(_))
         ));
-        let joint = group
-            .node(0)
-            .view()
-            .await
-            .unwrap()
-            .committed
-            .revision
-            .unwrap();
-        group.applied(1, joint.index).await;
-        assert!(ready(group.node(0)).await.unwrap());
+        let joint = store.view().await.unwrap().committed.revision.unwrap();
+        group.applied(survivor, joint.index).await;
+        assert!(ready(store).await.unwrap());
         // The departed voter remains unavailable throughout the joint step.
-        tokio::time::advance(Duration::from_secs(95)).await;
-        assert!(ready(group.node(0)).await.unwrap());
+        tokio::time::sleep(Duration::from_secs(95)).await;
+        assert!(ready(store).await.unwrap());
 
-        group
-            .node(0)
+        store
             .raft
             .trigger()
-            .transfer_leader(group.id(1))
+            .transfer_leader(group.id(survivor))
             .await
             .unwrap();
-        let leader = group.leader(0).await;
+        let leader = group.leader(old_leader).await;
         assert!(ready(group.node(leader)).await.unwrap());
         apply_test_membership(group.node(leader), change.operation_id, joint)
             .await
