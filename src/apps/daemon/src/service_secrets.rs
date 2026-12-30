@@ -863,9 +863,10 @@ mod tests {
     #[tokio::test]
     async fn rotation_names_a_blocked_key_directory_and_skips_an_unreadable_value() {
         let dir = tempfile::tempdir().unwrap();
+        let store = open_store(dir.path()).await;
         let keys = dir.path().join("keys");
         private_file::private_dir(&keys).unwrap();
-        let custody = Custody::new(open_store(dir.path()).await, key_path(&keys));
+        let custody = Custody::new(store, key_path(&keys));
         let steps = journal::first_release_journal();
         let at = steps.last().unwrap().at;
         journal::record_transcript(&*custody.store, &steps).await;
