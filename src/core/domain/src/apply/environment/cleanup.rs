@@ -314,21 +314,10 @@ fn sweep_priority_notices(
             return Err(StoreError::Corrupt);
         };
         if at < hold.expires_at {
-            for victim in &hold.victims {
-                let Some(mut value) = noticed(tx, hold.id(), victim)? else {
-                    continue;
-                };
-                let mut plan = Plan::new(Applied::Empty);
-                let finished = lifecycle::finish_priority_notice(tx, &mut plan, &mut value, at)
-                    .map_err(projection_failure)?;
-                if finished {
-                    put_request(&mut plan, value).map_err(projection_failure)?;
-                }
-                commit_maintenance(tx, plan, at, ended)?;
-                if !finished {
-                    break;
-                }
-            }
+            let mut plan = Plan::new(Applied::Empty);
+            lifecycle::finish_priority_notices(tx, &mut plan, reference.node, hold, at, None)
+                .map_err(projection_failure)?;
+            commit_maintenance(tx, plan, at, ended)?;
         }
         tx.put(RecordKey::Subject(Subject::Object(entry)), Record::Pruned)?;
     }

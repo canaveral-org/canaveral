@@ -108,11 +108,11 @@ fn notice_deadline(at: Timestamp) -> Decision<Timestamp> {
     issuer_deadline(at, PREEMPTION_NOTICE_SECONDS).ok_or(ErrorCode::InvalidRequest.into())
 }
 
-/// A notice can be withdrawn before the host acts. Recheck the target's
-/// generation, priority and need at the end of the notice.
+/// Revalidate the whole noticed set before committing any interruption.
 pub(super) fn still_needed(
     reader: &impl Reader,
-    victim: &EphemeralRequest,
+    node: Uuid,
+    victims: &[EphemeralRequest],
     hold: &Hold,
     at: Timestamp,
 ) -> Decision<bool> {
@@ -169,35 +169,78 @@ pub(super) fn still_needed(
         }
         EphemeralPreemption::Failover { .. } => return Ok(false),
     };
-    let Some((kind, _)) = action(victim.spec.kind) else {
-        return Ok(false);
+    let actor = victims[0].lease.ok_or(StoreError::Corrupt)?.node;
+    if actor.node_id != node {
+        return Err(StoreError::Corrupt.into());
+    }
+    let node = match mutation::cluster_view::node_at(reader, actor) {
+        Ok(node) => node,
+        Err(Failure::Rejected(_)) => return Ok(false),
+        Err(error) => return Err(error),
     };
-    let maximum = mutation::levels::project_maximum(reader, victim.project)?;
-    let victim_rank = level_rank(&levels, &victim.spec, maximum);
-    if !levels.may_displace(kind, victim_rank, rank) {
+    let mut ledger = mutation::cluster_view::ledger(&scope::OwnerView::reader(reader), node.id)?;
+    // The permanent stops in the same hold may still be releasing. Their
+    // current reservation stays charged until the executor returns it.
+    let mut releasing = Vec::new();
+    for &id in ledger.reservations.keys() {
+        if let Some(slot) = mutation::replacement_reservation(reader, id)? {
+            if stopped(reader, slot.object, slot.replica)?.is_some() {
+                releasing.push(id);
+            }
+        }
+    }
+    for id in releasing {
+        ledger.reservations.remove(&id);
+    }
+
+    let mut original = Vec::new();
+    for victim in victims {
+        let Some((kind, action)) = action(victim.spec.kind) else {
+            return Ok(false);
+        };
+        let maximum = mutation::levels::project_maximum(reader, victim.project)?;
+        let victim_rank = level_rank(&levels, &victim.spec, maximum);
+        let lease = victim.lease.ok_or(StoreError::Corrupt)?;
+        if lease.node != actor
+            || lease.fenced
+            || lease.deadline <= at
+            || !levels.may_displace(kind, victim_rank, rank)
+        {
+            return Ok(false);
+        }
+        let Some(reservation) = ledger.reservations.get(&lease.id).cloned() else {
+            return Ok(false);
+        };
+        original.push((lease.id, reservation));
+        replace_reservation(&mut ledger, lease.id, action);
+    }
+
+    let fits = |ledger: &CapacityLedger| {
+        crate::cluster::allocation(
+            &request,
+            PlacementNode {
+                node: &node,
+                ledger,
+            },
+        )
+        .is_ok()
+    };
+    if !fits(&ledger) {
         return Ok(false);
     }
-    let actor = victim.lease.ok_or(StoreError::Corrupt)?.node;
-    let node = mutation::cluster_view::node_at(reader, actor)?;
-    let ledger = mutation::cluster_view::ledger(&scope::OwnerView::reader(reader), node.id)?;
-    Ok(crate::cluster::allocation(
-        &request,
-        PlacementNode {
-            node: &node,
-            ledger: &ledger,
-        },
-    )
-    .is_err_and(|failure| {
-        matches!(
-            failure.reason,
-            ErrorCode::InsufficientCpu
-                | ErrorCode::InsufficientMemory
-                | ErrorCode::InsufficientDisk
-                | ErrorCode::InsufficientGpuMemory
-                | ErrorCode::PreemptionRequired
-                | ErrorCode::ReservationLimitExceeded
-        )
-    }))
+    // A strict subset may now suffice, for example after an unrelated
+    // reservation was returned. Withdraw and let the scheduler select again.
+    for (id, reservation) in original {
+        let previous = ledger.reservations.insert(id, reservation);
+        if fits(&ledger) {
+            return Ok(false);
+        }
+        match previous {
+            Some(reservation) => ledger.reservations.insert(id, reservation),
+            None => ledger.reservations.remove(&id),
+        };
+    }
+    Ok(true)
 }
 
 /// A permanent slot stays withdrawn until this exact reservation is returned.
@@ -303,23 +346,24 @@ struct Candidate {
 
 impl Candidate {
     fn replace(&self, ledger: &mut CapacityLedger) -> u128 {
-        match self.action {
-            Action::Pause => {
-                let reservation = ledger
-                    .reservations
-                    .get_mut(&self.id)
-                    .expect("candidate exists");
-                let disk = reservation.resources.disk_bytes;
-                reservation.resources = Resources {
-                    disk_bytes: disk,
-                    ..Resources::default()
-                };
-                u128::from(disk)
-            }
-            Action::Stop => {
-                ledger.reservations.remove(&self.id);
-                0
-            }
+        replace_reservation(ledger, self.id, self.action)
+    }
+}
+
+fn replace_reservation(ledger: &mut CapacityLedger, id: Uuid, action: Action) -> u128 {
+    match action {
+        Action::Pause => {
+            let reservation = ledger.reservations.get_mut(&id).expect("candidate exists");
+            let disk = reservation.resources.disk_bytes;
+            reservation.resources = Resources {
+                disk_bytes: disk,
+                ..Resources::default()
+            };
+            u128::from(disk)
+        }
+        Action::Stop => {
+            ledger.reservations.remove(&id);
+            0
         }
     }
 }

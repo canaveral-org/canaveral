@@ -5278,6 +5278,7 @@ coverage:
       - job: core/foundation
         tests:
           - canaverald::ephemeral_scheduler::tests::priority_pause_keeps_the_lease_and_resumes_it_after_the_waiter
+          - canaverald::ephemeral_scheduler::tests::priority_notice_is_withdrawn_when_an_unrelated_lease_frees_room
           - canaverald::compute::microvm::tests::priority_notice_leaves_the_microvm_and_disk_until_pause_is_committed
           - canaveral-bin::cli::work::tests::work_table_preserves_the_queue_order_and_explains_interruptions
       - job: core/foundation-store

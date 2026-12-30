@@ -540,9 +540,8 @@ pub(in crate::apply) fn prepare(
                 && rules.priority_preemption()
                 && priority_notice_due(reader, &value, at)?
             {
-                if !finish_priority_notice(reader, &mut plan, &mut value, at)? {
-                    return Ok(plan);
-                }
+                finish_request_notice(reader, &mut plan, &value, at)?;
+                return Ok(plan);
             } else if !cancel
                 && value.state == EphemeralState::Admitted
                 && value
@@ -837,9 +836,8 @@ pub(in crate::apply) fn prepare(
                 return Err(ErrorCode::EphemeralTransition.into());
             }
             if rules.priority_preemption() && lease.priority_interrupted {
-                if !finish_priority_notice(reader, &mut plan, &mut value, at)? {
-                    return Ok(plan);
-                }
+                finish_request_notice(reader, &mut plan, &value, at)?;
+                return Ok(plan);
             } else {
                 let ended = ending(&value, at, EphemeralState::Preempted)?;
                 end(&mut value, ended)?;
@@ -1056,33 +1054,72 @@ pub(super) fn priority_notice_due(
     Ok(resolve_hold(reader, reference, at)?.is_some())
 }
 
-pub(super) fn finish_priority_notice(
+fn finish_request_notice(
     reader: &impl Reader,
     plan: &mut Plan,
-    value: &mut EphemeralRequest,
+    value: &EphemeralRequest,
     at: Timestamp,
-) -> Decision<bool> {
-    let lease = value.lease.as_mut().ok_or(StoreError::Corrupt)?;
+) -> Decision<()> {
+    let lease = value.lease.ok_or(StoreError::Corrupt)?;
     let reference = HoldRef {
         node: lease.node.node_id,
         hold: lease.notice_hold.ok_or(StoreError::Corrupt)?,
     };
     let hold = resolve_hold(reader, reference, at)?.ok_or(ErrorCode::EphemeralTransition)?;
-    if !priority_preemption::still_needed(reader, value, &hold, at)? {
-        withdraw_hold(plan, reader, reference.node, hold)?;
+    finish_priority_notices(
+        reader,
+        plan,
+        reference.node,
+        hold,
+        at,
+        Some(request_object(value.project, value.id)),
+    )
+}
+
+pub(super) fn finish_priority_notices(
+    reader: &impl Reader,
+    plan: &mut Plan,
+    node: Uuid,
+    hold: Hold,
+    at: Timestamp,
+    requested: Option<Object>,
+) -> Decision<()> {
+    let mut victims = Vec::new();
+    for victim in &hold.victims {
+        if let Some(value) = noticed(reader, hold.id(), victim)? {
+            victims.push(value);
+        }
+    }
+    if victims.is_empty() {
+        return Ok(());
+    }
+    if !priority_preemption::still_needed(reader, node, &victims, &hold, at)? {
+        withdraw_hold(plan, reader, node, hold)?;
         plan.outcome = Applied::Empty;
-        return Ok(false);
+        return Ok(());
     }
-    let lease = value.lease.as_mut().ok_or(StoreError::Corrupt)?;
-    lease.notice_from = None;
-    lease.notice_hold = None;
-    lease.notice_deadline = None;
-    if value.spec.kind == EphemeralKind::LinuxSandbox {
-        value.state = EphemeralState::Pausing;
-    } else {
-        end(value, EphemeralState::Preempted)?;
+
+    let mut outcome = None;
+    for mut value in victims {
+        let lease = value.lease.as_mut().ok_or(StoreError::Corrupt)?;
+        lease.notice_from = None;
+        lease.notice_hold = None;
+        lease.notice_deadline = None;
+        if value.spec.kind == EphemeralKind::LinuxSandbox {
+            value.state = EphemeralState::Pausing;
+        } else {
+            end(&mut value, EphemeralState::Preempted)?;
+        }
+        let is_requested = requested == Some(request_object(value.project, value.id));
+        put_request(plan, value)?;
+        if is_requested {
+            outcome = Some(plan.outcome.clone());
+        }
     }
-    Ok(true)
+    if let Some(outcome) = outcome {
+        plan.outcome = outcome;
+    }
+    Ok(())
 }
 
 fn charge_refusal(
