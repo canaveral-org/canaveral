@@ -796,22 +796,22 @@ async fn unsealed_removal_is_refused_before_storing_an_intent_with_old_voters() 
     group.gates[0]
         .automatic_renewal
         .store(true, Ordering::Release);
-    for index in [1, 2] {
-        group.network.set_legacy_renewal_peer(group.id(index));
-    }
+    group.network.cut(group.id(0), group.id(1), true);
+    group.network.cut(group.id(1), group.id(0), true);
+    group.network.set_legacy_renewal_peer(group.id(2));
     let leader = group.node(0);
     let revision = leader.view().await.unwrap().committed.revision.unwrap();
     let intent = MembershipIntent {
         operation_id: Uuid::from_u128(65_020),
         expected_revision: revision,
         change: MembershipChange::Transition {
-            voters: group.ids(&[0, 1]),
-            departing: [(group.id(2), DepartingVoter::Remove)].into(),
+            voters: group.ids(&[0, 2]),
+            departing: [(group.id(1), DepartingVoter::Remove)].into(),
         },
     };
     assert_eq!(
         leader.prepare_membership(intent).await,
-        Err(MembershipError::RenewalVoterModeUnknown(group.id(1)))
+        Err(MembershipError::RenewalVoterModeUnknown(group.id(2)))
     );
     let control = leader.read_control_state().await.unwrap();
     assert!(control.pending.is_none());

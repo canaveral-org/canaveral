@@ -346,6 +346,10 @@ impl ConsensusGate for TestGate {
         self.automatic_renewal.load(Ordering::Acquire) && !self.renewal_off.load(Ordering::Acquire)
     }
 
+    fn ordinary_renewal_opted_out(&self) -> bool {
+        self.automatic_renewal.load(Ordering::Acquire) && self.renewal_off.load(Ordering::Acquire)
+    }
+
     fn lease_aware_membership(&self) -> bool {
         self.automatic_ordinary_renewal() || self.requires_membership_seal()
     }

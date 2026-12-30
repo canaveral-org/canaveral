@@ -279,9 +279,189 @@ async fn renewal_replaces_an_unreadable_witness_while_its_leader_is_live() {
         None
     );
     assert!(ready(group.node(0)).await.unwrap());
+    tokio::time::timeout(TEST_TIMEOUT, async {
+        loop {
+            if super::super::activation::latest(&voter.database, owner).unwrap() == Some(recorded) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the active leader did not restore the witness");
+    group.close().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn witness_copy_failure_only_blocks_first_activation() {
+    let group = Group::start_group(9618, 3, GateMode::Test, true).await;
+    automatic(&group);
+    let leader = group.node(0);
+    let one = super::super::activation::witness_path(&group.node(1).database);
+    let two = super::super::activation::witness_path(&group.node(2).database);
+    // A directory at the witness path makes its atomic replacement fail.
+    for path in [&one, &two] {
+        std::fs::create_dir(path).unwrap();
+    }
+    assert_eq!(ready(leader).await, Ok(false));
+    for path in [&one, &two] {
+        std::fs::remove_dir(path).unwrap();
+    }
+    assert_eq!(ready(leader).await, Ok(true));
+    if one.is_file() {
+        std::fs::remove_file(&one).unwrap();
+    }
+    std::fs::create_dir(&one).unwrap();
+    cut(&group, 2, true);
+    for _ in 0..12 {
+        assert_eq!(ready(leader).await, Ok(true));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(one.is_dir(), "the witness path must still refuse writes");
+    group.close().await;
+}
+
+#[tokio::test]
+async fn membership_and_witness_reads_do_not_wait_for_the_sqlite_writer() {
+    let group = Group::start_group(9619, 3, GateMode::Test, true).await;
+    automatic(&group);
+    let leader = group.node(0);
+    let lane = leader.replication.as_ref().unwrap();
+    let authority = leader.leader_command_authority().await.unwrap();
+    let position = LogPosition {
+        term: authority.membership.term,
+        leader: authority.membership.leader,
+        index: authority.membership.index,
+    };
+    let pause = Pause::default();
+    let writer = tokio::spawn({
+        let pause = pause.clone();
+        let db = leader.database.clone();
+        async move {
+            db.run(move |_| {
+                pause.block();
+                Ok(())
+            })
+            .await
+        }
+    });
+    let entered = tokio::time::timeout(TEST_TIMEOUT, pause.entered.notified()).await;
+    if entered.is_err() {
+        pause.resume.notify_one();
+        panic!("the SQLite writer did not reach the regression test hold");
+    }
+    let reads = tokio::time::timeout(Duration::from_secs(1), async {
+        tokio::join!(
+            leader.read_control_state(),
+            leader.committed_trust_evidence(position),
+            lane.membership_seal_required(),
+            lane.activation_lineage(authority.membership),
+            lane.remember_activation(authority.leader, authority),
+        )
+    })
+    .await;
+    pause.resume.notify_one();
+    writer.await.unwrap().unwrap();
+    let (control, evidence, seal, lineage, witness) =
+        reads.expect("preflight and evidence reads waited for the SQLite writer");
+    assert!(control.unwrap().pending.is_none());
+    assert_eq!(evidence.unwrap().position, position);
+    assert_eq!(seal, Ok(false));
+    assert_eq!(lineage.unwrap().first(), Some(&authority.membership));
+    assert!(witness.unwrap());
+    group.close().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn renewal_opt_out_hands_over_once_and_remains_eligible_as_a_fallback() {
+    let group = Group::start_group(9622, 3, GateMode::Test, true).await;
+    automatic(&group);
+    let source = group.node(0);
+    let lane = source.replication.as_ref().unwrap();
+    let before = source.leader_command_authority().await.unwrap();
+    group.gates[0].renewal_off.store(true, Ordering::Release);
+    // Give the enabled peers a deliberately slow election. The retired
+    // leader must stay out of the way past a full normal election window.
+    for index in [1, 2] {
+        group.gates[index]
+            .postpone_campaign
+            .store(true, Ordering::Release);
+    }
+    let started = tokio::time::Instant::now();
+    lane.transfer_to_enabled_voter().await.unwrap();
+    tokio::time::sleep(Duration::from_millis(1_100)).await;
     assert_eq!(
-        super::super::activation::latest(&voter.database, owner).unwrap(),
-        Some(recorded)
+        source.raft.metrics().borrow_watched().current_term,
+        before.term,
+        "the opted-out leader campaigned before an enabled voter could take over"
+    );
+    for index in [1, 2] {
+        group.gates[index]
+            .postpone_campaign
+            .store(false, Ordering::Release);
+    }
+    let successor = group.leader(0).await;
+    let enabled = group.node(successor);
+    let current = enabled.leader_command_authority().await.unwrap();
+    assert_eq!(current.term, before.term + 1);
+    assert!(matches!(
+        enabled.propose(edit(1)).await.unwrap(),
+        Outcome::V1(canaveral_domain::Applied::Resource(_))
+    ));
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed <= Duration::from_secs(2),
+        "handover took {elapsed:?} to accept a write, including 1.1 s of simulated election delay"
+    );
+    eprintln!("handover reached the first accepted write in {elapsed:?}");
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(enabled.leader_command_authority().await.unwrap(), current);
+
+    // In a quorum with one enabled voter unable to campaign, the opted-out
+    // voter can still take over rather than leaving the store unavailable.
+    let other = 3 - successor;
+    group.gates[other]
+        .postpone_campaign
+        .store(true, Ordering::Release);
+    cut(&group, successor, true);
+    assert_eq!(group.leader(successor).await, 0);
+    assert!(matches!(
+        source.propose(edit(2)).await.unwrap(),
+        Outcome::V1(canaveral_domain::Applied::Resource(_))
+    ));
+    group.close().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn normal_renewal_handover_accepts_a_write_within_one_second() {
+    let group = Group::start_group(9623, 3, GateMode::Test, true).await;
+    automatic(&group);
+    let source = group.node(0);
+    let lane = source.replication.as_ref().unwrap();
+    let before = source.leader_barrier().await.unwrap();
+    for index in [1, 2] {
+        group.applied(index, before.through.index).await;
+    }
+    group.gates[0].renewal_off.store(true, Ordering::Release);
+    let started = tokio::time::Instant::now();
+    let first = tokio::time::timeout(Duration::from_secs(1), async {
+        lane.transfer_to_enabled_voter().await.unwrap();
+        let successor = group.node(group.leader(0).await);
+        assert_eq!(
+            successor.leader_command_authority().await.unwrap().term,
+            before.through.term + 1
+        );
+        successor.propose(edit(1)).await
+    })
+    .await
+    .expect("normal handover did not accept a write within a second");
+    assert!(matches!(
+        first.unwrap(),
+        Outcome::V1(canaveral_domain::Applied::Resource(_))
+    ));
+    eprintln!(
+        "normal handover reached the first accepted write in {:?}",
+        started.elapsed()
     );
     group.close().await;
 }

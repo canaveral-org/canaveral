@@ -509,6 +509,13 @@ impl Replication {
             .ok_or(MembershipError::PolicyRefused)
     }
 
+    pub(super) async fn membership_seal_required(&self) -> Result<bool, MembershipError> {
+        self.database
+            .snapshot(|rows| Ok(rows.control_state()?.seal_required))
+            .await
+            .map_err(|_| MembershipError::Unavailable)
+    }
+
     async fn append_config(
         self: &std::sync::Arc<Self>,
         old: &Membership,
@@ -530,15 +537,11 @@ impl Replication {
                 .await
                 .map_err(|_| MembershipError::Unavailable)?;
         }
+        // The snapshot guides seal collection. Admission still checks the
+        // replicated seal requirements and the membership log precondition.
         let sealing = match step {
             MembershipStep::Joint => self.options.gate.requires_membership_seal(),
-            MembershipStep::Final => {
-                self.database
-                    .run(|handle| control::control_state(&handle.connection))
-                    .await
-                    .map_err(|_| MembershipError::Unavailable)?
-                    .seal_required
-            }
+            MembershipStep::Final => self.membership_seal_required().await?,
             _ => false,
         };
         let seal = if step == MembershipStep::Final && sealing {
@@ -1183,7 +1186,7 @@ impl SqliteStore {
         &self,
     ) -> Result<control::ControlState, MembershipError> {
         self.database
-            .run(|handle| control::control_state(&handle.connection))
+            .snapshot(|rows| rows.control_state())
             .await
             .map_err(|_| MembershipError::Unavailable)
     }
@@ -1499,13 +1502,9 @@ impl SqliteStore {
         position: LogPosition,
     ) -> Result<CommittedTrustEvidence, MembershipError> {
         self.database
-            .run(move |handle| {
-                let tx = handle
-                    .connection
-                    .transaction()
-                    .map_err(crate::database::sql_error)?;
-                let state = control::control_state(&tx)?;
-                let applied = crate::raft::last_applied(&tx)?;
+            .snapshot(move |rows| {
+                let state = rows.control_state()?;
+                let applied = rows.last_applied()?;
                 Ok(state
                     .evidence
                     .get(&position.index)

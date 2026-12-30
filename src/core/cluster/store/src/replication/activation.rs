@@ -1,15 +1,11 @@
 //! Automatic renewal's local, roster-bound activation witness.
 
 use super::{
-    control::control_state,
     unavailable,
     wire::{Request, Response},
-    LeaderCommandAuthority, RenewalMode, Replication, Revision, RPC_TIMEOUT,
+    LeaderCommandAuthority, Peer, RenewalMode, Replication, Revision, RPC_TIMEOUT,
 };
-use crate::{
-    database::{raft_state, Database},
-    raft::{Membership, MEMBERSHIP},
-};
+use crate::{database::Database, raft::Membership};
 use canaveral_domain::{StorageResult, StoreError};
 use futures_util::{stream::FuturesUnordered, StreamExt};
 use openraft::vote::RaftLeaderId;
@@ -20,11 +16,24 @@ use std::{
     os::unix::fs::MetadataExt,
     path::PathBuf,
     sync::Arc,
-    time::SystemTime,
+    time::{Duration, SystemTime},
 };
 use uuid::Uuid;
 
 const HISTORY: usize = 8;
+
+#[derive(Default)]
+pub(super) struct WitnessRepairs {
+    next: super::StateLock<Option<Repair>>,
+    available: tokio::sync::Notify,
+}
+
+struct Repair {
+    authority: LeaderCommandAuthority,
+    roster: Membership,
+    peers: Vec<Peer>,
+    durable: BTreeSet<Uuid>,
+}
 
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 struct DatabaseFile {
@@ -62,7 +71,7 @@ struct Witness {
     revisions: Vec<Revision>,
 }
 
-fn witness_path(db: &Database) -> PathBuf {
+pub(super) fn witness_path(db: &Database) -> PathBuf {
     let mut name = db.path().as_os_str().to_os_string();
     name.push("-renewal-activation");
     PathBuf::from(name)
@@ -222,44 +231,28 @@ impl Replication {
             return Ok(false);
         }
         if !continuing || !majority(&committed, &durable) {
-            // A continuing leader also restores missing proof when the
-            // voters that answered no longer carry a durable majority.
-            let retry = || {
-                if continue_only {
+            if continuing && !continue_only {
+                // A failed copy does not undo an activation this term. The
+                // enabled Raft majority is still required for every grant.
+                *self.witness_repairs.next.lock().unwrap() = Some(Repair {
+                    authority,
+                    roster: committed,
+                    peers,
+                    durable,
+                });
+                self.witness_repairs.available.notify_one();
+                return Ok(true);
+            }
+            if self
+                .copy_renewal_witnesses(authority, &committed, peers, durable)
+                .await
+                .is_err()
+            {
+                return if continue_only {
                     Err(unavailable())
                 } else {
                     Ok(false)
-                }
-            };
-            if !durable.contains(&self.local.node_id) {
-                if !self.remember_activation(self.local, authority).await? {
-                    return retry();
-                }
-                durable.insert(self.local.node_id);
-            }
-            let mut replies = peers
-                .into_iter()
-                .map(|peer| async move {
-                    let request = Request::RememberRenewalActivation {
-                        term: authority.term,
-                        membership: revision,
-                    };
-                    let id = peer.identity.node_id;
-                    matches!(
-                        self.rpc(&self.routed_peer(&peer), request, RPC_TIMEOUT)
-                            .await,
-                        Ok(Response::RenewalActivationRemembered),
-                    )
-                    .then_some(id)
-                })
-                .collect::<FuturesUnordered<_>>();
-            while !majority(&committed, &durable) {
-                let Some(reply) = replies.next().await else {
-                    return retry();
                 };
-                if let Some(id) = reply {
-                    durable.insert(id);
-                }
             }
             if self.command_authority().await? != authority {
                 return Ok(false);
@@ -269,9 +262,78 @@ impl Replication {
         Ok(true)
     }
 
-    pub(super) async fn hand_off_disabled_renewal(self: Arc<Self>) {
-        use std::time::Duration;
+    pub(super) async fn repair_renewal_witnesses(self: Arc<Self>) {
+        loop {
+            self.witness_repairs.available.notified().await;
+            let repair = self.witness_repairs.next.lock().unwrap().take();
+            let Some(Repair {
+                authority,
+                roster,
+                peers,
+                durable,
+            }) = repair
+            else {
+                continue;
+            };
+            let copy = async {
+                if self.command_authority().await? != authority {
+                    return Ok(());
+                }
+                self.copy_renewal_witnesses(authority, &roster, peers, durable)
+                    .await
+            };
+            if let Err(error) = super::deadline(self.clock(), RPC_TIMEOUT, copy).await {
+                tracing::warn!(
+                    condition = "renewal_witness_repair", voter = %self.local.node_id,
+                    membership = ?authority.membership, %error,
+                    "could not restore a durable majority of renewal witnesses"
+                );
+            }
+            self.clock().sleep(Duration::from_secs(2)).await;
+        }
+    }
 
+    async fn copy_renewal_witnesses(
+        self: &Arc<Self>,
+        authority: LeaderCommandAuthority,
+        roster: &Membership,
+        peers: Vec<Peer>,
+        mut durable: BTreeSet<Uuid>,
+    ) -> io::Result<()> {
+        if !durable.contains(&self.local.node_id) {
+            if !self.remember_activation(self.local, authority).await? {
+                return Err(unavailable());
+            }
+            durable.insert(self.local.node_id);
+        }
+        let mut replies = peers
+            .into_iter()
+            .map(|peer| async move {
+                let request = Request::RememberRenewalActivation {
+                    term: authority.term,
+                    membership: authority.membership,
+                };
+                let id = peer.identity.node_id;
+                matches!(
+                    self.rpc(&self.routed_peer(&peer), request, RPC_TIMEOUT)
+                        .await,
+                    Ok(Response::RenewalActivationRemembered),
+                )
+                .then_some(id)
+            })
+            .collect::<FuturesUnordered<_>>();
+        while !majority(roster, &durable) {
+            let Some(reply) = replies.next().await else {
+                return Err(io::Error::other("no durable witness majority answered"));
+            };
+            if let Some(id) = reply {
+                durable.insert(id);
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) async fn hand_off_disabled_renewal(self: Arc<Self>) {
         loop {
             self.clock().sleep(Duration::from_secs(2)).await;
             let _ =
@@ -279,7 +341,7 @@ impl Replication {
         }
     }
 
-    async fn transfer_to_enabled_voter(self: &Arc<Self>) -> io::Result<()> {
+    pub(super) async fn transfer_to_enabled_voter(self: &Arc<Self>) -> io::Result<()> {
         let authority = self.command_authority().await?;
         let (committed, effective) = self.memberships(false).await.map_err(|_| unavailable())?;
         let [voters] = committed.get_joint_config().as_slice() else {
@@ -341,8 +403,14 @@ impl Replication {
             .into_iter()
             .find(|id| !lagging.contains(id) && self.answers(*id))
         {
-            tracing::warn!(voter = %self.local.node_id, successor = %successor,
-                "ordinary renewal is off on the leader; transferring control to an enabled voter");
+            // A long-serving leader's last contact can predate the normal
+            // election timeout. The grace starts when it asks to transfer.
+            *self.last_contact.lock().unwrap() = self.clock().now();
+            tracing::warn!(
+                condition = "renewal_control_handoff", voter = %self.local.node_id,
+                term = authority.term, successor = %successor,
+                "ordinary renewal is off on the leader; transferring control to an enabled voter"
+            );
             node.trigger()
                 .transfer_leader(successor)
                 .await
@@ -351,11 +419,11 @@ impl Replication {
         Ok(())
     }
 
-    async fn activation_lineage(&self, revision: Revision) -> io::Result<Vec<Revision>> {
+    pub(super) async fn activation_lineage(&self, revision: Revision) -> io::Result<Vec<Revision>> {
         let owner = self.local;
         self.database
-            .run(move |handle| {
-                let state = control_state(&handle.connection)?;
+            .snapshot(move |rows| {
+                let state = rows.control_state()?;
                 let mut revision = revision;
                 let mut lineage = vec![revision];
                 // Learner or endpoint changes can update the Raft revision with
@@ -425,9 +493,10 @@ impl Replication {
         }
         let applied = self
             .database
-            .run(move |handle| {
-                let membership: Option<Membership> = raft_state(&handle.connection, MEMBERSHIP)?;
-                Ok(membership.and_then(|m| m.log_id().map(Revision::from_log_id)))
+            .snapshot(|rows| {
+                Ok(rows
+                    .applied_membership()?
+                    .and_then(|(_, membership)| membership.log_id().map(Revision::from_log_id)))
             })
             .await
             .map_err(crate::raft::io_error)?;

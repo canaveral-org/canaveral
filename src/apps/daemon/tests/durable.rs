@@ -264,6 +264,12 @@ impl Daemon {
         let logs = tokio::spawn(async move {
             let mut lines = Vec::new();
             while let Ok(Some(line)) = messages.next_line().await {
+                if line.contains(r#""condition":"slow_sqlite_writer""#)
+                    || line.contains(r#""condition":"renewal_witness_repair""#)
+                    || line.contains(r#""condition":"renewal_control_handoff""#)
+                {
+                    eprintln!("daemon {address}: {line}");
+                }
                 lines.push(line);
             }
             lines
@@ -2462,6 +2468,24 @@ renewal_update_orders! {
     mixed_renewal_modes_order_210 => [2, 1, 0],
 }
 
+const MAX_ROLLOUT_WRITE_PAUSE: Duration = Duration::from_secs(1);
+
+async fn check_rollout_accepted_write(elapsed: Duration, describe: impl AsyncFnOnce() -> String) {
+    if elapsed <= MAX_ROLLOUT_WRITE_PAUSE {
+        return;
+    }
+    panic!("{}", describe().await);
+}
+
+#[tokio::test]
+#[should_panic(expected = "ordinary write stalled")]
+async fn an_ordinary_rollout_write_has_the_same_limit_without_a_probe() {
+    check_rollout_accepted_write(Duration::from_secs(3), async || {
+        "ordinary write stalled".into()
+    })
+    .await;
+}
+
 /// Sample real operator-style writes without using the membership operator's
 /// receipt budget. One ordinary account covers one timed voter change.
 async fn rollout_probe_account(
@@ -3071,7 +3095,6 @@ async fn grow_three_daemons(order: Option<[usize; 3]>) {
         // more slowly than attempts on the same operation during a refusal.
         const WRITE_INTERVAL: Duration = Duration::from_millis(300);
         const RETRY_INTERVAL: Duration = Duration::from_millis(100);
-        const MAX_WRITE_REFUSAL: Duration = Duration::from_secs(1);
         // The opted-out leader checks for a successor every two seconds.
         // Allow several checks and time for a Raft election to settle.
         const RESTART_CONVERGENCE: Duration = Duration::from_secs(8);
@@ -3144,16 +3167,14 @@ async fn grow_three_daemons(order: Option<[usize; 3]>) {
                     let elapsed = started.elapsed();
                     if refused {
                         longest = longest.max(elapsed);
-                    } else if elapsed > MAX_WRITE_REFUSAL {
-                        let after = &control.local_status().await["raftLeader"];
-                        let to = stage.get();
-                        assert!(
-                            probe.is_none(),
-                            "{label} write at {address} stalled for {elapsed:?} from {from} to {to}; Raft leader before {leader}, after {after}",
-                        );
-                        eprintln!(
-                            "{label} write at {address} accepted in {elapsed:?} outside voter change; Raft leader before {leader}, after {after}"
-                        );
+                    } else {
+                        check_rollout_accepted_write(elapsed, async || {
+                            let after = &control.local_status().await["raftLeader"];
+                            let to = stage.get();
+                            format!(
+                                "{label} write at {address} stalled for {elapsed:?} from {from} to {to}; Raft leader before {leader}, after {after}",
+                            )
+                        }).await;
                     }
                     if finished {
                         return (longest, refusals);
@@ -3339,7 +3360,7 @@ async fn grow_three_daemons(order: Option<[usize; 3]>) {
                     );
                     *longest = forwarded.max(direct);
                     assert!(
-                        *longest <= MAX_WRITE_REFUSAL,
+                        *longest <= MAX_ROLLOUT_WRITE_PAUSE,
                         "{phase} {action} refused writes for {forwarded:?} on the follower \
                          and {direct:?} on the leader"
                     );
@@ -3484,7 +3505,7 @@ async fn grow_three_daemons(order: Option<[usize; 3]>) {
                     for (step, (trial, reference)) in windows.into_iter().zip(baseline).enumerate()
                     {
                         assert!(
-                            trial <= reference + MAX_WRITE_REFUSAL,
+                            trial <= reference + MAX_ROLLOUT_WRITE_PAUSE,
                             "{phase} voter change {step} refused writes for {trial:?}; \
                              the all-off control was {reference:?}"
                         );

@@ -207,6 +207,8 @@ const DIAL_TIMEOUT: Duration = Duration::from_millis(750);
 const HEARTBEAT: Duration = Duration::from_millis(100);
 const ELECTION_MIN: Duration = Duration::from_millis(500);
 const ELECTION_JITTER_MS: u64 = 350;
+// Let any renewal-enabled voter finish the normal election first.
+const RENEWAL_OPT_OUT_ELECTION_GRACE: Duration = Duration::from_secs(2);
 const DEFER_MIN: Duration = Duration::from_millis(20);
 const DEFER_MAX: Duration = Duration::from_millis(160);
 const REFUSED: &str = "replication peer identity refused";
@@ -664,6 +666,7 @@ pub(crate) struct Replication {
     last_contact: StateLock<Instant>,
     contacts: StateLock<std::collections::BTreeMap<Uuid, PeerContact>>,
     renewal_activation: StateLock<Option<LeaderCommandAuthority>>,
+    witness_repairs: activation::WitnessRepairs,
     renewal_peer_losses: StateLock<std::collections::BTreeMap<Uuid, u64>>,
     loss_release_observation: StateLock<loss_retention::Observation>,
     #[cfg(test)]
@@ -767,6 +770,7 @@ impl Replication {
             last_contact: StateLock::new(started),
             contacts: StateLock::default(),
             renewal_activation: StateLock::default(),
+            witness_repairs: Default::default(),
             renewal_peer_losses: StateLock::default(),
             has_history: AtomicBool::new(false),
             vouched: StateLock::default(),
@@ -812,18 +816,18 @@ impl Replication {
         let writer = self.clone();
         let resuming = self.clone();
         let vouching = self.clone();
+        let repairing = self.clone();
         let mut workers = vec![
             tokio::spawn(async move { ticking.tick().await }),
             tokio::spawn(async move { writer.write_batches(queue).await }),
             tokio::spawn(async move { resuming.resume_transitions().await }),
             tokio::spawn(async move { vouching.vouch().await }),
+            tokio::spawn(async move { repairing.repair_renewal_witnesses().await }),
         ];
         if self.database.gate().is_some() {
             workers.push(tokio::spawn(self.clone().release_loss_prefix()));
         }
-        let legacy_renewal_probe = cfg!(feature = "test-bootstrap-crash")
-            && std::env::var_os("CANAVERAL_TEST_LEGACY_RENEWAL_PROBE").is_some();
-        if self.options.gate.ordinary_renewal_opted_out() && !legacy_renewal_probe {
+        if self.renewal_opted_out() {
             workers.push(tokio::spawn(self.clone().hand_off_disabled_renewal()));
         }
         for _ in 0..16 {
@@ -898,15 +902,29 @@ impl Replication {
         }
     }
 
+    fn election_silence(&self) -> Duration {
+        self.clock()
+            .now()
+            .saturating_duration_since(*self.last_contact.lock().unwrap())
+    }
+
+    fn renewal_opted_out(&self) -> bool {
+        let legacy_probe = cfg!(feature = "test-bootstrap-crash")
+            && std::env::var_os("CANAVERAL_TEST_LEGACY_RENEWAL_PROBE").is_some();
+        self.options.gate.ordinary_renewal_opted_out() && !legacy_probe
+    }
+
     async fn tick_once(self: &Arc<Self>, tick: u64) -> io::Result<()> {
         let node = self.node()?;
         let local = self.local;
         let jitter = mix(self.options.timing_seed ^ local.node_id.as_u128() as u64 ^ (tick / 10));
-        let election_age = ELECTION_MIN + Duration::from_millis(jitter % ELECTION_JITTER_MS);
-        let silence = self
-            .clock()
-            .now()
-            .saturating_duration_since(*self.last_contact.lock().unwrap());
+        let ordinary_election = ELECTION_MIN + Duration::from_millis(jitter % ELECTION_JITTER_MS);
+        let election_age = if self.renewal_opted_out() {
+            ordinary_election + RENEWAL_OPT_OUT_ELECTION_GRACE
+        } else {
+            ordinary_election
+        };
+        let silence = self.election_silence();
         let seed = self.options.transport.seed_revision();
         let (campaign, leader, basis, committed_id, is_leader, behind, finishers, position) = node
             .with_raft_state(move |state| {
@@ -932,7 +950,8 @@ impl Replication {
                 } else {
                     2 * election_age
                 };
-                let campaign = local_voter && !is_leader && silence >= patience;
+                let campaign =
+                    (local_voter && !is_leader && silence >= patience).then_some(patience);
                 // Its first entry has committed too, so another voter that
                 // holds the whole log can win without this node.
                 let led = state.cluster_committed().is_some_and(|id| {
@@ -1012,16 +1031,18 @@ impl Replication {
             }
             .map_err(|_| unavailable())?;
         }
-        if campaign {
+        if let Some(patience) = campaign {
             let _guard = self.authority.lock().await;
-            self.allow_campaign().await?;
-            // No automatic elect or former-leader campaign is enabled on this
-            // lane. This is the only explicit election trigger.
-            node.trigger()
-                .elect(true)
-                .await
-                .map_err(|_| unavailable())?;
-            *self.last_contact.lock().unwrap() = self.clock().now();
+            if self.election_silence() >= patience {
+                self.allow_campaign().await?;
+                // No automatic elect or former-leader campaign is enabled on this
+                // lane. This is the only explicit election trigger.
+                node.trigger()
+                    .elect(true)
+                    .await
+                    .map_err(|_| unavailable())?;
+                *self.last_contact.lock().unwrap() = self.clock().now();
+            }
         }
         if let Some(leader) = leader {
             let _ = self.sessions.connect(self, &leader).await;
@@ -2205,9 +2226,14 @@ impl Replication {
             return Err(MembershipError::RenewalPromisesDraining);
         }
         let before: BTreeSet<_> = old.voter_ids().collect();
-        let after: BTreeSet<_> = proposed.voter_ids().collect();
+        // A joint entry lists the old and target electorates. Only the
+        // target electorate says who will stay after the change.
+        let after = proposed
+            .get_joint_config()
+            .last()
+            .ok_or(MembershipError::InvalidConfiguration)?;
         let checks = before
-            .union(&after)
+            .union(after)
             .copied()
             .filter(|id| *id != self.local.node_id)
             .map(|id| async move {
@@ -2239,9 +2265,13 @@ impl Replication {
             .chain(proposed.get_joint_config())
         {
             if voters.intersection(&passive).count() <= voters.len() / 2 {
-                let voter = voters
-                    .difference(&passive)
-                    .next()
+                let mut missing = voters.difference(&passive);
+                // When a change removes an unavailable voter, name a voter
+                // that will stay and must be updated, if one is unknown.
+                let voter = missing
+                    .clone()
+                    .find(|id| after.contains(id))
+                    .or_else(|| missing.next())
                     .ok_or(MembershipError::Unavailable)?;
                 return Err(MembershipError::RenewalVoterModeUnknown(*voter));
             }
