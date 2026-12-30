@@ -205,6 +205,13 @@ async fn scenario(cx: &mut TestAppContext, seed: u64) {
     );
     let slow = r.yes(50);
     let h = serve(&f, &shop);
+    // The panel of a selected service asks for its history at its own pace.
+    f.api.reply_by("listServiceVersions", |_| {
+        FakeResponse::new(
+            200,
+            json!({ "generation": 3, "wasReady": false, "versions": [] }),
+        )
+    });
     h.lock().unwrap().slow = slow;
     let mut story = vec![format!(
         "seed {seed}: web->api {a}, api->web {b}, front->web {c}, routes {}, slow {slow}",
@@ -230,7 +237,6 @@ async fn scenario(cx: &mut TestAppContext, seed: u64) {
             let kind: u64 = $kind;
             let names = ["web", "api", "front", "orders", "volume", "route"];
             let open = |cx: &mut TestAppContext, t: Thing| -> bool {
-                f.answer_empty_history();
                 cx.update(|cx| s.update(cx, |s, cx| s.select(t, cx)));
                 settle(cx);
                 cx.update(|cx| {
@@ -547,7 +553,7 @@ async fn scenario(cx: &mut TestAppContext, seed: u64) {
                 .filter(|q| q.operation == op)
                 .collect();
             if asked.len() > before && r.yes(50) {
-                let answer = respond(&mut h.lock().unwrap(), op, asked.last().unwrap());
+                let answer = respond(&mut h.lock().unwrap(), op, &asked[before]);
                 reply.send(answer);
                 story.push(format!("the late {op} is answered"));
                 calm(cx, false);
@@ -572,7 +578,7 @@ async fn scenario(cx: &mut TestAppContext, seed: u64) {
             .filter(|q| q.operation == op)
             .collect();
         if asked.len() > before {
-            let answer = respond(&mut h.lock().unwrap(), op, asked.last().unwrap());
+            let answer = respond(&mut h.lock().unwrap(), op, &asked[before]);
             reply.send(answer);
             story.push(format!("the late {op} is answered at the end"));
         } else {
