@@ -4002,6 +4002,17 @@ async fn a_request_that_names_an_account_is_only_for_its_session() {
     assert_eq!(refused["problem"]["code"], "unauthenticated");
     assert!(watch("someone").await.is_err());
 
+    // Another site is refused as such, before its session is looked at.
+    let foreign = server
+        .request(Method::GET, me, &Auth::default())
+        .header("Cookie", cookie)
+        .header("Origin", "https://foreign.invalid")
+        .header("Canaveral-Account", &own);
+    server
+        .checked(foreign, Method::GET, me)
+        .await
+        .code(ErrorCode::OriginRejected);
+
     // A project key belongs to no account.
     let project = f.project_path();
     let request = server

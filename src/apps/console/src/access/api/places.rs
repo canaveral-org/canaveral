@@ -5,9 +5,9 @@
 //! only means a start at home and lines to draw again, so a file that cannot be
 //! read or written is no failure to show.
 
-use std::path::PathBuf;
 #[cfg(not(target_arch = "wasm32"))]
-use std::{fs, path::Path};
+use std::fs;
+use std::path::{Path, PathBuf};
 
 use canaveral_sdk::types::Id;
 
@@ -52,6 +52,23 @@ impl Session {
         Some(profiles.root().join(name.as_str()).join(file))
     }
 
+    #[cfg(target_arch = "wasm32")]
+    fn put(&self, file: &Path, text: &str) -> bool {
+        let kept = replace(file, text);
+        // Another tab can have changed who is signed in while this one wrote,
+        // and what was kept before is then already gone.
+        if !self.is_current() {
+            remove(file);
+        }
+        kept
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[allow(clippy::unused_self)]
+    fn put(&self, file: &Path, text: &str) -> bool {
+        replace(file, text)
+    }
+
     fn read_kept(&self, file: &str) -> Option<String> {
         let (file, account) = self.kept(file)?;
         let text = read(&file)?;
@@ -63,7 +80,7 @@ impl Session {
 
     fn keep(&self, file: &str, what: &str) {
         if let Some((file, account)) = self.kept(file) {
-            replace(&file, &format!("{account} {what}"));
+            self.put(&file, &format!("{account} {what}"));
         }
     }
 
@@ -113,7 +130,7 @@ impl Session {
         if let Some(file) = self.moves_file(account, place) {
             match draft {
                 Some(draft) => {
-                    replace(&file, draft);
+                    self.put(&file, draft);
                 }
                 None => remove(&file),
             }
@@ -128,7 +145,7 @@ impl Session {
             return true;
         };
         match drafts {
-            Some(drafts) => replace(&file, drafts),
+            Some(drafts) => self.put(&file, drafts),
             None => {
                 remove(&file);
                 true

@@ -868,7 +868,7 @@ async fn dispatch<S: Store + 'static>(
     if matches!(endpoint, Endpoint::Watch) {
         return watch::upgrade(state, parts).await;
     }
-    auth::named_account(&state, &parts.headers, source(&parts.extensions))
+    auth::check_account(&state, &parts.headers, source(&parts.extensions))
         .await
         .map_err(hide)?;
     if matches!(
