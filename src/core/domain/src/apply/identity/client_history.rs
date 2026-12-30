@@ -43,6 +43,7 @@ pub(in crate::apply) fn prepare(reader: &impl Reader, command: &CommandV2) -> De
                     || old.port != row.port
                     || old.service_id != row.service_id
                     || old.started_at != row.started_at
+                    || old.attempts != row.attempts
                 {
                     return Err(ErrorCode::OperationConflict.into());
                 }
@@ -58,11 +59,18 @@ pub(in crate::apply) fn prepare(reader: &impl Reader, command: &CommandV2) -> De
         }
         let excess = (index.positions.len().saturating_sub(CLIENT_HISTORY_CAP))
             .max(index.positions.partition_point(|entry| entry.at <= floor));
-        for position in index.positions.drain(..excess) {
+        let omitted: Vec<_> = index.positions.drain(..excess).collect();
+        for position in omitted {
             index.discarded_through = Some(position);
-            pending.remove(&position.id);
-            records::stage_prune(&mut plan, ClientHistoryRowKey::new(project, position.id));
+            let key = ClientHistoryRowKey::new(project, position.id);
+            let row = match pending.remove(&position.id) {
+                Some(row) => row,
+                None => records::get(reader, key)?.ok_or(StoreError::Corrupt)?,
+            };
+            index.mark_omitted(row.principal, now);
+            records::stage_prune(&mut plan, key);
         }
+        index.trim_omitted(floor);
         for (id, row) in pending {
             records::stage(&mut plan, ClientHistoryRowKey::new(project, id), row);
         }
@@ -79,22 +87,32 @@ pub(in crate::apply) fn read(
     before: Option<ClientHistoryPosition>,
     limit: u16,
 ) -> Decision<View> {
-    let Identity::Person { account, .. } = identity else {
-        return Err(ErrorCode::Unauthenticated.into());
-    };
-    if !mine {
+    if mine {
+        check(reader, identity, Action::ReadMe, Target::Public)?;
+    } else {
         check(
             reader,
             identity,
-            Action::ReadPermanent,
+            Action::ReadClientHistory,
             Target::Project(project),
-        )?;
+        )
+        .map_err(|error| match error {
+            Failure::Rejected(ErrorCode::Forbidden) => ErrorCode::NotFound.into(),
+            error => error,
+        })?;
     }
+    let Identity::Person { account, .. } = identity else {
+        return Err(ErrorCode::NotFound.into());
+    };
     let limit = crate::apply::page_size(limit)?;
     let index = records::get(reader, ClientHistoryIndexKey::new(project))?.unwrap_or_default();
     let floor = super::super::maintenance::clock(reader)?
         .at
         .saturating_sub(CLIENT_HISTORY_DAYS);
+    let mut personal_omission = index
+        .omitted_people
+        .get(&account)
+        .is_some_and(|at| *at > floor);
     let known_omission = index.discarded_through.is_some()
         || index
             .positions
@@ -102,14 +120,20 @@ pub(in crate::apply) fn read(
             .is_some_and(|entry| entry.at <= floor);
     let mut items = Vec::new();
     let mut next_before = None;
-    for position in
-        index.positions.into_iter().rev().filter(|position| {
-            before.is_none_or(|before| *position < before) && position.at > floor
-        })
-    {
+    for position in index.positions.into_iter().rev() {
+        if position.at <= floor && !mine {
+            break;
+        }
         let row = records::get(reader, ClientHistoryRowKey::new(project, position.id))?
             .ok_or(StoreError::Corrupt)?;
         if mine && row.principal != ClientHistoryPrincipal::Account(account) {
+            continue;
+        }
+        if position.at <= floor {
+            personal_omission = true;
+            break;
+        }
+        if before.is_some_and(|before| position >= before) {
             continue;
         }
         if items.len() == limit {
@@ -122,7 +146,11 @@ pub(in crate::apply) fn read(
         items,
         next_before,
         // A personal page never reports traffic volumes for other people.
-        history_truncated: mine || known_omission,
+        history_truncated: if mine {
+            personal_omission
+        } else {
+            known_omission
+        },
     }))
 }
 
@@ -135,19 +163,24 @@ pub(in crate::apply) fn prune(
     let Some(mut index) = records::get(tx, key)? else {
         return Ok(false);
     };
-    let floor = super::super::maintenance::clock(tx)?
-        .at
-        .saturating_sub(CLIENT_HISTORY_DAYS);
+    let now = super::super::maintenance::clock(tx)?.at;
+    let floor = now.saturating_sub(CLIENT_HISTORY_DAYS);
     let expired = index.positions.partition_point(|entry| entry.at <= floor);
-    if expired > 0 {
-        for position in index.positions.drain(..expired) {
-            index.discarded_through = Some(position);
-            records::prune_now(tx, ClientHistoryRowKey::new(project, position.id))?;
-        }
+    let omitted: Vec<_> = index.positions.drain(..expired).collect();
+    for position in omitted {
+        index.discarded_through = Some(position);
+        let row_key = ClientHistoryRowKey::new(project, position.id);
+        let row = records::get(tx, row_key)?.ok_or(StoreError::Corrupt)?;
+        index.mark_omitted(row.principal, now);
+        records::prune_now(tx, row_key)?;
+    }
+    let before = index.omitted_people.len();
+    index.trim_omitted(floor);
+    if expired > 0 || before != index.omitted_people.len() {
         tx.put(
             RecordKey::ClientHistoryIndex(project),
             Record::ClientHistoryIndex(index.clone()),
         )?;
     }
-    Ok(!index.positions.is_empty())
+    Ok(!index.positions.is_empty() || !index.omitted_people.is_empty())
 }

@@ -29,13 +29,12 @@ fn account(identity: Identity, requested: Option<Uuid>) -> Decision<Uuid> {
         account, operator, ..
     } = identity
     else {
-        return Err(ErrorCode::Unauthenticated.into());
+        return Err(ErrorCode::NotFound.into());
     };
-    let requested = requested.unwrap_or(account);
-    if requested != account && !operator {
+    if requested.is_some() && !operator {
         return Err(ErrorCode::NotFound.into());
     }
-    Ok(requested)
+    Ok(requested.unwrap_or(account))
 }
 
 fn fresh(session: &Session, now: Timestamp) -> Decision<()> {
@@ -46,6 +45,7 @@ fn fresh(session: &Session, now: Timestamp) -> Decision<()> {
 }
 
 pub(in crate::apply) fn list(reader: &impl Reader, identity: Identity) -> Decision<View> {
+    super::check(reader, identity, Action::ReadMe, Target::Public)?;
     let key = ClientDevicesKey::new(account(identity, None)?);
     let rows = records::get(reader, key)?.unwrap_or_default();
     Ok(View::ClientDevices(
@@ -119,7 +119,7 @@ pub(in crate::apply) fn prepare(
                         records::stage(&mut plan, key, rows);
                     }
                 }
-                Err(index) => {
+                Err(_) => {
                     if existing.is_some() || !new_registration {
                         return Err(ErrorCode::ClientDeviceRevoked.into());
                     }
@@ -127,9 +127,11 @@ pub(in crate::apply) fn prepare(
                     if proof.id.is_nil() || !valid_label(name) || !valid_label(platform) {
                         return Err(ErrorCode::InvalidRequest.into());
                     }
+                    rows.retain(|row| row.device.expires_at > now);
                     if rows.len() >= MAX_CLIENT_DEVICES {
                         return Err(ErrorCode::RateLimited.into());
                     }
+                    let index = rows.partition_point(|row| row.device.id < proof.id);
                     rows.insert(
                         index,
                         ClientDeviceRecord {

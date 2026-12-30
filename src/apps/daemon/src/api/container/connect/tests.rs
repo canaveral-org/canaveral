@@ -66,48 +66,79 @@ fn target(copies: Vec<PermanentWork>) -> ClientTarget {
 }
 
 /// Answers the one read that a client connection makes, unless it hangs.
-struct Access(StdMutex<Result<ClientTarget, ErrorCode>>, AtomicBool);
+struct Access {
+    target: StdMutex<Result<ClientTarget, ErrorCode>>,
+    blocked: AtomicBool,
+    use_due: AtomicBool,
+    last_used_writes: AtomicUsize,
+    history: StdMutex<Vec<ClientHistoryRow>>,
+}
 
 impl Access {
     fn new(answer: Result<ClientTarget, ErrorCode>) -> Self {
-        Self(StdMutex::new(answer), AtomicBool::new(false))
+        Self {
+            target: StdMutex::new(answer),
+            blocked: AtomicBool::new(false),
+            use_due: AtomicBool::new(false),
+            last_used_writes: AtomicUsize::new(0),
+            history: StdMutex::new(Vec::new()),
+        }
     }
 
     fn set(&self, answer: Result<ClientTarget, ErrorCode>) {
-        *self.0.lock().unwrap() = answer;
+        *self.target.lock().unwrap() = answer;
     }
 }
 
 impl Store for Access {
     async fn read(&self, query: Query) -> ReadResult<Versioned<View>> {
         assert!(matches!(query.actor, Actor::Session(_)));
+        let with_device = matches!(query.kind, QueryKind::ClientDeviceTarget { .. });
         match query.kind {
+            QueryKind::Replay(command)
+                if matches!(command.mutation, Mutation::UseClientDevice { .. }) =>
+            {
+                return Ok(Ok(Versioned {
+                    cursor: Cursor(0),
+                    value: View::Replay(None),
+                }));
+            }
             QueryKind::ClientTarget { object, port }
             | QueryKind::ClientDeviceTarget { object, port, .. } => {
                 assert_eq!((object, port.as_str()), (service(), "http"));
             }
             QueryKind::VmTarget { object, door } => {
                 assert_eq!(object, machine());
-                if let Ok(target) = &*self.0.lock().unwrap() {
+                if let Ok(target) = &*self.target.lock().unwrap() {
                     assert_eq!(ClientDoor::from(door), target.door);
                 }
             }
             _ => return Err(StoreError::Unavailable),
         }
-        if self.1.load(Ordering::Relaxed) {
+        if self.blocked.load(Ordering::Relaxed) {
             std::future::pending::<()>().await;
         }
-        Ok(self.0.lock().unwrap().clone().map(|target| Versioned {
+        Ok(self.target.lock().unwrap().clone().map(|target| Versioned {
             cursor: Cursor(0),
-            value: View::ClientTarget(target),
+            value: if with_device {
+                View::ClientDeviceTarget {
+                    target,
+                    use_due: self.use_due.load(Ordering::Relaxed),
+                }
+            } else {
+                View::ClientTarget(target)
+            },
         }))
     }
 
     async fn propose(&self, Command::V2(command): Command) -> StorageResult<Outcome> {
-        assert!(matches!(
-            command.mutation,
-            Mutation::RecordClientHistory { .. }
-        ));
+        match command.mutation {
+            Mutation::UseClientDevice { .. } => {
+                self.last_used_writes.fetch_add(1, Ordering::Relaxed);
+            }
+            Mutation::RecordClientHistory { rows } => self.history.lock().unwrap().extend(rows),
+            _ => panic!("unexpected connection mutation"),
+        }
         Ok(Applied::Empty.into())
     }
 
@@ -572,7 +603,7 @@ async fn a_short_store_outage_is_survived_and_a_longer_one_is_not() {
     let watching = monitor(&state, &wanted, copy(0), changes);
     tokio::pin!(watching);
     assert!(still_open(&mut watching, 60).await);
-    store.1.store(true, Ordering::Relaxed);
+    store.blocked.store(true, Ordering::Relaxed);
     let since = Instant::now();
     assert_eq!(watching.await, ErrorCode::Unavailable);
     let took = since.elapsed();
@@ -655,5 +686,54 @@ async fn a_failed_history_journal_refuses_before_contacting_the_service() {
     assert_eq!(
         (refusal.0, refusal.1.as_str()),
         (503, "client_history_unavailable")
+    );
+}
+
+#[tokio::test]
+async fn a_real_stream_refreshes_its_device_and_replicates_its_receipt() {
+    let fixture = Fixture::start(Ok(target(vec![copy(0)]))).await;
+    fixture.store.use_due.store(true, Ordering::Relaxed);
+    let (_client, _host) = fixture.connected(copy(0)).await;
+    assert_eq!(fixture.store.last_used_writes.load(Ordering::Relaxed), 1);
+    timeout(Duration::from_secs(20), async {
+        loop {
+            if fixture
+                .store
+                .history
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|row| row.service_id == service().id)
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the control should share the stream receipt");
+}
+
+#[tokio::test]
+async fn an_initial_probe_never_opens_an_audited_stream() {
+    let fixture = Fixture::start(Ok(target(vec![copy(0)]))).await;
+    let mut request = fixture.request();
+    request
+        .headers_mut()
+        .insert("canaveral-connect-probe", "1".parse().unwrap());
+    let (client, mut host) = tokio::join!(connect_async(request), async {
+        let job = fixture.relay.take(copy(0).node()).await.unwrap();
+        let (daemon, host) = tokio::io::duplex(128);
+        assert!(job.ready(daemon));
+        host
+    });
+    let mut client = client.unwrap().0;
+    assert_eq!(event(&mut client).await, json!({"type": "open"}));
+    assert_eq!(host.read(&mut [0; 1]).await.unwrap(), 0);
+    assert_eq!(
+        std::fs::read_dir(fixture.journal_directory.path().join("history"))
+            .unwrap()
+            .count(),
+        0
     );
 }

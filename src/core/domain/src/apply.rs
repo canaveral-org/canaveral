@@ -892,7 +892,7 @@ fn maintain_environment(tx: &mut impl Transaction, at: Timestamp) -> StorageResu
         match event {
             LeaseGeneration::Ended { object } => lease_key::remove(&mut plan, object),
             LeaseGeneration::Started { .. } | LeaseGeneration::Suspended { .. } => {
-                return Err(StoreError::Corrupt)
+                return Err(StoreError::Corrupt);
             }
         }
     }
@@ -1503,7 +1503,8 @@ fn settle(tx: &impl Reader, command: &CommandV2, rules: ProjectRules) -> Decisio
             principal: if let (
                 Mutation::SignOut
                 | Mutation::ChangePassword { .. }
-                | Mutation::BindClientDevice { .. },
+                | Mutation::BindClientDevice { .. }
+                | Mutation::RemoveClientDevice { .. },
                 Actor::Session(verifier),
             ) = (&command.mutation, command.actor)
             {
@@ -1734,7 +1735,7 @@ fn apply_command(
             }
             (RecordKey::ClientHistoryIndex(project), Record::ClientHistoryIndex(index))
                 if !index.positions.is_empty()
-                    && !matches!(tx.get(&key)?, Some(Record::ClientHistoryIndex(old)) if !old.positions.is_empty()) =>
+                    && !matches!(tx.get(&key)?, Some(Record::ClientHistoryIndex(old)) if !old.positions.is_empty() || !old.omitted_people.is_empty()) =>
             {
                 prune_targets.push(PruneTarget::ClientHistory { project: *project });
             }
@@ -2802,7 +2803,7 @@ fn change_snapshot(reader: &impl Reader, scope: Scope, mut cursor: Cursor) -> De
                             records,
                             cursor,
                             more: true,
-                        })
+                        });
                     }
                     Ok(()) => {
                         if let Change::OwnerSetupCompleted { organisation } = record.change {

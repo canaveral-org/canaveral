@@ -135,10 +135,10 @@ impl LocalPort {
             events: sender,
             waiting: AtomicBool::new(false),
         });
-        match target.try_connect().await {
+        match target.try_connect(true).await {
             Ok(stream) => drop(stream.close().await),
             Err(error) if target.place.is_final(&error) => {
-                return Err(LocalPortError::Refused(error))
+                return Err(LocalPortError::Refused(error));
             }
             Err(_) => {}
         }
@@ -188,15 +188,16 @@ enum Place {
 }
 
 impl Place {
-    async fn connect(&self) -> Result<NetworkStream, Error> {
+    async fn connect(&self, probe: bool) -> Result<NetworkStream, Error> {
         match self {
             Self::Service(client, service) => {
                 client
-                    .connect_service(
+                    .connect_service_mode(
                         service.organisation_id,
                         service.project_id,
                         service.service_id,
                         &service.port_name,
+                        probe,
                     )
                     .await
             }
@@ -291,7 +292,7 @@ impl Target {
     async fn connect(&self) -> Result<NetworkStream, Error> {
         let deadline = Instant::now() + PATIENCE;
         loop {
-            match self.try_connect().await {
+            match self.try_connect(false).await {
                 Err(error) if !self.place.is_final(&error) && Instant::now() < deadline => {}
                 end => return end,
             }
@@ -300,8 +301,8 @@ impl Target {
     }
 
     /// Connects once, and tells when that starts or stops working.
-    async fn try_connect(&self) -> Result<NetworkStream, Error> {
-        let connected = self.place.connect().await;
+    async fn try_connect(&self, probe: bool) -> Result<NetworkStream, Error> {
+        let connected = self.place.connect(probe).await;
         let event = match &connected {
             Ok(_) if self.waiting.swap(false, Ordering::Relaxed) => LocalPortEvent::Connected,
             Err(error)

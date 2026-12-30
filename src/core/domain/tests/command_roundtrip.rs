@@ -156,7 +156,44 @@ fn samples() -> Golden {
         observed_at: 99,
         verifier: controller,
     };
+    let device = ClientDeviceProof { id, verifier };
     let mutations = [
+        (
+            session,
+            Mutation::BindClientDevice {
+                proof: device,
+                name: name.clone(),
+                platform: "linux".into(),
+                new_registration: true,
+            },
+        ),
+        (
+            session,
+            Mutation::RemoveClientDevice {
+                account_id: None,
+                device_id: id,
+            },
+        ),
+        (session, Mutation::UseClientDevice { proof: device }),
+        (
+            Actor::Internal,
+            Mutation::RecordClientHistory {
+                rows: vec![ClientHistoryRow {
+                    id,
+                    project,
+                    principal: ClientHistoryPrincipal::Account(id),
+                    device_id: None,
+                    service_id: id,
+                    port: "http".into(),
+                    started_at: 60,
+                    ended_at: Some(at),
+                    bytes_from_client: 0,
+                    bytes_to_client: 0,
+                    end_reason: Some("client_no_healthy_copy".into()),
+                    attempts: std::num::NonZeroU64::new(2),
+                }],
+            },
+        ),
         (
             session,
             Mutation::SetHostnameLimits {

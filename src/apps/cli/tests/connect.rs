@@ -40,6 +40,8 @@ struct Api {
     refusal: Arc<Mutex<Option<(u16, &'static str)>>>,
     /// The Authorization header and port name of each connection.
     seen: Arc<Mutex<Vec<(String, String)>>>,
+    reject_existing_device: Arc<Mutex<bool>>,
+    device_binds: Arc<Mutex<Vec<(String, bool)>>>,
 }
 
 /// A service with these ports, as the API describes it.
@@ -139,7 +141,17 @@ impl Fixture {
                 "account": {"id": SERVICE, "displayName": "Member", "createdAt": 1, "operator": false, "version": 1},
                 "memberships": []
             })) }))
-            .route("/api/v1/me/devices/{device}", axum::routing::put(|| async { StatusCode::NO_CONTENT }))
+            .route("/api/v1/me/devices/{device}", axum::routing::put(
+                |State(api): State<Api>, axum::Json(body): axum::Json<Value>| async move {
+                    let name = body["name"].as_str().unwrap().to_owned();
+                    let new = body["newRegistration"].as_bool().unwrap();
+                    api.device_binds.lock().unwrap().push((name, new));
+                    if !new && *api.reject_existing_device.lock().unwrap() {
+                        return problem(401, "client_device_revoked");
+                    }
+                    StatusCode::NO_CONTENT.into_response()
+                },
+            ))
             .route("/api/v1/organisations", named(ORGANISATION, "acme"))
             .route(
                 &format!("/api/v1/organisations/{ORGANISATION}/projects"),
@@ -443,4 +455,26 @@ async fn connect_takes_the_names_of_the_organisation_and_the_project() {
     assert_eq!(code, 2, "{title}");
     assert!(title.contains("needs the IDs"), "{title}");
     echoes(&address(&mut fixture.run(&with_key)).await).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn connect_reenrols_once_when_a_saved_device_was_removed() {
+    let ports = json!([{"name": "http", "port": 80, "clients": true}]);
+    let fixture = Fixture::start(vec![service("web", ports)]).await;
+    let mut first = fixture.run(&["web", "--device-name", "First computer"]);
+    let _ = address(&mut first).await;
+    first.kill().await.unwrap();
+
+    *fixture.api.reject_existing_device.lock().unwrap() = true;
+    let mut second = fixture.run(&["web", "--device-name", "Renamed computer"]);
+    let port = address(&mut second).await;
+    echoes(&port).await;
+    assert_eq!(
+        *fixture.api.device_binds.lock().unwrap(),
+        [
+            ("First computer".into(), true),
+            ("Renamed computer".into(), false),
+            ("Renamed computer".into(), true),
+        ]
+    );
 }

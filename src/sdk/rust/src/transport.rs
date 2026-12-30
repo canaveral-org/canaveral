@@ -24,6 +24,7 @@ pub(crate) struct Request {
     pub headers: Vec<(&'static str, String)>,
     pub authorization: Option<Zeroizing<String>>,
     pub client_device: Option<Zeroizing<String>>,
+    pub service_probe: bool,
     pub body: Option<Zeroizing<Vec<u8>>>,
 }
 

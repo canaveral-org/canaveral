@@ -3010,6 +3010,8 @@ impl Validate for ClientHistoryPosition {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ClientHistoryRow {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attempts: Option<u64>,
     pub bytes_from_client: u64,
     pub bytes_to_client: u64,
     #[serde(deserialize_with = "validate::present")]
@@ -3028,6 +3030,8 @@ pub struct ClientHistoryRow {
 
 impl Validate for ClientHistoryRow {
     fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.attempts, "attempts", &[Check::Minimum(Num::Int(1))])?;
+        self.attempts.validate().map_err(|e| e.within("attempts"))?;
         validate::field(&self.bytes_from_client, "bytesFromClient", &[Check::Minimum(Num::Int(0))])?;
         self.bytes_from_client.validate().map_err(|e| e.within("bytesFromClient"))?;
         validate::field(&self.bytes_to_client, "bytesToClient", &[Check::Minimum(Num::Int(0))])?;

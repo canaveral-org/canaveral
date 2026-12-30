@@ -60,6 +60,18 @@ impl CanaveralClient {
         service_id: Uuid,
         port_name: &str,
     ) -> Result<NetworkStream, Error> {
+        self.connect_service_mode(organisation_id, project_id, service_id, port_name, false)
+            .await
+    }
+
+    pub(crate) async fn connect_service_mode(
+        &self,
+        organisation_id: Uuid,
+        project_id: Uuid,
+        service_id: Uuid,
+        port_name: &str,
+        probe: bool,
+    ) -> Result<NetworkStream, Error> {
         let params = [
             organisation_id.to_string(),
             project_id.to_string(),
@@ -67,8 +79,16 @@ impl CanaveralClient {
             port_name.to_owned(),
         ];
         let call = Call::new(self, &CONNECT_SERVICE, &params);
+        let mut request = call.request();
+        request.service_probe = probe;
         if !self.credentials.is_session() {
-            return self.dial(call).await;
+            return within(self.shared.timeout, async {
+                let socket = self
+                    .connect_request(request, CONNECT_PROTOCOL, MAX_MESSAGE_BYTES)
+                    .await?;
+                NetworkStream::opened(socket).await
+            })
+            .await;
         }
         within(self.shared.timeout, async {
             let device = if let Some(device) = &self.device {
@@ -83,7 +103,6 @@ impl CanaveralClient {
                 #[cfg(not(all(unix, feature = "stored-credentials")))]
                 return Err(device_required());
             };
-            let mut request = call.request();
             request.client_device = Some(device.header());
             let socket = self.connect_request(request, DEVICE_PROTOCOL, MAX_MESSAGE_BYTES).await
                 .map_err(|error| {

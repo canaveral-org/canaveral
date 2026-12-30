@@ -514,7 +514,8 @@ fn project_actions_match_the_role_table() {
         "use_ephemeral",
         "connect_client",
     ];
-    const ADMIN_ONLY: [&str; 20] = [
+    const ADMIN_ONLY: [&str; 21] = [
+        "read_client_history",
         "read_permanent",
         "read_volume",
         "read_database",
@@ -556,6 +557,13 @@ fn project_actions_match_the_role_table() {
                 let actors = policy["actors"].as_array().unwrap();
                 actors.iter().any(|actor| actor == role)
             };
+            if action == "read_me" && policy["scope"] == "visible" {
+                assert_eq!((name, method), ("listOwnClientHistory", "get"));
+                for person in ["member", "project_admin", "operator", "organisation_owner"] {
+                    assert!(allowed(person), "{name}: {person}");
+                }
+                continue;
+            }
             let expected = if MEMBER_AND_ADMIN.contains(&action) {
                 // All that a member can change is what they borrow, their
                 // favourites and whether an app is reported.

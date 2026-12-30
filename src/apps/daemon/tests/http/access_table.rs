@@ -43,6 +43,7 @@ const ANSWERS: &str = "
 operation                         none  out   xkey  fown  fkey  gone  left  memb  admin owner oper  k0    kread kuse  kbld  kref  ksec  kcon
 addSystemImage                    401   401   401   404   404   404   404   403   ok    403   404   404   403   404   ok    404   404   404
 addModel                          401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
+bindClientDevice                  401   401   401   ok    403   ok    ok    ok    ok    ok    ok    403   403   403   403   403   403   403
 bindDatabase                      401   401   401   404   404   404   404   404   ok    404   404   404   404   404   404   404   404   404
 cancelEphemeral                   401   401   401   404   404   404   404   ok    ok    403   404   404   403   ok    404   404   404   404
 cancelVolumeMove                  401   401   401   404   404   404   404   404   ok    404   404   404   404   404   ok    404   404   404
@@ -94,6 +95,9 @@ explainEphemeral                  401   401   401   404   404   404   404   ok  
 explainPlacement                  401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 getCapabilities                   404   404   404   404   404   404   404   404   404   404   404   404   404   404   404   404   404   404
 getControlSet                     404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
+listClientDevices                 401   401   401   ok    403   ok    ok    ok    ok    ok    ok    403   403   403   403   403   403   403
+listOwnClientHistory              401   401   401   ok    403   ok    ok    ok    ok    ok    ok    403   403   403   403   403   403   403
+listProjectClientHistory          401   401   401   404   404   404   404   404   ok    404   404   404   404   404   404   404   404   404
 getDatabase                       401   401   401   404   404   404   404   404   ok    404   404   404   404   404   404   404   404   404
 getEphemeral                      401   401   401   404   404   404   404   ok    ok    404   404   404   404   ok    404   404   404   404
 getEphemeralQueue                 401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
@@ -242,6 +246,8 @@ setWorkPriority                   401   401   401   404   404   404   404   403 
 showApp                           401   401   401   404   404   404   404   403   ok    403   404   404   403   404   404   404   404   404
 signIn                            ok    401   401   401   401   401   401   401   401   401   401   401   401   401   401   401   401   401
 setVolumeSnapshotSchedule         401   401   401   404   404   404   404   404   ok    404   404   404   404   404   404   404   404   404
+removeClientDevice                401   401   401   ok    403   ok    ok    ok    ok    ok    ok    403   403   403   403   403   403   403
+removeAccountClientDevice         401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 signOut                           401   401   401   ok    403   ok    ok    ok    ok    ok    ok    403   403   403   403   403   403   403
 startVolumeMove                   401   401   401   404   404   404   404   404   ok    404   404   404   404   404   ok    404   404   404
 streamCapabilities                404   404   404   404   404   404   404   404   404   404   404   404   404   404   404   404   404   404

@@ -1260,7 +1260,7 @@ paths:
       summary: List private service connections in the project as an admin
       description: Older rows are discarded after 90 days or when the project exceeds 10,000 rows. Use both fields of nextBefore for the next page. A personal page reports the retention limit without disclosing any other person's traffic.
       x-authorization:
-        - action: read_permanent
+        - action: read_client_history
           actors: [project_admin]
           scope: project
       security:
@@ -1280,6 +1280,7 @@ paths:
         "401": {$ref: '#/components/responses/Problem401'}
         "403": {$ref: '#/components/responses/Problem403'}
         "404": {$ref: '#/components/responses/Problem404'}
+        "408": {$ref: '#/components/responses/Problem408'}
         "429": {$ref: '#/components/responses/Problem429'}
         "500": {$ref: '#/components/responses/Problem500'}
         "503": {$ref: '#/components/responses/Problem503'}
@@ -1313,6 +1314,7 @@ paths:
         "401": {$ref: '#/components/responses/Problem401'}
         "403": {$ref: '#/components/responses/Problem403'}
         "404": {$ref: '#/components/responses/Problem404'}
+        "408": {$ref: '#/components/responses/Problem408'}
         "429": {$ref: '#/components/responses/Problem429'}
         "500": {$ref: '#/components/responses/Problem500'}
         "503": {$ref: '#/components/responses/Problem503'}
@@ -1338,6 +1340,7 @@ paths:
         "401": {$ref: '#/components/responses/Problem401'}
         "403": {$ref: '#/components/responses/Problem403'}
         "404": {$ref: '#/components/responses/Problem404'}
+        "408": {$ref: '#/components/responses/Problem408'}
         "429": {$ref: '#/components/responses/Problem429'}
         "500": {$ref: '#/components/responses/Problem500'}
         "503": {$ref: '#/components/responses/Problem503'}
@@ -1373,6 +1376,7 @@ paths:
         "401": {$ref: '#/components/responses/Problem401'}
         "403": {$ref: '#/components/responses/Problem403'}
         "404": {$ref: '#/components/responses/Problem404'}
+        "408": {$ref: '#/components/responses/Problem408'}
         "429": {$ref: '#/components/responses/Problem429'}
         "500": {$ref: '#/components/responses/Problem500'}
         "503": {$ref: '#/components/responses/Problem503'}
@@ -1396,6 +1400,7 @@ paths:
         "401": {$ref: '#/components/responses/Problem401'}
         "403": {$ref: '#/components/responses/Problem403'}
         "404": {$ref: '#/components/responses/Problem404'}
+        "408": {$ref: '#/components/responses/Problem408'}
         "429": {$ref: '#/components/responses/Problem429'}
         "500": {$ref: '#/components/responses/Problem500'}
         "503": {$ref: '#/components/responses/Problem503'}
@@ -1423,6 +1428,7 @@ paths:
         "401": {$ref: '#/components/responses/Problem401'}
         "403": {$ref: '#/components/responses/Problem403'}
         "404": {$ref: '#/components/responses/Problem404'}
+        "408": {$ref: '#/components/responses/Problem408'}
         "429": {$ref: '#/components/responses/Problem429'}
         "500": {$ref: '#/components/responses/Problem500'}
         "503": {$ref: '#/components/responses/Problem503'}
@@ -1920,6 +1926,7 @@ components:
         endedAt: {type: [integer, "null"], minimum: 0}
         bytesFromClient: {type: integer, minimum: 0}
         bytesToClient: {type: integer, minimum: 0}
+        attempts: {type: integer, minimum: 1, description: Refused connection attempts combined in this minute.}
         endReason: {type: [string, "null"]}
     ClientHistoryPosition:
       type: object

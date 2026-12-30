@@ -2254,6 +2254,65 @@ fn device_command(world: &mut World, actor: Actor, mutation: Mutation, at: Times
 }
 
 #[test]
+fn removing_a_device_is_exempt_from_the_accounts_receipt_budget() {
+    let mut world = world();
+    let member = world.actor(Who::Member);
+    let account = world.accounts[&Who::Member];
+    let other_session = world.sign_in(account, 64);
+    let device = device_proof(63);
+    crate::apply::advance_fixture_clock(&mut world.tx, AT).unwrap();
+    assert_eq!(
+        device_command(&mut world, member, bind_device(device, true), AT),
+        Applied::Empty
+    );
+    let edit = |world: &mut World, version: u64| {
+        let mut change = command(
+            other_session,
+            world.next(),
+            Some(version),
+            Mutation::EditMe {
+                display_name: format!("Fixture account {version}"),
+            },
+        );
+        change.at = AT;
+        run(&mut world.tx, change)
+    };
+    let quota = u64::from(crate::RECEIPT_QUOTA);
+    // The setup fixture makes ordinary changes on this account already.
+    let mut filled = false;
+    for version in 1..=quota + 1 {
+        match edit(&mut world, version) {
+            Applied::Resource(Resource::Account(_)) => {}
+            Applied::Rejected(ErrorCode::ReceiptQuotaExceeded) if version > 1 => {
+                filled = true;
+                break;
+            }
+            outcome => panic!("edit at version {version}: {outcome:?}"),
+        }
+    }
+    assert!(
+        filled,
+        "the account must refuse ordinary changes at its quota"
+    );
+    assert_eq!(
+        device_command(
+            &mut world,
+            member,
+            Mutation::RemoveClientDevice {
+                account_id: None,
+                device_id: device.id,
+            },
+            AT
+        ),
+        Applied::Empty
+    );
+    assert!(matches!(
+        client_devices::check(&world.tx, member, device),
+        Err(Failure::Rejected(ErrorCode::ClientDeviceRevoked))
+    ));
+}
+
+#[test]
 fn a_recent_sign_in_enrols_one_device_and_removal_blocks_its_session() {
     let mut world = world();
     let member = world.actor(Who::Member);
@@ -2421,6 +2480,7 @@ fn connection_history_deduplicates_closes_and_hides_other_people() {
         bytes_from_client: 0,
         bytes_to_client: 0,
         end_reason: None,
+        attempts: None,
     };
     let closed = ClientHistoryRow {
         ended_at: Some(AT + 1),
@@ -2485,6 +2545,7 @@ fn an_idle_projects_client_history_is_pruned_at_the_retention_limit() {
         bytes_from_client: 1,
         bytes_to_client: 2,
         end_reason: Some("completed".into()),
+        attempts: None,
     };
     assert_eq!(
         device_command(
@@ -2514,4 +2575,61 @@ fn an_idle_projects_client_history_is_pruned_at_the_retention_limit() {
         index.discarded_through,
         Some(ClientHistoryPosition { at: AT, id })
     );
+}
+
+#[test]
+fn the_client_history_limit_discards_the_oldest_row() {
+    let mut world = world();
+    crate::apply::advance_fixture_clock(&mut world.tx, AT).unwrap();
+    let principal = ClientHistoryPrincipal::Account(world.accounts[&Who::Member]);
+    let rows = (1..=CLIENT_HISTORY_CAP + 1)
+        .map(|id| ClientHistoryRow {
+            id: Uuid::from_u128(id as u128),
+            project: PROJECT,
+            principal,
+            device_id: Some(Uuid::from_u128(99)),
+            service_id: Uuid::from_u128(100),
+            port: "http".into(),
+            started_at: AT,
+            ended_at: Some(AT),
+            bytes_from_client: 0,
+            bytes_to_client: 0,
+            end_reason: Some("completed".into()),
+            attempts: None,
+        })
+        .collect::<Vec<_>>();
+    for batch in rows.chunks(CLIENT_HISTORY_BATCH) {
+        assert_eq!(
+            device_command(
+                &mut world,
+                Actor::Internal,
+                Mutation::RecordClientHistory {
+                    rows: batch.to_vec(),
+                },
+                AT
+            ),
+            Applied::Empty
+        );
+    }
+    let index = records::get(&world.tx, records::ClientHistoryIndexKey::new(PROJECT))
+        .unwrap()
+        .unwrap();
+    assert_eq!(index.positions.len(), CLIENT_HISTORY_CAP);
+    assert_eq!(index.discarded_through, Some(rows[0].position()));
+    assert_eq!(index.positions[0], rows[1].position());
+    for (who, truncated) in [(Who::Member, true), (Who::Owner, false)] {
+        let query = QueryKind::ClientHistory {
+            project: PROJECT,
+            mine: true,
+            before: None,
+            limit: 1,
+        };
+        let View::ClientHistory(page) = read_as(&world.tx, world.actor(who), query).unwrap() else {
+            panic!("personal history");
+        };
+        assert_eq!(page.history_truncated, truncated);
+    }
+    assert!(index
+        .omitted_people
+        .contains_key(&world.accounts[&Who::Member]));
 }

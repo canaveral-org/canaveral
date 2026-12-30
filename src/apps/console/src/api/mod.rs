@@ -898,5 +898,35 @@ fn expired(error: &Error) -> bool {
     matches!(
         error.code(),
         Some(ErrorCode::Unauthenticated | ErrorCode::InvalidCredentials)
-    ) || error.status() == Some(401)
+    )
+}
+
+#[cfg(test)]
+mod session_error_tests {
+    use super::*;
+    use canaveral_sdk::Problem;
+
+    #[test]
+    fn only_a_session_error_ends_the_console_session() {
+        for (code, ends_session) in [
+            (ErrorCode::Unauthenticated, true),
+            (ErrorCode::InvalidCredentials, true),
+            (ErrorCode::ClientDeviceSignIn, false),
+            (ErrorCode::ClientDeviceRevoked, false),
+        ] {
+            let error = Error::Api(Box::new(canaveral_sdk::ApiError {
+                status: 401,
+                problem: Problem {
+                    code,
+                    title: None,
+                    field: None,
+                    detail: None,
+                },
+                retry_after: None,
+                version: None,
+                leader: None,
+            }));
+            assert_eq!(expired(&error), ends_session);
+        }
+    }
 }

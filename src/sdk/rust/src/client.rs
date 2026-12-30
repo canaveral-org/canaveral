@@ -212,10 +212,11 @@ impl CanaveralClient {
             credentials,
             device: None,
             #[cfg(all(unix, feature = "stored-credentials"))]
-            local_device: self
-                .local_device
-                .as_ref()
-                .map(|device| crate::client_device::local::LocalDevice::new(device.store.clone())),
+            local_device: self.local_device.as_ref().map(|device| {
+                let mut local = crate::client_device::local::LocalDevice::new(device.store.clone());
+                local.name.clone_from(&device.name);
+                local
+            }),
         }
     }
 
@@ -229,6 +230,15 @@ impl CanaveralClient {
     #[cfg(all(unix, feature = "stored-credentials"))]
     pub fn with_client_device_store(mut self, store: crate::stored::SessionStore) -> Self {
         self.local_device = Some(crate::client_device::local::LocalDevice::new(store));
+        self
+    }
+
+    /// Give a newly enrolled local device a name chosen by the user.
+    #[cfg(all(unix, feature = "stored-credentials"))]
+    pub fn with_client_device_name(mut self, name: String) -> Self {
+        if let Some(device) = &mut self.local_device {
+            device.name = Some(name);
+        }
         self
     }
 
@@ -536,6 +546,7 @@ impl<R> Call<R> {
             headers,
             authorization: self.client.credentials.authorization(),
             client_device: None,
+            service_probe: false,
             body: self
                 .json_body()
                 .map(|body| Zeroizing::new(body.to_string().into_bytes())),

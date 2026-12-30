@@ -42,6 +42,7 @@ pub(crate) mod local {
     pub(crate) struct LocalDevice {
         pub store: SessionStore,
         pub account: Option<Uuid>,
+        pub name: Option<String>,
         bound: Arc<OnceCell<ClientDeviceCredential>>,
         newly_enrolled: Arc<AtomicBool>,
     }
@@ -51,6 +52,7 @@ pub(crate) mod local {
             Self {
                 store,
                 account: None,
+                name: None,
                 bound: Arc::default(),
                 newly_enrolled: Arc::default(),
             }
@@ -70,50 +72,62 @@ pub(crate) mod local {
                     None => client.get_me().await?.value()?.value.account.id,
                 };
                 let origin = client.origin().clone();
-                let store = self.store.clone();
-                let prepare_origin = origin.clone();
-                let (device, pending) = tokio::task::spawn_blocking(move || {
-                    store.prepare_device(&prepare_origin, account)
-                }).await.map_err(|_| STORE_FAILED)?.map_err(|_| STORE_FAILED)?;
-                let body = Body::raw(json!({
-                    "name": label(),
-                    "platform": std::env::consts::OS,
-                    "token": device.token().expose(),
-                    "newRegistration": pending,
-                }));
-                if let Err(error) = client.bind_client_device(device.id, body).await {
-                    if error.code() == Some(&ErrorCode::NotFound) {
-                        return Err(Error::InvalidRequest {
-                            reason: "This control node does not support devices yet. Finish updating the control nodes, then connect again.",
-                        });
+                let mut can_retry = true;
+                loop {
+                    let store = self.store.clone();
+                    let prepare_origin = origin.clone();
+                    let (device, pending) = tokio::task::spawn_blocking(move || {
+                        store.prepare_device(&prepare_origin, account)
+                    }).await.map_err(|_| STORE_FAILED)?.map_err(|_| STORE_FAILED)?;
+                    let body = Body::raw(json!({
+                        "name": self.name.clone().unwrap_or_else(label),
+                        "platform": std::env::consts::OS,
+                        "token": device.token().expose(),
+                        "newRegistration": pending,
+                    }));
+                    if let Err(error) = client.bind_client_device(device.id, body).await {
+                        match error.code() {
+                            Some(ErrorCode::NotFound) => {
+                                return Err(Error::InvalidRequest {
+                                    reason: "This control node does not support devices yet. Finish updating the control nodes, then connect again.",
+                                });
+                            }
+                            Some(ErrorCode::ClientDeviceRevoked) if can_retry => {
+                                let store = self.store.clone();
+                                let id = device.id;
+                                let origin = origin.clone();
+                                tokio::task::spawn_blocking(move || {
+                                    store.forget_client_device(&origin, account, id)
+                                }).await.map_err(|_| STORE_FAILED)?.map_err(|_| STORE_FAILED)?;
+                                can_retry = false;
+                                continue;
+                            }
+                            _ => return Err(error),
+                        }
                     }
-                    if error.code() == Some(&ErrorCode::ClientDeviceRevoked) && !pending {
+                    if pending {
                         let store = self.store.clone();
                         let id = device.id;
                         let origin = origin.clone();
-                        tokio::task::spawn_blocking(move || store.forget_client_device(&origin, account, id))
-                            .await.map_err(|_| STORE_FAILED)?.map_err(|_| STORE_FAILED)?;
+                        tokio::task::spawn_blocking(move || {
+                            store.confirm_device(&origin, account, id)
+                        }).await.map_err(|_| STORE_FAILED)?.map_err(|_| STORE_FAILED)?;
+                        self.newly_enrolled.store(true, Ordering::Relaxed);
                     }
-                    return Err(error);
+                    return Ok(device);
                 }
-                if pending {
-                    let store = self.store.clone();
-                    let id = device.id;
-                    tokio::task::spawn_blocking(move || {
-                        store.confirm_device(&origin, account, id)
-                    }).await.map_err(|_| STORE_FAILED)?.map_err(|_| STORE_FAILED)?;
-                    self.newly_enrolled.store(true, Ordering::Relaxed);
-                }
-                Ok(device)
             }).await.cloned()
         }
     }
 
-    fn label() -> &'static str {
-        match std::env::consts::OS {
-            "macos" => "Mac",
-            "linux" => "Linux device",
-            _ => "Client device",
+    fn label() -> String {
+        let computer = rustix::system::uname();
+        let name = computer.nodename().to_string_lossy();
+        let name = name.trim();
+        if !name.is_empty() && name.len() <= 64 && !name.chars().any(char::is_control) {
+            name.to_owned()
+        } else {
+            "Client device".to_owned()
         }
     }
 

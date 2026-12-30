@@ -11,24 +11,29 @@ use std::{
     sync::{Arc, Mutex, Weak},
     time::Duration,
 };
+use tokio::sync::Notify;
 use uuid::Uuid;
 
 const CAPACITY: usize = 4096;
+const PRINCIPAL_CAPACITY: usize = 256;
+const PROJECT_CAPACITY: usize = 1024;
+const ATTEMPT_WINDOW: u64 = 60;
 const PERIOD: Duration = Duration::from_secs(10);
 
 pub struct Journal {
     path: PathBuf,
     spool: Mutex<Spool>,
+    ready: Notify,
 }
 
 struct Spool {
     entries: BTreeMap<Uuid, Entry>,
-    failed: bool,
 }
 
 struct Entry {
     row: ClientHistoryRow,
     dirty: bool,
+    pending_close: bool,
 }
 
 impl Journal {
@@ -37,7 +42,6 @@ impl Journal {
         private_file::sync_parent(&path)?;
         let mut spool = Spool {
             entries: BTreeMap::new(),
-            failed: false,
         };
         for entry in fs::read_dir(&path)? {
             let name = entry?.file_name();
@@ -61,14 +65,21 @@ impl Journal {
             let open_path = path.join(format!("{id}.open"));
             let closed_path = path.join(format!("{id}.closed"));
             let mut row = match private_file::read(&closed_path) {
-                Ok(text) => decode(&text, id)?,
+                Ok(text) => decode(&text, id)
+                    .map_err(|error| io::Error::other(format!("{id}.closed: {error}")))?,
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                    let mut row = decode(&private_file::read(&open_path)?, id)?;
+                    let read_open = || decode(&private_file::read(&open_path)?, id);
+                    let mut row = read_open()
+                        .map_err(|error| io::Error::other(format!("{id}.open: {error}")))?;
                     row.ended_at = Some(now().max(row.started_at));
                     row.end_reason = Some("interrupted".to_owned());
                     row
                 }
-                Err(error) => return Err(error),
+                Err(error) => {
+                    return Err(io::Error::other(format!(
+                        "could not read client history receipt {id}: {error}"
+                    )));
+                }
             };
             if row.ended_at.is_none() {
                 row.ended_at = Some(now().max(row.started_at));
@@ -77,11 +88,19 @@ impl Journal {
             if spool.entries.len() >= CAPACITY {
                 return Err(io::Error::other("client history journal is full"));
             }
-            spool.entries.insert(id, Entry { row, dirty: true });
+            spool.entries.insert(
+                id,
+                Entry {
+                    row,
+                    dirty: true,
+                    pending_close: false,
+                },
+            );
         }
         Ok(Arc::new(Self {
             path,
             spool: Mutex::new(spool),
+            ready: Notify::new(),
         }))
     }
 
@@ -90,13 +109,19 @@ impl Journal {
             return Err(invalid());
         }
         let mut spool = self.spool.lock().map_err(|_| invalid())?;
-        if spool.failed || spool.entries.len() >= CAPACITY {
-            return Err(io::Error::other("client history journal unavailable"));
-        }
+        spool.room(&row)?;
         let id = row.id;
         // The start is complete before the TCP stream is exposed to the caller.
-        self.save(&row, "open")?;
-        spool.entries.insert(id, Entry { row, dirty: true });
+        self.save(&row, "open", false)?;
+        spool.entries.insert(
+            id,
+            Entry {
+                row,
+                dirty: true,
+                pending_close: false,
+            },
+        );
+        self.notify_if_full(&spool);
         Ok(Connection {
             journal: Arc::clone(self),
             id,
@@ -110,11 +135,21 @@ impl Journal {
             .map_err(io::Error::other)?
     }
 
-    fn save(&self, row: &ClientHistoryRow, phase: &str) -> io::Result<()> {
+    // Check admission before asking the relay. The final start rechecks under
+    // the same lock before an established stream is exposed to its caller.
+    pub(crate) fn check_admission(&self, row: &ClientHistoryRow) -> io::Result<()> {
+        self.spool.lock().map_err(|_| invalid())?.room(row)?;
+        if !fs::symlink_metadata(&self.path)?.is_dir() {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+
+    fn save(&self, row: &ClientHistoryRow, phase: &str, replace: bool) -> io::Result<()> {
         private_file::write_durable(
             &self.path.join(format!("{}.{phase}", row.id)),
             &serde_json::to_vec(row)?,
-            false,
+            replace,
         )
     }
 
@@ -125,27 +160,86 @@ impl Journal {
         let Some(entry) = spool.entries.get_mut(&id) else {
             return;
         };
-        let mut row = entry.row.clone();
-        row.ended_at = Some(now().max(row.started_at));
-        row.bytes_from_client = bytes_from_client;
-        row.bytes_to_client = bytes_to_client;
-        row.end_reason = Some(reason.to_owned());
-        if self.save(&row, "closed").is_err() {
-            spool.failed = true;
-            tracing::error!("client history journal could not record a close");
-            return;
+        entry.row.ended_at = Some(now().max(entry.row.started_at));
+        entry.row.bytes_from_client = bytes_from_client;
+        entry.row.bytes_to_client = bytes_to_client;
+        entry.row.end_reason = Some(reason.to_owned());
+        entry.dirty = true;
+        entry.pending_close = self.save(&entry.row, "closed", true).is_err();
+        if entry.pending_close {
+            tracing::error!(%id, "client history journal will retry a close");
         }
-        *entry = Entry { row, dirty: true };
+        self.notify_if_full(&spool);
+    }
+
+    pub(crate) async fn refuse(self: Arc<Self>, row: ClientHistoryRow, reason: &'static str) {
+        if let Ok(Err(error)) =
+            tokio::task::spawn_blocking(move || self.record_attempt(row, reason, now())).await
+        {
+            tracing::warn!(%error, "could not record refused client connection");
+        }
+    }
+
+    fn record_attempt(&self, mut row: ClientHistoryRow, reason: &str, at: u64) -> io::Result<()> {
+        let mut spool = self.spool.lock().map_err(|_| invalid())?;
+        row.started_at = at - at % ATTEMPT_WINDOW;
+        row.ended_at = Some(at);
+        row.end_reason = Some(reason.to_owned());
+        row.device_id = None;
+        row.attempts = Some(std::num::NonZeroU64::MIN);
+        if !row.valid() {
+            return Err(invalid());
+        }
+        if let Some(entry) = spool.entries.values_mut().find(|entry| {
+            let old = &entry.row;
+            old.attempts.is_some()
+                && old.project == row.project
+                && old.principal == row.principal
+                && old.service_id == row.service_id
+                && old.end_reason == row.end_reason
+                && old.started_at == row.started_at
+        }) {
+            row.id = entry.row.id;
+            row.port.clone_from(&entry.row.port);
+            row.ended_at = row.ended_at.max(entry.row.ended_at);
+            row.attempts = entry.row.attempts.map(|count| count.saturating_add(1));
+            self.save(&row, "closed", true)?;
+            entry.row = row;
+            return Ok(());
+        }
+        spool.room(&row)?;
+        self.save(&row, "closed", false)?;
+        spool.entries.insert(
+            row.id,
+            Entry {
+                row,
+                dirty: true,
+                pending_close: false,
+            },
+        );
+        self.notify_if_full(&spool);
+        Ok(())
+    }
+
+    fn notify_if_full(&self, spool: &Spool) {
+        if spool.ready(now()).take(CLIENT_HISTORY_BATCH).count() == CLIENT_HISTORY_BATCH {
+            self.ready.notify_one();
+        }
     }
 
     fn batch(&self) -> Vec<ClientHistoryRow> {
         self.spool
             .lock()
-            .map(|spool| {
-                spool
+            .map(|mut spool| {
+                for entry in spool
                     .entries
-                    .values()
-                    .filter(|entry| entry.dirty)
+                    .values_mut()
+                    .filter(|entry| entry.pending_close)
+                {
+                    entry.pending_close = self.save(&entry.row, "closed", true).is_err();
+                }
+                spool
+                    .ready(now())
                     .take(CLIENT_HISTORY_BATCH)
                     .map(|entry| entry.row.clone())
                     .collect()
@@ -183,29 +277,76 @@ impl Journal {
 
     pub(crate) async fn flush<S: Store + 'static>(self: Arc<Self>, state: Weak<State<S>>) {
         loop {
-            tokio::time::sleep(PERIOD).await;
-            let Some(state) = state.upgrade() else { return };
-            let rows = self.batch();
-            if rows.is_empty() {
-                continue;
+            tokio::select! {
+                _ = tokio::time::sleep(PERIOD) => {}
+                _ = self.ready.notified() => {}
             }
-            let command = CommandV2 {
-                actor: Actor::Internal,
-                at: now(),
-                operation: None,
-                if_match: None,
-                mutation: Mutation::RecordClientHistory { rows: rows.clone() },
-            };
-            if matches!(state.propose(command).await, Ok(Applied::Empty)) {
+            let Some(state) = state.upgrade() else { return };
+            loop {
+                let journal = Arc::clone(&self);
+                let Ok(rows) = tokio::task::spawn_blocking(move || journal.batch()).await else {
+                    return;
+                };
+                if rows.is_empty() {
+                    break;
+                }
+                let more = rows.len() == CLIENT_HISTORY_BATCH;
+                let command = CommandV2 {
+                    actor: Actor::Internal,
+                    at: now(),
+                    operation: None,
+                    if_match: None,
+                    mutation: Mutation::RecordClientHistory { rows: rows.clone() },
+                };
+                if !matches!(state.propose(command).await, Ok(Applied::Empty)) {
+                    tracing::warn!("control refused a client history batch; it will be retried");
+                    break;
+                }
                 let journal = Arc::clone(&self);
                 if !matches!(
                     tokio::task::spawn_blocking(move || journal.acknowledged(&rows)).await,
                     Ok(Ok(()))
                 ) {
                     tracing::warn!("could not clear replicated client history receipts");
+                    break;
+                }
+                if !more {
+                    break;
                 }
             }
         }
+    }
+}
+
+impl Spool {
+    fn room(&self, row: &ClientHistoryRow) -> io::Result<()> {
+        if self.entries.len() >= CAPACITY
+            || self.entries.values().any(|entry| entry.pending_close)
+            || self
+                .entries
+                .values()
+                .filter(|entry| entry.row.principal == row.principal)
+                .count()
+                >= PRINCIPAL_CAPACITY
+            || self
+                .entries
+                .values()
+                .filter(|entry| entry.row.project == row.project)
+                .count()
+                >= PROJECT_CAPACITY
+        {
+            return Err(io::Error::other("client history journal unavailable"));
+        }
+        Ok(())
+    }
+
+    fn ready(&self, at: u64) -> impl Iterator<Item = &Entry> {
+        self.entries.values().filter(move |entry| {
+            entry.dirty
+                && !entry.pending_close
+                && (entry.row.attempts.is_none()
+                    || entry.row.started_at.saturating_add(ATTEMPT_WINDOW) <= at)
+        })
     }
 }
 
@@ -217,7 +358,7 @@ fn invalid() -> io::Error {
 }
 
 fn decode(text: &str, id: Uuid) -> io::Result<ClientHistoryRow> {
-    let row: ClientHistoryRow = serde_json::from_str(text)?;
+    let row: ClientHistoryRow = serde_json::from_str(text).map_err(|_| invalid())?;
     if row.id != id || !row.valid() {
         return Err(invalid());
     }
@@ -277,7 +418,93 @@ mod tests {
             bytes_from_client: 0,
             bytes_to_client: 0,
             end_reason: None,
+            attempts: None,
         }
+    }
+
+    #[test]
+    fn history_admission_reserves_space_for_other_principals_and_projects() {
+        let template = row();
+        let mut spool = Spool {
+            entries: BTreeMap::new(),
+        };
+        for _ in 0..PRINCIPAL_CAPACITY {
+            let item = ClientHistoryRow {
+                id: Uuid::new_v4(),
+                ..template.clone()
+            };
+            spool.entries.insert(
+                item.id,
+                Entry {
+                    row: item,
+                    dirty: true,
+                    pending_close: false,
+                },
+            );
+        }
+        assert!(spool.room(&template).is_err());
+        let other = ClientHistoryRow {
+            principal: row().principal,
+            ..template.clone()
+        };
+        assert!(spool.room(&other).is_ok());
+        for _ in PRINCIPAL_CAPACITY..PROJECT_CAPACITY {
+            let item = ClientHistoryRow {
+                project: template.project,
+                ..row()
+            };
+            spool.entries.insert(
+                item.id,
+                Entry {
+                    row: item,
+                    dirty: true,
+                    pending_close: false,
+                },
+            );
+        }
+        assert!(spool.room(&other).is_err());
+        assert!(spool.room(&row()).is_ok());
+    }
+
+    #[test]
+    fn refused_attempts_share_a_minute_bucket_and_a_single_history_row() {
+        let directory = tempfile::tempdir().unwrap();
+        let journal = Journal::open(directory.path().join("history")).unwrap();
+        let first = row();
+        let second = ClientHistoryRow {
+            id: Uuid::new_v4(),
+            ..first.clone()
+        };
+        journal
+            .record_attempt(first.clone(), "client_no_healthy_copy", 121)
+            .unwrap();
+        journal
+            .record_attempt(second, "client_no_healthy_copy", 135)
+            .unwrap();
+        let spool = journal.spool.lock().unwrap();
+        assert_eq!(spool.entries.len(), 1);
+        assert!(spool.ready(179).next().is_none());
+        let stored = &spool.ready(180).next().unwrap().row;
+        assert_eq!(stored.attempts.unwrap().get(), 2);
+        assert_eq!(stored.ended_at, Some(135));
+        assert_eq!(stored.device_id, None);
+    }
+
+    #[tokio::test]
+    async fn a_failed_close_retries_and_admission_recovers() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("history");
+        let journal = Journal::open(path.clone()).unwrap();
+        let opened = row();
+        let stream = journal.clone().admit(opened.clone()).await.unwrap();
+        let obstruction = path.join(format!("{}.closed", opened.id));
+        fs::create_dir(&obstruction).unwrap();
+        stream.finish(31, 60, "completed").await;
+        assert!(journal.clone().admit(row()).await.is_err());
+        assert!(journal.batch().is_empty());
+        fs::remove_dir(obstruction).unwrap();
+        assert_eq!(journal.batch()[0].bytes_to_client, 60);
+        assert!(journal.admit(row()).await.is_ok());
     }
 
     #[tokio::test]

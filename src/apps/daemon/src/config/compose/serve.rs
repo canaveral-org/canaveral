@@ -954,7 +954,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                 diagnostics.acme_directory = acme_directory;
                 diagnostics.secrets = Some(custody);
                 diagnostics.client_history = canaverald::client_history::Journal::open(state.join("client-history"))
-                    .inspect_err(|_| tracing::error!("client history journal unavailable"))
+                    .inspect_err(|error| tracing::error!(%error, "client history journal unavailable"))
                     .ok();
                 diagnostics.models = canaveral_image_cache::models::hub::Hub::new()
                     .inspect_err(|_| {

@@ -2054,6 +2054,8 @@ impl Fits for ClientHistoryPosition {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ClientHistoryRow {
+    #[serde(rename = "attempts", default, skip_serializing_if = "Option::is_none")]
+    pub attempts: Option<u64>,
     #[serde(rename = "bytesFromClient")]
     pub bytes_from_client: u64,
     #[serde(rename = "bytesToClient")]
@@ -2081,6 +2083,7 @@ pub struct ClientHistoryRow {
 impl Fits for ClientHistoryRow {
     fn fits(&self) -> bool {
         true
+            && self.attempts.fits()
             && self.bytes_from_client.fits()
             && self.bytes_to_client.fits()
             && self.device_id.fits()

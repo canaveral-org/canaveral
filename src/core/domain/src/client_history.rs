@@ -1,5 +1,6 @@
 use canaveral_domain_foundation::{ProjectScope, Timestamp};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use uuid::Uuid;
 
 pub const CLIENT_HISTORY_DAYS: Timestamp = 90 * 24 * 60 * 60;
@@ -27,6 +28,8 @@ pub struct ClientHistoryRow {
     pub bytes_from_client: u64,
     pub bytes_to_client: u64,
     pub end_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attempts: Option<std::num::NonZeroU64>,
 }
 
 impl ClientHistoryRow {
@@ -40,14 +43,20 @@ impl ClientHistoryRow {
     pub fn valid(&self) -> bool {
         let actor = match self.principal {
             ClientHistoryPrincipal::Account(id)
-                if self.device_id.is_some_and(|id| !id.is_nil()) =>
+                if self.attempts.is_some() && self.device_id.is_none()
+                    || self.attempts.is_none() && self.device_id.is_some_and(|id| !id.is_nil()) =>
             {
                 id
             }
             ClientHistoryPrincipal::ProjectKey(id) if self.device_id.is_none() => id,
             _ => return false,
         };
-        !actor.is_nil()
+        (self.attempts.is_none()
+            || (self.ended_at.is_some()
+                && self.started_at.is_multiple_of(60)
+                && self.bytes_from_client == 0
+                && self.bytes_to_client == 0))
+            && !actor.is_nil()
             && !self.id.is_nil()
             && !self.service_id.is_nil()
             && !self.project.project_id.is_nil()
@@ -84,12 +93,41 @@ pub struct ClientHistoryPosition {
 pub struct ClientHistoryIndex {
     pub positions: Vec<ClientHistoryPosition>,
     pub discarded_through: Option<ClientHistoryPosition>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub omitted_people: BTreeMap<Uuid, Timestamp>,
 }
 
 impl ClientHistoryIndex {
+    pub(crate) fn mark_omitted(&mut self, principal: ClientHistoryPrincipal, at: Timestamp) {
+        if let ClientHistoryPrincipal::Account(id) = principal {
+            self.omitted_people.insert(id, at);
+        }
+    }
+
+    pub(crate) fn trim_omitted(&mut self, floor: Timestamp) {
+        self.omitted_people.retain(|_, at| *at > floor);
+        let excess = self.omitted_people.len().saturating_sub(CLIENT_HISTORY_CAP);
+        if excess > 0 {
+            let mut people: Vec<_> = self
+                .omitted_people
+                .iter()
+                .map(|(id, at)| (*at, *id))
+                .collect();
+            people.sort_unstable();
+            for (_, id) in people.into_iter().take(excess) {
+                self.omitted_people.remove(&id);
+            }
+        }
+    }
+
     pub(crate) fn valid(&self) -> bool {
         let valid = |position: &ClientHistoryPosition| position.at != 0 && !position.id.is_nil();
         self.positions.len() <= CLIENT_HISTORY_CAP
+            && self.omitted_people.len() <= CLIENT_HISTORY_CAP
+            && self
+                .omitted_people
+                .iter()
+                .all(|(id, at)| !id.is_nil() && *at != 0)
             && self.positions.windows(2).all(|pair| pair[0] < pair[1])
             && self.positions.iter().all(valid)
             && self.discarded_through.as_ref().is_none_or(valid)

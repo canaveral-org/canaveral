@@ -345,7 +345,7 @@ errors! {
     ClientHistoryUnavailable => ("client_history_unavailable", 503, "Connection history is unavailable on this control node"),
     ClientDeviceRequired => ("client_device_required", 426, "Update this client to connect with an enrolled device"),
     ClientDeviceSignIn => ("client_device_sign_in", 401, "Sign in again before using this device"),
-    ClientDeviceRevoked => ("client_device_revoked", 401, "This session is not bound to an active device"),
+    ClientDeviceRevoked => ("client_device_revoked", 401, "Sign in again to enrol this device"),
     ClientNoHealthyCopy => ("client_no_healthy_copy", 503, "No healthy copy is running"),
     ClientHostUnreachable => ("client_host_unreachable", 503, "The machine it runs on did not answer"),
     ClientCopyLost => ("client_copy_lost", 503, "The connection was lost"),

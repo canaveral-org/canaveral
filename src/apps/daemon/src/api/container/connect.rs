@@ -112,6 +112,17 @@ impl Wanted {
     }
 }
 
+fn device_proof(parts: &Parts) -> ApiResult<ClientDeviceProof> {
+    let bad = ErrorCode::ClientDeviceRevoked;
+    let header = auth::single_header(&parts.headers, "canaveral-client-device", bad)?
+        .ok_or(ErrorCode::ClientDeviceRequired)?;
+    let (id, token) = header.split_once(' ').ok_or(bad)?;
+    Ok(ClientDeviceProof {
+        id: Uuid::parse_str(id).map_err(|_| bad)?,
+        verifier: auth::token_verifier(CredentialKind::ClientDevice, token, bad)?,
+    })
+}
+
 pub(in crate::api) async fn upgrade<S: Store + 'static>(
     state: Arc<State<S>>,
     endpoint: Endpoint,
@@ -131,42 +142,30 @@ pub(in crate::api) async fn upgrade<S: Store + 'static>(
     let Path(ids) = Path::<Ids>::from_request_parts(&mut parts, &state)
         .await
         .map_err(|_| ErrorCode::InvalidRequest)?;
-    let device = if endpoint == Endpoint::ServiceConnection
-        && matches!(credentials.actor, Actor::Session(_))
-    {
-        let header = auth::single_header(
-            &parts.headers,
-            "canaveral-client-device",
-            ErrorCode::ClientDeviceRevoked,
-        )?
-        .ok_or(ErrorCode::ClientDeviceRequired)?;
-        let (id, token) = header
-            .split_once(' ')
-            .ok_or(ErrorCode::ClientDeviceRevoked)?;
-        Some(ClientDeviceProof {
-            id: Uuid::parse_str(id).map_err(|_| ErrorCode::ClientDeviceRevoked)?,
-            verifier: auth::token_verifier(
-                CredentialKind::ClientDevice,
-                token,
-                ErrorCode::ClientDeviceRevoked,
-            )?,
-        })
-    } else {
-        None
-    };
-    let wanted = Wanted {
+    let mut wanted = Wanted {
         actor: credentials.actor,
-        device,
+        device: None,
         object: endpoint.object(&ids)?,
         way: match endpoint {
             Endpoint::VmConnection(door) => Way::Vm(door),
             _ => Way::Port(ids.port_name.ok_or(ErrorCode::InvalidRequest)?),
         },
     };
+    if endpoint == Endpoint::ServiceConnection && matches!(credentials.actor, Actor::Session(_)) {
+        match device_proof(&parts) {
+            Ok(proof) => wanted.device = Some(proof),
+            Err(error) => {
+                // A missing or malformed proof does not supersede session and
+                // service authorization, including hidden versus missing.
+                wanted.target(&state).await?;
+                return Err(error);
+            }
+        }
+    }
     let ws = WebSocketUpgrade::from_request_parts(&mut parts, &state)
         .await
         .map_err(|_| ErrorCode::UpgradeRequired)?;
-    let protocol = if device.is_some() {
+    let protocol = if wanted.device.is_some() {
         DEVICE_PROTOCOL
     } else {
         SUBPROTOCOL
@@ -174,6 +173,19 @@ pub(in crate::api) async fn upgrade<S: Store + 'static>(
     if !ws.requested_protocols().any(|value| value == protocol) {
         return Err(ErrorCode::UpgradeRequired.into());
     }
+    let probe = if matches!(wanted.way, Way::Port(_)) {
+        match auth::single_header(
+            &parts.headers,
+            "canaveral-connect-probe",
+            ErrorCode::InvalidRequest,
+        )? {
+            Some("1") => true,
+            None => false,
+            Some(_) => return Err(ErrorCode::InvalidRequest.into()),
+        }
+    } else {
+        false
+    };
     let changes = state.config.change_signal.subscribe();
     let (target, use_due) = wanted.target(&state).await?;
     let admitted = state
@@ -186,31 +198,31 @@ pub(in crate::api) async fn upgrade<S: Store + 'static>(
             .as_ref()
             .and_then(|local| local.client_history.clone())
             .ok_or(ErrorCode::ClientHistoryUnavailable)?;
-        Some(
-            journal
-                .admit(ClientHistoryRow {
-                    id: Uuid::new_v4(),
-                    project: wanted
-                        .object
-                        .collection
-                        .project()
-                        .ok_or(ErrorCode::Internal)?,
-                    principal: match target.principal {
-                        ClientPrincipal::Account(id) => ClientHistoryPrincipal::Account(id),
-                        ClientPrincipal::ProjectKey(id) => ClientHistoryPrincipal::ProjectKey(id),
-                    },
-                    device_id: device.map(|device| device.id),
-                    service_id: wanted.object.id,
-                    port: port.clone(),
-                    started_at: now(),
-                    ended_at: None,
-                    bytes_from_client: 0,
-                    bytes_to_client: 0,
-                    end_reason: None,
-                })
-                .await
-                .map_err(|_| ErrorCode::ClientHistoryUnavailable)?,
-        )
+        let row = ClientHistoryRow {
+            id: Uuid::new_v4(),
+            project: wanted
+                .object
+                .collection
+                .project()
+                .ok_or(ErrorCode::Internal)?,
+            principal: match target.principal {
+                ClientPrincipal::Account(id) => ClientHistoryPrincipal::Account(id),
+                ClientPrincipal::ProjectKey(id) => ClientHistoryPrincipal::ProjectKey(id),
+            },
+            device_id: wanted.device.map(|device| device.id),
+            service_id: wanted.object.id,
+            port: port.clone(),
+            started_at: now(),
+            ended_at: None,
+            bytes_from_client: 0,
+            bytes_to_client: 0,
+            end_reason: None,
+            attempts: None,
+        };
+        journal
+            .check_admission(&row)
+            .map_err(|_| ErrorCode::ClientHistoryUnavailable)?;
+        Some((journal, row))
     } else {
         None
     };
@@ -219,13 +231,24 @@ pub(in crate::api) async fn upgrade<S: Store + 'static>(
         match open(relay.as_deref(), state.client_connections.turn(), &target).await {
             Ok(stream) => stream,
             Err(error) => {
-                if let Some(history) = history {
-                    history.finish(0, 0, error.code()).await;
+                if let Some((journal, row)) = history.filter(|_| !probe) {
+                    journal.refuse(row, error.code()).await;
                 }
                 return Err(error.into());
             }
         };
-    if let Some(proof) = device.filter(|_| use_due) {
+    if probe {
+        // The relay established the backend connection. No application frames
+        // travel on a preflight socket, and no stream is handed to the caller.
+        drop(tunnel);
+        return Ok(ws
+            .protocols([protocol])
+            .on_upgrade(|mut socket| async move {
+                let _ = socket.send(text(&Event::Open)).await;
+                let _ = socket.close().await;
+            }));
+    }
+    if let Some(proof) = wanted.device.filter(|_| use_due) {
         state
             .propose(CommandV2 {
                 actor: credentials.actor,
@@ -236,6 +259,16 @@ pub(in crate::api) async fn upgrade<S: Store + 'static>(
             })
             .await?;
     }
+    let history = if let Some((journal, row)) = history {
+        Some(
+            journal
+                .admit(row)
+                .await
+                .map_err(|_| ErrorCode::ClientHistoryUnavailable)?,
+        )
+    } else {
+        None
+    };
     let connection = parts.extensions.remove::<Arc<ConnectionPermit>>();
     let record = Record {
         principal: target.principal,

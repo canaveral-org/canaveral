@@ -517,6 +517,10 @@ paths:
         A project member reaches only a service that the project shows to its members. Any
         other service is not_found to them.
 
+        A Canaveral-Connect-Probe header with value 1 checks reachability. It returns
+        an open event and closes without forwarding application traffic or recording
+        a connection in history.
+
         There is no first request. An open event confirms readiness. Binary frames contain
         between 1 and 32768 bytes and must fit within available send credit. A half_close
         event ends only its sender's direction. A close control cancels the connection, and a
