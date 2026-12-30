@@ -392,7 +392,7 @@ pub(crate) async fn membership<S: Store>(
                     _ => voter.to_string(),
                 };
                 ApiError::from(refusal.code).with_detail(format!(
-                    "Control voter {machine} did not report its renewal mode. Upgrade it if it runs an older release, then make sure it is reachable before retrying."
+                    "Control voter {machine} did not report its renewal mode. Upgrade it if it runs an older release. Start it if it is stopped and make sure it is reachable, then retry."
                 ))
             } else if let Some(slow) = refusal.slow {
                 ApiError::from(refusal.code).with_detail(format!(

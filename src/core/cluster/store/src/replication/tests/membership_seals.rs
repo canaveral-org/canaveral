@@ -768,7 +768,7 @@ async fn unsealed_promotion_refusals_do_not_append_a_membership_intent() {
     );
     group.network.cut(group.id(0), group.id(2), true);
     assert_eq!(
-        leader.prepare_membership(intent).await,
+        leader.prepare_membership(intent.clone()).await,
         Err(MembershipError::RenewalVoterModeUnknown(group.id(2))),
     );
     assert!(leader.read_control_state().await.unwrap().pending.is_none());
@@ -787,6 +787,10 @@ async fn unsealed_promotion_refusals_do_not_append_a_membership_intent() {
         leader.propose(write).await.unwrap(),
         canaveral_domain::Outcome::V1(canaveral_domain::Applied::Resource(_))
     ));
+    group.gates[2].renewal_off.store(true, Ordering::Release);
+    group.network.cut(group.id(0), group.id(2), false);
+    let prepared = leader.prepare_membership(intent.clone()).await.unwrap();
+    assert_eq!(leader.prepare_membership(intent).await, Ok(prepared));
     group.close().await;
 }
 

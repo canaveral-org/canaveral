@@ -157,7 +157,8 @@ impl WriterHolds {
                     elapsed_ms = %elapsed.as_millis(),
                     wait_ms = %timing.waited.as_millis(), hold_ms = %timing.held.as_millis(),
                     work_ms = %outside_commit.as_millis(),
-                    commit_ms = %timing.commits.elapsed.as_millis(), commits = timing.commits.count,
+                    commit_ms = %timing.commits.elapsed.as_millis(),
+                    commit_us = %timing.commits.elapsed.as_micros(), commits = timing.commits.count,
                     "slow SQLite writer"
                 );
             }
@@ -191,6 +192,7 @@ impl WriterHolds {
 struct CommitTiming {
     elapsed: Duration,
     count: u64,
+    started: Option<Instant>,
 }
 
 struct WriterTiming {
@@ -201,28 +203,39 @@ struct WriterTiming {
 
 thread_local! {
     static WRITER_COMMITS: Cell<CommitTiming> = const {
-        Cell::new(CommitTiming { elapsed: Duration::ZERO, count: 0 })
+        Cell::new(CommitTiming { elapsed: Duration::ZERO, count: 0, started: None })
     };
 }
 
 fn profile_writer_commits(connection: &mut Connection) -> rusqlite::Result<()> {
+    let is_commit = |sql: &str| {
+        sql.trim()
+            .trim_end_matches(';')
+            .eq_ignore_ascii_case("COMMIT")
+    };
     connection.trace_v2(
-        TraceEventCodes::SQLITE_TRACE_PROFILE,
-        Some(|event: TraceEvent<'_>| {
-            if let TraceEvent::Profile(statement, elapsed) = event {
-                // Capture only the duration of a commit. Never emit SQL.
-                let sql = statement.sql();
-                if sql
-                    .trim()
-                    .trim_end_matches(';')
-                    .eq_ignore_ascii_case("COMMIT")
-                {
-                    let before = WRITER_COMMITS.get();
+        TraceEventCodes::SQLITE_TRACE_STMT | TraceEventCodes::SQLITE_TRACE_PROFILE,
+        Some(move |event: TraceEvent<'_>| {
+            // SQLite supplies a wall-clock duration with millisecond precision.
+            // Measure across the same statement with the writer's monotonic clock.
+            let mut timing = WRITER_COMMITS.get();
+            match event {
+                TraceEvent::Stmt(_, sql) if is_commit(sql) => {
+                    timing.started = Some(Instant::now());
+                    WRITER_COMMITS.set(timing);
+                }
+                TraceEvent::Profile(statement, elapsed) if is_commit(&statement.sql()) => {
+                    let elapsed = timing
+                        .started
+                        .take()
+                        .map_or(elapsed, |start| start.elapsed());
                     WRITER_COMMITS.set(CommitTiming {
-                        elapsed: before.elapsed.saturating_add(elapsed),
-                        count: before.count.saturating_add(1),
+                        elapsed: timing.elapsed.saturating_add(elapsed),
+                        count: timing.count.saturating_add(1),
+                        started: None,
                     });
                 }
+                _ => {}
             }
         }),
     )
@@ -667,6 +680,14 @@ impl Database {
 
     pub(crate) async fn lock_renewal_witness(&self) -> tokio::sync::OwnedMutexGuard<()> {
         self.connections.renewal_witness.clone().lock_owned().await
+    }
+
+    pub(crate) fn try_lock_renewal_witness(&self) -> Option<tokio::sync::OwnedMutexGuard<()>> {
+        self.connections
+            .renewal_witness
+            .clone()
+            .try_lock_owned()
+            .ok()
     }
 
     pub(crate) async fn close(self) -> StorageResult<()> {
@@ -1729,7 +1750,10 @@ mod writer_hold_tests {
             .execute("INSERT INTO fixture VALUES (2)", [])
             .unwrap();
         rolled_back.rollback().unwrap();
-        assert_eq!(WRITER_COMMITS.take().count, 1);
+        let measured = WRITER_COMMITS.take();
+        assert_eq!(measured.count, 1);
+        assert!(measured.elapsed > Duration::ZERO);
+        assert!(measured.started.is_none());
     }
 
     #[test]

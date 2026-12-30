@@ -465,3 +465,66 @@ async fn normal_renewal_handover_accepts_a_write_within_one_second() {
     );
     group.close().await;
 }
+
+#[tokio::test(start_paused = true)]
+async fn all_off_failover_accepts_a_write_without_a_handoff_delay() {
+    let group = Group::start_group(9624, 3, GateMode::Test, true).await;
+    automatic(&group);
+    for gate in &group.gates {
+        gate.renewal_off.store(true, Ordering::Release);
+    }
+    let before = group.node(0).leader_command_authority().await.unwrap();
+    cut(&group, 0, true);
+    let started = tokio::time::Instant::now();
+    let write = tokio::time::timeout(Duration::from_secs(2), async {
+        let successor = group.node(group.leader(0).await);
+        assert!(successor.leader_command_authority().await.unwrap().term > before.term);
+        successor.propose(edit(1)).await
+    })
+    .await
+    .expect("an unrelated failover waited for the handoff grace");
+    assert!(matches!(
+        write.unwrap(),
+        Outcome::V1(canaveral_domain::Applied::Resource(_))
+    ));
+    eprintln!(
+        "all-off failover accepted a write in {:?}",
+        started.elapsed()
+    );
+    group.close().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn sole_off_voter_restarts_without_a_handoff_delay() {
+    let mut group = Group::start_group(9625, 1, GateMode::Test, true).await;
+    automatic(&group);
+    group.gates[0].renewal_off.store(true, Ordering::Release);
+    group.stop(0).await;
+    let started = tokio::time::Instant::now();
+    let write = tokio::time::timeout(Duration::from_secs(2), async {
+        group.restart(0).await;
+        group.leader(usize::MAX).await;
+        group.node(0).propose(edit(1)).await
+    })
+    .await
+    .expect("a sole voter waited for the handoff grace after restarting");
+    assert!(matches!(
+        write.unwrap(),
+        Outcome::V1(canaveral_domain::Applied::Resource(_))
+    ));
+    eprintln!("sole off voter accepted a write in {:?}", started.elapsed());
+    group.close().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_active_leader_can_report_ready_while_its_own_witness_is_locked() {
+    let group = Group::start_group(9626, 3, GateMode::Test, true).await;
+    automatic(&group);
+    let leader = group.node(0);
+    assert!(ready(leader).await.unwrap());
+    let locked = leader.database.lock_renewal_witness().await;
+    let result = tokio::time::timeout(Duration::from_secs(1), ready(leader)).await;
+    drop(locked);
+    assert_eq!(result.unwrap(), Ok(true));
+    group.close().await;
+}

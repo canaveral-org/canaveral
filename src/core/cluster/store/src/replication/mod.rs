@@ -207,7 +207,7 @@ const DIAL_TIMEOUT: Duration = Duration::from_millis(750);
 const HEARTBEAT: Duration = Duration::from_millis(100);
 const ELECTION_MIN: Duration = Duration::from_millis(500);
 const ELECTION_JITTER_MS: u64 = 350;
-// Let any renewal-enabled voter finish the normal election first.
+// Let the enabled voters finish the election after this voter's own handoff.
 const RENEWAL_OPT_OUT_ELECTION_GRACE: Duration = Duration::from_secs(2);
 const DEFER_MIN: Duration = Duration::from_millis(20);
 const DEFER_MAX: Duration = Duration::from_millis(160);
@@ -664,6 +664,7 @@ pub(crate) struct Replication {
     leader_command_operation: Arc<Mutex<()>>,
     leader_command_slots: Arc<Semaphore>,
     last_contact: StateLock<Instant>,
+    renewal_handoff: StateLock<Option<Instant>>,
     contacts: StateLock<std::collections::BTreeMap<Uuid, PeerContact>>,
     renewal_activation: StateLock<Option<LeaderCommandAuthority>>,
     witness_repairs: activation::WitnessRepairs,
@@ -768,6 +769,7 @@ impl Replication {
             leader_command_operation: Arc::new(Mutex::new(())),
             leader_command_slots: Arc::new(Semaphore::new(LEADER_COMMAND_CAPACITY)),
             last_contact: StateLock::new(started),
+            renewal_handoff: StateLock::default(),
             contacts: StateLock::default(),
             renewal_activation: StateLock::default(),
             witness_repairs: Default::default(),
@@ -914,16 +916,18 @@ impl Replication {
         self.options.gate.ordinary_renewal_opted_out() && !legacy_probe
     }
 
+    fn within_renewal_handoff_grace(&self) -> bool {
+        self.renewal_handoff.lock().unwrap().is_some_and(|handoff| {
+            self.clock().now().saturating_duration_since(handoff) < RENEWAL_OPT_OUT_ELECTION_GRACE
+        })
+    }
+
     async fn tick_once(self: &Arc<Self>, tick: u64) -> io::Result<()> {
         let node = self.node()?;
         let local = self.local;
         let jitter = mix(self.options.timing_seed ^ local.node_id.as_u128() as u64 ^ (tick / 10));
-        let ordinary_election = ELECTION_MIN + Duration::from_millis(jitter % ELECTION_JITTER_MS);
-        let election_age = if self.renewal_opted_out() {
-            ordinary_election + RENEWAL_OPT_OUT_ELECTION_GRACE
-        } else {
-            ordinary_election
-        };
+        let election_age = ELECTION_MIN + Duration::from_millis(jitter % ELECTION_JITTER_MS);
+        let handoff_grace = self.within_renewal_handoff_grace();
         let silence = self.election_silence();
         let seed = self.options.transport.seed_revision();
         let (campaign, leader, basis, committed_id, is_leader, behind, finishers, position) = node
@@ -950,8 +954,8 @@ impl Replication {
                 } else {
                     2 * election_age
                 };
-                let campaign =
-                    (local_voter && !is_leader && silence >= patience).then_some(patience);
+                let campaign = (local_voter && !is_leader && !handoff_grace && silence >= patience)
+                    .then_some(patience);
                 // Its first entry has committed too, so another voter that
                 // holds the whole log can win without this node.
                 let led = state.cluster_committed().is_some_and(|id| {
@@ -1033,7 +1037,7 @@ impl Replication {
         }
         if let Some(patience) = campaign {
             let _guard = self.authority.lock().await;
-            if self.election_silence() >= patience {
+            if self.election_silence() >= patience && !self.within_renewal_handoff_grace() {
                 self.allow_campaign().await?;
                 // No automatic elect or former-leader campaign is enabled on this
                 // lane. This is the only explicit election trigger.
@@ -1848,7 +1852,7 @@ impl Replication {
                     .map(Response::Progress)
                     .map_err(|_| unavailable())
             }
-            Request::RenewalMode => self.renewal_mode().await.map(Response::RenewalMode),
+            Request::RenewalMode => self.renewal_mode(false).await.map(Response::RenewalMode),
             Request::RememberRenewalActivation { term, membership } => {
                 let authority = LeaderCommandAuthority {
                     leader: from,
@@ -2139,7 +2143,7 @@ impl Replication {
         .map_err(|_| StoreError::Unavailable)
     }
 
-    async fn renewal_mode(&self) -> io::Result<RenewalMode> {
+    async fn renewal_mode(&self, witness_best_effort: bool) -> io::Result<RenewalMode> {
         let database = self.database.clone();
         let gate = self.options.gate.clone();
         let (applied, draining_promises) = self
@@ -2161,14 +2165,22 @@ impl Replication {
         let database = self.database.clone();
         // A rename alone is not a durable witness. Do not report it while
         // remember_activation is still syncing the directory.
-        let witness = database.lock_renewal_witness().await;
-        let activated = tokio::task::spawn_blocking(move || {
-            let _witness = witness;
-            activation::latest(&database, owner)
-        })
-        .await
-        .map_err(io::Error::other)?
-        .map_err(crate::raft::io_error)?;
+        let witness = if witness_best_effort {
+            database.try_lock_renewal_witness()
+        } else {
+            Some(database.lock_renewal_witness().await)
+        };
+        let activated = if let Some(witness) = witness {
+            tokio::task::spawn_blocking(move || {
+                let _witness = witness;
+                activation::latest(&database, owner)
+            })
+            .await
+            .map_err(io::Error::other)?
+            .map_err(crate::raft::io_error)?
+        } else {
+            None
+        };
         Ok(RenewalMode {
             enabled: self.options.gate.ordinary_renewal_enabled(),
             strict: self.options.gate.requires_membership_seal(),
@@ -2218,7 +2230,7 @@ impl Replication {
             return Ok(());
         }
         if self
-            .renewal_mode()
+            .renewal_mode(false)
             .await
             .map_err(|_| MembershipError::Unavailable)?
             .draining_promises
@@ -2244,6 +2256,9 @@ impl Replication {
                 (id, mode)
             });
         let mut passive = BTreeSet::from([self.local.node_id]);
+        // A and B may have witnessed an active A/B/C roster before C took
+        // over. A may be down while B still votes but cannot report its mode.
+        // C cannot distinguish that from an upgrade before first activation.
         for (id, mode) in futures_util::future::join_all(checks).await {
             match mode {
                 Some(mode) if mode.strict => return Err(MembershipError::RenewalLeaderOff),

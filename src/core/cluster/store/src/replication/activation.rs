@@ -159,11 +159,13 @@ impl Replication {
         {
             return Ok(false);
         }
-        let local = self.renewal_mode().await?;
+        let continuing = *self.renewal_activation.lock().unwrap() == Some(authority);
+        // A continuing leader already has proof from this term and roster.
+        // Never count a local copy still syncing toward a fresh proof.
+        let local = self.renewal_mode(continuing && !continue_only).await?;
         if !eligible(local, revision) {
             return Ok(false);
         }
-        let continuing = *self.renewal_activation.lock().unwrap() == Some(authority);
         let lineage = if continuing {
             Vec::new()
         } else {
@@ -403,9 +405,7 @@ impl Replication {
             .into_iter()
             .find(|id| !lagging.contains(id) && self.answers(*id))
         {
-            // A long-serving leader's last contact can predate the normal
-            // election timeout. The grace starts when it asks to transfer.
-            *self.last_contact.lock().unwrap() = self.clock().now();
+            *self.renewal_handoff.lock().unwrap() = Some(self.clock().now());
             tracing::warn!(
                 condition = "renewal_control_handoff", voter = %self.local.node_id,
                 term = authority.term, successor = %successor,
@@ -510,13 +510,23 @@ impl Replication {
         #[cfg(test)]
         let pause = self.pause_renewal_witness.lock().unwrap().take();
         tokio::task::spawn_blocking(move || {
-            let _witness = witness;
+            let started = std::time::Instant::now();
             #[cfg(test)]
             if let Some(pause) = pause {
                 pause.block();
             }
-            remember(&db, local, revision)?;
-            Ok(true)
+            let result = remember(&db, local, revision).map(|()| true);
+            let elapsed = started.elapsed();
+            drop(witness);
+            if elapsed > Duration::from_millis(150) {
+                tracing::warn!(
+                    condition = "slow_renewal_witness", node_id = %local.node_id,
+                    term = revision.term, index = revision.index,
+                    elapsed_ms = %elapsed.as_millis(), saved = result.is_ok(),
+                    "slow renewal witness write"
+                );
+            }
+            result
         })
         .await
         .map_err(io::Error::other)?
