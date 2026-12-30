@@ -79,10 +79,20 @@ export async function screens(desk, check) {
   const cluster = credentials();
   const fixtureCLI = (...args) => cli(desk, '--api', cluster.read('origin'), '--ca-cert',
     `${process.env.CVL_REGISTRY}/ca.pem`, '--session-file', `${cluster.root}/session.json`, ...args);
-  await connect(desk, cluster);
-  await signIn(desk, cluster.read('account'), cluster.read('password'), OWNER);
-  await desk.close();
-  await desk.launch();
+  let signedIn = false;
+  await check('keyboard-input', async () => {
+    await connect(desk, cluster);
+    await signIn(desk, cluster.read('account'), cluster.read('password'), OWNER);
+    await desk.close();
+    await desk.launch();
+    await desk.waitFor(new RegExp(OWNER));
+    signedIn = true;
+    return {
+      status: 'passed',
+      reason: `Typed the TLS link and signed in with real keys. Accessibility readback required ${desk.retyped} retries.`,
+    };
+  });
+  if (!signedIn) throw new NotRun('The keyboard sign-in prerequisite did not finish');
 
   const fixture = {
     Account: () => fixtureCLI('whoami').account.displayName,

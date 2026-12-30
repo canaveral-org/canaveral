@@ -9,7 +9,7 @@ node tools/release/console-deb.mjs build --output "$packages/current"
 
 if [[ ${BUILD_PREVIOUS:-false} == true ]]; then
   # The actual preceding Console code on main, before the frame trial.
-  previous=910943187b13db732da5e4b0d72873e3fdddd228
+  previous=${TRIAL_PREVIOUS_REVISION:?}
   # Keeping the hosted checkout path stable also keeps the compiler's
   # path-remapping flags stable, so dependencies can be reused.
   original=$(git symbolic-ref --quiet --short HEAD || git rev-parse HEAD)

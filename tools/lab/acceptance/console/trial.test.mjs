@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { canCapture, sayNames, sayOpen } from './privacy.mjs';
 import { groups, matrix, table } from './results.mjs';
-import { chooseResult, command, ConsoleError, isResult, openServiceTab, tabTo, TrialError, typeVerified } from './steps.mjs';
+import { chooseResult, command, ConsoleError, exact, expiredLink, isResult, openServiceTab, operationIds, tabTo, TrialError, typeVerified } from './steps.mjs';
 import { routeVariants, screens, serviceTabs, unexpectedActions } from './screens-inventory.mjs';
 
 const result = (display, status, extra = {}) => ({
@@ -19,6 +19,7 @@ test('Console trial schedules only the groups that are written with its guest an
     { group: 'package', display: 'x11', controls: 0, hosts: 0, ready: true },
     { group: 'package', display: 'wayland', controls: 0, hosts: 0, ready: true },
     { group: 'upgrade', display: 'x11', controls: 1, hosts: 0, ready: true },
+    { group: 'clusters', display: 'x11', controls: 2, hosts: 0, ready: true },
     { group: 'trouble', display: 'x11', controls: 1, hosts: 0, ready: true },
     { group: 'services', display: 'x11', controls: 1, hosts: 1, ready: true },
   ]);
@@ -34,6 +35,17 @@ test('Console trial schedules only the groups that are written with its guest an
   const start = readFileSync(new URL('./hosted.sh', import.meta.url), 'utf8');
   const started = [...start.matchAll(/^  ([a-z|]+)\)$/gm)].flatMap(match => match[1].split('|'));
   assert.deepEqual([...new Set(matrix('all').map(one => one.group))].filter(group => !started.includes(group)), []);
+});
+
+test('Console cluster trial keeps the link shape and compares operations by ID', () => {
+  assert.equal(expiredLink('example?until=3456&name=before'), 'example?until=1&name=before');
+  assert.equal(expiredLink('example?name=after&until=6543'), 'example?name=after&until=1');
+  assert.throws(() => expiredLink('example?name=no-date'), /validity date/);
+  assert.deepEqual([...operationIds({ paths: {
+    '/one': { get: { operationId: 'readOne' }, parameters: [] },
+    '/two': { delete: { operationId: 'deleteTwo' } },
+  } })], ['readOne', 'deleteTwo']);
+  assert.equal(exact('a.b').test('axb'), false);
 });
 
 test('Console typing retries a wrong character without exposing either value', async () => {

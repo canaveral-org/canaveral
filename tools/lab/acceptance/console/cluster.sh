@@ -14,6 +14,10 @@ for address in "${controls[@]}"; do
   step="install the control on $address"
   stage="$CVL_TEST_TMP/control-${address##*.}"
   mkdir -m 0700 "$stage"
+  daemon=$CVL_DAEMON
+  if [[ $CVL_CHOICE == clusters && $address == "${controls[1]}" ]]; then
+    daemon="${RUNNER_TEMP:?}/canaverald-previous"
+  fi
   openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
     -subj "/CN=$address" -keyout "$stage/server.key" -out "$stage/server.csr" 2>/dev/null
   printf 'subjectAltName=IP:%s\nextendedKeyUsage=serverAuth\n' "$address" >"$stage/server.ext"
@@ -22,7 +26,7 @@ for address in "${controls[@]}"; do
   bash "$CVL_MASK" <"$stage/server.key"
   guest() { "$CVL_SSH" "$address" sudo -n "$@"; }
   guest install -d -m 0755 "$base"
-  guest tee "$base/canaverald" <"$CVL_DAEMON" >/dev/null
+  guest tee "$base/canaverald" <"$daemon" >/dev/null
   guest chmod 0755 "$base/canaverald"
   # Use a readable directory but restrict access to the private key itself.
   guest install -m 0644 /dev/null "$base/server.pem"
@@ -62,6 +66,14 @@ for address in "${controls[@]}"; do
   cli login "$(cat "$stage/account")" --password-file "$stage/password" >/dev/null
   bash "$CVL_MASK" <"$stage/recovery"
   jq -er .token "$stage/session.json" | bash "$CVL_MASK"
+  if [[ $CVL_CHOICE == clusters ]]; then
+    name='Trial Current'
+    [[ $address != "${controls[1]}" ]] || name='Trial Previous'
+    installed=$(cli installation show | jq -er .version)
+    cli installation rename "$name" --version "$installed" >/dev/null
+    # This is the contract embedded in the binary installed in this guest.
+    guest "$base/canaverald" --openapi >"$stage/openapi.json"
+  fi
   cli cluster link | jq -er .link >"$stage/link"
   bash "$CVL_MASK" <"$stage/link"
   cli org create 'Trial Workshop' --self-owner | jq -er .organisation.id >"$stage/org"

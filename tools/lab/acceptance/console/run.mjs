@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { accounts } from './accounts.mjs';
+import { clusters } from './clusters.mjs';
 import { ConsoleError, Desktop, NotRun, TrialError } from './desktop.mjs';
 import { packageTrial, upgrade } from './package.mjs';
 import { evidence, groups } from './results.mjs';
@@ -9,7 +10,7 @@ import { screens } from './screens.mjs';
 import { services } from './services.mjs';
 import { trouble } from './trouble.mjs';
 
-const runners = { accounts, screens, services, trouble, upgrade, package: packageTrial };
+const runners = { accounts, clusters, screens, services, trouble, upgrade, package: packageTrial };
 const [group, display] = process.argv.slice(2);
 if (!Object.hasOwn(runners, group) || !groups[group].displays.includes(display)) {
   throw new Error('Unsupported Console group or display');

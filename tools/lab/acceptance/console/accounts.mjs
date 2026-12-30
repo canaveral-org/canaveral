@@ -9,8 +9,8 @@ export const OWNER = 'Trial Operator';
 export const MEMBER = 'Trial Member';
 export const stateDirectory = desk => join(desk.home, '.local/state/canaveral-core');
 
-export function credentials() {
-  const node = process.env.CVL_NODES?.split(' ')[0]?.split('.').at(-1);
+export function credentials(index = 0) {
+  const node = process.env.CVL_NODES?.split(' ')[index]?.split('.').at(-1);
   if (!node) throw new TrialError('The installed cluster fixture did not provide its node');
   const root = join(process.env.CVL_TEST_TMP, `control-${node}`);
   const read = name => readFileSync(join(root, name), 'utf8').trim();
@@ -37,15 +37,23 @@ export async function go(desk, name, query = name) {
     !(await desk.nodes()).some(node => node.name === 'Find or do' && node.role === 'entry'));
 }
 
-export async function connect(desk, cluster) {
-  if (desk.display === 'x11') await desk.click('Connect to a cluster');
-  else await desk.press('Connect to a cluster');
-  await desk.fill('Connection link', cluster.read('link'), { secret: true });
-  await desk.press('Continue');
-  await desk.waitFor('Your name for it', /entry/);
-  await desk.fill('Your name for it', PROFILE_TITLE);
-  await desk.press('Save and sign in');
-  await desk.waitFor('Account ID', /entry/);
+export async function connect(desk, cluster, { title = PROFILE_TITLE, alreadyOpen = false } = {}) {
+  if (!alreadyOpen) {
+    if (desk.display === 'x11') await desk.click('Connect to a cluster');
+    else await desk.press('Connect to a cluster');
+  }
+  await enterLink(desk, cluster.read('link'));
+  await desk.waitFor(linkForm.name, /entry/);
+  await desk.fill(linkForm.name, title);
+  await desk.press(linkForm.save);
+  await desk.waitFor(linkForm.account, /entry/);
+}
+
+const linkForm = { link: 'Connection link', next: 'Continue', name: 'Your name for it', save: 'Save and sign in', account: 'Account ID' };
+
+export async function enterLink(desk, link) {
+  await desk.fill(linkForm.link, link, { secret: true });
+  await desk.press(linkForm.next);
 }
 
 export async function signIn(desk, id, password, name) {

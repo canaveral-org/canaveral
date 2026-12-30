@@ -46,6 +46,7 @@ export class Desktop {
     this.xenv = { ...this.env, DISPLAY: displayName };
     this.children = [];
     this.secrets = new Set();
+    this.retyped = 0;
     this.exposed = false;
   }
 
@@ -61,6 +62,17 @@ export class Desktop {
 
   output(program, args) {
     return command(program, args, { env: this.env, maxBuffer: 16 << 20 });
+  }
+
+  async inFreshHome(run) {
+    await this.close();
+    const original = this.home;
+    this.home = this.env.HOME = fs.mkdtempSync(join(this.work, 'client-'));
+    try { return await run(); }
+    finally {
+      try { await this.close(); }
+      finally { this.home = this.env.HOME = original; }
+    }
   }
 
   xdo(...args) {
@@ -130,7 +142,9 @@ export class Desktop {
       return null;
     }, { seconds: 30 });
     if (this.display === 'wayland') {
-      this.xdo('search', '--onlyvisible', '--name', '^Weston', 'windowfocus', '--sync');
+      // There is no X11 window manager here. Moving inside Weston's output
+      // gives its nested seat keyboard focus even when the X window has no title.
+      this.xdo('mousemove', '1260', '760');
     } else {
       this.xdo('search', '--onlyvisible', '--name', 'Canaveral Console', 'windowactivate', '--sync');
     }
@@ -218,7 +232,7 @@ export class Desktop {
       this.secrets.add(text);
     }
     const masked = field.role === 'password entry';
-    await typeVerified({
+    this.retyped += await typeVerified({
       name, text, masked,
       paces: this.display === 'wayland' ? [10, 25, 45] : [1, 10, 25],
       type: async pace => {

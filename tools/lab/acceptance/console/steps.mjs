@@ -9,6 +9,19 @@ export class TrialError extends Error {}
 export class ConsoleError extends Error {}
 export class NotRun extends Error {}
 
+export const exact = text => new RegExp(`^${text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`);
+
+export function expiredLink(link) {
+  const earlier = link.replace(/([?&]until=)\d+(&|$)/, (_, field, rest) => field + '1' + rest);
+  if (earlier === link) throw new TrialError('The trial link does not have a usable validity date');
+  return earlier;
+}
+
+export function operationIds(contract) {
+  return new Set(Object.values(contract.paths).flatMap(path => Object.values(path))
+    .map(operation => operation.operationId).filter(Boolean));
+}
+
 export async function until(description, check, { seconds = 22, ErrorType = ConsoleError } = {}) {
   const end = performance.now() + seconds * 1000;
   do {
@@ -21,13 +34,13 @@ export async function until(description, check, { seconds = 22, ErrorType = Cons
 
 /** A matching length alone misses wrong keys and lost modifiers. */
 export async function typeVerified({ name, text, masked, paces, type, read }) {
-  for (const pace of paces) {
+  for (const [retry, pace] of paces.entries()) {
     await type(pace);
     const matches = await until('Input has not settled', async () => {
       const observed = await read();
       return masked ? observed === null || observed === [...text].length : observed === text;
     }, { seconds: 2 }).catch(() => false);
-    if (matches) return;
+    if (matches) return retry;
   }
   throw new TrialError(`Keyboard input in “${name}” could not be verified`);
 }

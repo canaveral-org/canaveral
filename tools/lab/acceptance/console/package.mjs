@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { cli, connect, credentials, ENTRY, go, OWNER, requireConsole, sharedSession, signIn, stateDirectory } from './accounts.mjs';
+import { cli, connect, credentials, ENTRY, OWNER, requireConsole, sharedSession, signIn, stateDirectory } from './accounts.mjs';
 import { command, ConsoleError, TrialError, until } from './desktop.mjs';
 
 const packageName = 'canaveral-console';
@@ -13,8 +13,9 @@ const packageIn = directory => {
   return join(directory, files[0]);
 };
 
-function install(file) {
-  command('sudo', ['-n', 'apt-get', '-qq', 'install', '-y', '--no-install-recommends', file], { timeout: 180_000 });
+function install(file, { downgrade = false } = {}) {
+  const options = downgrade ? ['--allow-downgrades'] : [];
+  command('sudo', ['-n', 'apt-get', '-qq', 'install', '-y', '--no-install-recommends', ...options, file], { timeout: 180_000 });
 }
 
 function purge() {
@@ -58,6 +59,13 @@ function packagesForUpgrade() {
   return { previous, current };
 }
 
+export function installTrialPackage(revision) {
+  const file = packagesForUpgrade()[revision];
+  if (!file) throw new TrialError('Unknown Console package revision');
+  install(file, { downgrade: revision === 'previous' });
+  if (installedVersion() !== version(file)) throw new TrialError('The requested Console package did not install');
+}
+
 export async function upgrade(desk, check) {
   await check('302-6', async () => {
     const { previous, current } = packagesForUpgrade();
@@ -72,7 +80,7 @@ export async function upgrade(desk, check) {
     const profile = sharedSession(desk);
     const whoami = () => cli(desk, '--profile', profile, 'whoami')?.account?.id;
     requireConsole(whoami() === account, 'The previous Console sign-in was not usable from the CLI');
-    await go(desk, upgradePlace);
+    await desk.press(upgradePlace, /button|tab/);
     await desk.waitFor(upgradePlace, /landmark/);
     await desk.waitFor(new RegExp(upgradeProject));
 

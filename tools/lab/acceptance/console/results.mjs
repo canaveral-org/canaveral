@@ -5,10 +5,10 @@ import { safeTail } from '../diagnostics.mjs';
 
 export const groups = {
   accounts: { controls: 1, hosts: 0, displays: ['x11'], boxes: ['296-1', '304-9'], ready: true },
-  screens: { controls: 1, hosts: 0, displays: ['x11', 'wayland'], boxes: ['296-2', '296-3', '302-3'], ready: true },
+  screens: { controls: 1, hosts: 0, displays: ['x11', 'wayland'], boxes: ['keyboard-input', '296-2', '296-3', '302-3'], ready: true },
   package: { controls: 0, hosts: 0, displays: ['x11', 'wayland'], boxes: ['302-2', '302-5', 'linux-removal'], ready: true },
   upgrade: { controls: 1, hosts: 0, displays: ['x11'], boxes: ['302-6'], ready: true },
-  clusters: { controls: 2, hosts: 0, displays: ['x11'], boxes: ['296-1', '304-3', '304-5', '304-6', '304-7', '304-8', '300-6'] },
+  clusters: { controls: 2, hosts: 0, displays: ['x11'], boxes: ['304-1', '296-1', '304-3', '304-5', '304-6', '304-8', '300-6'], ready: true },
   trouble: { controls: 1, hosts: 0, displays: ['x11'], boxes: ['296-4', '304-7'], ready: true },
   looks: { controls: 1, hosts: 0, displays: ['x11'], boxes: ['296-5', 'milestone-1'] },
   services: { controls: 1, hosts: 1, displays: ['x11'], boxes: ['266-1', '267-1', '267-6', '297-1', '306-6'], ready: true },
