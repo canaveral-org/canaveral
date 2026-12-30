@@ -483,6 +483,7 @@ where
     let mut cadence = Duration::from_millis(INGRESS_FASTEST_REFRESH_MILLIS);
     let mut answered = tokio::time::Instant::now();
     let mut observations = IngressObservations::default();
+    let mut observation_horizon: Option<Horizon> = None;
     loop {
         // Counted from the last answer: a slow gate preparation must not also
         // postpone the refresh that has to replace its short admission window.
@@ -511,9 +512,21 @@ where
         } else {
             None
         };
+        // A missed refresh does not change the listeners installed under
+        // the previous grant. Only its expiry or a new report does.
+        let mut reported = if observation_horizon
+            .is_none_or(|horizon| boot == horizon.boot && sent < horizon.lease_deadline_nanos)
+        {
+            observations.clone()
+        } else {
+            IngressObservations::default()
+        };
+        if connector_ready.is_none() {
+            reported.0.remove(&IngressRuntimeState::NoReadyReplica);
+        }
         let request = Request::Snapshot {
             nonce: Uuid::new_v4(),
-            observations: std::mem::take(&mut observations),
+            observations: reported,
             challenge_ack: engine
                 .challenge_acknowledgement()
                 .await
@@ -521,18 +534,20 @@ where
             serves_https,
             connector_ready,
         };
+        let mut extended = connector_ready.is_some();
         let mut reply = contact(request.clone()).await;
         if connector_ready.is_some() && matches!(reply, Err(Failure::Local(UNANSWERED))) {
             // An older control closes the stream on a request containing an
             // extension. A plain reply from the same capable control says
             // nothing about its tunnel grants, so keep the previous horizon.
             if let Request::Snapshot {
-                observations,
+                mut observations,
                 challenge_ack,
                 serves_https,
                 ..
             } = request
             {
+                observations.0.remove(&IngressRuntimeState::NoReadyReplica);
                 let plain = contact(Request::Snapshot {
                     nonce: Uuid::new_v4(),
                     observations,
@@ -546,6 +561,7 @@ where
                     .is_ok_and(|reply| !tunnel_support.supported_by(reply.controller))
                 {
                     reply = plain;
+                    extended = false;
                 }
             }
         }
@@ -565,6 +581,8 @@ where
                     .suspend()
                     .await
                     .map_err(|_| local("ingress forwarding reactor stopped"))?;
+                observations = IngressObservations::default();
+                observation_horizon = None;
                 cadence = IDLE_REFRESH;
                 continue;
             }
@@ -574,7 +592,7 @@ where
                 continue;
             }
         };
-        tunnel_support.observed(reply.controller, answered);
+        tunnel_support.observed(reply.controller, answered, extended);
         let Some(mut projection) = reply.projection.map(|projection| *projection) else {
             continue;
         };
@@ -639,6 +657,7 @@ where
                 complete_observations(tcp.chain(hostnames.map(|row| row.listener.generation)).map(
                     |generation| (generation, IngressRuntimeState::DescriptorLimitInsufficient),
                 ));
+            observation_horizon = None;
             continue;
         }
         let Some(grant) = probe(reply.controller.node_id).await else {
@@ -707,6 +726,7 @@ where
             tunnel_node::stop().await;
         }
         observations = listener_observations(report, address_in_use);
+        observation_horizon = Some(horizon);
     }
 }
 

@@ -1,9 +1,11 @@
 use super::*;
 use canaverald::ingress::{TunnelDirectory, TunnelGrant};
+use std::collections::VecDeque;
 use std::{future::Future, pin::Pin};
 use tokio::time::Instant;
 
 const CAPABILITY_RETRY: Duration = Duration::from_secs(1);
+const REMEMBERED_CONTROLLERS: usize = 8;
 
 pub(super) fn directory() -> Option<TunnelDirectory> {
     #[cfg(target_os = "linux")]
@@ -18,7 +20,7 @@ pub(super) fn directory() -> Option<TunnelDirectory> {
 /// Negotiate this extension independently of direct ingress snapshots.
 pub(super) struct ProtocolSupport<Fut> {
     controller: Option<NodeActor>,
-    supported: bool,
+    supported: VecDeque<NodeActor>,
     probe_at: Instant,
     pending: Option<Pin<Box<Fut>>>,
 }
@@ -27,17 +29,22 @@ impl<Fut: Future<Output = Result<Reply, Failure>>> ProtocolSupport<Fut> {
     pub(super) fn new() -> Self {
         Self {
             controller: None,
-            supported: false,
+            supported: VecDeque::new(),
             probe_at: Instant::now(),
             pending: None,
         }
     }
 
-    pub(super) fn observed(&mut self, controller: NodeActor, now: Instant) {
+    pub(super) fn observed(&mut self, controller: NodeActor, now: Instant, extended: bool) {
         if self.controller != Some(controller) {
             self.controller = Some(controller);
-            self.supported = false;
             self.probe_at = now;
+            self.pending = None;
+        }
+        // A valid reply to an extended snapshot proves its controller
+        // decoded the optional field, even when it issued no tunnel grant.
+        if extended {
+            self.remember(controller);
             self.pending = None;
         }
     }
@@ -45,7 +52,7 @@ impl<Fut: Future<Output = Result<Reply, Failure>>> ProtocolSupport<Fut> {
     pub(super) fn begin(&mut self, now: Instant, contact: &mut impl FnMut(Request) -> Fut) {
         if let Some(controller) = self
             .controller
-            .filter(|_| !self.supported && self.pending.is_none() && now >= self.probe_at)
+            .filter(|_| !self.supported() && self.pending.is_none() && now >= self.probe_at)
         {
             self.pending = Some(Box::pin(contact(Request::TunnelCapability {
                 nonce: Uuid::new_v4(),
@@ -73,16 +80,30 @@ impl<Fut: Future<Output = Result<Reply, Failure>>> ProtocolSupport<Fut> {
     }
 
     fn probed(&mut self, now: Instant, controller: Option<NodeActor>) {
-        self.supported |= controller.is_some() && controller == self.controller;
+        if let Some(controller) =
+            controller.filter(|&controller| Some(controller) == self.controller)
+        {
+            self.remember(controller);
+        }
         self.probe_at = now + CAPABILITY_RETRY;
     }
 
-    pub(super) fn supported(&self) -> bool {
+    fn remember(&mut self, controller: NodeActor) {
         self.supported
+            .retain(|known| known.node_id != controller.node_id);
+        if self.supported.len() == REMEMBERED_CONTROLLERS {
+            let _ = self.supported.pop_front();
+        }
+        self.supported.push_back(controller);
+    }
+
+    pub(super) fn supported(&self) -> bool {
+        self.controller
+            .is_some_and(|controller| self.supported_by(controller))
     }
 
     pub(super) fn supported_by(&self, controller: NodeActor) -> bool {
-        self.supported && self.controller == Some(controller)
+        self.supported.contains(&controller)
     }
 }
 
@@ -206,7 +227,7 @@ mod tests {
             };
             support.begin(start, &mut contact);
             assert!(support.pending.is_none());
-            support.observed(current, start);
+            support.observed(current, start, false);
             support.probed(start, None);
             support.begin(start, &mut contact);
             assert!(support.pending.is_none());
@@ -222,10 +243,16 @@ mod tests {
             assert!(support.supported_by(current));
             support.probed(Instant::now(), None);
             assert!(support.supported_by(current));
-            support.observed(other, Instant::now());
+            support.observed(other, Instant::now(), false);
             assert!(!support.supported());
             support.probed(Instant::now(), Some(current));
             assert!(!support.supported());
+            support.observed(current, Instant::now(), false);
+            assert!(support.supported());
+            support.observed(other, Instant::now(), true);
+            assert!(support.supported());
+            support.observed(current, Instant::now(), false);
+            assert!(support.supported());
         }
     }
 

@@ -422,6 +422,16 @@ fn an_exact_delegation_reserves_the_hostname_for_its_project() {
     ));
     let reserved = "reserved.example.com";
     assert!(grant(&mut tx, exact(reserved)).is_ok());
+    assert!(matches!(
+        grant(
+            &mut tx,
+            TunnelDelegation {
+                project: PROJECT,
+                ..exact(reserved)
+            }
+        ),
+        Err(Failure::Rejected(ErrorCode::TunnelDelegationConflict))
+    ));
     let row = state(&tx).unwrap();
     assert!(delegated(&row.delegations, other, reserved));
     assert!(!delegated(&row.delegations, PROJECT, reserved));
@@ -712,6 +722,206 @@ fn a_removed_token_holder_schedules_rotation() {
     let row = state(&tx).unwrap();
     assert!(row.rotate_token);
     assert_eq!(row.next_effect(100), Some(TunnelEffect::RotateToken));
+    step(
+        &mut tx,
+        100,
+        TunnelMutation::Begin {
+            expected_revision: row.revision,
+            effect: TunnelEffect::RotateToken,
+            worker: SECOND,
+        },
+        None,
+    )
+    .ok()
+    .unwrap();
+    let revision = state(&tx).unwrap().effect_number;
+    step(
+        &mut tx,
+        101,
+        TunnelMutation::Complete {
+            expected_revision: revision,
+            worker: SECOND,
+            result: TunnelEffectResult::Token { token: key() },
+        },
+        None,
+    )
+    .ok()
+    .unwrap();
+    assert_ne!(revision, 0);
+    assert_eq!(state(&tx).unwrap().tunnel.unwrap().token_revision, revision);
+}
+
+fn attached_origins() -> (MemoryTransaction, IngressHost, ports::FakeEndpoints) {
+    use crate::network::testing::{candidate, NetworkBuilder};
+
+    let mut tx = stored(41);
+    let node = NodeActor {
+        node_id: FIRST,
+        incarnation: 1,
+    };
+    let host = IngressHost {
+        actor: node,
+        identity_revision: 1,
+        live: true,
+        tenancy: NodeTenancy::Dedicated {
+            organisation_id: PROJECT.organisation_id,
+        },
+        control: false,
+        active: true,
+    };
+    let other_route = Object {
+        id: SECOND,
+        ..ROUTE
+    };
+    let other = "other.example.com";
+    let mut plan = Plan::new(Applied::Empty);
+    hostname::create_tunnel(&tx, &mut plan, other_route, 1, other.into(), 42)
+        .ok()
+        .unwrap();
+    let service = Uuid::from_u128(14);
+    let replica = Uuid::from_u128(15);
+    let network = NetworkBuilder::new(0)
+        .slice(0, node, 1)
+        .member(node, ROUTE.id, 2)
+        .member(node, other_route.id, 3)
+        .member(node, replica, 4)
+        .build();
+    plan.stage(records::stage_project_network(
+        PROJECT,
+        Some(network.clone()),
+    ));
+    write(&mut tx, plan);
+    for (route, name, generation) in [(ROUTE, NAME, 1), (other_route, other, 2)] {
+        let mut claim = hostname::claim(&tx, route).unwrap().unwrap();
+        claim.nodes.push(HostnameNode {
+            node,
+            ready: false,
+            withdrawn: false,
+            grant_deadline: None,
+            attachment: Some(HostnameAttachment {
+                assignment_id: route.id,
+                address: network.address(node, route.id).unwrap(),
+                slice_generation: 1,
+            }),
+            attachment_issue: None,
+        });
+        tx.put(
+            RecordKey::HostnameClaim(route),
+            Record::HostnameClaim(Box::new(claim)),
+        )
+        .unwrap();
+        // The second route was edited after its claim. Its source is still
+        // reserved but it has no usable replicas under that generation.
+        tx.put(
+            RecordKey::Subject(Subject::Object(route)),
+            Record::Resource(Resource::Permanent(Box::new(PermanentResource {
+                id: route.id,
+                project: PROJECT,
+                spec: PermanentSpec {
+                    schema_version: 1,
+                    name: name.into(),
+                    workload: PermanentConfig::Route(RouteSpec {
+                        listener: RouteListener::Https {
+                            hostname: name.into(),
+                            redirect_http: None,
+                        },
+                        backend: RouteBackend::Service {
+                            service_id: service,
+                            port: "http".into(),
+                        },
+                        audience: RouteAudience::Public,
+                    }),
+                },
+                version: generation,
+                generation,
+                state: PermanentState::Desired,
+                managed_by: PermanentManager::Direct,
+                drift: None,
+                observed: Vec::new(),
+                conditions: Vec::new(),
+                replica_steps: Vec::new(),
+                ingress_routes: Vec::new(),
+            }))),
+        )
+        .unwrap();
+    }
+    let mut row = state(&tx).unwrap();
+    row.tunnel.as_mut().unwrap().token = Some(key());
+    let mut publication = row.publications[0].clone();
+    publication.route = other_route;
+    publication.hostname = other.into();
+    publication.generation = 42;
+    publication.intent = SECOND;
+    row.publications.push(publication);
+    row.connectors.push(TunnelConnector {
+        node,
+        until: 125,
+        ready: true,
+        stopping: false,
+    });
+    tx.put(RecordKey::TunnelState, Record::TunnelState(Box::new(row)))
+        .unwrap();
+    let endpoints = ports::FakeEndpoints {
+        port: Some(8080),
+        ready: vec![candidate(node, replica, service, 0)],
+    };
+    (tx, host, endpoints)
+}
+
+#[test]
+fn an_ineligible_connector_cannot_receive_attached_origins() {
+    let (tx, mut host, endpoints) = attached_origins();
+    let origins = |host: &IngressHost| {
+        project(
+            &tx,
+            &mut Plan::new(Applied::Empty),
+            host,
+            90,
+            115,
+            Some(true),
+            &[(41, IngressRuntimeState::Listening)].into(),
+            &endpoints,
+        )
+        .ok()
+        .flatten()
+        .unwrap()
+        .origins
+    };
+    assert_eq!(origins(&host).len(), 2);
+    host.tenancy = NodeTenancy::Dedicated {
+        organisation_id: Uuid::from_u128(999),
+    };
+    assert!(origins(&host).is_empty());
+}
+
+#[test]
+fn one_unhealthy_hostname_does_not_stop_its_connectors_other_origin() {
+    let (tx, host, endpoints) = attached_origins();
+    let grant = |healthy, unhealthy| {
+        project(
+            &tx,
+            &mut Plan::new(Applied::Empty),
+            &host,
+            90,
+            115,
+            Some(true),
+            &[(41, healthy), (42, unhealthy)].into(),
+            &endpoints,
+        )
+        .ok()
+        .flatten()
+        .unwrap()
+    };
+    use IngressRuntimeState::{ListenerPending, Listening, NoReadyReplica};
+    let with_unhealthy_origin = grant(Listening, NoReadyReplica);
+    let [healthy, unhealthy] = with_unhealthy_origin.origins.as_slice() else {
+        panic!("one healthy origin and one unhealthy origin");
+    };
+    assert!(!healthy.upstream.backends.is_empty());
+    assert!(unhealthy.upstream.backends.is_empty());
+    assert!(with_unhealthy_origin.connect);
+    assert!(grant(Listening, ListenerPending).connect);
+    assert!(!grant(ListenerPending, ListenerPending).connect);
 }
 
 #[test]
@@ -764,23 +974,6 @@ fn a_fenced_connector_leaves_the_survivor_serving_until_its_lease_ends() {
     let survivor_host = ports::find_ingress_host(&tx, survivor.node_id)
         .unwrap()
         .unwrap();
-    let mut ineligible = survivor_host;
-    ineligible.tenancy = NodeTenancy::Dedicated {
-        organisation_id: Uuid::from_u128(999),
-    };
-    assert!(matches!(
-        project(
-            &tx,
-            &mut Plan::new(Applied::Empty),
-            &ineligible,
-            101,
-            125,
-            Some(true),
-            &[(41, IngressRuntimeState::Listening)].into(),
-            &ports::FakeEndpoints::default(),
-        ),
-        Ok(Some(grant)) if !grant.connect && grant.origins.is_empty()
-    ));
     assert!(matches!(
         project(
             &tx,

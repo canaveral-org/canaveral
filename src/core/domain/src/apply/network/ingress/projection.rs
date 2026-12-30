@@ -62,7 +62,7 @@ pub(super) fn issue(
             Record::ExecutionRevision(clock.saturating_add(5)),
         );
     }
-    let mut reported = complete_states(&observations.0)?;
+    let mut reported = complete_states(&observations.0, connector_ready.is_some())?;
     let report_until = clock.saturating_add(INGRESS_OBSERVATION_SECONDS);
     let mut accepted = BTreeMap::new();
     let mut publications = Vec::new();
@@ -248,6 +248,9 @@ pub(super) fn issue(
         &reported,
         grants,
     )?;
+    // A tunnel node can report a listening Unix socket without a ready
+    // replica. Control still determines replica availability for other ingress.
+    reported.retain(|_, state| *state != IngressRuntimeState::NoReadyReplica);
     let shares = budget::shares(
         reader,
         node,
@@ -455,10 +458,11 @@ pub(in crate::apply::network) fn backends(
 
 fn complete_states(
     groups: &BTreeMap<IngressRuntimeState, Vec<Version>>,
+    tunnel_observations: bool,
 ) -> Decision<BTreeMap<Version, IngressRuntimeState>> {
     let mut states = BTreeMap::new();
     for (&state, generations) in groups {
-        if state == IngressRuntimeState::NoReadyReplica {
+        if state == IngressRuntimeState::NoReadyReplica && !tunnel_observations {
             return Err(ErrorCode::InvalidRequest.into());
         }
         for &generation in generations {
@@ -618,16 +622,22 @@ mod tests {
                 }
             })
             .collect();
-        let states = complete_states(&BTreeMap::from([(
-            IngressRuntimeState::Listening,
-            claims.iter().map(|claim| claim.generation).collect(),
-        )]))
+        let states = complete_states(
+            &BTreeMap::from([(
+                IngressRuntimeState::Listening,
+                claims.iter().map(|claim| claim.generation).collect(),
+            )]),
+            false,
+        )
         .unwrap_or_else(|_| panic!("full report should fit"));
         assert!(matches!(
-            complete_states(&BTreeMap::from([(
-                IngressRuntimeState::Listening,
-                (1..=u64::from(limits.node_listeners) + 1).collect(),
-            )])),
+            complete_states(
+                &BTreeMap::from([(
+                    IngressRuntimeState::Listening,
+                    (1..=u64::from(limits.node_listeners) + 1).collect(),
+                )]),
+                false,
+            ),
             Err(Failure::Rejected(ErrorCode::InvalidRequest))
         ));
         let mut tx = MemoryTransaction::default();

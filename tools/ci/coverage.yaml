@@ -19909,6 +19909,8 @@ coverage:
           - canaveral_domain::apply::network::tunnel::tests::a_dns_conflict_drops_only_that_origin_and_retries_slowly
           - canaveral_domain::apply::network::tunnel::tests::tunnel_delegation_has_a_label_boundary_and_provider_scope_cannot_change
           - canaveral_domain::apply::network::tunnel::tests::an_exact_delegation_reserves_the_hostname_for_its_project
+          - canaveral_domain::apply::network::tunnel::tests::an_ineligible_connector_cannot_receive_attached_origins
+          - canaveral_domain::apply::network::tunnel::tests::one_unhealthy_hostname_does_not_stop_its_connectors_other_origin
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::hostnames::tunnel_origin_uses_the_same_healthy_replica_grants_and_withdrawal
           - canaveral_store::replication::tests::tunnel_effect_commands_require_the_current_consensus_leader
       - job: core/foundation

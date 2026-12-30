@@ -648,7 +648,7 @@ fn tunnel_origin_uses_the_same_healthy_replica_grants_and_withdrawal() {
         .cluster
         .identity
         .revision;
-    let refresh = |published: &mut Published| {
+    let refresh = |published: &mut Published, state: Option<IngressRuntimeState>| {
         let Applied::IngressProjection(projection) = propose(
             published,
             Actor::Node(HOST),
@@ -656,7 +656,12 @@ fn tunnel_origin_uses_the_same_healthy_replica_grants_and_withdrawal() {
             Mutation::IssueIngressProjection {
                 node: HOST,
                 identity_revision,
-                observations: IngressObservations::default(),
+                observations: IngressObservations(
+                    state
+                        .into_iter()
+                        .map(|state| (state, vec![generation]))
+                        .collect(),
+                ),
                 challenge_ack: None,
                 serves_https: true,
                 connector_ready: Some(true),
@@ -666,8 +671,8 @@ fn tunnel_origin_uses_the_same_healthy_replica_grants_and_withdrawal() {
         };
         projection
     };
-    refresh(&mut name.published);
-    let projection = refresh(&mut name.published);
+    refresh(&mut name.published, None);
+    let projection = refresh(&mut name.published, None);
     assert!(projection.hostname_http.is_empty());
     assert!(projection.hostname_https.is_empty());
     let tunnel = projection.tunnel.as_ref().unwrap();
@@ -691,6 +696,22 @@ fn tunnel_origin_uses_the_same_healthy_replica_grants_and_withdrawal() {
     assert!(projection
         .backend_routes()
         .any(|grant| grant.route == route));
+    let no_replica = refresh(&mut name.published, Some(NoReadyReplica));
+    assert!(no_replica.tunnel.unwrap().connect);
+    let Some(Record::TunnelState(row)) = name.published.tx.get(&RecordKey::TunnelState).unwrap()
+    else {
+        panic!("no tunnel state");
+    };
+    assert!(row.origins_listening(HOST, now));
+    assert!(!row.origin_ready(HOST, intent, now));
+
+    let listening = refresh(&mut name.published, Some(Listening));
+    assert!(listening.tunnel.unwrap().connect);
+    let Some(Record::TunnelState(row)) = name.published.tx.get(&RecordKey::TunnelState).unwrap()
+    else {
+        panic!("no tunnel state");
+    };
+    assert!(row.origin_ready(HOST, intent, now));
 
     assert_eq!(
         propose(
@@ -703,7 +724,7 @@ fn tunnel_origin_uses_the_same_healthy_replica_grants_and_withdrawal() {
         ),
         Applied::Empty
     );
-    let projection = refresh(&mut name.published);
+    let projection = refresh(&mut name.published, Some(NoReadyReplica));
     assert!(projection
         .tunnel
         .as_ref()
