@@ -6242,7 +6242,9 @@ fn an_offered_admission_picks_only_what_a_node_offers() {
         CONTROL_ACTOR,
         QueryKind::NodeEphemerals { node },
     ) {
-        Ok(View::NodeEphemerals(found)) => found.iter().map(|value| value.id).collect::<Vec<_>>(),
+        Ok(View::NodeEphemerals { leases: found, .. }) => {
+            found.iter().map(|value| value.id).collect::<Vec<_>>()
+        }
         other => panic!("expected requests: {other:?}"),
     };
     assert_eq!(on_node(&tx, HOST), [second]);

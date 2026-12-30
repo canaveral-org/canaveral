@@ -635,7 +635,10 @@ pub enum View {
     EphemeralAdmission(Option<crate::EphemeralAdmission>),
     EphemeralExpiry(EphemeralExpiryPage),
     EphemeralChoices(Vec<crate::EphemeralChoice>),
-    NodeEphemerals(Vec<crate::EphemeralRequest>),
+    NodeEphemerals {
+        at: Timestamp,
+        leases: Vec<crate::EphemeralRequest>,
+    },
     Placement(crate::PlacementExplanation),
     WorkQueue(Box<canaveral_domain_cluster::WorkQueue>),
     ProjectPriority(Box<canaveral_domain_cluster::ProjectPriorityView>),

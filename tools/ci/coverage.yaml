@@ -20573,6 +20573,19 @@ coverage:
       - job: core/microvm-native
         tests: [durable::microvm_host::a_worker_runs_queued_microvms_and_leaves_nothing_behind, durable::microvm_host::a_worker_ends_what_it_can_never_start_and_stops_after_a_new_join]
   - capabilities:
+      - feature:ephemeral-polling-with-several-controls
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::control::renewal_replication_tests::sandbox_polls::a_sandbox_worker_with_a_follower_first_offers_to_every_control
+          - canaverald-bin::node_enrolment::control::renewal_replication_tests::sandbox_polls::a_healthy_follower_cannot_schedule_sandboxes
+          - canaverald-bin::node_enrolment::microvm::tests::a_report_waits_for_the_leaders_previous_poll
+          - canaverald-bin::node_enrolment::microvm::tests::a_hung_controls_queued_report_uses_one_turn_deadline
+          - canaverald-bin::node_enrolment::microvm::tests::a_hung_control_does_not_block_a_plain_report_to_an_older_leader
+          - canaverald-bin::node_enrolment::simulators::tests::simulator_lines_follow_voters_across_address_failure_and_removal
+      - job: core/microvm-native
+        tests: [durable::microvm_host::a_person_runs_one_command_in_a_microvm]
+  - capabilities:
       - cli:environment run
       - trait:TargetConnector.reaches
       - feature:linux-microvm-run-one-command
