@@ -196,6 +196,71 @@ async fn renewal_witnesses_survive_removing_or_replacing_a_dead_voter() {
     }
 }
 
+#[tokio::test]
+async fn a_slow_renewal_witness_does_not_block_writes_during_demotion() {
+    // The change needs both of the voters that stay, so a slow witness on
+    // either one can delay finalization. Their ordinary Raft writes can
+    // still make progress while that witness is parked.
+    for slow in [0, 1] {
+        let group = Group::start_group(9616 + slow as u64, 3, GateMode::Test, true).await;
+        automatic(&group);
+        let leader = group.node(0);
+        assert!(ready(leader).await.unwrap());
+        let stable = leader.view().await.unwrap().committed.revision.unwrap();
+        let target = group.ids(&[0, 1]);
+        let intent = MembershipIntent {
+            operation_id: Uuid::from_u128(55_924),
+            expected_revision: stable,
+            change: MembershipChange::Transition {
+                voters: target.clone(),
+                departing: [(group.id(2), DepartingVoter::RetainLearner { keep_ca: true })].into(),
+            },
+        };
+        leader.prepare_membership(intent.clone()).await.unwrap();
+        let Err(MembershipError::CheckpointRequired(_)) =
+            leader.apply_membership(intent.operation_id, stable).await
+        else {
+            panic!("the joint configuration must commit before it can be finalized");
+        };
+        let joint = leader.view().await.unwrap().committed.revision.unwrap();
+        group.applied(1, joint.index).await;
+
+        let pause = Pause::default();
+        let lane = group.node(slow).replication.as_ref().unwrap();
+        *lane.pause_renewal_witness.lock().unwrap() = Some(pause.clone());
+        let mut finalizing = Box::pin(apply_test_membership(leader, intent.operation_id, joint));
+        let parked = tokio::select! {
+            entered = tokio::time::timeout(TEST_TIMEOUT, pause.entered.notified()) => entered.is_ok(),
+            outcome = &mut finalizing => {
+                pause.resume.notify_one();
+                panic!("finalization did not wait for voter {slow}'s witness: {outcome:?}");
+            }
+        };
+        if !parked {
+            pause.resume.notify_one();
+            panic!("finalization never reached voter {slow}'s witness write");
+        }
+        let started = tokio::time::Instant::now();
+        let result = tokio::time::timeout(Duration::from_secs(1), leader.propose(edit(1))).await;
+        pause.resume.notify_one();
+        eprintln!(
+            "ordinary write while voter {slow}'s witness was paused: {:?}",
+            started.elapsed()
+        );
+        assert!(
+            matches!(
+                result,
+                Ok(Ok(Outcome::V1(canaveral_domain::Applied::Resource(_))))
+            ),
+            "voter {slow}'s witness delayed an ordinary write: {result:?}"
+        );
+        finalizing.await.unwrap();
+        group.await_configuration(0, &target).await;
+        assert!(ready(leader).await.unwrap());
+        group.close().await;
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn renewal_replaces_an_unreadable_witness_while_its_leader_is_live() {
     let group = Group::start_group(9615, 2, GateMode::Test, true).await;

@@ -399,6 +399,9 @@ impl Replication {
         if !self.options.gate.ordinary_renewal_enabled() || from != authority.leader {
             return Ok(false);
         }
+        // The atomic file replacement and fsync can wait for disk I/O. Use
+        // a separate lock so local proposals and Raft appends can proceed.
+        let witness = self.database.lock_renewal_witness().await;
         let local = self.local;
         let term = authority.term;
         let revision = authority.membership;
@@ -420,19 +423,34 @@ impl Replication {
         if !eligible {
             return Ok(false);
         }
-        let db = self.database.clone();
-        self.database
+        let applied = self
+            .database
             .run(move |handle| {
                 let membership: Option<Membership> = raft_state(&handle.connection, MEMBERSHIP)?;
-                if membership.and_then(|m| m.log_id().map(Revision::from_log_id)) != Some(revision)
-                {
-                    return Ok(false);
-                }
-                remember(&db, local, revision).map_err(|_| StoreError::Unavailable)?;
-                Ok(true)
+                Ok(membership.and_then(|m| m.log_id().map(Revision::from_log_id)))
             })
             .await
-            .map_err(crate::raft::io_error)
+            .map_err(crate::raft::io_error)?;
+        if applied != Some(revision) {
+            return Ok(false);
+        }
+        // The witness is evidence for this applied revision. A later
+        // revision can apply during the write. The leader rechecks the
+        // term and membership after collecting acknowledgements.
+        let db = self.database.clone();
+        #[cfg(test)]
+        let pause = self.pause_renewal_witness.lock().unwrap().take();
+        tokio::task::spawn_blocking(move || {
+            let _witness = witness;
+            #[cfg(test)]
+            if let Some(pause) = pause {
+                pause.block();
+            }
+            remember(&db, local, revision)?;
+            Ok(true)
+        })
+        .await
+        .map_err(io::Error::other)?
     }
 }
 

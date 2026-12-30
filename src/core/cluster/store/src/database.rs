@@ -74,6 +74,7 @@ struct Connections {
     gate_fault: std::sync::atomic::AtomicBool,
     writer_holds: WriterHolds,
     renewal_clock: crate::replication::renewal::ClockHistory,
+    renewal_witness: Arc<tokio::sync::Mutex<()>>,
     renewal_commit_pending: std::sync::atomic::AtomicBool,
     loss_commit_pending: std::sync::atomic::AtomicBool,
     loss_prefix_held: tokio::sync::watch::Sender<bool>,
@@ -438,6 +439,7 @@ impl Database {
                 gate_fault: Default::default(),
                 writer_holds: WriterHolds::new(),
                 renewal_clock: Default::default(),
+                renewal_witness: Default::default(),
                 renewal_commit_pending: Default::default(),
                 loss_commit_pending: Default::default(),
                 loss_prefix_held: tokio::sync::watch::Sender::new(false),
@@ -546,8 +548,16 @@ impl Database {
         .map_err(|_| StoreError::Unavailable)?
     }
 
+    pub(crate) async fn lock_renewal_witness(&self) -> tokio::sync::OwnedMutexGuard<()> {
+        self.connections.renewal_witness.clone().lock_owned().await
+    }
+
     pub(crate) async fn close(self) -> StorageResult<()> {
+        let witness = self.lock_renewal_witness().await;
         tokio::task::spawn_blocking(move || {
+            // Keep exclusive ownership of the database until any witness
+            // write finishes, even if its caller gave up waiting.
+            let _witness = witness;
             let close = |slot: &Mutex<Option<Connection>>| {
                 slot.lock()
                     .unwrap_or_else(PoisonError::into_inner)

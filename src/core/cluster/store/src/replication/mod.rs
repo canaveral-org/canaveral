@@ -688,6 +688,8 @@ pub(crate) struct Replication {
     #[cfg(test)]
     pause_renewal_read: StateLock<Option<tests::Pause>>,
     #[cfg(test)]
+    pause_renewal_witness: StateLock<Option<tests::Pause>>,
+    #[cfg(test)]
     pause_loss_append_reply: StateLock<Option<tests::Pause>>,
     #[cfg(test)]
     pause_promise_reply: StateLock<Option<tests::Pause>>,
@@ -780,6 +782,8 @@ impl Replication {
             pause_leader_confirmation: StateLock::default(),
             #[cfg(test)]
             pause_renewal_read: StateLock::default(),
+            #[cfg(test)]
+            pause_renewal_witness: StateLock::default(),
             #[cfg(test)]
             pause_loss_append_reply: StateLock::default(),
             #[cfg(test)]
@@ -2117,8 +2121,7 @@ impl Replication {
     async fn renewal_mode(&self) -> io::Result<RenewalMode> {
         let database = self.database.clone();
         let gate = self.options.gate.clone();
-        let owner = self.local;
-        let (applied, draining_promises, activated) = self
+        let (applied, draining_promises) = self
             .database
             .run(move |handle| {
                 promises::refresh(&mut handle.connection, &database, gate.as_ref())?;
@@ -2129,11 +2132,22 @@ impl Replication {
                 Ok((
                     membership.and_then(|m| m.log_id().map(Revision::from_log_id)),
                     promises::activation_hold(&handle.connection)?.is_some(),
-                    activation::latest(&database, owner)?,
                 ))
             })
             .await
             .map_err(crate::raft::io_error)?;
+        let owner = self.local;
+        let database = self.database.clone();
+        // A rename alone is not a durable witness. Do not report it while
+        // remember_activation is still syncing the directory.
+        let witness = database.lock_renewal_witness().await;
+        let activated = tokio::task::spawn_blocking(move || {
+            let _witness = witness;
+            activation::latest(&database, owner)
+        })
+        .await
+        .map_err(io::Error::other)?
+        .map_err(crate::raft::io_error)?;
         Ok(RenewalMode {
             enabled: self.options.gate.ordinary_renewal_enabled(),
             strict: self.options.gate.requires_membership_seal(),

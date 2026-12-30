@@ -5798,6 +5798,13 @@ pub(super) struct Pause {
     resume: Arc<tokio::sync::Notify>,
 }
 
+impl Pause {
+    pub(super) fn block(self) {
+        self.entered.notify_one();
+        tokio::runtime::Handle::current().block_on(self.resume.notified());
+    }
+}
+
 pub(super) async fn pause(slot: &StateLock<Option<Pause>>) {
     let point = slot.lock().unwrap().take();
     if let Some(point) = point {

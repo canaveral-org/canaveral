@@ -374,6 +374,7 @@ coverage:
           - canaveral_store::replication::activation::tests::database_identity_accepts_a_remount_without_accepting_a_copy
           - canaveral_store::replication::tests::automatic_renewal::renewal_replaces_an_unreadable_witness_while_its_leader_is_live
           - canaveral_store::replication::tests::automatic_renewal::renewal_witnesses_survive_removing_or_replacing_a_dead_voter
+          - canaveral_store::replication::tests::automatic_renewal::a_slow_renewal_witness_does_not_block_writes_during_demotion
           - canaveral_store::replication::tests::loss_inventory::promises::restarted_voter_requires_a_seal_until_its_bound_hold_drains
   - capabilities:
       - feature:ordinary-renewal-on-by-default
