@@ -4993,9 +4993,9 @@ pub(super) mod tests {
         placement_case(PlacementCase::Registry);
     }
 
-    #[tokio::test]
-    async fn a_change_looks_up_its_images_while_every_copy_stays() {
-        remote_placement_fixture(PlacementCase::Change).await;
+    #[test]
+    fn a_change_looks_up_its_images_while_every_copy_stays() {
+        placement_case(PlacementCase::Change);
     }
 
     enum PlacementCase {
@@ -5443,19 +5443,16 @@ pub(super) mod tests {
                 .unwrap();
             }
             let planner = PlacementReconciler::new_at(controller, time);
-            let run = async {
+            let run: std::pin::Pin<Box<dyn std::future::Future<Output = ()>>> =
                 if matches!(case, PlacementCase::Change) {
-                    change_of_a_service_with_two_copies(
+                    Box::pin(change_of_a_service_with_two_copies(
                         &store, operator, planner, controller, object, spec, &images,
-                    )
-                    .await;
+                    ))
                 } else {
-                    registry_lookup_isolated_from_reconciliation(
+                    Box::pin(registry_lookup_isolated_from_reconciliation(
                         &store, operator, planner, controller, object, spec, &images,
-                    )
-                    .await;
-                }
-            };
+                    ))
+                };
             tokio::time::timeout(Duration::from_secs(30), run)
                 .await
                 .expect("registry lookup stalled unrelated reconciliation");

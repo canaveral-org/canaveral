@@ -585,8 +585,7 @@ impl PlacementReconciler {
                 slots.extend(0..item.replicas);
                 slots.extend(&item.standins);
                 if item.moving {
-                    self.move_service(store, replicated, signal, item.object)
-                        .await?;
+                    Box::pin(self.move_service(store, replicated, signal, item.object)).await?;
                 } else {
                     self.stale_moves.remove(&item.object.id);
                 }
