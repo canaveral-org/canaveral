@@ -527,7 +527,10 @@ mod tests {
     #[tokio::test]
     async fn a_request_whose_answer_was_lost_is_withdrawn() {
         let fake = FakeApi::new();
-        fake.reply("submitEphemeral", FakeResponse::problem(503, "unavailable"));
+        fake.reply(
+            "submitEphemeral",
+            FakeResponse::problem(503, "unavailable").header("retry-after", "60"),
+        );
         // The first read comes too early to find it.
         fake.reply("getEphemeral", FakeResponse::problem(404, "not_found"));
         reply(&fake, "getEphemeral", "waiting");
@@ -633,7 +636,10 @@ mod tests {
         let fake = FakeApi::new();
         reply(&fake, "submitEphemeral", "waiting");
         reply(&fake, "getEphemeral", "admitted");
-        fake.reply("getEphemeral", FakeResponse::problem(503, "unavailable"));
+        fake.reply(
+            "getEphemeral",
+            FakeResponse::problem(503, "unavailable").header("retry-after", "60"),
+        );
         reply(&fake, "getEphemeral", "preemption_notice");
         reply(&fake, "releaseEphemeral", "released");
         reply(&fake, "getEphemeral", "released");
@@ -658,7 +664,10 @@ mod tests {
         reply(&fake, "submitEphemeral", "waiting");
         reply(&fake, "getEphemeral", "admitted");
         // The second one comes before control could be asked.
-        fake.reply("getEphemeral", FakeResponse::problem(503, "unavailable"));
+        fake.reply(
+            "getEphemeral",
+            FakeResponse::problem(503, "unavailable").header("retry-after", "60"),
+        );
         reply(&fake, "getEphemeral", "admitted");
         reply(&fake, "releaseEphemeral", "released");
         reply(&fake, "getEphemeral", "destroyed");

@@ -706,6 +706,28 @@ Stack shop: 3 to create, 0 to change, 0 to remove, 0 unchanged.
         assert!(!failure.contains("--operation-id"), "{failure}");
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn stack_apply_replays_a_store_refusal_with_the_same_operation() {
+        let fake = FakeApi::new();
+        project(&fake, vec![]);
+        fake.reply("createService", FakeResponse::problem(503, "unavailable"));
+        fake.reply(
+            "createService",
+            FakeResponse::new(201, json!({"version": 1})),
+        );
+        fake.reply("createRoute", FakeResponse::new(201, json!({"version": 1})));
+        run(&fake, &["apply", "--yes"]).await.unwrap();
+        let requests = fake.requests();
+        let service = requests
+            .iter()
+            .filter(|request| request.operation == "createService")
+            .collect::<Vec<_>>();
+        assert_eq!(service.len(), 2);
+        assert!(service[0].operation_id.is_some());
+        assert_eq!(service[0], service[1]);
+        assert_eq!(requests.last().unwrap().operation, "createRoute");
+    }
+
     #[tokio::test]
     async fn nothing_that_runs_is_removed_or_stopped_unasked() {
         let owner = json!({"kind": "stack", "id": stack_id(PROJECT, "shop")});

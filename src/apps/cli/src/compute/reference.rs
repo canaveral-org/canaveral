@@ -264,7 +264,10 @@ mod tests {
             fake.reply("listServices", page(&[service(4, "web", "desired")], None));
             match cut {
                 true => fake.disconnect(operation),
-                false => fake.reply(operation, FakeResponse::problem(503, "unavailable")),
+                false => fake.reply(
+                    operation,
+                    FakeResponse::problem(503, "unavailable").header("retry-after", "60"),
+                ),
             }
             let failure = change.run(&api, scope, scope, Kind::Service).await;
             let failure = failure.unwrap_err();
@@ -289,7 +292,10 @@ mod tests {
 
         // By ID it goes to that resource with the operation ID.
         for (operation, change) in changes(&web.to_string()) {
-            fake.reply(operation, FakeResponse::problem(503, "unavailable"));
+            fake.reply(
+                operation,
+                FakeResponse::problem(503, "unavailable").header("retry-after", "60"),
+            );
             let failure = change.run(&api, scope, scope, Kind::Service).await;
             let failure = failure.unwrap_err();
             assert!(failure.json().get("resourceId").is_none(), "{operation}");
@@ -339,7 +345,10 @@ mod tests {
             fake.reply("listServices", page(&[service(4, "web", "deleting")], None));
             match cut {
                 true => fake.disconnect("createService"),
-                false => fake.reply("createService", FakeResponse::problem(503, "unavailable")),
+                false => fake.reply(
+                    "createService",
+                    FakeResponse::problem(503, "unavailable").header("retry-after", "60"),
+                ),
             }
             let failure = create(&api).await;
             assert_eq!(failure.exit_code(), 8);
@@ -372,7 +381,10 @@ mod tests {
             fake.reply("getService", FakeResponse::new(200, read.clone()));
             match cut {
                 true => fake.disconnect("deleteService"),
-                false => fake.reply("deleteService", FakeResponse::problem(503, "unavailable")),
+                false => fake.reply(
+                    "deleteService",
+                    FakeResponse::problem(503, "unavailable").header("retry-after", "60"),
+                ),
             }
             let failure = delete().run(&api, id, id, Kind::Service).await.unwrap_err();
             assert_eq!(failure.json()["version"], 6);

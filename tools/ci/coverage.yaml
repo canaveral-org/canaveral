@@ -13220,6 +13220,15 @@ coverage:
       - job: core/foundation
         tests:
           - canaveral-bin::cli::outcome_tests::a_mutation_answered_with_a_server_error_has_an_unknown_outcome
+  - capabilities:
+      - feature:cli-retries-short-store-outages
+    checks:
+      - job: core/foundation
+        tests:
+          - canaveral-bin::cli::outcome_tests::a_short_store_outage_retries_the_exact_write_and_read
+          - canaveral-bin::cli::outcome_tests::a_store_retry_stops_at_a_refusal_and_keeps_the_unknown_outcome
+          - canaveral-bin::cli::outcome_tests::a_hung_store_retry_does_not_extend_the_retry_budget
+          - canaveral-bin::cli::stack::tests::stack_apply_replays_a_store_refusal_with_the_same_operation
   # The CLI keeps a sign-in per installation in the SDK's profiles.
   - capabilities:
       - feature:cli-profiles

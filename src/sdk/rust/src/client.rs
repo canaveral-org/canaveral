@@ -151,6 +151,7 @@ pub(crate) struct Shared {
 pub struct CanaveralClient {
     pub(crate) shared: Arc<Shared>,
     pub(crate) credentials: Credentials,
+    pub(crate) store_retry_window: Duration,
 }
 
 impl fmt::Debug for CanaveralClient {
@@ -189,6 +190,7 @@ impl CanaveralClient {
                 mutation_retries: options.mutation_retries,
             }),
             credentials: options.credentials,
+            store_retry_window: Duration::ZERO,
         }
     }
 
@@ -201,7 +203,16 @@ impl CanaveralClient {
         Self {
             shared: Arc::clone(&self.shared),
             credentials,
+            store_retry_window: self.store_retry_window,
         }
+    }
+
+    /// Retry reads and replayable, operation-ID mutations after a 503
+    /// `unavailable`. The window begins after the first failed call, with
+    /// the first call's normal retry options. Defaults to zero.
+    pub fn with_store_retry_window(mut self, window: Duration) -> Self {
+        self.store_retry_window = window;
+        self
     }
 
     /// Open a WebSocket on a GET route.
@@ -490,12 +501,9 @@ impl<R> Call<R> {
     /// Send the call.
     pub async fn send(self) -> Result<ApiResponse<R>, Error> {
         let call = self.untyped();
-        let response = if call.identity == Identity::Read {
-            mutation::read(&call).await
-        } else {
-            mutation::send(&call).await
-        };
-        response.map(ApiResponse::typed)
+        mutation::execute(&call, call.identity == Identity::Read)
+            .await
+            .map(ApiResponse::typed)
     }
 }
 

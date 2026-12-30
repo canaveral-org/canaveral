@@ -203,7 +203,10 @@ mod tests {
         // The version before it is ready, which is not what was asked. A
         // control that restarts on the way does not end the wait.
         answer(service(1, true, false));
-        fake.reply("getService", FakeResponse::problem(503, "unavailable"));
+        fake.reply(
+            "getService",
+            FakeResponse::problem(503, "unavailable").header("retry-after", "60"),
+        );
         fake.disconnect("getService");
         answer(service(2, false, false));
         answer(service(2, true, false));

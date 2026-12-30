@@ -1107,11 +1107,11 @@ impl From<Error> for Failure {
         }
         if let Error::UncertainMutation(uncertain) = &error {
             let lost = uncertain.reason == UncertainReason::Transport
-                && !nothing_listens(&uncertain.cause);
+                && (uncertain.api_error.is_some() || !nothing_listens(&uncertain.cause));
             if lost
                 || matches!(
                     uncertain.reason,
-                    UncertainReason::Server | UncertainReason::Timeout
+                    UncertainReason::Server | UncertainReason::Timeout | UncertainReason::Refused
                 )
             {
                 return Self::Uncertain {
@@ -1164,6 +1164,8 @@ fn connect(
     adjust(&mut options);
     Ok(CanaveralClient::new(options)?)
 }
+
+const STORE_RETRY_WINDOW: std::time::Duration = std::time::Duration::from_secs(15);
 
 #[derive(Clone)]
 struct Api {
@@ -1234,11 +1236,11 @@ impl Api {
         ca_cert: Option<&Path>,
         saved: Option<Vec<u8>>,
     ) -> Result<Self, Failure> {
-        // The person who runs a command decides whether to repeat it.
         let client = connect(url, ca_cert, saved, |options| {
             options.read_retries = 0;
             options.mutation_retries = 0;
-        })?;
+        })?
+        .with_store_retry_window(STORE_RETRY_WINDOW);
         Ok(Self {
             client,
             store,
@@ -1755,7 +1757,9 @@ fn fake_api(fake: &canaveral_sdk::testing::FakeApi, directory: &Path) -> Api {
     options.read_retries = 0;
     options.mutation_retries = 0;
     let api = Api {
-        client: fake.client_with(options),
+        client: fake
+            .client_with(options)
+            .with_store_retry_window(STORE_RETRY_WINDOW),
         store: SessionStore::new(directory.join("session.json")),
         operation_id: None,
         context: None,
@@ -1772,6 +1776,104 @@ fn fake_api(fake: &canaveral_sdk::testing::FakeApi, directory: &Path) -> Api {
 mod outcome_tests {
     use super::*;
     use canaveral_sdk::testing::{FakeApi, FakeResponse};
+
+    #[tokio::test(start_paused = true)]
+    async fn a_short_store_outage_retries_the_exact_write_and_read() {
+        let fake = FakeApi::new();
+        let directory = tempfile::tempdir().unwrap();
+        let api = fake_api(&fake, directory.path());
+        let operation = "editOrganisation";
+        for _ in 0..2 {
+            fake.reply(operation, FakeResponse::problem(503, "unavailable"));
+        }
+        let edited = json!({"name": "New name"});
+        fake.reply(operation, FakeResponse::new(200, edited.clone()));
+        let result = api
+            .send(
+                api.client
+                    .edit_organisation(Uuid::new_v4(), 8, Body::raw(edited.clone())),
+            )
+            .await
+            .unwrap();
+        assert_eq!(result, edited);
+        let requests = fake.requests();
+        assert_eq!(requests.len(), 3);
+        assert!(requests[0].operation_id.is_some());
+        assert_eq!(requests[0].expected_version, Some(8));
+        assert!(requests.iter().all(|request| request == &requests[0]));
+
+        fake.reply("getMe", FakeResponse::problem(503, "unavailable"));
+        let me = json!({"account": {"id": Uuid::new_v4()}});
+        fake.reply("getMe", FakeResponse::new(200, me.clone()));
+        assert_eq!(api.send(api.client.get_me()).await.unwrap(), me);
+        let requests = fake.requests();
+        assert_eq!(requests.len(), 5);
+        assert_eq!(requests[3], requests[4]);
+        assert_eq!(requests[3].operation_id, None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_store_retry_stops_at_a_refusal_and_keeps_the_unknown_outcome() {
+        let fake = FakeApi::new();
+        let directory = tempfile::tempdir().unwrap();
+        let api = fake_api(&fake, directory.path());
+        let create = || {
+            api.send(
+                api.client
+                    .create_organisation(Uuid::new_v4(), Body::raw(json!({}))),
+            )
+        };
+        fake.reply(
+            "createOrganisation",
+            FakeResponse::problem(503, "unavailable"),
+        );
+        fake.reply(
+            "createOrganisation",
+            FakeResponse::problem(403, "permission_denied"),
+        );
+        let problem = create().await.unwrap_err().json();
+        let requests = fake.requests();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0], requests[1]);
+        assert_eq!(problem["code"], "outcome_unknown");
+        assert_eq!(problem["operationId"], json!(requests[0].operation_id));
+        assert_eq!(problem["apiCode"], "permission_denied");
+
+        fake.reply(
+            "createOrganisation",
+            FakeResponse::problem(403, "permission_denied"),
+        );
+        let problem = create().await.unwrap_err().json();
+        assert_eq!(fake.requests().len(), 3);
+        assert_eq!(problem["code"], "permission_denied");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_hung_store_retry_does_not_extend_the_retry_budget() {
+        let fake = FakeApi::new();
+        let directory = tempfile::tempdir().unwrap();
+        let api = fake_api(&fake, directory.path());
+        fake.reply(
+            "createOrganisation",
+            FakeResponse::problem(503, "unavailable"),
+        );
+        fake.hang("createOrganisation");
+        let started = tokio::time::Instant::now();
+        let problem = api
+            .send(
+                api.client
+                    .create_organisation(Uuid::new_v4(), Body::raw(json!({}))),
+            )
+            .await
+            .unwrap_err()
+            .json();
+        assert_eq!(started.elapsed(), std::time::Duration::from_secs(15));
+        let requests = fake.requests();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0], requests[1]);
+        assert_eq!(problem["code"], "outcome_unknown");
+        assert_eq!(problem["operationId"], json!(requests[0].operation_id));
+    }
 
     #[test]
     fn shared_options_never_replace_the_help_of_a_command() {
@@ -1833,7 +1935,7 @@ mod outcome_tests {
 
         fake.reply(
             "createOrganisation",
-            FakeResponse::problem(503, "unavailable"),
+            FakeResponse::problem(503, "unavailable").header("retry-after", "60"),
         );
         let failure = create().await.unwrap_err();
         let id = fake.requests()[0].operation_id.unwrap();
@@ -1873,7 +1975,10 @@ mod outcome_tests {
             (failure.exit_code(), failure.json()["code"].clone()),
             (5, json!("already_exists"))
         );
-        fake.reply("getMe", FakeResponse::problem(503, "unavailable"));
+        fake.reply(
+            "getMe",
+            FakeResponse::problem(503, "unavailable").header("retry-after", "60"),
+        );
         let failure = api.send(api.client.get_me()).await.unwrap_err();
         assert_eq!(
             (failure.exit_code(), failure.json()["code"].clone()),
@@ -1961,7 +2066,7 @@ mod run_tests {
         fake.reply("getEphemeral", state("waiting"));
         fake.reply(
             "explainEphemeral",
-            FakeResponse::problem(503, "unavailable"),
+            FakeResponse::problem(503, "unavailable").header("retry-after", "60"),
         );
         fake.reply("getEphemeral", state("waiting"));
         fake.reply("cancelEphemeral", state("cancelled"));
