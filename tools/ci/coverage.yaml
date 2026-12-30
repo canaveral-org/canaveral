@@ -1287,6 +1287,7 @@ coverage:
           - "lab::HTTPS host loss requires four visits per second to each survivor and automatic fallback"
           - "lab::the summary names the groups that were not selected"
           - "lab::the first reservation of a service comes from any control node, after the loss"
+          - "lab::service names pass only with every copy, no leaked question and no public answer without internet"
       - job: core/lab-macos
         tests:
           - "lab::disk inspection separates matches, read errors and a vanished file"
@@ -1312,6 +1313,7 @@ coverage:
           - "lab::HTTPS host loss requires four visits per second to each survivor and automatic fallback"
           - "lab::the summary names the groups that were not selected"
           - "lab::the first reservation of a service comes from any control node, after the loss"
+          - "lab::service names pass only with every copy, no leaked question and no public answer without internet"
 
   - capabilities:
       - feature:lab_installed_stack_releases

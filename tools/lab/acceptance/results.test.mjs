@@ -79,8 +79,8 @@ esac
 
 test('three-node inventory marks every check not run and supports individual groups', () => {
   const results = unrun('all', 'no guests');
-  const counts = {A: 9, B: 3, C: 7, D: 5, E: 9, F: 3, G: 5, H: 9, I: 4, J: 3, K: 8, L: 11, M: 4};
-  assert.equal(results.length, 80);
+  const counts = {A: 9, B: 3, C: 7, D: 7, E: 9, F: 3, G: 5, H: 9, I: 4, J: 3, K: 8, L: 11, M: 4};
+  assert.equal(results.length, 82);
   assert.equal(new Set(results.map(({group, check}) => `${group}:${check}`)).size, results.length);
   for (const [group, count] of Object.entries(counts)) {
     const selected = unrun(group, 'no guests');
@@ -879,6 +879,53 @@ test('Group L accepts the CLI not-found response to the second default rollback'
   assert.equal(expected.status, 0, expected.stderr);
   assert.match(expected.stdout, /second_rollback_exit=4 refusal=not_found history_unchanged=1 v1_still_serving=1/);
   assert.equal(run(5).status, 1);
+});
+
+test('service names pass only with every copy, no leaked question and no public answer without internet', t => {
+  const tmp = mkdtempSync(join(tmpdir(), 'cvl-names-'));
+  t.after(() => rmSync(tmp, {recursive: true, force: true}));
+  writeFileSync(join(tmp, 'nodes.tsv'), '192.0.2.4\tn1\n192.0.2.5\tn2\n');
+  writeFileSync(join(tmp, 'ssh'), '#!/usr/bin/env bash\ncat >/dev/null\ncase $1 in *.4) printf "10.128.0.2\\n10.128.0.3\\n" ;; *) echo 10.128.1.2 ;; esac\n', {mode: 0o700});
+  // Answers in the words of the BusyBox in the probe image.
+  writeFileSync(join(tmp, 'curl'), `#!/usr/bin/env bash
+url=\${!#} name=\${!#}
+name=\${name##*\\?}
+case "$url" in *reach\\?*) jq -er --arg name "$name" '.[$name]' <<<"$ANSWERS"; exit ;; esac
+printf 'Server:\\t\\t10.128.0.1\\nAddress:\\t10.128.0.1:53\\n\\n'
+answer=$(jq -er --arg name "$name" '.[$name]' <<<"$ANSWERS")
+case "$answer" in
+  [A-Z]*) printf "** server can't find %s: %s\\n\\n" "$name" "$answer" ;;
+  *) printf 'Non-authoritative answer:\\n'; for address in $answer; do printf 'Name:\\t%s\\nAddress: %s\\n' "$name" "$address"; done ;;
+esac
+`, {mode: 0o700});
+  const all = '10.128.1.2 10.128.0.3 10.128.0.2';
+  const inside = {named: all, 'named.cvl': all, 'named.lab.cvl': all, 'missing.cvl': 'SERVFAIL',
+    'named.another-project.cvl': 'NXDOMAIN', 'internal-name': 'reachable'};
+  const answers = {
+    opted: {...inside, 'nas.local': 'NXDOMAIN', 'one.one.one.one': '1.1.1.1 1.0.0.1', 'dns.google': '8.8.8.8 8.8.4.4',
+      'public-name': 'reachable'},
+    default: {...inside, 'nas.local': 'REFUSED', 'one.one.one.one': 'REFUSED', 'dns.google': 'REFUSED', 'public-name': 'closed'},
+  };
+  const placed = ['n1', 'n1', 'n2'].map(nodeId => ({remotePlacement: {state: 'placed', nodeId}}));
+  const names = (service, changed = {}, replicaSteps = placed) => spawnSync('bash', ['-uc',
+    `set -o pipefail; source "$1"; cli() { printf '%s' "$SHOWN"; }; wait_for() { shift; "$@"; }; project_name=lab; names "$2"`,
+    'bash', fileURLToPath(new URL('./group-D.sh', import.meta.url)), service], {encoding: 'utf8', env: {...process.env,
+    PATH: `${tmp}:${process.env.PATH}`, CVL_SSH: join(tmp, 'ssh'), CVL_TEST_TMP: tmp,
+    SHOWN: JSON.stringify({id: 'service', replicaSteps}), ANSWERS: JSON.stringify({...answers[service], ...changed})}});
+  for (const service of ['opted', 'default']) {
+    const passed = names(service);
+    assert.equal(passed.status, 0, passed.stdout + passed.stderr);
+    assert.match(passed.stdout, /machines=2 named=10\.128\.0\.2,10\.128\.0\.3,10\.128\.1\.2 /);
+    // A public resolver got the question.
+    assert.equal(names(service, {'missing.cvl': 'NXDOMAIN'}).status, 1);
+    // The copy on the other machine is missing.
+    assert.equal(names(service, {named: '10.128.0.2 10.128.0.3'}).status, 1);
+    assert.equal(names(service, {'internal-name': 'closed'}).status, 1);
+  }
+  assert.equal(names('opted', {'one.one.one.one': 'SERVFAIL'}).status, 1);
+  assert.equal(names('default', {'dns.google': '8.8.8.8 8.8.4.4'}).status, 1);
+  assert.equal(names('default', {'public-name': 'reachable'}).status, 1);
+  assert.equal(names('opted', {}, placed.slice(0, 2)).status, 1, 'copies on one machine prove too little');
 });
 
 test('HTTPS host loss requires four visits per second to each survivor and automatic fallback', async () => {

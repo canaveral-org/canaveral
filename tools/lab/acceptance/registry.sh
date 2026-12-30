@@ -23,6 +23,8 @@ printf 'Content-Type: text/plain\r\n\r\n'
 case "$QUERY_STRING" in
   internet) address=1.1.1.1; port=443 ;;
   fixture) address=192.31.196.1; port=5000 ;;
+  internal-name) address=named.cvl; port=8080 ;;
+  public-name) address=one.one.one.one; port=443 ;;
   node1|node2|node3|node4|node5|node6) address="172.30.57.1${QUERY_STRING#node}"; port=22 ;;
   *) exit 1 ;;
 esac
@@ -36,6 +38,13 @@ elif connects "$address" "$port"; then
 else
   printf 'closed\n'
 fi
+CGI
+# What the resolver of this container says about a name.
+cat >"$world/root/www/cgi-bin/lookup" <<'CGI'
+#!/bin/sh
+printf 'Content-Type: text/plain\r\n\r\n'
+case "$QUERY_STRING" in ''|-*|*[!a-z0-9.-]*) exit 1 ;; esac
+/bin/busybox nslookup -type=a "$QUERY_STRING" 2>&1
 CGI
 if [[ ${CVL_CHOICE:-} == L ]]; then
   cat >"$world/root/www/cgi-bin/version" <<'CGI'
