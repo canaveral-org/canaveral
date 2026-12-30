@@ -11,11 +11,11 @@ use std::sync::{Arc, Mutex};
 use tokio::{net::TcpListener, task::JoinHandle};
 use transport::Client;
 
-const ACCOUNT: &str = "11111111111111111111111111111111";
-const ZONE: &str = "22222222222222222222222222222222";
+pub(crate) const ACCOUNT: &str = "11111111111111111111111111111111";
+pub(crate) const ZONE: &str = "22222222222222222222222222222222";
 const RECORD: &str = "33333333333333333333333333333333";
 const HOST: &str = "app.example.com";
-const KEY: &str = "fixture-provider-key";
+pub(crate) const KEY: &str = "fixture-provider-key";
 const TOKEN: &str = "fixture-connector-token";
 
 #[derive(Default)]
@@ -36,14 +36,15 @@ struct StandIn {
     calls: Vec<String>,
 }
 
-struct Fixture {
+pub(crate) struct Fixture {
     state: Arc<Mutex<StandIn>>,
     provider: Cloudflare,
     server: JoinHandle<()>,
+    base: String,
 }
 
 impl Fixture {
-    async fn up() -> Self {
+    pub(crate) async fn up() -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}/client/v4", listener.local_addr().unwrap());
         let state = Arc::new(Mutex::new(StandIn::default()));
@@ -55,12 +56,34 @@ impl Fixture {
             state,
             server,
             provider: Cloudflare {
-                api: Client::fixture(base, Zeroizing::new(KEY.into())),
+                api: Client::fixture(base.clone(), Zeroizing::new(KEY.into())),
                 account: ACCOUNT.into(),
                 zone: ZONE.into(),
                 key_kind: KeyKind::Account,
             },
+            base,
         }
+    }
+
+    pub(crate) fn client(
+        &self,
+        account: &canaveral_domain::tunnel::TunnelAccount,
+        key: Zeroizing<String>,
+    ) -> Result<Cloudflare, Error> {
+        Ok(Cloudflare {
+            api: Client::fixture(self.base.clone(), key),
+            account: account.account_id.clone(),
+            zone: account.zone_id.clone(),
+            key_kind: KeyKind::Account,
+        })
+    }
+
+    pub(crate) fn names_at_provider(&self) -> (Value, Value) {
+        let state = self.state.lock().unwrap();
+        (
+            state.routes.clone().unwrap_or_default(),
+            state.record.clone().unwrap_or_default(),
+        )
     }
 
     fn change(&self, f: impl FnOnce(&mut StandIn)) {

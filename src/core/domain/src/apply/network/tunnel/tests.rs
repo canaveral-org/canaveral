@@ -29,6 +29,7 @@ fn key() -> WrappedHostnameKey {
 fn stored(seed: u64) -> MemoryTransaction {
     let mut tx = MemoryTransaction::default();
     let mut plan = Plan::new(Applied::Empty);
+    organisation(&mut tx, OrganisationState::Active);
     hostname::create_tunnel(&tx, &mut plan, ROUTE, 1, NAME.into(), seed)
         .ok()
         .unwrap();
@@ -77,6 +78,24 @@ fn stored(seed: u64) -> MemoryTransaction {
     .unwrap();
     write(&mut tx, plan);
     tx
+}
+
+fn organisation(tx: &mut MemoryTransaction, state: OrganisationState) {
+    let id = PROJECT.organisation_id;
+    tx.put(
+        RecordKey::Subject(Subject::Object(obj(Collection::Organisations, id))),
+        Record::Resource(Resource::Organisation(Organisation {
+            id,
+            name: "Fixture organisation".into(),
+            state,
+            created_at: 1,
+            version: 1,
+            member_count: 1,
+            project_count: 1,
+            owner_setup: OwnerSetup::Complete,
+        })),
+    )
+    .unwrap();
 }
 
 fn write(tx: &mut MemoryTransaction, plan: Plan) {
@@ -537,4 +556,66 @@ fn a_removed_token_holder_schedules_rotation() {
     let row = state(&tx).unwrap();
     assert!(row.rotate_token);
     assert_eq!(row.next_effect(100), Some(TunnelEffect::RotateToken));
+}
+
+#[test]
+fn an_inactive_organisation_releases_the_connector_from_serving_its_names() {
+    let mut tx = stored(41);
+    let mut row = state(&tx).unwrap();
+    let node = NodeActor {
+        node_id: FIRST,
+        incarnation: 1,
+    };
+    row.connectors.push(TunnelConnector {
+        node,
+        until: 150,
+        ready: true,
+        stopping: false,
+    });
+    assert!(serves(&row, ROUTE, node, 100));
+    tx.put(RecordKey::TunnelState, Record::TunnelState(Box::new(row)))
+        .unwrap();
+    organisation(&mut tx, OrganisationState::Disabled);
+    maintain(&mut tx, 101).unwrap();
+    let row = state(&tx).unwrap();
+    assert_eq!(row.publications[0].withdrawing_since, Some(101));
+    assert!(!serves(&row, ROUTE, node, 101));
+    assert!(row.desired_routes().is_empty());
+}
+
+#[test]
+fn a_dns_conflict_drops_only_that_origin_and_retries_slowly() {
+    let tx = stored(41);
+    let mut row = state(&tx).unwrap();
+    let handle = row.tunnel.as_mut().unwrap();
+    handle.id = Some(TUNNEL.into());
+    handle.token = Some(key());
+    row.effect = Some(TunnelEffect::EnsureDns {
+        publication: INTENT,
+    });
+    complete(
+        &tx,
+        &mut row,
+        &mut Plan::new(Applied::Empty),
+        100,
+        130,
+        &TunnelEffectResult::Failed {
+            reason: TunnelWait::DnsOccupied,
+            retry_at: 101,
+        },
+    )
+    .ok()
+    .unwrap();
+    assert_eq!(
+        route_status(&row, &row.publications[0], 102).reason,
+        TunnelWait::DnsOccupied
+    );
+    assert!(row.desired_routes().is_empty());
+    assert_eq!(row.next_effect(159), None);
+    assert_eq!(
+        row.next_effect(160),
+        Some(TunnelEffect::EnsureDns {
+            publication: INTENT
+        })
+    );
 }

@@ -82,6 +82,13 @@ pub struct TunnelDirectory {
 }
 
 impl TunnelDirectory {
+    #[cfg(test)]
+    pub(crate) fn fixture(path: PathBuf) -> io::Result<Self> {
+        fs::set_permissions(&path, fs::Permissions::from_mode(DIRECTORY_MODE))?;
+        let gid = fs::metadata(&path)?.gid();
+        Self::open_at(path, rustix::process::geteuid().as_raw(), gid)
+    }
+
     /// The installer grants the dedicated connector group traversal and owns
     /// the parent directories. The ingress daemon alone creates sockets here.
     #[cfg(target_os = "linux")]

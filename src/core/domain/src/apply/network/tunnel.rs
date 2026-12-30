@@ -1073,7 +1073,32 @@ pub(super) fn maintain(tx: &mut impl Transaction, now: Timestamp) -> StorageResu
     if let Some(error) = delegation_error {
         return Err(error);
     }
-    if changed {
+    let mut withdrawn = false;
+    for publication in &mut row.publications {
+        let project = publication
+            .route
+            .collection
+            .project()
+            .ok_or(StoreError::Corrupt)?;
+        if publication.withdrawing_since.is_none()
+            && !ports::organisation_active(tx, project.organisation_id)?
+        {
+            publication.withdrawing_since = Some(now);
+            publication.retry_at = 0;
+            withdrawn = true;
+        }
+    }
+    if withdrawn {
+        let mut plan = Plan::new(Applied::Empty);
+        sync_claims(tx, &mut plan, &row, now).map_err(|error| match error {
+            Failure::Store(error) => error,
+            Failure::Rejected(_) => StoreError::Corrupt,
+        })?;
+        for (key, value) in plan.writes {
+            tx.put(key, value)?;
+        }
+    }
+    if changed || withdrawn {
         row.revision = row.revision.checked_add(1).ok_or(StoreError::Corrupt)?;
         tx.put(
             RecordKey::TunnelState,

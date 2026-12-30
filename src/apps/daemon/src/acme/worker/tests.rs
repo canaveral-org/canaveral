@@ -20,6 +20,9 @@ use std::sync::{
     Arc, Mutex,
 };
 
+#[path = "tunnel_integration.rs"]
+mod tunnel_integration;
+
 const AT: Timestamp = 100;
 const TEST_SEED: u64 = 241;
 
@@ -193,6 +196,7 @@ struct Fixture {
     route: Object,
     generation: u64,
     node: NodeActor,
+    operator: Actor,
     owner: Actor,
     dns: Dns,
     wrapping: WrappingKey,
@@ -461,6 +465,7 @@ impl Fixture {
             store,
             identity,
             node,
+            operator,
             route,
             generation,
             owner,

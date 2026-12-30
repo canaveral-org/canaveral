@@ -79,15 +79,16 @@ pub async fn run(
 ) {
     let worker = uuid::Uuid::new_v4();
     loop {
-        let _ = poll(store, worker, &wrapping_key).await;
+        let _ = poll(store, worker, &wrapping_key, client).await;
         tokio::time::sleep(POLL).await;
     }
 }
 
-async fn poll(
+pub(crate) async fn poll<P: Provider>(
     store: &SqliteStore,
     worker: uuid::Uuid,
     wrapping_key: &impl Fn() -> Result<crate::acme::WrappingKey, canaveral_domain::ErrorCode>,
+    provider_client: impl FnOnce(&TunnelAccount, Zeroizing<String>) -> Result<P, Error>,
 ) -> Option<()> {
     let leader = authority(store).await?;
     let wrapping = wrapping_key().ok()?;
@@ -194,7 +195,7 @@ async fn poll(
     let provider = row.provider.as_ref()?;
     let result = match key.open_tunnel_secret(provider.credential, false, &provider.key) {
         Ok(mut bytes) => match String::from_utf8(std::mem::take(&mut *bytes)) {
-            Ok(raw) => match client(&provider.account, Zeroizing::new(raw)) {
+            Ok(raw) => match provider_client(&provider.account, Zeroizing::new(raw)) {
                 Ok(client) => effect_result(
                     tokio::time::timeout(DISPATCH_TIMEOUT, perform(&client, &row, &effect, &key))
                         .await

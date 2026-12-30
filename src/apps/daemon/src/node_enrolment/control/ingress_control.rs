@@ -257,7 +257,16 @@ async fn deliver_token(
     let View::Clock(clock) = read(QueryKind::Clock).await.ok()?.ok()?.value else {
         return None;
     };
+    let View::TunnelCandidates(candidates) = read(QueryKind::Tunnel(TunnelQuery::Candidates))
+        .await
+        .ok()?
+        .ok()?
+        .value
+    else {
+        return None;
+    };
     if row.rotate_token
+        || !candidates.contains(&recipient)
         || !row.origins_ready(recipient, clock)
         || clock >= grant.until
         || !row

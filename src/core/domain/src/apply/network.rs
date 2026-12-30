@@ -234,8 +234,12 @@ pub(in crate::apply) fn fence_node(
     reader: &impl Reader,
     node: NodeActor,
 ) -> StorageResult<()> {
-    plan.put(RecordKey::TunnelPlatform(node), Record::Pruned);
+    forget_tunnel_platform(plan, node);
     ingress::fence(plan, reader, node)
+}
+
+pub(in crate::apply) fn forget_tunnel_platform(plan: &mut Plan, node: NodeActor) {
+    plan.put(RecordKey::TunnelPlatform(node), Record::Pruned);
 }
 
 /// Whether `host` may activate its slice of `project` at `generation`.

@@ -428,6 +428,35 @@ async fn tunnel_endpoints_enforce_installation_and_project_permissions() {
         actor_route("project_admin")
     );
     let body = json!({"routeGeneration": 1});
+    for (number, audience) in [
+        (998, RouteAudience::ProjectMembers),
+        (999, RouteAudience::Public),
+    ] {
+        let mut spec = permanent_spec(PermanentKind::Route);
+        spec.workload = PermanentConfig::Route(RouteSpec {
+            listener: RouteListener::Https {
+                hostname: name.into(),
+                redirect_http: None,
+            },
+            backend: RouteBackend::Service {
+                service_id: id(991),
+                port: "http".into(),
+            },
+            audience,
+        });
+        proposal(
+            &f.s,
+            session_actor(owner),
+            Mutation::CreatePermanent {
+                object: object(f.project, PermanentKind::Route, id(number)),
+                spec: Box::new(spec),
+                manager: PermanentManager::Direct,
+            },
+            None,
+            time(),
+        )
+        .await;
+    }
 
     server
         .send(Method::GET, provider_path, owner, None, None)
@@ -461,12 +490,35 @@ async fn tunnel_endpoints_enforce_installation_and_project_permissions() {
     seed_tunnel_provider(&f).await;
 
     server
+        .send(
+            Method::PUT,
+            "/installation/tunnel/delegations",
+            operator,
+            Some(json!({
+                "organisationId": f.org, "projectId": f.project.project_id,
+                "name": "other.example.net", "suffix": false, "allowed": true,
+            })),
+            None,
+        )
+        .await
+        .code(ErrorCode::HostnameInvalid);
+    server
         .send(Method::PUT, &route, owner, Some(body.clone()), None)
         .await
         .code(ErrorCode::TunnelHostnameNotDelegated);
     server.send(Method::PUT, "/installation/tunnel/delegations", operator, Some(json!({
         "organisationId": f.org, "projectId": f.project.project_id, "name": name, "suffix": false, "allowed": true,
     })), None).await.assert_status(204);
+    server
+        .send(
+            Method::PUT,
+            &format!("{}/routes/{}/tunnel", f.project_path(), id(998)),
+            owner,
+            Some(body.clone()),
+            None,
+        )
+        .await
+        .code(ErrorCode::HostnameInvalid);
     server
         .send(Method::PUT, &route, member, Some(body.clone()), None)
         .await
@@ -492,6 +544,16 @@ async fn tunnel_endpoints_enforce_installation_and_project_permissions() {
     assert_eq!(status["hostnames"][0]["reason"], "tunnel_pending");
     assert_eq!(status["account"], Value::Null);
     let generation = status["hostnames"][0]["generation"].as_u64().unwrap();
+    server
+        .send(
+            Method::PUT,
+            &format!("{}/routes/{}/tunnel", f.project_path(), id(999)),
+            owner,
+            Some(body),
+            None,
+        )
+        .await
+        .code(ErrorCode::HostnameUnavailable);
     let refusal = collect(
         server
             .request(Method::DELETE, provider_path, operator)
@@ -503,6 +565,10 @@ async fn tunnel_endpoints_enforce_installation_and_project_permissions() {
     .await;
     assert!(refusal.json()["detail"].as_str().unwrap().contains(name));
     refusal.code(ErrorCode::TunnelProviderInUse);
+    server
+        .send(Method::DELETE, &route, owner, None, Some(generation + 1))
+        .await
+        .code(ErrorCode::VersionConflict);
     server
         .send(Method::DELETE, &route, owner, None, Some(generation))
         .await
