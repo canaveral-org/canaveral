@@ -123,6 +123,50 @@ fn route_status(
     }
 }
 
+fn connector_hosts(
+    reader: &impl Reader,
+    row: &TunnelState,
+    incoming: Option<ProjectScope>,
+    now: Timestamp,
+) -> Decision<Vec<NodeActor>> {
+    let mut projects = row
+        .publications
+        .iter()
+        .filter(|item| item.withdrawing_since.is_none())
+        .map(|item| ingress::route_project(item.route))
+        .collect::<Decision<Vec<_>>>()?;
+    projects.extend(incoming);
+    if projects.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut nodes = Vec::new();
+    for host in ports::tunnel_hosts(reader)? {
+        if projects.iter().all(|project| host.eligible(*project))
+            && reader.get(&RecordKey::IngressFence(host.actor))?.is_none()
+            && !crate::protected_host_suspect(reader, host.actor)?
+            && (incoming.is_some()
+                || matches!(reader.get(&RecordKey::TunnelPlatform(host.actor))?,
+                Some(Record::ExecutionRevision(until)) if now < until))
+        {
+            nodes.push(host.actor);
+        }
+    }
+    Ok(nodes)
+}
+
+fn claim_fits(
+    reader: &impl Reader,
+    row: &TunnelState,
+    project: ProjectScope,
+    now: Timestamp,
+) -> Decision<bool> {
+    let candidates = connector_hosts(reader, row, Some(project), now)?;
+    Ok(!candidates.is_empty()
+        && row.connectors.iter().all(|connector| {
+            connector.stopping || now >= connector.until || candidates.contains(&connector.node)
+        }))
+}
+
 pub(super) fn read(reader: &impl Reader, identity: Identity, query: TunnelQuery) -> Decision<View> {
     let row = state(reader)?;
     let now = maintenance::clock(reader)?.at;
@@ -133,23 +177,9 @@ pub(super) fn read(reader: &impl Reader, identity: Identity, query: TunnelQuery)
         }
         TunnelQuery::Candidates => {
             check(reader, identity, Action::Internal, Target::Public)?;
-            let projects = row
-                .publications
-                .iter()
-                .filter(|row| row.withdrawing_since.is_none() && !row.dns_conflict)
-                .map(|publication| ingress::route_project(publication.route))
-                .collect::<Decision<Vec<_>>>()?;
-            let mut nodes = Vec::new();
-            for host in ports::tunnel_hosts(reader)? {
-                if !projects.is_empty()
-                    && projects.iter().all(|project| host.eligible(*project))
-                    && matches!(reader.get(&RecordKey::TunnelPlatform(host.actor))?,
-                        Some(Record::ExecutionRevision(until)) if now < until)
-                {
-                    nodes.push(host.actor);
-                }
-            }
-            Ok(View::TunnelCandidates(nodes))
+            Ok(View::TunnelCandidates(connector_hosts(
+                reader, &row, None, now,
+            )?))
         }
         TunnelQuery::Operator => {
             check(
@@ -352,7 +382,14 @@ pub(super) fn prepare(
             if hostname::holds_route(reader, *route)? || row.publication(*route).is_some() {
                 return Err(ErrorCode::HostnameAlreadyClaimed.into());
             }
-            if row.publications.len() >= MAX_TUNNEL_HOSTNAMES {
+            let active = row
+                .publications
+                .iter()
+                .filter(|item| item.withdrawing_since.is_none())
+                .count();
+            if row.publications.len() >= MAX_TUNNEL_HOSTNAMES
+                || active >= usize::from(ingress::limits(reader)?.node_listeners)
+            {
                 return Err(ErrorCode::HostnameLimit.into());
             }
             if reader
@@ -364,6 +401,12 @@ pub(super) fn prepare(
                     .any(|publication| publication.intent == *intent)
             {
                 return Err(ErrorCode::HostnameUnavailable.into());
+            }
+            if !ports::organisation_active(reader, project.organisation_id)? {
+                return Err(ErrorCode::IngressNodeUnavailable.into());
+            }
+            if !claim_fits(reader, &row, project, now)? {
+                return Err(ErrorCode::IngressNodeUnavailable.into());
             }
             // Finish uncertain deletion before creating any replacement.
             if row
@@ -762,22 +805,9 @@ fn assign(
     {
         return Err(ErrorCode::InvalidRequest.into());
     }
-    for &node in nodes {
-        let host = ports::ingress_host_at(reader, node)?;
-        if !host.live
-            || crate::protected_host_suspect(reader, node)?
-            || !matches!(reader.get(&RecordKey::TunnelPlatform(node))?,
-                Some(Record::ExecutionRevision(until)) if now < until)
-        {
-            return Err(ErrorCode::IngressNodeUnavailable.into());
-        }
-        for publication in row.publications.iter().filter(|publication| {
-            publication.withdrawing_since.is_none() && !publication.dns_conflict
-        }) {
-            if !host.eligible(ingress::route_project(publication.route)?) {
-                return Err(ErrorCode::IngressNodeUnavailable.into());
-            }
-        }
+    let candidates = connector_hosts(reader, row, None, now)?;
+    if nodes.iter().any(|node| !candidates.contains(node)) {
+        return Err(ErrorCode::IngressNodeUnavailable.into());
     }
     row.connectors.retain(|connector| {
         nodes.contains(&connector.node) || now < connector.until.saturating_add(TUNNEL_STOP_GRACE)

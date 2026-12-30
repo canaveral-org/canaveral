@@ -421,3 +421,38 @@ fn a_missing_tunnel_is_recreated_and_its_dns_target_is_retained_for_cleanup() {
     assert_eq!(row.publications[0].dns_target.as_deref(), Some(TUNNEL));
     assert_eq!(row.publications[0].dns_id.as_deref(), Some("old-record"));
 }
+
+#[test]
+fn an_incompatible_organisation_cannot_displace_live_connectors() {
+    let mut tx = stored(41);
+    let mut row = state(&tx).unwrap();
+    let actor = NodeActor {
+        node_id: FIRST,
+        incarnation: 1,
+    };
+    let mut node = crate::apply::cluster_tests::node(actor, false);
+    node.inventory.platform = HostPlatform::Linux;
+    node.cluster.state = NodeState::Active;
+    node.cluster.roles.host.insert(HostRole::Ingress);
+    node.cluster.tenancy = NodeTenancy::Dedicated {
+        organisation_id: PROJECT.organisation_id,
+    };
+    tx.put(
+        RecordKey::Subject(Subject::Object(obj(Collection::Nodes, FIRST))),
+        Record::Resource(Resource::Node(Box::new(node))),
+    )
+    .unwrap();
+    row.connectors.push(TunnelConnector {
+        node: actor,
+        until: 150,
+        ready: true,
+        stopping: false,
+    });
+    let other = ProjectScope {
+        organisation_id: SECOND,
+        ..PROJECT
+    };
+    assert!(claim_fits(&tx, &row, PROJECT, 100).unwrap());
+    assert!(!claim_fits(&tx, &row, other, 100).unwrap());
+    assert!(serves(&row, ROUTE, actor, 100));
+}
