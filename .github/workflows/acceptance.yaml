@@ -1,9 +1,9 @@
 name: Installed Linux acceptance
 # Sets up six virtual machines with the real installer, three control and three
 # container machines, and tries what people do with them. Push a commit to an
-# `acceptance/**` branch. A name that ends in `-a` to `-h` runs one group:
+# `acceptance/**` branch. A name that ends in `-a` to `-i` runs one group:
 # A stack file, B volumes, C secrets, D internet access, E connect, F public
-# address, G lost machine, H update. This is no required check.
+# address, G lost machine, H update, I HTTPS host recovery. This is no required check.
 #
 # It must never cost money. Every job runs only while the repository is public,
 # names its runner literally and has a time limit. Caches are only restored.
@@ -15,7 +15,7 @@ on:
       group:
         description: Acceptance group
         type: choice
-        options: [all, A, B, C, D, E, F, G, H, guests]
+        options: [all, A, B, C, D, E, F, G, H, I, guests]
         default: all
 permissions:
   contents: read
@@ -44,13 +44,13 @@ jobs:
           selection=${REQUESTED:-all}
           if [[ -z $REQUESTED ]]; then
             case "$BRANCH" in
-              *-a|*-b|*-c|*-d|*-e|*-f|*-g|*-h) selection=${BRANCH##*-}; selection=${selection^^} ;;
+              *-a|*-b|*-c|*-d|*-e|*-f|*-g|*-h|*-i) selection=${BRANCH##*-}; selection=${selection^^} ;;
               *-guests) selection=guests ;;
             esac
           fi
           case "$selection" in
-            all) groups='["A","B","C","D","E","F","G","H"]' ;;
-            [A-H]|guests) groups="[\"$selection\"]" ;;
+            all) groups='["A","B","C","D","E","F","G","H","I"]' ;;
+            [A-I]|guests) groups="[\"$selection\"]" ;;
             *) exit 2 ;;
           esac
           echo "groups=$groups" >>"$GITHUB_OUTPUT"
