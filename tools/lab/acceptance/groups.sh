@@ -6,7 +6,7 @@ set -Eeuo pipefail
 umask 077
 : "${CVL_TEST_TMP:?}" "${CVL_RESULTS:?}" "${CVL_NODES:?}" "${CVL_IMAGE:?}" "${CVL_SSH:?}" "${CVL_SESSION:?}" "${CVL_CLI:?}" "${CVL_PORT:?}"
 group=$1
-case "$group" in [A-J]) ;; *) exit 2 ;; esac
+case "$group" in [A-M]) ;; *) exit 2 ;; esac
 scratch=$(mktemp -d "$CVL_TEST_TMP/scenario-$group.XXXXXXXX")
 org=$(cat "$CVL_TEST_TMP/org")
 status=0
@@ -16,6 +16,7 @@ record_visitor=
 record_direct_visitor=
 record_voter_probes=()
 record_updater=
+scenario_children=()
 record_api_tunnel=
 step='create project'
 group_error() {
@@ -27,7 +28,9 @@ trap 'group_error "$LINENO" "${BASH_SOURCE[0]##*/}"' ERR
 here=$(cd "$(dirname "$0")" && pwd -P)
 # shellcheck disable=SC2329 # Invoked by the EXIT trap.
 cleanup() {
-  local outcome=$? probe
+  local outcome=$? child probe
+  for child in "${scenario_children[@]}"; do kill "$child" 2>/dev/null || true; done
+  for child in "${scenario_children[@]}"; do wait "$child" 2>/dev/null || true; done
   if [[ -n $record_api_tunnel ]]; then kill "$record_api_tunnel" 2>/dev/null || true; wait "$record_api_tunnel" 2>/dev/null || true; fi
   if [[ -n $record_updater ]]; then kill "$record_updater" 2>/dev/null || true; wait "$record_updater" 2>/dev/null || true; fi
   if [[ -n $record_visitor ]]; then kill "$record_visitor" 2>/dev/null || true; wait "$record_visitor" 2>/dev/null || true; fi
@@ -489,7 +492,7 @@ scan_api() {
   [[ $result == 1 ]] || return 1
   printf 'api_reads=6 positive_controls=1 secret_matches=0'
 }
-if [[ $group == [D-J] ]]; then
+if [[ $group == [D-M] ]]; then
   # shellcheck source=/dev/null
   source "$here/group-$group.sh"
   scenario
