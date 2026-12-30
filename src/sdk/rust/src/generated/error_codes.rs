@@ -54,6 +54,16 @@ pub enum ErrorCode {
     ClientConnectionRefused,
     /// `client_copy_lost`
     ClientCopyLost,
+    /// `client_device_limit`
+    ClientDeviceLimit,
+    /// `client_device_required`
+    ClientDeviceRequired,
+    /// `client_device_revoked`
+    ClientDeviceRevoked,
+    /// `client_device_sign_in`
+    ClientDeviceSignIn,
+    /// `client_history_unavailable`
+    ClientHistoryUnavailable,
     /// `client_host_unreachable`
     ClientHostUnreachable,
     /// `client_no_healthy_copy`
@@ -108,6 +118,16 @@ pub enum ErrorCode {
     Forbidden,
     /// `host_project_network_limit`
     HostProjectNetworkLimit,
+    /// `hostname_address_in_use`
+    HostnameAddressInUse,
+    /// `hostname_address_source_mismatch`
+    HostnameAddressSourceMismatch,
+    /// `hostname_address_source_unconfirmed`
+    HostnameAddressSourceUnconfirmed,
+    /// `hostname_address_target_unavailable`
+    HostnameAddressTargetUnavailable,
+    /// `hostname_address_tunnel`
+    HostnameAddressTunnel,
     /// `hostname_already_claimed`
     HostnameAlreadyClaimed,
     /// `hostname_connection_limit`
@@ -310,6 +330,18 @@ pub enum ErrorCode {
     RecoveryKeyNonceUsed,
     /// `recovery_key_signature_invalid`
     RecoveryKeySignatureInvalid,
+    /// `release_no_progress`
+    ReleaseNoProgress,
+    /// `release_no_room`
+    ReleaseNoRoom,
+    /// `release_service_unready`
+    ReleaseServiceUnready,
+    /// `renewal_leader_off`
+    RenewalLeaderOff,
+    /// `renewal_promises_draining`
+    RenewalPromisesDraining,
+    /// `renewal_voter_mode_unknown`
+    RenewalVoterModeUnknown,
     /// `request_timeout`
     RequestTimeout,
     /// `reservation_limit_exceeded`
@@ -322,12 +354,16 @@ pub enum ErrorCode {
     SecretQuota,
     /// `secret_unresolved`
     SecretUnresolved,
+    /// `secrets_key_changing`
+    SecretsKeyChanging,
     /// `secrets_key_unavailable`
     SecretsKeyUnavailable,
     /// `secrets_single_control`
     SecretsSingleControl,
     /// `service_clock_unavailable`
     ServiceClockUnavailable,
+    /// `service_release_requires_stop`
+    ServiceReleaseRequiresStop,
     /// `service_version_not_kept`
     ServiceVersionNotKept,
     /// `service_version_volume_missing`
@@ -348,12 +384,34 @@ pub enum ErrorCode {
     SharedWebListenerRequired,
     /// `ssh_host_key_changed`
     SshHostKeyChanged,
+    /// `stack_history_full`
+    StackHistoryFull,
     /// `stale_incarnation`
     StaleIncarnation,
     /// `system_image_in_use`
     SystemImageInUse,
     /// `system_image_quota`
     SystemImageQuota,
+    /// `tunnel_connector_conflict`
+    TunnelConnectorConflict,
+    /// `tunnel_delegation_conflict`
+    TunnelDelegationConflict,
+    /// `tunnel_hostname_not_delegated`
+    TunnelHostnameNotDelegated,
+    /// `tunnel_no_eligible_node`
+    TunnelNoEligibleNode,
+    /// `tunnel_organisation_inactive`
+    TunnelOrganisationInactive,
+    /// `tunnel_provider_configuration_invalid`
+    TunnelProviderConfigurationInvalid,
+    /// `tunnel_provider_in_use`
+    TunnelProviderInUse,
+    /// `tunnel_provider_key_denied`
+    TunnelProviderKeyDenied,
+    /// `tunnel_provider_missing`
+    TunnelProviderMissing,
+    /// `tunnel_scope_changed`
+    TunnelScopeChanged,
     /// `unauthenticated`
     Unauthenticated,
     /// `unavailable`
@@ -400,6 +458,8 @@ pub enum ErrorCode {
     VolumeSnapshotNotReady,
     /// `volume_snapshot_unsupported`
     VolumeSnapshotUnsupported,
+    /// `volume_swap_unsupported`
+    VolumeSwapUnsupported,
     /// `volume_topology_unsupported`
     VolumeTopologyUnsupported,
     /// `volume_writer_busy`
@@ -435,6 +495,11 @@ impl ErrorCode {
         Self::ClientConnectionLimit,
         Self::ClientConnectionRefused,
         Self::ClientCopyLost,
+        Self::ClientDeviceLimit,
+        Self::ClientDeviceRequired,
+        Self::ClientDeviceRevoked,
+        Self::ClientDeviceSignIn,
+        Self::ClientHistoryUnavailable,
         Self::ClientHostUnreachable,
         Self::ClientNoHealthyCopy,
         Self::ClientPortClosed,
@@ -462,6 +527,11 @@ impl ErrorCode {
         Self::FirstOwnerSetupComplete,
         Self::Forbidden,
         Self::HostProjectNetworkLimit,
+        Self::HostnameAddressInUse,
+        Self::HostnameAddressSourceMismatch,
+        Self::HostnameAddressSourceUnconfirmed,
+        Self::HostnameAddressTargetUnavailable,
+        Self::HostnameAddressTunnel,
         Self::HostnameAlreadyClaimed,
         Self::HostnameConnectionLimit,
         Self::HostnameInstallationOrderLimit,
@@ -563,15 +633,23 @@ impl ErrorCode {
         Self::ReceiptQuotaExceeded,
         Self::RecoveryKeyNonceUsed,
         Self::RecoveryKeySignatureInvalid,
+        Self::ReleaseNoProgress,
+        Self::ReleaseNoRoom,
+        Self::ReleaseServiceUnready,
+        Self::RenewalLeaderOff,
+        Self::RenewalPromisesDraining,
+        Self::RenewalVoterModeUnknown,
         Self::RequestTimeout,
         Self::ReservationLimitExceeded,
         Self::RoleHasReservations,
         Self::SecretInUse,
         Self::SecretQuota,
         Self::SecretUnresolved,
+        Self::SecretsKeyChanging,
         Self::SecretsKeyUnavailable,
         Self::SecretsSingleControl,
         Self::ServiceClockUnavailable,
+        Self::ServiceReleaseRequiresStop,
         Self::ServiceVersionNotKept,
         Self::ServiceVersionVolumeMissing,
         Self::SettingLevel,
@@ -582,9 +660,20 @@ impl ErrorCode {
         Self::SharedWebListenerInUse,
         Self::SharedWebListenerRequired,
         Self::SshHostKeyChanged,
+        Self::StackHistoryFull,
         Self::StaleIncarnation,
         Self::SystemImageInUse,
         Self::SystemImageQuota,
+        Self::TunnelConnectorConflict,
+        Self::TunnelDelegationConflict,
+        Self::TunnelHostnameNotDelegated,
+        Self::TunnelNoEligibleNode,
+        Self::TunnelOrganisationInactive,
+        Self::TunnelProviderConfigurationInvalid,
+        Self::TunnelProviderInUse,
+        Self::TunnelProviderKeyDenied,
+        Self::TunnelProviderMissing,
+        Self::TunnelScopeChanged,
         Self::Unauthenticated,
         Self::Unavailable,
         Self::UnsupportedMediaType,
@@ -608,6 +697,7 @@ impl ErrorCode {
         Self::VolumeSnapshotInUse,
         Self::VolumeSnapshotNotReady,
         Self::VolumeSnapshotUnsupported,
+        Self::VolumeSwapUnsupported,
         Self::VolumeTopologyUnsupported,
         Self::VolumeWriterBusy,
         Self::VoterRequired,
@@ -638,6 +728,11 @@ impl ErrorCode {
             Self::ClientConnectionLimit => "client_connection_limit",
             Self::ClientConnectionRefused => "client_connection_refused",
             Self::ClientCopyLost => "client_copy_lost",
+            Self::ClientDeviceLimit => "client_device_limit",
+            Self::ClientDeviceRequired => "client_device_required",
+            Self::ClientDeviceRevoked => "client_device_revoked",
+            Self::ClientDeviceSignIn => "client_device_sign_in",
+            Self::ClientHistoryUnavailable => "client_history_unavailable",
             Self::ClientHostUnreachable => "client_host_unreachable",
             Self::ClientNoHealthyCopy => "client_no_healthy_copy",
             Self::ClientPortClosed => "client_port_closed",
@@ -665,6 +760,11 @@ impl ErrorCode {
             Self::FirstOwnerSetupComplete => "first_owner_setup_complete",
             Self::Forbidden => "forbidden",
             Self::HostProjectNetworkLimit => "host_project_network_limit",
+            Self::HostnameAddressInUse => "hostname_address_in_use",
+            Self::HostnameAddressSourceMismatch => "hostname_address_source_mismatch",
+            Self::HostnameAddressSourceUnconfirmed => "hostname_address_source_unconfirmed",
+            Self::HostnameAddressTargetUnavailable => "hostname_address_target_unavailable",
+            Self::HostnameAddressTunnel => "hostname_address_tunnel",
             Self::HostnameAlreadyClaimed => "hostname_already_claimed",
             Self::HostnameConnectionLimit => "hostname_connection_limit",
             Self::HostnameInstallationOrderLimit => "hostname_installation_order_limit",
@@ -766,15 +866,23 @@ impl ErrorCode {
             Self::ReceiptQuotaExceeded => "receipt_quota_exceeded",
             Self::RecoveryKeyNonceUsed => "recovery_key_nonce_used",
             Self::RecoveryKeySignatureInvalid => "recovery_key_signature_invalid",
+            Self::ReleaseNoProgress => "release_no_progress",
+            Self::ReleaseNoRoom => "release_no_room",
+            Self::ReleaseServiceUnready => "release_service_unready",
+            Self::RenewalLeaderOff => "renewal_leader_off",
+            Self::RenewalPromisesDraining => "renewal_promises_draining",
+            Self::RenewalVoterModeUnknown => "renewal_voter_mode_unknown",
             Self::RequestTimeout => "request_timeout",
             Self::ReservationLimitExceeded => "reservation_limit_exceeded",
             Self::RoleHasReservations => "role_has_reservations",
             Self::SecretInUse => "secret_in_use",
             Self::SecretQuota => "secret_quota",
             Self::SecretUnresolved => "secret_unresolved",
+            Self::SecretsKeyChanging => "secrets_key_changing",
             Self::SecretsKeyUnavailable => "secrets_key_unavailable",
             Self::SecretsSingleControl => "secrets_single_control",
             Self::ServiceClockUnavailable => "service_clock_unavailable",
+            Self::ServiceReleaseRequiresStop => "service_release_requires_stop",
             Self::ServiceVersionNotKept => "service_version_not_kept",
             Self::ServiceVersionVolumeMissing => "service_version_volume_missing",
             Self::SettingLevel => "setting_level",
@@ -785,9 +893,20 @@ impl ErrorCode {
             Self::SharedWebListenerInUse => "shared_web_listener_in_use",
             Self::SharedWebListenerRequired => "shared_web_listener_required",
             Self::SshHostKeyChanged => "ssh_host_key_changed",
+            Self::StackHistoryFull => "stack_history_full",
             Self::StaleIncarnation => "stale_incarnation",
             Self::SystemImageInUse => "system_image_in_use",
             Self::SystemImageQuota => "system_image_quota",
+            Self::TunnelConnectorConflict => "tunnel_connector_conflict",
+            Self::TunnelDelegationConflict => "tunnel_delegation_conflict",
+            Self::TunnelHostnameNotDelegated => "tunnel_hostname_not_delegated",
+            Self::TunnelNoEligibleNode => "tunnel_no_eligible_node",
+            Self::TunnelOrganisationInactive => "tunnel_organisation_inactive",
+            Self::TunnelProviderConfigurationInvalid => "tunnel_provider_configuration_invalid",
+            Self::TunnelProviderInUse => "tunnel_provider_in_use",
+            Self::TunnelProviderKeyDenied => "tunnel_provider_key_denied",
+            Self::TunnelProviderMissing => "tunnel_provider_missing",
+            Self::TunnelScopeChanged => "tunnel_scope_changed",
             Self::Unauthenticated => "unauthenticated",
             Self::Unavailable => "unavailable",
             Self::UnsupportedMediaType => "unsupported_media_type",
@@ -811,6 +930,7 @@ impl ErrorCode {
             Self::VolumeSnapshotInUse => "volume_snapshot_in_use",
             Self::VolumeSnapshotNotReady => "volume_snapshot_not_ready",
             Self::VolumeSnapshotUnsupported => "volume_snapshot_unsupported",
+            Self::VolumeSwapUnsupported => "volume_swap_unsupported",
             Self::VolumeTopologyUnsupported => "volume_topology_unsupported",
             Self::VolumeWriterBusy => "volume_writer_busy",
             Self::VoterRequired => "voter_required",
@@ -844,6 +964,11 @@ impl From<&str> for ErrorCode {
             "client_connection_limit" => Self::ClientConnectionLimit,
             "client_connection_refused" => Self::ClientConnectionRefused,
             "client_copy_lost" => Self::ClientCopyLost,
+            "client_device_limit" => Self::ClientDeviceLimit,
+            "client_device_required" => Self::ClientDeviceRequired,
+            "client_device_revoked" => Self::ClientDeviceRevoked,
+            "client_device_sign_in" => Self::ClientDeviceSignIn,
+            "client_history_unavailable" => Self::ClientHistoryUnavailable,
             "client_host_unreachable" => Self::ClientHostUnreachable,
             "client_no_healthy_copy" => Self::ClientNoHealthyCopy,
             "client_port_closed" => Self::ClientPortClosed,
@@ -871,6 +996,11 @@ impl From<&str> for ErrorCode {
             "first_owner_setup_complete" => Self::FirstOwnerSetupComplete,
             "forbidden" => Self::Forbidden,
             "host_project_network_limit" => Self::HostProjectNetworkLimit,
+            "hostname_address_in_use" => Self::HostnameAddressInUse,
+            "hostname_address_source_mismatch" => Self::HostnameAddressSourceMismatch,
+            "hostname_address_source_unconfirmed" => Self::HostnameAddressSourceUnconfirmed,
+            "hostname_address_target_unavailable" => Self::HostnameAddressTargetUnavailable,
+            "hostname_address_tunnel" => Self::HostnameAddressTunnel,
             "hostname_already_claimed" => Self::HostnameAlreadyClaimed,
             "hostname_connection_limit" => Self::HostnameConnectionLimit,
             "hostname_installation_order_limit" => Self::HostnameInstallationOrderLimit,
@@ -972,15 +1102,23 @@ impl From<&str> for ErrorCode {
             "receipt_quota_exceeded" => Self::ReceiptQuotaExceeded,
             "recovery_key_nonce_used" => Self::RecoveryKeyNonceUsed,
             "recovery_key_signature_invalid" => Self::RecoveryKeySignatureInvalid,
+            "release_no_progress" => Self::ReleaseNoProgress,
+            "release_no_room" => Self::ReleaseNoRoom,
+            "release_service_unready" => Self::ReleaseServiceUnready,
+            "renewal_leader_off" => Self::RenewalLeaderOff,
+            "renewal_promises_draining" => Self::RenewalPromisesDraining,
+            "renewal_voter_mode_unknown" => Self::RenewalVoterModeUnknown,
             "request_timeout" => Self::RequestTimeout,
             "reservation_limit_exceeded" => Self::ReservationLimitExceeded,
             "role_has_reservations" => Self::RoleHasReservations,
             "secret_in_use" => Self::SecretInUse,
             "secret_quota" => Self::SecretQuota,
             "secret_unresolved" => Self::SecretUnresolved,
+            "secrets_key_changing" => Self::SecretsKeyChanging,
             "secrets_key_unavailable" => Self::SecretsKeyUnavailable,
             "secrets_single_control" => Self::SecretsSingleControl,
             "service_clock_unavailable" => Self::ServiceClockUnavailable,
+            "service_release_requires_stop" => Self::ServiceReleaseRequiresStop,
             "service_version_not_kept" => Self::ServiceVersionNotKept,
             "service_version_volume_missing" => Self::ServiceVersionVolumeMissing,
             "setting_level" => Self::SettingLevel,
@@ -991,9 +1129,20 @@ impl From<&str> for ErrorCode {
             "shared_web_listener_in_use" => Self::SharedWebListenerInUse,
             "shared_web_listener_required" => Self::SharedWebListenerRequired,
             "ssh_host_key_changed" => Self::SshHostKeyChanged,
+            "stack_history_full" => Self::StackHistoryFull,
             "stale_incarnation" => Self::StaleIncarnation,
             "system_image_in_use" => Self::SystemImageInUse,
             "system_image_quota" => Self::SystemImageQuota,
+            "tunnel_connector_conflict" => Self::TunnelConnectorConflict,
+            "tunnel_delegation_conflict" => Self::TunnelDelegationConflict,
+            "tunnel_hostname_not_delegated" => Self::TunnelHostnameNotDelegated,
+            "tunnel_no_eligible_node" => Self::TunnelNoEligibleNode,
+            "tunnel_organisation_inactive" => Self::TunnelOrganisationInactive,
+            "tunnel_provider_configuration_invalid" => Self::TunnelProviderConfigurationInvalid,
+            "tunnel_provider_in_use" => Self::TunnelProviderInUse,
+            "tunnel_provider_key_denied" => Self::TunnelProviderKeyDenied,
+            "tunnel_provider_missing" => Self::TunnelProviderMissing,
+            "tunnel_scope_changed" => Self::TunnelScopeChanged,
             "unauthenticated" => Self::Unauthenticated,
             "unavailable" => Self::Unavailable,
             "unsupported_media_type" => Self::UnsupportedMediaType,
@@ -1017,6 +1166,7 @@ impl From<&str> for ErrorCode {
             "volume_snapshot_in_use" => Self::VolumeSnapshotInUse,
             "volume_snapshot_not_ready" => Self::VolumeSnapshotNotReady,
             "volume_snapshot_unsupported" => Self::VolumeSnapshotUnsupported,
+            "volume_swap_unsupported" => Self::VolumeSwapUnsupported,
             "volume_topology_unsupported" => Self::VolumeTopologyUnsupported,
             "volume_writer_busy" => Self::VolumeWriterBusy,
             "voter_required" => Self::VoterRequired,

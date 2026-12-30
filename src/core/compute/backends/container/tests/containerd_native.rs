@@ -394,6 +394,7 @@ mod linux {
                     ctr: tool("ctr"),
                     shim: tool("containerd-shim-runc-v2"),
                     runc: tool("runc"),
+                    system_calls: |_| &[],
                 },
                 &floors,
             )

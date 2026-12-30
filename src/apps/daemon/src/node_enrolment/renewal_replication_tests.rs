@@ -28,6 +28,8 @@ mod container_voters;
 mod departing_signers;
 #[path = "renewal_replication_tests/learner_staging.rs"]
 mod learner_staging;
+#[path = "renewal_replication_tests/load.rs"]
+mod load;
 #[path = "renewal_replication_tests/promise.rs"]
 mod promise;
 #[path = "renewal_replication_tests/secrets_key.rs"]
@@ -212,7 +214,11 @@ impl TestVoter {
         }
     }
 
-    fn address(&self) -> SocketAddr {
+    pub(super) fn fixture_directory(&self) -> &Path {
+        self.directory.path()
+    }
+
+    pub(super) fn address(&self) -> SocketAddr {
         self.listener.as_ref().unwrap().local_addr().unwrap()
     }
 
@@ -401,13 +407,20 @@ async fn commit_membership(
         let message = evidence
             .checkpoint_bytes(evidence.predecessor_digest())
             .unwrap();
-        // A joint predecessor needs signers from both of its sets.
+        // The retiring voters sign the joint entry. The final entry can only
+        // be signed by the voters it keeps.
         let previous = evidence.predecessor.as_ref().unwrap();
+        let signing_sets = match (
+            previous.voter_sets.as_slice(),
+            evidence.configuration.voter_sets.as_slice(),
+        ) {
+            ([_, target], [final_set]) if target == final_set => &evidence.configuration.voter_sets,
+            _ => &previous.voter_sets,
+        };
         voters
             .iter()
             .filter(|voter| {
-                previous
-                    .voter_sets
+                signing_sets
                     .iter()
                     .any(|set| set.contains(&voter.subject.node_id))
             })
@@ -671,6 +684,7 @@ impl LossVoters {
 
 enum VoterFixture {
     Renewal,
+    AutomaticLoad,
     /// Three voters that keep renewal disabled, so membership can change.
     Membership,
     VmMove {
@@ -680,6 +694,25 @@ enum VoterFixture {
     PromisePair(Arc<LossVoters>),
     /// Three voters with lease-aware ordinary renewal, as `serve` runs it.
     LeaseAware(Arc<LossVoters>),
+}
+
+/// Supplies three real Raft voters for the enrolled volume transport fixture.
+pub(super) async fn volume_voters() -> (
+    Vec<TestVoter>,
+    Vec<Arc<SqliteStore>>,
+    usize,
+    Actor,
+    control_proof::Checkpoint,
+) {
+    let (voters, stores, _network, checkpoint, operator) = fixed_voters_with_clock(
+        VoterFixture::Renewal,
+        Arc::new(TokioClock),
+        tempfile::tempdir,
+    )
+    .await;
+    assert_eq!(voters.len(), 3);
+    let leader = elected(&voters, &stores, None).await;
+    (voters, stores, leader, operator, checkpoint)
 }
 
 async fn fixed_voters_with_clock(
@@ -695,6 +728,7 @@ async fn fixed_voters_with_clock(
 ) {
     let ids = match fixture {
         VoterFixture::Renewal
+        | VoterFixture::AutomaticLoad
         | VoterFixture::Membership
         | VoterFixture::Loss(_)
         | VoterFixture::LeaseAware(_) => 78..=80,
@@ -706,7 +740,10 @@ async fn fixed_voters_with_clock(
         let mut voter = TestVoter::new(id, directory().unwrap()).await;
         if matches!(
             fixture,
-            VoterFixture::Membership | VoterFixture::VmMove { .. } | VoterFixture::PromisePair(_)
+            VoterFixture::Membership
+                | VoterFixture::AutomaticLoad
+                | VoterFixture::VmMove { .. }
+                | VoterFixture::PromisePair(_)
         ) {
             // The first voter leads while the others join.
             voter.elections = Some(Arc::new(ElectionClock::new(!voters.is_empty())));
@@ -866,6 +903,7 @@ async fn fixed_voters_with_clock(
     for (index, (marker, voter)) in markers.into_iter().zip(&voters).enumerate() {
         let feature = match fixture {
             VoterFixture::Membership => OrdinaryRenewal::Disabled,
+            VoterFixture::AutomaticLoad => OrdinaryRenewal::Automatic,
             _ => OrdinaryRenewal::FixedEpoch,
         };
         let mut options = voter.options(&network, first, feature).await;
@@ -877,6 +915,21 @@ async fn fixed_voters_with_clock(
             }
             VoterFixture::LeaseAware(simulation) => {
                 options.gate = Arc::new(simulation.gate_with(index, OrdinaryRenewal::LeaseAware));
+            }
+            VoterFixture::AutomaticLoad => {
+                let elapsed = AtomicU64::new(1);
+                options.gate = Arc::new(
+                    ControlRenewalGate::new(
+                        feature,
+                        canaverald::control_renewal::AuthorityEpoch::BOOTSTRAP,
+                    )
+                    .with_simulated_clock(move || {
+                        Some(canaveral_store::replication::RenewalInstant {
+                            origin: Uuid::from_u128(880 + index as u128),
+                            elapsed_nanos: elapsed.fetch_add(1, Ordering::Relaxed),
+                        })
+                    }),
+                );
             }
             _ => {}
         }
@@ -1576,10 +1629,90 @@ async fn disabled_voter_applies_renewal_and_refuses_heartbeat_authority() {
             }
         ));
     }
+    // A previous member only understands the earlier refusal on this path.
+    #[derive(Debug, Deserialize)]
+    #[serde(tag = "type", rename_all = "snake_case")]
+    enum PreviousPlacementReply {
+        Rejected { code: ErrorCode },
+    }
+    let previous = &voters[0];
+    let request = Request::PlacementV1 {
+        request: placement::Request::AuthorizeVm {
+            claim: Box::new(super::first_placement::VmClaim {
+                nonce: Uuid::nil(),
+                work: PermanentWork {
+                    object: renewal_tests::host_vm(previous.subject, 0),
+                    replica: 0,
+                    permit: canaveral_domain::ReportPermit {
+                        id: 1,
+                        reservation_revision: Some(1),
+                        node: previous.subject.actor(),
+                        generation: 1,
+                        protection: canaveral_domain::PermanentProtection::FailoverProtected,
+                    },
+                },
+                launch: None,
+                heartbeat,
+                retry: false,
+            }),
+        },
+    };
+    let mut stream = connect(
+        &[endpoints[disabled]],
+        std::slice::from_ref(&voters[disabled].ca.certificate),
+        Some((&previous.leaf_key, &previous.issued)),
+    )
+    .await
+    .unwrap();
+    write_frame(&mut stream, &request, REQUEST_LIMIT)
+        .await
+        .unwrap();
+    let reply: PreviousPlacementReply = read_frame(&mut stream, REPLY_LIMIT).await.unwrap();
+    assert!(
+        matches!(
+            reply,
+            PreviousPlacementReply::Rejected {
+                code: ErrorCode::Unavailable
+            }
+        ),
+        "{reply:?}"
+    );
+    assert_eq!(
+        stores[disabled].leader_ordinary_renewal().await.unwrap(),
+        Some(canaveral_store::replication::OrdinaryRenewalStatus::Enabled)
+    );
+
     stop_disabled.send(()).unwrap();
     stop_leader.send(()).unwrap();
     disabled_server.await.unwrap();
     leader_server.await.unwrap();
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = listener.local_addr().unwrap();
+    voters[leader].listener = Some(listener);
+    let (stop, server) =
+        voters[leader].serve_with(stores[leader].clone(), OrdinaryRenewal::Disabled);
+    let previous = &voters[0];
+    let mut stream = connect(
+        &[endpoint],
+        std::slice::from_ref(&voters[leader].ca.certificate),
+        Some((&previous.leaf_key, &previous.issued)),
+    )
+    .await
+    .unwrap();
+    write_frame(&mut stream, &request, REQUEST_LIMIT)
+        .await
+        .unwrap();
+    let reply: Reply = read_frame(&mut stream, REPLY_LIMIT).await.unwrap();
+    assert!(matches!(
+        reply,
+        Reply::RenewalRefused {
+            reason: renewal::Refused::Disabled,
+            ..
+        }
+    ));
+    stop.send(()).unwrap();
+    server.await.unwrap();
     for store in stores {
         Arc::try_unwrap(store)
             .ok()
@@ -2039,3 +2172,284 @@ pub(super) async fn elected(
     }
     panic!("seed {SEED}: no quorum-backed leader with {excluded:?} isolated");
 }
+
+#[tokio::test]
+async fn client_offer_on_a_nonfirst_voter_survives_loss_of_the_first_listener() {
+    use super::renewal_tests::{fixture_node, settle};
+    use crate::node_enrolment::member::{
+        client_poll_trust, poll_clients, ClientPollTrust, MemberState,
+    };
+    use canaverald::client_stream::{Answer, Offer, Relay};
+    use futures_util::StreamExt;
+    use std::cell::Cell;
+
+    let _cluster = CLUSTER.lock().await;
+    tokio::time::timeout(Duration::from_secs(60), async {
+        let (mut voters, stores, _network, checkpoint, operator) = fixed_voters_with_clock(
+            VoterFixture::Renewal,
+            Arc::new(TokioClock),
+            tempfile::tempdir,
+        )
+        .await;
+        assert_eq!(voters.len(), 3);
+        let leader = elected(&voters, &stores, None).await;
+        let endpoints: Vec<_> = voters.iter().map(TestVoter::address).collect();
+        let mut listeners: Vec<_> = voters
+            .iter_mut()
+            .zip(&stores)
+            .map(|(voter, store)| {
+                let relay = Arc::<Relay>::default();
+                let listener = Listener {
+                    socket: voter.listener.take(),
+                    replicated: true,
+                    clients: Arc::clone(&relay),
+                    ..Listener::new(None)
+                };
+                let (stop, receiver) = tokio::sync::watch::channel(());
+                let directory = voter.directory.path().to_owned();
+                let store = Arc::clone(store);
+                let task = tokio::spawn(async move {
+                    listen(listener, store, &directory, true, 600, None, receiver).await;
+                });
+                (relay, Some((stop, task)))
+            })
+            .collect();
+
+        let inventory = NodeInventory {
+            platform: HostPlatform::Linux,
+            architecture: "aarch64".into(),
+            logical_cpus: 2,
+            memory_bytes: 1 << 30,
+            gpu_memory_bytes: None,
+            reported_at: 1,
+            disk: None,
+            os_name: None,
+            os_version: None,
+            virtualisation: None,
+            health: None,
+            features: Default::default(),
+        };
+        let (key, host) = tests::enrol_host(
+            &stores[leader],
+            operator,
+            &inventory,
+            endpoints[leader],
+            &checkpoint.authorities.values().cloned().collect::<Vec<_>>(),
+            [21; 32],
+            (HostRole::Container, None),
+        )
+        .await;
+        let subject = host.subject;
+        let organisation_id = Uuid::new_v4();
+        let version = fixture_node(&stores[leader], subject.node_id).await.version;
+        for (mutation, if_match) in [
+            (
+                Mutation::CreateOrganisation {
+                    organisation_id,
+                    name: "Client fixture".into(),
+                    first_owner_id: Uuid::new_v4(),
+                    setup: None,
+                },
+                None,
+            ),
+            (
+                Mutation::ConfigureNode {
+                    node: subject.actor(),
+                    name: None,
+                    roles: None,
+                    budgets: Some(NodeBudgets::default()),
+                    tenancy: Some(NodeTenancy::Dedicated { organisation_id }),
+                },
+                Some(version),
+            ),
+        ] {
+            let applied = settle(
+                &stores[leader],
+                Command::V2(CommandV2 {
+                    actor: operator,
+                    at: now(),
+                    if_match,
+                    operation: Some(Operation {
+                        id: Uuid::new_v4(),
+                        fingerprint: Fingerprint::of(&serde_json::to_vec(&mutation).unwrap()),
+                    }),
+                    mutation,
+                }),
+            )
+            .await;
+            assert!(matches!(applied, Applied::Resource(_)), "{applied:?}");
+        }
+        let through = stores[leader].leader_barrier().await.unwrap().through.index;
+        wait_applied(&stores, through).await;
+        let home = tempfile::tempdir().unwrap();
+        let state = MemberState::enrolled_fixture(
+            home.path(),
+            &key,
+            host.clone(),
+            &checkpoint,
+            endpoints.clone(),
+        );
+        assert_eq!(client_poll_trust(&state, &state), ClientPollTrust::Current);
+        let mut renewed_cert = host;
+        renewed_cert.certificate.push_str(" renewed");
+        let renewed_home = tempfile::tempdir().unwrap();
+        let renewed = MemberState::enrolled_fixture(
+            renewed_home.path(),
+            &key,
+            renewed_cert,
+            &checkpoint,
+            endpoints.clone(),
+        );
+        assert_eq!(
+            client_poll_trust(&state, &renewed),
+            ClientPollTrust::Renewed
+        );
+        assert_eq!(
+            client_poll_trust(&state, &renewed.only_at(endpoints[0])),
+            ClientPollTrust::Changed
+        );
+        let offer = Offer {
+            work: PermanentWork {
+                object: Object {
+                    collection: Collection::Permanent {
+                        project: ProjectScope {
+                            organisation_id,
+                            project_id: Uuid::new_v4(),
+                        },
+                        resource_kind: PermanentKind::Service,
+                    },
+                    id: Uuid::new_v4(),
+                },
+                replica: 0,
+                permit: ReportPermit {
+                    id: 1,
+                    reservation_revision: Some(1),
+                    protection: PermanentProtection::Local,
+                    node: subject.actor(),
+                    generation: 1,
+                },
+            },
+            door: ClientDoor::Port(8080),
+        };
+        // Keep the host's polls open throughout, as the worker does.
+        // Overlap the offers of every voter. These connections are real and an
+        // offer expires after four seconds, so a busy machine sets the size.
+        // Tests with a paused clock cover a full queue and how fast it drains.
+        const COUNTS: [u16; 3] = [6, 6, 6];
+        let count = COUNTS.iter().sum::<u16>();
+        let first_voter_replies = Cell::new(0);
+        let first_voter_done = Cell::new(None);
+        let seen = async {
+            let mut seen = BTreeSet::new();
+            let mut polls = std::pin::pin!(poll_clients(&state, subject, &key));
+            while seen.len() < usize::from(count + 2) {
+                if let Some(Ok(Some((received, mut stream)))) = polls.next().await {
+                    assert!(stream.get_ref().0.nodelay().unwrap());
+                    let replica = received.work.replica;
+                    assert!(replica <= count + 1);
+                    assert!(seen.insert(replica), "duplicate offer {replica}");
+                    write_frame(&mut stream, &Answer::Ready, REPLY_LIMIT)
+                        .await
+                        .unwrap();
+                    if (1..=COUNTS[0]).contains(&replica) {
+                        let replies = first_voter_replies.get() + 1;
+                        first_voter_replies.set(replies);
+                        if replies == COUNTS[0] {
+                            first_voter_done.set(Some(Instant::now()));
+                        }
+                    }
+                }
+            }
+            seen
+        };
+        let open = async {
+            let relay = Arc::clone(&listeners[2].0);
+            drop(relay.open(offer).await.expect("offer on the third voter"));
+
+            let mut first = 1;
+            let mut opened = Vec::new();
+            for ((relay, _), size) in listeners.iter().zip(COUNTS) {
+                let offers = first..first + size;
+                first += size;
+                opened.extend(offers.map(|replica| {
+                    let work = PermanentWork {
+                        replica,
+                        ..offer.work
+                    };
+                    relay.open(Offer { work, ..offer })
+                }));
+            }
+            let started = Instant::now();
+            let opened = futures_util::future::try_join_all(opened).await;
+            eprintln!(
+                "relay burst answered {}/{} on the first voter in {} ms",
+                first_voter_replies.get(),
+                COUNTS[0],
+                first_voter_done
+                    .get()
+                    .unwrap_or_else(Instant::now)
+                    .duration_since(started)
+                    .as_millis(),
+            );
+            let opened = opened.expect("every concurrent offer was answered");
+            assert_eq!(opened.len(), usize::from(count));
+            drop(opened);
+
+            let work = PermanentWork {
+                replica: count + 1,
+                ..offer.work
+            };
+            let pending = relay.open(Offer { work, ..offer });
+            tokio::pin!(pending);
+            assert!(futures_util::poll!(pending.as_mut()).is_pending());
+            let (stop, listener) = listeners[0].1.take().unwrap();
+            drop(stop);
+            listener.await.unwrap();
+            drop(
+                pending
+                    .await
+                    .expect("offer while the first voter is unavailable"),
+            );
+        };
+        let (seen, ()) = tokio::join!(seen, open);
+        assert_eq!(seen, (0..=count + 1).collect());
+
+        // Recreate the pollers as an executor restart or renewal does. The
+        // old long polls must leave an offer for the freshly opened streams.
+        let relay = &listeners[1].0;
+        let restarted = async {
+            let mut polls = std::pin::pin!(poll_clients(&state, subject, &key));
+            while let Some(response) = polls.next().await {
+                if let Ok(Some((received, mut stream))) = response {
+                    assert_eq!(received, offer);
+                    write_frame(&mut stream, &Answer::Ready, REPLY_LIMIT)
+                        .await
+                        .unwrap();
+                    return;
+                }
+            }
+        };
+        let (opened, ()) = tokio::join!(relay.open(offer), restarted);
+        drop(opened.expect("an offer survives replacing the host pollers"));
+
+        for (_, server) in listeners {
+            if let Some((stop, task)) = server {
+                drop(stop);
+                task.await.unwrap();
+            }
+        }
+        for store in stores {
+            Arc::try_unwrap(store)
+                .ok()
+                .unwrap()
+                .shutdown()
+                .await
+                .unwrap();
+        }
+    })
+    .await
+    .expect("the three-voter relay fixture hung");
+}
+
+#[path = "renewal_replication_tests/sandbox_polls.rs"]
+mod sandbox_polls;

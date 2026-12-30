@@ -1,0 +1,18 @@
+[package]
+name = "canaveral-plugin-sqlite"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "SQLite for Canaveral"
+
+[package.metadata.canaveral]
+component = "plugin"
+# What no other part of Canaveral may name. See tools/ci/check-boundaries.mjs.
+# Canaveral keeps its own state in SQLite, so only the engine's name counts.
+words = ["\"sqlite\"", "engine::sqlite", "an sqlite database", "default: sqlite", "engine: sqlite", "- sqlite", "'sqlite'", "[sqlite", ", sqlite]"]
+
+[dependencies]
+canaveral-plugin = { path = "../../core/plugins" }

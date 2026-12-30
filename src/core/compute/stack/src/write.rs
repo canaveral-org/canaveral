@@ -244,6 +244,7 @@ fn container(out: &mut Lines, container: &Container) {
     if let Some(health) = health {
         let Health {
             port,
+            start_period_seconds,
             interval_seconds,
             timeout_seconds,
             failures,
@@ -251,6 +252,9 @@ fn container(out: &mut Lines, container: &Container) {
         } = health;
         out.open(4, "health");
         out.row(5, "port", text(port));
+        if *start_period_seconds != 0 {
+            out.row(5, "start-period", format!("{start_period_seconds}s"));
+        }
         out.row(5, "interval", format!("{interval_seconds}s"));
         out.row(5, "timeout", format!("{timeout_seconds}s"));
         out.row(5, "failures", failures);

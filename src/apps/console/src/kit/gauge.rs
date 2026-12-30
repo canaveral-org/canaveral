@@ -1,5 +1,6 @@
 //! A ring for what is in use, with a mark on it for what is reserved.
 
+use super::measure;
 use std::{
     f32::consts::TAU,
     sync::Arc,
@@ -121,7 +122,7 @@ impl RenderOnce for Moving {
             *way
         });
         let color = self.color;
-        let ink = cx.theme().foreground.opacity(0.75);
+        let ink = cx.theme().foreground.opacity(measure::RESERVATION_MARK);
         let pale = color.opacity(super::system::contrast(cx).band(0.3));
         let ring = moving(self.used, self.size, color, cx);
         let draw = move |this: Div, done: f32| {
@@ -182,7 +183,13 @@ fn arc(bounds: Bounds<Pixels>, from: f32, to: f32, color: Hsla, window: &mut Win
     let steps = ((to - from) * 4.).ceil().max(1.) as usize;
     for step in 1..=steps {
         let part = from + (to - from) * step as f32 / steps as f32;
-        path.arc_to(point(px(radius), px(radius)), px(0.), false, true, at(part));
+        path.arc_to(
+            point(px(radius), px(radius)),
+            measure::ORIGIN,
+            false,
+            true,
+            at(part),
+        );
     }
     if let Ok(path) = path.build() {
         window.paint_path(path, color);

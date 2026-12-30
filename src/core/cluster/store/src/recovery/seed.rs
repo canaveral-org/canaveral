@@ -33,6 +33,14 @@ impl ConsensusGate for UnsignedReplayGate {
         self.0.lease_aware_membership()
     }
 
+    fn requires_membership_seal(&self) -> bool {
+        self.0.requires_membership_seal()
+    }
+
+    fn allows_unpinned_membership(&self) -> bool {
+        self.0.allows_unpinned_membership()
+    }
+
     fn requires_durable_admission(&self) -> bool {
         self.0.requires_durable_admission()
     }

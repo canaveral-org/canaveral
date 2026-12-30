@@ -75,6 +75,7 @@ impl CanvasView {
             return;
         }
         window.focus(&self.focus, cx);
+        self.selected_part = None;
         self.search = None;
         self.notice = None;
         cx.notify();
@@ -106,7 +107,23 @@ impl CanvasView {
         }
         let place = self.camera.to_canvas(at);
         if let Some(index) = self.block_at(place) {
-            let block = self.scene.nodes[index].id;
+            let node = &self.scene.nodes[index];
+            let block = node.id;
+            if !event.modifiers.modified() {
+                if let Some(part) = node.part_at(place, self.camera.zoom) {
+                    self.select(Some(part), cx);
+                    if event.click_count == 2 {
+                        self.open(block, cx);
+                    } else {
+                        self.gesture = Gesture::Press {
+                            block,
+                            at,
+                            only: false,
+                        };
+                    }
+                    return;
+                }
+            }
             if event.click_count == 2 {
                 self.open(block, cx);
                 return;
@@ -231,6 +248,9 @@ impl CanvasView {
                         Gesture::Refused { refusal, at }
                     }
                 };
+                if matches!(self.gesture, Gesture::Drag(_)) {
+                    self.moved_camera();
+                }
                 self.drag(place, command(&event.modifiers));
             }
             Gesture::Drag(_) => self.drag(place, command(&event.modifiers)),
@@ -257,8 +277,25 @@ impl CanvasView {
         cx.notify();
     }
 
-    pub(super) fn on_release(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn on_release(
+        &mut self,
+        event: &MouseUpEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let clicked = match self.gesture {
+            Gesture::Press {
+                block: Item::Block(block),
+                ..
+            } if self.report_clicks && !event.modifiers.modified() => {
+                Some(self.selected_part.unwrap_or(block))
+            }
+            _ => None,
+        };
         self.release(cx);
+        if let Some(block) = clicked {
+            cx.emit(CanvasEvent::Clicked(block));
+        }
     }
 
     fn release(&mut self, cx: &mut Context<Self>) {
@@ -289,7 +326,7 @@ impl CanvasView {
                 }
             }
             Gesture::Drag(drag) => {
-                self.move_selection(drag.by, cx);
+                self.move_selection(drag.by, false, cx);
             }
             Gesture::Band { .. } => cx.emit(CanvasEvent::Selected),
             Gesture::Pan { .. }
@@ -302,13 +339,19 @@ impl CanvasView {
 
     fn hover(&mut self, at: Place, cx: &mut Context<Self>) {
         // The map covers what is below it.
-        let open = self.map_at(at).is_none();
+        let viewport = self.viewport();
+        let open = (0. ..=viewport.x).contains(&at.x)
+            && (0. ..=viewport.y).contains(&at.y)
+            && self.map_at(at).is_none();
         let port = self.port_at(at).filter(|_| open);
         let block = self
             .block_at(self.camera.to_canvas(at))
             .filter(|_| open)
             .map(|index| self.scene.nodes[index].id);
-        if port == self.hovered_port && block == self.hovered {
+        let line = (open && block.is_none() && port.is_none())
+            .then(|| self.line_at(self.camera.to_canvas(at)))
+            .flatten();
+        if port == self.hovered_port && block == self.hovered && line == self.hovered_line {
             return;
         }
         if port != self.hovered_port {
@@ -316,6 +359,7 @@ impl CanvasView {
         }
         self.hovered_port = port;
         self.hovered = block;
+        self.hovered_line = line;
         cx.notify();
     }
 
@@ -381,8 +425,11 @@ impl CanvasView {
             (_, Some(way)) if connecting => self.next_target(way.x + way.y > 0., shift, cx),
             (_, Some(way)) if alt => {
                 let far = if shift { GRID * 5. } else { GRID };
-                if self.move_selection(point(way.x * far, way.y * far), cx) {
-                    self.say_where();
+                if self.move_selection(point(way.x * far, way.y * far), true, cx) {
+                    self.moved_camera();
+                    if !self.reflows_vertical_overlaps {
+                        self.say_where();
+                    }
                 }
             }
             (_, Some(way)) if !command => self.walk(way, shift, cx),
@@ -437,6 +484,7 @@ impl CanvasView {
     }
 
     pub(super) fn select_all(&mut self, cx: &mut Context<Self>) {
+        self.selected_part = None;
         self.selection = self.scene.nodes.iter().map(|node| node.id).collect();
         self.selected_line = None;
         let selected = count(self.selected_blocks().count());
@@ -448,8 +496,13 @@ impl CanvasView {
         (self.selection.len() == 1).then(|| *self.selection.first().expect("one block"))
     }
 
+    pub(crate) fn zoom_by(&mut self, factor: f32, cx: &mut Context<Self>) {
+        self.zoom_to(self.aimed().zoom * factor, cx);
+    }
+
     /// Zooms around the middle, where 1 is 100%.
     pub fn zoom_to(&mut self, zoom: f32, cx: &mut Context<Self>) {
+        self.moved_camera();
         let viewport = self.viewport();
         let middle = point(viewport.x / 2., viewport.y / 2.);
         self.glide_to(self.camera.zoomed(zoom, middle), cx);
@@ -458,6 +511,9 @@ impl CanvasView {
     /// Selects the nearest block that way, or the one nearest the middle, and
     /// keeps the others selected if asked.
     fn walk(&mut self, way: Place, extend: bool, cx: &mut Context<Self>) {
+        if !extend && way.x == 0. && self.walk_part(way.y > 0., cx) {
+            return;
+        }
         let from = self
             .current
             .or_else(|| self.selection.last().copied())
@@ -487,6 +543,37 @@ impl CanvasView {
             Some((id, _)) => self.select_item(Some(id), cx),
             None => {}
         }
+    }
+
+    /// Walks the parts of the visible block before leaving it.
+    fn walk_part(&mut self, down: bool, cx: &mut Context<Self>) -> bool {
+        let Some(Item::Block(parent)) = self.current.or_else(|| self.only_selected()) else {
+            return false;
+        };
+        let Some(parts) = self
+            .scene
+            .node(Item::Block(parent))
+            .and_then(|node| node.visual.decoration.as_ref())
+            .map(|decoration| &decoration.parts)
+        else {
+            return false;
+        };
+        let current = self
+            .selected_part
+            .and_then(|part| parts.iter().position(|&id| id == part));
+        let next = match (current, down) {
+            (None, false) => None,
+            (None, true) => parts.first().copied(),
+            (Some(current), true) => parts.get(current + 1).copied(),
+            (Some(current), false) => {
+                Some(current.checked_sub(1).map_or(parent, |prior| parts[prior]))
+            }
+        };
+        if let Some(next) = next {
+            self.select(Some(next), cx);
+            return true;
+        }
+        false
     }
 
     /// Starts a line at the first port of the selected block, or moves on to
@@ -603,18 +690,24 @@ impl CanvasView {
 
     /// Goes through the lines of the selected block, or all lines.
     fn next_line(&mut self, cx: &mut Context<Self>) {
-        let ids: Vec<_> = self
+        let visible = self
             .scene
             .lines
             .iter()
             .filter(|line| {
-                self.selection.is_empty()
-                    || [line.start, line.end]
-                        .iter()
-                        .any(|tip| self.selection.contains(&self.scene.nodes[tip.node].id))
+                self.selected_part.is_none()
+                    && (self.selection.is_empty()
+                        || [line.start, line.end]
+                            .iter()
+                            .any(|tip| self.selection.contains(&self.scene.nodes[tip.node].id)))
             })
-            .map(|line| line.id)
-            .collect();
+            .map(|line| line.id);
+        let internal = self.scene.inner.iter().filter_map(|&(id, _)| {
+            let part = self.selected_part?;
+            let ends = self.canvas.connection_ends(id)?;
+            ends.iter().any(|end| end.block == part).then_some(id)
+        });
+        let ids: Vec<_> = visible.chain(internal).collect();
         if ids.is_empty() {
             return;
         }

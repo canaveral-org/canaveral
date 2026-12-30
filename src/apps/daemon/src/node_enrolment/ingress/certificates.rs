@@ -218,6 +218,7 @@ mod tests {
                 chain_pem: signed.cert.pem(),
                 private_key: signed.signing_key.serialize_der().into(),
             }),
+            tunnel_token: None,
         }
     }
 

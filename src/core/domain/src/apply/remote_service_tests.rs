@@ -4,13 +4,36 @@ use crate::apply::network::Gate;
 use base64::{engine::general_purpose::STANDARD, Engine};
 
 const HOST_KEY: &str = "fixture-host-spki";
+const MAX_REPLICA_HOSTS: [NodeActor; 5] = [
+    HOST,
+    SECOND,
+    THIRD,
+    NodeActor {
+        node_id: Uuid::from_u128(5),
+        incarnation: 1,
+    },
+    NodeActor {
+        node_id: Uuid::from_u128(6),
+        incarnation: 1,
+    },
+];
 const SAMPLE: PlacementTime = PlacementTime {
     boot: Uuid::from_u128(123),
     elapsed_nanos: 10,
 };
 
 fn remote(tx: &mut MemoryTransaction, controller: NodeActor, action: RemotePlacement) -> Applied {
-    let Outcome::V1(applied) = apply(
+    remote_under(tx, controller, action, CommandRules::CURRENT)
+}
+
+fn remote_under(
+    tx: &mut MemoryTransaction,
+    controller: NodeActor,
+    action: RemotePlacement,
+    rules: CommandRules,
+) -> Applied {
+    // Replicated remote placement uses the fixed leader-command rules.
+    let Outcome::V1(applied) = apply_under(
         tx,
         Command::V2(CommandV2 {
             actor: Actor::Internal,
@@ -22,8 +45,10 @@ fn remote(tx: &mut MemoryTransaction, controller: NodeActor, action: RemotePlace
                 time: SAMPLE,
                 action: Box::new(action),
                 secret_files: true,
+                service_steps: true,
             },
         }),
+        rules,
     )
     .unwrap();
     applied
@@ -249,7 +274,18 @@ fn dispatch(
 
 #[test]
 fn the_controller_must_find_a_local_pin_to_a_member() {
-    let (mut tx, service, owner, _) = fixture_with_hosts(&[HOST], 1, None);
+    finds_a_volume_for_a_member(VolumePlacement::Local {
+        node_id: HOST.node_id,
+    });
+}
+
+#[test]
+fn enrolled_hosts_discover_scheduled_volumes() {
+    finds_a_volume_for_a_member(VolumePlacement::Scheduled);
+}
+
+fn finds_a_volume_for_a_member(placement: VolumePlacement) {
+    let (mut tx, service, owner, mut spec) = fixture_with_hosts(&[HOST, SECOND], 1, None);
     let project = service.collection.project().unwrap();
     let tenant = project.organisation_id;
     let mut node = fixture_node(&tx, HOST);
@@ -268,15 +304,24 @@ fn the_controller_must_find_a_local_pin_to_a_member() {
         spec: VolumeSpec {
             name: String::new(),
             size_bytes: 4096,
-            placement: VolumePlacement::Local {
-                node_id: HOST.node_id,
-            },
+            placement,
         },
     };
     assert!(matches!(
         run(&mut tx, command(owner, 23, None, create)),
         Applied::Resource(Resource::Volume(_))
     ));
+    if placement == VolumePlacement::Scheduled {
+        let PermanentConfig::Service(consumer) = &mut spec.workload else {
+            unreachable!()
+        };
+        consumer.containers[0].volumes.push(ServiceVolumeRef {
+            id: object.id,
+            destination: None,
+        });
+        let mut sequence = 23;
+        scheduled_volumes::edit_consumer(&mut tx, service, owner, &spec, &mut sequence);
+    }
     let actor = Actor::Node(CONTROL);
     let cursor = Some(LocalVolumeCursor::Volumes {
         project,
@@ -319,6 +364,24 @@ fn the_controller_must_find_a_local_pin_to_a_member() {
     ));
     let plan = read_as(&tx, actor, QueryKind::PlanVolume { object }).unwrap();
     assert!(matches!(plan, View::VolumeAllocation(Some(plan)) if plan.node == HOST));
+    if matches!(placement, VolumePlacement::Scheduled) {
+        let mut other = fixture_node(&tx, SECOND);
+        other.cluster.roles.host.insert(HostRole::Volume);
+        other.cluster.budgets.volume_bytes = 8192;
+        other.inventory.disk = node.inventory.disk.clone();
+        put_node(&mut tx, other);
+        attest(&mut tx, SECOND);
+        assert_eq!(
+            read_as(&tx, actor, scan(SECOND, HOST_KEY, tenant, SAMPLE, cursor)),
+            Ok(View::LocalVolumeCandidate {
+                object: None,
+                next: Some(LocalVolumeCursor::Volumes {
+                    project,
+                    after: Some(object.id)
+                })
+            })
+        );
+    }
     let end = Some(LocalVolumeCursor::Projects {
         organisation_id: tenant,
         after: Some(project.project_id),
@@ -347,8 +410,16 @@ fn the_controller_must_find_a_local_pin_to_a_member() {
         organisation_id: id(777),
         after: None,
     });
+    let foreign_project = Some(LocalVolumeCursor::Volumes {
+        project: ProjectScope {
+            organisation_id: id(777),
+            project_id: project.project_id,
+        },
+        after: None,
+    });
     for query in [
         scan(HOST, HOST_KEY, tenant, SAMPLE, foreign),
+        scan(HOST, HOST_KEY, tenant, SAMPLE, foreign_project),
         scan(previous, HOST_KEY, tenant, SAMPLE, cursor),
         scan(HOST, "different", tenant, SAMPLE, cursor),
         scan(HOST, HOST_KEY, id(777), SAMPLE, cursor),
@@ -390,6 +461,14 @@ fn the_controller_must_find_a_local_pin_to_a_member() {
         object: None,
         next: None,
     };
+    let skipped = View::LocalVolumeCandidate {
+        object: None,
+        next: Some(LocalVolumeCursor::Volumes {
+            project,
+            after: Some(object.id),
+        }),
+    };
+    let scheduled = placement == VolumePlacement::Scheduled;
     for (close, expected) in [
         (
             (|n| n.cluster.budgets.volume_bytes = 0) as fn(&mut Node),
@@ -397,7 +476,10 @@ fn the_controller_must_find_a_local_pin_to_a_member() {
         ),
         (|n| n.cluster.placement.draining = true, &nothing),
         // A page is only a hint. The plan compares the size with the budget.
-        (|n| n.cluster.budgets.volume_bytes = 2048, &candidate),
+        (
+            |n| n.cluster.budgets.volume_bytes = 2048,
+            if scheduled { &skipped } else { &candidate },
+        ),
     ] {
         let mut closed = node.clone();
         close(&mut closed);
@@ -405,11 +487,14 @@ fn the_controller_must_find_a_local_pin_to_a_member() {
         assert_eq!(page(&tx, cursor).as_ref(), Ok(expected));
         assert!(page(&tx, foreign).is_err());
         assert_eq!(
-            read_as(&tx, actor, QueryKind::PlanVolume { object }),
-            Ok(View::VolumeAllocation(None))
+            scheduled_volumes::planned_volume(&tx, object).map(|plan| plan.node),
+            scheduled.then_some(SECOND)
         );
     }
 }
+
+#[path = "remote_service_tests/scheduled_volumes.rs"]
+mod scheduled_volumes;
 
 #[path = "remote_service_tests/databases.rs"]
 mod databases;
@@ -649,6 +734,295 @@ fn a_service_waits_for_its_unavailable_volume_host_even_with_an_eligible_peer() 
             ..
         }
     ));
+}
+
+#[test]
+fn a_host_with_eight_container_copies_has_no_place_for_a_ninth() {
+    let (mut tx, object) = executor_slots_fixture(&[HOST], 9);
+    for replica in 0..8 {
+        assert_eq!(place_replica(&mut tx, object, replica), HOST);
+    }
+    let ninth = placement(&tx, object, 8);
+    assert!(
+        matches!(
+            ninth,
+            View::ServicePlacement {
+                decision: PlacementDecision::Blocked { .. },
+                ..
+            }
+        ),
+        "{ninth:?}",
+    );
+    let value = permanent::row(&tx, object).ok().unwrap();
+    let steps = container::placement::replica_steps(
+        &tx,
+        &environment::Quota,
+        &environment::Holds,
+        object,
+        &value,
+    )
+    .ok()
+    .unwrap();
+    assert_eq!(
+        steps[8].remote_placement,
+        RemotePlacementStep::Blocked {
+            reason: PlacementBlockReason::ExecutorCapacity
+        }
+    );
+
+    // At the same ledger revision, the ninth reservation is refused on a
+    // current entry but still commits when replaying an acknowledged old one.
+    let reserve = RemotePlacement::Reserve {
+        object,
+        replica: 8,
+        generation: 1,
+        node: HOST,
+        ledger_revision: 9,
+    };
+    assert_eq!(
+        remote(&mut tx, CONTROL, reserve.clone()),
+        Applied::Rejected(ErrorCode::NoEligibleNode),
+    );
+    assert!(matches!(
+        remote_under(&mut tx, CONTROL, reserve, CommandRules::PriorityPreemption),
+        Applied::Resource(Resource::Node(_)),
+    ));
+}
+
+fn executor_slots_fixture(hosts: &[NodeActor], replicas: u16) -> (MemoryTransaction, Object) {
+    let (mut tx, object) = spread_fixture(hosts, replicas);
+    for &host in hosts {
+        let mut row = fixture_node(&tx, host);
+        row.cluster.budgets.permanent.cpu_millicores = 1_000;
+        put_node(&mut tx, row);
+    }
+    (tx, object)
+}
+
+fn occupy_executor_slots(tx: &mut MemoryTransaction, node: NodeActor, project: ProjectScope) {
+    let mut ledger = mutation::cluster_view::ledger(&OwnerView::reader(tx), node.node_id).unwrap();
+    let occupied = ledger
+        .reservations
+        .values()
+        .filter(|reservation| {
+            container::placement::reservation_uses_executor(tx, reservation).unwrap()
+        })
+        .count();
+    for offset in occupied..crate::HOST_EXECUTION_SLOTS {
+        let id = Uuid::from_u128(95_000 + offset as u128);
+        ledger.reservations.insert(
+            id,
+            ReservationRequest {
+                workload_id: id,
+                organisation_id: Some(project.organisation_id),
+                workload_kind: WorkloadKind::General,
+                preemptible: false,
+                bucket: Bucket::Permanent,
+                architecture: "aarch64".into(),
+                role: HostRole::Container,
+                resources: amounts([1, 0, 0, 0]),
+                borrowed: Resources::default(),
+                failover: false,
+            },
+        );
+    }
+    tx.put(
+        RecordKey::CapacityLedger(node.node_id),
+        Record::CapacityLedger(ledger),
+    )
+    .unwrap();
+}
+
+#[test]
+fn container_places_spread_and_return_when_a_copy_ends() {
+    let hosts = [HOST, SECOND, THIRD];
+    let (mut tx, object) = executor_slots_fixture(&hosts, 25);
+    let first = place_replica(&mut tx, object, 0);
+    assert_eq!(first, HOST);
+    let work = dispatch(&tx, first, None).0.unwrap().work;
+    for replica in 1..24 {
+        assert_eq!(
+            reserve_replica(&mut tx, object, replica),
+            hosts[usize::from(replica) % 3]
+        );
+    }
+    assert_eq!(chosen(&tx, object, 24), None);
+    let report = |sequence, result| RemotePlacement::Report {
+        progress: RemoteProgress {
+            work,
+            sequence,
+            result,
+        },
+        enrolment_key: HOST_KEY.into(),
+    };
+    assert_eq!(
+        remote(&mut tx, CONTROL, report(1, RemoteResult::Accepted)),
+        Applied::Empty
+    );
+    assert_eq!(chosen(&tx, object, 24), None);
+    resource_reply(remote(
+        &mut tx,
+        CONTROL,
+        report(
+            2,
+            RemoteResult::Exited {
+                container: 0,
+                exit_status: 0,
+            },
+        ),
+    ));
+    assert_eq!(chosen(&tx, object, 24), None);
+    for _ in 0..2 {
+        resource_reply(remote(
+            &mut tx,
+            CONTROL,
+            RemotePlacement::Offer {
+                object,
+                replica: 0,
+                generation: 1,
+                node: HOST,
+            },
+        ));
+        assert_eq!(chosen(&tx, object, 24), None);
+    }
+    assert!(matches!(
+        remote(
+            &mut tx,
+            CONTROL,
+            RemotePlacement::Release { object, replica: 0 }
+        ),
+        Applied::Resource(Resource::Node(_)),
+    ));
+    assert_eq!(reserve_replica(&mut tx, object, 24), HOST);
+}
+
+#[test]
+fn a_refused_container_starts_on_another_host_when_one_fits() {
+    let (mut tx, object) = executor_slots_fixture(&[HOST, SECOND], 1);
+    assert_eq!(place_replica(&mut tx, object, 0), HOST);
+    let work = dispatch(&tx, HOST, None).0.unwrap().work;
+    let report = |sequence, result| RemotePlacement::Report {
+        progress: RemoteProgress {
+            work,
+            sequence,
+            result,
+        },
+        enrolment_key: HOST_KEY.into(),
+    };
+    assert_eq!(
+        remote(&mut tx, CONTROL, report(1, RemoteResult::Accepted)),
+        Applied::Empty
+    );
+    let value = resource_reply(remote(
+        &mut tx,
+        CONTROL,
+        report(
+            2,
+            RemoteResult::Refused {
+                reason: RemoteRefusal::ExecutorCapacity,
+            },
+        ),
+    ));
+    assert!(value
+        .conditions
+        .iter()
+        .any(|entry| entry.reason == "host_executor_execution_capacity"));
+    resource_reply(remote(
+        &mut tx,
+        CONTROL,
+        RemotePlacement::Offer {
+            object,
+            replica: 0,
+            generation: 1,
+            node: HOST,
+        },
+    ));
+    assert_eq!(place_replica(&mut tx, object, 0), SECOND);
+}
+
+#[test]
+fn refusal_rotates_to_an_empty_host_before_colocating_copies() {
+    let (mut tx, object) = executor_slots_fixture(&[HOST, SECOND, THIRD], 2);
+    assert_eq!(place_replica(&mut tx, object, 0), HOST);
+    assert_eq!(place_replica(&mut tx, object, 1), SECOND);
+    let work = dispatch(&tx, HOST, None).0.unwrap().work;
+    let report = |sequence, result| RemotePlacement::Report {
+        progress: RemoteProgress {
+            work,
+            sequence,
+            result,
+        },
+        enrolment_key: HOST_KEY.into(),
+    };
+    assert_eq!(
+        remote(&mut tx, CONTROL, report(1, RemoteResult::Accepted)),
+        Applied::Empty
+    );
+    resource_reply(remote(
+        &mut tx,
+        CONTROL,
+        report(
+            2,
+            RemoteResult::Refused {
+                reason: RemoteRefusal::ExecutorCapacity,
+            },
+        ),
+    ));
+    resource_reply(remote(
+        &mut tx,
+        CONTROL,
+        RemotePlacement::Offer {
+            object,
+            replica: 0,
+            generation: 1,
+            node: HOST,
+        },
+    ));
+    assert_eq!(place_replica(&mut tx, object, 0), THIRD);
+}
+
+#[test]
+fn a_compatible_refusal_retry_preserves_the_committed_receipt() {
+    use RemoteRefusal::{ExecutorCapacity, ExecutorRefused, ExecutorSlotHeld};
+    for (first, retry) in [
+        (ExecutorCapacity, ExecutorRefused),
+        (ExecutorRefused, ExecutorSlotHeld),
+    ] {
+        let (mut tx, object) = executor_slots_fixture(&[HOST], 1);
+        assert_eq!(place_replica(&mut tx, object, 0), HOST);
+        let work = dispatch(&tx, HOST, None).0.unwrap().work;
+        let progress = |sequence, result| RemoteProgress {
+            work,
+            sequence,
+            result,
+        };
+        let report = |progress| RemotePlacement::Report {
+            progress,
+            enrolment_key: HOST_KEY.into(),
+        };
+        assert_eq!(
+            remote(
+                &mut tx,
+                CONTROL,
+                report(progress(1, RemoteResult::Accepted))
+            ),
+            Applied::Empty
+        );
+        let committed = progress(2, RemoteResult::Refused { reason: first });
+        resource_reply(remote(&mut tx, CONTROL, report(committed)));
+        assert_eq!(
+            remote(
+                &mut tx,
+                CONTROL,
+                report(progress(2, RemoteResult::Refused { reason: retry }))
+            ),
+            Applied::Empty
+        );
+        assert_eq!(
+            container::progress(&OwnerView::reader(&tx), object, 0).unwrap(),
+            Some(committed)
+        );
+    }
 }
 
 #[test]
@@ -963,7 +1337,7 @@ fn spreading_never_chooses_an_ineligible_host() {
     assert_eq!(place_replica(&mut tx, object, 0), HOST);
     let second = fixture_node(&tx, SECOND);
     assert_eq!(chosen(&tx, object, 1), Some(SECOND));
-    let variants: [fn(&mut Node); 10] = [
+    let variants: [fn(&mut Node); 9] = [
         // Tenancy.
         |node| node.cluster.tenancy = NodeTenancy::Shared,
         |node| {
@@ -974,8 +1348,7 @@ fn spreading_never_chooses_an_ineligible_host() {
         // Capacity budget: none at all, then one millicore short of a replica.
         |node| node.cluster.budgets.permanent = Resources::default(),
         |node| node.cluster.budgets.permanent = amounts([31, 320, 420, 510]),
-        // Gates: the mesh admission no longer matches, holds, removal, role.
-        |node| node.cluster.identity.revision += 1,
+        // Holds, removal, and role.
         |node| node.cluster.placement.draining = true,
         |node| node.cluster.placement.fenced = true,
         |node| node.cluster.state = NodeState::Removed,
@@ -990,7 +1363,11 @@ fn spreading_never_chooses_an_ineligible_host() {
         put_node(&mut tx, node);
         assert_eq!(chosen(&tx, object, 1), Some(HOST));
     }
+    let mut second = second;
+    second.cluster.identity.revision += 1;
     put_node(&mut tx, second);
+    assert_eq!(chosen(&tx, object, 1), None);
+    attest(&mut tx, SECOND);
     assert_eq!(chosen(&tx, object, 1), Some(SECOND));
 }
 
@@ -1680,10 +2057,7 @@ fn remote_exit_evidence_and_no_executor_refusals_are_durable() {
             Some(Record::RemoteProgress(progress)) if progress.work == work && progress.result == terminal)
         );
         if let RemoteResult::Refused { reason } = terminal {
-            let code = match reason {
-                RemoteRefusal::NoExecutor => "no_executor",
-                RemoteRefusal::ExecutorRefused => "remote_executor_refused",
-            };
+            let code = reason.reason();
             assert!(applied.conditions.iter().any(|entry| entry.reason == code));
             assert!(applied.observed.is_empty());
         }
@@ -2824,7 +3198,7 @@ fn a_policy_suppressed_slot_releases_its_reservation() {
 #[test]
 fn remote_launch_edits_wait_for_old_permit_cleanup_before_replacement() {
     for field in ["command", "args", "image"] {
-        let (mut tx, object, owner, mut spec) = fixture_with_service();
+        let (mut tx, object, owner, mut spec) = fixture_with_hosts(&[HOST], 2, None);
         let resolve = |generation, images| RemotePlacement::ResolveImages {
             failure: None,
             object,
@@ -2869,6 +3243,12 @@ fn remote_launch_edits_wait_for_old_permit_cleanup_before_replacement() {
             }
             _ => unreachable!(),
         }
+        // Another port as well, so both copies stop before new ones start.
+        service.containers[0].ports.push(ServicePort {
+            name: "extra".into(),
+            port: 9091,
+            clients: None,
+        });
         let edited = resource_reply(run(
             &mut tx,
             command(
@@ -2994,7 +3374,7 @@ fn remote_launch_edits_wait_for_old_permit_cleanup_before_replacement() {
 #[test]
 fn remote_scale_down_releases_only_after_cleanup_and_finishes_deletion() {
     for (deleting, started) in [(false, true), (true, true), (true, false)] {
-        let (mut tx, object, owner, _) = fixture_with_service();
+        let (mut tx, object, owner, _) = fixture_with_hosts(&[HOST], 2, None);
         attest(&mut tx, HOST);
         resource_reply(remote(
             &mut tx,
@@ -3839,6 +4219,15 @@ fn every_placement_block_reason_is_reachable_and_shown() {
     }
     put_node(&mut tx, host.clone());
     assert_eq!(steps(&tx, owner, object), [PENDING]);
+
+    let mut full_executor = tx.clone();
+    occupy_executor_slots(
+        &mut full_executor,
+        HOST,
+        object.collection.project().unwrap(),
+    );
+    shows(&full_executor, ExecutorCapacity);
+    reached.insert(ExecutorCapacity);
 
     // An unexpired ephemeral preemption hold keeps the host for its trigger.
     let scope = object.collection.project().unwrap();
@@ -5271,6 +5660,11 @@ mod moves;
 #[path = "remote_service_tests/work_queue.rs"]
 mod work_queue;
 
+#[path = "remote_service_tests/rollout.rs"]
+mod rollout;
+#[path = "remote_service_tests/stack_releases.rs"]
+mod stack_releases;
+
 fn settled(tx: &MemoryTransaction, node: NodeActor) -> (Version, Vec<PermanentWork>) {
     let kind = QueryKind::SettledPermits { node };
     match read_as(tx, Actor::Internal, kind).unwrap() {
@@ -5283,7 +5677,7 @@ fn settled(tx: &MemoryTransaction, node: NodeActor) -> (Version, Vec<PermanentWo
 /// issues it until its cleanup, and nothing brings it back after that.
 #[test]
 fn a_host_may_forget_a_service_permit_only_once_control_is_done_with_it() {
-    let (mut tx, object, _, _) = fixture_with_service();
+    let (mut tx, object, _, _) = fixture_with_hosts(&[HOST], 2, None);
     attest(&mut tx, HOST);
     let resolve = RemotePlacement::ResolveImages {
         object,

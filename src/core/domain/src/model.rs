@@ -1,12 +1,12 @@
 use crate::{
-    Account, Actor, CanvasPlace, ControlCaIssuer, EphemeralAdmission, EphemeralPolicy,
-    EphemeralPreemption, EphemeralRequest, EphemeralScope, EphemeralSpec, Installation, JoinToken,
-    KeyAction, LeaseScope, LevelId, LevelKind, Node, NodeActor, NodeBudgets, NodeDefaults,
-    NodeInventory, NodeRoles, NodeTenancy, Operator, Organisation, OrganisationMember,
-    OrganisationRole, OrganisationState, PasswordHash, PermanentManager, PermanentResource,
-    PermanentSpec, PlacementHold, PlacementRequest, PriorityLevels, PriorityLevelsEdit, Project,
-    ProjectKey, ProjectMember, ProjectRole, PublicControlCa, PublicNodeIdentity, ReplicaReport,
-    Session, SetupAudit, SetupGrant, Verifier,
+    Account, Actor, CanvasPlace, ControlCaIssuer, EphemeralAdmission, EphemeralOffer,
+    EphemeralPolicy, EphemeralPreemption, EphemeralRequest, EphemeralScope, EphemeralSpec,
+    Installation, JoinToken, KeyAction, LeaseScope, LevelId, LevelKind, Node, NodeActor,
+    NodeBudgets, NodeDefaults, NodeInventory, NodeRoles, NodeTenancy, Operator, Organisation,
+    OrganisationMember, OrganisationRole, OrganisationState, PasswordHash, PermanentManager,
+    PermanentResource, PermanentSpec, PlacementHold, PlacementRequest, PriorityLevels,
+    PriorityLevelsEdit, Project, ProjectKey, ProjectMember, ProjectRole, PublicControlCa,
+    PublicNodeIdentity, ReplicaReport, Session, SetupAudit, SetupGrant, Verifier,
 };
 pub use canaveral_domain_foundation::{
     committed_seconds, issuer_deadline, Collection, ErrorCode, Fingerprint, Object, Problem,
@@ -142,6 +142,9 @@ impl Resource {
     rename_all_fields = "camelCase"
 )]
 pub enum Mutation {
+    Tunnel {
+        command: crate::tunnel::TunnelMutation,
+    },
     AddModel {
         id: Uuid,
         spec: Box<crate::ModelSpec>,
@@ -166,6 +169,12 @@ pub enum Mutation {
     SetSharedWebListeners {
         node_id: Uuid,
         listeners: crate::SharedWebListeners,
+    },
+    MoveHostnameAddress {
+        route: Object,
+        source_node_id: Uuid,
+        target_node_id: Uuid,
+        address: std::net::IpAddr,
     },
     ClaimHostname {
         route: Object,
@@ -239,6 +248,8 @@ pub enum Mutation {
         /// schema 66.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         serves_https: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        connector_ready: Option<bool>,
     },
     SetIngressLimits {
         limits: crate::IngressLimits,
@@ -279,6 +290,9 @@ pub enum Mutation {
         /// delivers it. A command from before hosts did leaves this out.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         secret_files: bool,
+        /// Revalidate the move with the one-at-a-time rollout rules.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        service_steps: bool,
     },
     /// Create or replace the tile of a service on the members' dashboard.
     ShowApp {
@@ -328,6 +342,11 @@ pub enum Mutation {
     /// key stays: a different one is refused.
     RegisterSecretsKey {
         key_id: crate::SecretsKeyId,
+    },
+    /// An operator wants another key. The leader makes it and takes the steps.
+    ReplaceSecretsKey,
+    ChangeSecretsKey {
+        step: crate::SecretsKeyStep,
     },
     CreateSecret {
         object: Object,
@@ -486,6 +505,12 @@ pub enum Mutation {
         object: Object,
         patch: serde_json::Value,
         manager: PermanentManager,
+    },
+    /// Records or advances an installation of a stack's services.
+    StackRelease {
+        project: ProjectScope,
+        name: String,
+        action: crate::StackReleaseAction,
     },
     /// Gives a service the settings and images of an earlier generation.
     RollBackService {
@@ -824,6 +849,22 @@ pub enum Mutation {
         expires_at: Timestamp,
     },
     SignOut,
+    BindClientDevice {
+        proof: crate::ClientDeviceProof,
+        name: String,
+        platform: String,
+        new_registration: bool,
+    },
+    UseClientDevice {
+        proof: crate::ClientDeviceProof,
+    },
+    RemoveClientDevice {
+        account_id: Option<Uuid>,
+        device_id: Uuid,
+    },
+    RecordClientHistory {
+        rows: Vec<crate::ClientHistoryRow>,
+    },
     SetEphemeralCeiling {
         organisation_id: Uuid,
         policy: EphemeralPolicy,
@@ -906,6 +947,9 @@ pub enum Mutation {
         project: ProjectScope,
         request_id: Uuid,
         generation: u64,
+        /// The other work its node can admit during a priority resumption.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        offers: Vec<EphemeralOffer>,
     },
     /// Claims the lease key of `scope`. Like the other client lifecycle
     /// commands it names the request generation it acts on.
@@ -919,6 +963,17 @@ pub enum Mutation {
         project: ProjectScope,
         request_id: Uuid,
         generation: u64,
+    },
+    /// Makes room for the first eligible waiting request on the offered nodes.
+    SchedulePriorityPreemption {
+        offers: Vec<EphemeralOffer>,
+    },
+    SchedulePermanentPreemption {
+        object: Object,
+        replica: u16,
+        generation: Version,
+        time: crate::PlacementTime,
+        observed_at: Timestamp,
     },
     NoticeEphemeralPreemption {
         trigger: EphemeralPreemption,
@@ -1007,9 +1062,15 @@ pub enum Command {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum Applied {
+    StackRelease(Box<crate::StackRelease>),
+    StackReleaseRefused {
+        reason: ErrorCode,
+        detail: String,
+    },
     IngressProjection(Box<crate::IngressProjection>),
     IngressStatus(crate::IngressStatus),
     HostnameStatus(Box<crate::HostnameStatus>),
+    AbandonedTunnel(Box<crate::tunnel::AbandonedTunnel>),
     Resource(Resource),
     Session(Session),
     /// The hold a preemption command took or found for its trigger, or none

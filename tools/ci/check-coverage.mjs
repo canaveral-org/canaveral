@@ -28,8 +28,8 @@ const replication = `${store}/replication`;
 export const rustRuns = [
   {
     job: foundationStore,
-    command: 'cargo test -p canaveral-domain -p canaveral-domain-cluster -p canaveral-domain-compute -p canaveral-domain-container -p canaveral-domain-environment -p canaveral-domain-foundation -p canaveral-domain-identity -p canaveral-domain-network -p canaveral-domain-storage -p canaveral-store --all-features --locked',
-    targets: ['canaveral_domain', 'canaveral_domain_cluster', 'canaveral_domain_compute', 'canaveral_domain_container', 'canaveral_domain_environment', 'canaveral_domain_foundation', 'canaveral_domain_identity', 'canaveral_domain_network', 'canaveral_domain_storage', 'canaveral_store', 'contract_lint', 'command_roundtrip'],
+    command: 'cargo test -p canaveral-domain -p canaveral-domain-cluster -p canaveral-domain-compute -p canaveral-domain-container -p canaveral-domain-environment -p canaveral-domain-foundation -p canaveral-domain-identity -p canaveral-domain-network -p canaveral-domain-storage -p canaveral-plugin -p canaveral-plugins -p canaveral-plugin-postgresql -p canaveral-plugin-sqlite -p canaveral-store --all-features --locked',
+    targets: ['canaveral_domain', 'canaveral_domain_cluster', 'canaveral_domain_compute', 'canaveral_domain_container', 'canaveral_domain_environment', 'canaveral_domain_foundation', 'canaveral_domain_identity', 'canaveral_domain_network', 'canaveral_domain_storage', 'canaveral_plugin', 'canaveral_plugins', 'canaveral_plugin_postgresql', 'canaveral_plugin_sqlite', 'canaveral_store', 'contract_lint', 'command_roundtrip'],
     localCheck: true,
   },
   {

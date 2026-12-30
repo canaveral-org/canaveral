@@ -1,0 +1,155 @@
+name: Installed Linux acceptance
+# Sets up six virtual machines with the real installer, three control and three
+# container machines, and tries what people do with them. Push a commit to an
+# `acceptance/**` branch. A name that ends in `-a` to `-m` runs one group:
+# A stack file, B volumes, C secrets, D internet access, E connect, F public
+# address, G lost machine, H update, I HTTPS host recovery, J control loss with
+# default renewal, K scheduler priority, L stack releases, M HTTPS address move.
+# This is no required check.
+#
+# It must never cost money. Every job runs only while the repository is public,
+# names its runner literally and has a time limit. Caches are only restored.
+on:
+  push:
+    branches: ['acceptance/**']
+  workflow_dispatch:
+    inputs:
+      group:
+        description: Acceptance group
+        type: choice
+        options: [all, A, B, C, D, E, F, G, H, I, J, K, L, M, guests]
+        default: all
+permissions:
+  contents: read
+concurrency:
+  group: acceptance-${{ github.ref }}-${{ inputs.group }}
+  cancel-in-progress: true
+jobs:
+  build:
+    if: github.event.repository.visibility == 'public'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      groups: ${{ steps.selection.outputs.groups }}
+      binaries: ${{ steps.selection.outputs.binaries }}
+    env:
+      CARGO_BUILD_JOBS: '3'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - id: selection
+        env:
+          REQUESTED: ${{ inputs.group }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          selection=${REQUESTED:-all}
+          if [[ -z $REQUESTED ]]; then
+            case "$BRANCH" in
+              *-[a-m])
+                selection=$(printf '%s' "${BRANCH##*-}" | tr '[:lower:]' '[:upper:]') ;;
+              *-guests) selection=guests ;;
+            esac
+          fi
+          case "$selection" in
+            all) groups='["A","B","C","D","E","F","G","H","I","J","K","L","M"]' ;;
+            [A-M]|guests) groups="[\"$selection\"]" ;;
+            *) exit 2 ;;
+          esac
+          echo "groups=$groups" >>"$GITHUB_OUTPUT"
+          if [[ $selection != guests ]]; then echo binaries=true >>"$GITHUB_OUTPUT"; fi
+      - if: steps.selection.outputs.binaries == 'true'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - if: steps.selection.outputs.binaries == 'true'
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24.22.3'
+      - if: steps.selection.outputs.binaries == 'true'
+        uses: ./.github/actions/cargo-cache
+        with:
+          platform: ubuntu-24.04
+          build: daemon-binary
+      - if: steps.selection.outputs.binaries == 'true'
+        env:
+          BUILD_UPGRADE: ${{ contains(fromJSON(steps.selection.outputs.groups), 'H') }}
+        run: |
+          cargo build --locked -p canaverald -p canaveral-cli --features lab-acme-authority
+          strip --strip-debug target/debug/canaverald target/debug/canaveral
+          mkdir -p "$RUNNER_TEMP/cvl-binaries"
+          install -m 0755 target/debug/{canaverald,canaveral} "$RUNNER_TEMP/cvl-binaries/"
+          artifacts=(cvl-binaries)
+          if [[ $BUILD_UPGRADE == true ]]; then
+            node tools/lab/acceptance/build-next.mjs
+            artifacts+=(cvl-upgrade-build)
+          fi
+          tar -C "$RUNNER_TEMP" -cf "$RUNNER_TEMP/cvl-build.tar" "${artifacts[@]}"
+      - if: steps.selection.outputs.binaries == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: installed-linux-binaries
+          path: ${{ runner.temp }}/cvl-build.tar
+          retention-days: 1
+          if-no-files-found: error
+  installed-linux:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    strategy:
+      fail-fast: false
+      matrix:
+        group: ${{ fromJSON(needs.build.outputs.groups) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24.22.3'
+      - if: needs.build.outputs.binaries == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: installed-linux-binaries
+          path: ${{ runner.temp }}
+      - if: needs.build.outputs.binaries == 'true'
+        run: tar -C "$RUNNER_TEMP" -xf "$RUNNER_TEMP/cvl-build.tar"
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils busybox-static acl libcap2-bin
+      - if: matrix.group == 'K'
+        run: sudo apt-get install -y --no-install-recommends musl-tools e2fsprogs
+      - run: bash tools/lab/acceptance/hosted.sh
+        env:
+          CARGO_BUILD_JOBS: '3'
+          CVL_CHOICE: ${{ matrix.group }}
+          CVL_BUILD_DIR: ${{ runner.temp }}/cvl-binaries
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: installed-linux-results-${{ matrix.group }}
+          path: ${{ runner.temp }}/cvl-acceptance-results.jsonl
+          retention-days: 1
+          if-no-files-found: ignore
+  summary:
+    needs: [build, installed-linux]
+    if: always() && github.event.repository.visibility == 'public'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24.22.3'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        continue-on-error: true
+        with:
+          pattern: installed-linux-results-*
+          path: ${{ runner.temp }}/cvl-results
+      - run: node tools/lab/acceptance/summary.mjs
+        env:
+          CVL_GROUPS: ${{ needs.build.outputs.groups }}
+          CVL_BUILD_RESULT: ${{ needs.build.result }}
+          CVL_MATRIX_RESULT: ${{ needs.installed-linux.result }}

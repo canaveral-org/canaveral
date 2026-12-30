@@ -23,12 +23,16 @@ pub const CLOSE: f64 = 0.8;
 pub enum Measure {
     Processor,
     Memory,
+    Received,
+    Sent,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Point {
     processor: Option<u64>,
     memory: Option<u64>,
+    received: Option<u64>,
+    sent: Option<u64>,
 }
 
 impl Point {
@@ -36,6 +40,8 @@ impl Point {
         match measure {
             Measure::Processor => self.processor,
             Measure::Memory => self.memory,
+            Measure::Received => self.received,
+            Measure::Sent => self.sent,
         }
     }
 }
@@ -68,11 +74,25 @@ impl History {
         self.current = state == MetricsState::Current;
         if let Some(new) = points {
             let step = new.step_seconds.max(1);
-            let measured = new.cpu_millicores.iter().zip(&new.memory_bytes);
-            let points = (0..).zip(measured).map(|(index, (processor, memory))| {
-                let at = new.start.saturating_add(step.saturating_mul(index));
-                let (processor, memory) = (*processor, *memory);
-                (at, Point { processor, memory })
+            let length = [
+                new.cpu_millicores.len(),
+                new.memory_bytes.len(),
+                new.network_receive_bytes_per_second.len(),
+                new.network_send_bytes_per_second.len(),
+            ]
+            .into_iter()
+            .max()
+            .unwrap_or_default();
+            let at = |values: &[Option<u64>], index| values.get(index).copied().flatten();
+            let points = (0..length).map(|index| {
+                let time = new.start.saturating_add(step.saturating_mul(index as u64));
+                let point = Point {
+                    processor: at(&new.cpu_millicores, index),
+                    memory: at(&new.memory_bytes, index),
+                    received: at(&new.network_receive_bytes_per_second, index),
+                    sent: at(&new.network_send_bytes_per_second, index),
+                };
+                (time, point)
             });
             self.points.extend(points);
         }
@@ -95,6 +115,8 @@ impl History {
         let value = match measure {
             Measure::Processor => latest.cpu_millicores,
             Measure::Memory => latest.memory_bytes,
+            Measure::Received => latest.network_receive_bytes_per_second,
+            Measure::Sent => latest.network_send_bytes_per_second,
         };
         Some((value?, self.current))
     }
@@ -108,10 +130,14 @@ impl History {
     /// The lines of a chart. A moment without a number ends a line, and so
     /// does one that is missing.
     pub fn runs(&self, measure: Measure) -> Vec<Run> {
-        let start = self.now.saturating_sub(WINDOW);
+        self.runs_at(measure, self.now)
+    }
+
+    fn runs_at(&self, measure: Measure, end: u64) -> Vec<Run> {
+        let start = end.saturating_sub(WINDOW);
         let mut runs: Vec<Run> = Vec::new();
         let mut before = None;
-        for (at, point) in &self.points {
+        for (at, point) in self.points.range(start..=end) {
             let Some(value) = point.get(measure) else {
                 before = None;
                 continue;
@@ -162,6 +188,7 @@ impl MachineHour {
         match measure {
             Measure::Processor => self.processor,
             Measure::Memory => self.memory,
+            Measure::Received | Measure::Sent => 0,
         }
     }
 
@@ -217,6 +244,7 @@ pub struct Last {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Usage {
     copies: Vec<CopyUsage>,
+    now: u64,
     /// A copy got its first numbers in an answer about a part of the hour. It
     /// may have older ones.
     partly: bool,
@@ -234,6 +262,7 @@ impl Usage {
 
     /// Takes in the answer to a read from [`Usage::since`].
     pub fn add(&mut self, answer: ServiceMetrics) {
+        self.now = answer.now;
         let whole = self.since().is_none();
         let mut partly = false;
         let mut known: BTreeMap<u64, _> = std::mem::take(&mut self.copies)
@@ -261,6 +290,10 @@ impl Usage {
         self.copies.iter().any(|copy| copy.history.is_known())
     }
 
+    pub fn by_copy(&self) -> impl Iterator<Item = (u64, &History)> {
+        self.copies.iter().map(|copy| (copy.replica, &copy.history))
+    }
+
     /// The copy that uses the most, of those whose numbers are of now, or of
     /// all when no number is.
     pub fn busiest(&self, measure: Measure) -> Option<Last> {
@@ -286,6 +319,18 @@ impl Usage {
         let copies = self.copies.iter();
         copies
             .map(|copy| (copy.replica, copy.history.runs(measure)))
+            .collect()
+    }
+
+    pub fn as_of(&self) -> u64 {
+        self.now
+    }
+
+    /// Draws each service against the same end of the hour.
+    pub fn lines_at(&self, measure: Measure, end: u64) -> Vec<(u64, Vec<Run>)> {
+        self.copies
+            .iter()
+            .map(|copy| (copy.replica, copy.history.runs_at(measure, end)))
             .collect()
     }
 
@@ -494,5 +539,27 @@ mod tests {
         let mut new = Usage::default();
         new.add(answer(300, json!([none(0, "not_measured", old)])));
         assert!(!new.is_known());
+    }
+
+    #[test]
+    fn project_charts_use_one_end_even_when_services_answer_at_different_times() {
+        let earlier = answer(
+            8_000,
+            json!([copy(0, "current", 7_900, 7_900, json!([42]))]),
+        );
+        let later = answer(
+            8_100,
+            json!([copy(0, "current", 7_900, 7_900, json!([42]))]),
+        );
+        let mut first = Usage::default();
+        let mut second = Usage::default();
+        first.add(earlier);
+        second.add(later);
+        let end = first.as_of().max(second.as_of());
+        let processor = Measure::Processor;
+        assert_ne!(first.lines(processor), second.lines(processor));
+        let points = first.lines_at(processor, end);
+        assert_eq!(points, second.lines_at(processor, end));
+        assert_eq!(points[0].1[0][0].1, 42);
     }
 }

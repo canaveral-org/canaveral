@@ -469,7 +469,10 @@ mod tests {
             "getServiceLogs",
             page("b", false, json!([copy(0, run("two"))])),
         );
-        fake.reply("getServiceLogs", FakeResponse::problem(503, "unavailable"));
+        fake.reply(
+            "getServiceLogs",
+            FakeResponse::problem(503, "unavailable").header("retry-after", "60"),
+        );
         fake.reply("getServiceLogs", page("b", false, away.clone()));
         fake.reply("getServiceLogs", page("b", false, away.clone()));
         fake.reply("getServiceLogs", page("c", false, json!([gap])));

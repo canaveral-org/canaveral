@@ -1,4 +1,5 @@
 use super::*;
+mod automatic_renewal;
 mod grant_recovery;
 mod kept_machine;
 mod learner_catch_up;
@@ -297,6 +298,8 @@ impl ConsensusGate for ObserveAllow {}
 #[derive(Default)]
 struct TestGate {
     seal_key: StateLock<Option<Vec<u8>>>,
+    renewal_off: AtomicBool,
+    automatic_renewal: AtomicBool,
     postpone_uniform: AtomicBool,
     postpone_joint: AtomicBool,
     postpone_campaign: AtomicBool,
@@ -335,8 +338,28 @@ struct TestGate {
 }
 
 impl ConsensusGate for TestGate {
+    fn ordinary_renewal_enabled(&self) -> bool {
+        self.automatic_ordinary_renewal()
+    }
+
+    fn automatic_ordinary_renewal(&self) -> bool {
+        self.automatic_renewal.load(Ordering::Acquire) && !self.renewal_off.load(Ordering::Acquire)
+    }
+
+    fn ordinary_renewal_opted_out(&self) -> bool {
+        self.automatic_renewal.load(Ordering::Acquire) && self.renewal_off.load(Ordering::Acquire)
+    }
+
     fn lease_aware_membership(&self) -> bool {
-        self.seal_key.lock().unwrap().is_some()
+        self.automatic_ordinary_renewal() || self.requires_membership_seal()
+    }
+
+    fn requires_membership_seal(&self) -> bool {
+        !self.renewal_off.load(Ordering::Acquire) && self.seal_key.lock().unwrap().is_some()
+    }
+
+    fn allows_unpinned_membership(&self) -> bool {
+        self.renewal_off.load(Ordering::Acquire) || self.lease_aware_membership()
     }
 
     fn sign_membership_seal(&self, message: &[u8]) -> Option<Vec<u8>> {
@@ -354,6 +377,7 @@ impl ConsensusGate for TestGate {
             Command::V2(command) if matches!(command.mutation,
                 canaveral_domain::Mutation::SignIn { session_id, .. } if session_id == Uuid::from_u128(6_200)
             ) || matches!(command.mutation, canaveral_domain::Mutation::RenewProtectedExecution { .. })
+              || matches!(&command.mutation, canaveral_domain::Mutation::Tunnel { command } if command.internal())
         )
     }
 
@@ -699,6 +723,13 @@ impl ConsensusGate for TestGate {
                 | canaveral_domain::Mutation::AdvanceClock { .. }
         ) {
             assert_eq!(outcome, &Outcome::V1(canaveral_domain::Applied::Empty));
+        } else if matches!(body.mutation, canaveral_domain::Mutation::Tunnel { .. }) {
+            assert_eq!(
+                outcome,
+                &Outcome::V1(canaveral_domain::Applied::Rejected(
+                    canaveral_domain::ErrorCode::IngressClaimStale,
+                ))
+            );
         } else if !matches!(
             body.mutation,
             canaveral_domain::Mutation::RenewProtectedExecution { .. }
@@ -1668,6 +1699,231 @@ async fn one_way_schedule(seed: u64) -> (memory::FaultCounts, usize) {
     let seen = group.network.observed();
     group.close().await;
     (seen, crashes)
+}
+
+#[tokio::test(start_paused = true)]
+async fn hostname_address_move_commits_with_a_current_majority_and_replays_on_return() {
+    use canaveral_domain::persistence::{Reader, Record, RecordKey, Transaction};
+    use canaveral_domain::{
+        Actor, Applied, Collection, HostRole, HostnameProofResult, HostnameVerification, Mutation,
+        NodeActor, NodeTenancy, Object, PermanentKind, Query, QueryKind, Resource,
+        SharedWebListeners, View,
+    };
+
+    let mut group = Group::start(829, 3).await;
+    let control = NodeActor {
+        node_id: group.id(0),
+        incarnation: 1,
+    };
+    let [source, target] = [630, 631].map(|id| NodeActor {
+        node_id: Uuid::from_u128(id),
+        incarnation: 1,
+    });
+    let store = group.node(0);
+    let at = match store
+        .read(Query {
+            actor: Actor::Internal,
+            at: 0,
+            kind: QueryKind::Clock,
+        })
+        .await
+        .unwrap()
+        .unwrap()
+        .value
+    {
+        View::Clock(at) => at,
+        other => panic!("missing committed clock: {other:?}"),
+    };
+    let operator = crate::tests::operator();
+    let (project, owner) =
+        canaveral_domain::testing::hostname_project_fixture(store, at, operator, 501, 700).await;
+    group.converge(0).await;
+    for index in 0..3 {
+        group
+            .node(index)
+            .database
+            .run(move |handle| {
+                let mut rows = crate::records::Rows::new(&handle.connection, None);
+                let mut host = rows.node(control.node_id)?.unwrap();
+                host.cluster.roles.control = false;
+                host.cluster.control_ca = None;
+                host.cluster.roles.host.insert(HostRole::Ingress);
+                host.cluster.tenancy = NodeTenancy::Shared;
+                host.version = 1;
+                for (id, name) in [
+                    (source.node_id, "Ingress source"),
+                    (target.node_id, "Replacement"),
+                ] {
+                    host.id = id;
+                    host.name = name.into();
+                    rows.put(
+                        test_node_key(id),
+                        Record::Resource(Resource::Node(host.clone())),
+                    )?;
+                    rows.put(
+                        RecordKey::CapacityLedger(id),
+                        Record::CapacityLedger(Default::default()),
+                    )?;
+                }
+                rows.put(
+                    RecordKey::IngressPlatform(target),
+                    Record::ExecutionRevision(at + 120),
+                )
+            })
+            .await
+            .unwrap();
+    }
+    let store = group.node(0);
+    let route = Object {
+        collection: Collection::Permanent {
+            project,
+            resource_kind: PermanentKind::Route,
+        },
+        id: Uuid::from_u128(702),
+    };
+    let address = "192.0.2.10".parse().unwrap();
+    let propose = |actor, seq, expected, mutation| {
+        store.propose(crate::tests::command(actor, seq, expected, mutation))
+    };
+    for (seq, mutation) in [
+        (
+            720,
+            Mutation::SetIngressAddresses {
+                node_id: source.node_id,
+                addresses: vec![address],
+            },
+        ),
+        (
+            721,
+            Mutation::SetSharedWebListeners {
+                node_id: source.node_id,
+                listeners: SharedWebListeners {
+                    addresses: vec![address],
+                    ports: vec![80, 443],
+                },
+            },
+        ),
+    ] {
+        assert_eq!(
+            propose(operator, seq, None, mutation).await.unwrap(),
+            Applied::Empty.into()
+        );
+    }
+    let Outcome::V1(Applied::HostnameStatus(claim)) = propose(
+        owner,
+        722,
+        None,
+        Mutation::ClaimHostname {
+            route,
+            route_generation: 1,
+            nodes: vec![source.node_id],
+        },
+    )
+    .await
+    .unwrap() else {
+        panic!("claim hostname")
+    };
+    let generation = claim.generation;
+    assert!(matches!(
+        propose(
+            owner,
+            723,
+            Some(generation),
+            Mutation::VerifyHostname {
+                route,
+                verification: Some(HostnameVerification {
+                    generation,
+                    observed_at: at,
+                    verifier: control,
+                    result: HostnameProofResult::Matched,
+                }),
+                ownership_epoch: 0,
+            }
+        )
+        .await
+        .unwrap(),
+        Outcome::V1(Applied::HostnameStatus(_))
+    ));
+    assert_eq!(
+        propose(
+            operator,
+            724,
+            Some(1),
+            Mutation::RemoveNode {
+                node: source,
+                force: true
+            }
+        )
+        .await
+        .unwrap(),
+        Applied::Empty.into()
+    );
+    let moving = crate::tests::command(
+        operator,
+        725,
+        Some(generation),
+        Mutation::MoveHostnameAddress {
+            route,
+            source_node_id: source.node_id,
+            target_node_id: target.node_id,
+            address,
+        },
+    );
+    group.converge(0).await;
+
+    // Schema 99 cannot establish the ALPN connection, as the real TLS test
+    // verifies. Model that unavailability here, then let it return on 100.
+    group.stop(2).await;
+    group.network.cut(group.id(0), group.id(1), true);
+    group.network.cut(group.id(1), group.id(0), true);
+    assert_eq!(
+        group.node(0).propose(moving.clone()).await,
+        Err(StoreError::Unavailable)
+    );
+    let stationed = |store: &SqliteStore| {
+        let database = store.database.clone();
+        async move {
+            let Some(Record::HostnameClaim(claim)) = database
+                .snapshot(move |rows| rows.get(&RecordKey::HostnameClaim(route)))
+                .await
+                .unwrap()
+            else {
+                panic!("hostname claim")
+            };
+            assert_eq!(claim.generation, generation);
+            let [binding] = claim.nodes.as_slice() else {
+                panic!("expected exactly one hostname binding");
+            };
+            binding.node
+        }
+    };
+    assert_eq!(stationed(group.node(0)).await, source);
+
+    group.network.cut(group.id(0), group.id(1), false);
+    group.network.cut(group.id(1), group.id(0), false);
+    let outcome = tokio::time::timeout(TEST_TIMEOUT, async {
+        loop {
+            let leader = group.leader(2).await;
+            match group.node(leader).propose(moving.clone()).await {
+                Ok(outcome) => return (leader, outcome),
+                Err(StoreError::Unavailable) => {
+                    tokio::time::sleep(Duration::from_millis(100)).await
+                }
+                Err(error) => panic!("address move after restoring quorum: {error:?}"),
+            }
+        }
+    })
+    .await
+    .expect("address move after restoring quorum");
+    let (leader, outcome) = outcome;
+    assert_eq!(outcome, Applied::Empty.into());
+    group.converge(leader).await;
+    group.restart(2).await;
+    group.converge(leader).await;
+    for index in 0..3 {
+        assert_eq!(stationed(group.node(index)).await, target);
+    }
+    group.close().await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -4536,6 +4792,66 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
             CommandRules::FenceRemovedEphemerals,
         ),
         (
+            serde_json::json!({"service_steps": {"command": bare}}),
+            None,
+            CommandRules::ServiceSteps,
+        ),
+        (
+            serde_json::json!({"service_steps": {"forwarded_by": peer_value, "command": bare}}),
+            Some(peer),
+            CommandRules::ServiceSteps,
+        ),
+        (
+            serde_json::json!({"paused_settings": {"command": bare}}),
+            None,
+            CommandRules::PausedSettings,
+        ),
+        (
+            serde_json::json!({"paused_settings": {"forwarded_by": peer_value, "command": bare}}),
+            Some(peer),
+            CommandRules::PausedSettings,
+        ),
+        (
+            serde_json::json!({"priority_preemption": {"command": bare}}),
+            None,
+            CommandRules::PriorityPreemption,
+        ),
+        (
+            serde_json::json!({"priority_preemption": {"forwarded_by": peer_value, "command": bare}}),
+            Some(peer),
+            CommandRules::PriorityPreemption,
+        ),
+        (
+            serde_json::json!({"executor_slots": {"command": bare}}),
+            None,
+            CommandRules::ExecutorSlots,
+        ),
+        (
+            serde_json::json!({"executor_slots": {"forwarded_by": peer_value, "command": bare}}),
+            Some(peer),
+            CommandRules::ExecutorSlots,
+        ),
+        (
+            serde_json::json!({"service_rollouts": {"command": bare}}),
+            None,
+            CommandRules::ServiceRollouts,
+        ),
+        (
+            serde_json::json!({"service_rollouts": {"forwarded_by": peer_value, "command": bare}}),
+            Some(peer),
+            CommandRules::ServiceRollouts,
+        ),
+        (
+            serde_json::json!({"fence_removed_ingress": {"command": bare}}),
+            None,
+            CommandRules::FenceRemovedIngress,
+        ),
+        (
+            serde_json::json!({"fence_removed_ingress": {"forwarded_by": peer_value, "command": bare}}),
+            Some(peer),
+            CommandRules::FenceRemovedIngress,
+        ),
+        (
             serde_json::json!({"service_history": {"command": bare}}),
             None,
             CommandRules::ServiceHistory,
@@ -4567,8 +4883,37 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
         (Prepared::proposed(command.clone(), Some(peer)), Some(peer)),
     ] {
         assert!(
-            matches!(new, Prepared::Command { forwarded_by, rules: CommandRules::FenceRemovedEphemerals, .. } if forwarded_by == origin)
+            matches!(new, Prepared::Command { forwarded_by, rules: CommandRules::ExecutorSlots, .. } if forwarded_by == origin)
         );
+    }
+    let authority = LeaderCommandAuthority {
+        leader: peer,
+        term: 4,
+        membership: Revision {
+            term: 4,
+            leader: peer.node_id,
+            index: 4,
+        },
+    };
+    for (fields, executor_slots) in [
+        (
+            serde_json::json!({"authority": authority, "command": bare}),
+            false,
+        ),
+        (
+            serde_json::json!({
+                "authority": authority, "command": bare, "executor_slots": true,
+            }),
+            true,
+        ),
+    ] {
+        let encoded = serde_json::json!({"leader_intent": fields});
+        let decoded: Prepared = serde_json::from_value(encoded.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&decoded).unwrap(), encoded);
+        assert!(matches!(
+            decoded,
+            Prepared::LeaderIntent(request) if request.executor_slots == executor_slots
+        ));
     }
     // A rule this version does not know is refused, not read as an earlier one.
     for unknown in [
@@ -5767,6 +6112,13 @@ async fn deferred_vote_returns_a_higher_same_term_leader() {
 pub(super) struct Pause {
     entered: Arc<tokio::sync::Notify>,
     resume: Arc<tokio::sync::Notify>,
+}
+
+impl Pause {
+    pub(super) fn block(self) {
+        self.entered.notify_one();
+        tokio::runtime::Handle::current().block_on(self.resume.notified());
+    }
 }
 
 pub(super) async fn pause(slot: &StateLock<Option<Pause>>) {
@@ -7028,41 +7380,23 @@ async fn uncommitted_membership_fork_never_yields_trust_evidence() {
 
 #[tokio::test(start_paused = true)]
 async fn abort_releases_a_stalled_membership_intent() {
-    let group = Group::start_group(246, 1, GateMode::Test, true).await;
+    let group = Group::start_config(246, 3, 2, GateMode::Test, true).await;
     let leader = group.node(0);
     let revision = leader.view().await.unwrap().committed.revision.unwrap();
-    let peer = Peer {
-        identity: PeerIdentity {
-            node_id: Uuid::from_u128(350),
-            ..group.identities[0]
-        },
-        addresses: Vec::new(),
-    };
-    let grant = MembershipIntent {
-        operation_id: Uuid::from_u128(600),
-        expected_revision: revision,
-        change: MembershipChange::AddLearner {
-            peer: peer.clone(),
-            ca: control_ca(1),
-            leaf_spki: Some(fresh_leaf_pin()),
-            endpoints: Vec::new(),
-        },
-    };
-    leader.prepare_membership(grant.clone()).await.unwrap();
-    leader
-        .apply_membership(grant.operation_id, revision)
-        .await
-        .unwrap();
-    let revision = leader.view().await.unwrap().committed.revision.unwrap();
+    let peer = group.peer(2);
     let promotion = MembershipIntent {
         operation_id: Uuid::from_u128(601),
         expected_revision: revision,
         change: MembershipChange::Transition {
-            voters: BTreeSet::from([group.id(0), peer.identity.node_id]),
+            voters: group.ids(&[0, 1, 2]),
             departing: Default::default(),
         },
     };
     let prepared = leader.prepare_membership(promotion.clone()).await.unwrap();
+    // Prepare saw a compatible voter. Lose its progress response before
+    // applying so that this already committed intent can still be aborted.
+    group.network.cut(group.id(0), group.id(2), true);
+    group.network.cut(group.id(2), group.id(0), true);
     assert_eq!(
         leader
             .apply_membership(promotion.operation_id, revision)
@@ -7095,6 +7429,8 @@ async fn abort_releases_a_stalled_membership_intent() {
             .await,
         Ok(receipt)
     );
+    group.network.cut(group.id(0), group.id(2), false);
+    group.network.cut(group.id(2), group.id(0), false);
     let removal = MembershipIntent {
         operation_id: Uuid::from_u128(602),
         expected_revision: revision,
@@ -7622,6 +7958,54 @@ async fn leaf_rotation_waits_for_offline_learner_to_apply_overlap() {
     group.close().await;
 }
 
+#[tokio::test]
+async fn leaf_rotation_waits_for_online_learner_to_publish_overlap() {
+    let mut group = Group::start_group(264, 1, GateMode::Test, true).await;
+    let learner = group.stage_test_learner(0).await;
+    let leader = group.node(0);
+    let leader_id = group.id(0);
+    let revision = leader.view().await.unwrap().committed.revision.unwrap();
+    let new_pin =
+        rcgen::PublicKeyData::subject_public_key_info(&rcgen::KeyPair::generate().unwrap());
+    let intent = MembershipIntent {
+        operation_id: Uuid::from_u128(4_693),
+        expected_revision: revision,
+        change: MembershipChange::UpdateEndpoints {
+            identity: group.identities[0],
+            endpoints: ControlEndpoints::default(),
+            leaf_spki: Some(new_pin.clone()),
+        },
+    };
+    let learner_store = group.node(learner);
+    let (committed, release) =
+        crate::tests::pause_at(learner_store, crate::tests::Point::BeforeTrustReconcile).await;
+    let staged = leader.prepare_membership(intent.clone()).await.unwrap();
+    tokio::time::timeout(TEST_TIMEOUT, committed.notified())
+        .await
+        .unwrap();
+    let persisted = learner_store
+        .database
+        .read_connection(crate::raft::last_applied)
+        .await
+        .unwrap();
+    let trust = learner_store.applied_trust();
+    let accepting_while_parked =
+        trust.borrow().alternate_leaf_pins.get(&leader_id) == Some(&new_pin);
+    let refused = leader.apply_membership(intent.operation_id, revision).await;
+    release.send(()).unwrap();
+    assert!(persisted.is_some_and(|position| position.index >= staged.index));
+    assert!(!accepting_while_parked);
+    assert_eq!(refused, Err(MembershipError::LearnerBehind));
+
+    group.applied(learner, staged.index).await;
+    assert_eq!(trust.borrow().alternate_leaf_pins[&leader_id], new_pin);
+    leader
+        .apply_membership(intent.operation_id, revision)
+        .await
+        .unwrap();
+    group.close().await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn aborted_receipt_and_endpoint_survive_new_leader_and_snapshot() {
     let seed = 264;
@@ -7976,6 +8360,7 @@ async fn inherited_intent_cannot_authorize_a_leader_command() {
     let payload = Prepared::LeaderConfirmation {
         intent,
         request: Box::new(LeaderCommand {
+            executor_slots: false,
             authority,
             command: command.clone(),
         }),
@@ -8095,7 +8480,11 @@ async fn leader_command_can_confirm_after_an_intent_snapshot() {
     let store = group.node(0);
     let command = leader_test_command();
     let authority = store.leader_command_authority().await.unwrap();
-    let request = Box::new(LeaderCommand { authority, command });
+    let request = Box::new(LeaderCommand {
+        executor_slots: false,
+        authority,
+        command,
+    });
     let staged = store
         .raft
         .client_write(Prepared::LeaderIntent(request.clone()))
@@ -8964,6 +9353,7 @@ async fn apply_retains_identical_renewals_from_two_same_term_leaders() {
             membership: Revision::from_log_id(membership_id),
         };
         let request = Box::new(LeaderCommand {
+            executor_slots: false,
             authority,
             command: command.clone(),
         });
@@ -9410,6 +9800,7 @@ async fn leader_command_term_round(seed: u64) {
     let store = group.node(0);
     let authority = store.leader_command_authority().await.unwrap();
     let request = Box::new(LeaderCommand {
+        executor_slots: false,
         authority,
         command: leader_test_command(),
     });
@@ -9462,6 +9853,7 @@ async fn leader_command_term_round(seed: u64) {
     store
         .raft
         .client_write(Prepared::LeaderIntent(Box::new(LeaderCommand {
+            executor_slots: false,
             authority,
             command: leader_test_command(),
         })))
@@ -9758,6 +10150,7 @@ async fn invalid_pending_intent_and_archived_signature_refuse_snapshot_preflight
     store
         .raft
         .client_write(Prepared::LeaderIntent(Box::new(LeaderCommand {
+            executor_slots: false,
             authority,
             command: leader_test_command(),
         })))
@@ -11518,6 +11911,7 @@ fn loss_fixture_entries(
 ) -> [crate::raft::Entry; 3] {
     use crate::raft::{Entry, LogId, Payload};
     let request = Box::new(LeaderCommand {
+        executor_slots: false,
         authority,
         command: leader_test_command(),
     });
@@ -14332,6 +14726,7 @@ async fn protected_renewal_across_a_leader_change_applies_at_most_once() {
     let renew = sequence.renew(AT, Uuid::from_u128(0x5c0e_2001));
     let authority = store.leader_command_authority().await.unwrap();
     let request = Box::new(LeaderCommand {
+        executor_slots: false,
         authority,
         command: renew.clone(),
     });
@@ -14365,6 +14760,7 @@ async fn protected_renewal_across_a_leader_change_applies_at_most_once() {
 
     // The retry under the new leader applies once.
     let request = Box::new(LeaderCommand {
+        executor_slots: false,
         authority,
         command: renew,
     });
@@ -14393,5 +14789,58 @@ async fn protected_renewal_across_a_leader_change_applies_at_most_once() {
         .unwrap();
     assert_ne!(reply.data, Some(Applied::Empty.into()));
     assert_eq!(protected_ledger_last(restored).await, once);
+    group.close().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn tunnel_effect_commands_require_the_current_consensus_leader() {
+    use canaveral_domain::{
+        tunnel::{TunnelEffect, TunnelMutation},
+        Actor, Applied, CommandV2, ErrorCode, Mutation,
+    };
+    let mut group = Group::start(review_seed(621), 3).await;
+    let stale = group.node(0).leader_command_authority().await.unwrap();
+    let command = Command::V2(CommandV2 {
+        actor: Actor::Internal,
+        at: 0,
+        if_match: None,
+        operation: None,
+        mutation: Mutation::Tunnel {
+            command: TunnelMutation::Begin {
+                expected_revision: 0,
+                effect: TunnelEffect::EnsureTunnel,
+                worker: Uuid::from_u128(621),
+            },
+        },
+    });
+    let outcome = Applied::Rejected(ErrorCode::IngressClaimStale).into();
+    assert_eq!(
+        group.node(0).propose(command.clone()).await.unwrap(),
+        rejected_leader_command()
+    );
+    assert_eq!(
+        group
+            .node(0)
+            .propose_leader_command(stale, command.clone())
+            .await
+            .unwrap()
+            .outcome,
+        outcome
+    );
+    group.stop(0).await;
+    let leader = group.node(group.leader(0).await);
+    assert!(leader
+        .propose_leader_command(stale, command.clone())
+        .await
+        .is_err());
+    let current = leader.leader_command_authority().await.unwrap();
+    assert_eq!(
+        leader
+            .propose_leader_command(current, command)
+            .await
+            .unwrap()
+            .outcome,
+        outcome
+    );
     group.close().await;
 }

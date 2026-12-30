@@ -32,6 +32,8 @@ mod challenge;
 mod http;
 mod https;
 mod reactor;
+mod tunnel;
+pub use tunnel::{TunnelDirectory, TunnelGrant};
 mod upstream;
 pub use challenge::ChallengeResponder;
 pub use https::{
@@ -60,6 +62,19 @@ pub fn descriptor_budget_allows(limit: Option<u64>, listeners: u16, connections:
         + 2 * u64::from(listeners)
         + 2 * u64::from(connections);
     limit.is_none_or(|limit| demand <= limit)
+}
+
+/// Include the private origin's accepted sockets when enabling the tunnel front.
+pub fn tunnel_descriptor_budget_allows(
+    limit: Option<u64>,
+    listeners: u16,
+    connections: u16,
+) -> bool {
+    descriptor_budget_allows(
+        limit.map(|limit| limit.saturating_sub(tunnel::waiting(listeners) as u64)),
+        listeners,
+        connections,
+    )
 }
 
 /// An independent, suspend-counting clock for forwarding and deadline tests.
@@ -216,6 +231,26 @@ impl Engine {
             connector,
             Box::new(http::bind),
             Some((Box::new(https::bind), worker)),
+            None,
+            #[cfg(test)]
+            false,
+        )
+    }
+
+    pub fn spawn_with_tunnel(
+        node: NodeActor,
+        clock: Arc<dyn Clock>,
+        connector: Arc<dyn Connector>,
+        worker: Box<dyn HostnameWorker>,
+        directory: TunnelDirectory,
+    ) -> io::Result<Self> {
+        Self::spawn_configured(
+            node,
+            clock,
+            connector,
+            Box::new(http::bind),
+            Some((Box::new(https::bind), worker)),
+            Some(directory),
             #[cfg(test)]
             false,
         )
@@ -234,6 +269,7 @@ impl Engine {
             connector,
             http_bind,
             None,
+            None,
             #[cfg(test)]
             fail_first_accept,
         )
@@ -245,6 +281,7 @@ impl Engine {
         connector: Arc<dyn Connector>,
         http_bind: http::Binder,
         https: Option<https::Configuration>,
+        tunnel: Option<TunnelDirectory>,
         #[cfg(test)] fail_first_accept: bool,
     ) -> io::Result<Self> {
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -258,7 +295,7 @@ impl Engine {
                     node,
                     clock,
                     connector,
-                    (http_bind, https),
+                    (http_bind, https, tunnel),
                     receiver,
                     #[cfg(test)]
                     fail_first_accept,
@@ -270,6 +307,17 @@ impl Engine {
         })
     }
 
+    /// Open the connector origin front if its volatile directory was created
+    /// after startup.
+    pub async fn enable_tunnel(&self, directory: TunnelDirectory) -> io::Result<()> {
+        self.commands
+            .as_ref()
+            .ok_or_else(closed)?
+            .send(Update::EnableTunnel { directory })
+            .await
+            .map_err(|_| closed())
+    }
+
     /// The reactor owns accepted streams and sockets from this point. A
     /// failed or stalled caller cannot extend the current forwarding horizon.
     pub async fn reconcile(
@@ -278,7 +326,8 @@ impl Engine {
         projection: IngressProjection,
         ports: Vec<BoundPort>,
     ) -> io::Result<Report> {
-        self.apply(horizon, projection, ports, None).await
+        self.apply(horizon, projection, ports, None, Vec::new())
+            .await
     }
 
     pub async fn reconcile_prepared(
@@ -287,8 +336,27 @@ impl Engine {
         projection: IngressProjection,
         prepared: PreparedPorts,
     ) -> io::Result<Report> {
-        self.apply(horizon, projection, prepared.ports, Some(prepared.gates))
+        self.reconcile_with_tunnels(horizon, projection, prepared, Vec::new())
             .await
+    }
+
+    /// The caller prepares packet gates for these upstreams in the same
+    /// batch as the other ingress routes and sends a complete grant set.
+    pub async fn reconcile_with_tunnels(
+        &self,
+        horizon: Horizon,
+        projection: IngressProjection,
+        prepared: PreparedPorts,
+        tunnels: Vec<TunnelGrant>,
+    ) -> io::Result<Report> {
+        self.apply(
+            horizon,
+            projection,
+            prepared.ports,
+            Some(prepared.gates),
+            tunnels,
+        )
+        .await
     }
 
     async fn apply(
@@ -297,6 +365,7 @@ impl Engine {
         projection: IngressProjection,
         ports: Vec<BoundPort>,
         gates: Option<BTreeMap<(Object, u64), GateWindow>>,
+        tunnels: Vec<TunnelGrant>,
     ) -> io::Result<Report> {
         let (result, reply) = oneshot::channel();
         self.commands
@@ -307,6 +376,7 @@ impl Engine {
                 horizon,
                 ports,
                 gates,
+                tunnels,
                 result,
             })
             .await
@@ -359,11 +429,23 @@ impl Engine {
         sent_nanos: u64,
         projection: IngressProjection,
     ) -> io::Result<Report> {
+        self.restrict_with_tunnels(boot, sent_nanos, projection, Vec::new())
+            .await
+    }
+
+    pub async fn restrict_with_tunnels(
+        &self,
+        boot: Uuid,
+        sent_nanos: u64,
+        projection: IngressProjection,
+        tunnels: Vec<TunnelGrant>,
+    ) -> io::Result<Report> {
         let (result, reply) = oneshot::channel();
         self.commands
             .as_ref()
             .ok_or_else(closed)?
             .send(Update::Restrict {
+                tunnels,
                 boot,
                 sent_nanos,
                 projection,
@@ -385,6 +467,9 @@ impl Drop for Engine {
 }
 
 enum Update {
+    EnableTunnel {
+        directory: TunnelDirectory,
+    },
     HttpsStatus {
         result: oneshot::Sender<HttpsStatus>,
     },
@@ -399,9 +484,11 @@ enum Update {
         horizon: Horizon,
         ports: Vec<BoundPort>,
         gates: Option<BTreeMap<(Object, u64), GateWindow>>,
+        tunnels: Vec<TunnelGrant>,
         result: oneshot::Sender<io::Result<Report>>,
     },
     Restrict {
+        tunnels: Vec<TunnelGrant>,
         projection: IngressProjection,
         boot: Uuid,
         sent_nanos: u64,
@@ -470,7 +557,8 @@ impl Policy {
             || headroom > INGRESS_GRANT_SECONDS + 10
             || projection.withdrawals.len() > usize::from(MAX_INGRESS_LISTENERS_PER_NODE)
             || projection.preparations.len() > usize::from(MAX_INGRESS_LISTENERS_PER_NODE)
-            || projection.backend_routes().count() > usize::from(MAX_INGRESS_LISTENERS_PER_NODE)
+            || projection.direct_backend_routes().count()
+                > usize::from(MAX_INGRESS_LISTENERS_PER_NODE)
             || projection
                 .hostname_upstreams
                 .iter()
@@ -481,14 +569,9 @@ impl Policy {
         let mut publications = BTreeMap::new();
         let mut scopes = BTreeMap::new();
         let mut binds = BTreeSet::new();
-        for publication in projection.backend_routes() {
+        for publication in projection.direct_backend_routes() {
             let project = project(publication.route).ok_or_else(invalid)?;
-            if publication.generation == 0
-                || publication.source_slice_generation == 0
-                || publication.port == 0
-                || publication.addresses.len() > MAX_INGRESS_BINDS
-                || publication.backends.len() > 32
-                || publication.project_connections > projection.limits.project_connections
+            if !valid_publication(projection, publication)
                 || scopes
                     .insert(project, publication.project_connections)
                     .is_some_and(|share| share != publication.project_connections)
@@ -496,12 +579,6 @@ impl Policy {
                     .addresses
                     .iter()
                     .any(|ip| !binds.insert(SocketAddr::new(*ip, publication.port)))
-                || publication.backends.iter().any(|backend| {
-                    backend.permit == 0
-                        || backend.port == 0
-                        || backend.slice_generation == 0
-                        || backend.valid_until <= projection.clock
-                })
                 || publications
                     .insert(publication.route, publication.clone())
                     .is_some()
@@ -584,6 +661,10 @@ impl Policy {
         })
     }
 
+    fn accepts(&self, clock: &dyn Clock, key: StreamKey) -> bool {
+        self.permits(clock, key) && self.gate_live(clock, key.route, key.backend.permit, true)
+    }
+
     fn listener(&self, clock: &dyn Clock, key: ListenerKey) -> bool {
         self.publications.get(&key.route).is_some_and(|plan| {
             plan.generation == key.generation
@@ -608,6 +689,21 @@ fn hostname_upstream(projection: &IngressProjection, upstream: &IngressPublicati
             grant.listener.route == upstream.route
                 && grant.listener.generation == upstream.generation
                 && grant.project_connections == upstream.project_connections
+        })
+}
+
+fn valid_publication(projection: &IngressProjection, publication: &IngressPublication) -> bool {
+    publication.generation != 0
+        && publication.source_slice_generation != 0
+        && publication.port != 0
+        && publication.addresses.len() <= MAX_INGRESS_BINDS
+        && publication.backends.len() <= 32
+        && publication.project_connections <= projection.limits.project_connections
+        && publication.backends.iter().all(|backend| {
+            backend.permit != 0
+                && backend.port != 0
+                && backend.slice_generation != 0
+                && backend.valid_until > projection.clock
         })
 }
 

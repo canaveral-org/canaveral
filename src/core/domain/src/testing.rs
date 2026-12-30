@@ -2962,6 +2962,7 @@ async fn verify_service_receipts(store: &impl Store, at: Timestamp, operator: Ac
                     clients: None,
                 }],
                 health_check: Some(HealthCheck {
+                    start_period_seconds: 0,
                     port: "http".into(),
                     interval_seconds: 10,
                     timeout_seconds: 2,
@@ -3299,5 +3300,35 @@ mod tests {
                 advance_memory_fixture_clock(store, at);
             },
         ));
+    }
+}
+
+/// Databases for tests, from the test plugins: what the core does with an
+/// engine never depends on which one it is.
+pub mod engines {
+    use canaveral_domain_container::{DatabaseLaunch, SERVICE_FEATURES};
+    use canaveral_plugin::{
+        testing::{NOTES, QUEUE},
+        PluginName,
+    };
+
+    /// An engine that has a server.
+    pub fn served() -> PluginName {
+        PluginName::new(QUEUE.name).expect("a test plugin has a name")
+    }
+
+    /// An engine that has none.
+    pub fn serverless() -> PluginName {
+        PluginName::new(NOTES.name).expect("a test plugin has a name")
+    }
+
+    /// The recipe of the server of [`served`].
+    pub fn launch() -> DatabaseLaunch {
+        DatabaseLaunch::of(&QUEUE).expect("the test plugin has a server")
+    }
+
+    /// What a host reports that runs every service and that server.
+    pub fn features() -> Vec<&'static str> {
+        SERVICE_FEATURES.into_iter().chain([QUEUE.name]).collect()
     }
 }

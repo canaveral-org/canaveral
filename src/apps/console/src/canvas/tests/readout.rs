@@ -58,7 +58,7 @@ pub(super) fn register(registry: &mut Registry) -> Rc<ReadoutState> {
             BlockKind {
                 name: KIND,
                 icon: "icons/chart-pie.svg",
-                color: BlockColor {
+                color: BlockColor::Fixed {
                     light: Rgb(0x99500f),
                     dark: Rgb(0xeda06a),
                 },
@@ -98,6 +98,7 @@ impl Provider for Readout {
             }),
             indicators: vec![Tone::Active; self.0.indicators.get()],
             draft: false,
+            ..Default::default()
         }
     }
 

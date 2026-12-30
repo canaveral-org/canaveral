@@ -9,6 +9,20 @@ struct Golden {
     outcomes: Vec<Outcome>,
 }
 
+/// The recipe of a database server as an earlier version committed it. It is
+/// data: this version need not have the plugin that it names.
+fn recorded_launch() -> DatabaseLaunch {
+    let golden: serde_json::Value = serde_json::from_str(include_str!("command_v2.json")).unwrap();
+    let commands = golden["commands"].as_array().unwrap();
+    let launch = commands
+        .iter()
+        .map(|command| &command["command"]["mutation"])
+        .find(|mutation| mutation["kind"] == "create_database" && mutation["launch"].is_object())
+        .map(|mutation| mutation["launch"].clone())
+        .expect("a database with a server is on record");
+    serde_json::from_value(launch).unwrap()
+}
+
 fn samples() -> Golden {
     let id = Uuid::from_u128(1);
     let project = ProjectScope {
@@ -100,6 +114,7 @@ fn samples() -> Golden {
                 time,
                 // Left out by every command from before hosts delivered secrets.
                 secret_files: matches!(action, RemotePlacement::DeliverSecrets { .. }),
+                service_steps: matches!(action, RemotePlacement::Move { .. }),
                 action: Box::new(action),
             },
         )
@@ -156,7 +171,44 @@ fn samples() -> Golden {
         observed_at: 99,
         verifier: controller,
     };
+    let device = ClientDeviceProof { id, verifier };
     let mutations = [
+        (
+            session,
+            Mutation::BindClientDevice {
+                proof: device,
+                name: name.clone(),
+                platform: "linux".into(),
+                new_registration: true,
+            },
+        ),
+        (
+            session,
+            Mutation::RemoveClientDevice {
+                account_id: None,
+                device_id: id,
+            },
+        ),
+        (session, Mutation::UseClientDevice { proof: device }),
+        (
+            Actor::Internal,
+            Mutation::RecordClientHistory {
+                rows: vec![ClientHistoryRow {
+                    id,
+                    project,
+                    principal: ClientHistoryPrincipal::Account(id),
+                    device_id: None,
+                    service_id: id,
+                    port: "http".into(),
+                    started_at: 60,
+                    ended_at: Some(at),
+                    bytes_from_client: 0,
+                    bytes_to_client: 0,
+                    end_reason: Some("client_no_healthy_copy".into()),
+                    attempts: std::num::NonZeroU64::new(2),
+                }],
+            },
+        ),
         (
             session,
             Mutation::SetHostnameLimits {
@@ -171,6 +223,15 @@ fn samples() -> Golden {
                     addresses: vec![listener_address],
                     ports: vec![80, 443],
                 },
+            },
+        ),
+        (
+            session,
+            Mutation::MoveHostnameAddress {
+                route,
+                source_node_id: remote_node.node_id,
+                target_node_id: controller.node_id,
+                address: listener_address,
             },
         ),
         (
@@ -329,6 +390,7 @@ fn samples() -> Golden {
                 identity_revision: 3,
                 challenge_ack: Some(1),
                 serves_https: false,
+                connector_ready: None,
                 observations: IngressObservations(BTreeMap::from([(
                     IngressRuntimeState::ProjectConnectionShareExhausted,
                     vec![1],
@@ -342,6 +404,7 @@ fn samples() -> Golden {
                 identity_revision: 3,
                 challenge_ack: Some(1),
                 serves_https: true,
+                connector_ready: None,
                 observations: IngressObservations(BTreeMap::from([(
                     IngressRuntimeState::ProjectConnectionShareExhausted,
                     vec![1],
@@ -406,15 +469,116 @@ fn samples() -> Golden {
         }),
         remote(RemotePlacement::Move {
             object: remote_service,
+            next: ServiceMove::Rehome {
+                slot: 31,
+                yield_replica: Some(0),
+            },
+        }),
+        remote(RemotePlacement::Move {
+            object: remote_service,
             next: ServiceMove::Vacate { replica: 0 },
         }),
         remote(RemotePlacement::Move {
             object: remote_service,
             next: ServiceMove::Retire { slot: 31 },
         }),
+        remote(RemotePlacement::Move {
+            object: remote_service,
+            next: ServiceMove::MakeRoom {
+                slot: 31,
+                cover: 30,
+            },
+        }),
+        remote(RemotePlacement::Move {
+            object: remote_service,
+            next: ServiceMove::Trial { slot: 31 },
+        }),
+        remote(RemotePlacement::Move {
+            object: remote_service,
+            next: ServiceMove::TryHome {
+                cover: 30,
+                replica: 0,
+            },
+        }),
+        remote(RemotePlacement::Move {
+            object: remote_service,
+            next: ServiceMove::TryReplace { replica: 0 },
+        }),
+        remote(RemotePlacement::Move {
+            object: remote_service,
+            next: ServiceMove::EndHomeTrial { replica: 0 },
+        }),
+        remote(RemotePlacement::Move {
+            object: remote_service,
+            next: ServiceMove::RestoreHome { replica: 0 },
+        }),
+        remote(RemotePlacement::Move {
+            object: remote_service,
+            next: ServiceMove::KeepHome { replica: 0 },
+        }),
+        (
+            session,
+            Mutation::StackRelease {
+                project,
+                name: "shop".into(),
+                action: StackReleaseAction::Apply {
+                    intent: id,
+                    services: Vec::new(),
+                    removals: vec!["old".into()],
+                    confirm: true,
+                    preview: false,
+                    resources: Vec::new(),
+                },
+            },
+        ),
+        (
+            session,
+            Mutation::StackRelease {
+                project,
+                name: "shop".into(),
+                action: StackReleaseAction::RollBack {
+                    to: Some(0),
+                    remove: true,
+                    preview: false,
+                    confirm: true,
+                },
+            },
+        ),
+        (
+            Actor::Internal,
+            Mutation::StackRelease {
+                project,
+                name: "shop".into(),
+                action: StackReleaseAction::Advance {
+                    number: 2,
+                    position: 1,
+                    epoch: 3,
+                },
+            },
+        ),
+        remote(RemotePlacement::Move {
+            object: remote_service,
+            next: ServiceMove::AbandonHomeTrial { replica: 0 },
+        }),
         remote(RemotePlacement::DeliverSecrets {
             work: remote_work,
             enrolment_key: "fixture-key".into(),
+        }),
+        remote(RemotePlacement::Move {
+            object: remote_service,
+            next: ServiceMove::StartNew { home: 0 },
+        }),
+        remote(RemotePlacement::Move {
+            object: remote_service,
+            next: ServiceMove::AdoptExtra { slot: 31, home: 0 },
+        }),
+        remote(RemotePlacement::Move {
+            object: remote_service,
+            next: ServiceMove::Replace { replica: 0 },
+        }),
+        remote(RemotePlacement::Move {
+            object: remote_service,
+            next: ServiceMove::Settle { slot: 31 },
         }),
         remote(RemotePlacement::ActivateNetwork {
             project: remote_service.collection.project().unwrap(),
@@ -446,6 +610,7 @@ fn samples() -> Golden {
                 passed: true,
             },
         }),
+        remote_report(RemoteResult::Downloading { bytes: 42 }),
         remote_report(RemoteResult::Absent),
         (
             Actor::ProjectKey(verifier),
@@ -1056,6 +1221,43 @@ fn samples() -> Golden {
     let ephemeral_mutations = [
         (
             Actor::Node(node),
+            Mutation::SchedulePriorityPreemption {
+                offers: vec![canaveral_domain::EphemeralOffer {
+                    node,
+                    kind: spec.kind,
+                    workload_kind: spec.workload_kind,
+                    access: spec.access.clone(),
+                    largest: spec.resources,
+                    images: [canaveral_domain::EphemeralImage {
+                        project: Some(project),
+                        name: spec.image.clone(),
+                        architecture: spec.architecture.clone(),
+                    }]
+                    .into(),
+                }],
+            },
+        ),
+        (
+            Actor::Node(node),
+            Mutation::SchedulePermanentPreemption {
+                object: Object {
+                    collection: Collection::Permanent {
+                        project,
+                        resource_kind: PermanentKind::Vm,
+                    },
+                    id,
+                },
+                replica: 0,
+                generation: 1,
+                time: canaveral_domain::PlacementTime {
+                    boot: id,
+                    elapsed_nanos: 100,
+                },
+                observed_at: at,
+            },
+        ),
+        (
+            Actor::Node(node),
             Mutation::NoticeEphemeralPreemption {
                 trigger: EphemeralPreemption::Failover {
                     node,
@@ -1252,6 +1454,7 @@ fn samples() -> Golden {
                 project,
                 request_id: id,
                 generation: 7,
+                offers: Vec::new(),
             },
         ),
         (
@@ -1316,6 +1519,7 @@ fn samples() -> Golden {
                         clients: None,
                     }],
                     health_check: Some(HealthCheck {
+                        start_period_seconds: 0,
                         port: "http".into(),
                         interval_seconds: 10,
                         timeout_seconds: 2,
@@ -1698,9 +1902,10 @@ fn samples() -> Golden {
         digest: Fingerprint::of(b"volume"),
     };
     let database = database_object(project, id);
+    let launch = recorded_launch();
     let database_spec = DatabaseSpec {
         name: "fixture-db".into(),
-        engine: DatabaseEngine::Postgresql,
+        engine: launch.engine.clone(),
         server: None,
     };
     let model_spec = ModelSpec {
@@ -1738,6 +1943,47 @@ fn samples() -> Golden {
             Actor::Internal,
             Mutation::RegisterSecretsKey {
                 key_id: SecretsKeyId([7; 32]),
+            },
+        ),
+        (Actor::Session(verifier), Mutation::ReplaceSecretsKey),
+        (
+            Actor::Internal,
+            Mutation::ChangeSecretsKey {
+                step: SecretsKeyStep::Distribute {
+                    from: SecretsKeyId([6; 32]),
+                    to: SecretsKeyId([7; 32]),
+                },
+            },
+        ),
+        (
+            Actor::Internal,
+            Mutation::ChangeSecretsKey {
+                step: SecretsKeyStep::Waiting {
+                    request: id,
+                    problem: SecretsRotationProblem {
+                        node: id,
+                        reason: SecretsRotationReason::KeyFileUnwritable,
+                    },
+                },
+            },
+        ),
+        (
+            Actor::Internal,
+            Mutation::ChangeSecretsKey {
+                step: SecretsKeyStep::Unreadable {
+                    object: secret,
+                    revision: 1,
+                },
+            },
+        ),
+        (
+            Actor::Internal,
+            Mutation::ChangeSecretsKey {
+                step: SecretsKeyStep::Reseal {
+                    object: secret,
+                    revision: 1,
+                    sealed: sealed.clone(),
+                },
             },
         ),
         (
@@ -1829,7 +2075,7 @@ fn samples() -> Golden {
                     }),
                     ..database_spec.clone()
                 },
-                launch: Some(Box::new(postgresql_launch())),
+                launch: Some(Box::new(launch.clone())),
             },
         ),
         (
@@ -1838,7 +2084,7 @@ fn samples() -> Golden {
                 object: database,
                 start: Some(Box::new(DatabaseStart {
                     server: DatabaseServer::default(),
-                    launch: postgresql_launch(),
+                    launch: launch.clone(),
                 })),
             },
         ),
@@ -2132,6 +2378,28 @@ fn samples() -> Golden {
         .chain(permanent_mutations)
         .chain(service_mutations)
         .chain(storage_mutations)
+        .chain([
+            (
+                session,
+                Mutation::Tunnel {
+                    command: tunnel::TunnelMutation::Claim {
+                        route,
+                        route_generation: 1,
+                        intent: id,
+                    },
+                },
+            ),
+            (
+                Actor::Internal,
+                Mutation::Tunnel {
+                    command: tunnel::TunnelMutation::Begin {
+                        expected_revision: 1,
+                        effect: tunnel::TunnelEffect::EnsureTunnel,
+                        worker: id,
+                    },
+                },
+            ),
+        ])
         .map(|(actor, mutation)| {
             Command::V2(CommandV2 {
                 actor,
@@ -2447,7 +2715,9 @@ fn samples() -> Golden {
                     ended_as: match state { EphemeralState::Released | EphemeralState::Expired | EphemeralState::Preempted => Some(state), EphemeralState::Destroyed => Some(EphemeralState::Released), _ => None },
                     notice_from: None,
                     notice_hold: (state == EphemeralState::PreemptionNotice).then_some(id),
+                    priority_interrupted: state == EphemeralState::PreemptionNotice,
                     kept_until: (state == EphemeralState::Paused).then_some(at),
+                    paused_since: None,
                     resumed_until: None,
                     pause_problem: (state == EphemeralState::Paused).then_some(PauseProblem::FilesMissing),
                     fenced: false, startup_millis: None })
@@ -2472,6 +2742,7 @@ fn samples() -> Golden {
                 hostname_http: Vec::new(),
                 hostname_https: Vec::new(),
                 hostname_upstreams: Vec::new(),
+                tunnel: None,
                 limits: IngressLimits::default(), publications: Vec::new(), preparations: vec![IngressPreparation { listener: IngressRetirement { route, generation: 1 }, assignment_id: id, source: "10.128.0.2".parse().unwrap(), source_slice_generation: 1 }], withdrawals: vec![IngressRetirement { route, generation: 1 }],
             })),
             Applied::IngressStatus(IngressStatus {
@@ -2558,8 +2829,9 @@ fn command_roundtrip() {
         .iter()
         .cloned()
     {
-        let action = &command["command"]["mutation"]["action"];
-        if !action.is_null() {
+        let mutation = &command["command"]["mutation"];
+        if mutation["kind"] == "remote_placement" {
+            let action = &mutation["action"];
             assert_eq!(
                 serde_json::from_value::<PredecessorStep>(action.clone()).is_err(),
                 matches!(
@@ -2575,12 +2847,12 @@ fn command_roundtrip() {
                 )
             );
         }
-        let result = &command["command"]["mutation"]["action"]["progress"]["result"];
+        let result = &mutation["action"]["progress"]["result"];
         if !result.is_null() {
-            let absent = result["state"] == "absent";
+            let added = matches!(result["state"].as_str(), Some("absent" | "downloading"));
             assert_eq!(
                 serde_json::from_value::<PredecessorResult>(result.clone()).is_err(),
-                absent
+                added
             );
         }
         let binding = command["command"]["mutation"]["admission"]["binding"].clone();

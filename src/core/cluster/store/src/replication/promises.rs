@@ -665,7 +665,7 @@ impl super::Replication {
         use futures_util::{stream::FuturesUnordered, StreamExt};
         let roster = self
             .database
-            .run(move |handle| raft_state::<Membership>(&handle.connection, MEMBERSHIP))
+            .read_connection(move |connection| raft_state::<Membership>(connection, MEMBERSHIP))
             .await?
             .filter(|membership| membership.log_id().map(Revision::from_log_id) == Some(revision))
             .ok_or(StoreError::Unavailable)?;
@@ -738,8 +738,7 @@ impl SqliteStore {
     pub async fn applied_promise_scopes(&self) -> StorageResult<Vec<PromiseScope>> {
         let local = PeerIdentity::from_marker(self.database.marker(), 1);
         self.database
-            .run(move |handle| {
-                let tx = &handle.connection;
+            .read_connection(move |tx| {
                 let Some(membership) = raft_state::<Membership>(tx, MEMBERSHIP)? else {
                     return Ok(Vec::new());
                 };
@@ -761,8 +760,7 @@ impl SqliteStore {
             return Ok(None);
         }
         self.database
-            .run(move |handle| {
-                let tx = &handle.connection;
+            .read_connection(move |tx| {
                 let Some(membership) = raft_state::<Membership>(tx, MEMBERSHIP)? else {
                     return Ok(None);
                 };

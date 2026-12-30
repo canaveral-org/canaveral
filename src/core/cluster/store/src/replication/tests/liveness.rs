@@ -148,6 +148,15 @@ fn majority(set: &[usize]) -> usize {
 }
 
 #[test]
+fn a_joint_replacement_can_finish_with_its_overlapping_majorities() {
+    // Both seeds heal with the two surviving voters shared by the old
+    // and new sets, while still needing to retarget the joint transition.
+    for seed in [39_726_080, 39_730_334] {
+        run_bounded(seed, Shape::ReplaceOne, SEED_WALL_LIMIT);
+    }
+}
+
+#[test]
 fn membership_transitions_stay_live_under_random_faults() {
     let pinned = std::env::var("CANAVERAL_LIVENESS_SEED")
         .ok()

@@ -1,8 +1,8 @@
 use crate::host::CONTROL_CHANGE_FEATURE;
 use canaveral_domain::persistence::Transaction;
 use canaveral_domain::{
-    control_relay_allows, eligible_control_learner, remove_control_authority, Actor, Collection,
-    Command, ErrorCode, HostPlatform, Node, NodeActor, PermanentKind, PermanentProtection,
+    control_relay_allows, eligible_control_learner, remove_control_authority, Ability, Actor,
+    Collection, Command, ErrorCode, Node, NodeActor, PermanentKind, PermanentProtection,
     PermanentReconcileItem, PublicControlCa, Query, QueryKind, StorageResult, Store, View,
     CONTROL_ROLE_EFFECT_VERSION, DEFAULT_PAGE_SIZE,
 };
@@ -52,6 +52,7 @@ pub struct MembershipRefusal {
     pub archive: Option<Box<ArchiveFailure>>,
     pub services: Option<ServicesAtRisk>,
     pub slow: Option<Box<SlowMachine>>,
+    pub renewal_voter: Option<Uuid>,
 }
 
 /// Why running container services hold a change of the control nodes back.
@@ -86,6 +87,7 @@ impl From<ArchiveFailure> for MembershipRefusal {
             archive: Some(Box::new(archive)),
             services: None,
             slow: None,
+            renewal_voter: None,
         }
     }
 }
@@ -98,6 +100,7 @@ impl From<ErrorCode> for MembershipRefusal {
             archive: None,
             services: None,
             slow: None,
+            renewal_voter: None,
         }
     }
 }
@@ -115,6 +118,14 @@ fn membership_error(error: MembershipError) -> MembershipRefusal {
         | MembershipError::StaleLearner => ErrorCode::OperationConflict,
         MembershipError::CheckpointRequired(_) => ErrorCode::ControlCheckpointRequired,
         MembershipError::LeafKeyInactive => ErrorCode::ControlLeafKeyInactive,
+        MembershipError::RenewalLeaderOff => ErrorCode::RenewalLeaderOff,
+        MembershipError::RenewalVoterModeUnknown(voter) => {
+            return MembershipRefusal {
+                renewal_voter: Some(voter),
+                ..ErrorCode::RenewalVoterModeUnknown.into()
+            };
+        }
+        MembershipError::RenewalPromisesDraining => ErrorCode::RenewalPromisesDraining,
         MembershipError::InvalidConfiguration => ErrorCode::InvalidRequest,
         MembershipError::PolicyRefused => ErrorCode::Forbidden,
     }
@@ -383,7 +394,7 @@ async fn leased_work(
         .ok_or(ErrorCode::Unavailable)?;
     let linux = |id: &Uuid| {
         let node = nodes.iter().find(|node| node.id == *id);
-        node.is_some_and(|node| node.inventory.platform == HostPlatform::Linux)
+        node.is_some_and(|node| node.provides(Ability::Assignments))
     };
     let mut found = LeasedWork::default();
     let mut after = None;

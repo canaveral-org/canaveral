@@ -49,6 +49,7 @@ impl Resource {
                     lease.remove("node");
                     lease.remove("noticeFrom");
                     lease.remove("noticeHold");
+                    lease.remove("pausedSince");
                 }
                 Ok(body)
             }
@@ -273,6 +274,7 @@ impl From<Object> for WireSubject {
                 unreachable!("internal row has no watch subject")
             }
             Collection::EphemeralHoldDeadline
+            | Collection::EphemeralNoticeDeadline
             | Collection::EphemeralTerminal
             | Collection::EphemeralRank { .. }
             | Collection::EphemeralShapes { .. }
@@ -286,6 +288,9 @@ impl From<Object> for WireSubject {
             Collection::ProjectMembers { .. } => "project_member",
             Collection::ProjectKeys { .. } => "project_key",
             Collection::SetupCredentials { .. } => "setup_audit",
+            Collection::ActiveStackReleases | Collection::ProjectStackReleases { .. } => {
+                "stack_release"
+            }
         };
         let project_id = match object.collection {
             Collection::Projects { .. } => Some(object.id),

@@ -82,8 +82,10 @@ async fn a_new_value_from_a_service_is_known_on_the_canvas_at_once(cx: &mut Test
     let fixture = Fixture::signed_in();
     let mut shop = Shop::new(5).with_secrets();
     let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
-    shop.answer_panel(&fixture, 0);
+    shop.answer_panel(&fixture);
     choose(cx, window, &screen, web());
+    fixture.answer_databases();
+    click(cx, window, "Variables");
     let mut give = |cx: &mut TestAppContext, version: u64| {
         spoken(cx, window);
         cx.update_window(window, |_, window, cx| window.input("made up value", cx))
@@ -91,16 +93,32 @@ async fn a_new_value_from_a_service_is_known_on_the_canvas_at_once(cx: &mut Test
         shop.secrets[0]["version"] = json!(version);
         let replaced = FakeResponse::new(200, shop.secrets[0].clone());
         fixture.api.reply("replaceSecret", replaced);
-        // The panel has a list of its own, and the canvas reads another.
-        let page = json!({ "items": shop.secrets, "nextCursor": null, "watchCursor": "c1" });
-        let page = FakeResponse::new(200, page);
-        fixture.api.reply("listSecrets", page);
         shop.answer(&fixture);
         click(cx, window, "submit");
         settle(cx);
     };
     common::scroll_panel_to_end(cx, window);
-    click_within(cx, window, ElementId::named_usize("secret", 0), "replace");
+    click_within(
+        cx,
+        window,
+        ElementId::named_usize("secret", 0),
+        ("secret-menu", 0usize),
+    );
+    let name = "New value: database-password";
+    let mut chosen = false;
+    for _ in 0..4 {
+        if common::walk::Tree::read(cx, window)
+            .nodes
+            .iter()
+            .any(|node| node.role == "MenuItem" && node.name == name && node.selected)
+        {
+            press(cx, window, &["enter"]);
+            chosen = true;
+            break;
+        }
+        press(cx, window, &["down"]);
+    }
+    assert!(chosen, "the secret menu did not offer {name}");
     give(cx, 4);
     choose(cx, window, &screen, password());
     click(cx, window, "replace");
@@ -132,9 +150,19 @@ async fn only_a_secret_that_no_service_uses_is_deleted(cx: &mut TestAppContext) 
     // Someone gave it to a service meanwhile.
     click(cx, window, "delete");
     expect(&spoken(cx, window), &["mail-key", words::DELETE_INTRO]);
+    click(cx, window, "submit");
+    expect(
+        &spoken(cx, window),
+        &[errors::REMOVAL_NAME_DIFFERS.what.as_ref()],
+    );
+    assert!(sent(&fixture, "deleteSecret").is_empty());
+    type_name_to_remove(cx, window, "mail-key");
     let used = FakeResponse::problem(409, "secret_in_use");
     fixture.api.reply("deleteSecret", used);
     click(cx, window, "submit");
+    assert!(!common::dialog_open(cx, window));
+    assert!(sent(&fixture, "deleteSecret").is_empty());
+    deploy(cx, window);
     expect(
         &spoken(cx, window),
         &["A service still uses this secret.", "mail-key"],
@@ -145,7 +173,7 @@ async fn only_a_secret_that_no_service_uses_is_deleted(cx: &mut TestAppContext) 
         .reply("deleteSecret", FakeResponse::new(204, Value::Null));
     shop.secrets.pop();
     shop.answer(&fixture);
-    click(cx, window, "submit");
+    deploy(cx, window);
     settle(cx);
     let deletes = sent(&fixture, "deleteSecret");
     assert_eq!(deletes.len(), 2);
@@ -157,28 +185,17 @@ async fn only_a_secret_that_no_service_uses_is_deleted(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
-async fn a_moved_secret_is_not_saved_and_says_so(cx: &mut TestAppContext) {
+async fn a_moved_secret_saves_its_place(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let shop = Shop::new(5).with_secrets();
     let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
     let before = positions(cx, &screen);
-    let note = "does not keep where you put a secret yet";
     choose(cx, window, &screen, mail_key());
     cx.update_window(window, |_, window, cx| {
         let view = screen.read(cx).view().unwrap().clone();
         window.focus(&view.focus_handle(cx), cx);
     })
     .unwrap();
-    assert!(!spoken(cx, window).contains(note));
-    press(cx, window, &["alt-shift-up"]);
-    stop_moving(cx);
-    assert_ne!(positions(cx, &screen), before);
-    assert_eq!(saves(&fixture), Vec::<Value>::new());
-    expect(&spoken(cx, window), &[note]);
-
-    // A service that moves is saved, and the secrets are left out of it.
-    shop.answer_panel(&fixture, 0);
-    choose(cx, window, &screen, web());
     press(cx, window, &["alt-shift-up"]);
     answer_places(&fixture, &json!([]));
     fixture
@@ -186,10 +203,16 @@ async fn a_moved_secret_is_not_saved_and_says_so(cx: &mut TestAppContext) {
         .reply("placeCanvasBlocks", FakeResponse::new(204, Value::Null));
     answer_places(&fixture, &json!([]));
     stop_moving(cx);
+    assert_ne!(positions(cx, &screen), before);
     let saved = &saves(&fixture)[0]["places"];
     let kinds: Vec<_> = saved.as_array().unwrap().iter().collect();
-    assert_eq!(kinds.len(), 5, "{saved}");
-    assert!(!saved.to_string().contains(common::MAIL_KEY), "{saved}");
+    assert_eq!(kinds.len(), 4, "{saved}");
+    assert!(
+        kinds
+            .iter()
+            .any(|place| place["id"] == json!(common::MAIL_KEY) && place["kind"] == "secret"),
+        "{saved}"
+    );
 }
 
 #[gpui_kit::test]
@@ -210,7 +233,7 @@ async fn a_new_service_does_not_push_a_secret_away(cx: &mut TestAppContext) {
     press(cx, window, &["down", "enter"]);
     expect(
         &spoken(cx, window),
-        &["New service, Service, Not created yet"],
+        &["New service, Service, New, Not created yet"],
     );
     let after = positions(cx, &screen);
     assert_eq!(after.len(), 8);

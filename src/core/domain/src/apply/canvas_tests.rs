@@ -21,7 +21,7 @@ impl Fixture {
                 object: database_object(self.project, id(number)),
                 spec: DatabaseSpec {
                     name: format!("database-{number}"),
-                    engine: DatabaseEngine::Sqlite,
+                    engine: crate::testing::engines::serverless(),
                     server: None,
                 },
                 launch: None,
@@ -161,7 +161,7 @@ fn moving_blocks_leaves_room_for_every_other_change() {
         object: database_object(f.project, id(772)),
         spec: DatabaseSpec {
             name: "database-772".into(),
-            engine: DatabaseEngine::Sqlite,
+            engine: crate::testing::engines::serverless(),
             server: None,
         },
         launch: None,

@@ -3,17 +3,18 @@
 //! card with a small picture of each project of the one chosen. An owner of the
 //! organisation creates one.
 
-use std::rc::Rc;
+use std::{cmp::Reverse, rc::Rc};
 
-use canaveral_sdk::types::{Id, OrganisationRole};
+use canaveral_sdk::types::{Id, OrganisationRole, Project};
 use gpui_kit::{
-    div, AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _,
-    Render, Styled as _, Subscription, WeakEntity, Window,
+    AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
+    Subscription, WeakEntity, Window,
 };
 
 use crate::{
     api::{self, live, Session},
-    kit::{self, MainAction, Symbol},
+    home::screen::{HealthScreen, Summary},
+    kit::{self, ButtonKind, ButtonState, Gap, MainAction, Symbol},
     model::{live::LiveState, text, text::projects as words},
 };
 
@@ -30,15 +31,58 @@ pub struct ProjectsScreen {
     /// workloads shares it.
     choice: Entity<ProjectChoice>,
     cards: Entity<ProjectCards>,
+    health: Option<Entity<HealthScreen>>,
+    navigate: Navigate,
+    filter: Option<(kit::Field, Subscription)>,
+    sort: Sort,
+    page: usize,
     dialog: Option<WeakEntity<ChangeDialog>>,
     _observing: [Subscription; 3],
+}
+
+#[derive(Clone, Copy, Default)]
+enum Sort {
+    #[default]
+    Recent,
+    New,
+    Name,
+}
+
+impl Sort {
+    const ALL: [Self; 3] = [Self::Recent, Self::New, Self::Name];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Recent => words::SORT_RECENT,
+            Self::New => words::SORT_NEW,
+            Self::Name => words::SORT_NAME,
+        }
+    }
+
+    fn order(self, projects: &mut Vec<&Project>, last: Option<Id>, query: &str) {
+        let query = query.trim().to_lowercase();
+        projects.retain(|project| project.name.to_lowercase().contains(&query));
+        match self {
+            Self::Recent => projects.sort_by_key(|project| {
+                (
+                    Some(project.id) != last,
+                    Reverse(project.created_at),
+                    project.id,
+                )
+            }),
+            Self::New => projects.sort_by_key(|project| (Reverse(project.created_at), project.id)),
+            Self::Name => {
+                projects.sort_by_cached_key(|project| (project.name.to_lowercase(), project.id))
+            }
+        }
+    }
 }
 
 impl ProjectsScreen {
     pub fn new(navigate: Navigate, cx: &mut Context<Self>) -> Self {
         let session = Session::global(cx);
         let choice = ProjectChoice::shared(cx);
-        let cards = cx.new(|_| ProjectCards::new(navigate));
+        let cards = cx.new(|_| ProjectCards::new(navigate.clone()));
         Self {
             _observing: [
                 cx.observe(&session, |this, session, cx| {
@@ -48,12 +92,23 @@ impl ProjectsScreen {
                     }
                     cx.notify();
                 }),
-                cx.observe(&choice, |_, _, cx| cx.notify()),
+                cx.observe(&choice, |this, _, cx| {
+                    if this.choice.read(cx).organisation() != this.cards.read(cx).organisation() {
+                        this.filter = None;
+                        this.page = 0;
+                    }
+                    cx.notify();
+                }),
                 cx.observe(&cards, |_, _, cx| cx.notify()),
             ],
             session,
             choice,
             cards,
+            health: None,
+            navigate,
+            filter: None,
+            sort: Sort::default(),
+            page: 0,
             dialog: None,
         }
     }
@@ -123,32 +178,11 @@ impl ProjectsScreen {
         self.dialog = Some(change_dialog::open(change, window, cx).downgrade());
     }
 
-    /// Reads what is in the projects, while their cards are on screen.
-    fn look_into(&self, cx: &mut Context<Self>) {
-        let choice = self.choice.read(cx);
-        let (Some(organisation), Some(projects)) = (choice.organisation(), choice.projects())
-        else {
-            return;
-        };
-        let Some(projects) = projects.read(cx).state().loaded() else {
-            return;
-        };
-        let ids = projects.iter().map(|project| project.id);
-        let ids = ids.take(MOST_READ).collect();
-        self.cards
-            .update(cx, |cards, cx| cards.look_into(organisation, ids, cx));
-    }
-
-    /// Stops reading what is in the projects while another screen shows.
-    pub fn rest(&self, cx: &mut App) {
-        self.cards.update(cx, |cards, _| cards.rest());
-    }
-
-    fn list(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let choice = self.choice.read(cx);
         let (organisation, projects) = (choice.organisation()?, choice.projects()?);
-        let state = projects.read(cx).state();
-        if *state == LiveState::Empty {
+        let state = projects.read(cx).state().clone();
+        if state == LiveState::Empty {
             // The button is in the bar above.
             let text = if self.owns(organisation, cx) {
                 words::EMPTY_THEN
@@ -159,49 +193,209 @@ impl ProjectsScreen {
             let empty = kit::empty("no-projects", Symbol::Projects, title, text, None, cx);
             return Some(empty.into_any_element());
         }
+        if let LiveState::Loaded(projects) = &state {
+            return Some(self.show_projects(organisation, projects, window, cx));
+        }
         let reload = projects.clone();
         let shown = kit::live(
             "projects-data",
-            state,
+            &state,
             kit::LiveText {
                 loading: words::LOADING,
                 empty: Vec::new(),
             },
-            move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
-            |projects| {
-                let cards = projects.iter().enumerate();
-                let cards = cards.map(|(index, project)| {
-                    let shown = self.cards.read(cx);
-                    shown.card(organisation, project, index < MOST_READ, cx)
-                });
-                let looked_into = projects.iter().take(MOST_READ);
-                let unread = self.cards.read(cx);
-                let unread = unread.unread(looked_into.map(|project| project.id));
-                div()
-                    .child(kit::large_cards("projects", words::LIST, cards.collect()))
-                    .children(unread)
-                    .into_any_element()
-            },
+            move |_, _, cx| reload.update(cx, |live, cx| live.try_again(cx)),
+            |_| kit::column("empty-project-read", Gap::None).into_any_element(),
             cx,
         );
         Some(shown.into_any_element())
     }
+
+    fn show_projects(
+        &mut self,
+        organisation: Id,
+        projects: &[Project],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let total = projects.len();
+        let can_filter = total > MOST_READ;
+        if can_filter && self.filter.is_none() {
+            let field = kit::Field::new("projects-filter", words::FILTER, false, window, cx);
+            let changed = field.on_change(cx, |this, cx| {
+                this.page = 0;
+                cx.notify();
+            });
+            self.filter = Some((field, changed));
+        }
+        let filter = self
+            .filter
+            .as_ref()
+            .filter(|_| can_filter)
+            .map(|(field, _)| field.clone());
+        let query = filter
+            .as_ref()
+            .map_or_else(String::new, |field| field.value(cx));
+        let last = self.choice.read(cx).chosen().map(|(_, project)| project);
+        let mut ordered: Vec<_> = projects.iter().collect();
+        self.sort.order(&mut ordered, last, &query);
+        let count = ordered.len();
+        self.page = self.page.min(count.saturating_sub(1) / MOST_READ);
+        let start = self.page * MOST_READ;
+        let end = (start + MOST_READ).min(count);
+        let shown = &ordered[start..end];
+        let ids = shown.iter().map(|project| project.id);
+        self.cards.update(cx, |cards, cx| {
+            cards.look_into(organisation, ids.collect(), cx)
+        });
+        let cards = self.cards.read(cx);
+        let unread = cards.unread(shown.iter().map(|project| project.id));
+        let tiles = shown
+            .iter()
+            .map(|project| cards.card(organisation, project, cx))
+            .collect();
+        let owner = cx.weak_entity();
+        let sort = can_filter.then(|| {
+            kit::menu::pick(
+                "projects-sort",
+                words::SORT,
+                Sort::ALL
+                    .map(|sort| kit::menu::Pick {
+                        label: sort.label().into(),
+                        refused: None,
+                    })
+                    .into(),
+                Some(self.sort as usize),
+                move |index, _, cx| {
+                    let _ = owner.update(cx, |this, cx| {
+                        this.sort = Sort::ALL[index];
+                        this.page = 0;
+                        cx.notify();
+                    });
+                },
+            )
+        });
+        let found = if count == 0 {
+            let clear = filter.clone().map(|field| {
+                kit::button_of(
+                    "clear-projects-filter",
+                    words::CLEAR_FILTER,
+                    ButtonKind::Usual,
+                    ButtonState::Ready,
+                    move |_, window, cx| {
+                        field.clear(window, cx);
+                        field.focus(window, cx);
+                    },
+                )
+                .into_any_element()
+            });
+            kit::nothing_found(
+                "no-projects-found",
+                words::no_match(query.trim()),
+                clear,
+                cx,
+            )
+            .into_any_element()
+        } else {
+            kit::grid("projects", words::LIST, tiles, kit::GridSize::Previews).into_any_element()
+        };
+        kit::column("project-list", Gap::Group)
+            .child(
+                kit::line("project-list-tools", Gap::Related)
+                    .child(kit::counted(Symbol::Projects, words::count(total), cx))
+                    .children(sort),
+            )
+            .children(filter.as_ref().map(|field| field.render(cx)))
+            .child(found)
+            .children(unread)
+            .children((count > MOST_READ).then(|| self.pages(start, end, count, cx)))
+            .into_any_element()
+    }
+
+    fn pages(
+        &self,
+        start: usize,
+        end: usize,
+        count: usize,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        kit::pagination(
+            kit::button_of(
+                "previous-projects",
+                words::PREVIOUS_PAGE,
+                ButtonKind::Usual,
+                ButtonState::available(start > 0, "This is the first page."),
+                cx.listener(|this, _, _, cx| {
+                    this.page = this.page.saturating_sub(1);
+                    cx.notify();
+                }),
+            ),
+            words::page(start + 1, end, count),
+            kit::button_of(
+                "next-projects",
+                words::NEXT_PAGE,
+                ButtonKind::Usual,
+                ButtonState::available(end < count, "This is the last page."),
+                cx.listener(|this, _, _, cx| {
+                    this.page += 1;
+                    cx.notify();
+                }),
+            ),
+            cx,
+        )
+    }
 }
 
 impl Render for ProjectsScreen {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.session.read(cx).state().me().is_none() {
             return super::signed_out(&self.session, cx);
         }
-        self.look_into(cx);
         let instead = ProjectChoice::no_organisation(&self.choice, cx);
-        let list = self.list(cx);
-        div()
-            .flex()
-            .flex_col()
-            .gap_6()
+        let list = self.list(window, cx);
+        let organisations = self.choice.read(cx).organisations();
+        if self.health.is_none() && !matches!(organisations.read(cx).state(), LiveState::Loading) {
+            let navigate = self.navigate.clone();
+            self.health = Some(cx.new(|cx| HealthScreen::new(Summary::Projects, navigate, cx)));
+        }
+        kit::page("projects-page")
+            .children(self.health.clone())
             .children(instead)
             .children(list)
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn project(number: u64, name: &str, created: u64) -> Project {
+        let id = format!("9b000000-0000-4000-8000-{number:012}");
+        serde_json::from_value(json!({
+            "id": id, "name": name, "createdAt": created, "version": 1,
+            "project": { "organisationId": "7e000000-0000-4000-8000-000000000001", "projectId": id },
+        })).unwrap()
+    }
+
+    #[test]
+    fn projects_can_be_sorted_and_filtered_without_losing_the_selected_project() {
+        let selected = project(1, "Example Web", 1);
+        let newest = project(2, "Example Docs", 3);
+        let other = project(3, "Workshop", 2);
+        let items = [&selected, &newest, &other];
+        let order = |sort: Sort, query| {
+            let mut shown = items.to_vec();
+            sort.order(&mut shown, Some(selected.id), query);
+            shown
+                .into_iter()
+                .map(|project| project.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(order(Sort::Recent, ""), [selected.id, newest.id, other.id]);
+        assert_eq!(order(Sort::New, ""), [newest.id, other.id, selected.id]);
+        assert_eq!(order(Sort::Name, " eXaMpLe "), [newest.id, selected.id]);
+        assert!(order(Sort::Recent, "unlisted").is_empty());
     }
 }

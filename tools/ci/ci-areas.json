@@ -234,6 +234,10 @@
         "canaveral-domain-identity",
         "canaveral-domain-network",
         "canaveral-domain-storage",
+        "canaveral-plugin",
+        "canaveral-plugins",
+        "canaveral-plugin-postgresql",
+        "canaveral-plugin-sqlite",
         "canaveral-store",
         "canaveral-cli",
         "canaverald"
@@ -562,6 +566,12 @@
         "lab"
       ],
       "reason": "Runs tools/lab/lab and its helpers (apple, apple-host, apple-disk, provision.sh, container-runtime.sh) by computed paths, with a stubbed limactl and fixture tools built in temporary directories. Its literal Cargo commands are guest recipes it expects the lab to send to stubbed Lima guests; it starts no Cargo command on the runner."
+    },
+    "tools/lab/acceptance/results.test.mjs": {
+      "areas": [
+        "lab"
+      ],
+      "reason": "Runs the acceptance disk scan, control report and management retry helpers under Bash with temporary files and stubbed SSH. The fixture starts no guest or build command."
     },
     "tools/ci/container-fixture.sh": {
       "areas": [

@@ -1,7 +1,7 @@
 //! Local volume work for an enrolled worker. Only the existing placement
 //! connection carries these messages. Node identity comes from its peer
 //! certificate. Hosts cannot submit store commands or filesystem paths.
-use super::{StorageHostError, StorageStep, VolumeAuthority, VolumeCall, FLOOR_PAGE};
+use super::{StorageHostError, StorageStep, VolumeAuthority, VolumeCall, VolumeHold, FLOOR_PAGE};
 use canaveral_domain::{
     Applied, ErrorCode, LocalVolumeCursor, Mutation, NodeActor, Object, PlacementTime, QueryKind,
     Store, Version, View, VolumeEngineFloor, VolumeEvent, VolumeMoveJob, VolumeMoveReport,
@@ -121,8 +121,58 @@ pub struct Member<'a> {
     pub organisation_id: Uuid,
 }
 
+fn can_serve_copy(
+    host: NodeActor,
+    node: NodeActor,
+    stale: bool,
+    placement: VolumePlacement,
+) -> bool {
+    !stale
+        && node == host
+        && match placement {
+            VolumePlacement::Scheduled => true,
+            VolumePlacement::Local { node_id } => node_id == host.node_id,
+            VolumePlacement::Replicated { .. } => false,
+        }
+}
+
+/// The reason a control voter held a volume step. This is diagnostic only.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WorkHold {
+    Unallocated,
+    Elsewhere,
+    Held(&'static str),
+    Refused(ErrorCode),
+    StoreUnavailable,
+}
+
+impl WorkHold {
+    fn step(step: StorageStep) -> Option<Self> {
+        match step {
+            StorageStep::Unallocated => Some(Self::Unallocated),
+            StorageStep::Elsewhere => Some(Self::Elsewhere),
+            StorageStep::Held(hold) => Some(Self::Held(match hold {
+                // A healthy writer owns its attached copy and services it.
+                VolumeHold::Attachment => return None,
+                VolumeHold::Refused(_) => "engine_refused",
+                VolumeHold::Stale => "stale_copy",
+                VolumeHold::Floor => "engine_floor",
+                VolumeHold::Fault(_) => "engine_fault",
+                VolumeHold::Restore => "snapshot_restore",
+            })),
+            StorageStep::Rejected(code) => Some(Self::Refused(code)),
+            _ => None,
+        }
+    }
+}
+
 fn unavailable(_: StorageHostError) -> ErrorCode {
     ErrorCode::Unavailable
+}
+
+enum AllocationCandidate {
+    Ready(Object),
+    Conflicted(Object),
 }
 
 impl Member<'_> {
@@ -131,7 +181,7 @@ impl Member<'_> {
         store: &impl Store,
         time: PlacementTime,
         cursor: Option<LocalVolumeCursor>,
-    ) -> Result<(Option<Object>, Option<LocalVolumeCursor>), ErrorCode> {
+    ) -> Result<(Option<AllocationCandidate>, Option<LocalVolumeCursor>), ErrorCode> {
         let control = VolumeAuthority {
             node: self.controller,
         };
@@ -143,7 +193,12 @@ impl Member<'_> {
             cursor,
         };
         match control.read(store, query).await.map_err(unavailable)?? {
-            View::LocalVolumeCandidate { object, next } => Ok((object, next)),
+            View::LocalVolumeCandidate { object, next } => {
+                Ok((object.map(AllocationCandidate::Ready), next))
+            }
+            View::LocalVolumeConflict { object, next } => {
+                Ok((Some(AllocationCandidate::Conflicted(object)), next))
+            }
             _ => Err(ErrorCode::Unavailable),
         }
     }
@@ -200,6 +255,7 @@ impl Member<'_> {
         cursor: &mut Option<LocalVolumeCursor>,
         now: impl Fn() -> Result<PlacementTime, ErrorCode>,
         notify: impl Fn(),
+        note: impl Fn(Object, &'static str, Option<WorkHold>),
     ) -> Result<Reply, ErrorCode> {
         let (pin, next) = self.admitted(store, now()?, *cursor).await?;
         let owner = VolumeAuthority { node: self.host };
@@ -240,19 +296,31 @@ impl Member<'_> {
             Request::Next { after } => {
                 // A worker asks for a step only after opening its own root
                 // against one consistent revision of all its floors.
-                if let Some(object) = pin {
-                    let control = VolumeAuthority {
-                        node: self.controller,
-                    };
-                    if matches!(
-                        control
-                            .allocate(store, object, self.host)
-                            .await
-                            .map_err(unavailable)?,
-                        StorageStep::Allocated { .. }
-                    ) {
-                        notify();
+                match pin {
+                    Some(AllocationCandidate::Ready(object)) => {
+                        let control = VolumeAuthority {
+                            node: self.controller,
+                        };
+                        match control.allocate(store, object, self.host).await {
+                            Ok(StorageStep::Allocated { .. }) => {
+                                note(object, "allocate", None);
+                                notify();
+                            }
+                            Ok(step) => note(object, "allocate", WorkHold::step(step)),
+                            Err(error) => {
+                                note(object, "allocate", Some(WorkHold::StoreUnavailable));
+                                return Err(unavailable(error));
+                            }
+                        }
                     }
+                    Some(AllocationCandidate::Conflicted(object)) => {
+                        note(
+                            object,
+                            "allocate",
+                            Some(WorkHold::Held("conflicting_copy_hosts")),
+                        );
+                    }
+                    None => {}
                 }
                 *cursor = next;
                 after
@@ -279,14 +347,27 @@ impl Member<'_> {
         if object.collection.project().map(|p| p.organisation_id) != Some(self.organisation_id) {
             return skip();
         }
-        let Ok(candidate) = owner.detached(store, object).await.map_err(unavailable)? else {
-            return skip();
+        let candidate = match owner.detached(store, object).await.map_err(unavailable)? {
+            Ok(candidate) => candidate,
+            Err(step) => {
+                note(object, "disk", WorkHold::step(step));
+                return skip();
+            }
         };
+        if !can_serve_copy(
+            self.host,
+            candidate.copy.node,
+            candidate.copy.stale,
+            candidate.volume.spec.placement,
+        ) {
+            note(
+                object,
+                "disk",
+                Some(WorkHold::Refused(ErrorCode::VolumeReportAuthority)),
+            );
+            return skip();
+        }
         if Some(candidate.copy.volume) != next_after
-            || candidate.volume.spec.placement
-                != (VolumePlacement::Local {
-                    node_id: self.host.node_id,
-                })
             || candidate
                 .copy
                 .dispatch
@@ -312,13 +393,18 @@ impl Member<'_> {
         self.admitted(store, now()?, None).await?;
         // One that is being deleted is not worth the copy.
         let wanted = candidate.volume.state == VolumeState::Desired;
-        let Ok(job) = owner
+        let job = match owner
             .dispatch(store, candidate)
             .await
             .map_err(unavailable)?
-        else {
-            return skip();
+        {
+            Ok(job) => job,
+            Err(step) => {
+                note(object, "disk", WorkHold::step(step));
+                return skip();
+            }
         };
+        note(object, "disk", None);
         if job.dispatch.consumer.is_some() || job.floor.attach_authorized {
             return Err(ErrorCode::VolumeReportAuthority);
         }
@@ -346,5 +432,81 @@ impl Member<'_> {
             }
             _ => Err(ErrorCode::VolumeReportAuthority),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_healthy_attachment_has_no_disk_warning() {
+        assert_eq!(
+            WorkHold::step(StorageStep::Held(VolumeHold::Attachment)),
+            None
+        );
+        assert!(WorkHold::step(StorageStep::Held(VolumeHold::Stale)).is_some());
+    }
+
+    #[test]
+    fn only_the_current_committed_copy_host_can_serve_a_scheduled_volume() {
+        let host = NodeActor {
+            node_id: Uuid::from_u128(1),
+            incarnation: 2,
+        };
+        let other = NodeActor {
+            node_id: Uuid::from_u128(2),
+            ..host
+        };
+        let earlier = NodeActor {
+            incarnation: 1,
+            ..host
+        };
+        assert!(can_serve_copy(
+            host,
+            host,
+            false,
+            VolumePlacement::Scheduled
+        ));
+        assert!(can_serve_copy(
+            host,
+            host,
+            false,
+            VolumePlacement::Local {
+                node_id: host.node_id
+            }
+        ));
+        assert!(!can_serve_copy(
+            host,
+            other,
+            false,
+            VolumePlacement::Scheduled
+        ));
+        assert!(!can_serve_copy(
+            host,
+            earlier,
+            false,
+            VolumePlacement::Scheduled
+        ));
+        assert!(!can_serve_copy(
+            host,
+            host,
+            true,
+            VolumePlacement::Scheduled
+        ));
+        assert!(!can_serve_copy(
+            host,
+            host,
+            false,
+            VolumePlacement::Local {
+                node_id: other.node_id
+            }
+        ));
+        assert!(!can_serve_copy(
+            host,
+            host,
+            false,
+            VolumePlacement::Replicated { copies: 2 }
+        ));
     }
 }

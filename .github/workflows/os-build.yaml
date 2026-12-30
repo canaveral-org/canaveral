@@ -1,0 +1,25 @@
+name: Start an OS build
+# Tells canaveral-org/canaveral-os that something merged here. That repository
+# decides whether it can reach a machine, and builds only the newest commit of
+# both. Until the owner sets this up, it finds the merge itself, up to an hour
+# later: make the environment os-build, limited to main, store the token in it,
+# and set the repository variable CANAVERAL_OS_BUILDS to enabled.
+on:
+  push:
+    branches: [main]
+permissions: {}
+concurrency:
+  group: os-build
+  cancel-in-progress: true
+jobs:
+  start:
+    if: vars.CANAVERAL_OS_BUILDS == 'enabled'
+    runs-on: ubuntu-24.04
+    environment: os-build
+    timeout-minutes: 5
+    steps:
+      - name: Start the dev build
+        env:
+          # Fine-grained, for canaveral-os only, with "Actions: write".
+          GH_TOKEN: ${{ secrets.OS_BUILD_TOKEN }}
+        run: gh workflow run dev-build.yaml --repo canaveral-org/canaveral-os --ref main

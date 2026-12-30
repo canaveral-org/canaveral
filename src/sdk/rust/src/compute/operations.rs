@@ -7,7 +7,7 @@
 
 #![cfg_attr(rustfmt, rustfmt::skip)]
 
-use crate::generated::options::{GetServiceLogsOptions, GetServiceMetricsOptions, GetServiceOptions, ListOptions, LookupImageOptions};
+use crate::generated::options::{GetServiceLogsOptions, GetServiceMetricsOptions, GetServiceOptions, ListOptions, ListStackReleasesOptions, LookupImageOptions};
 
 crate::operations::operations! {
     /// Get ephemeral queue.
@@ -184,6 +184,18 @@ crate::operations::operations! {
     list_service_versions: LIST_SERVICE_VERSIONS
         (organisation_id, project_id, resource_id)
         -> crate::types::ServiceVersions;
+    /// List the releases of a stack.
+    ///
+    /// `listStackReleases`: `GET /organisations/{organisationId}/projects/{projectId}/stack-releases`
+    list_stack_releases: LIST_STACK_RELEASES
+        (organisation_id, project_id) query [options: ListStackReleasesOptions]
+        -> crate::types::ListStackReleasesResponse;
+    /// Begin a stack apply or rollback.
+    ///
+    /// `installStackRelease`: `POST /organisations/{organisationId}/projects/{projectId}/stack-releases`
+    install_stack_release: INSTALL_STACK_RELEASE
+        (organisation_id, project_id) json [body: crate::types::StackReleaseRequest]
+        -> serde_json::Value;
     /// List the systems a VM can start from.
     ///
     /// `listSystemImages`: `GET /organisations/{organisationId}/projects/{projectId}/system-images`

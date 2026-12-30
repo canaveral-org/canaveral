@@ -21,6 +21,7 @@ use std::{
 };
 use tempfile::tempdir;
 
+mod apply_work;
 mod epoch;
 mod loss_timing;
 mod old_readers;
@@ -982,6 +983,7 @@ pub(crate) enum Point {
     AfterLossMatchCommit,
     BeforeLossResolutionCommit,
     AfterLossResolutionCommit,
+    BeforeTrustReconcile,
     BeforeMembershipAppend,
     AfterJointFlush,
     AfterJointCommit,
@@ -3874,10 +3876,17 @@ async fn log_byte_probe_does_not_take_writer() {
 }
 
 async fn pause_snapshot_build(store: &SqliteStore) -> (Arc<tokio::sync::Notify>, mpsc::Sender<()>) {
+    pause_at(store, Point::SnapshotBuild).await
+}
+
+pub(crate) async fn pause_at(
+    store: &SqliteStore,
+    point: Point,
+) -> (Arc<tokio::sync::Notify>, mpsc::Sender<()>) {
     let entered = Arc::new(tokio::sync::Notify::new());
     let (release, receiver) = mpsc::channel();
     let fault = Fault::Pause {
-        point: Point::SnapshotBuild,
+        point,
         entered: entered.clone(),
         release: Arc::new(std::sync::Mutex::new(Some(receiver))),
     };
@@ -3890,6 +3899,138 @@ async fn pause_snapshot_build(store: &SqliteStore) -> (Arc<tokio::sync::Notify>,
         .await
         .unwrap();
     (entered, release)
+}
+
+#[tokio::test]
+async fn backup_health_and_log_reads_continue_during_a_parked_apply() {
+    use openraft::storage::RaftLogReader;
+
+    let dir = tempdir().unwrap();
+    let store = Arc::new(create(&dir.path().join("store.db")).await);
+    bootstrap(&store).await;
+    let before = store.database.health().await.unwrap().0.unwrap();
+    let (entered, release) = pause_at(&store, Point::BeforeApplyCommit).await;
+    let applying = {
+        let store = store.clone();
+        tokio::spawn(async move { store.propose(edit(1)).await.unwrap() })
+    };
+    tokio::time::timeout(STARTUP_TIMEOUT, entered.notified())
+        .await
+        .unwrap();
+    let started = Instant::now();
+    let checks = tokio::time::timeout(Duration::from_secs(3), async {
+        let mut backend = raft::Backend(store.database.clone());
+        tokio::join!(
+            store.backup_preview(),
+            store.database.health(),
+            backend.try_get_log_entries(before + 1..),
+        )
+    })
+    .await;
+    eprintln!(
+        "backup preview, health and log read while apply holds the writer: {:?}",
+        started.elapsed()
+    );
+    release.send(()).unwrap();
+    assert_eq!(installed(applying.await.unwrap()).version, 2);
+    let (preview, health, log) = checks.expect("the SQLite writer is parked, not the readers");
+    assert!(matches!(
+        preview,
+        Err(backup::BackupError::RecoveryKeyUnregistered)
+    ));
+    assert_eq!(health.unwrap().0, Some(before));
+    let log = log.unwrap();
+    assert_eq!(log.len(), 1);
+    assert_eq!(log[0].log_id.index, before + 1);
+    Arc::try_unwrap(store)
+        .ok()
+        .unwrap()
+        .shutdown()
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn cancelled_writer_waiter_never_runs_its_sqlite_work() {
+    let dir = tempdir().unwrap();
+    let store = Arc::new(create(&dir.path().join("store.db")).await);
+    bootstrap(&store).await;
+    let (entered, release) = pause_at(&store, Point::BeforeApplyCommit).await;
+    let applying = {
+        let store = store.clone();
+        tokio::spawn(async move { store.propose(edit(1)).await.unwrap() })
+    };
+    tokio::time::timeout(STARTUP_TIMEOUT, entered.notified())
+        .await
+        .unwrap();
+    let (ran, mut result) = tokio::sync::oneshot::channel();
+    let mut queued = Box::pin(store.database.run(move |_| {
+        let _ = ran.send(());
+        Ok(())
+    }));
+    assert!(futures_util::poll!(&mut queued).is_pending());
+    drop(queued);
+    let cancelled = result.try_recv();
+    release.send(()).unwrap();
+    applying.await.unwrap();
+    Arc::try_unwrap(store)
+        .ok()
+        .unwrap()
+        .shutdown()
+        .await
+        .unwrap();
+    assert_eq!(
+        cancelled,
+        Err(tokio::sync::oneshot::error::TryRecvError::Closed)
+    );
+}
+
+#[tokio::test]
+async fn cancellation_at_writer_start_keeps_the_durable_work_and_its_place() {
+    let dir = tempdir().unwrap();
+    let store = create(&dir.path().join("store.db")).await;
+    let database = store.database.clone();
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, resume) = mpsc::channel();
+    let caller = tokio::spawn(async move {
+        database
+            .run(move |handle| {
+                let tx = handle
+                    .connection
+                    .transaction()
+                    .map_err(database::sql_error)?;
+                database::save_raft_state(&tx, "test_cancelled_write", &42)?;
+                entered.send(()).unwrap();
+                resume.recv_timeout(STARTUP_TIMEOUT).unwrap();
+                tx.commit().map_err(database::sql_error)
+            })
+            .await
+    });
+    tokio::time::timeout(STARTUP_TIMEOUT, started)
+        .await
+        .unwrap()
+        .unwrap();
+    caller.abort();
+    assert!(caller.await.unwrap_err().is_cancelled());
+
+    let turn_held = store.database.writer_turn_held();
+    let before: Option<u64> = store
+        .database
+        .read_connection(|connection| database::raft_state(connection, "test_cancelled_write"))
+        .await
+        .unwrap();
+    let mut next = Box::pin(
+        store
+            .database
+            .run(|handle| database::raft_state::<u64>(&handle.connection, "test_cancelled_write")),
+    );
+    let queued = futures_util::poll!(&mut next).is_pending();
+    release.send(()).unwrap();
+    assert_eq!(before, None);
+    assert!(turn_held, "cancelling the caller released the writer queue");
+    assert!(queued);
+    assert_eq!(next.await.unwrap(), Some(42));
+    store.shutdown().await.unwrap();
 }
 
 #[tokio::test]
@@ -4574,7 +4715,7 @@ async fn assert_snapshot_restores(source: &SqliteStore, keys: impl IntoIterator<
 async fn service_moves_survive_snapshot_install() {
     use canaveral_domain::{
         persistence::Transaction, Collection, MoveReason, NodeActor, Object, PermanentKind,
-        ProjectScope, ServiceMoves, StandIn, WithdrawnSlot,
+        ProjectScope, ServiceMoves, StandIn, WithdrawnSlot, YieldedCopy,
     };
     let dir = tempdir().unwrap();
     let source = create(&dir.path().join("store.db")).await;
@@ -4593,6 +4734,11 @@ async fn service_moves_survive_snapshot_install() {
         standins: [(
             300,
             StandIn {
+                replaces: None,
+                yielded: Some(YieldedCopy {
+                    replica: 0,
+                    generation: 2,
+                }),
                 home: 0,
                 generation: 1,
                 reason: MoveReason::Drain,
@@ -4611,6 +4757,15 @@ async fn service_moves_survive_snapshot_install() {
             },
         )]
         .into(),
+        trials: [(
+            0,
+            canaveral_domain::StartupTrial {
+                generation: 2,
+                until: AT + 90,
+                limit: AT + 240,
+            },
+        )]
+        .into(),
     };
     source
         .database
@@ -4622,6 +4777,89 @@ async fn service_moves_survive_snapshot_install() {
                     .unchecked_transaction()
                     .map_err(database::sql_error)?;
                 Rows::new(&tx, None).put(key, Record::ServiceMoves(moves))?;
+                tx.commit().map_err(database::sql_error)
+            }
+        })
+        .await
+        .unwrap();
+    assert_snapshot_restores(&source, [key]).await;
+    source.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn service_rollout_survives_snapshot_install() {
+    use canaveral_domain::{
+        persistence::Transaction, EarlierSettings, ServiceRollout, SettlingCopy,
+    };
+
+    let dir = tempdir().unwrap();
+    let source = create(&dir.path().join("store.db")).await;
+    bootstrap(&source).await;
+    let project = project_roles::seed_project(&source).await;
+    let Mutation::CreatePermanent { object, spec, .. } =
+        project_roles::create_service(project, 820)
+    else {
+        unreachable!();
+    };
+    let key = RecordKey::ServiceRollout(object);
+    let rollout = ServiceRollout {
+        kept: [(0, 40)].into(),
+        settings: [(
+            40,
+            EarlierSettings {
+                spec: *spec,
+                images: None,
+                unproven: true,
+            },
+        )]
+        .into(),
+        unproven: true,
+        unoffered: [2].into(),
+        failures: [(
+            1,
+            canaveral_domain::RolloutFailure {
+                generation: 41,
+                node: canaveral_domain::NodeActor {
+                    node_id: Uuid::from_u128(820),
+                    incarnation: 1,
+                },
+                count: 3,
+                longest_ready: 32,
+            },
+        )]
+        .into(),
+        settling: [(
+            1,
+            SettlingCopy {
+                permit: 72,
+                exits: 0,
+                since: AT,
+            },
+        )]
+        .into(),
+        spread_until: [(2, AT + 15)].into(),
+        home_trial: Some(canaveral_domain::HomeTrial {
+            replica: 1,
+            earlier: 40,
+            startup: Some(canaveral_domain::StartupTrial {
+                generation: 41,
+                until: AT + 90,
+                limit: AT + 240,
+            }),
+            phase: canaveral_domain::HomeTrialPhase::Starting,
+        }),
+        in_place_failed: false,
+    };
+    source
+        .database
+        .run({
+            let key = key.clone();
+            move |handle| {
+                let tx = handle
+                    .connection
+                    .unchecked_transaction()
+                    .map_err(database::sql_error)?;
+                Rows::new(&tx, None).put(key, Record::ServiceRollout(rollout))?;
                 tx.commit().map_err(database::sql_error)
             }
         })
@@ -4855,5 +5093,110 @@ async fn sealed_hostname_keys_survive_snapshot_without_plaintext() {
         .any(|window| window == PLAINTEXT));
     assert!(!bytes.windows(json.len()).any(|window| window == json));
     assert_snapshot_restores(&source, [check, account, material]).await;
+    source.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn stack_release_progress_survives_snapshot_install() {
+    use canaveral_domain::{
+        persistence::Transaction, ProjectScope, StackRelease, StackReleaseActive,
+        StackReleaseCursor, StackReleaseHistory, StackReleaseMember, StackReleaseProgress,
+        StackReleaseResult, StackReleaseWait,
+    };
+
+    let directory = tempdir().unwrap();
+    let source = create(&directory.path().join("store.db")).await;
+    bootstrap(&source).await;
+    let project = ProjectScope {
+        organisation_id: Uuid::from_u128(10),
+        project_id: Uuid::from_u128(11),
+    };
+    let service = Uuid::from_u128(12);
+    let stack = Uuid::from_u128(13);
+    let key = RecordKey::StackReleaseHistory(project, stack);
+    let active_key = RecordKey::Subject(Subject::Object(Object {
+        collection: Collection::ActiveStackReleases,
+        id: stack,
+    }));
+    let release = StackRelease {
+        stack: "shop".into(),
+        number: 2,
+        current: false,
+        created_at: AT,
+        created_by: None,
+        restored_from: Some(1),
+        rollback_of: None,
+        rolled_back: false,
+        intent: None,
+        services: vec![StackReleaseMember {
+            name: "web".into(),
+            service,
+            revision: 3,
+            images: Default::default(),
+            adopt: false,
+            overwrite: false,
+            expected_state: None,
+        }],
+        changed_services: vec!["web".into()],
+        kept_services: Vec::new(),
+        removed_services: Vec::new(),
+        interrupted_services: Vec::new(),
+        room_risks: Vec::new(),
+        room_unknown: Vec::new(),
+        pending: None,
+        result: StackReleaseResult::Installing { position: 0 },
+        steps: Vec::new(),
+    };
+    let book = StackReleaseHistory {
+        empty_at: None,
+        releases: vec![release],
+    };
+    let active = StackReleaseActive {
+        cursor: StackReleaseCursor {
+            project,
+            name: "shop".into(),
+            number: 2,
+            position: 0,
+        },
+        progress: StackReleaseProgress {
+            waiting: Some(StackReleaseWait {
+                service,
+                generation: 4,
+                installed: true,
+                ready: 1,
+                attempted: true,
+                room_blocked: false,
+                settling: Default::default(),
+                proven: Default::default(),
+                downloaded: Default::default(),
+                idle_since: None,
+                created: false,
+                fallback: None,
+            }),
+            deadline: Some(AT + 120),
+            epoch: 5,
+            finishing: Some("web".into()),
+            ..StackReleaseProgress::default()
+        },
+    };
+    source
+        .database
+        .run({
+            let key = key.clone();
+            let active_key = active_key.clone();
+            move |handle| {
+                let tx = handle
+                    .connection
+                    .unchecked_transaction()
+                    .map_err(database::sql_error)?;
+                Rows::new(&tx, None).put(key, Record::StackReleaseHistory(book))?;
+                Rows::new(&tx, None)
+                    .put(active_key, Record::StackReleaseActive(Box::new(active)))?;
+                tx.commit().map_err(database::sql_error)
+            }
+        })
+        .await
+        .unwrap();
+    assert_snapshot_restores(&source, [key, active_key]).await;
     source.shutdown().await.unwrap();
 }

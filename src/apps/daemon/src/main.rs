@@ -22,7 +22,9 @@ mod microvm_scheduler;
 #[cfg(unix)]
 mod node_enrolment;
 #[cfg(unix)]
-mod private_file;
+mod private_file {
+    pub use canaverald::private_file::*;
+}
 #[cfg(all(test, target_os = "linux", feature = "native-host-fixture"))]
 #[path = "../../../core/compute/backends/container/tests/support/registry.rs"]
 mod registry_fixture;
@@ -44,6 +46,8 @@ use std::process::ExitCode;
 #[cfg(unix)]
 #[allow(clippy::print_stdout, reason = "The probe prints and exits")]
 fn main() -> ExitCode {
+    // A wrong list of plugins stops every program here, not halfway its work.
+    canaveral_plugins::registry();
     #[cfg(target_os = "linux")]
     {
         let arguments = std::env::args_os().skip(1).collect::<Vec<_>>();

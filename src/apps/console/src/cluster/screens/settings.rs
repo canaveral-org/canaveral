@@ -3,18 +3,21 @@
 //! back. Everything here is drawn from the list that the API returns: a new
 //! setting shows up without a change to this file.
 
-use canaveral_sdk::types::{Setting, SettingChange, SettingPatch};
+use std::rc::Rc;
+
+use canaveral_sdk::types::{
+    NodeBudgets, Setting, SettingChange, SettingPatch, SettingTakesEffect, SettingValue,
+};
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, AnyElement, App, Context, ElementId, Entity, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Subscription, WeakEntity, Window,
+    AnyElement, App, AppContext as _, Context, ElementId, Entity, IntoElement, ParentElement as _,
+    Render, ScrollHandle, Subscription, WeakEntity, Window,
 };
 
 use crate::{
     api::{self, live, Live, Session},
-    kit::{self, ListRow},
+    kit::{self, Symbol},
     model::{
         errors::Wording,
-        format,
         settings::{self, Settings, SettingsPlace},
         text::{installation, settings as words},
     },
@@ -131,12 +134,17 @@ impl SettingsScreen {
         let (live, changes) = (reads.settings.clone(), reads.changes.clone());
         let (place, about) = (self.place, setting.clone());
         let (title, intro, submit) = words;
+        let note = [setting.name.clone(), setting.explanation.clone()];
+        let note = note
+            .into_iter()
+            .chain(
+                words::fields(setting, place)
+                    .into_iter()
+                    .map(|(name, value)| format!("{name}: {value}.")),
+            )
+            .collect();
         let form = Form {
-            note: vec![
-                setting.name.clone(),
-                setting.explanation.clone(),
-                format!("{}: {}.", words::ALLOWED, setting.allowed),
-            ],
+            note,
             ..Form::default()
         };
         let send = Box::new(move |values: &Values, cx: &mut App| {
@@ -193,93 +201,130 @@ impl SettingsScreen {
         );
     }
 
-    fn card(&self, setting: &Setting, can_change: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn details(&self, setting: &Setting, window: &mut Window, cx: &mut App) {
+        let explanation = setting.explanation.clone();
+        let fields = words::fields(setting, self.place);
+        let details = cx.new(|_| Details {
+            explanation,
+            fields,
+        });
+        kit::open_dialog_with_footer(
+            setting.name.clone(),
+            details.into(),
+            |_| true,
+            |_| None,
+            Some(ScrollHandle::new()),
+            window,
+            cx,
+        );
+    }
+
+    fn row(&self, setting: &Setting, can_change: bool, cx: &Context<Self>) -> kit::SettingRow {
         let id = |part: &str| ElementId::Name(format!("{part}-{}", setting.key).into());
-        let mut actions = Vec::new();
+        let action =
+            |part: &str, label, call: fn(&mut Self, &Setting, &mut Window, &mut Context<Self>)| {
+                let about = setting.clone();
+                let this = cx.weak_entity();
+                kit::RowAction {
+                    id: id(part),
+                    label,
+                    name: words::action(label, setting),
+                    unavailable: None,
+                    invoke: Rc::new(move |window, cx| {
+                        let _ = this.update(cx, |this, cx| call(this, &about, window, cx));
+                    }),
+                }
+            };
+        let budget = match &setting.value {
+            SettingValue::NodeBudgets(budgets) => Some(budgets),
+            _ => None,
+        };
+        let value = budget.map_or_else(
+            || words::value(&setting.value, &setting.unit),
+            |_| "Budget details".into(),
+        );
+        let details = setting.clone();
+        let screen = cx.weak_entity();
+        let open = kit::detail_link(
+            id("details"),
+            value,
+            Rc::new(move |window, cx| {
+                let _ = screen.update(cx, |this, cx| this.details(&details, window, cx));
+            }),
+        );
+        let mut notes = vec![
+            setting.explanation.clone(),
+            words::source(setting, self.place),
+        ];
+        if setting.takes_effect == SettingTakesEffect::NotUsedYet {
+            notes.push(words::NOT_USED_YET.into());
+        }
+        let mut row = kit::SettingRow::with_value(id("setting"), setting.name.clone(), open)
+            .note(notes.join(" · "));
         if can_change && !settings::entries(setting, self.place).is_empty() {
-            let about = setting.clone();
-            actions.push(
-                kit::action(
-                    id("change"),
-                    words::CHANGE,
-                    Some(words::action(words::CHANGE, setting)),
-                    true,
-                    cx.listener(move |this, _, window, cx| this.change(&about, window, cx)),
-                )
-                .into_any_element(),
-            );
+            let change = action("change", words::CHANGE, Self::change);
+            row = row.action(change.id, change.label, change.invoke);
         }
         if can_change && settings::is_chosen(setting, self.place) {
-            let label = words::reset(self.place);
-            let about = setting.clone();
-            actions.push(
-                kit::action(
-                    id("reset"),
-                    label,
-                    Some(words::action(label, setting)),
-                    true,
-                    cx.listener(move |this, _, window, cx| this.reset(&about, window, cx)),
-                )
-                .into_any_element(),
+            row = row.other_actions(vec![action("reset", words::reset(self.place), Self::reset)]);
+        }
+        if let Some(budget) = budget {
+            let totals = crate::model::text::nodes::budget_totals(budget)
+                .into_iter()
+                .map(|(name, amount)| kit::SettingRow::new(name, name, amount))
+                .collect();
+            row = row.below(
+                kit::column("setting-budget", kit::Gap::Related)
+                    .children(budget_sections(budget, cx))
+                    .child(kit::setting_rows(
+                        "budget-totals",
+                        "Budget totals",
+                        totals,
+                        cx,
+                    )),
             );
         }
-        let mut parts = vec![
-            kit::paragraphs(
-                "about",
-                vec![setting.name.clone(), setting.explanation.clone()],
-                cx,
-            )
-            .into_any_element(),
-            kit::fields("facts", words::fields(setting, self.place), cx).into_any_element(),
-        ];
-        if !actions.is_empty() {
-            parts.push(kit::row("actions", actions).into_any_element());
-        }
-        kit::card(
-            id("setting"),
-            SharedString::from(setting.name.clone()),
-            None,
-            parts,
-        )
-        .into_any_element()
+        row
     }
 
     fn list(&self, reads: &Reads, cx: &mut Context<Self>) -> AnyElement {
         let can_change = self.can_change(reads, cx);
         let live = reads.settings.clone();
-        // A copy, because drawing the cards needs the context too.
+        // A copy, because drawing the rows needs the context too.
         let state = reads.settings.read(cx).state().clone();
         let loaded = state.loaded().map(|settings| {
-            let cards: Vec<_> = settings
+            let rows: Vec<_> = settings
                 .items
                 .iter()
-                .map(|setting| self.card(setting, can_change, cx))
+                .map(|setting| self.row(setting, can_change, cx))
                 .collect();
-            (cards, settings.unknown)
+            (rows, settings.unknown)
         });
         kit::live(
             "adjustable-data",
             &state,
             kit::LiveText {
                 loading: words::LOADING,
-                empty: Vec::new(),
+                empty: vec![words::EMPTY.into()],
             },
-            move |_, _, cx| live.update(cx, |live, cx| live.reload(cx)),
+            move |_, _, cx| live.update(cx, |live, cx| live.try_again(cx)),
             |_| {
-                let (cards, unknown) = loaded.unwrap_or_default();
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_4()
+                let (rows, unknown) = loaded.unwrap_or_default();
+                kit::column("settings-content", kit::Gap::Group)
                     .child(kit::paragraphs(
                         "adjustable-intro",
                         vec![words::intro(self.place).into()],
                         cx,
                     ))
-                    .children(cards)
-                    .when(unknown > 0, |this| {
-                        this.child(kit::note("unknown", vec![words::unknown(unknown)], cx))
+                    .child(if rows.is_empty() && unknown == 0 {
+                        kit::quiet_line("settings-empty", words::EMPTY, cx).into_any_element()
+                    } else {
+                        kit::setting_rows("settings", words::SECTION, rows, cx).into_any_element()
                     })
+                    .children(
+                        (unknown > 0)
+                            .then(|| kit::page_note("unknown", vec![words::unknown(unknown)], cx)),
+                    )
                     .into_any_element()
             },
             cx,
@@ -303,32 +348,71 @@ impl SettingsScreen {
                 loading: words::HISTORY_LOADING,
                 empty: vec![words::HISTORY_EMPTY.into()],
             },
-            move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
+            move |_, _, cx| reload.update(cx, |live, cx| live.try_again(cx)),
             |changes| {
                 let rows = changes
                     .iter()
-                    .map(|change| {
-                        let (main, beside) = match change {
-                            Some(change) => (
-                                words::change(change, known),
-                                format::moment(change.changed_at),
-                            ),
-                            None => (words::UNREADABLE_CHANGE.into(), String::new()),
-                        };
-                        ListRow {
-                            name: format!("{main}, {beside}"),
-                            main,
-                            beside,
-                            current: false,
-                            actions: Vec::new(),
-                        }
+                    .enumerate()
+                    .map(|(index, change)| match change {
+                        Some(change) => kit::Item::new(
+                            index,
+                            Symbol::Logs,
+                            words::change(change, known),
+                            String::new(),
+                        )
+                        .at(change.changed_at),
+                        None => kit::Item::new(
+                            index,
+                            Symbol::Logs,
+                            words::UNREADABLE_CHANGE.into(),
+                            String::new(),
+                        ),
                     })
                     .collect();
-                kit::rows("setting-changes", words::HISTORY, rows, cx).into_any_element()
+                kit::items("setting-changes", words::HISTORY, rows, cx).into_any_element()
             },
             cx,
         );
-        Some(kit::section("setting-history", words::HISTORY, list, cx).into_any_element())
+        Some(kit::wide_section("setting-history", words::HISTORY, list, cx).into_any_element())
+    }
+}
+
+pub(super) fn budget_sections(budgets: &NodeBudgets, cx: &App) -> Vec<AnyElement> {
+    crate::model::text::nodes::default_budgets(budgets)
+        .into_iter()
+        .map(|(name, amounts)| {
+            let rows = amounts
+                .into_iter()
+                .map(|(name, amount)| kit::SettingRow::new(name, name, amount))
+                .collect();
+            kit::wide_section(name, name, kit::setting_rows("amounts", name, rows, cx), cx)
+                .into_any_element()
+        })
+        .collect()
+}
+
+struct Details {
+    explanation: String,
+    fields: Vec<(&'static str, String)>,
+}
+
+impl Render for Details {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        kit::column("setting-details", kit::Gap::Group)
+            .child(kit::paragraphs(
+                "explanation",
+                vec![self.explanation.clone()],
+                cx,
+            ))
+            .child(kit::setting_rows(
+                "values",
+                "Setting limits",
+                self.fields
+                    .iter()
+                    .map(|(name, value)| kit::SettingRow::new(*name, *name, value.clone()))
+                    .collect(),
+                cx,
+            ))
     }
 }
 
@@ -344,11 +428,13 @@ impl Render for SettingsScreen {
         };
         let list = self.list(reads, cx);
         let history = self.history(reads, cx);
-        div()
-            .flex()
-            .flex_col()
-            .gap_8()
-            .child(kit::section("adjustable", words::SECTION, list, cx))
+        let list = if self.place == SettingsPlace::Cluster {
+            list
+        } else {
+            kit::wide_section("adjustable", words::SECTION, list, cx).into_any_element()
+        };
+        kit::page("settings-page")
+            .child(list)
             .children(history)
             .into_any_element()
     }

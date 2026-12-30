@@ -12,6 +12,7 @@ mod container;
 mod mesh_authority;
 mod model;
 pub mod network;
+pub use canaveral_domain_network::tunnel;
 mod operation;
 mod permanent;
 pub mod persistence;
@@ -19,12 +20,14 @@ mod recovery_approval;
 mod recovery_key;
 mod remote_service;
 mod service_history;
+mod stack_release;
 mod store;
 mod wire;
 
 pub use apply::{
-    apply, apply_under, ingress_limits, read_view, scan_changes, validate_setup_note, CommandRules,
-    LeaseCredential, Maintenance, ReceiptQueue, PRUNE_LIMIT, RECEIPT_QUOTA, RECEIPT_REPLAY_WINDOW,
+    apply, apply_under, apply_under_with_executor_slots, ingress_limits, read_view, scan_changes,
+    validate_setup_note, CommandRules, LeaseCredential, Maintenance, ReceiptQueue, PRUNE_LIMIT,
+    RECEIPT_QUOTA, RECEIPT_REPLAY_WINDOW,
 };
 // The record layout is public only as `canaveral_domain::persistence::*`.
 // Domain modules keep their crate-root paths.
@@ -37,10 +40,17 @@ pub use apps::{
 };
 pub(crate) use canaveral_domain_cluster as cluster;
 pub use canaveral_domain_cluster::settings;
+mod client_devices;
+mod client_history;
 pub use canaveral_domain_compute::{VmBoot, VmSpec, LINUX_VM_FEATURE};
 pub(crate) use canaveral_domain_environment::*;
 pub(crate) use canaveral_domain_network::{hostname::*, hostname_order::*, ingress::*};
 pub(crate) use canaveral_domain_storage::*;
+pub use client_devices::{ClientDevice, ClientDeviceProof, ClientDeviceRecord, MAX_CLIENT_DEVICES};
+pub use client_history::{
+    ClientHistoryIndex, ClientHistoryPage, ClientHistoryPosition, ClientHistoryPrincipal,
+    ClientHistoryRow, CLIENT_HISTORY_BATCH, CLIENT_HISTORY_CAP, CLIENT_HISTORY_DAYS,
+};
 pub(crate) use cluster_records::*;
 pub(crate) use container::*;
 pub(crate) use store::*;
@@ -54,7 +64,7 @@ pub use backup_key::{
 };
 pub use canaveral_domain_cluster::{
     control_authority_lost, eligible_control_learner, member_write_needs_membership,
-    permanent_assignment, valid_mesh_endpoint, Bucket, CapacityLedger, ControlCaIssuer,
+    permanent_assignment, valid_mesh_endpoint, Ability, Bucket, CapacityLedger, ControlCaIssuer,
     ControlSetConfirmation, DiskInventory, GivesWay, HostPlatform, HostRole, Installation,
     JoinMaterial, JoinToken, JoinTokenState, LeaseAdmission, LeaseBinding, LeasePosition,
     LeaseRenewal, LevelEdit, LevelId, LevelKind, Node, NodeActor, NodeBudgets, NodeCluster,
@@ -66,6 +76,7 @@ pub use canaveral_domain_cluster::{
     LEASE_DURATION_NS, LEASE_EPOCH, MAX_API_INTEGER, MAX_MAINTENANCE_DURATION_NS,
     MAX_NODE_RESERVATIONS, MESH_ENDPOINT_PREFIX,
 };
+pub use canaveral_domain_container::HOST_EXECUTION_SLOTS;
 pub use canaveral_domain_environment::{
     BulkLeaseRefusal, EphemeralAdmission, EphemeralChoice, EphemeralHoldGrant, EphemeralImage,
     EphemeralKind, EphemeralLease, EphemeralNotice, EphemeralOffer, EphemeralPolicy,
@@ -102,16 +113,18 @@ pub use canaveral_domain_storage::{
     database_object, database_service_id, default_volume_name, moved_volume_engine_id,
     own_image_object, secret_object, volume_consumer_id, volume_detach_proof_id, volume_engine_id,
     volume_move_copy_id, volume_object, volume_snapshot_engine_id, volume_snapshot_object,
-    Database, DatabaseDisk, DatabaseEngine, DatabasePhase, DatabaseRuntime, DatabaseServer,
-    DatabaseSpec, DatabaseState, DatabaseStatus, Model, ModelCopy, ModelFile, ModelProgress,
-    ModelRefusal, ModelReport, ModelSpec, OwnImage, OwnImageFormat, OwnImageSpec, SealedSecret,
-    SealedServiceSecret, Secret, SecretDeliveries, SecretsKeyId, ServiceSecrets, Volume,
-    VolumeAccess, VolumeCondition, VolumeCopy, VolumeDispatch, VolumeEngineFloor,
-    VolumeEngineState, VolumeEvent, VolumeExposure, VolumeMove, VolumeMoveBlock, VolumeMoveFailure,
-    VolumeMoveFirstCopy, VolumeMoveJob, VolumeMovePass, VolumeMovePhase, VolumeMovePreview,
-    VolumeMoveProof, VolumeMoveReport, VolumeMoveSide, VolumeMoveStatus, VolumeMoveStep,
-    VolumeObservation, VolumeOperation, VolumePlacement, VolumeRecoveryAction, VolumeRefusal,
-    VolumeReport, VolumeRequirements, VolumeSnapshot, VolumeSnapshotBlock, VolumeSnapshotData,
+    Database, DatabaseDisk, DatabasePhase, DatabaseRuntime, DatabaseServer, DatabaseSpec,
+    DatabaseState, DatabaseStatus, Model, ModelCopy, ModelFile, ModelProgress, ModelRefusal,
+    ModelReport, ModelSpec, OldSecretValue, OwnImage, OwnImageFormat, OwnImageSpec, SealedSecret,
+    SealedServiceSecret, Secret, SecretDeliveries, SecretReentry, SecretsKeyChange, SecretsKeyId,
+    SecretsKeyState, SecretsKeyStep, SecretsRotation, SecretsRotationNode, SecretsRotationProblem,
+    SecretsRotationReason, SecretsRotationStatus, ServiceSecrets, Volume, VolumeAccess,
+    VolumeCondition, VolumeCopy, VolumeDispatch, VolumeEngineFloor, VolumeEngineState, VolumeEvent,
+    VolumeExposure, VolumeMove, VolumeMoveBlock, VolumeMoveFailure, VolumeMoveFirstCopy,
+    VolumeMoveJob, VolumeMovePass, VolumeMovePhase, VolumeMovePreview, VolumeMoveProof,
+    VolumeMoveReport, VolumeMoveSide, VolumeMoveStatus, VolumeMoveStep, VolumeObservation,
+    VolumeOperation, VolumePlacement, VolumeRecoveryAction, VolumeRefusal, VolumeReport,
+    VolumeRequirements, VolumeSnapshot, VolumeSnapshotBlock, VolumeSnapshotData,
     VolumeSnapshotFailure, VolumeSnapshotJob, VolumeSnapshotPreview, VolumeSnapshotProblem,
     VolumeSnapshotReport, VolumeSnapshotResult, VolumeSnapshotSchedule, VolumeSnapshotSource,
     VolumeSnapshotState, VolumeSnapshotTask, VolumeSnapshotTimes, VolumeSpec, VolumeState,
@@ -121,6 +134,7 @@ pub use canaveral_domain_storage::{
     VOLUME_MOVE_FEATURE, VOLUME_MOVE_KEEP_SECONDS, VOLUME_SNAPSHOT_FEATURE,
     VOLUME_SNAPSHOT_FOLLOW_FEATURE,
 };
+pub use canaveral_plugin::PluginName;
 pub use cluster_records::{
     check_lease_renewal, control_relay_allows, loss_detector_operation, may_retire_vm,
     relay_authority, remove_control_authority, retired_container_execution, terminal_remote_work,
@@ -129,17 +143,17 @@ pub use cluster_records::{
 };
 pub use container::{
     absolute_guest_path, container_launch_digest, environment_name_valid, environment_value_valid,
-    folders_valid, plan_lost, plan_visit, postgresql_launch, process_items_valid,
-    service_volume_destination_valid, slot_withdrawing, start_arguments_valid, ClientDoor,
-    ClientPrincipal, ClientTarget, DatabaseLaunch, EnvironmentVariable, HealthCheck, ImageName,
-    LostAction, LostPermit, ProjectImage, RegistryBlob, RegistryImageDescriptor, RegistryImageRef,
-    RegistryPlatform, RegistryRepository, RestartPolicy, ServiceContainer, ServiceEndpoint,
-    ServiceEndpointCursor, ServiceEndpointPage, ServiceEngine, ServiceImage, ServiceImages,
-    ServiceModelRef, ServicePort, ServiceProbeReport, ServiceSecretRef, ServiceSpec,
-    ServiceVolumeRef, VisitAction, VisitPlacement, INTERNET_READY_FEATURE, MAX_ENVIRONMENT_BYTES,
-    MAX_ENVIRONMENT_VARIABLES, MAX_PROJECT_IMAGES, MAX_SERVICE_CONTAINERS, MAX_SERVICE_REPLICAS,
-    MAX_TEMPORARY_FOLDERS, SERVICE_ENDPOINT_CONSUMER_MARGIN_SECONDS, SERVICE_ENVIRONMENT_FEATURE,
-    SERVICE_FEATURES, SERVICE_FOLDERS_FEATURE, SERVICE_IMAGE_FEATURE, SERVICE_INTERNET_FEATURE,
+    folders_valid, plan_lost, plan_visit, process_items_valid, service_volume_destination_valid,
+    slot_withdrawing, start_arguments_valid, ClientDoor, ClientPrincipal, ClientTarget,
+    DatabaseLaunch, EnvironmentVariable, HealthCheck, ImageName, LostAction, LostPermit,
+    ProjectImage, RegistryBlob, RegistryImageDescriptor, RegistryImageRef, RegistryPlatform,
+    RegistryRepository, RestartPolicy, ServiceContainer, ServiceEndpoint, ServiceEndpointCursor,
+    ServiceEndpointPage, ServiceImage, ServiceImages, ServiceModelRef, ServicePort,
+    ServiceProbeReport, ServiceSecretRef, ServiceSpec, ServiceVolumeRef, VisitAction,
+    VisitPlacement, INTERNET_READY_FEATURE, MAX_ENVIRONMENT_BYTES, MAX_ENVIRONMENT_VARIABLES,
+    MAX_PROJECT_IMAGES, MAX_SERVICE_CONTAINERS, MAX_SERVICE_REPLICAS, MAX_TEMPORARY_FOLDERS,
+    SERVICE_ENDPOINT_CONSUMER_MARGIN_SECONDS, SERVICE_ENVIRONMENT_FEATURE, SERVICE_FEATURES,
+    SERVICE_FOLDERS_FEATURE, SERVICE_IMAGE_FEATURE, SERVICE_INTERNET_FEATURE,
     SERVICE_OBSERVATION_STALE_SECONDS, SERVICE_SECRETS_FEATURE, SERVICE_SECRET_ENVIRONMENT_FEATURE,
     TEMPORARY_FOLDER_BYTES,
 };
@@ -170,14 +184,16 @@ pub use recovery_key::{
     RecoveryKey, RecoveryKeyStatus, MAX_RECOVERY_ROTATIONS, RECOVERY_ROTATION_CONTEXT,
 };
 pub use remote_service::{
-    MoveReason, PlacementTime, RemoteDispatch, RemotePlacement, RemoteProgress, RemoteRefusal,
-    RemoteResult, RemoteVolumeWork, ServiceMove, ServiceMoves, ServiceVolumeCopy, StandIn,
-    WithdrawnSlot,
+    EarlierSettings, HomeTrial, HomeTrialPhase, MoveReason, PlacementTime, RemoteDispatch,
+    RemotePlacement, RemoteProgress, RemoteRefusal, RemoteResult, RemoteVolumeWork, RolloutFailure,
+    ServiceMove, ServiceMoves, ServiceRollout, ServiceVolumeCopy, SettlingCopy, StandIn,
+    StartupTrial, WithdrawnSlot, YieldedCopy,
 };
 pub use service_history::{
     KeptServiceVersion, ServiceChange, ServiceChangeActor, ServiceHistory, ServiceVersion,
     ServiceVersions, MAX_SERVICE_VERSIONS,
 };
+pub use stack_release::*;
 pub use store::LocalVolumeCursor;
 pub use store::MAX_OPEN_PERMITS;
 pub use store::{

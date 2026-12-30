@@ -94,7 +94,10 @@ pub(in crate::apply::network) fn require_unclaimed(
     reader: &impl Reader,
     route: Object,
 ) -> Decision<()> {
-    if claim(reader, route)?.is_some() || hostname::holds_route(reader, route)? {
+    if claim(reader, route)?.is_some()
+        || hostname::holds_route(reader, route)?
+        || super::tunnel::exists_for_route(reader, route)?
+    {
         return Err(ErrorCode::IngressWithdrawalPending.into());
     }
     Ok(())
@@ -525,6 +528,44 @@ pub(in crate::apply::network) fn tcp_listener_count(
     Ok(listeners)
 }
 
+pub(in crate::apply::network) fn tcp_uses_address(
+    reader: &impl Reader,
+    node: NodeActor,
+    address: IpAddr,
+    unexpired_at: Option<Timestamp>,
+) -> StorageResult<bool> {
+    for route in routes(
+        reader,
+        &RecordKey::IngressNode(node),
+        MAX_INGRESS_LISTENERS_PER_NODE,
+    )? {
+        let publication = claim(reader, route)?.ok_or(StoreError::Corrupt)?;
+        if publication.attachments.iter().any(|binding| {
+            binding.node == node
+                && !binding.withdrawn
+                && binding.addresses.contains(&address)
+                && unexpired_at
+                    .is_none_or(|at| binding.grant_deadline.is_some_and(|deadline| at < deadline))
+        }) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+pub(in crate::apply::network) fn require_platform(
+    reader: &impl Reader,
+    node: NodeActor,
+    clock: Timestamp,
+) -> Decision<()> {
+    if !matches!(reader.get(&RecordKey::IngressPlatform(node))?,
+        Some(Record::ExecutionRevision(until)) if clock < until
+    ) {
+        return Err(ErrorCode::IngressPlatformUnavailable.into());
+    }
+    Ok(())
+}
+
 fn publish(
     reader: &impl Reader,
     route: Object,
@@ -608,11 +649,7 @@ fn publish(
                 return Err(ErrorCode::IngressAddressDenied.into());
             }
         }
-        if !matches!(reader.get(&RecordKey::IngressPlatform(node_actor))?,
-            Some(Record::ExecutionRevision(until)) if clock < until
-        ) {
-            return Err(ErrorCode::IngressPlatformUnavailable.into());
-        }
+        require_platform(reader, node_actor, clock)?;
         let key = RecordKey::IngressNode(node_actor);
         let mut current = routes(reader, &key, MAX_INGRESS_LISTENERS_PER_NODE)?;
         let listeners =
@@ -674,10 +711,19 @@ fn confirm(
     node: NodeActor,
     generation: Version,
     at: Timestamp,
+    retire_unattached: bool,
 ) -> Decision<Plan> {
     let project = route_project(route)?;
     let Some(mut claim) = claim(reader, route)? else {
-        return hostname::confirm(reader, identity, route, node, generation, at);
+        return hostname::confirm(
+            reader,
+            identity,
+            route,
+            node,
+            generation,
+            at,
+            retire_unattached,
+        );
     };
     if claim.generation != generation {
         return Err(ErrorCode::IngressClaimStale.into());
@@ -784,6 +830,7 @@ pub(in crate::apply::network) fn fence(
     plan: &mut Plan,
     reader: &impl Reader,
     node: NodeActor,
+    include_unattached: bool,
 ) -> StorageResult<()> {
     let current = routes(
         reader,
@@ -801,7 +848,7 @@ pub(in crate::apply::network) fn fence(
         RecordKey::IngressFence(node),
         Record::ExecutionRevision(through),
     );
-    let mut queue = fence_queue(reader)?;
+    let mut queue = fence_queue(plan.get(reader, &RecordKey::IngressFenceQueue)?)?;
     for route in current {
         let claim = claim(reader, route)?.ok_or(StoreError::Corrupt)?;
         let attachment = claim
@@ -809,44 +856,83 @@ pub(in crate::apply::network) fn fence(
             .iter()
             .find(|attachment| attachment.node == node && !attachment.withdrawn)
             .ok_or(StoreError::Corrupt)?;
-        plan.put(
-            RecordKey::IngressFenceEntry(queue.tail),
-            Record::IngressFenceEntry {
-                listener: IngressRetirement {
-                    route,
-                    generation: claim.generation,
-                },
-                node,
-                deadline: attachment.grant_deadline.unwrap_or_default(),
+        queue_fenced_listener(
+            plan,
+            &mut queue,
+            node,
+            IngressRetirement {
+                route,
+                generation: claim.generation,
             },
-        );
-        queue.tail = queue.tail.checked_add(1).ok_or(StoreError::Corrupt)?;
+            attachment.grant_deadline.unwrap_or_default(),
+        )?;
     }
     for (claim, _) in hostname::upstream::attached(reader, node)? {
-        plan.put(
-            RecordKey::IngressFenceEntry(queue.tail),
-            Record::IngressFenceEntry {
-                listener: IngressRetirement {
-                    route: claim.route,
-                    generation: claim.generation,
-                },
-                node,
-                deadline: claim
-                    .nodes
-                    .iter()
-                    .find(|binding| binding.node == node)
-                    .and_then(|binding| binding.grant_deadline)
-                    .unwrap_or_default(),
+        queue_fenced_listener(
+            plan,
+            &mut queue,
+            node,
+            IngressRetirement {
+                route: claim.route,
+                generation: claim.generation,
             },
-        );
-        queue.tail = queue.tail.checked_add(1).ok_or(StoreError::Corrupt)?;
+            claim
+                .nodes
+                .iter()
+                .find(|binding| binding.node == node)
+                .and_then(|binding| binding.grant_deadline)
+                .unwrap_or_default(),
+        )?;
+    }
+    if include_unattached {
+        for (listener, deadline) in hostname::unattached_grants(reader, node)? {
+            queue_fenced_listener(plan, &mut queue, node, listener, deadline)?;
+        }
     }
     plan.put(RecordKey::IngressFenceQueue, Record::Maintenance(queue));
     Ok(())
 }
 
-fn fence_queue(reader: &impl Reader) -> StorageResult<Maintenance> {
-    match reader.get(&RecordKey::IngressFenceQueue)? {
+fn queue_fenced_listener(
+    plan: &mut Plan,
+    queue: &mut Maintenance,
+    node: NodeActor,
+    listener: IngressRetirement,
+    deadline: Timestamp,
+) -> StorageResult<()> {
+    plan.put(
+        RecordKey::IngressFenceEntry(queue.tail),
+        Record::IngressFenceEntry {
+            listener,
+            node,
+            deadline,
+        },
+    );
+    queue.tail = queue.tail.checked_add(1).ok_or(StoreError::Corrupt)?;
+    Ok(())
+}
+
+/// A withdrawal may first request cleanup after an older exclusion that
+/// never queued the hostname's grant.
+pub(in crate::apply::network) fn queue_hostname_withdrawal(
+    plan: &mut Plan,
+    reader: &impl Reader,
+    node: NodeActor,
+    listener: IngressRetirement,
+    deadline: Timestamp,
+) -> StorageResult<()> {
+    let key = RecordKey::IngressFence(node);
+    if projection::revision(reader, &key)? < listener.generation {
+        return fence(plan, reader, node, true);
+    }
+    let mut queue = fence_queue(plan.get(reader, &RecordKey::IngressFenceQueue)?)?;
+    queue_fenced_listener(plan, &mut queue, node, listener, deadline)?;
+    plan.put(RecordKey::IngressFenceQueue, Record::Maintenance(queue));
+    Ok(())
+}
+
+fn fence_queue(record: Option<Record>) -> StorageResult<Maintenance> {
+    match record {
         None => Ok(Maintenance::default()),
         Some(Record::Maintenance(queue)) if queue.head <= queue.tail => Ok(queue),
         _ => Err(StoreError::Corrupt),
@@ -859,7 +945,7 @@ pub(in crate::apply::network) fn maintain(
     tx: &mut impl Transaction,
     at: Timestamp,
 ) -> StorageResult<()> {
-    let mut queue = fence_queue(tx)?;
+    let mut queue = fence_queue(tx.get(&RecordKey::IngressFenceQueue)?)?;
     let before = queue.head;
     for _ in 0..maintenance::PRUNE_LIMIT {
         if queue.head == queue.tail {
@@ -877,6 +963,9 @@ pub(in crate::apply::network) fn maintain(
         if deadline > at {
             break;
         }
+        // The fence queue records the decision to retire the grant. Earlier
+        // rules queued only attached listeners. A hostname losing such an
+        // attachment also loses its grant or becomes withdrawn.
         match confirm(
             tx,
             Identity::Internal,
@@ -884,6 +973,7 @@ pub(in crate::apply::network) fn maintain(
             node,
             listener.generation,
             at,
+            true,
         ) {
             Ok(plan) => {
                 for (key, value) in plan.writes {
@@ -915,6 +1005,7 @@ pub(in crate::apply::network) fn prepare(
     identity: Identity,
     command: &CommandV2,
     grants: &impl EndpointGrants,
+    rules: CommandRules,
 ) -> Decision<Plan> {
     let mut plan = Plan::new(Applied::Empty);
     match &command.mutation {
@@ -924,6 +1015,7 @@ pub(in crate::apply::network) fn prepare(
             observations,
             challenge_ack,
             serves_https,
+            connector_ready,
         } => {
             return projection::issue(
                 reader,
@@ -934,6 +1026,7 @@ pub(in crate::apply::network) fn prepare(
                     observations,
                     challenge_ack: *challenge_ack,
                     serves_https: *serves_https,
+                    connector_ready: *connector_ready,
                 },
                 grants,
             );
@@ -1054,7 +1147,15 @@ pub(in crate::apply::network) fn prepare(
             generation,
             ..
         } => {
-            return confirm(reader, identity, *route, *node, *generation, command.at);
+            return confirm(
+                reader,
+                identity,
+                *route,
+                *node,
+                *generation,
+                command.at,
+                rules.fence_removed_ingress(),
+            );
         }
         _ => return Err(StoreError::Corrupt.into()),
     }
@@ -1179,7 +1280,8 @@ mod tests {
             route,
             node,
             7,
-            clock + 10
+            clock + 10,
+            true,
         )));
         let listener = IngressRetirement {
             route,
@@ -1204,7 +1306,12 @@ mod tests {
         )
         .unwrap();
         maintain(&mut tx, clock).unwrap();
-        assert_eq!(fence_queue(&tx).unwrap().head, 1);
+        assert_eq!(
+            fence_queue(tx.get(&RecordKey::IngressFenceQueue).unwrap())
+                .unwrap()
+                .head,
+            1
+        );
         assert!(super::claim(&tx, route).unwrap().is_some());
         assert_eq!(
             tx.get(&RecordKey::IngressFenceMaintenanceIssue).unwrap(),
@@ -1218,7 +1325,8 @@ mod tests {
             route,
             node,
             7,
-            clock + 10
+            clock + 10,
+            true,
         )));
         let mut at = maintenance::clock(&tx).unwrap();
         at.at = clock + 10;
@@ -1234,11 +1342,12 @@ mod tests {
                     ..node
                 },
                 7,
-                clock + 10
+                clock + 10,
+                true,
             ),
             Err(Failure::Rejected(ErrorCode::IngressClaimStale))
         ));
-        let plan = confirm(&tx, Identity::Internal, route, node, 7, clock + 10)
+        let plan = confirm(&tx, Identity::Internal, route, node, 7, clock + 10, true)
             .unwrap_or_else(|_| panic!("fenced claim should now be releasable"));
         assert!(plan
             .writes

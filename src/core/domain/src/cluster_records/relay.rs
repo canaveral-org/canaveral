@@ -66,7 +66,15 @@ pub fn relay_authority(
     match command.actor {
         // The domain cannot check the current password. Only a control voter,
         // which checked it itself, may pass the change on.
-        Actor::Session(_) if matches!(command.mutation, Mutation::ChangePassword { .. }) => {
+        Actor::Session(_)
+            if matches!(
+                command.mutation,
+                Mutation::ChangePassword { .. }
+                    | Mutation::BindClientDevice { .. }
+                    | Mutation::UseClientDevice { .. }
+                    | Mutation::RemoveClientDevice { .. }
+            ) =>
+        {
             Some(RelayAuthority::Voter)
         }
         Actor::Anonymous
@@ -150,6 +158,8 @@ fn node_bound(actor: NodeActor, command: &CommandV2) -> Option<RelayAuthority> {
         | Mutation::AdmitOfferedEphemeral { .. }
         | Mutation::AdmitResumedEphemeral { .. }
         | Mutation::ExpireEphemeral { .. }
+        | Mutation::SchedulePriorityPreemption { .. }
+        | Mutation::SchedulePermanentPreemption { .. }
         | Mutation::NoticeEphemeralPreemption { .. }
         | Mutation::CancelEphemeralPreemption { .. }
         | Mutation::FinishEphemeralPreemption { .. } => Some(RelayAuthority::Voter),
@@ -233,6 +243,7 @@ fn internal_bound(
         } => (*installation_id == installation && *node_id == sender.node_id)
             .then_some(RelayAuthority::OwnNode),
         Mutation::SignIn { .. } => Some(RelayAuthority::Voter),
+        Mutation::RecordClientHistory { .. } => Some(RelayAuthority::Voter),
         _ => None,
     }
 }
@@ -241,6 +252,12 @@ fn internal_bound(
 /// match lists every mutation so a new one needs a decision here.
 fn credential_authorized(mutation: &Mutation) -> bool {
     match mutation {
+        Mutation::StackRelease { action, .. } => match action {
+            crate::StackReleaseAction::Apply { .. } | crate::StackReleaseAction::RollBack { .. } => true,
+            // Advance is proposed locally under the current leader permit.
+            crate::StackReleaseAction::Advance { .. } => false,
+        },
+        Mutation::Tunnel { command } => !command.internal(),
         // Node or internal authority only.
         Mutation::Initialise { .. }
         | Mutation::RefreshHostnameProof { .. }
@@ -248,6 +265,7 @@ fn credential_authorized(mutation: &Mutation) -> bool {
         | Mutation::CheckHostnameWrappingKey { .. }
         | Mutation::SetCertificateClock { .. }
         | Mutation::RegisterSecretsKey { .. }
+        | Mutation::ChangeSecretsKey { .. }
         | Mutation::UpdateHostnameAcmeAccount { .. }
         | Mutation::BeginHostnameOrder { .. }
         | Mutation::UpdateHostnameOrder { .. }
@@ -272,6 +290,10 @@ fn credential_authorized(mutation: &Mutation) -> bool {
         | Mutation::Unassign { .. }
         | Mutation::SignIn { .. }
         | Mutation::ChangePassword { .. }
+        | Mutation::BindClientDevice { .. }
+        | Mutation::UseClientDevice { .. }
+        | Mutation::RemoveClientDevice { .. }
+        | Mutation::RecordClientHistory { .. }
         // Clock ticks and remote placement require leader authority.
         | Mutation::AdvanceClock { .. }
         | Mutation::RemotePlacement { .. }
@@ -279,6 +301,8 @@ fn credential_authorized(mutation: &Mutation) -> bool {
         | Mutation::AdmitOfferedEphemeral { .. }
         | Mutation::ReadyEphemeral { .. }
         | Mutation::ExpireEphemeral { .. }
+        | Mutation::SchedulePriorityPreemption { .. }
+        | Mutation::SchedulePermanentPreemption { .. }
         | Mutation::NoticeEphemeralPreemption { .. }
         | Mutation::CancelEphemeralPreemption { .. }
         | Mutation::FinishEphemeralPreemption { .. }
@@ -318,6 +342,7 @@ fn credential_authorized(mutation: &Mutation) -> bool {
         | Mutation::SetWorkPriority { .. }
         | Mutation::ChangeSetting { .. }
         | Mutation::ChangeJoinDefaults { .. }
+        | Mutation::ReplaceSecretsKey
         | Mutation::AddModel { .. }
         | Mutation::SetModelNodes { .. }
         | Mutation::RemoveModel { .. }
@@ -392,6 +417,7 @@ fn credential_authorized(mutation: &Mutation) -> bool {
         | Mutation::RemoveVolumeMoveCopy { .. }
         | Mutation::SetHostnameLimits { .. }
         | Mutation::SetSharedWebListeners { .. }
+        | Mutation::MoveHostnameAddress { .. }
         | Mutation::ClaimHostname { .. }
         | Mutation::VerifyHostname { .. }
         | Mutation::WithdrawHostname { .. }

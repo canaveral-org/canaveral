@@ -5,7 +5,7 @@
 use std::rc::Rc;
 
 use canaveral_sdk::types::{VolumeCondition, VolumeEdit, VolumeResource};
-use gpui_kit::{div, AnyElement, App, IntoElement, ParentElement as _, Styled as _, Window};
+use gpui_kit::{AnyElement, App, IntoElement, ParentElement as _, Window};
 
 use super::{
     change_dialog::{self, Change, Form},
@@ -48,10 +48,7 @@ pub fn space(volume: &VolumeResource, cx: &App) -> Option<AnyElement> {
             cx,
         )
     });
-    let content = div()
-        .flex()
-        .flex_col()
-        .gap_2()
+    let content = kit::column("volume-space", kit::Gap::Small)
         .children(meter)
         .children((!advice.is_empty()).then(|| kit::paragraphs("advice", advice, cx)));
     Some(content.into_any_element())
@@ -86,7 +83,8 @@ impl Subject {
     }
 
     fn edit(&self, edit: VolumeEdit, cx: &mut App) -> Result<MutationId, Wording> {
-        let (version, reload) = (self.version(cx)?, self.reload.clone());
+        let version = api::Revision::of(self.version(cx)?, serde_json::json!(self.volume), None);
+        let reload = self.reload.clone();
         api::edit_volume(self.place(), version, edit, move |cx| reload(cx), cx)
     }
 }
@@ -149,7 +147,15 @@ pub fn rename(of: Subject, window: &mut Window, cx: &mut App) {
 /// volume and saved more in it than the dialog says. `newest` has to give none
 /// for a volume that something uses by now.
 pub fn remove(of: Subject, window: &mut Window, cx: &mut App) {
-    let note = words::removing(&of.name, &of.volume);
+    let removal = kit::Removal {
+        name: of.name.clone(),
+        lost: words::removing(&of.volume),
+        kept: Some(words::SNAPSHOTS_STAY),
+    };
+    let mut form = Form {
+        note: vec![words::size(&of.volume)],
+        ..Form::default()
+    };
     let mut change = Change::new(
         words::REMOVE_TITLE,
         words::REMOVE_INTRO,
@@ -162,12 +168,8 @@ pub fn remove(of: Subject, window: &mut Window, cx: &mut App) {
             }
             api::delete_volume(of.place(), version, move |cx| reload(cx), cx)
         }),
-    );
+    )
+    .losing_data(removal, &mut form);
     change.describe = errors::describe_volume_removal;
-    let form = Form {
-        note,
-        ..Form::default()
-    };
-    let dialog = change_dialog::open_versioned(change, form, window, cx);
-    change_dialog::destructive(&Some(dialog.downgrade()), cx);
+    change_dialog::open_versioned(change, form, window, cx);
 }

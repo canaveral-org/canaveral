@@ -1,5 +1,5 @@
 use crate::{
-    Bucket, EphemeralCapacity, ErrorCode, HostPlatform, HostRole, Node, NodeTenancy, Object,
+    Ability, Bucket, EphemeralCapacity, ErrorCode, HostRole, Node, NodeTenancy, Object,
     PlacementRequest, ProjectScope, Resources, ServiceSpec, Timestamp, Version, VmSpec,
     WorkloadKind,
 };
@@ -56,6 +56,10 @@ pub enum PermanentConditionType {
     Stopped,
     /// Derived when a service is read; never stored.
     PlacementBlocked,
+    /// A change replaces the copies one by one. Derived like the one above.
+    Changing,
+    /// A live renewal diagnostic derived when a resource is read.
+    RenewalUnavailable,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -88,7 +92,9 @@ impl PermanentConditionType {
             Self::ScalingDown => "replica_retirement_pending",
             Self::Stopping => "replicas_stopping",
             Self::Stopped => "stopped_on_request",
+            Self::RenewalUnavailable => "ordinary_renewal_disabled",
             Self::PlacementBlocked => PlacementBlockReason::NoEligibleHost.reason(),
+            Self::Changing => "replacing_copies",
         };
         PermanentCondition {
             kind: self,
@@ -221,13 +227,14 @@ pub enum PlacementBlockReason {
     CapacityHeld,
     ArchitectureMismatch,
     InsufficientBudget,
+    ExecutorCapacity,
     ImageSourceNotAllowed,
     ImagesUnresolved,
     VolumeUnavailable,
 }
 
 impl PlacementBlockReason {
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 26] = [
         Self::NoEligibleHost,
         Self::TenancyNotDedicated,
         Self::PlatformUnsupported,
@@ -250,6 +257,7 @@ impl PlacementBlockReason {
         Self::CapacityHeld,
         Self::ArchitectureMismatch,
         Self::InsufficientBudget,
+        Self::ExecutorCapacity,
         Self::ImageSourceNotAllowed,
         Self::ImagesUnresolved,
         Self::VolumeUnavailable,
@@ -279,6 +287,7 @@ impl PlacementBlockReason {
             Self::ProjectNetworkCleanupPending => "project_network_cleanup_pending",
             Self::ArchitectureMismatch => "architecture_mismatch",
             Self::InsufficientBudget => "insufficient_budget",
+            Self::ExecutorCapacity => "executor_capacity",
             Self::ImageSourceNotAllowed => "image_source_not_allowed",
             Self::ImagesUnresolved => "images_unresolved",
             Self::VolumeUnavailable => "volume_unavailable",
@@ -291,7 +300,8 @@ pub struct PermanentReconcileItem {
     pub object: Object,
     pub replicas: u16,
     pub retiring: Option<u16>,
-    /// The slots of a service's extra copies.
+    /// The slots of a service's extra copies, and the lookup visit when the
+    /// images of new settings are not known yet.
     pub standins: Vec<u16>,
     /// A copy may have to move: the service has extra copies, or one of its
     /// copies is on a draining host.
@@ -333,6 +343,8 @@ pub struct PermanentExecution {
     pub runs: Vec<PermanentRun>,
     pub restart_blocked: bool,
     pub restart_reserved: bool,
+    /// This slot looks up the images of its generation for all others.
+    pub resolves_images: bool,
     pub refresh_service_readiness: bool,
     pub retiring_replica: Option<u16>,
     /// This slot is an extra copy, outside the desired slots.
@@ -559,7 +571,7 @@ impl PermanentSpec {
                 canaveral_domain_compute::vm_workload_kind(&vm.boot),
             ),
             PermanentConfig::Service(service) => {
-                if node.inventory.platform == HostPlatform::Macos
+                if !node.provides(Ability::Containers)
                     || node.cluster.tenancy == NodeTenancy::Shared
                 {
                     // Provisional node-ledger overhead. Tenant quota uses declared resources.

@@ -59,6 +59,8 @@ mod output;
 mod overview;
 #[path = "compute/permanent.rs"]
 mod permanent;
+#[path = "cluster/plugins.rs"]
+mod plugins;
 #[path = "cluster/priority.rs"]
 mod priority;
 #[path = "cluster/recovery_key.rs"]
@@ -96,6 +98,8 @@ mod vm;
 mod volume;
 #[path = "compute/wait.rs"]
 mod wait;
+#[path = "cluster/work.rs"]
+mod work;
 
 #[derive(Clone, Copy, ValueEnum)]
 pub enum Output {
@@ -154,6 +158,17 @@ pub struct Args {
 }
 
 #[derive(Subcommand)]
+enum Device {
+    List,
+    Remove {
+        device: Uuid,
+        /// Remove another person's device as an operator.
+        #[arg(long)]
+        account: Option<Uuid>,
+    },
+}
+
+#[derive(Subcommand)]
 enum Operation {
     #[command(about = "Serve project-scoped MCP tools over stdio")]
     Mcp(mcp::Options),
@@ -180,6 +195,8 @@ enum Operation {
         #[command(subcommand)]
         command: settings::Settings,
     },
+    /// List what can be plugged in, such as the kinds of databases.
+    Plugins,
     /// Install Canaveral OS on a machine.
     Os {
         #[command(subcommand)]
@@ -234,6 +251,11 @@ enum Operation {
     Account {
         #[command(subcommand)]
         command: installation::Account,
+    },
+    /// List or remove devices for private service connections.
+    Device {
+        #[command(subcommand)]
+        command: Device,
     },
     /// Invite and remove the operators of the installation.
     Operator {
@@ -438,6 +460,7 @@ impl Args {
             Operation::Openapi => return View::Document,
             Operation::Use(_) => return View::Sentence(context::sentence),
             Operation::Status => return View::Text(overview::show),
+            Operation::Work { .. } => return View::Text(work::show),
             Operation::RecoveryKey { command } if command.prints_document() => {
                 return View::Document
             }
@@ -450,8 +473,10 @@ impl Args {
                 project, command, ..
             } => command.listing(project.is_some()),
             Operation::Project { command, .. } => command.listing(),
+            Operation::App { command, .. } => command.listing(),
+            Operation::Plugins => Some(&plugins::PLUGINS),
             Operation::Database { command, .. } => command.listing(),
-            Operation::Volume { command, .. } => command.listing(),
+            Operation::Volume { command, .. } => return command.view(),
             Operation::Secret { command, .. } => command.listing(),
             Operation::Permanent {
                 kind,
@@ -665,6 +690,7 @@ pub enum Failure {
     StackStopped {
         item: String,
         reason: String,
+        retry: bool,
         /// What the next run needs to finish a removal that was begun.
         remove: Option<String>,
         /// What has to be deleted by hand, because the next run cannot find it,
@@ -838,15 +864,27 @@ impl Failure {
                 down,
                 cause,
                 ..
-            } => json!({
-                "code": "stack_stopped",
-                "title": self.to_string(),
-                "resource": item,
-                "nextRunNeeds": remove,
-                "deleteById": delete.as_ref().map(|(id, _)| id),
-                "mayBeStopped": down,
-                "cause": cause.as_ref().map(|cause| cause.json()),
-            }),
+            } => {
+                let title = self.to_string();
+                let cause = cause.as_deref().map(|cause| {
+                    let mut problem = cause.json();
+                    if matches!(cause, Self::Uncertain { .. }) {
+                        // Continue the stack with its own instructions. Its
+                        // individual operation ID is diagnostic only here.
+                        problem["title"] = json!(&title);
+                    }
+                    problem
+                });
+                json!({
+                    "code": "stack_stopped",
+                    "title": title,
+                    "resource": item,
+                    "nextRunNeeds": remove,
+                    "deleteById": delete.as_ref().map(|(id, _)| id),
+                    "mayBeStopped": down,
+                    "cause": cause,
+                })
+            }
             _ => json!({"code": "local_error", "title": self.to_string()}),
         }
     }
@@ -923,11 +961,15 @@ impl fmt::Display for Failure {
             Self::StackStopped {
                 item,
                 reason,
+                retry,
                 remove,
                 delete,
                 down,
                 ..
             } => {
+                if !retry {
+                    return out.write_str(reason);
+                }
                 write!(out, "Stopped at {item}: {reason}. ")?;
                 if *down {
                     write!(out, "The {item} may not be running now. ")?;
@@ -1106,11 +1148,11 @@ impl From<Error> for Failure {
         }
         if let Error::UncertainMutation(uncertain) = &error {
             let lost = uncertain.reason == UncertainReason::Transport
-                && !nothing_listens(&uncertain.cause);
+                && (uncertain.api_error.is_some() || !nothing_listens(&uncertain.cause));
             if lost
                 || matches!(
                     uncertain.reason,
-                    UncertainReason::Server | UncertainReason::Timeout
+                    UncertainReason::Server | UncertainReason::Timeout | UncertainReason::Refused
                 )
             {
                 return Self::Uncertain {
@@ -1163,6 +1205,8 @@ fn connect(
     adjust(&mut options);
     Ok(CanaveralClient::new(options)?)
 }
+
+const STORE_RETRY_WINDOW: std::time::Duration = std::time::Duration::from_secs(15);
 
 #[derive(Clone)]
 struct Api {
@@ -1233,11 +1277,11 @@ impl Api {
         ca_cert: Option<&Path>,
         saved: Option<Vec<u8>>,
     ) -> Result<Self, Failure> {
-        // The person who runs a command decides whether to repeat it.
         let client = connect(url, ca_cert, saved, |options| {
             options.read_retries = 0;
             options.mutation_retries = 0;
-        })?;
+        })?
+        .with_store_retry_window(STORE_RETRY_WINDOW);
         Ok(Self {
             client,
             store,
@@ -1386,6 +1430,9 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
         args.operation_id,
     )?;
     api.person = matches!(Format::detect(args.output), Format::Person(_));
+    if api.person {
+        api.client = api.client.with_store_retry_notice(report_store_retry);
+    }
     let client = &api.client;
     let result = match args.command {
         Operation::Use(command) => command.run(&api).await?,
@@ -1397,6 +1444,7 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
         Operation::NodeDefaults { command } => command.run(&api).await?,
         Operation::JoinToken { command } => command.run(&api).await?,
         Operation::Settings { command } => command.run(&api).await?,
+        Operation::Plugins => plugins::list(&api).await?,
         Operation::Setup {
             credential_file,
             password_file,
@@ -1509,6 +1557,28 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
             }
             result.get("session").cloned().ok_or(Failure::Network)?
         }
+        Operation::Device { command } => match command {
+            Device::List => api.send(client.list_client_devices()).await?,
+            Device::Remove { device, account } => {
+                if let Some(account) = account {
+                    api.send(client.remove_account_client_device(account, device))
+                        .await?
+                } else {
+                    let account = api
+                        .send(client.get_me())
+                        .await?
+                        .get("account")
+                        .and_then(|value| value.get("id"))
+                        .and_then(serde_json::Value::as_str)
+                        .and_then(|text| Uuid::parse_str(text).ok())
+                        .ok_or(Failure::Network)?;
+                    let result = api.send(client.remove_client_device(device)).await?;
+                    api.store
+                        .forget_client_device(client.origin(), account, device)?;
+                    result
+                }
+            }
+        },
         Operation::Logout => {
             let session = match api.session() {
                 Err(Failure::Api(Refusal {
@@ -1699,6 +1769,15 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
     Ok(Some(result))
 }
 
+fn report_store_retry(operation_id: Option<Uuid>) {
+    use std::io::Write;
+    let mut stderr = std::io::stderr().lock();
+    let _ = match operation_id {
+        Some(id) => writeln!(stderr, "Store unavailable. Retrying operation {id}"),
+        None => writeln!(stderr, "Store unavailable. Retrying the read"),
+    };
+}
+
 #[cfg(test)]
 mod tests {
     use clap::CommandFactory;
@@ -1754,7 +1833,9 @@ fn fake_api(fake: &canaveral_sdk::testing::FakeApi, directory: &Path) -> Api {
     options.read_retries = 0;
     options.mutation_retries = 0;
     let api = Api {
-        client: fake.client_with(options),
+        client: fake
+            .client_with(options)
+            .with_store_retry_window(STORE_RETRY_WINDOW),
         store: SessionStore::new(directory.join("session.json")),
         operation_id: None,
         context: None,
@@ -1771,6 +1852,104 @@ fn fake_api(fake: &canaveral_sdk::testing::FakeApi, directory: &Path) -> Api {
 mod outcome_tests {
     use super::*;
     use canaveral_sdk::testing::{FakeApi, FakeResponse};
+
+    #[tokio::test(start_paused = true)]
+    async fn a_short_store_outage_retries_the_exact_write_and_read() {
+        let fake = FakeApi::new();
+        let directory = tempfile::tempdir().unwrap();
+        let api = fake_api(&fake, directory.path());
+        let operation = "editOrganisation";
+        for _ in 0..2 {
+            fake.reply(operation, FakeResponse::problem(503, "unavailable"));
+        }
+        let edited = json!({"name": "New name"});
+        fake.reply(operation, FakeResponse::new(200, edited.clone()));
+        let result = api
+            .send(
+                api.client
+                    .edit_organisation(Uuid::new_v4(), 8, Body::raw(edited.clone())),
+            )
+            .await
+            .unwrap();
+        assert_eq!(result, edited);
+        let requests = fake.requests();
+        assert_eq!(requests.len(), 3);
+        assert!(requests[0].operation_id.is_some());
+        assert_eq!(requests[0].expected_version, Some(8));
+        assert!(requests.iter().all(|request| request == &requests[0]));
+
+        fake.reply("getMe", FakeResponse::problem(503, "unavailable"));
+        let me = json!({"account": {"id": Uuid::new_v4()}});
+        fake.reply("getMe", FakeResponse::new(200, me.clone()));
+        assert_eq!(api.send(api.client.get_me()).await.unwrap(), me);
+        let requests = fake.requests();
+        assert_eq!(requests.len(), 5);
+        assert_eq!(requests[3], requests[4]);
+        assert_eq!(requests[3].operation_id, None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_store_retry_stops_at_a_refusal_and_keeps_the_unknown_outcome() {
+        let fake = FakeApi::new();
+        let directory = tempfile::tempdir().unwrap();
+        let api = fake_api(&fake, directory.path());
+        let create = || {
+            api.send(
+                api.client
+                    .create_organisation(Uuid::new_v4(), Body::raw(json!({}))),
+            )
+        };
+        fake.reply(
+            "createOrganisation",
+            FakeResponse::problem(503, "unavailable"),
+        );
+        fake.reply(
+            "createOrganisation",
+            FakeResponse::problem(403, "permission_denied"),
+        );
+        let problem = create().await.unwrap_err().json();
+        let requests = fake.requests();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0], requests[1]);
+        assert_eq!(problem["code"], "outcome_unknown");
+        assert_eq!(problem["operationId"], json!(requests[0].operation_id));
+        assert_eq!(problem["apiCode"], "permission_denied");
+
+        fake.reply(
+            "createOrganisation",
+            FakeResponse::problem(403, "permission_denied"),
+        );
+        let problem = create().await.unwrap_err().json();
+        assert_eq!(fake.requests().len(), 3);
+        assert_eq!(problem["code"], "permission_denied");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_hung_store_retry_does_not_extend_the_retry_budget() {
+        let fake = FakeApi::new();
+        let directory = tempfile::tempdir().unwrap();
+        let api = fake_api(&fake, directory.path());
+        fake.reply(
+            "createOrganisation",
+            FakeResponse::problem(503, "unavailable"),
+        );
+        fake.hang("createOrganisation");
+        let started = tokio::time::Instant::now();
+        let problem = api
+            .send(
+                api.client
+                    .create_organisation(Uuid::new_v4(), Body::raw(json!({}))),
+            )
+            .await
+            .unwrap_err()
+            .json();
+        assert_eq!(started.elapsed(), std::time::Duration::from_secs(15));
+        let requests = fake.requests();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0], requests[1]);
+        assert_eq!(problem["code"], "outcome_unknown");
+        assert_eq!(problem["operationId"], json!(requests[0].operation_id));
+    }
 
     #[test]
     fn shared_options_never_replace_the_help_of_a_command() {
@@ -1832,7 +2011,7 @@ mod outcome_tests {
 
         fake.reply(
             "createOrganisation",
-            FakeResponse::problem(503, "unavailable"),
+            FakeResponse::problem(503, "unavailable").header("retry-after", "60"),
         );
         let failure = create().await.unwrap_err();
         let id = fake.requests()[0].operation_id.unwrap();
@@ -1872,7 +2051,10 @@ mod outcome_tests {
             (failure.exit_code(), failure.json()["code"].clone()),
             (5, json!("already_exists"))
         );
-        fake.reply("getMe", FakeResponse::problem(503, "unavailable"));
+        fake.reply(
+            "getMe",
+            FakeResponse::problem(503, "unavailable").header("retry-after", "60"),
+        );
         let failure = api.send(api.client.get_me()).await.unwrap_err();
         assert_eq!(
             (failure.exit_code(), failure.json()["code"].clone()),
@@ -1960,7 +2142,7 @@ mod run_tests {
         fake.reply("getEphemeral", state("waiting"));
         fake.reply(
             "explainEphemeral",
-            FakeResponse::problem(503, "unavailable"),
+            FakeResponse::problem(503, "unavailable").header("retry-after", "60"),
         );
         fake.reply("getEphemeral", state("waiting"));
         fake.reply("cancelEphemeral", state("cancelled"));

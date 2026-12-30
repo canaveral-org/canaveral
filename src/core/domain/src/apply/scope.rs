@@ -164,6 +164,8 @@ pub(crate) const LEGACY_FOREIGN_WRITES: &[ForeignWrite] = &[
     row(C, E, "ephemeral_assignment", Legacy("CVRL-95")),
     row(C, E, "ephemeral_hold", Legacy("CVRL-95")),
     row(C, E, "ephemeral_usage", Legacy("CVRL-95")),
+    row(C, E, "priority_placement", Composed),
+    row(C, E, "priority_stop", Composed),
     row(C, E, "subject", Legacy("CVRL-95")),
     row(C, Cm, "subject", Legacy("CVRL-95")),
     row(C, Ct, "subject", Legacy("CVRL-95")),
@@ -181,6 +183,7 @@ pub(crate) const LEGACY_FOREIGN_WRITES: &[ForeignWrite] = &[
     row(Cm, C, "permanent_execution_fence", Legacy("CVRL-97")),
     row(Cm, C, "permanent_permit", Legacy("CVRL-97")),
     row(Cm, C, "permanent_usage", Legacy("CVRL-97")),
+    row(Cm, E, "priority_stop", Composed),
     row(Ct, C, "assignment_node", Legacy("CVRL-98")),
     row(Ct, C, "assignment_revision", Legacy("CVRL-98")),
     row(Ct, C, "capacity_ledger", Legacy("CVRL-98")),
@@ -190,6 +193,10 @@ pub(crate) const LEGACY_FOREIGN_WRITES: &[ForeignWrite] = &[
     row(Ct, C, "permanent_reservation", Legacy("CVRL-98")),
     row(Ct, C, "permanent_usage", Legacy("CVRL-98")),
     row(Ct, C, "subject", Legacy("CVRL-98")),
+    row(Ct, E, "ephemeral_hold", Composed),
+    row(Ct, E, "priority_placement", Composed),
+    row(Ct, E, "priority_stop", Composed),
+    row(Ct, E, "subject", Composed),
     // Hosts run services and Linux VMs through one placement path.
     row(Ct, Cm, "subject", Composed),
     row(S, C, "capacity_ledger", Legacy("CVRL-96")),
@@ -224,7 +231,9 @@ pub(crate) const LEGACY_FOREIGN_WRITES: &[ForeignWrite] = &[
 pub(crate) fn key_owner(key: &RecordKey) -> Owner {
     use RecordKey as K;
     match key {
-        K::HostnameLimits
+        K::TunnelState
+        | K::TunnelPlatform(_)
+        | K::HostnameLimits
         | K::SharedWebListeners(_)
         | K::SharedWebPort(_)
         | K::HostnameClaim(_)
@@ -276,6 +285,7 @@ pub(crate) fn key_owner(key: &RecordKey) -> Owner {
         | K::SecretCount(_)
         | K::SecretsKey
         | K::OwnImageCount(_)
+        | K::SecretsKeyChange
         | K::PinnedServiceImages(_)
         | K::VolumeCopy(_)
         | K::VolumeCopyIdentity(_)
@@ -287,9 +297,13 @@ pub(crate) fn key_owner(key: &RecordKey) -> Owner {
         | K::VolumeOperationSequence(_)
         | K::VolumeSnapshotData(_)
         | K::VolumeSnapshotActive(_) => Owner::Storage,
-        K::RemoteProgress(..) | K::ServiceHealth(_) | K::ServiceMoves(_) | K::ServiceHistory(_) => {
-            Owner::Container
-        }
+        K::RemoteProgress(..)
+        | K::ServiceHealth(_)
+        | K::ServiceMoves(_)
+        | K::ServiceHistory(_)
+        | K::StackReleaseHistory(..)
+        | K::StackReleasePlan(..)
+        | K::ServiceRollout(_) => Owner::Container,
         K::CapacityLedger(_)
         | K::AssignmentNode(_)
         | K::PermanentUsage(_)
@@ -330,7 +344,10 @@ pub(crate) fn key_owner(key: &RecordKey) -> Owner {
         | K::EphemeralRefusals(_)
         | K::EphemeralGeneration(_)
         | K::EphemeralHold(_)
-        | K::EphemeralTrigger(_) => Owner::Environment,
+        | K::EphemeralTrigger(_)
+        | K::PriorityPlacement(_)
+        | K::PriorityStop(..)
+        | K::PrioritySearchLimit(_) => Owner::Environment,
         K::PermanentRuns(object)
         | K::PermanentRestart(object, _)
         | K::PermanentProtection(object)
@@ -348,6 +365,10 @@ pub(crate) fn key_owner(key: &RecordKey) -> Owner {
         | K::OrganisationRevision(_)
         | K::Session(_)
         | K::SessionId(..)
+        | K::ClientDevices(_)
+        | K::ClientDeviceBinding(..)
+        | K::ClientHistoryIndex(_)
+        | K::ClientHistoryRow(..)
         | K::SessionCutoff(_)
         | K::BootstrapSetup
         | K::ProjectKey(_)
@@ -362,7 +383,9 @@ pub(crate) fn key_owner(key: &RecordKey) -> Owner {
         | K::ProtectedHostFailover
         | K::PruneQueue(_)
         | K::SchedulerMaintenance
-        | K::SchedulerPruneQueue(_) => Owner::Foundation,
+        | K::SchedulerPruneQueue(_)
+        | K::ClientHistoryMaintenance
+        | K::ClientHistoryPruneQueue(_) => Owner::Foundation,
     }
 }
 
@@ -405,10 +428,14 @@ fn object_owner(object: &Object) -> Owner {
         | Collection::LiveVolumeSnapshots { .. }
         | Collection::VolumeSnapshotWork { .. } => Owner::Storage,
         Collection::HostnameReconcile => Owner::Network,
+        Collection::ActiveStackReleases | Collection::ProjectStackReleases { .. } => {
+            Owner::Container
+        }
         Collection::Ephemeral { .. }
         | Collection::EphemeralWaiting
         | Collection::EphemeralTerminal
         | Collection::EphemeralHoldDeadline
+        | Collection::EphemeralNoticeDeadline
         | Collection::EphemeralRank { .. }
         | Collection::EphemeralShapes { .. }
         | Collection::EphemeralShapeQueue { .. }
@@ -439,8 +466,10 @@ fn by_kind(object: &Object) -> Owner {
 pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
     use Mutation as M;
     match mutation {
-        M::SetHostnameLimits { .. }
+        M::Tunnel { .. }
+        | M::SetHostnameLimits { .. }
         | M::SetSharedWebListeners { .. }
+        | M::MoveHostnameAddress { .. }
         | M::ClaimHostname { .. }
         | M::VerifyHostname { .. }
         | M::RefreshHostnameProof { .. }
@@ -475,6 +504,8 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::CreateDatabase { .. }
         | M::BindDatabase { .. }
         | M::RegisterSecretsKey { .. }
+        | M::ReplaceSecretsKey
+        | M::ChangeSecretsKey { .. }
         | M::CreateSecret { .. }
         | M::ReplaceSecret { .. }
         | M::DeleteSecret { .. }
@@ -514,6 +545,7 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::FinishServiceScaleDown { object, .. }
         | M::ConfirmPermanentRemoval { object } => by_kind(object),
         M::UpdatePermanentRun { work, .. } => by_kind(&work.object),
+        M::StackRelease { .. } => Owner::Composition,
         M::ReportServiceProbe { .. } | M::RefreshServiceReadiness { .. } => Owner::Container,
         M::ShowApp { .. }
         | M::HideApp { .. }
@@ -583,6 +615,10 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::AcceptSetup { .. }
         | M::SignIn { .. }
         | M::SignOut
+        | M::BindClientDevice { .. }
+        | M::UseClientDevice { .. }
+        | M::RemoveClientDevice { .. }
+        | M::RecordClientHistory { .. }
         | M::PlaceCanvasBlocks { .. }
         | M::RefreshOperatorSetup { .. }
         | M::IssueLeaseKey { .. } => Owner::Identity,
@@ -596,6 +632,8 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::RenewEphemeral { .. }
         | M::ReleaseEphemeral { .. }
         | M::ExpireEphemeral { .. }
+        | M::SchedulePriorityPreemption { .. }
+        | M::SchedulePermanentPreemption { .. }
         | M::NoticeEphemeralPreemption { .. }
         | M::CancelEphemeralPreemption { .. }
         | M::FinishEphemeralPreemption { .. }

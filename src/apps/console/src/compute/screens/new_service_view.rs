@@ -557,9 +557,11 @@ impl NewServiceScreen {
             .flex_none();
         if !wide {
             let kind = service_kind();
-            let color = kind
-                .color
-                .shown(kit::theme::shown(cx), kit::system::contrast(cx));
+            let color = kind.color.shown(
+                kit::theme::shown(cx),
+                kit::system::contrast(cx),
+                kit::palette(cx),
+            );
             let marks = (copies <= MOST_MARKS).then(|| {
                 let tones = vec![Tone::Active; copies];
                 kit::copies("marks", "", &tones, Kind::Service, cx)
@@ -674,7 +676,7 @@ impl NewServiceScreen {
                     (true, Some(plan)) if plan.added => words::DONE,
                     (true, Some(_)) => words::ADD_TO_CANVAS,
                 };
-                let ready = self.editing() && missing.is_none();
+                let ready = self.editing() && self.canvas_changes && missing.is_none();
                 let create = cx.listener(|this, _, window, cx| this.create(window, cx));
                 kit::main_action("create", label, ready, create).into_any_element()
             }
@@ -686,7 +688,7 @@ impl NewServiceScreen {
                 "drop",
                 words::NOT_WANTED,
                 None,
-                self.editing(),
+                self.editing() && self.canvas_changes,
                 move |_, window, cx| {
                     let drop = drop.clone();
                     window.defer(cx, move |window, cx| drop(window, cx));

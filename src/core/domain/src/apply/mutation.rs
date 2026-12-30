@@ -183,9 +183,11 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
             std::slice::from_ref(node_id),
         ),
         // Network describes these through `network::access` above.
-        ClaimHostname { .. } | VerifyHostname { .. } | WithdrawHostname { .. } => {
-            return Err(StoreError::Corrupt.into())
-        }
+        Tunnel { .. }
+        | MoveHostnameAddress { .. }
+        | ClaimHostname { .. }
+        | VerifyHostname { .. }
+        | WithdrawHostname { .. } => return Err(StoreError::Corrupt.into()),
         AuthorizeHostnameServing { route, .. } => {
             return permanent::internal_path(route, "hostname-serving")
         }
@@ -261,7 +263,7 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
         BindDatabase { object, .. } => {
             return database::access(object, route(OperationId::BindDatabase), false)
         }
-        RegisterSecretsKey { .. } => {
+        RegisterSecretsKey { .. } | ChangeSecretsKey { .. } => {
             return Ok(Access {
                 action: Action::Internal,
                 target: Target::Public,
@@ -349,6 +351,28 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
         }
         EditPermanent { object, .. } => {
             return permanent::path(object, "PATCH", Action::WritePermanent)
+        }
+        StackRelease {
+            action: crate::StackReleaseAction::Advance { .. },
+            ..
+        } => {
+            return Ok(Access {
+                action: Action::Internal,
+                target: Target::Installation,
+                method: None,
+                path: String::new(),
+            });
+        }
+        StackRelease { project, .. } => {
+            return Ok(Access {
+                action: Action::ManagePermanent,
+                target: Target::Project(project),
+                method: Some("POST"),
+                path: format!(
+                    "/organisations/{}/projects/{}/stack-releases",
+                    project.organisation_id, project.project_id
+                ),
+            });
         }
         RollBackService { object, .. } => {
             let Collection::Permanent {
@@ -504,6 +528,11 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
             Target::Installation,
             &[],
         ),
+        ReplaceSecretsKey => (
+            route(OperationId::ReplaceSecretsKey),
+            Target::Installation,
+            &[],
+        ),
         AddModel { id, .. } => (route(OperationId::AddModel), Target::Installation, &[id]),
         SetModelNodes { id, .. } => (
             route(OperationId::SetModelNodes),
@@ -652,6 +681,8 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
         | AdmitOfferedEphemeral { .. }
         | ReadyEphemeral { .. }
         | ExpireEphemeral { .. }
+        | SchedulePriorityPreemption { .. }
+        | SchedulePermanentPreemption { .. }
         | NoticeEphemeralPreemption { .. }
         | CancelEphemeralPreemption { .. }
         | FinishEphemeralPreemption { .. }
@@ -789,6 +820,43 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
         }
         SignIn { session_id, .. } => (route(OperationId::SignIn), Target::Public, &[session_id]),
         SignOut => (route(OperationId::SignOut), Target::Public, &[]),
+        BindClientDevice { proof, .. } => (
+            route(OperationId::BindClientDevice),
+            Target::Public,
+            &[proof.id],
+        ),
+        RemoveClientDevice {
+            account_id: Some(account),
+            device_id,
+        } => (
+            route(OperationId::RemoveAccountClientDevice),
+            Target::Public,
+            &[account, device_id],
+        ),
+        RemoveClientDevice {
+            account_id: None,
+            device_id,
+        } => (
+            route(OperationId::RemoveClientDevice),
+            Target::Public,
+            &[device_id],
+        ),
+        RecordClientHistory { .. } => {
+            return Ok(Access {
+                action: Action::Internal,
+                target: Target::Public,
+                method: None,
+                path: String::new(),
+            })
+        }
+        UseClientDevice { .. } => {
+            return Ok(Access {
+                action: route(OperationId::GetMe).action(),
+                target: Target::Public,
+                method: None,
+                path: String::new(),
+            })
+        }
     };
     let action = if route == operation::route(OperationId::SignIn) {
         Action::Internal
@@ -826,12 +894,14 @@ pub(super) fn prepare_under(
             identity,
             command,
             &super::endpoint_projection::ComposedEndpoints { reader },
+            rules,
         ),
         Mutation::RemotePlacement {
             controller,
             time,
             action,
             secret_files,
+            service_steps,
         } => container::placement::prepare(
             reader,
             &environment::Quota,
@@ -839,6 +909,7 @@ pub(super) fn prepare_under(
             identity,
             command,
             *secret_files,
+            *service_steps,
             *controller,
             *time,
             action,
@@ -888,6 +959,8 @@ pub(super) fn prepare_under(
             storage::schedule::prepare(reader, identity, command)
         }
         Mutation::RegisterSecretsKey { .. }
+        | Mutation::ReplaceSecretsKey
+        | Mutation::ChangeSecretsKey { .. }
         | Mutation::CreateSecret { .. }
         | Mutation::ReplaceSecret { .. }
         | Mutation::DeleteSecret { .. } => secrets::prepare(reader, command),
@@ -913,6 +986,9 @@ pub(super) fn prepare_under(
         | Mutation::GrantVolumeAttachments { .. }
         | Mutation::RefreshPermanentVolumes { .. } => {
             storage::prepare(reader, identity, command, rules)
+        }
+        Mutation::StackRelease { .. } => {
+            super::stack_releases::prepare(reader, identity, command, proposed_at)
         }
         Mutation::CreatePermanent { .. }
         | Mutation::CreateClusterVm { .. }
@@ -1061,6 +1137,12 @@ pub(super) fn prepare_under(
         | Mutation::SignOut
         | Mutation::EditMe { .. }
         | Mutation::ChangePassword { .. } => identity::session::prepare(reader, identity, command),
+        Mutation::BindClientDevice { .. }
+        | Mutation::UseClientDevice { .. }
+        | Mutation::RemoveClientDevice { .. } => {
+            identity::client_devices::prepare(reader, identity, command)
+        }
+        Mutation::RecordClientHistory { .. } => identity::client_history::prepare(reader, command),
         Mutation::InviteOperator { .. } | Mutation::RemoveOperator { .. } => {
             identity::operator::prepare(reader, identity, command)
         }
@@ -1219,6 +1301,7 @@ fn tenant(
     match removed_project {
         Some(project) => {
             network::forget_project(&mut plan, project, &removed_members);
+            super::stack_releases::forget_project(&mut plan, reader, project)?;
             environment::drop_project(&mut plan, reader, project)?;
             levels::drop_project(&mut plan, reader, project)?;
             settings::forget(&mut plan, reader, SettingsPlace::Project { project })?;

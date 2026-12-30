@@ -1,13 +1,10 @@
 //! The cards of projects, each with a small picture of what is in it, and the
-//! reads behind them. The list of projects and Home both show them.
+//! reads behind them.
 
 use std::{collections::BTreeMap, rc::Rc};
 
 use canaveral_sdk::types::{Id, Project};
-use gpui_kit::{
-    div, prelude::FluentBuilder as _, AnyElement, App, Context, ElementId, Entity, IntoElement,
-    ParentElement as _, Styled as _, Subscription,
-};
+use gpui_kit::{AnyElement, App, Context, ElementId, Entity, IntoElement, Subscription};
 
 use crate::{
     api::{self, Live, Look},
@@ -18,15 +15,14 @@ use crate::{
 
 use super::Navigate;
 
-/// How many projects are read for a picture of what is in them. More would be
-/// a lot to ask every few seconds, so the rest have a card without one.
+/// How many project pictures are read at a time.
 pub const MOST_READ: usize = 12;
 
 /// What is in these projects, while it is read again and again.
 struct Reading {
+    organisation: Id,
     projects: Vec<Id>,
-    _lists: Entity<Live<BTreeMap<Id, Look>>>,
-    _observing: Subscription,
+    lists: BTreeMap<Id, (Entity<Live<Look>>, Subscription)>,
 }
 
 /// What the card of a project knows of it.
@@ -68,6 +64,7 @@ impl Seen {
 
 pub struct ProjectCards {
     reading: Option<Reading>,
+    organisation: Option<Id>,
     seen: BTreeMap<Id, Seen>,
     navigate: Navigate,
 }
@@ -76,6 +73,7 @@ impl ProjectCards {
     pub fn new(navigate: Navigate) -> Self {
         Self {
             reading: None,
+            organisation: None,
             seen: BTreeMap::new(),
             navigate,
         }
@@ -84,45 +82,47 @@ impl ProjectCards {
     /// Forgets what is in the projects, for when someone else may see less.
     pub fn forget(&mut self) {
         self.reading = None;
+        self.organisation = None;
         self.seen.clear();
+    }
+
+    pub fn organisation(&self) -> Option<Id> {
+        self.organisation
     }
 
     /// Reads what is in the projects, while their cards are on screen.
     pub fn look_into(&mut self, organisation: Id, ids: Vec<Id>, cx: &mut Context<Self>) {
-        let reading = self.reading.as_ref();
-        if reading.is_some_and(|reading| reading.projects == ids) {
+        if self.organisation != Some(organisation) {
+            self.forget();
+            self.organisation = Some(organisation);
+        }
+        if ids.is_empty() {
+            self.rest();
             return;
         }
-        let lists = api::project_lists(organisation, ids.clone(), cx);
-        let observing = cx.observe(&lists, |this, lists, cx| {
-            match lists.read(cx).state() {
-                LiveState::Loaded(read) => {
-                    let mut before = std::mem::take(&mut this.seen);
-                    let seen = read.iter().map(|(id, look)| {
-                        let seen = match look {
-                            Look::Into(lists) => Seen::Of(Outline::new(lists)),
-                            Look::Locked => Seen::Locked,
-                            Look::Failed => Seen::failed(before.remove(id)),
-                        };
-                        (*id, seen)
-                    });
-                    this.seen = seen.collect();
-                }
-                LiveState::Failed(_) => {
-                    let projects = this.reading.iter().flat_map(|reading| &reading.projects);
-                    for id in projects {
-                        let before = this.seen.remove(id);
-                        this.seen.insert(*id, Seen::failed(before));
-                    }
-                }
-                _ => {}
-            }
-            cx.notify();
-        });
+        let reading = self.reading.as_ref();
+        if reading
+            .is_some_and(|reading| reading.organisation == organisation && reading.projects == ids)
+        {
+            return;
+        }
+        self.seen.retain(|id, _| ids.contains(id));
+        let lists = ids
+            .iter()
+            .copied()
+            .map(|project| {
+                let live = api::project_picture(organisation, project, cx);
+                let observing = cx.observe(&live, move |this, live, cx| {
+                    this.saw(project, &live, cx);
+                });
+                self.saw(project, &live, cx);
+                (project, (live, observing))
+            })
+            .collect();
         self.reading = Some(Reading {
+            organisation,
             projects: ids,
-            _lists: lists,
-            _observing: observing,
+            lists,
         });
     }
 
@@ -130,6 +130,17 @@ impl ProjectCards {
     /// cards keep their pictures.
     pub fn rest(&mut self) {
         self.reading = None;
+    }
+
+    fn saw(&mut self, project: Id, live: &Entity<Live<Look>>, cx: &mut Context<Self>) {
+        let seen = match live.read(cx).state() {
+            LiveState::Loaded(Look::Into(lists)) => Seen::Of(Outline::new(lists)),
+            LiveState::Loaded(Look::Locked) => Seen::Locked,
+            LiveState::Failed(_) => Seen::failed(self.seen.remove(&project)),
+            _ => return,
+        };
+        self.seen.insert(project, seen);
+        cx.notify();
     }
 
     /// Reads out how many of these projects could not be read.
@@ -140,15 +151,20 @@ impl ProjectCards {
         Some(kit::announcement("unread-said", unread))
     }
 
-    /// The card of a project. One that is not `looked_into` has only its name.
-    pub fn card(
-        &self,
-        organisation: Id,
-        project: &Project,
-        looked_into: bool,
-        cx: &App,
-    ) -> AnyElement {
-        let seen = self.seen.get(&project.id).filter(|_| looked_into);
+    /// The card of a project, with its picture and a single line of health.
+    pub fn card(&self, organisation: Id, project: &Project, cx: &App) -> AnyElement {
+        if let Some((live, _)) = self
+            .reading
+            .as_ref()
+            .filter(|reading| reading.organisation == organisation)
+            .and_then(|reading| reading.lists.get(&project.id))
+        {
+            live.read(cx).displayed();
+        }
+        let seen = self
+            .seen
+            .get(&project.id)
+            .filter(|_| self.organisation == Some(organisation));
         let standing = seen.map(Seen::standing);
         let counts = seen.and_then(Seen::outline);
         let counts = counts.map(Outline::counts).unwrap_or_default();
@@ -163,57 +179,50 @@ impl ProjectCards {
         let navigate = self.navigate.clone();
         let route = Route::ProjectCanvas(organisation, project.id);
         let id = |part: &str| ElementId::Name(format!("{part}-{}", project.id).into());
-        let counts = counts
-            .into_iter()
-            .map(|(kind, count, _)| kit::count(kind, count, cx));
-        let title = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap_3()
-            .child(kit::card_title(project.name.clone()))
-            .child(div().flex().flex_none().gap_3().children(counts));
-        // This line is there before its words are, so nothing moves.
-        let state = div()
-            .flex()
-            .justify_between()
-            .gap_3()
-            .h_5()
-            .children(standing.map(|(tone, word)| kit::status(id("standing"), tone, word, cx)))
-            .children(health.map(|health| kit::quiet(health, cx)));
-        let mut inside = Vec::new();
-        if looked_into {
-            let picture = match seen {
-                Some(Seen::Of(outline) | Seen::Old(outline)) => {
-                    Picture::Of(outline.miniature.clone())
-                }
-                Some(Seen::Locked) => Picture::Locked,
-                Some(Seen::NotRead) | None => Picture::Unknown,
-            };
-            // As the canvas does while what it shows may be old.
-            let is_old = matches!(seen, Some(Seen::Old(_)));
-            let picture = div()
-                .when(is_old, |picture| {
-                    picture.opacity(kit::system::faded(0.5, cx))
-                })
-                .child(kit::miniature(picture, cx));
-            inside.push(picture.into_any_element());
+        let empty = matches!(seen, Some(Seen::Of(outline)) if outline.miniature.blocks.is_empty());
+        if empty {
+            name.push(words::EMPTY_CANVAS.into());
         }
-        inside.push(
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(title)
-                .children(looked_into.then_some(state))
-                .into_any_element(),
+        let visible = standing.map(|(tone, standing)| {
+            let (line, count) = match seen {
+                _ if empty => (standing, None),
+                Some(Seen::Of(outline)) => {
+                    let count = outline.healthy_count();
+                    match outline.attention.first() {
+                        Some((name, issue, _)) => {
+                            let cause = words::cause(name, issue);
+                            (cause, count)
+                        }
+                        None if tone == Tone::Active => (count.unwrap_or(standing), None),
+                        None => (standing, None),
+                    }
+                }
+                _ => (standing, None),
+            };
+            (tone, line, count)
+        });
+        let description = kit::Description::project(
+            project.name.clone(),
+            visible
+                .as_ref()
+                .map(|(tone, words, _)| (*tone, words.clone())),
         );
+        let state = visible.map(|(tone, words, count)| {
+            kit::caption(id("standing"), tone, words, count, cx).into_any_element()
+        });
+        let picture = match seen {
+            Some(Seen::Of(outline) | Seen::Old(outline)) => Picture::Of(outline.miniature.clone()),
+            Some(Seen::Locked) => Picture::Locked,
+            Some(Seen::NotRead) | None => Picture::Unknown,
+        };
+        let preview = kit::project_picture(picture, matches!(seen, Some(Seen::Old(_))), state, cx);
         kit::card(
             id("open"),
             name.join(", "),
             Some(Rc::new(move |window, cx| navigate(route, window, cx))),
-            inside,
+            vec![preview.into_any_element()],
         )
+        .project_preview(description.name)
         .into_any_element()
     }
 }

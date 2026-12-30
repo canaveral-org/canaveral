@@ -16,10 +16,25 @@ use common::{
     click_far, click_far_in_panel, dialog_open, open, operations, retype, settle, spoken, visit,
     Fixture, LAB, NODE_ONE, PROJECT,
 };
-use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext};
+use gpui_kit::{
+    test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, TestAppContext,
+};
 use serde_json::{json, Value};
 
 const CLUSTER: (&str, Option<&str>) = ("listSettings", Some("listSettingChanges"));
+
+fn setting_menu(cx: &mut TestAppContext, window: AnyWindowHandle, key: &str) {
+    click_far(cx, window, format!("actions-setting-{key}"));
+}
+
+fn setting_action(cx: &mut TestAppContext, window: AnyWindowHandle, key: &str, action: &str) {
+    if action == "reset" {
+        setting_menu(cx, window, key);
+        common::click(cx, window, format!("{action}-{key}"));
+    } else {
+        click_far(cx, window, format!("{action}-{key}"));
+    }
+}
 
 async fn on_settings(
     cx: &mut TestAppContext,
@@ -72,26 +87,71 @@ async fn a_setting_shows_up_with_only_what_the_api_says_of_it(cx: &mut TestAppCo
         "Example time",
         "How long an example is kept.",
         "30 days",
-        "14 days",
-        "1 to 365 days",
-        "At most 60 days",
+        "Chosen here",
+        words::NOT_USED_YET,
         "Example servers",
         "1.1.1.1, 9.9.9.9",
         "Our default",
-        "Change: Example servers",
-        "Use our default: Example time",
         "Ada Example changed Example time from our default to 30 days",
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
-    // Nothing was chosen, so there is nothing to go back from.
-    assert!(!tree.contains("Use our default: Example servers"), "{tree}");
+    assert!(tree.contains("Change Example servers"), "{tree}");
+    assert!(!tree.contains("actions-setting-example.servers"), "{tree}");
+    setting_menu(cx, window, "example.days");
+    assert!(spoken(cx, window).contains("Use our default: Example time"));
+    common::press(cx, window, &["escape"]);
+    click_far(cx, window, "change-example.days");
+    let tree = spoken(cx, window);
+    for expected in ["14 days", "1 to 365 days", "At most 60 days"] {
+        assert!(tree.contains(expected), "lacks {expected}: {tree}");
+    }
+}
+
+#[gpui_kit::test]
+async fn settings_say_when_they_are_loading_failed_or_empty(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_operator();
+    let reading = fixture.api.reply_later("listSettings");
+    fixture.api.reply(
+        "listSettingChanges",
+        FakeResponse::new(200, json!({ "items": [], "nextCursor": null })),
+    );
+    let (window, shell) = open(cx, fixture.connection()).await;
+    settle(cx);
+    cx.update_window(window, |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.go_to(Route::Settings, window, cx));
+        window.render_frame(cx);
+    })
+    .unwrap();
+    assert!(spoken(cx, window).contains(words::LOADING));
+
+    reading.send(FakeResponse::problem(503, "unavailable"));
+    settle(cx);
+    assert!(spoken(cx, window).contains("Try again"));
+
+    fixture.api.reply(
+        "listSettings",
+        FakeResponse::new(200, json!({ "version": 7, "items": [] })),
+    );
+    common::click(cx, window, "reload");
+    let tree = spoken(cx, window);
+    assert!(tree.contains(words::EMPTY), "{tree}");
+    assert!(tree.contains(words::HISTORY_EMPTY), "{tree}");
+    assert!(!tree.contains("Try again"), "{tree}");
+    assert_eq!(
+        operations(&fixture)
+            .iter()
+            .filter(|operation| **operation == "listSettings")
+            .count(),
+        2
+    );
 }
 
 #[gpui_kit::test]
 async fn a_change_sends_only_what_changed_and_reads_again(cx: &mut TestAppContext) {
     let (fixture, window, shell) = as_operator(cx).await;
-    click_far(cx, window, "change-example.days");
+    setting_action(cx, window, "example.days", "change");
     let screen = screen(cx, &shell);
     let fields = cx.update(|cx| screen.read(cx).dialog().unwrap().read(cx).fields().to_vec());
     let [field, smallest, largest] = fields.as_slice() else {
@@ -159,7 +219,8 @@ async fn a_change_sends_only_what_changed_and_reads_again(cx: &mut TestAppContex
 async fn setting_a_budget_keeps_exact_amounts_and_names_bad_fields(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     fixture.answer_operator();
-    let setting = common::budget_setting();
+    let mut setting = common::budget_setting();
+    setting["value"]["permanent"]["diskBytes"] = json!(9_007_199_254_740_991_u64);
     let before = json!({ "version": 7, "items": [setting] });
     fixture
         .api
@@ -169,7 +230,18 @@ async fn setting_a_budget_keeps_exact_amounts_and_names_bad_fields(cx: &mut Test
         FakeResponse::new(200, common::setting_changes()),
     );
     let (window, shell) = on_settings(cx, &fixture).await;
-    click_far(cx, window, "change-example.budgets");
+    let values = spoken(cx, window);
+    for name in [
+        "Permanent budget",
+        "Ephemeral budget",
+        "Headroom",
+        "GPU memory",
+        "No limit",
+        "None",
+    ] {
+        assert!(values.contains(name), "{name} missing from {values}");
+    }
+    setting_action(cx, window, "example.budgets", "change");
     let screen = screen(cx, &shell);
     let fields = cx.update(|cx| {
         let dialog = screen.read(cx).dialog().unwrap();
@@ -207,7 +279,7 @@ async fn setting_a_budget_keeps_exact_amounts_and_names_bad_fields(cx: &mut Test
 #[gpui_kit::test]
 async fn one_action_goes_back_to_our_default(cx: &mut TestAppContext) {
     let (fixture, window, _) = as_operator(cx).await;
-    click_far(cx, window, "reset-example.days");
+    setting_action(cx, window, "example.days", "reset");
     let intro = "Limits that you set are removed too.";
     assert!(spoken(cx, window).contains(intro));
     fixture
@@ -250,7 +322,8 @@ async fn a_machine_changes_only_itself(cx: &mut TestAppContext) {
     assert!(!has_read());
     click_far_in_panel(cx, window, "toggle");
     assert!(has_read());
-    click_far_in_panel(cx, window, "reset-example.days");
+    click_far_in_panel(cx, window, "actions-setting-example.days");
+    common::click(cx, window, "reset-example.days");
     fixture.api.reply(
         "changeNodeSetting",
         FakeResponse::new(200, common::settings()),
@@ -273,7 +346,7 @@ async fn a_project_changes_only_itself(cx: &mut TestAppContext) {
     settle(cx);
     let (lab, project) = (LAB.parse().unwrap(), PROJECT.parse().unwrap());
     visit(cx, window, &shell, Route::Project(lab, project));
-    click_far(cx, window, "reset-example.days");
+    setting_action(cx, window, "example.days", "reset");
     fixture.api.reply(
         "changeProjectSetting",
         FakeResponse::new(200, common::settings()),
@@ -312,7 +385,105 @@ async fn who_may_only_see_a_project_gets_no_buttons_and_no_history(cx: &mut Test
         visit(cx, window, &shell, Route::Project(lab, project));
         let tree = spoken(cx, window);
         assert!(tree.contains("How long an example is kept."), "{tree}");
-        assert_eq!(tree.contains("Change: Example time"), admin, "{tree}");
+        assert_eq!(
+            tree.contains("actions-setting-example.days"),
+            admin,
+            "{tree}"
+        );
+        if admin {
+            assert!(tree.contains("Change Example time"));
+        }
         assert_eq!(tree.contains(words::HISTORY), admin, "{tree}");
     }
 }
+
+#[gpui_kit::test]
+async fn a_read_only_setting_wraps_its_explanation_and_opens_its_details(cx: &mut TestAppContext) {
+    use gpui_kit::{
+        px, size,
+        test::{TestQueryExt as _, TestWindowExt as _},
+        Role, VisualTestContext,
+    };
+
+    // Both explanations are the text of the daemon catalogue.
+    let dns = "Public DNS servers that answer internet names for services with internet access. Canaveral never uses the machine's own DNS server instead.";
+    let retention = "A microVM that stays paused longer than this is removed with its files.";
+    let fixture = Fixture::signed_in();
+    fixture.answer_operator();
+    fixture.answer_projects();
+    let mut settings = common::settings();
+    settings["items"][0]["explanation"] = json!(retention);
+    settings["items"][0]["key"] = json!("paused_microvm.retention");
+    settings["items"][0]["name"] = json!("How long a paused microVM is kept");
+    let mut cluster = settings.clone();
+    settings["items"].as_array_mut().unwrap().truncate(1);
+    cluster["items"][1]["explanation"] = json!(dns);
+    cluster["items"][1]["key"] = json!("internet_access.dns_resolvers");
+    cluster["items"][1]["name"] = json!("Public DNS resolvers");
+    fixture
+        .api
+        .reply("listSettings", FakeResponse::new(200, cluster));
+    fixture.api.reply(
+        "listSettingChanges",
+        FakeResponse::new(200, common::setting_changes()),
+    );
+    fixture
+        .api
+        .reply("listProjectSettings", FakeResponse::new(200, settings));
+    fixture.api.reply(
+        "listProjectSettingChanges",
+        FakeResponse::problem(403, "forbidden"),
+    );
+    fixture.answer_project();
+    let (window, shell) = open(cx, fixture.connection()).await;
+    settle(cx);
+    VisualTestContext::from_window(window, cx).simulate_resize(size(px(720.), px(720.)));
+    visit(
+        cx,
+        window,
+        &shell,
+        Route::Project(LAB.parse().unwrap(), PROJECT.parse().unwrap()),
+    );
+    let tree = spoken(cx, window);
+    assert!(tree.contains(retention), "{tree}");
+    assert!(
+        !tree.contains("actions-setting-paused_microvm.retention"),
+        "{tree}"
+    );
+    click_far(cx, window, "details-paused_microvm.retention");
+    assert!(dialog_open(cx, window));
+    let details = spoken(cx, window);
+    for text in [retention, "14 days", "1 to 365 days", "At most 60 days"] {
+        assert!(details.contains(text), "missing {text}: {details}");
+    }
+    assert!(!details.contains("Name(\"submit\")"), "{details}");
+    cx.update_window(window, |_, window, _| {
+        let close_buttons = window
+            .find_all_by_role(Role::Button)
+            .into_iter()
+            .filter(|button| button.label() == Some("Close") && button.visible())
+            .count();
+        assert_eq!(close_buttons, 1, "one control closes the details");
+    })
+    .unwrap();
+    common::press(cx, window, &["escape"]);
+    assert!(!dialog_open(cx, window));
+    visit(cx, window, &shell, Route::Settings);
+    assert!(spoken(cx, window).contains(dns));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let detail = window
+            .within("setting-internet_access.dns_resolvers")
+            .find("setting-note");
+        assert!(
+            detail.bounds().size.height >= px(28.),
+            "{:?}",
+            detail.bounds()
+        );
+    })
+    .unwrap();
+}
+
+#[cfg(feature = "daemon-integration")]
+#[path = "settings/installed.rs"]
+mod installed;

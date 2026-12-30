@@ -8,6 +8,11 @@ use canaveral_sdk::{
     stored::StoreError, CertificateProblem, ConfigError, Error, ErrorCode, LinkError,
 };
 
+/// The server may have received this change, but its answer was lost.
+pub(crate) fn answer_was_lost(error: &Error) -> bool {
+    matches!(error, Error::UncertainMutation(_))
+}
+
 /// What happened, and what the person can do about it.
 #[derive(Clone, Debug)]
 pub struct Wording {
@@ -135,6 +140,35 @@ pub const NO_LOCAL_PORT: Wording = w(
     "This computer has no port free for the service.",
     "Close a program that you do not need, then try again.",
 );
+
+pub const NO_LOCAL_APP_CONNECTION: Wording =
+    w("This computer could not open the connection.", TRY_AGAIN);
+
+/// What a dashboard app says when it cannot connect.
+pub fn describe_app_connection(error: &Error) -> Wording {
+    match error.code() {
+        Some(ErrorCode::Unauthenticated) => NOT_SIGNED_IN,
+        Some(ErrorCode::Forbidden | ErrorCode::NotFound) => w(
+            "You can no longer open this app.",
+            "Ask a project admin if you still need it.",
+        ),
+        Some(ErrorCode::ClientPortClosed) => w(
+            "This app is closed to connections from your computer.",
+            "Ask a project admin to make it available.",
+        ),
+        Some(ErrorCode::ClientNoHealthyCopy) => {
+            w("The Console could not connect just now.", TRY_AGAIN)
+        }
+        Some(ErrorCode::ClientConnectionLimit) => {
+            w("This app has too many connections right now.", TRY_AGAIN)
+        }
+        Some(ErrorCode::ClientConnectionRefused) => {
+            w("This app did not accept the connection.", TRY_AGAIN)
+        }
+        Some(ErrorCode::ClientCopyLost) => w("The connection to this app was lost.", TRY_AGAIN),
+        _ => w("The Console could not reach this app.", TRY_AGAIN),
+    }
+}
 
 /// An edit was started before the thing it changes was read.
 pub const NOT_LOADED: Wording = w(
@@ -478,6 +512,17 @@ pub fn describe_service_change(error: &Error) -> Wording {
     }
 }
 
+/// Refusals of a rollback, including a newer service and an expired version.
+pub fn describe_service_rollback(error: &Error) -> Wording {
+    match error.code() {
+        Some(ErrorCode::PermanentManagementConflict) => w(
+            "Who manages this service is not settled.",
+            "Settle its management before going back.",
+        ),
+        _ => describe_service_change(error),
+    }
+}
+
 /// Someone who may not change the secrets of a project.
 pub const SECRETS_FOR_ADMINS: Wording = w(
     "Only admins of this project change its secrets.",
@@ -710,15 +755,19 @@ pub const DATABASE_NAME_INVALID: Wording = w(
     "Enter a name such as orders or app-cache.",
 );
 
-/// A PostgreSQL name that leaves no room for the name of its server.
-pub const DATABASE_NAME_LONG: Wording = w(
-    "The name of a PostgreSQL database is at most 60 characters.",
-    "Enter a shorter name.",
-);
+/// A name that is longer than an engine can take, such as one that leaves no
+/// room for the name of its server.
+pub fn database_name_long(engine: &str, longest: u64) -> Wording {
+    Wording {
+        field: None,
+        what: format!("The name of a {engine} database is at most {longest} characters.").into(),
+        then: "Enter a shorter name.".into(),
+    }
+}
 
-/// A deletion of a database without its name typed out.
-pub const DATABASE_NAME_DIFFERS: Wording = w(
-    "That is not the name of this database.",
+/// An irreversible deletion without the name of the thing being deleted.
+pub const REMOVAL_NAME_DIFFERS: Wording = w(
+    "That name does not match.",
     "Type its name exactly as it is shown, or close the dialog to keep it.",
 );
 
@@ -753,10 +802,7 @@ pub const READER_MISSING: Wording = w(
 );
 
 /// A new database without an engine.
-pub const ENGINE_MISSING: Wording = w(
-    "A database needs an engine.",
-    "Choose PostgreSQL or SQLite.",
-);
+pub const ENGINE_MISSING: Wording = w("A database needs an engine.", "Choose one of the list.");
 
 /// A connection without a service chosen.
 pub const SERVICE_MISSING: Wording = w(
@@ -933,6 +979,16 @@ pub fn describe_service_output(error: &Error) -> Wording {
     }
 }
 
+pub fn describe_service_history(error: &Error) -> Wording {
+    match error.code() {
+        Some(ErrorCode::Forbidden) => w(
+            "Only admins of this project can read earlier deployments.",
+            "Ask a project admin to read them.",
+        ),
+        _ => describe(error),
+    }
+}
+
 /// The text for the screen of a borrowed simulator that ended or did not open.
 pub fn describe_simulator_screen(error: &Error) -> Wording {
     match error.code() {
@@ -1029,6 +1085,9 @@ pub fn describe(error: &Error) -> Wording {
             TRY_AGAIN,
         ),
         // The SDK refused to send it, so the Console asked for something wrong.
+        Error::InvalidRequest {
+            reason: "This control node does not support devices yet. Finish updating the control nodes, then connect again.",
+        } => w("This control node does not support client devices yet.", "Finish updating the control nodes, then connect again."),
         Error::InvalidRequest { .. } => w(
             "The Console could not send this request.",
             "This is a fault in the Console. Report it with what you were doing.",
@@ -1301,6 +1360,18 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "This node cannot take the request: another control node leads the installation.",
             "Connect to the leading control node, or try again in a moment.",
         ),
+        RenewalLeaderOff => w(
+            "The leading control node has ordinary renewal turned off.",
+            "Enable ordinary renewal on that node or transfer control to an enabled voter.",
+        ),
+        RenewalVoterModeUnknown => w(
+            "The installation could not check a control voter's renewal setting.",
+            "Upgrade that voter if it runs an older release. Make sure it is online, then retry the voter change.",
+        ),
+        RenewalPromisesDraining => w(
+            "Existing renewal promises still protect running work.",
+            "Wait for the promises to expire, then try the voter change again.",
+        ),
         LossRetentionFull => w(
             "The installation is holding too much unconfirmed state to accept changes.",
             ASK_OPERATOR,
@@ -1484,6 +1555,30 @@ fn known(code: &ErrorCode) -> Option<Wording> {
         ServiceVersionNotKept => w(
             "This earlier version of the service is no longer kept.",
             "Choose another version.",
+        ),
+        StackHistoryFull => w(
+            "Every recorded stack in this project is still in use.",
+            "Remove an app before installing another stack in the project.",
+        ),
+        VolumeSwapUnsupported => w(
+            "A release cannot swap volume writers between services.",
+            "Move the volumes in separate releases.",
+        ),
+        ReleaseNoProgress => w(
+            "The release made no progress for ten minutes.",
+            "Check service placement and logs before trying the release again.",
+        ),
+        ReleaseNoRoom => w(
+            "No node had room for an extra service copy.",
+            "Free room on a node and try the release again.",
+        ),
+        ServiceReleaseRequiresStop => w(
+            "This release needs to stop or remove services.",
+            "Review the affected services and confirm the release.",
+        ),
+        ReleaseServiceUnready => w(
+            "A service in this release did not become ready in time.",
+            "Check the service's health check and logs before trying again.",
         ),
         ServiceVersionVolumeMissing => w(
             "A volume that this version uses no longer exists.",
@@ -1781,6 +1876,46 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "Use the existing claim.",
         ),
         HostnameUnavailable => w("That hostname is not available.", "Use another hostname."),
+        TunnelHostnameNotDelegated => w(
+            "The project has not been given this hostname.",
+            "Choose a hostname the project was given, or ask the installation operator.",
+        ),
+        TunnelDelegationConflict => w(
+            "Another project publishes this hostname or holds its exact delegation.",
+            "Wait for that project to release the hostname, or choose another name.",
+        ),
+        TunnelOrganisationInactive => w(
+            "The project's organisation is inactive.",
+            "Ask an installation operator to reactivate the organisation.",
+        ),
+        TunnelNoEligibleNode => w(
+            "No eligible Linux ingress node can serve this organisation.",
+            "Ask an installation operator to make an ingress node available to the organisation.",
+        ),
+        TunnelConnectorConflict => w(
+            "The connector nodes cannot serve this project alongside the published hostnames.",
+            "Ask an installation operator to make the connector nodes eligible for all affected projects.",
+        ),
+        TunnelProviderConfigurationInvalid => w(
+            "The tunnel provider account or zone could not be verified.",
+            "Check the account and zone for the provider key.",
+        ),
+        TunnelProviderInUse => w(
+            "The tunnel provider still has hostnames or cleanup in progress.",
+            "Withdraw any remaining hostnames and wait for cleanup to finish.",
+        ),
+        TunnelProviderKeyDenied => w(
+            "The tunnel provider rejected this key.",
+            "Use an active key with tunnel edit, DNS edit, and zone read access.",
+        ),
+        TunnelProviderMissing => w(
+            "The installation has no tunnel provider configured.",
+            "Ask the installation operator to configure a tunnel provider.",
+        ),
+        TunnelScopeChanged => w(
+            "The replacement key is for a different provider account or zone.",
+            "Use a key for the account and zone already configured.",
+        ),
         HostnameProofStale => w(
             "The DNS proof for this hostname is out of date.",
             "Check the DNS record, then verify the hostname again.",
@@ -1837,6 +1972,10 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "A control node does not have the key that protects secrets.",
             ASK_OPERATOR,
         ),
+        SecretsKeyChanging => w(
+            "The installation is replacing the key that protects project secrets.",
+            "Check the replacement status and try again.",
+        ),
         SharedWebListenerRequired => w(
             "The node needs a shared web listener for this.",
             "Reserve a shared web listener on the node first.",
@@ -1844,6 +1983,26 @@ fn known(code: &ErrorCode) -> Option<Wording> {
         SharedWebListenerInUse => w(
             "Hostnames still use this shared web listener.",
             "Move or remove them first.",
+        ),
+        HostnameAddressSourceUnconfirmed => w(
+            "The source node may still serve this address.",
+            "Remove the source node first.",
+        ),
+        HostnameAddressSourceMismatch => w(
+            "The source needs the hostname and a reservation for this single address on ports 80 and 443.",
+            "If the reservation changed, withdraw the hostname, then claim it on the replacement.",
+        ),
+        HostnameAddressTargetUnavailable => w(
+            "The replacement cannot serve this address for this organisation.",
+            "Choose an active Linux ingress node that accepts this organisation and can reserve ports 80 and 443 for this address.",
+        ),
+        HostnameAddressTunnel => w(
+            "A tunnel hostname has no host address to move.",
+            "Manage the hostname through its tunnel.",
+        ),
+        HostnameAddressInUse => w(
+            "A third node already holds or uses this address.",
+            "Check where this address is configured and which routes use it.",
         ),
         // Settings.
         SettingUnknown => w(
@@ -1867,6 +2026,11 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "Choose a value within the limits, or ask the operator to change them.",
         ),
         // Connecting to a service from this computer.
+        ClientDeviceRequired => w("This connection requires a client device.", "Update the Console and try again."),
+        ClientDeviceLimit => w("This account has reached its client device limit.", "Remove a device first."),
+        ClientDeviceSignIn => w("This device needs a fresh sign-in.", "Sign in again before connecting."),
+        ClientDeviceRevoked => w("This device can no longer connect.", "Sign in again to enrol this device."),
+        ClientHistoryUnavailable => w("The control node cannot record this connection.", "Try again or ask an operator to check the connection journal."),
         ClientPortClosed => w(
             "This port is not open to computers outside the cluster.",
             "Ask an admin of the project to open it in the service's ports.",

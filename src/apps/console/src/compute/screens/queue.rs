@@ -40,6 +40,7 @@ pub struct QueueScreen {
     /// How many requests wait in the installation, for an operator.
     queue: Option<(Entity<Live<EphemeralQueue>>, Subscription)>,
     chosen: Option<Chosen>,
+    showing_limits: bool,
     navigate: Navigate,
     _observing: [Subscription; 2],
 }
@@ -60,6 +61,7 @@ impl QueueScreen {
             choice,
             queue: None,
             chosen: None,
+            showing_limits: false,
             navigate,
         };
         this.follow(cx);
@@ -68,6 +70,13 @@ impl QueueScreen {
 
     pub fn choice(&self) -> &Entity<ProjectChoice> {
         &self.choice
+    }
+
+    pub fn show_limits(&mut self, showing: bool, cx: &mut Context<Self>) {
+        if self.showing_limits != showing {
+            self.showing_limits = showing;
+            cx.notify();
+        }
     }
 
     /// How many requests wait in the installation, once an operator is
@@ -156,7 +165,7 @@ impl QueueScreen {
                 loading: words::QUEUE_LOADING,
                 empty: Vec::new(),
             },
-            move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
+            move |_, _, cx| reload.update(cx, |live, cx| live.try_again(cx)),
             |queue| {
                 kit::paragraphs("waiting", vec![words::waiting(queue.waiting)], cx)
                     .into_any_element()
@@ -177,7 +186,7 @@ impl QueueScreen {
                 loading: words::LOADING,
                 empty: vec![words::EMPTY.into(), words::EMPTY_THEN.into()],
             },
-            move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
+            move |_, _, cx| reload.update(cx, |live, cx| live.try_again(cx)),
             |requests| {
                 let (over, open): (Vec<_>, Vec<_>) =
                     requests.iter().partition(|request| words::is_over(request));
@@ -185,23 +194,19 @@ impl QueueScreen {
                     let cards = requests.into_iter().map(|request| {
                         let navigate = navigate.clone();
                         let to = Route::Ephemeral(organisation, project, request.id);
-                        card(
-                            request,
-                            Rc::new(move |window, cx| navigate(to, window, cx)),
-                            cx,
-                        )
+                        card(request, Rc::new(move |window, cx| navigate(to, window, cx)))
                     });
                     cards.collect::<Vec<_>>()
                 };
                 let earlier = (!over.is_empty()).then(|| {
-                    let cards = kit::cards("earlier-requests", words::EARLIER, cards(over));
+                    let cards = kit::items("earlier-requests", words::EARLIER, cards(over), cx);
                     kit::wide_section("earlier", words::EARLIER, cards, cx)
                 });
                 let open = if open.is_empty() {
                     let nothing = vec![words::NOTHING_NOW.into()];
                     kit::paragraphs("nothing-now", nothing, cx).into_any_element()
                 } else {
-                    kit::cards("requests", words::LIST, cards(open)).into_any_element()
+                    kit::items("requests", words::LIST, cards(open), cx).into_any_element()
                 };
                 div()
                     .flex()
@@ -252,7 +257,7 @@ impl QueueScreen {
                     loading: words::POLICY_LOADING,
                     empty: Vec::new(),
                 },
-                move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
+                move |_, _, cx| reload.update(cx, |live, cx| live.try_again(cx)),
                 |policy| limits(policy, is_project.then_some(requests), cx),
                 cx,
             )
@@ -294,33 +299,28 @@ impl QueueScreen {
 
 /// A request by its image, how large it is, how it does and for how long. One
 /// that is over has no size any more.
-fn card(request: &EphemeralRequest, open: OnSelect, cx: &App) -> AnyElement {
+fn card(request: &EphemeralRequest, open: OnSelect) -> kit::Item {
     let (tone, state) = words::standing(request);
-    let id = |part: &str| ElementId::Name(format!("{part}-{}", request.id).into());
-    let kind = words::kind(&request.spec.kind);
-    let head = kit::card_head(Symbol::Kind(Kind::Vm), request.spec.image.clone(), kind, cx);
-    let sizes = (!words::is_over(request))
-        .then(|| kit::facts(words::sizes(&request.spec.resources), cx).into_any_element());
-    let state = div()
-        .flex()
-        .flex_wrap()
-        .justify_between()
-        .gap_x_3()
-        .gap_y_1()
-        .child(kit::status(id("state"), tone, state, cx).wraps())
-        // Large text needs more than one line for it.
-        .children(words::until(request).map(|until| div().min_w_0().child(kit::quiet(until, cx))));
-    let parts = [head.into_any_element()]
-        .into_iter()
-        .chain(sizes)
-        .chain([state.into_any_element()]);
-    kit::card(
-        id("open"),
-        words::card_name(request),
-        Some(open),
-        parts.collect(),
+    let detail = std::iter::once(words::kind(&request.spec.kind))
+        .chain(
+            (!words::is_over(request))
+                .then(|| words::sizes(&request.spec.resources))
+                .into_iter()
+                .flatten()
+                .map(|(_, size)| size),
+        )
+        .chain(words::until(request))
+        .collect::<Vec<_>>()
+        .join(" · ");
+    kit::Item::new(
+        ElementId::Name(format!("open-{}", request.id).into()),
+        Symbol::Kind(Kind::Vm),
+        request.spec.image.clone(),
+        detail,
     )
-    .into_any_element()
+    .named(words::card_name(request))
+    .state(Some((tone, state)))
+    .open(open)
 }
 
 /// What a policy allows. `waiting` is of a project: how many of its requests
@@ -348,23 +348,25 @@ impl Render for QueueScreen {
         if self.session.read(cx).state().me().is_none() {
             return super::signed_out(&self.session, cx);
         }
-        let installation = self.installation(cx);
+        let installation = (!self.showing_limits)
+            .then(|| self.installation(cx))
+            .flatten();
         let chosen = self.chosen.take();
         let project = chosen.as_ref().map(|chosen| {
-            let list = self.list(chosen, cx);
-            let policies = self.policies(chosen, window, cx);
-            (list, policies)
+            if self.showing_limits {
+                self.policies(chosen, window, cx)
+            } else {
+                self.list(chosen, cx)
+            }
         });
         self.chosen = chosen;
-        let mut content = div()
+        div()
             .flex()
             .flex_col()
             .gap_6()
             .children(installation)
-            .children(ProjectChoice::instead(&self.choice, cx));
-        if let Some((list, policies)) = project {
-            content = content.child(list).child(policies);
-        }
-        content.into_any_element()
+            .children(ProjectChoice::instead(&self.choice, cx))
+            .children(project)
+            .into_any_element()
     }
 }

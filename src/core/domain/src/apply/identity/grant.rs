@@ -253,11 +253,14 @@ pub(in crate::apply) fn authorize<'r>(
                                 | Collection::Models
                                 | Collection::EphemeralWaiting
                                 | Collection::EphemeralHoldDeadline
+                                | Collection::EphemeralNoticeDeadline
                                 | Collection::EphemeralTerminal
                                 | Collection::EphemeralRank { .. }
                                 | Collection::EphemeralShapes { .. }
                                 | Collection::EphemeralShapeQueue { .. }
-                                | Collection::EphemeralPriority { .. } => false,
+                                | Collection::EphemeralPriority { .. }
+                                | Collection::ActiveStackReleases
+                                | Collection::ProjectStackReleases { .. } => false,
                             },
                             _ => false,
                         };

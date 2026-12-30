@@ -1,10 +1,11 @@
-use crate::apply::container::{moves, readiness};
+use crate::apply::container::{change, moves, readiness, rollout};
 use crate::apply::mutation::PlacementHolds;
 use crate::apply::network::Gate;
 use crate::apply::permanent::TenantQuota;
 use crate::apply::*;
 use canaveral_domain_container::{
-    eligible, eligible_as, serves, serves_as, EXECUTOR_VOLUMES_FEATURE, MAX_SERVICE_REPLICAS,
+    eligible, eligible_as, serves, serves_as, EXECUTOR_VOLUMES_FEATURE, HOST_EXECUTION_SLOTS,
+    MAX_SERVICE_REPLICAS,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -208,20 +209,55 @@ fn choose(
     value: &PermanentResource,
     time: PlacementTime,
     secret_files: bool,
+    service_steps: bool,
 ) -> Decision<PlacementDecision> {
     if !moves::wanted(reader, object, value, replica)? {
         return Ok(PlacementDecision::blocked(ErrorCode::PermanentBusy));
     }
-    place(
+    let active = moves::moves(reader, object)?;
+    let rollout = rollout::rollout(reader, object)?;
+    if let Some(trial) = rollout.home_trial {
+        if trial.replica == replica && trial.phase == HomeTrialPhase::Withdrawing {
+            return Ok(PlacementDecision::blocked(ErrorCode::PermanentBusy));
+        }
+        // The retiring cover promised its room to this trial. Other homes
+        // can claim room again after the trial's home has a reservation.
+        if replica != trial.replica
+            && replica < value.spec.replica_count()
+            && value_reservation(reader, permanent_assignment(object, trial.replica))?.is_none()
+        {
+            return Ok(PlacementDecision::blocked(ErrorCode::PermanentBusy));
+        }
+    }
+    for (&slot, copy) in &active.standins {
+        if copy.yielded
+            == Some(YieldedCopy {
+                replica,
+                generation: value.generation,
+            })
+            && !moves::over(value, &rollout, copy)
+            && value_reservation(reader, permanent_assignment(object, slot))?.is_none()
+        {
+            return Ok(PlacementDecision::blocked(ErrorCode::PermanentBusy));
+        }
+    }
+    let gate = Gate::Controller { controller, time };
+    Ok(place(
         reader,
         holds,
-        controller,
         object,
         replica,
         value,
-        time,
+        gate,
         secret_files,
-    )
+        service_steps,
+    )?
+    .decision)
+}
+
+struct PlacementSelection {
+    decision: PlacementDecision,
+    waiting: Option<PlacementBlockReason>,
 }
 
 /// Places the slot `replica`, whether or not the service wants it yet.
@@ -229,15 +265,43 @@ fn choose(
 fn place(
     reader: &impl Reader,
     holds: &impl PlacementHolds,
-    controller: NodeActor,
     object: Object,
     replica: u16,
     value: &PermanentResource,
-    time: PlacementTime,
+    gate: Gate,
     secret_files: bool,
-) -> Decision<PlacementDecision> {
-    let blocked = PlacementDecision::blocked;
-    let value = &*permanent::slot_resource(reader, object, value, replica)?;
+    prefer_homes: bool,
+) -> Decision<PlacementSelection> {
+    let settings = permanent::slot_resource(reader, object, value, replica)?;
+    place_with_settings(
+        reader,
+        holds,
+        object,
+        replica,
+        value,
+        &settings,
+        gate,
+        secret_files,
+        prefer_homes,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn place_with_settings(
+    reader: &impl Reader,
+    holds: &impl PlacementHolds,
+    object: Object,
+    replica: u16,
+    service: &PermanentResource,
+    value: &PermanentResource,
+    gate: Gate,
+    secret_files: bool,
+    prefer_homes: bool,
+) -> Decision<PlacementSelection> {
+    let blocked = |reason| PlacementSelection {
+        decision: PlacementDecision::blocked(reason),
+        waiting: None,
+    };
     if value.state != PermanentState::Desired
         || permanent::protection(reader, object)? != PermanentProtection::Local
         || permanent::restart_blocked(reader, object, replica, value.generation)?
@@ -253,11 +317,18 @@ fn place(
     if let Some(reason) = volume_block {
         return Ok(blocked(reason));
     }
-    let held = replicas_by_node(reader, object, value, replica)?;
+    let held = replicas_by_node(reader, object, service, replica, prefer_homes)?;
+    let spread_wait = prefer_homes
+        && replica < service.spec.replica_count()
+        && rollout::rollout(reader, object)?
+            .spread_until
+            .get(&replica)
+            .is_some_and(|&until| clock < until);
+    let rank = |node| held.get(&node).copied().unwrap_or_default();
     let mut candidates = Vec::new();
+    let mut waiting = None;
     for node in nodes(reader)? {
-        let gate = Gate::Controller { controller, time };
-        if let HostVerdict::Candidate(explanation) = host_verdict(
+        match host_verdict(
             reader,
             holds,
             &node,
@@ -268,10 +339,108 @@ fn place(
             gate,
             secret_files,
         )? {
-            candidates.push((explanation, held.get(&node.id).copied().unwrap_or(0)));
+            HostVerdict::Candidate(explanation) => candidates.push((explanation, rank(node.id))),
+            HostVerdict::Refused(reason)
+                if spread_wait
+                    && transient_placement_refusal(reason)
+                    && network::placement_contact_recent(reader, &node, clock)? =>
+            {
+                if let Ok(request) = check_host_request(
+                    reader,
+                    holds,
+                    &node,
+                    value,
+                    assignment,
+                    required,
+                    clock,
+                    gate,
+                    secret_files,
+                    true,
+                )? {
+                    if matches!(
+                        explain_host_room(reader, &node, &request, object, assignment)?,
+                        HostVerdict::Candidate(NodePlacementExplanation {
+                            decision: PlacementDecision::Place { .. },
+                            ..
+                        })
+                    ) {
+                        let candidate = (rank(node.id), reason);
+                        waiting =
+                            Some(waiting.map_or(candidate, |old| std::cmp::min(old, candidate)));
+                    }
+                }
+            }
+            _ => {}
         }
     }
-    Ok(crate::cluster::summarize_spread(candidates.into_iter()))
+    // A confirmed refusal applies to this generation on this host. Prefer
+    // another host that can actually take the copy, keeping the old one as
+    // an option when a volume or available capacity requires it.
+    if reader.executor_slots() && value.spec.kind() == PermanentKind::Service {
+        if let Some(refused) = super::progress(&OwnerView::reader(reader), object, replica)?
+            .filter(|progress| {
+                progress.work.generation() == value.generation
+                    && matches!(progress.result, RemoteResult::Refused { .. })
+            })
+            .map(|progress| progress.work.node())
+        {
+            let order = |id| (rank(id), id);
+            let refused_order = order(refused.node_id);
+            let retry = candidates
+                .iter()
+                .filter(|(candidate, _)| {
+                    candidate.node != refused
+                        && matches!(candidate.decision, PlacementDecision::Place { .. })
+                })
+                .map(|(candidate, _)| candidate.node)
+                .min_by_key(|node| {
+                    let candidate = order(node.node_id);
+                    (candidate <= refused_order, candidate)
+                });
+            if let Some(retry) = retry {
+                candidates.retain(|(candidate, _)| candidate.node == retry);
+                waiting = None;
+            }
+        }
+    }
+    let best_homes = candidates
+        .iter()
+        .filter(|(candidate, _)| matches!(candidate.decision, PlacementDecision::Place { .. }))
+        .map(|(_, (homes, _))| *homes)
+        .min();
+    if let Some(((homes, _), reason)) = waiting {
+        if best_homes.is_none_or(|best| homes < best) {
+            let code = match reason {
+                PlacementBlockReason::ProjectNetworkCleanupPending => {
+                    ErrorCode::ProjectNetworkCleanupPending
+                }
+                _ => ErrorCode::NoEligibleNode,
+            };
+            return Ok(PlacementSelection {
+                decision: PlacementDecision::blocked(code),
+                waiting: Some(reason),
+            });
+        }
+    }
+    let decision = crate::cluster::summarize_spread(candidates.into_iter().filter_map(
+        |(candidate, (homes, temporary))| {
+            (!matches!(candidate.decision, PlacementDecision::Place { .. })
+                || best_homes == Some(homes))
+            .then_some((candidate, temporary))
+        },
+    ));
+    Ok(PlacementSelection {
+        decision,
+        waiting: None,
+    })
+}
+
+fn transient_placement_refusal(reason: PlacementBlockReason) -> bool {
+    matches!(
+        reason,
+        PlacementBlockReason::MeshAdmissionMissing
+            | PlacementBlockReason::ProjectNetworkCleanupPending
+    )
 }
 
 pub(in crate::apply) fn architectures(
@@ -350,14 +519,100 @@ pub(in crate::apply) fn host_verdict(
         Ok(request) => request,
         Err(refusal) => return Ok(refusal),
     };
-    let ledger = mutation::cluster_view::ledger(&OwnerView::reader(reader), node.id)?;
-    Ok(HostVerdict::Candidate(crate::cluster::explain_node(
+    explain_host_room(
+        reader,
+        node,
         &request,
+        permanent::resource_object(value),
+        assignment,
+    )
+}
+
+fn explain_host_room(
+    reader: &impl Reader,
+    node: &Node,
+    request: &PlacementRequest,
+    object: Object,
+    assignment: Uuid,
+) -> Decision<HostVerdict> {
+    let ledger = mutation::cluster_view::ledger(&OwnerView::reader(reader), node.id)?;
+    if !has_executor_slot(reader, &ledger, request, Some(object), assignment)? {
+        return Ok(HostVerdict::Refused(PlacementBlockReason::ExecutorCapacity));
+    }
+    Ok(HostVerdict::Candidate(crate::cluster::explain_node(
+        request,
         PlacementNode {
             node,
             ledger: &ledger,
         },
     )))
+}
+
+/// Count reservations from commitment through confirmed teardown. The same
+/// ledger includes stand-ins and copies still running under their old permit.
+pub(in crate::apply) fn has_executor_slot(
+    reader: &impl Reader,
+    ledger: &CapacityLedger,
+    request: &PlacementRequest,
+    object: Option<Object>,
+    assignment: Uuid,
+) -> StorageResult<bool> {
+    if ledger.reservations.contains_key(&assignment)
+        || !needs_executor_slot(reader, request, object)?
+    {
+        return Ok(true);
+    }
+    let mut occupied = 0;
+    for reservation in ledger.reservations.values() {
+        if reservation_uses_executor(reader, reservation)? {
+            occupied += 1;
+            if occupied == HOST_EXECUTION_SLOTS {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
+pub(in crate::apply) fn needs_executor_slot(
+    reader: &impl Reader,
+    request: &PlacementRequest,
+    object: Option<Object>,
+) -> StorageResult<bool> {
+    Ok(reader.executor_slots()
+        && request.bucket == Bucket::Permanent
+        && request.workload_kind == WorkloadKind::General
+        && uses_executor(request.role, object, reader)?)
+}
+
+pub(in crate::apply) fn reservation_uses_executor(
+    reader: &impl Reader,
+    reservation: &ReservationRequest,
+) -> StorageResult<bool> {
+    if reservation.bucket != Bucket::Permanent || reservation.workload_kind != WorkloadKind::General
+    {
+        return Ok(false);
+    }
+    let object = if reservation.role == HostRole::Vm {
+        value_reservation(reader, reservation.workload_id)?.map(|slot| slot.object)
+    } else {
+        None
+    };
+    uses_executor(reservation.role, object, reader)
+}
+
+fn uses_executor(
+    role: HostRole,
+    object: Option<Object>,
+    reader: &impl Reader,
+) -> StorageResult<bool> {
+    match (role, object) {
+        (HostRole::Container, _) => Ok(true),
+        (HostRole::Vm, Some(object)) => {
+            Ok(permanent::protection(reader, object)? == PermanentProtection::Local)
+        }
+        _ => Ok(false),
+    }
 }
 
 /// Every check of [`host_verdict`] apart from the host's room: what the
@@ -373,6 +628,33 @@ pub(in crate::apply) fn host_request(
     clock: u64,
     gate: Gate,
     secret_files: bool,
+) -> Decision<Result<PlacementRequest, HostVerdict>> {
+    check_host_request(
+        reader,
+        holds,
+        node,
+        value,
+        assignment,
+        required,
+        clock,
+        gate,
+        secret_files,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn check_host_request(
+    reader: &impl Reader,
+    holds: &impl PlacementHolds,
+    node: &Node,
+    value: &PermanentResource,
+    assignment: Uuid,
+    required: Option<NodeActor>,
+    clock: u64,
+    gate: Gate,
+    secret_files: bool,
+    allow_transient: bool,
 ) -> Decision<Result<PlacementRequest, HostVerdict>> {
     use PlacementBlockReason::*;
     let cluster = &node.cluster;
@@ -394,7 +676,7 @@ pub(in crate::apply) fn host_request(
         node_id: node.id,
         incarnation: cluster.incarnation,
     };
-    let refusal = if node.inventory.platform != HostPlatform::Linux {
+    let refusal = if !node.provides(Ability::Assignments) {
         Some(PlatformUnsupported)
     } else if !has_role {
         Some(RoleMissing)
@@ -412,7 +694,7 @@ pub(in crate::apply) fn host_request(
         Some(VolumeHostMismatch)
     } else if !supported(node, &value.spec, secret_files) {
         Some(HostOutdated)
-    } else if !network::mesh_admitted(reader, node, clock, gate)? {
+    } else if !allow_transient && !network::mesh_admitted(reader, node, clock, gate)? {
         Some(MeshAdmissionMissing)
     } else if !internet_ready(node, &value.spec) {
         Some(InternetAccessUnavailable)
@@ -426,7 +708,9 @@ pub(in crate::apply) fn host_request(
         return Ok(Err(HostVerdict::Refused(reason)));
     }
     if let Some(reason) = project_network::refusal(reader, value.project, actor, assignment)? {
-        return Ok(Err(HostVerdict::Refused(reason)));
+        if !allow_transient || !transient_placement_refusal(reason) {
+            return Ok(Err(HostVerdict::Refused(reason)));
+        }
     }
     let request = value
         .spec
@@ -465,6 +749,208 @@ pub(in crate::apply) fn fits_on(
     ))
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(in crate::apply) enum ReleaseRoom {
+    Available,
+    Unavailable,
+    ExecutorCapacity,
+    Unknown,
+}
+
+impl ReleaseRoom {
+    pub(in crate::apply) fn unavailable(self) -> bool {
+        matches!(self, Self::Unavailable | Self::ExecutorCapacity)
+    }
+}
+
+/// Check room for a stack update, counting returned reservations for a stop-first change.
+pub(in crate::apply) fn release_room(
+    reader: &impl Reader,
+    object: Object,
+    earlier: Option<&PermanentResource>,
+    spec: &PermanentSpec,
+    stopped_writers: &[Object],
+) -> Decision<ReleaseRoom> {
+    if spec.stopped() {
+        return Ok(ReleaseRoom::Available);
+    }
+    let Some(earlier) = earlier else {
+        let project = object.collection.project().ok_or(StoreError::Corrupt)?;
+        let candidate =
+            permanent::new_permanent(object, project, spec.clone(), PermanentManager::Direct);
+        return release_copies_fit(reader, &candidate, stopped_writers);
+    };
+    if earlier.spec.stopped() || permanent::release_requires_stop(&earlier.spec, spec) {
+        let mut candidate = earlier.clone();
+        candidate.spec = spec.clone();
+        let mut returning = stopped_writers.to_vec();
+        returning.push(object);
+        return release_copies_fit(reader, &candidate, &returning);
+    }
+    if earlier.spec.replica_count() < 2
+        || spec.replica_count() < 2
+        || !earlier.spec.volume_ids().is_empty()
+        || !spec.volume_ids().is_empty()
+        || permanent::same_copies(&earlier.spec, spec)
+    {
+        return Ok(ReleaseRoom::Available);
+    }
+    let mut candidate = earlier.clone();
+    candidate.spec = spec.clone();
+    let Some(slot) = moves::free_slot(reader, object, earlier)? else {
+        return Ok(ReleaseRoom::Unavailable);
+    };
+    if !permanent::quota_allows_one_more(reader, &environment::Quota, &candidate)? {
+        return Ok(ReleaseRoom::Unavailable);
+    }
+    let selection = place_with_settings(
+        reader,
+        &environment::Holds,
+        object,
+        slot,
+        earlier,
+        &candidate,
+        Gate::Committed,
+        true,
+        true,
+    )?;
+    if matches!(selection.decision, PlacementDecision::Place { .. }) || selection.waiting.is_some()
+    {
+        return Ok(ReleaseRoom::Available);
+    }
+    Ok(
+        if nodes(reader)?
+            .iter()
+            .any(|node| reports_release_room(node, &candidate))
+        {
+            ReleaseRoom::Unavailable
+        } else {
+            ReleaseRoom::Unknown
+        },
+    )
+}
+
+fn reports_release_room(node: &Node, value: &PermanentResource) -> bool {
+    node.provides(Ability::Assignments)
+        && node.inventory.reported_at > 0
+        && node.inventory.logical_cpus > 0
+        && node.inventory.memory_bytes > 0
+        && node.cluster.state == NodeState::Active
+        && node.cluster.roles.host.contains(&HostRole::Container)
+        && node.cluster.identity.enrolment_public_key.is_some()
+        && node.cluster.tenancy
+            == (NodeTenancy::Dedicated {
+                organisation_id: value.project.organisation_id,
+            })
+}
+
+pub(in crate::apply) fn transfer_room(
+    reader: &impl Reader,
+    object: Object,
+    spec: &PermanentSpec,
+    stopped_writers: &[Object],
+) -> Decision<ReleaseRoom> {
+    let project = object.collection.project().ok_or(StoreError::Corrupt)?;
+    let candidate =
+        permanent::new_permanent(object, project, spec.clone(), PermanentManager::Direct);
+    release_copies_fit(reader, &candidate, stopped_writers)
+}
+
+/// Simulate all desired slots together on private ledgers. A stop-first
+/// change returns the old reservations, and each simulated copy takes room
+/// that the next copy cannot count again.
+fn release_copies_fit(
+    reader: &impl Reader,
+    value: &PermanentResource,
+    stopped_writers: &[Object],
+) -> Decision<ReleaseRoom> {
+    let object = permanent::resource_object(value);
+    let clock = maintenance::clock(reader)?.at;
+    let view = OwnerView::reader(reader);
+    let nodes = nodes(reader)?;
+    if !nodes.iter().any(|node| reports_release_room(node, value)) {
+        return Ok(ReleaseRoom::Unknown);
+    }
+    let mut returned = BTreeSet::new();
+    for &writer in stopped_writers {
+        if let Some(Resource::Permanent(earlier)) = object_resource(reader, writer)? {
+            let slots = 0..permanent::replica_span(reader, writer, &earlier)?;
+            returned.extend(
+                slots
+                    .chain(moves::standin_slots(reader, writer)?)
+                    .map(|slot| permanent_assignment(writer, slot)),
+            );
+        }
+    }
+    let mut ledgers = nodes
+        .into_iter()
+        .map(|node| {
+            let mut ledger = mutation::cluster_view::ledger(&view, node.id)?;
+            ledger
+                .reservations
+                .retain(|assignment, _| !returned.contains(assignment));
+            Ok((node, ledger))
+        })
+        .collect::<StorageResult<Vec<_>>>()?;
+    for replica in 0..value.spec.replica_count() {
+        let volumes = storage::requirements_after_stopping(
+            reader,
+            object,
+            value.project,
+            &value.spec.volume_ids(),
+            replica,
+            stopped_writers,
+        )?;
+        if matches!(volumes.access, VolumeAccess::Blocked(_)) {
+            return Ok(ReleaseRoom::Unavailable);
+        }
+        let assignment = permanent_assignment(object, replica);
+        let mut placed = false;
+        let mut executor_full = false;
+        for (node, ledger) in &mut ledgers {
+            let Ok(request) = host_request(
+                reader,
+                &environment::Holds,
+                node,
+                value,
+                assignment,
+                volumes.node,
+                clock,
+                Gate::Committed,
+                true,
+            )?
+            else {
+                continue;
+            };
+            let facts = AssignmentFacts {
+                slot: Ok(()),
+                hold: Ok(()),
+                reserved: ledger.reservations.contains_key(&assignment),
+            };
+            if let Ok(reservation) =
+                crate::cluster::admit_assignment(node, ledger, assignment, &request, &facts)
+            {
+                if !has_executor_slot(reader, ledger, &request, Some(object), assignment)? {
+                    executor_full = true;
+                    continue;
+                }
+                if ledger.reserve(node, ledger.revision, reservation).is_ok() {
+                    placed = true;
+                    break;
+                }
+            }
+        }
+        if !placed {
+            return Ok(if executor_full {
+                ReleaseRoom::ExecutorCapacity
+            } else {
+                ReleaseRoom::Unavailable
+            });
+        }
+    }
+    Ok(ReleaseRoom::Available)
+}
+
 /// Scheduler refusals left once every host check has passed.
 fn allocation_refusal(code: ErrorCode) -> PlacementBlockReason {
     match code {
@@ -499,8 +985,9 @@ pub(in crate::apply) fn replica_steps(
     let clock = maintenance::clock(reader)?.at;
     let nodes = nodes(reader)?;
     let mut steps = Vec::new();
-    for replica in 0..value.spec.replica_count() {
-        let value = &*permanent::slot_resource(reader, object, value, replica)?;
+    let service = value;
+    for replica in 0..service.spec.replica_count() {
+        let value = &*permanent::slot_resource(reader, object, service, replica)?;
         let images_pinned = launch_images(reader, object, &value.spec, value.generation)?.is_some();
         let service_block = if !source_allowed {
             Some(PlacementBlockReason::ImageSourceNotAllowed)
@@ -523,7 +1010,9 @@ pub(in crate::apply) fn replica_steps(
             None => match service_block {
                 Some(reason) => RemotePlacementStep::Blocked { reason },
                 None if !images_pinned => RemotePlacementStep::Pending,
-                None => host_step(reader, holds, object, replica, value, &nodes, clock)?,
+                None => host_step(
+                    reader, holds, object, replica, service, value, &nodes, clock,
+                )?,
             },
         };
         steps.push(ReplicaSteps {
@@ -577,15 +1066,38 @@ pub(in crate::apply) fn ready(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn host_step(
     reader: &impl Reader,
     holds: &impl PlacementHolds,
     object: Object,
     replica: u16,
+    service: &PermanentResource,
     value: &PermanentResource,
     nodes: &[Node],
     clock: u64,
 ) -> Decision<RemotePlacementStep> {
+    if rollout::rollout(reader, object)?
+        .spread_until
+        .get(&replica)
+        .is_some_and(|&until| clock < until)
+    {
+        if let Some(reason) = place_with_settings(
+            reader,
+            holds,
+            object,
+            replica,
+            service,
+            value,
+            Gate::Committed,
+            true,
+            true,
+        )?
+        .waiting
+        {
+            return Ok(RemotePlacementStep::Blocked { reason });
+        }
+    }
     let VolumesPlacement { required, blocked } = volume_target(reader, value, replica)?;
     if blocked.is_some() {
         return Ok(RemotePlacementStep::Blocked {
@@ -619,7 +1131,8 @@ fn host_step(
                     | ProjectHostAddressesExhausted
                     | HostProjectNetworkLimit
                     | ProjectNetworkCleanupPending
-                    | CapacityHeld => fits_when_empty(value, node)?,
+                    | CapacityHeld
+                    | ExecutorCapacity => fits_when_empty(value, node)?,
                     // Only the host that holds the volumes counts, so its
                     // own reason is shown over every other host's mismatch.
                     VolumeHostMismatch => false,
@@ -681,6 +1194,7 @@ pub(in crate::apply) fn project_status(
 ) -> Decision<()> {
     permanent::strip_retired_conditions(value);
     super::readiness::project_silence(reader, object, value)?;
+    rollout::project_kept(reader, object, value)?;
     project_expected_holds(reader, object, value)?;
     value.replica_steps = replica_steps(reader, quota, holds, object, value)?;
     project_volume_wait(reader, object, value)?;
@@ -688,6 +1202,7 @@ pub(in crate::apply) fn project_status(
         value.replica_steps = other_vm_steps(reader, object, value)?;
     }
     project_stopping(reader, object, value)?;
+    project_change(reader, quota, holds, object, value)?;
     if let Some((replica, reason)) =
         value
             .replica_steps
@@ -734,9 +1249,12 @@ pub(in crate::apply) fn project_expected_holds(
     let mut waiting: BTreeMap<usize, BTreeSet<(u16, &str)>> = BTreeMap::new();
     let mut expected = BTreeSet::new();
     for (work, launching) in permanent::held_remote_starts(reader, object)? {
+        let slot = permanent::slot_resource(reader, object, value, work.replica)?;
+        let movement = moves::slot(reader, object, value, work.replica)?;
         let leaving = value.state == PermanentState::Deleting
-            || work.generation() != value.generation
-            || work.replica >= value.spec.replica_count();
+            || work.generation() != slot.generation
+            || movement.withdrawn
+            || (!movement.standin && work.replica >= value.spec.replica_count());
         let (what, carriers) = match (leaving, launching) {
             (true, _) => (
                 "end",
@@ -889,6 +1407,109 @@ fn project_stopping(
     Ok(())
 }
 
+/// Say how far a change of the settings is, and whether it waits for a new
+/// copy. When new copies never become healthy, it stays at that.
+fn project_change(
+    reader: &impl Reader,
+    quota: &impl TenantQuota,
+    holds: &impl PlacementHolds,
+    object: Object,
+    value: &mut PermanentResource,
+) -> Decision<()> {
+    if value.state != PermanentState::Desired || value.spec.stopped() {
+        return Ok(());
+    }
+    let rollout = rollout::rollout(reader, object)?;
+    let moves = moves::moves(reader, object)?;
+    let extra = moves
+        .standins
+        .iter()
+        .find(|(_, copy)| {
+            copy.reason == MoveReason::Change
+                && copy.replaces.is_none()
+                && !moves::over(value, &rollout, copy)
+        })
+        .map(|(&slot, _)| slot);
+    let count = value.spec.replica_count();
+    let mut new = Vec::new();
+    for slot in 0..count {
+        if !rollout::outdated(reader, object, value, &rollout, slot)? {
+            new.push(slot);
+        }
+    }
+    let changed = new.len();
+    if changed == usize::from(count) && extra.is_none() {
+        return Ok(());
+    }
+    let clock = maintenance::clock(reader)?.at;
+    let can_plan = ready(reader, quota, object, value)?;
+    let mut waiting = false;
+    let mut waiting_for_room = false;
+    let mut waiting_for_spread = None;
+    for slot in new.into_iter().chain(extra) {
+        let missing = readiness::ready(reader, object, slot, clock)?.is_none();
+        waiting |= missing;
+        if missing
+            && can_plan
+            && slot < count
+            && value_reservation(reader, permanent_assignment(object, slot))?.is_none()
+        {
+            let placement = place(
+                reader,
+                holds,
+                object,
+                slot,
+                value,
+                Gate::Committed,
+                true,
+                true,
+            )?;
+            waiting_for_spread = waiting_for_spread.or(placement.waiting);
+            waiting_for_room |= placement.waiting.is_none()
+                && !matches!(placement.decision, PlacementDecision::Place { .. });
+        }
+    }
+    let current_extra =
+        extra.is_some_and(|slot| moves.standins[&slot].generation == value.generation);
+    if !waiting && changed < usize::from(count) && !current_extra && can_plan {
+        let room = match moves::free_slot(reader, object, value)? {
+            Some(slot) if permanent::quota_allows_one_more(reader, quota, value)? => {
+                matches!(
+                    place(
+                        reader,
+                        holds,
+                        object,
+                        slot,
+                        value,
+                        Gate::Committed,
+                        true,
+                        true
+                    )?
+                    .decision,
+                    PlacementDecision::Place { .. }
+                )
+            }
+            _ => false,
+        };
+        waiting_for_room |= !room;
+    }
+    let mut condition = PermanentConditionType::Changing.condition();
+    let mut message = format!("{changed} of {count} copies have the new settings.");
+    if waiting_for_room {
+        condition.reason = "waiting_for_room".into();
+        message.push_str(" Waiting for room for one more copy so the earlier copies can stay.");
+    } else if let Some(reason) = waiting_for_spread {
+        condition.reason = reason.reason().into();
+        message.push_str(" Waiting briefly for a host with fewer copies.");
+    } else if waiting {
+        condition.reason = "waiting_for_new_copy".into();
+        message.push_str(" No other copy stops until the newest one is healthy.");
+    }
+    condition.message = Some(message);
+    value.conditions.push(condition);
+    Ok(())
+}
+
 /// Derive contact from the volume host's reservation. An edit can leave
 /// the new generation pending while the previous writer still has to stop.
 fn project_volume_wait(
@@ -901,7 +1522,10 @@ fn project_volume_wait(
         return Ok(());
     };
     let replica = step.replica;
-    let volumes = value.spec.volume_ids();
+    let slot = permanent::slot_resource(reader, object, value, replica)?;
+    let generation = slot.generation;
+    let volumes = slot.spec.volume_ids();
+    drop(slot);
     if volumes.is_empty() && step.remote_placement != RemotePlacementStep::Pending {
         return Ok(());
     }
@@ -909,7 +1533,7 @@ fn project_volume_wait(
         return Ok(());
     };
     let permit = permanent::report_permit(reader, object, replica)?;
-    if held.generation != value.generation {
+    if held.generation != generation {
         // The edit may also change the volumes. Attribute this wait only to
         // an outstanding writer or a volume still pinned to the same host.
         let writer = match permit {
@@ -948,7 +1572,7 @@ fn project_volume_wait(
         replica,
         permit,
     };
-    if permit.generation != value.generation
+    if permit.generation != generation
         || permit.node != held.node
         || !storage::has_grants(reader, permit)?
         || storage::consumer_stopped(reader, work)?
@@ -1001,14 +1625,17 @@ fn set_volume_wait(value: &mut PermanentResource, replica: u16, wait: Option<&st
 /// copy moves without one. After an error it stays: elsewhere it may fail too.
 /// A service with volumes stays with them: it stops once no service that can
 /// move is left on the host, and comes back when the host does.
+#[allow(clippy::too_many_arguments)]
 fn due_move(
     reader: &impl Reader,
+    quota: &impl TenantQuota,
     holds: &impl PlacementHolds,
     controller: NodeActor,
     object: Object,
     value: &PermanentResource,
     time: PlacementTime,
     secret_files: bool,
+    service_steps: bool,
 ) -> Decision<Option<ServiceMove>> {
     if value.state != PermanentState::Desired
         || permanent::protection(reader, object)? != PermanentProtection::Local
@@ -1017,29 +1644,52 @@ fn due_move(
     }
     let clock = maintenance::clock(reader)?.at;
     let moves = moves::moves(reader, object)?;
-    let fits = |slot| -> Decision<bool> {
+    let rollout = rollout::rollout(reader, object)?;
+    let generation = |slot: u16| match moves.standins.get(&slot) {
+        Some(copy) => copy.generation,
+        None => rollout.kept.get(&slot).copied().unwrap_or(value.generation),
+    };
+    let proven = |slot| rollout.proven(generation(slot), value.generation);
+    let gate = Gate::Controller { controller, time };
+    let fits_under = |slot, gate| -> Decision<bool> {
         Ok(matches!(
             place(
                 reader,
                 holds,
-                controller,
                 object,
                 slot,
                 value,
-                time,
-                secret_files
-            )?,
+                gate,
+                secret_files,
+                service_steps
+            )?
+            .decision,
             PlacementDecision::Place { .. }
         ))
     };
+    let fits = |slot| fits_under(slot, gate);
+    let serving_copy = |slot| -> Decision<Option<readiness::ReadyReplica>> {
+        Ok(readiness::ready(reader, object, slot, clock)?.filter(|copy| copy.host_eligible))
+    };
+    let proves = |slot, watch: &mut Option<u16>| -> Decision<bool> {
+        let Some(copy) = serving_copy(slot)? else {
+            return Ok(false);
+        };
+        match rollout::proof(reader, value, &rollout, copy.work, clock)? {
+            rollout::Proof::Given if !service_steps || proven(slot) => Ok(true),
+            rollout::Proof::Running => Ok(false),
+            rollout::Proof::Given | rollout::Proof::Unseen(_) => {
+                watch.get_or_insert(slot);
+                Ok(false)
+            }
+        }
+    };
     // The copy in `slot` serves from a host that is not draining.
     let settled = |slot| -> Decision<bool> {
-        Ok(
-            match readiness::ready(reader, object, slot, clock)?.filter(|copy| copy.host_eligible) {
-                Some(copy) => !moves::draining(reader, copy.work.node())?,
-                None => false,
-            },
-        )
+        Ok(match serving_copy(slot)? {
+            Some(copy) => !moves::draining(reader, copy.work.node())?,
+            None => false,
+        })
     };
     // The committed report, which stays when a restart of control only makes
     // the readiness look old.
@@ -1047,35 +1697,763 @@ fn due_move(
         value
             .observed
             .iter()
-            .find(|report| report.replica == slot && report.generation == value.generation)
+            .find(|report| report.replica == slot && report.generation == generation(slot))
             .map(|report| report.state)
     };
     // The restart policy starts nothing more in this slot.
-    let ended = |slot| permanent::restart_suppressed(reader, object, slot, value.generation);
+    let ended = |slot| permanent::restart_suppressed(reader, object, slot, generation(slot));
     let finished = |slot| -> Decision<bool> {
         Ok(ended(slot)?
             && super::progress(&OwnerView::reader(reader), object, slot)?.is_some_and(|last| {
-                last.work.generation() == value.generation
+                last.work.generation() == generation(slot)
                     && matches!(last.result, RemoteResult::Exited { exit_status: 0, .. })
             }))
     };
-    // Every other copy that did not finish is ready, and none was told to
-    // leave.
-    let others_stay = |replica| -> Decision<bool> {
-        for slot in (0..value.spec.replica_count()).filter(|slot| *slot != replica) {
-            if finished(slot)? {
-                continue;
+    // When giving up a healthy copy, every other copy must keep serving.
+    // A copy in a crash loop can report Ready between exits.
+    let others_stay =
+        |replica, retiring: Option<u16>, proof: bool, watch: &mut Option<u16>| -> Decision<bool> {
+            let mut available = |slot| -> Decision<bool> {
+                if proof {
+                    proves(slot, watch)
+                } else {
+                    Ok(serving_copy(slot)?.is_some())
+                }
+            };
+            for slot in (0..value.spec.replica_count()).filter(|slot| Some(*slot) != replica) {
+                if finished(slot)? {
+                    continue;
+                }
+                let ready = if service_steps {
+                    available(slot)?
+                } else {
+                    reported(slot) == Some(ReplicaState::Ready)
+                };
+                if ready && !moves::slot(reader, object, value, slot)?.withdrawn {
+                    continue;
+                }
+                let mut covered = false;
+                if service_steps {
+                    for (&extra, cover) in &moves.standins {
+                        if Some(extra) != retiring
+                            && cover.home == slot
+                            && !moves::over(value, &rollout, cover)
+                            && available(extra)?
+                        {
+                            covered = true;
+                            break;
+                        }
+                    }
+                }
+                if !covered {
+                    return Ok(false);
+                }
             }
-            if reported(slot) != Some(ReplicaState::Ready)
-                || moves::slot(reader, object, value, slot)?.withdrawn
+            Ok(true)
+        };
+    let reservation = |slot| value_reservation(reader, permanent_assignment(object, slot));
+    let keeps_failing = |slot| -> Decision<bool> {
+        let Some(held) = reservation(slot)? else {
+            return Ok(false);
+        };
+        let generation = generation(slot);
+        let Some(entry) =
+            super::progress(&OwnerView::reader(reader), object, slot)?.filter(|entry| {
+                entry.work.generation() == generation && entry.work.node() == held.node
+            })
+        else {
+            return Ok(false);
+        };
+        let node = match mutation::cluster_view::node_at(reader, held.node) {
+            Ok(node) => node,
+            Err(Failure::Rejected(_)) => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        if !network::mesh_admitted(reader, &node, clock, Gate::Committed)? {
+            return Ok(false);
+        }
+        Ok(match entry.result {
+            RemoteResult::Accepted
+            | RemoteResult::Exited {
+                exit_status: 1.., ..
+            } => rollout::keeps_failing(&rollout, slot, generation, held.node),
+            RemoteResult::Started | RemoteResult::Probe { .. }
+                if permanent::report_permit(reader, object, slot)? == Some(entry.work.permit) =>
             {
-                return Ok(false);
+                super::readiness::health(reader, entry.work.permit)?.rollout_failing(clock)
+            }
+            _ => false,
+        })
+    };
+    let can_replace_unready = |slot| -> Decision<bool> {
+        if proven(slot) {
+            return Ok(false);
+        }
+        let generation = generation(slot);
+        let progress = super::progress(&OwnerView::reader(reader), object, slot)?
+            .filter(|entry| entry.work.generation() == generation);
+        Ok(match progress.map(|entry| entry.result) {
+            Some(RemoteResult::Accepted) => true,
+            Some(RemoteResult::Exited { exit_status, .. }) if exit_status != 0 => {
+                permanent::restart_blocked(reader, object, slot, generation)?
+            }
+            _ => false,
+        })
+    };
+    let keeps_earlier_settings = |home| -> Decision<bool> {
+        for (&slot, copy) in &moves.standins {
+            if copy.reason == MoveReason::Drain
+                && copy.home == home
+                && copy.generation == generation(home)
+                && !moves::over(value, &rollout, copy)
+                && serving_copy(slot)?.is_some()
+            {
+                return Ok(true);
             }
         }
-        Ok(true)
+        Ok(false)
     };
+    let startup = |slot| {
+        moves.trials.get(&slot).copied().or_else(|| {
+            rollout
+                .home_trial
+                .filter(|trial| trial.replica == slot)
+                .and_then(|trial| trial.startup)
+        })
+    };
+    let mut settle_room = None;
+    for (&slot, copy) in moves.standins.iter().filter(|_| service_steps) {
+        if moves::over(value, &rollout, copy) {
+            continue;
+        }
+        let held = reservation(slot)?;
+        if let Some(held) = held {
+            if moves::gone(reader, held.node)?
+                || (copy.replaces.is_some() && moves::draining(reader, held.node)?)
+            {
+                return Ok(Some(ServiceMove::Retire { slot }));
+            }
+        }
+        if let Some(source) = copy.replaces {
+            if settled(slot)? && proves(slot, &mut settle_room)? {
+                return Ok(Some(ServiceMove::Retire { slot: source }));
+            }
+            if held.is_none() && !fits(slot)? && !fits_under(slot, Gate::Committed)? {
+                if let Some(yielded) = copy.yielded {
+                    if moves::slot(reader, object, value, yielded.replica)?.withdrawn {
+                        continue;
+                    }
+                }
+                return Ok(Some(ServiceMove::Retire { slot }));
+            }
+        }
+    }
+    let live = |reason| {
+        moves
+            .standins
+            .iter()
+            .filter(move |(_, copy)| copy.reason == reason)
+            .filter(|(_, copy)| copy.replaces.is_none())
+            .filter(|(_, copy)| !moves::over(value, &rollout, copy))
+            .map(|(&slot, _)| slot)
+    };
+    // A change goes first: the copies it replaces leave a draining host by
+    // themselves. While it only waits, the drain goes on with extra copies of
+    // its own, because new settings may never become healthy.
+    let mut unseen = None;
+    let mut healthy = |slot, proof: bool| -> Decision<bool> {
+        if proof {
+            proves(slot, &mut unseen)
+        } else {
+            Ok(serving_copy(slot)?.is_some())
+        }
+    };
+    let extra = match moves
+        .standins
+        .iter()
+        .find(|(_, copy)| copy.reason == MoveReason::Change && copy.replaces.is_none())
+    {
+        Some((&slot, copy)) => {
+            let leaving = moves::over(value, &rollout, copy);
+            let new = copy.generation == value.generation;
+            let proves = !leaving;
+            Some(change::Extra {
+                slot,
+                healthy: healthy(slot, proves)? || (new && proves && finished(slot)?),
+                protected: proven(slot) && !keeps_failing(slot)?,
+                new,
+                leaving,
+            })
+        }
+        None => None,
+    };
+    let needs_home_proof = |copy: &StandIn| {
+        service_steps
+            && copy.reason == MoveReason::Drain
+            && copy.generation != generation(copy.home)
+    };
+    let mut drain_waits_for_proof = false;
+    let mut copies = Vec::new();
+    for slot in 0..value.spec.replica_count() {
+        let old = rollout::outdated(reader, object, value, &rollout, slot)?;
+        let earlier_cover = moves.standins.values().any(|copy| {
+            copy.home == slot && needs_home_proof(copy) && !moves::over(value, &rollout, copy)
+        });
+        drain_waits_for_proof |= earlier_cover;
+        let healthy = healthy(
+            slot,
+            earlier_cover || !proven(slot) || (!old && !rollout.kept.contains_key(&slot)),
+        )?;
+        copies.push(change::Copy {
+            slot,
+            old,
+            healthy,
+            replaceable: service_steps
+                && old
+                && !healthy
+                && !rollout.in_place_failed
+                && reservation(slot)?.is_some()
+                && !moves::slot(reader, object, value, slot)?.withdrawn
+                && can_replace_unready(slot)?
+                && !keeps_earlier_settings(slot)?,
+            ended: if old { ended(slot)? } else { finished(slot)? },
+        });
+    }
+    let changing = copies.iter().any(|copy| copy.old);
+    // While only the extra copy still has to stop, nobody asks.
+    if service_steps
+        && (changing
+            || rollout.unproven
+            || drain_waits_for_proof
+            || rollout.home_trial.is_some()
+            || extra.is_some_and(|extra| !extra.leaving))
+    {
+        if let Some(slot) = unseen {
+            return Ok(Some(ServiceMove::Settle { slot }));
+        }
+    }
+    if service_steps {
+        if let Some(trial) = rollout.home_trial {
+            let replica = trial.replica;
+            let held = reservation(replica)?;
+            let permit = permanent::report_permit(reader, object, replica)?;
+            let host = held
+                .map(|held| held.node)
+                .or(permit.map(|permit| permit.node));
+            let timed_out = trial.phase != HomeTrialPhase::Starting
+                || trial.startup.is_some_and(|startup| clock >= startup.until);
+            let interrupted = if let Some(host) = host {
+                match mutation::cluster_view::node_at(reader, host) {
+                    Ok(node) => {
+                        !keeps(&node, value)
+                            || (timed_out
+                                && !network::mesh_admitted(reader, &node, clock, Gate::Committed)?)
+                    }
+                    Err(Failure::Rejected(_)) => true,
+                    Err(error) => return Err(error),
+                }
+            } else {
+                trial.phase == HomeTrialPhase::Restoring
+                    && !permanent::restart_blocked(reader, object, replica, generation(replica))?
+                    && !fits_under(replica, Gate::Committed)?
+                    && !restoring_home_waits_for_network_cleanup(
+                        reader,
+                        holds,
+                        object,
+                        value,
+                        trial,
+                        clock,
+                        secret_files,
+                    )?
+            };
+            if interrupted {
+                // This stops only the rollout trial. Normal permit, lease
+                // and reservation handling still owns the copy on the host.
+                return Ok(Some(ServiceMove::AbandonHomeTrial { replica }));
+            }
+            if trial.phase == HomeTrialPhase::Withdrawing {
+                if held.is_none() && permit.is_none() {
+                    return Ok(Some(ServiceMove::RestoreHome { replica }));
+                }
+            } else if copies
+                .iter()
+                .any(|copy| copy.slot == replica && (copy.healthy || copy.ended))
+            {
+                return Ok(Some(ServiceMove::KeepHome { replica }));
+            } else if trial.phase == HomeTrialPhase::Starting {
+                match trial.startup {
+                    Some(startup) if clock >= startup.until => {
+                        return Ok(Some(ServiceMove::EndHomeTrial { replica }));
+                    }
+                    None if !moves.standins.values().any(|copy| copy.retiring) => {
+                        return Ok(Some(ServiceMove::Trial { slot: replica }));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if !changing && rollout.home_trial.is_none() {
+            if let Some(extra) = extra.filter(|copy| copy.new && copy.healthy && !copy.leaving) {
+                if settled(extra.slot)? {
+                    let mut missing = Vec::new();
+                    for copy in &copies {
+                        if copy.healthy || copy.ended {
+                            continue;
+                        }
+                        let mut covered = false;
+                        for slot in live(MoveReason::Drain) {
+                            if moves.standins[&slot].home == copy.slot
+                                && generation(slot) == value.generation
+                                && settled(slot)?
+                                && proves(slot, &mut settle_room)?
+                            {
+                                covered = true;
+                                break;
+                            }
+                        }
+                        if !covered {
+                            missing.push(copy.slot);
+                        }
+                    }
+                    match missing.as_slice() {
+                        [] => return Ok(Some(ServiceMove::Retire { slot: extra.slot })),
+                        [home] if reservation(*home)?.is_none() => {
+                            let selection = place(
+                                reader,
+                                holds,
+                                object,
+                                *home,
+                                value,
+                                Gate::Committed,
+                                secret_files,
+                                service_steps,
+                            )?;
+                            if selection.waiting.is_none()
+                                && !matches!(selection.decision, PlacementDecision::Place { .. })
+                            {
+                                let previous_cover = live(MoveReason::Drain)
+                                    .find(|slot| moves.standins[slot].home == *home);
+                                return Ok(Some(match previous_cover {
+                                    Some(slot) => ServiceMove::Retire { slot },
+                                    None => ServiceMove::AdoptExtra {
+                                        slot: extra.slot,
+                                        home: *home,
+                                    },
+                                }));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    // Until the images are known, nobody can say that a new copy would start
+    // at all.
+    if service_steps
+        && rollout.home_trial.is_none()
+        && ((changing && ready(reader, quota, object, value)?) || (!changing && extra.is_some()))
+    {
+        let step = match change::due(&copies, extra) {
+            change::Due::Finish => extra
+                .filter(|extra| !extra.leaving)
+                .map(|extra| ServiceMove::Retire { slot: extra.slot }),
+            change::Due::Cover { home } => {
+                let mut yields = false;
+                let mut covered = false;
+                let mut retained = false;
+                for slot in live(MoveReason::Drain) {
+                    let cover = &moves.standins[&slot];
+                    if cover.home == home && reported(slot) == Some(ReplicaState::Ready) {
+                        covered = true;
+                        retained |= cover
+                            .yielded
+                            .is_some_and(|copy| copy.generation == value.generation);
+                    }
+                    yields |= reservation(slot)?.is_none() && fits(slot)?;
+                }
+                let spare = !yields && permanent::quota_allows_one_more(reader, quota, value)?;
+                let slot = moves::free_slot(reader, object, value)?.filter(|_| spare);
+                let serves = serving_copy(home)?.is_some();
+                match slot {
+                    // The room goes to a copy that has to leave its host.
+                    _ if yields => None,
+                    Some(slot) if fits(slot)? => Some(ServiceMove::StartNew { home }),
+                    // After a restart control first has to admit every host
+                    // again. Do not take that for a full cluster.
+                    Some(slot) if fits_under(slot, Gate::Committed)? => None,
+                    // A full cluster can reuse room held by an old copy that
+                    // has never proved its settings and is not serving.
+                    // Leave the room alone while a drain cover serves for it.
+                    _ if change::in_place(&copies, home)
+                        && !serves
+                        && !proven(home)
+                        && !rollout.in_place_failed
+                        && !retained
+                        && !(covered && reservation(home)?.is_some())
+                        && takes_over(reader, holds, value, home, clock, gate, secret_files)? =>
+                    {
+                        Some(ServiceMove::Replace { replica: home })
+                    }
+                    _ => None,
+                }
+            }
+            change::Due::Replace { slot } => {
+                // The change's extra can cover this replacement only once.
+                // Other homes need their own proven copy first.
+                let retiring = extra.map(|copy| copy.slot);
+                (serving_copy(slot)?.is_none()
+                    || others_stay(Some(slot), retiring, true, &mut settle_room)?)
+                .then_some(ServiceMove::Replace { replica: slot })
+            }
+            // The room for the extra copy went to something else before it was
+            // placed. Give it up, so the change goes on without.
+            change::Due::AwaitHealthy { slot }
+                if moves.standins.contains_key(&slot)
+                    && reservation(slot)?.is_none()
+                    && permanent::report_permit(reader, object, slot)?.is_none()
+                    && !permanent::restart_blocked(reader, object, slot, value.generation)?
+                    && !fits(slot)?
+                    && !fits_under(slot, Gate::Committed)? =>
+            {
+                Some(ServiceMove::Retire { slot })
+            }
+            change::Due::GiveUp { slot } if reported(slot) != Some(ReplicaState::Ready) => {
+                Some(ServiceMove::Retire { slot })
+            }
+            change::Due::AwaitHealthy { .. }
+            | change::Due::GiveUp { .. }
+            | change::Due::AwaitGone { .. } => None,
+        };
+        if step.is_some() {
+            return Ok(step);
+        }
+        if changing && !rollout.in_place_failed {
+            for copy in &copies {
+                if copy.old
+                    && !copy.healthy
+                    && proven(copy.slot)
+                    && keeps_failing(copy.slot)?
+                    && !moves::slot(reader, object, value, copy.slot)?.withdrawn
+                    && takes_over(reader, holds, value, copy.slot, clock, gate, secret_files)?
+                {
+                    return Ok(Some(ServiceMove::TryReplace { replica: copy.slot }));
+                }
+            }
+        }
+    }
+    // The extra copy of a change that waits, as long as it is not ready.
+    let stuck = extra
+        .filter(|copy| {
+            !copy.leaving && !copy.protected && reported(copy.slot) != Some(ReplicaState::Ready)
+        })
+        .map(|copy| copy.slot);
+    if let Some(slot) = stuck {
+        if let Some(held) = reservation(slot)? {
+            if moves::draining(reader, held.node)? {
+                return Ok(Some(ServiceMove::Retire { slot }));
+            }
+            if service_steps {
+                for copy in &copies {
+                    if !copy.old
+                        || !proven(copy.slot)
+                        || copy.ended
+                        || reservation(copy.slot)?.is_some()
+                        || keeps_earlier_settings(copy.slot)?
+                        || fits_under(copy.slot, Gate::Committed)?
+                    {
+                        continue;
+                    }
+                    let settings = permanent::slot_resource(reader, object, value, copy.slot)?;
+                    if fits_after_release(
+                        reader,
+                        holds,
+                        object,
+                        &settings,
+                        held.node,
+                        copy.slot,
+                        slot,
+                        clock,
+                        gate,
+                        secret_files,
+                    )? {
+                        return Ok(Some(ServiceMove::Retire { slot }));
+                    }
+                }
+            }
+        }
+    }
+    // Whether it holds the room that a copy with the settings of `leaving`
+    // needs, to leave its host.
+    let in_the_way = |leaving: &PermanentResource, target| -> Decision<Option<u16>> {
+        if let Some(slot) = stuck {
+            if reservation(slot)?.is_some()
+                && takes_over(reader, holds, leaving, slot, clock, gate, secret_files)?
+            {
+                return Ok(Some(slot));
+            }
+        }
+        if service_steps && extra.is_some_and(|copy| copy.healthy) {
+            for copy in &copies {
+                let slot = copy.slot;
+                if copy.old
+                    || copy.healthy
+                    || copy.ended
+                    || reported(slot) == Some(ReplicaState::Ready)
+                    || moves::slot(reader, object, value, slot)?.withdrawn
+                {
+                    continue;
+                }
+                if let Some(held) = reservation(slot)? {
+                    if fits_after_release(
+                        reader,
+                        holds,
+                        object,
+                        leaving,
+                        held.node,
+                        target,
+                        slot,
+                        clock,
+                        gate,
+                        secret_files,
+                    )? {
+                        return Ok(Some(slot));
+                    }
+                }
+            }
+        }
+        Ok(None)
+    };
+    // Let an active retirement finish before taking room from another cover.
+    let returning_room = moves.standins.values().any(|copy| copy.retiring);
+    // Let a home already trying the desired settings finish before giving
+    // up a healthy cover to start another trial.
+    let mut starting_home = false;
+    if service_steps {
+        for copy in copies
+            .iter()
+            .filter(|copy| !copy.old && !copy.healthy && !copy.ended)
+        {
+            if generation(copy.slot) == value.generation
+                && reservation(copy.slot)?.is_some()
+                && !moves::slot(reader, object, value, copy.slot)?.withdrawn
+            {
+                starting_home = true;
+                break;
+            }
+        }
+    }
+    let mut give_room = None;
+    let mut blocked_room = None;
     for (&slot, copy) in &moves.standins {
-        if moves::over(value, copy) || copy.reason != MoveReason::Drain {
+        if moves::over(value, &rollout, copy) || copy.replaces.is_some() {
+            continue;
+        }
+        let held = reservation(slot)?;
+        // A drain cover running earlier settings should keep serving while
+        // the home proves the settings it started with.
+        let home_proven = !needs_home_proof(copy) || copies[usize::from(copy.home)].healthy;
+        let home_settled = || -> Decision<bool> { Ok(home_proven && settled(copy.home)?) };
+        if let Some(held) = held.filter(|_| service_steps) {
+            let serves = serving_copy(slot)?.is_some();
+            let settings = permanent::slot_resource(reader, object, value, slot)?;
+            // A failing cover can hold the only room in which its vacant
+            // home could try the corrected settings.
+            if copy.reason == MoveReason::Drain
+                && copy.generation != value.generation
+                && !serves
+                && !returning_room
+                && rollout.home_trial.is_none()
+                && !rollout.in_place_failed
+                && reservation(copy.home)?.is_none()
+                && keeps_failing(slot)?
+                && ready(reader, quota, object, value)?
+                && !matches!(
+                    place_with_settings(
+                        reader,
+                        holds,
+                        object,
+                        copy.home,
+                        value,
+                        value,
+                        Gate::Committed,
+                        secret_files,
+                        service_steps,
+                    )?
+                    .decision,
+                    PlacementDecision::Place { .. }
+                )
+                && fits_after_release(
+                    reader,
+                    holds,
+                    object,
+                    value,
+                    held.node,
+                    copy.home,
+                    slot,
+                    clock,
+                    gate,
+                    secret_files,
+                )?
+            {
+                return Ok(Some(ServiceMove::TryHome {
+                    cover: slot,
+                    replica: copy.home,
+                }));
+            }
+            if moves::draining(reader, held.node)?
+                && serves
+                && (copy.reason == MoveReason::Change || !home_settled()?)
+                && !moves
+                    .standins
+                    .values()
+                    .any(|other| other.replaces == Some(slot))
+            {
+                if let Some(target) = moves::free_slot(reader, object, value)? {
+                    if matches!(
+                        place_with_settings(
+                            reader,
+                            holds,
+                            object,
+                            target,
+                            value,
+                            &settings,
+                            gate,
+                            secret_files,
+                            service_steps,
+                        )?
+                        .decision,
+                        PlacementDecision::Place { .. }
+                    ) {
+                        return Ok(Some(ServiceMove::Rehome {
+                            slot,
+                            yield_replica: None,
+                        }));
+                    }
+                    // This copy already serves. A new copy that has yet to
+                    // serve can yield the room so the drain finishes.
+                    if !returning_room {
+                        for waiting in copies
+                            .iter()
+                            .filter(|copy| !copy.old && !copy.healthy && !copy.ended)
+                        {
+                            let replica = waiting.slot;
+                            if reported(replica) == Some(ReplicaState::Ready)
+                                || moves::slot(reader, object, value, replica)?.withdrawn
+                            {
+                                continue;
+                            }
+                            if let Some(held) = reservation(replica)? {
+                                if fits_after_release(
+                                    reader,
+                                    holds,
+                                    object,
+                                    &settings,
+                                    held.node,
+                                    target,
+                                    replica,
+                                    clock,
+                                    gate,
+                                    secret_files,
+                                )? {
+                                    match startup(replica) {
+                                        None => {
+                                            return Ok(Some(ServiceMove::Trial { slot: replica }))
+                                        }
+                                        Some(trial) if clock < trial.until => continue,
+                                        Some(_) => {}
+                                    }
+                                    return Ok(Some(ServiceMove::Rehome {
+                                        slot,
+                                        yield_replica: Some(replica),
+                                    }));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            // The new copy can use only this cover's room. Only one desired
+            // copy may be unavailable while a cover lets go.
+            if !returning_room
+                && !starting_home
+                && rollout.home_trial.is_none()
+                && ready(reader, quota, object, value)?
+            {
+                for home in copies.iter().filter(|home| {
+                    !home.old
+                        && !home.healthy
+                        && !home.ended
+                        && (copy.reason == MoveReason::Change || copy.home == home.slot)
+                }) {
+                    let replica = home.slot;
+                    if (copy.reason == MoveReason::Drain && copy.generation == generation(replica))
+                        || (copy.generation != value.generation
+                            && copy.yielded
+                                == Some(YieldedCopy {
+                                    replica,
+                                    generation: value.generation,
+                                }))
+                        || (rollout.in_place_failed && copy.generation != value.generation)
+                        || reservation(replica)?.is_some()
+                        || permanent::restart_blocked(reader, object, replica, generation(replica))?
+                        || fits_under(replica, Gate::Committed)?
+                    {
+                        continue;
+                    }
+                    let settings = permanent::slot_resource(reader, object, value, replica)?;
+                    if fits_after_release(
+                        reader,
+                        holds,
+                        object,
+                        &settings,
+                        held.node,
+                        replica,
+                        slot,
+                        clock,
+                        gate,
+                        secret_files,
+                    )? && others_stay(Some(replica), Some(slot), true, &mut settle_room)?
+                    {
+                        let redundant = match copy.reason {
+                            MoveReason::Drain => match extra {
+                                Some(extra) if extra.healthy && !extra.leaving => {
+                                    // The change extra can take this cover's
+                                    // place only if no other home needs it.
+                                    others_stay(
+                                        Some(replica),
+                                        Some(extra.slot),
+                                        true,
+                                        &mut settle_room,
+                                    )?
+                                }
+                                _ => false,
+                            },
+                            // A change extra can give its room back only if every
+                            // desired home has an independent serving copy.
+                            MoveReason::Change => {
+                                copy.generation != value.generation
+                                    && others_stay(None, Some(slot), true, &mut settle_room)?
+                            }
+                        };
+                        if (serves || proven(slot)) && !redundant {
+                            continue;
+                        }
+                        let step = if !redundant && rollout.settings.contains_key(&copy.generation)
+                        {
+                            ServiceMove::TryHome {
+                                cover: slot,
+                                replica,
+                            }
+                        } else {
+                            ServiceMove::Retire { slot }
+                        };
+                        give_room.get_or_insert(step);
+                    }
+                }
+            }
+        }
+        if copy.reason != MoveReason::Drain {
             continue;
         }
         // The home slot still has to leave its host.
@@ -1094,28 +2472,73 @@ fn due_move(
         // slot still serves, so another host can take its place. One on a
         // removed host covers nothing any more.
         let displaced = || -> Decision<bool> {
-            Ok(
-                match value_reservation(reader, permanent_assignment(object, slot))? {
-                    Some(held) => {
-                        moves::gone(reader, held.node)?
-                            || (moves::draining(reader, held.node)?
-                                && reported(copy.home) == Some(ReplicaState::Ready)
-                                && !moves::slot(reader, object, value, copy.home)?.withdrawn)
-                    }
-                    None => false,
-                },
-            )
+            let Some(held) = value_reservation(reader, permanent_assignment(object, slot))? else {
+                return Ok(false);
+            };
+            if moves::gone(reader, held.node)? {
+                return Ok(true);
+            }
+            if !moves::draining(reader, held.node)? || !home_proven {
+                return Ok(false);
+            }
+            let home_serves = if service_steps {
+                serving_copy(copy.home)?.is_some()
+            } else {
+                reported(copy.home) == Some(ReplicaState::Ready)
+            };
+            Ok(home_serves && !moves::slot(reader, object, value, copy.home)?.withdrawn)
         };
-        if settled(copy.home)? || displaced()? || ended(copy.home)? || (ended(slot)? && !leaving()?)
+        // The home slot got other settings, and this copy serves nobody.
+        let overtaken = copy.generation != generation(copy.home)
+            && (!service_steps || !proven(slot))
+            && reported(slot) != Some(ReplicaState::Ready);
+        let home_ended = if needs_home_proof(copy) {
+            finished(copy.home)?
+        } else {
+            ended(copy.home)?
+        };
+        if overtaken
+            || home_settled()?
+            || displaced()?
+            || home_ended
+            || (ended(slot)? && !leaving()?)
         {
             return Ok(Some(ServiceMove::Retire { slot }));
         }
+        // It waits for the room of a new copy that may never become healthy.
+        // That one starts again after the drain.
+        if reservation(slot)?.is_none() && !fits(slot)? && !fits_under(slot, Gate::Committed)? {
+            let settings = permanent::slot_resource(reader, object, value, slot)?;
+            if let Some(blocking) = in_the_way(&settings, slot)? {
+                // A wanted home can run the current settings under an older
+                // generation after rollback. Only a stand-in can be retired.
+                if service_steps
+                    && (blocking < value.spec.replica_count()
+                        || generation(blocking) == value.generation)
+                {
+                    let step = match startup(blocking) {
+                        None => ServiceMove::Trial { slot: blocking },
+                        Some(trial) if clock < trial.until => continue,
+                        Some(_) => ServiceMove::MakeRoom {
+                            slot: blocking,
+                            cover: slot,
+                        },
+                    };
+                    blocked_room.get_or_insert(step);
+                    continue;
+                }
+                return Ok(Some(ServiceMove::Retire { slot: blocking }));
+            }
+        }
+    }
+    if blocked_room.is_some() {
+        return Ok(blocked_room);
     }
     for replica in 0..value.spec.replica_count() {
         let Some(held) = value_reservation(reader, permanent_assignment(object, replica))? else {
             continue;
         };
-        if held.generation != value.generation
+        if held.generation != generation(replica)
             || !moves::draining(reader, held.node)?
             || moves::slot(reader, object, value, replica)?.withdrawn
         {
@@ -1124,8 +2547,8 @@ fn due_move(
         let cover = moves
             .standins
             .iter()
-            .find(|(_, copy)| copy.home == replica)
-            .map(|(&slot, copy)| (slot, moves::over(value, copy)));
+            .find(|(_, copy)| copy.home == replica && copy.reason == MoveReason::Drain)
+            .map(|(&slot, copy)| (slot, moves::over(value, &rollout, copy)));
         let vacate = if !value.spec.volume_ids().is_empty() {
             !holds_movable_service(reader, held.node)?
         } else if let Some((slot, over)) = cover {
@@ -1138,10 +2561,30 @@ fn due_move(
         } else if permanent::report_permit(reader, object, replica)?.is_none() {
             // Nothing runs, so there is nothing to cover.
             fits(replica)?
+        } else if reported(replica) != Some(ReplicaState::Ready)
+            && live(MoveReason::Change).any(|slot| reported(slot).is_some())
+        {
+            // The same with the extra copy of a change.
+            true
         } else {
             match moves::free_slot(reader, object, value)? {
                 Some(slot) => {
-                    if fits(slot)? {
+                    let settings = permanent::slot_resource(reader, object, value, replica)?;
+                    let room = matches!(
+                        place(
+                            reader,
+                            holds,
+                            object,
+                            slot,
+                            &settings,
+                            gate,
+                            secret_files,
+                            service_steps
+                        )?
+                        .decision,
+                        PlacementDecision::Place { .. }
+                    );
+                    if room || in_the_way(&settings, slot)?.is_some() {
                         return Ok(Some(ServiceMove::Cover { home: replica }));
                     }
                     false
@@ -1150,7 +2593,7 @@ fn due_move(
                 // covering and one copy moves at a time.
                 None => {
                     value.spec.replica_count() == MAX_SERVICE_REPLICAS
-                        && others_stay(replica)?
+                        && others_stay(Some(replica), None, false, &mut settle_room)?
                         && fits(replica)?
                 }
             }
@@ -1159,7 +2602,139 @@ fn due_move(
             return Ok(Some(ServiceMove::Vacate { replica }));
         }
     }
-    Ok(None)
+    Ok(give_room.or(settle_room.map(|slot| ServiceMove::Settle { slot })))
+}
+
+/// Whether returning this reservation gives the target enough room on its host.
+#[allow(clippy::too_many_arguments)]
+fn fits_after_release(
+    reader: &impl Reader,
+    holds: &impl PlacementHolds,
+    object: Object,
+    value: &PermanentResource,
+    host: NodeActor,
+    target: u16,
+    released: u16,
+    clock: Timestamp,
+    gate: Gate,
+    secret_files: bool,
+) -> Decision<bool> {
+    let node = mutation::cluster_view::node_at(reader, host)?;
+    let request = host_request(
+        reader,
+        holds,
+        &node,
+        value,
+        permanent_assignment(object, target),
+        None,
+        clock,
+        gate,
+        secret_files,
+    )?;
+    let Ok(request) = request else {
+        return Ok(false);
+    };
+    let mut ledger = mutation::cluster_view::ledger(&OwnerView::reader(reader), node.id)?;
+    ledger
+        .reservations
+        .remove(&permanent_assignment(object, released));
+    if !has_executor_slot(
+        reader,
+        &ledger,
+        &request,
+        Some(object),
+        permanent_assignment(object, target),
+    )? {
+        return Ok(false);
+    }
+    Ok(crate::cluster::allocation(
+        &request,
+        PlacementNode {
+            node: &node,
+            ledger: &ledger,
+        },
+    )
+    .is_ok())
+}
+
+/// A failed trial keeps its failure flag while its host can still finish
+/// releasing the project's network. The last receipt identifies that host
+/// even after the permit and reservation are gone.
+fn restoring_home_waits_for_network_cleanup(
+    reader: &impl Reader,
+    holds: &impl PlacementHolds,
+    object: Object,
+    value: &PermanentResource,
+    trial: HomeTrial,
+    clock: Timestamp,
+    secret_files: bool,
+) -> Decision<bool> {
+    let Some(progress) = super::progress(&OwnerView::reader(reader), object, trial.replica)?
+        .filter(|progress| {
+            trial
+                .startup
+                .is_some_and(|startup| startup.generation == progress.work.generation())
+        })
+    else {
+        return Ok(false);
+    };
+    let host = match mutation::cluster_view::node_at(reader, progress.work.node()) {
+        Ok(host) => host,
+        Err(Failure::Rejected(_)) => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    let settings = permanent::slot_resource(reader, object, value, trial.replica)?;
+    Ok(matches!(
+        host_request(
+            reader,
+            holds,
+            &host,
+            &settings,
+            permanent_assignment(object, trial.replica),
+            None,
+            clock,
+            Gate::Committed,
+            secret_files,
+        )?,
+        Err(HostVerdict::Refused(
+            PlacementBlockReason::ProjectNetworkCleanupPending
+        ))
+    ))
+}
+
+/// Whether the host of the copy in `slot` can also run one with the settings
+/// `value`, in the room that the copy gives back. An edit cannot change how
+/// much a running copy uses.
+fn takes_over(
+    reader: &impl Reader,
+    holds: &impl PlacementHolds,
+    value: &PermanentResource,
+    slot: u16,
+    clock: u64,
+    gate: Gate,
+    secret_files: bool,
+) -> Decision<bool> {
+    let assignment = permanent_assignment(permanent::resource_object(value), slot);
+    let Some(held) = value_reservation(reader, assignment)? else {
+        return Ok(true);
+    };
+    let node = match mutation::cluster_view::node_at(reader, held.node) {
+        Ok(node) => node,
+        Err(Failure::Rejected(_)) => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    Ok(host_request(
+        reader,
+        holds,
+        &node,
+        value,
+        assignment,
+        None,
+        clock,
+        gate,
+        secret_files,
+    )?
+    .is_ok())
 }
 
 /// Whether the node still holds a copy of a service that can run elsewhere.
@@ -1188,6 +2763,7 @@ fn holds_movable_service(reader: &impl Reader, node: NodeActor) -> Decision<bool
 
 pub(in crate::apply) fn next_move(
     reader: &impl Reader,
+    quota: &impl TenantQuota,
     holds: &impl PlacementHolds,
     identity: Identity,
     object: Object,
@@ -1199,7 +2775,7 @@ pub(in crate::apply) fn next_move(
     };
     let (value, _) = service(reader, object)?;
     Ok(View::ServiceMove(due_move(
-        reader, holds, controller, object, &value, time, true,
+        reader, quota, holds, controller, object, &value, time, true, true,
     )?))
 }
 
@@ -1215,7 +2791,8 @@ fn replicas_by_node(
     object: Object,
     value: &PermanentResource,
     replica: u16,
-) -> StorageResult<BTreeMap<Uuid, u16>> {
+    prefer_homes: bool,
+) -> StorageResult<BTreeMap<Uuid, (u16, u16)>> {
     let span = permanent::retiring_replica(reader, object, value)?
         .map_or(value.spec.replica_count(), |last| last + 1);
     let mut held = BTreeMap::new();
@@ -1224,7 +2801,14 @@ fn replicas_by_node(
         match reader.get(&RecordKey::AssignmentNode(permanent_assignment(
             object, other,
         )))? {
-            Some(Record::AssignmentNode(node)) => *held.entry(node).or_default() += 1,
+            Some(Record::AssignmentNode(node)) => {
+                let (homes, temporary) = held.entry(node).or_default();
+                if prefer_homes && other >= value.spec.replica_count() {
+                    *temporary += 1;
+                } else {
+                    *homes += 1;
+                }
+            }
             None => {}
             _ => return Err(StoreError::Corrupt),
         }
@@ -1293,7 +2877,7 @@ pub(in crate::apply) fn placement(
         images_pinned: launch_images(reader, object, &slot.spec, slot.generation)?.is_some(),
         registry_allowed: source_allowed(reader, quota, &value)?,
         decision: choose(
-            reader, holds, controller, object, replica, &value, time, true,
+            reader, holds, controller, object, replica, &value, time, true, true,
         )?,
     })
 }
@@ -1397,7 +2981,7 @@ fn starting(
         || ran
         || !matches!(
             progress(reader, work)?.map(|entry| entry.result),
-            Some(RemoteResult::Accepted | RemoteResult::Unknown)
+            Some(RemoteResult::Accepted | RemoteResult::Downloading { .. } | RemoteResult::Unknown)
         )
     {
         return Err(ErrorCode::PermanentReportAuthority.into());
@@ -1475,7 +3059,7 @@ pub(in crate::apply) fn enrolled_volume_candidate(
         || !(cluster.roles.host.contains(&HostRole::Container)
             || cluster.roles.host.contains(&HostRole::Vm))
         || cluster.tenancy != (NodeTenancy::Dedicated { organisation_id })
-        || node.inventory.platform != HostPlatform::Linux
+        || !node.provides(Ability::Assignments)
         || !admitted(
             reader,
             &node,
@@ -1506,7 +3090,7 @@ pub(in crate::apply) fn enrolled_volume_candidate(
             next: None,
         });
     }
-    Ok(match storage::pinned_candidate(reader, host, cursor)? {
+    Ok(match storage::volume_candidate(reader, host, cursor)? {
         View::LocalVolumeCandidate {
             next: Some(Organisations { .. }),
             ..
@@ -1790,6 +3374,7 @@ pub(in crate::apply) fn prepare(
     identity: Identity,
     command: &CommandV2,
     secret_files: bool,
+    service_steps: bool,
     controller: NodeActor,
     time: PlacementTime,
     action: &RemotePlacement,
@@ -1813,6 +3398,7 @@ pub(in crate::apply) fn prepare(
             enrolment_key,
             controller,
             time,
+            service_steps,
         );
     }
     let clock = maintenance::clock(reader)?.at;
@@ -1878,6 +3464,10 @@ pub(in crate::apply) fn prepare(
                     return Err(ErrorCode::InvalidRequest.into());
                 }
                 storage::pin_images(&mut plan, object, generation, images.clone());
+                if service_steps {
+                    let state = rollout::rollout(reader, object)?;
+                    rollout::note_spread_wait(&mut plan, reader, object, state.unoffered, clock)?;
+                }
                 value
                     .conditions
                     .retain(|condition| condition.reason != reason);
@@ -1917,7 +3507,7 @@ pub(in crate::apply) fn prepare(
                 return Err(ErrorCode::PermanentReportAuthority.into());
             }
             if !matches!(
-                choose(reader, holds, controller, object, replica, &value, time, secret_files)?,
+                choose(reader, holds, controller, object, replica, &value, time, secret_files, service_steps)?,
                 PlacementDecision::Place { node: selected, expected_revision, .. }
                     if selected == node && expected_revision == ledger_revision
             ) {
@@ -1944,6 +3534,9 @@ pub(in crate::apply) fn prepare(
                 node,
                 permanent_assignment(object, replica),
             )?;
+            if service_steps {
+                rollout::clear_spread_wait(&mut plan, reader, object, replica)?;
+            }
         }
         Offer {
             object,
@@ -1978,9 +3571,30 @@ pub(in crate::apply) fn prepare(
                                     .is_some_and(|last| replica <= last))
                     };
                     if ready_to_clean {
+                        let move_refused = reader.executor_slots()
+                            && permanent::is_service(object)
+                            && receipt.is_some_and(|receipt| {
+                                matches!(receipt.result, RemoteResult::Refused { .. })
+                            })
+                            && !storage::has_grants(reader, permit)?
+                            && matches!(
+                                choose(reader, holds, controller, object, replica, &value, time, secret_files, service_steps)?,
+                                PlacementDecision::Place { node: next, .. } if next != node
+                            );
                         permanent::clean_retired_remote_run(
                             &mut plan, reader, value, work, receipt,
                         )?;
+                        // Cleanup staged the permit's retirement. Return the
+                        // reservation in the same commit, so the next visit
+                        // chooses a host instead of reoffering it here.
+                        if move_refused {
+                            let workload = permanent_assignment(object, replica);
+                            let revision = mutation::lease_revision(reader, node, workload)?;
+                            let released = compose::cluster::unassign(
+                                reader, node, workload, revision, clock,
+                            )?;
+                            plan.absorb(Owner::Cluster, released);
+                        }
                     }
                 }
                 return Ok(plan);
@@ -2019,6 +3633,10 @@ pub(in crate::apply) fn prepare(
                 permit,
             };
             permanent::track_offer(&mut plan, reader, work)?;
+            if service_steps {
+                rollout::start_home_trial(&mut plan, reader, object, replica, generation, clock)?;
+                rollout::note_offer(&mut plan, reader, object, replica)?;
+            }
         }
         Release { object, replica } => {
             let value = placed(reader, object)?;
@@ -2056,6 +3674,14 @@ pub(in crate::apply) fn prepare(
                 let mut plan = give_back(reader, identity, command, reservation.node, workload_id)?;
                 if !moved.standin {
                     moves::forget(&mut plan, reader, object, replica)?;
+                    if service_steps
+                        && !retiring
+                        && !deleting
+                        && !value.spec.stopped()
+                        && (superseded || moved.withdrawn)
+                    {
+                        rollout::note_spread_wait(&mut plan, reader, object, [replica], clock)?;
+                    }
                 }
                 return Ok(plan);
             }
@@ -2117,17 +3743,29 @@ pub(in crate::apply) fn prepare(
             let (value, _) = service(reader, object)?;
             if due_move(
                 reader,
+                quota,
                 holds,
                 controller,
                 object,
                 &value,
                 time,
                 secret_files,
+                service_steps,
             )? != Some(next)
             {
                 return Err(ErrorCode::PermanentReportStale.into());
             }
             match next {
+                ServiceMove::Rehome {
+                    slot,
+                    yield_replica,
+                } => {
+                    moves::rehome(&mut plan, reader, object, &value, slot, yield_replica)?;
+                    if yield_replica.is_some() {
+                        permanent::publish(&mut plan, object, value)?;
+                        plan.outcome = Applied::Empty;
+                    }
+                }
                 ServiceMove::Cover { home } => {
                     moves::cover(
                         &mut plan,
@@ -2135,9 +3773,100 @@ pub(in crate::apply) fn prepare(
                         object,
                         &value,
                         home,
-                        value.generation,
+                        permanent::slot_resource(reader, object, &value, home)?.generation,
                         MoveReason::Drain,
                     )?;
+                }
+                ServiceMove::StartNew { home } => {
+                    moves::cover(
+                        &mut plan,
+                        reader,
+                        object,
+                        &value,
+                        home,
+                        value.generation,
+                        MoveReason::Change,
+                    )?;
+                }
+                ServiceMove::AdoptExtra { slot, home } => {
+                    moves::adopt_extra(&mut plan, reader, object, slot, home)?;
+                    rollout::clear_spread_wait(&mut plan, reader, object, home)?;
+                }
+                ServiceMove::Replace { replica } => {
+                    rollout::replace(&mut plan, reader, object, replica)?;
+                    // The copy no longer serves endpoints.
+                    permanent::publish(&mut plan, object, value)?;
+                    plan.outcome = Applied::Empty;
+                }
+                ServiceMove::Settle { slot } => {
+                    rollout::settle(&mut plan, reader, object, &value, slot, clock)?;
+                }
+                ServiceMove::Trial { slot } => {
+                    let settings = permanent::slot_resource(reader, object, &value, slot)?;
+                    if !rollout::start_home_trial(
+                        &mut plan,
+                        reader,
+                        object,
+                        slot,
+                        settings.generation,
+                        clock,
+                    )? {
+                        let downloading =
+                            super::progress(&OwnerView::reader(reader), object, slot)?.is_some_and(
+                                |entry| {
+                                    entry.work.generation() == settings.generation
+                                        && entry.result == RemoteResult::Accepted
+                                },
+                            );
+                        moves::start_trial(
+                            &mut plan,
+                            reader,
+                            object,
+                            slot,
+                            settings.generation,
+                            clock,
+                            downloading,
+                        )?;
+                    }
+                }
+                ServiceMove::TryHome { cover, replica } => {
+                    let settings = permanent::slot_resource(reader, object, &value, cover)?;
+                    rollout::try_home(&mut plan, reader, object, replica, settings.generation)?;
+                    if rollout::rollout(reader, object)?
+                        .kept
+                        .contains_key(&replica)
+                    {
+                        rollout::replace(&mut plan, reader, object, replica)?;
+                    }
+                    moves::retire(&mut plan, reader, object, cover, None)?;
+                    rollout::finish(&mut plan, reader, object, cover)?;
+                    permanent::publish(&mut plan, object, value)?;
+                    plan.outcome = Applied::Empty;
+                }
+                ServiceMove::TryReplace { replica } => {
+                    let settings = permanent::slot_resource(reader, object, &value, replica)?;
+                    rollout::try_home(&mut plan, reader, object, replica, settings.generation)?;
+                    rollout::replace(&mut plan, reader, object, replica)?;
+                    permanent::publish(&mut plan, object, value)?;
+                    plan.outcome = Applied::Empty;
+                }
+                ServiceMove::EndHomeTrial { replica } => {
+                    rollout::end_home_trial(&mut plan, reader, object)?;
+                    if value_reservation(reader, permanent_assignment(object, replica))?.is_some() {
+                        moves::vacate(&mut plan, reader, object, replica)?;
+                        permanent::publish(&mut plan, object, value)?;
+                        plan.outcome = Applied::Empty;
+                    }
+                }
+                ServiceMove::RestoreHome { .. }
+                | ServiceMove::KeepHome { .. }
+                | ServiceMove::AbandonHomeTrial { .. } => {
+                    let end = match next {
+                        ServiceMove::RestoreHome { .. } => rollout::HomeTrialEnd::Restore,
+                        ServiceMove::AbandonHomeTrial { .. } => rollout::HomeTrialEnd::Abandon,
+                        _ => rollout::HomeTrialEnd::Keep,
+                    };
+                    rollout::finish_home_trial(&mut plan, reader, object, end)?;
                 }
                 ServiceMove::Vacate { replica } => {
                     moves::vacate(&mut plan, reader, object, replica)?;
@@ -2145,8 +3874,19 @@ pub(in crate::apply) fn prepare(
                     permanent::publish(&mut plan, object, value)?;
                     plan.outcome = Applied::Empty;
                 }
-                ServiceMove::Retire { slot } => {
-                    moves::retire(&mut plan, reader, object, slot)?;
+                ServiceMove::Retire { slot } | ServiceMove::MakeRoom { slot, .. } => {
+                    let protects = match next {
+                        ServiceMove::MakeRoom { cover, .. } => Some((cover, value.generation)),
+                        _ => None,
+                    };
+                    if let Some((cover, generation)) =
+                        protects.filter(|_| slot < value.spec.replica_count())
+                    {
+                        moves::yield_home(&mut plan, reader, object, slot, cover, generation)?;
+                    } else {
+                        moves::retire(&mut plan, reader, object, slot, protects)?;
+                        rollout::finish(&mut plan, reader, object, slot)?;
+                    }
                     permanent::publish(&mut plan, object, value)?;
                     plan.outcome = Applied::Empty;
                 }
@@ -2313,6 +4053,7 @@ pub(in crate::apply) fn raise_generation(
     for replica in 0..value.spec.replica_count() {
         permanent::carry_restart(&mut plan, reader, object, replica, value.generation, raised)?;
     }
+    permanent::withdraw_placement_holds(&mut plan, reader, object, value.spec.replica_count())?;
     // Nobody has told the restored node how its replicas are.
     for report in &mut value.observed {
         if report.state == ReplicaState::Ready {
@@ -2325,6 +4066,7 @@ pub(in crate::apply) fn raise_generation(
     Ok(Some(plan))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn report(
     reader: &impl Reader,
     quota: &impl TenantQuota,
@@ -2333,6 +4075,7 @@ fn report(
     enrolment_key: &str,
     controller: NodeActor,
     time: PlacementTime,
+    service_steps: bool,
 ) -> Decision<Plan> {
     let work = next.work;
     let node = standing(reader, work.node())?;
@@ -2354,7 +4097,9 @@ fn report(
     } else {
         next
     };
-    if previous == Some(next)
+    if (previous == Some(next)
+        || reader.executor_slots()
+            && previous.is_some_and(|prior| executor_refusal_retry(prior, next)))
         && matches!(
             next.result,
             RemoteResult::Exited { .. } | RemoteResult::Refused { .. } | RemoteResult::Absent
@@ -2392,7 +4137,8 @@ fn report(
         && previous.is_some()
         && matches!(
             next.result,
-            RemoteResult::Started
+            RemoteResult::Downloading { .. }
+                | RemoteResult::Started
                 | RemoteResult::Probe { .. }
                 | RemoteResult::Unknown
                 | RemoteResult::Absent
@@ -2411,7 +4157,7 @@ fn report(
         return Err(ErrorCode::PermanentReportStale.into());
     }
     use RemoteResult::*;
-    if retiring && matches!(next.result, Started | Probe { .. }) {
+    if retiring && matches!(next.result, Started | Probe { .. } | Downloading { .. }) {
         return Ok(Plan::new(Applied::Empty));
     }
     if let Exited { container, .. } = reported_result {
@@ -2444,7 +4190,19 @@ fn report(
                 unstarted: true,
             })
         }
-        (Some(Accepted | Started | Probe { .. } | Unknown), Started) => {
+        (Some(Accepted | Downloading { .. } | Unknown), Downloading { bytes })
+            if bytes > 0
+                && bytes <= MAX_API_INTEGER
+                && view
+                    .runs
+                    .iter()
+                    .any(|run| run.work == work && run.sample.is_none()) =>
+        {
+            let mut plan = Plan::new(Applied::Empty);
+            plan.stage(super::stage_progress(work.object, work.replica, Some(next)));
+            return Ok(plan);
+        }
+        (Some(Accepted | Downloading { .. } | Started | Probe { .. } | Unknown), Started) => {
             update(PermanentRunUpdate::Observe(PermanentObservation {
                 sequence: next.sequence,
                 exits: 0,
@@ -2458,7 +4216,7 @@ fn report(
             report: sample,
         },
         (
-            Some(Accepted | Started | Probe { .. } | Unknown),
+            Some(Accepted | Downloading { .. } | Started | Probe { .. } | Unknown),
             Exited {
                 container,
                 exit_status,
@@ -2474,14 +4232,20 @@ fn report(
                 container,
                 exit_status,
             )?;
+            if service_steps && exit_status != 0 {
+                rollout::note_failure(&mut plan, reader, work)?;
+            }
             retire_admission(&mut plan, reader, work)?;
             plan.stage(super::stage_progress(work.object, work.replica, Some(next)));
             return Ok(plan);
         }
-        (Some(Accepted | Started | Probe { .. }), Unknown) => {
+        (Some(Accepted | Downloading { .. } | Started | Probe { .. }), Unknown) => {
             update(PermanentRunUpdate::Hold(PermanentHold::Start))
         }
-        (Some(Accepted | Started | Probe { .. } | Unknown), Absent | Exited { .. }) => {
+        (
+            Some(Accepted | Downloading { .. } | Started | Probe { .. } | Unknown),
+            Absent | Exited { .. },
+        ) => {
             // Only a cleanup that proved stop, destroy and detach reports
             // absence. It clears a start hold and releases the permit for a
             // fresh offer through the same path as a refused launch.
@@ -2501,11 +4265,14 @@ fn report(
             plan.stage(super::stage_progress(work.object, work.replica, Some(next)));
             return Ok(plan);
         }
-        (Some(Accepted), Refused { reason })
+        (Some(Accepted | Downloading { .. }), Refused { reason })
         | (
             Some(Unknown),
             Refused {
-                reason: reason @ RemoteRefusal::ExecutorRefused,
+                reason:
+                    reason @ (RemoteRefusal::ExecutorRefused
+                    | RemoteRefusal::ExecutorCapacity
+                    | RemoteRefusal::ExecutorSlotHeld),
             },
         ) if view
             .runs
@@ -2514,11 +4281,7 @@ fn report(
         {
             let mut value = permanent::row(reader, work.object)?;
             value.conditions.push(PermanentCondition {
-                reason: match reason {
-                    RemoteRefusal::NoExecutor => "no_executor",
-                    RemoteRefusal::ExecutorRefused => "remote_executor_refused",
-                }
-                .into(),
+                reason: reason.reason().into(),
                 message: Some(permanent::refusal_message(work.replica, work.permit.id)),
                 ..PermanentConditionType::HostUncertain.condition()
             });
@@ -2533,5 +4296,57 @@ fn report(
     };
     let mut plan = permanent::prepare(reader, quota, identity, &nested(command, mutation))?;
     plan.stage(super::stage_progress(work.object, work.replica, Some(next)));
+    if service_steps && matches!(next.result, Started | Probe { .. } | Unknown) {
+        let clock = maintenance::clock(reader)?.at;
+        if let Some(health) = super::readiness::track_rollout(
+            &mut plan,
+            reader,
+            &view.resource,
+            work,
+            clock,
+            next.result != Unknown,
+        )? {
+            rollout::note_recovery(&mut plan, reader, work, health)?;
+        }
+    }
+    if service_steps
+        && matches!(
+            (previous.map(|last| last.result), next.result),
+            (None, Accepted) | (Some(Accepted | Downloading { .. }), Started)
+        )
+    {
+        let clock = maintenance::clock(reader)?.at;
+        let downloading = next.result == Accepted;
+        moves::progress_trial(&mut plan, reader, work, clock, downloading)?;
+        rollout::progress_home_trial(&mut plan, reader, work, clock, downloading)?;
+    }
     Ok(plan)
+}
+
+// A host retries a detailed refusal as ExecutorRefused when it receives no
+// reply. Either acknowledgement can be lost. Recognize the original receipt
+// without changing the reason the leader first committed.
+fn executor_refusal_retry(previous: RemoteProgress, next: RemoteProgress) -> bool {
+    use RemoteRefusal::{ExecutorCapacity, ExecutorRefused, ExecutorSlotHeld};
+    use RemoteResult::Refused;
+    previous.work == next.work
+        && previous.sequence == next.sequence
+        && matches!(
+            (previous.result, next.result),
+            (
+                Refused {
+                    reason: ExecutorRefused
+                },
+                Refused {
+                    reason: ExecutorCapacity | ExecutorSlotHeld
+                }
+            ) | (
+                Refused {
+                    reason: ExecutorCapacity | ExecutorSlotHeld
+                },
+                Refused {
+                    reason: ExecutorRefused
+                }
+            )
+        )
 }

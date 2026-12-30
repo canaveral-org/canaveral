@@ -17,6 +17,9 @@ fn credentials(kind: CredentialKind) -> Credentials {
     match kind {
         CredentialKind::ProjectKey => Credentials::project_key(token),
         CredentialKind::LeaseKey => Credentials::lease_key(token),
+        CredentialKind::ClientDevice => {
+            unreachable!("a device is not an HTTP authorization credential")
+        }
         _ => Credentials::bearer(token),
     }
     .unwrap()
@@ -100,6 +103,28 @@ async fn a_response_keeps_unknown_fields_and_reports_its_headers() {
     assert!(!format!("{response:?}").contains("Research"));
     let wrong: Result<Vec<u8>, _> = response.decode();
     assert!(matches!(wrong, Err(Error::InvalidResponse(error)) if error.status == 200));
+}
+
+#[tokio::test]
+async fn the_fake_api_answers_by_what_is_asked_after_its_queued_replies() {
+    let api = FakeApi::new();
+    let client = client(&api);
+    let (organisation, project) = (Uuid::new_v4(), Uuid::new_v4());
+    api.reply_by("getProject", |request| {
+        FakeResponse::new(200, json!(request.path))
+    });
+    api.reply("getProject", FakeResponse::new(200, json!("queued")));
+    let mut answers = Vec::new();
+    for project in [project, project, organisation] {
+        let response = client.get_project(organisation, project).await.unwrap();
+        answers.push(response.data);
+    }
+    let path = |project| json!(format!("/organisations/{organisation}/projects/{project}"));
+    assert_eq!(
+        answers,
+        [json!("queued"), path(project), path(organisation)]
+    );
+    assert_eq!(api.requests().len(), 3);
 }
 
 #[tokio::test]
@@ -367,6 +392,35 @@ fn last_cursor(api: &FakeApi) -> Option<String> {
     let request = api.requests().pop().unwrap();
     let mut query = request.query.into_iter();
     query.find(|(name, _)| name == "cursor").map(|pair| pair.1)
+}
+
+#[tokio::test(start_paused = true)]
+async fn short_watches_back_off_until_one_has_lived_for_thirty_seconds() {
+    let api = FakeApi::new();
+    let mut watch = client(&api).watch_resources(WatchScope::Installation, None);
+    let mut next = async || watch.next().await.unwrap().unwrap();
+    let mut waits = Vec::new();
+
+    for (index, seconds) in [2, 2, 2, 30, 0].into_iter().enumerate() {
+        let socket = api.accept("watchResources");
+        socket.send(checkpoint(&format!("cursor-{index}")));
+        let start = tokio::time::Instant::now();
+        if index == 0 {
+            assert_eq!(next().await, WatchEvent::Relist);
+        }
+        assert_eq!(next().await, WatchEvent::Live);
+        assert!(matches!(next().await, WatchEvent::Message(_)));
+        waits.push(start.elapsed());
+        if seconds != 0 {
+            tokio::time::advance(Duration::from_secs(seconds)).await;
+            drop(socket);
+            assert_eq!(next().await, WatchEvent::Reconnecting);
+        }
+    }
+
+    assert!(waits[2] > waits[1], "{waits:?}");
+    assert!(waits[3] > waits[2], "{waits:?}");
+    assert!(waits[4] < waits[2], "{waits:?}");
 }
 
 #[tokio::test(start_paused = true)]

@@ -203,7 +203,7 @@ impl MemberState {
 
     /// This member once for each voter, with only that voter's addresses, in
     /// the order it contacts them.
-    fn for_each_voter(&self) -> Vec<Self> {
+    pub(super) fn for_each_voter(&self) -> Vec<Self> {
         let voter = |address: &SocketAddr| {
             let known = &self.checkpoint.as_ref()?.endpoints;
             known
@@ -889,9 +889,10 @@ async fn verify_update(
 fn tells(failure: &Failure) -> u8 {
     match failure {
         Failure::Api(_) => 0,
-        Failure::Local(CONTROL_ENDPOINT_UNREACHABLE) => 1,
-        Failure::Local(CONTROL_TLS_INCOMPLETE) | Failure::Network => 2,
-        _ => 3,
+        Failure::Local(canaverald::CONTAINER_RENEWAL_DISABLED) => 1,
+        Failure::Local(CONTROL_ENDPOINT_UNREACHABLE) => 2,
+        Failure::Local(CONTROL_TLS_INCOMPLETE) | Failure::Network => 3,
+        _ => 4,
     }
 }
 
@@ -910,14 +911,14 @@ where
 
 /// How long a voter may take to answer a read before the next one is asked as
 /// well. A name in a container waits for that read.
-const NEXT_VOTER: Duration = Duration::from_millis(300);
+pub(super) const NEXT_VOTER: Duration = Duration::from_millis(300);
 /// An early report waits this long after the last one. Control refuses two
 /// within five seconds, by the clock of whichever voter receives them.
 const REPORT_SPACING: Duration = Duration::from_secs(6);
 
 /// Like [`any_voter`], but also asks the next voter once one takes longer than
 /// `patience`, and takes the first answer.
-async fn first_voter<'a, V, T, F>(
+pub(super) async fn first_voter<'a, V, T, F>(
     voters: &'a [V],
     patience: Duration,
     mut ask: impl FnMut(&'a V) -> F,
@@ -2191,6 +2192,10 @@ pub(super) async fn contact_ingress(
         ingress::Request::Certificate { listener, .. } => Some(listener),
         _ => None,
     };
+    let capability_controller = match request {
+        ingress::Request::TunnelCapability { controller, .. } => Some(controller),
+        _ => None,
+    };
 
     let anchor = state.checkpoint.as_ref().ok_or_else(crypto_error)?;
     let voters = state.for_each_voter();
@@ -2209,6 +2214,9 @@ pub(super) async fn contact_ingress(
                 &voter.authorities,
                 Some(anchor),
             )?;
+            if capability_controller.is_some_and(|controller| controller != serving) {
+                return Err(Failure::Api(ErrorCode::Unavailable));
+            }
             match ingress::exchange(&mut stream, request).await? {
                 Reply::Rejected { code } => Err(Failure::Api(code)),
                 Reply::IngressV1 { reply }
@@ -2467,10 +2475,10 @@ pub(super) async fn report_system(
 
 /// Connect to control with this node's certificate, for work beside the
 /// daemon's own that reads the enrolment from disk.
-#[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
 pub(super) async fn connect_as(
     state: &MemberState,
     expected: SubjectId,
+    endpoints: &[SocketAddr],
 ) -> Result<tokio_rustls::client::TlsStream<TcpStream>, Failure> {
     let (subject, key) = state.local_identity()?;
     if subject != expected {
@@ -2479,12 +2487,7 @@ pub(super) async fn connect_as(
     let Phase::Active { certificate } = &state.phase else {
         return Err(crypto_error());
     };
-    let stream = connect(
-        &state.endpoints,
-        &state.authorities,
-        Some((&key, certificate)),
-    )
-    .await?;
+    let stream = connect(endpoints, &state.authorities, Some((&key, certificate))).await?;
     pinned_voter(
         &stream,
         state.installation_id,
@@ -2606,6 +2609,91 @@ pub(super) async fn serve_output(
     }
 }
 
+/// Poll every voter's local relay. A quiet or unavailable voter must not
+/// keep another voter from handing an offer to this host.
+#[cfg(any(test, target_os = "linux"))]
+pub(super) fn poll_clients<'a>(
+    state: &MemberState,
+    subject: SubjectId,
+    key: &'a KeyPair,
+) -> impl futures_util::Stream<
+    Item = Result<Option<(canaverald::client_stream::Offer, Connection)>, Failure>,
+> + 'a {
+    poll_each_voter(
+        state.for_each_voter(),
+        move |voter: std::sync::Arc<MemberState>| async move { poll_client(&voter, subject, key).await },
+        tokio::time::sleep,
+    )
+}
+
+#[cfg(any(test, target_os = "linux"))]
+fn poll_each_voter<'a, V: 'a, T: 'a, Poll, Wait>(
+    voters: Vec<V>,
+    // Each poll owns its voter: a borrowed one keeps the stream from being
+    // `Send`, and the host polls in a background task.
+    poll: impl Fn(std::sync::Arc<V>) -> Poll + Copy + 'a,
+    wait: impl Fn(Duration) -> Wait + Copy + 'a,
+) -> impl futures_util::Stream<Item = Result<Option<T>, Failure>> + 'a
+where
+    Poll: std::future::Future<Output = Result<Option<T>, Failure>> + 'a,
+    Wait: std::future::Future<Output = ()> + 'a,
+{
+    use futures_util::stream::{select_all, unfold};
+    let retry = Duration::from_secs(1);
+    select_all(voters.into_iter().map(move |voter| {
+        Box::pin(unfold(
+            (std::sync::Arc::new(voter), Duration::ZERO, retry),
+            move |(voter, delay, backoff)| async move {
+                wait(delay).await;
+                let response = tokio::time::timeout(DEADLINE, poll(voter.clone()))
+                    .await
+                    .unwrap_or(Err(Failure::Network));
+                let (delay, backoff) = match &response {
+                    Ok(Some(_)) => (Duration::ZERO, retry),
+                    Ok(None) => (Duration::from_millis(50), retry),
+                    Err(_) => (backoff, (backoff * 2).min(DEADLINE)),
+                };
+                Some((response, (voter, delay, backoff)))
+            },
+        ))
+    }))
+}
+
+#[cfg(any(test, target_os = "linux"))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum ClientPollTrust {
+    Current,
+    Renewed,
+    Changed,
+}
+
+/// Certificate renewal preserves this host's identity, but the next poll
+/// must use the renewed certificate. Other trust changes invalidate offers.
+#[cfg(any(test, target_os = "linux"))]
+pub(super) fn client_poll_trust(previous: &MemberState, current: &MemberState) -> ClientPollTrust {
+    let (Phase::Active { certificate: old }, Phase::Active { certificate: new }) =
+        (&previous.phase, &current.phase)
+    else {
+        return ClientPollTrust::Changed;
+    };
+    if old.subject != new.subject
+        || previous.installation_id != current.installation_id
+        || previous.epoch != current.epoch
+        || previous.node_id != current.node_id
+        || previous.endpoints != current.endpoints
+        || previous.authorities != current.authorities
+        || previous.checkpoint != current.checkpoint
+        || previous.private_key != current.private_key
+    {
+        return ClientPollTrust::Changed;
+    }
+    if old.certificate == new.certificate {
+        ClientPollTrust::Current
+    } else {
+        ClientPollTrust::Renewed
+    }
+}
+
 /// Asks control for one client connection to a copy on this host. The
 /// returned connection waits for the host's answer to the offer.
 #[cfg(any(test, target_os = "linux"))]
@@ -2629,6 +2717,11 @@ pub(super) async fn poll_client(
         &state.authorities,
         state.checkpoint.as_ref(),
     )?;
+    stream
+        .get_ref()
+        .0
+        .set_nodelay(true)
+        .map_err(|_| Failure::Network)?;
     write_frame(&mut stream, &Request::ClientPollV1, REQUEST_LIMIT).await?;
     let Reply::ClientOfferV1 { offer } = read_frame(&mut stream, REPLY_LIMIT).await? else {
         return Err(crypto_error());
@@ -2781,16 +2874,24 @@ where
     let per_endpoint = DEADLINE / count;
     tokio::time::timeout(DEADLINE, async {
         let mut uncertain = Failure::Network;
+        let mut renewal_refused = false;
         for &endpoint in endpoints {
             match tokio::time::timeout(per_endpoint, exchange(endpoint)).await {
                 Err(_) => uncertain = Failure::Network,
                 Ok(Err(failure @ (Failure::Network | Failure::Api(ErrorCode::Unavailable)))) => {
                     uncertain = failure;
                 }
+                Ok(Err(Failure::Local(canaverald::CONTAINER_RENEWAL_DISABLED))) => {
+                    renewal_refused = true
+                }
                 Ok(outcome) => return outcome,
             }
         }
-        Err(uncertain)
+        if renewal_refused {
+            Err(local(canaverald::CONTAINER_RENEWAL_DISABLED))
+        } else {
+            Err(uncertain)
+        }
     })
     .await
     .map_err(|_| Failure::Network)?
@@ -2909,6 +3010,10 @@ async fn exchange_placement(
                     .project()
                     .ok_or_else(crypto_error)?,
             )),
+            _ => None,
+        };
+        let public_dns = match &request {
+            placement::Request::PublicDnsResolvers { nonce } => Some(*nonce),
             _ => None,
         };
         let network_sync = match &request {
@@ -3205,6 +3310,26 @@ async fn exchange_placement(
             }
             Reply::PlacementV1 {
                 reply:
+                    placement::Reply::PublicDnsResolvers {
+                        nonce,
+                        controller,
+                        recipient,
+                        resolvers,
+                    },
+            } if public_dns == Some(nonce)
+                && controller == serving
+                && recipient == certificate.subject
+                && canaveral_domain::settings::valid_public_dns_resolvers(&resolvers) =>
+            {
+                Ok(placement::Reply::PublicDnsResolvers {
+                    nonce,
+                    controller,
+                    recipient,
+                    resolvers,
+                })
+            }
+            Reply::PlacementV1 {
+                reply:
                     placement::Reply::NetworkSync {
                         nonce,
                         controller,
@@ -3303,6 +3428,12 @@ async fn exchange_placement(
             Reply::PlacementV1 {
                 reply: reply @ placement::Reply::Reported { .. },
             } if report => Ok(reply),
+            Reply::RenewalRefused {
+                reason: renewal::Refused::Disabled,
+                ..
+            } if claim.is_some() || vm.is_some() => {
+                Err(local(canaverald::CONTAINER_RENEWAL_DISABLED))
+            }
             Reply::Rejected { code } => Err(Failure::Api(code)),
             _ => Err(crypto_error()),
         }
@@ -3362,6 +3493,109 @@ mod renewal_schedule_tests;
 mod tests {
     use super::*;
     use canaverald::control_renewal::SupervisorHeartbeat;
+
+    // Linux hosts poll in a background task, so the stream has to be `Send`.
+    // This lets every other platform refuse a poll that is not.
+    fn _polls_run_in_the_background(
+        state: MemberState,
+        subject: SubjectId,
+        key: std::sync::Arc<KeyPair>,
+    ) -> impl std::future::Future<Output = ()> + Send {
+        use futures_util::StreamExt;
+        async move {
+            let mut polls = std::pin::pin!(poll_clients(&state, subject, &key));
+            polls.next().await;
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn relay_poll_drains_offers_before_empty_delay_and_isolates_failed_voters() {
+        use futures_util::StreamExt;
+        use std::{cell::Cell, future::pending};
+        use tokio::time::Instant;
+
+        enum Voter {
+            Busy,
+            Failed,
+            Quiet,
+        }
+
+        let attempts = &Cell::new(0);
+        let poll = |voter: std::sync::Arc<Voter>| async move {
+            match *voter {
+                Voter::Busy => {
+                    let attempt = attempts.get();
+                    attempts.set(attempt + 1);
+                    if attempt >= 65 {
+                        pending().await
+                    } else {
+                        Ok((attempt < 64).then_some(attempt))
+                    }
+                }
+                Voter::Failed => Err(Failure::Network),
+                Voter::Quiet => pending().await,
+            }
+        };
+        // A zero requested delay needs no virtual timer tick.
+        let wait = |delay: Duration| async move {
+            if !delay.is_zero() {
+                tokio::time::sleep(delay).await;
+            }
+        };
+        let started = Instant::now();
+        let mut polls = std::pin::pin!(poll_each_voter(
+            vec![Voter::Busy, Voter::Failed, Voter::Quiet],
+            poll,
+            wait,
+        ));
+        let mut failed = Vec::new();
+        for expected in 0..64 {
+            loop {
+                match polls.next().await.unwrap() {
+                    Ok(Some(offer)) => {
+                        assert_eq!(offer, expected);
+                        assert_eq!(started.elapsed(), Duration::ZERO);
+                        break;
+                    }
+                    Err(Failure::Network) => failed.push(started.elapsed()),
+                    _ => panic!("unexpected response in the offer burst"),
+                }
+            }
+        }
+
+        loop {
+            match polls.next().await.unwrap() {
+                Ok(None) => {
+                    assert_eq!(started.elapsed(), Duration::ZERO);
+                    break;
+                }
+                Err(Failure::Network) => failed.push(started.elapsed()),
+                _ => panic!("expected the busy voter to run out of offers"),
+            }
+        }
+        // Confirm the same voter remains idle until the empty response delay.
+        assert!(futures_util::poll!(polls.next()).is_pending());
+        assert_eq!(attempts.get(), 65);
+        tokio::time::advance(Duration::from_millis(49)).await;
+        assert!(futures_util::poll!(polls.next()).is_pending());
+        assert_eq!(attempts.get(), 65);
+        tokio::time::advance(Duration::from_millis(1)).await;
+        assert!(futures_util::poll!(polls.next()).is_pending());
+        assert_eq!(attempts.get(), 66);
+
+        while failed.len() < 3 {
+            assert!(matches!(polls.next().await, Some(Err(Failure::Network))));
+            failed.push(started.elapsed());
+        }
+        assert_eq!(
+            failed,
+            [
+                Duration::ZERO,
+                Duration::from_secs(1),
+                Duration::from_secs(3)
+            ]
+        );
+    }
 
     /// Release builds have no fixture arm. Protected running and stop
     /// reports must still reach a voter of a multi-voter roster, where the
@@ -3593,7 +3827,7 @@ mod tests {
             attempted.borrow_mut().push(address);
             async move {
                 match address.port() {
-                    1001 => Err(Failure::Api(ErrorCode::Unavailable)),
+                    1001 => Err(local(canaverald::CONTAINER_RENEWAL_DISABLED)),
                     1002 => std::future::pending().await,
                     _ => Ok(address),
                 }

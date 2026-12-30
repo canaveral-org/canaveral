@@ -3,10 +3,11 @@
 //! dialog closes only when the person says they have saved it, and then
 //! forgets it.
 
+use crate::kit::{ButtonKind, ButtonState};
 use canaveral_sdk::Secret;
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, App, AppContext as _, Context, Entity, IntoElement,
-    ParentElement as _, Render, Styled as _, Window,
+    prelude::FluentBuilder as _, App, AppContext as _, Context, Entity, IntoElement,
+    ParentElement as _, Render, ScrollHandle, Window,
 };
 
 use crate::{kit, model::text};
@@ -44,7 +45,30 @@ pub fn open_with(
         details,
         copied: false,
     });
-    kit::open_dialog(title, dialog.clone().into(), false, window, cx);
+    let saving = dialog.downgrade();
+    kit::open_dialog_with_footer(
+        title,
+        dialog.clone().into(),
+        |_| false,
+        move |_| {
+            let saving = saving.clone();
+            Some(
+                kit::button_of(
+                    "saved",
+                    text::dialogs::SAVED_IT,
+                    ButtonKind::Main,
+                    ButtonState::Ready,
+                    move |_, window, cx| {
+                        let _ = saving.update(cx, |dialog, cx| dialog.saved(window, cx));
+                    },
+                )
+                .into_any_element(),
+            )
+        },
+        Some(ScrollHandle::new()),
+        window,
+        cx,
+    );
     dialog
 }
 
@@ -76,40 +100,28 @@ impl Render for SecretDialog {
             .as_ref()
             .map(|secret| secret.expose().to_owned())
             .unwrap_or_default();
-        div()
-            .flex()
-            .flex_col()
-            .gap_4()
-            .child(kit::note(
+        kit::column("shown-credential", kit::Gap::Group)
+            .child(kit::note_in_card(
                 "warning",
                 vec![text::dialogs::SHOWN_ONCE.into()],
                 cx,
             ))
-            .child(kit::paragraphs("secret", vec![shown], cx))
+            .child(kit::copy_line(
+                kit::secret_box(shown, cx),
+                kit::button_of(
+                    "copy",
+                    text::dialogs::COPY,
+                    ButtonKind::Usual,
+                    ButtonState::available(
+                        self.secret.is_some(),
+                        "The secret is no longer available.",
+                    ),
+                    cx.listener(|this, _, _, cx| this.copy(cx)),
+                ),
+            ))
             .when(!self.details.is_empty(), |this| {
                 this.child(kit::paragraphs("details", self.details.clone(), cx))
             })
-            .child(kit::row(
-                "actions",
-                vec![
-                    kit::action(
-                        "copy",
-                        text::dialogs::COPY,
-                        None,
-                        self.secret.is_some(),
-                        cx.listener(|this, _, _, cx| this.copy(cx)),
-                    )
-                    .into_any_element(),
-                    kit::action(
-                        "saved",
-                        text::dialogs::SAVED_IT,
-                        None,
-                        true,
-                        cx.listener(|this, _, window, cx| this.saved(window, cx)),
-                    )
-                    .into_any_element(),
-                ],
-            ))
             .when(self.copied, |this| {
                 this.child(kit::announcement("copied", text::dialogs::COPIED))
             })

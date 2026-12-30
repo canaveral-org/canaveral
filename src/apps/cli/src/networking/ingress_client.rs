@@ -17,7 +17,7 @@ use std::{
 };
 use uuid::Uuid;
 
-mod hostname;
+mod tunnel;
 
 #[derive(Subcommand)]
 pub(super) enum Command {
@@ -35,6 +35,8 @@ pub(super) enum Command {
 
 #[derive(Subcommand)]
 pub(super) enum Operator {
+    #[command(subcommand)]
+    Tunnel(tunnel::Operator),
     HostnameLimits,
     SetHostnameLimits {
         settings: PathBuf,
@@ -48,6 +50,27 @@ pub(super) enum Operator {
         addresses: Vec<IpAddr>,
         #[arg(long = "port", value_parser = clap::value_parser!(u16))]
         ports: Vec<u16>,
+    },
+    /// Move a hostname and its HTTPS address after removing the source.
+    ///
+    /// Give the address to the replacement through your network and keep it
+    /// out of the source's boot configuration. Wait for the old grants to expire
+    /// if listener withdrawal is pending. Move all hostnames sharing the
+    /// address to the same replacement before changing the source listeners.
+    /// If the original reservation changed, withdraw the remaining names and
+    /// claim them on the replacement.
+    MoveHostnameAddress {
+        #[command(flatten)]
+        scope: Place,
+        route: Uuid,
+        #[arg(long)]
+        generation: u64,
+        #[arg(long = "from")]
+        source: Uuid,
+        #[arg(long = "to")]
+        target: Uuid,
+        #[arg(long)]
+        address: IpAddr,
     },
     Limits,
     SetLimits {
@@ -77,6 +100,8 @@ pub(super) enum Operator {
 pub(super) enum Project {
     #[command(subcommand)]
     Hostname(Hostname),
+    #[command(subcommand)]
+    Tunnel(tunnel::Project),
     Permission {
         member: Uuid,
     },
@@ -187,6 +212,13 @@ impl Command {
                 ..
             }
         );
+        let tunnel_status = matches!(
+            &self,
+            Self::Project {
+                command: Project::Tunnel(tunnel::Project::Status { .. }),
+                ..
+            }
+        );
         // A command without a place does not read the scope.
         let scope = match self.place() {
             Some(place) => place.resolve(api).await?,
@@ -203,8 +235,11 @@ impl Command {
                 let now = SystemTime::now()
                     .duration_since(UNIX_EPOCH)
                     .map_or(0, |now| now.as_secs());
-                value["summary"] = json!(hostname::explain(&seen, now));
+                value["summary"] = json!(canaveral_sdk::explain_hostname(&seen, now));
             }
+        }
+        if tunnel_status {
+            tunnel::summarize(&mut value);
         }
         Ok(value)
     }
@@ -213,7 +248,11 @@ impl Command {
         match self {
             Self::Project { scope, .. }
             | Self::Operator {
-                command: Operator::Delegation { scope } | Operator::SetDelegation { scope, .. },
+                command:
+                    Operator::Delegation { scope }
+                    | Operator::SetDelegation { scope, .. }
+                    | Operator::MoveHostnameAddress { scope, .. }
+                    | Operator::Tunnel(tunnel::Operator::Delegate { scope, .. }),
             } => Some(scope),
             Self::Operator { .. } => None,
         }
@@ -230,6 +269,7 @@ impl Command {
 impl Operator {
     fn call(self, client: &CanaveralClient, scope: Scope) -> Result<Call, Failure> {
         Ok(match self {
+            Self::Tunnel(command) => command.call(client, scope)?,
             Self::HostnameLimits => client.get_hostname_limits().untyped(),
             Self::SetHostnameLimits { settings } => {
                 let body = permanent::read_spec(&settings)?;
@@ -266,6 +306,26 @@ impl Operator {
                     .untyped()
                     .untyped()
             }
+            Self::MoveHostnameAddress {
+                route,
+                generation,
+                source,
+                target,
+                address,
+                ..
+            } => client
+                .move_hostname_address(
+                    scope.organisation,
+                    scope.project,
+                    route,
+                    generation,
+                    Body::raw(json!({
+                        "sourceNodeId": source,
+                        "targetNodeId": target,
+                        "address": address,
+                    })),
+                )
+                .untyped(),
             Self::Limits => client.get_ingress_limits().untyped(),
             Self::SetLimits { settings } => {
                 let body = permanent::read_spec(&settings)?;
@@ -317,6 +377,7 @@ impl Project {
             )
         };
         match self {
+            Self::Tunnel(command) => command.call(client, org, project),
             Self::Hostname(command) => command
                 .call(client, scope)
                 .untyped()
@@ -496,6 +557,47 @@ mod tests {
             }
             assert_eq!(parse(&command).method, "GET");
         }
+    }
+
+    #[test]
+    fn operator_moves_a_hostname_address_through_the_public_api() {
+        let org = "00000000-0000-0000-0000-000000000001";
+        let project = "00000000-0000-0000-0000-000000000002";
+        let route = "00000000-0000-0000-0000-000000000003";
+        let source = "00000000-0000-0000-0000-000000000004";
+        let target = "00000000-0000-0000-0000-000000000005";
+        let move_address = parse(&[
+            "ingress",
+            "operator",
+            "move-hostname-address",
+            route,
+            "--organisation",
+            org,
+            "--project",
+            project,
+            "--generation",
+            "7",
+            "--from",
+            source,
+            "--to",
+            target,
+            "--address",
+            "192.0.2.1",
+        ]);
+        assert_eq!(
+            (move_address.method, move_address.path, move_address.version),
+            (
+                "PUT",
+                format!(
+                    "/organisations/{org}/projects/{project}/routes/{route}/hostname/address-move"
+                ),
+                Some(7)
+            )
+        );
+        assert_eq!(
+            move_address.body,
+            Some(json!({"sourceNodeId":source,"targetNodeId":target,"address":"192.0.2.1"}))
+        );
     }
 
     #[test]

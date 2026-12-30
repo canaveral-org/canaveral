@@ -91,6 +91,9 @@ fn blocks(work: &Work) -> Map {
         services: &work.services,
         vms: &work.vms,
         volumes: &work.volumes,
+        databases: &[],
+        databases_unknown: false,
+        plugins: &[],
         routes: &work.routes,
         // Nothing of a secret ever needs a look.
         secrets: &[],
@@ -147,7 +150,7 @@ fn things(work: &Work) -> Vec<Concern> {
                 id,
                 Route::ProjectCanvas(organisation, project),
             ),
-            Thing::Secret(_) => return None,
+            Thing::Database(_) | Thing::Secret(_) => return None,
         };
         Some(Concern {
             kind: Some(kind),
@@ -314,15 +317,6 @@ pub fn fullness(map: &ClusterMap) -> Fullness {
         measured: measured.len(),
         machines: counted.count(),
     }
-}
-
-/// The projects to show, the last one first and then as they are listed.
-pub fn last_first(mut projects: Vec<Id>, last: Option<Id>, most: usize) -> Vec<Id> {
-    if let Some(at) = projects.iter().position(|id| Some(*id) == last) {
-        projects[..=at].rotate_right(1);
-    }
-    projects.truncate(most);
-    projects
 }
 
 #[cfg(test)]
@@ -578,14 +572,5 @@ mod tests {
         map.machines[1].only_control = false;
         map.machines[1].condition = Condition::Away(100);
         assert_eq!(says(&map), (Some(0.25), Some(0.25), 1, 2));
-    }
-
-    #[test]
-    fn the_last_project_comes_first() {
-        let ids: Vec<Id> = [ONE, TWO, DATA].map(|id| id.parse().unwrap()).into();
-        let (one, two, data) = (ids[0], ids[1], ids[2]);
-        assert_eq!(last_first(ids.clone(), Some(data), 2), [data, one]);
-        assert_eq!(last_first(ids.clone(), Some(two), 3), [two, one, data]);
-        assert_eq!(last_first(ids, None, 2), [one, two]);
     }
 }

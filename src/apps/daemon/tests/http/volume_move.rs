@@ -105,6 +105,7 @@ impl Pair {
                         observed: boot(1),
                     }),
                     secret_files: true,
+                    service_steps: true,
                 },
                 None,
                 time(),

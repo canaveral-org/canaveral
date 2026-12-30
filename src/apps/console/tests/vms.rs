@@ -177,7 +177,9 @@ async fn the_virtual_machines_of_a_project_are_listed(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-async fn a_virtual_machine_shows_its_spec_in_plain_labels(cx: &mut TestAppContext) {
+async fn a_virtual_machine_shows_its_state_and_settings_before_technical_details(
+    cx: &mut TestAppContext,
+) {
     let fixture = Fixture::signed_in();
     let (window, shell) = on_builder(cx, &fixture).await;
     assert_eq!(cx.update(|cx| shell.read(cx).route()), builder_route());
@@ -187,24 +189,35 @@ async fn a_virtual_machine_shows_its_spec_in_plain_labels(cx: &mut TestAppContex
     for expected in [
         r#""label": "Virtual machine""#,
         "example-builder",
-        &format!("Linux from image {IMAGE}"),
-        "Copy 1 is ready, after 1 restart.",
-        shared::DIRECT,
-        BUILDER,
-        shared::EDIT_JSON,
-        shared::MANAGE,
+        &format!("Linux · Image {}", &IMAGE[..8]),
+        "Size, 2 CPUs · 4 GB memory · 40 GB disk",
+        "The virtual machine is running. It restarted once.",
+        words::ADD_VOLUME,
+        "More for example-builder",
         "Edit example-builder",
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
-    // It runs, so only what the Console does not offer yet is missing.
-    for (gap, said) in [
-        ("cannot be started or stopped from here yet", true),
-        ("screen, terminal and logs are not available yet", true),
-        (words::NOT_RUN, false),
-    ] {
-        assert_eq!(tree.contains(gap), said, "{gap}: {tree}");
-    }
+    assert!(tree.contains(words::CAPABILITIES), "{tree}");
+    assert!(!tree.contains("Not offered yet"), "{tree}");
+    assert!(!tree.contains(words::NOT_RUN), "{tree}");
+    let identifier = format!("ID: {BUILDER}");
+    assert!(
+        !tree.contains(&identifier),
+        "the technical ID is folded away"
+    );
+    let tree = common::walk::Tree::read(cx, window);
+    let technical = tree
+        .nodes
+        .iter()
+        .find(|node| node.name == "Technical details")
+        .expect("the technical details can be opened");
+    assert!(common::walk::go_to(cx, window, technical));
+    common::press(cx, window, &["enter"]);
+    let technical = spoken(cx, window);
+    assert!(technical.contains(&identifier));
+    assert!(technical.contains("Copy 1 is ready, after 1 restart."));
+    assert!(technical.contains(shared::DIRECT));
 }
 
 #[gpui_kit::test]
@@ -430,12 +443,21 @@ async fn json_edit_keeps_lines_and_unknown_fields_after_a_conflict(cx: &mut Test
     fixture
         .api
         .reply("editVm", FakeResponse::problem(412, "version_conflict"));
-    fixture
-        .api
-        .reply("getVm", FakeResponse::new(200, common::builder()));
-    fixture
-        .api
-        .reply("listVms", FakeResponse::new(200, common::vms()));
+    let mut newer = common::builder();
+    newer["version"] = json!(5);
+    newer["spec"]["newSetting"] = json!("changed meanwhile");
+    for _ in 0..2 {
+        fixture
+            .api
+            .reply("getVm", FakeResponse::new(200, newer.clone()));
+    }
+    // The list knows of the change too.
+    let listed = |vm: &serde_json::Value| {
+        let mut vms = common::vms();
+        vms["items"][0] = vm.clone();
+        FakeResponse::new(200, vms)
+    };
+    fixture.api.reply("listVms", listed(&newer));
     click(cx, window, "submit");
     let edit = request(&fixture, "editVm");
     assert_eq!(edit.expected_version, Some(4));
@@ -449,18 +471,23 @@ async fn json_edit_keeps_lines_and_unknown_fields_after_a_conflict(cx: &mut Test
         stage(cx, &dialog),
         Stage::Editing(Some(errors::CHANGED_MEANWHILE))
     );
-    assert_eq!(count(&fixture, "getVm"), 2, "a conflict reads it again");
+    assert_eq!(
+        count(&fixture, "getVm"),
+        3,
+        "a conflict checks and refreshes it"
+    );
+    assert_eq!(count(&fixture, "editVm"), 1);
 
     // Edit as JSON starts with the whole spec as read, and sends what is
     // typed as it is.
     press(cx, window, &["escape"]);
-    click(cx, window, "edit-json");
+    common::choose(cx, window, "vm-more", shared::EDIT_TEXT);
     let dialog = detail_dialog(cx, &shell);
     let json_field = field(cx, &dialog, 0);
     let initial = common::value(cx, &json_field);
     assert!(initial.starts_with("{\n  "), "{initial}");
     let shown: serde_json::Value = serde_json::from_str(&initial).unwrap();
-    assert_eq!(shown, common::builder()["spec"]);
+    assert_eq!(shown, newer["spec"]);
     let mut changed = shown;
     changed["later"] = json!({ "kept": true });
     let pasted = serde_json::to_string_pretty(&changed).unwrap();
@@ -474,15 +501,15 @@ async fn json_edit_keeps_lines_and_unknown_fields_after_a_conflict(cx: &mut Test
     press(cx, window, &["tab"]);
     assert_eq!(common::focused(cx, window), "Save");
     press(cx, window, &["shift-tab"]);
-    fixture
-        .api
-        .reply("editVm", FakeResponse::new(200, common::builder()));
-    fixture
-        .api
-        .reply("getVm", FakeResponse::new(200, common::builder()));
-    fixture
-        .api
-        .reply("listVms", FakeResponse::new(200, common::vms()));
+    let mut saved = newer.clone();
+    saved["version"] = json!(6);
+    saved["spec"] = changed.clone();
+    for operation in ["editVm", "getVm"] {
+        fixture
+            .api
+            .reply(operation, FakeResponse::new(200, saved.clone()));
+    }
+    fixture.api.reply("listVms", listed(&saved));
     press(cx, window, &["secondary-enter"]);
     assert_eq!(request(&fixture, "editVm").body, json!({ "spec": changed }));
     assert!(!dialog_open(cx, window));
@@ -490,7 +517,7 @@ async fn json_edit_keeps_lines_and_unknown_fields_after_a_conflict(cx: &mut Test
     gpui_kit::VisualTestContext::from_window(window, cx)
         .simulate_resize(gpui_kit::size(gpui_kit::px(720.), gpui_kit::px(480.)));
     cx.update(|cx| canaveral_console::kit::text_size::set(200, cx));
-    common::click_far(cx, window, "edit-json");
+    common::choose(cx, window, "vm-more", shared::EDIT_TEXT);
     assert_eq!(common::walk::hidden_focus(cx, window), None);
     fixture
         .api
@@ -507,7 +534,7 @@ async fn json_edit_keeps_lines_and_unknown_fields_after_a_conflict(cx: &mut Test
 async fn management_names_the_vm_and_changes_on_the_version_read(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, shell) = on_builder(cx, &fixture).await;
-    click(cx, window, "manage");
+    common::choose(cx, window, "vm-more", shared::WHO_MANAGES);
     let dialog = detail_dialog(cx, &shell);
     cx.update(|cx| assert_eq!(dialog.read(cx).note()[0], "example-builder"));
     click(cx, window, "manager-stack");
@@ -561,7 +588,7 @@ async fn management_names_the_vm_and_changes_on_the_version_read(cx: &mut TestAp
 async fn a_refused_deletion_is_worded_and_a_deletion_goes_back(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, shell) = on_builder(cx, &fixture).await;
-    click(cx, window, "delete");
+    common::choose(cx, window, "vm-more", shared::REMOVE);
     let dialog = detail_dialog(cx, &shell);
     // A dialog that takes something away opens on Cancel, not on its button.
     assert_eq!(common::focused(cx, window), text::CANCEL);
@@ -600,7 +627,8 @@ async fn the_project_is_chosen_from_the_keyboard(cx: &mut TestAppContext) {
     // The choice of the project is one Tab stop, which names the project
     // chosen.
     let chosen = "Project, Example Website";
-    for _ in 0..12 {
+    // On Linux the menus and the buttons of the window come first.
+    for _ in 0..24 {
         if common::focused(cx, window) == chosen {
             break;
         }
@@ -621,3 +649,7 @@ async fn the_project_is_chosen_from_the_keyboard(cx: &mut TestAppContext) {
     assert!(request(&fixture, "listVms").path.contains(DOCS));
     assert!(spoken(cx, window).contains("Open virtual machine Example Mac"));
 }
+
+#[cfg(feature = "daemon-integration")]
+#[path = "vms/installed.rs"]
+mod installed;

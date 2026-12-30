@@ -12,6 +12,7 @@ pub mod databases;
 pub mod errors;
 #[path = "../cluster/model/fills.rs"]
 pub mod fills;
+pub(crate) mod find;
 pub mod format;
 pub mod forms;
 pub mod history;
@@ -39,7 +40,10 @@ pub mod settings;
 #[path = "../compute/model/simulator_keys.rs"]
 pub mod simulator_keys;
 pub mod specs;
+#[path = "../storage/model/state.rs"]
+pub(crate) mod storage_state;
 pub mod text;
+pub mod themes;
 pub mod usage;
 #[path = "../storage/model/volume_use.rs"]
 pub mod volume_use;

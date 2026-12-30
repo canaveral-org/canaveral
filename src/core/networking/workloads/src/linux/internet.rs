@@ -111,8 +111,7 @@ impl InternetPath {
     }
 
     /// Create or repair the connection and decide again where it may lead.
-    /// `resolvers` are the public DNS resolvers, such as
-    /// [`crate::PUBLIC_RESOLVERS`]: the way out is decided for their
+    /// The way out is decided for the configured public DNS resolvers'
     /// addresses, and the mesh namespace itself reaches nothing else.
     /// `denied` are the node and control addresses no workload may reach. A
     /// connection that is not open forwards nothing, also after an error

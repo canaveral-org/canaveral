@@ -1,17 +1,23 @@
 //! What is in several projects at once, for a small picture of each.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::Arc};
 
 use canaveral_sdk::{
-    types::{CanvasPlace, Id, RouteResource, ServiceResource, VmResource, VolumeResource},
-    CanaveralClient, Error,
+    types::{
+        CanvasPlace, DatabaseResource, Id, RouteResource, SecretResource, ServiceResource,
+        VmResource, VolumeResource,
+    },
+    Error,
 };
-use gpui_kit::{App, AppContext as _, Entity};
+use gpui_kit::{App, AppContext as _, Entity, Global, WeakEntity};
+use tokio::sync::Semaphore;
 
 use super::{
-    expired,
-    live::{read_places, Live},
-    map::{all, visible},
+    followers::Filter,
+    live::{read_places, Live, PicturePolls},
+    map::{shared_all, visible},
+    pacing::OVERVIEW_REPORT_INTERVAL,
+    shared_reads::ReadClient,
 };
 
 /// The things of a project as their lists give them. The list of services
@@ -22,16 +28,20 @@ pub struct ProjectLists {
     pub vms: Vec<VmResource>,
     pub volumes: Vec<VolumeResource>,
     pub routes: Vec<RouteResource>,
+    pub databases: Vec<DatabaseResource>,
+    pub secrets: Vec<SecretResource>,
     /// Where people put them on the canvas of the project.
     pub places: Vec<CanvasPlace>,
 }
 
 impl ProjectLists {
-    fn is_empty(&self) -> bool {
-        self.services.is_empty()
-            && self.vms.is_empty()
-            && self.volumes.is_empty()
-            && self.routes.is_empty()
+    pub(crate) fn len(&self) -> usize {
+        self.services.len()
+            + self.vms.len()
+            + self.volumes.len()
+            + self.routes.len()
+            + self.databases.len()
+            + self.secrets.len()
     }
 }
 
@@ -41,90 +51,125 @@ pub enum Look {
     Into(ProjectLists),
     /// This person may not look into it.
     Locked,
-    /// It could not be read, which says nothing about the others.
-    Failed,
 }
 
-/// What is in each of `projects`. A project takes five requests however much
-/// is in it, and four when it is empty. The projects are read one after the
-/// other, because this is repeated while their cards are on screen.
-pub fn project_lists(
-    organisation: Id,
-    projects: Vec<Id>,
-    cx: &mut App,
-) -> Entity<Live<BTreeMap<Id, Look>>> {
-    cx.new(|cx| {
-        Live::new(
-            Arc::new(move |client: &CanaveralClient| {
-                let (client, projects) = (client.clone(), projects.clone());
+struct Pictures {
+    opened: HashMap<(Id, Id), WeakEntity<Live<Look>>>,
+    slots: Arc<Semaphore>,
+    polls: Rc<RefCell<PicturePolls>>,
+}
+
+impl Global for Pictures {}
+
+/// The same picture is used on Home, Projects and in their other windows.
+pub fn project_picture(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<Look>> {
+    if cx.try_global::<Pictures>().is_none() {
+        cx.set_global(Pictures {
+            opened: HashMap::new(),
+            slots: Arc::new(Semaphore::new(4)),
+            polls: Rc::default(),
+        });
+    }
+    let pictures = cx.global::<Pictures>();
+    let key = (organisation, project);
+    if let Some(live) = pictures.opened.get(&key).and_then(WeakEntity::upgrade) {
+        return live;
+    }
+    let slots = pictures.slots.clone();
+    let polls = pictures.polls.clone();
+    let live = cx.new(|cx| {
+        let mut live = Live::shared(
+            Arc::new(move |client: &ReadClient| {
+                let (client, slots) = (client.clone(), slots.clone());
                 Box::pin(async move {
-                    let mut read = BTreeMap::new();
-                    for project in projects {
-                        let lists = lists(&client, organisation, project).await;
-                        let look = match visible(lists) {
-                            Ok(Some(lists)) => Look::Into(lists),
-                            Ok(None) => Look::Locked,
-                            Err(error) if is_of_all(&error) => return Err(error),
-                            Err(_) => Look::Failed,
-                        };
-                        read.insert(project, look);
+                    let _slot = slots
+                        .acquire()
+                        .await
+                        .expect("the picture reader has a slot");
+                    match visible(lists(&client, organisation, project).await) {
+                        Ok(Some(lists)) => Ok(Look::Into(lists)),
+                        Ok(None) => Ok(Look::Locked),
+                        Err(error) => Err(error),
                     }
-                    Ok(read)
                 })
             }),
             |_| false,
             cx,
         )
-    })
-}
-
-/// Whether the next project would fail in the same way: the session has ended,
-/// nothing answers, or the API asks to wait.
-fn is_of_all(error: &Error) -> bool {
-    expired(error)
-        || error.retry_after().is_some()
-        || matches!(error, Error::Transport(_) | Error::Closed { .. })
+        .watch_interval(OVERVIEW_REPORT_INTERVAL);
+        live.share_picture_polls(polls);
+        live.watching(
+            Filter::project(
+                key,
+                &[
+                    "project", "service", "route", "vm", "volume", "database", "secret",
+                ],
+                None,
+            ),
+            cx,
+        )
+    });
+    let pictures = cx.global_mut::<Pictures>();
+    pictures.opened.retain(|_, live| live.upgrade().is_some());
+    pictures.opened.insert(key, live.downgrade());
+    live
 }
 
 /// First the routes, then the services and virtual machines, then the volumes,
 /// so whatever one of them names was there to be read after it.
-async fn lists(
-    client: &CanaveralClient,
-    organisation: Id,
-    project: Id,
-) -> Result<ProjectLists, Error> {
-    let api = client.clone();
-    let routes = all(
-        move |page| api.list_routes(organisation, project, page),
+async fn lists(client: &ReadClient, organisation: Id, project: Id) -> Result<ProjectLists, Error> {
+    let routes = shared_all(
+        client,
+        move |api, page| api.list_routes(organisation, project, page),
         |value| serde_json::from_value(value).ok(),
     )
     .await?;
-    let api = client.clone();
-    let services = all(
-        move |page| api.list_services(organisation, project, page),
+    let services = shared_all(
+        client,
+        move |api, page| api.list_services(organisation, project, page),
         |value| serde_json::from_value(value).ok(),
     )
     .await?;
-    let api = client.clone();
-    let vms = all(
-        move |page| api.list_vms(organisation, project, page),
+    let vms = shared_all(
+        client,
+        move |api, page| api.list_vms(organisation, project, page),
         |value| serde_json::from_value(value).ok(),
     )
     .await?;
-    let api = client.clone();
-    let volumes = all(
-        move |page| api.list_volumes(organisation, project, page),
+    let volumes = shared_all(
+        client,
+        move |api, page| api.list_volumes(organisation, project, page),
         |value| serde_json::from_value(value).ok(),
     )
     .await?;
+    let databases = visible(
+        shared_all(
+            client,
+            move |api, page| api.list_databases(organisation, project, page),
+            |value| serde_json::from_value(value).ok(),
+        )
+        .await,
+    )?
+    .unwrap_or_default();
+    let secrets = visible(
+        shared_all(
+            client,
+            move |api, page| api.list_secrets(organisation, project, page),
+            |value| serde_json::from_value(value).ok(),
+        )
+        .await,
+    )?
+    .unwrap_or_default();
     let mut lists = ProjectLists {
         services,
         vms,
         volumes,
         routes,
+        databases,
+        secrets,
         places: Vec::new(),
     };
-    if !lists.is_empty() {
+    if lists.len() > 0 {
         let places = read_places(client, organisation, project).await?;
         lists.places = places.unwrap_or_default();
     }

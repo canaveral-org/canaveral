@@ -773,6 +773,10 @@ impl Node {
     async fn run_over(self, api: &Api, moved: Option<&Api>) -> Result<Value, Failure> {
         let client = &api.client;
         let removes = matches!(self, Self::Remove { .. });
+        let placed = match self {
+            Self::Drain { node_id, .. } | Self::Undrain { node_id, .. } => Some(node_id),
+            _ => None,
+        };
         let call = match self {
             Self::Maintenance => client.get_node_maintenance().untyped(),
             Self::Upgrade(upgrade) => return upgrade.run(api).await,
@@ -957,7 +961,13 @@ impl Node {
                 .set_node_placement(node_id, version, Body::raw(json!({"draining": false})))
                 .untyped(),
         };
-        let reply = api.send(call).await?;
+        let reply = api.send(call).await;
+        if let Some(node_id) = placed {
+            if matches!(reply, Ok(_) | Err(Failure::Uncertain { .. })) {
+                super::upgrade::forget_manual_drain(api, node_id);
+            }
+        }
+        let reply = reply?;
         if removes {
             eprintln!("{SECRETS_LEFT}");
         }
@@ -1096,7 +1106,7 @@ mod tests {
         // Control does not answer, the machine does not, or the connection ends.
         let mut id = Uuid::nil();
         for silent in [
-            Some(FakeResponse::problem(503, "unavailable")),
+            Some(FakeResponse::problem(503, "unavailable").header("retry-after", "60")),
             Some(receipt("unknown")),
             None,
         ] {
@@ -1243,7 +1253,7 @@ mod tests {
         };
         // Control does not answer, the machine does not, or the connection ends.
         for silent in [
-            Some(FakeResponse::problem(503, "unavailable")),
+            Some(FakeResponse::problem(503, "unavailable").header("retry-after", "60")),
             Some(receipt("unknown")),
             None,
         ] {
@@ -1308,7 +1318,10 @@ mod tests {
         let file = directory.path().join("report.json");
         let answers = |fake: &FakeApi| {
             fake.reply("getNode", FakeResponse::new(200, json!({"id": NODE})));
-            fake.reply("getNodeSystem", FakeResponse::problem(503, "unavailable"));
+            fake.reply(
+                "getNodeSystem",
+                FakeResponse::problem(503, "unavailable").header("retry-after", "60"),
+            );
             fake.reply(
                 "listNodeServices",
                 FakeResponse::new(200, json!({"outcome": "answered", "services": []})),
@@ -1390,7 +1403,7 @@ mod tests {
         let id = Uuid::from_u128(7);
         let chosen =
             "--port end0 --address 192.0.2.5/24 --router 192.0.2.1 --name-server 192.0.2.1";
-        let gone = || FakeResponse::problem(503, "unavailable");
+        let gone = || FakeResponse::problem(503, "unavailable").header("retry-after", "60");
         for (looks, exit, lost_keeps) in [
             (
                 vec![gone(), change(id, "trying"), change(id, "waiting")],

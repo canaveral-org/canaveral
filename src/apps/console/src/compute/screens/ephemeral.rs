@@ -13,8 +13,8 @@ use gpui_kit::{
 
 use crate::{
     api::{self, live, Live, Session, SimulatorScreen, SimulatorState},
-    kit::{self, screen::Input},
-    model::{specs, text::queue as words},
+    kit::{self, screen::Input, ButtonKind, ButtonState, Gap},
+    model::{look::Kind, specs, text::queue as words},
 };
 
 use super::{
@@ -297,138 +297,150 @@ impl EphemeralScreen {
             .into_any_element()
     }
 
-    /// The changes the request allows as it was read: cancel while it waits,
-    /// renew and release while its lease has not ended.
-    fn actions(&self, request: &EphemeralRequest, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let mut actions = Vec::new();
-        if request.state == EphemeralState::Waiting {
-            actions.push(
-                kit::action(
-                    "cancel-request",
-                    words::CANCEL,
-                    None,
-                    true,
-                    cx.listener(|this, _, window, cx| this.cancel(window, cx)),
-                )
-                .into_any_element(),
-            );
+    pub(crate) fn heading(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let request = self.request.read(cx).state().loaded()?;
+        let (tone, mut standing) = words::standing(request);
+        if request.refusal.is_some() {
+            standing = words::state(&request.state);
         }
-        if request
+        let standing = format!("{} · {standing}", words::kind(&request.spec.kind));
+        let waiting = (request.state == EphemeralState::Waiting).then(|| {
+            kit::button_of(
+                "cancel-request",
+                words::CANCEL,
+                ButtonKind::Usual,
+                ButtonState::Ready,
+                cx.listener(|this, _, window, cx| this.cancel(window, cx)),
+            )
+            .into_any_element()
+        });
+        let give_back = Self::is_borrowed(request).then(|| {
+            kit::button_of(
+                "release",
+                words::RELEASE,
+                ButtonKind::Usual,
+                ButtonState::Ready,
+                cx.listener(|this, _, window, cx| this.release(window, cx)),
+            )
+            .into_any_element()
+        });
+        Some(
+            kit::detail_heading(
+                Kind::Vm,
+                request.spec.image.clone(),
+                Some((tone, standing)),
+                waiting.into_iter().chain(give_back).collect(),
+                cx,
+            )
+            .into_any_element(),
+        )
+    }
+
+    fn is_borrowed(request: &EphemeralRequest) -> bool {
+        request
             .lease
             .as_ref()
             .is_some_and(|lease| lease.ended_as.is_none())
-        {
-            let paused = matches!(
+    }
+
+    fn what_now(&self, request: &EphemeralRequest, cx: &Context<Self>) -> Option<AnyElement> {
+        if request.state == EphemeralState::Waiting {
+            let reload = self.placement.clone();
+            let explanation = kit::live(
+                "placement-data",
+                self.placement.read(cx).state(),
+                kit::LiveText {
+                    loading: words::PLACEMENT_LOADING,
+                    empty: Vec::new(),
+                },
+                move |_, _, cx| reload.update(cx, |live, cx| live.try_again(cx)),
+                |placement| {
+                    kit::paragraphs("placement-text", words::placement(placement), cx)
+                        .into_any_element()
+                },
+                cx,
+            );
+            return Some(explanation.into_any_element());
+        }
+
+        let notes = words::borrowed_time(request);
+        if notes.is_empty() {
+            return None;
+        }
+        let can_keep = Self::is_borrowed(request)
+            && !matches!(
                 request.state,
                 EphemeralState::Pausing | EphemeralState::Paused | EphemeralState::Resuming
             );
-            if !paused {
-                actions.push(
-                    kit::action(
-                        "renew",
-                        words::RENEW,
-                        None,
-                        true,
-                        cx.listener(|this, _, window, cx| this.renew(window, cx)),
-                    )
-                    .into_any_element(),
-                );
-            }
-            actions.push(
-                kit::action(
-                    "release",
-                    words::RELEASE,
-                    None,
-                    true,
-                    cx.listener(|this, _, window, cx| this.release(window, cx)),
+        let renew = can_keep.then(|| {
+            kit::inline_button(
+                "renew",
+                words::RENEW,
+                ButtonState::Ready,
+                cx.listener(|this, _, window, cx| this.renew(window, cx)),
+            )
+        });
+        Some(
+            kit::line("borrowed-time", Gap::Related)
+                .child(
+                    kit::column("borrowed-note", Gap::None)
+                        .max_w_full()
+                        .child(kit::paragraphs("time", notes, cx)),
                 )
+                .children(renew)
                 .into_any_element(),
-            );
-        }
-        actions
+        )
     }
 }
 
 impl Render for EphemeralScreen {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.session.read(cx).state().me().is_none() {
             return super::signed_out(&self.session, cx);
         }
         let read = self.request.read(cx).state().loaded().cloned();
-        let actions = read
-            .as_ref()
-            .map(|request| self.actions(request, cx))
-            .unwrap_or_default();
-        let lease = read.as_ref().map(|request| match &request.lease {
-            Some(lease) => kit::fields("lease-fields", words::lease(lease), cx).into_any_element(),
-            None => {
-                kit::paragraphs("no-lease", vec![words::NO_LEASE.into()], cx).into_any_element()
-            }
-        });
+        let overview = read.as_ref().and_then(|request| self.what_now(request, cx));
         let simulator = read.as_ref().is_some_and(words::simulator);
         let screen = (simulator || self.screen.is_some()).then(|| self.screen_part(cx));
+        let technical = read.as_ref().map(|request| {
+            let fields = kit::fields(
+                "request-technical-fields",
+                words::request_technical(request),
+                cx,
+            );
+            kit::technical("request-technical", fields, window, cx).into_any_element()
+        });
         let request = self.request.clone();
         let details = kit::live(
             "request-data",
             self.request.read(cx).state(),
             kit::LiveText {
                 loading: words::REQUEST_LOADING,
-                empty: Vec::new(),
+                empty: vec![words::REQUEST_MISSING.into()],
             },
-            move |_, _, cx| request.update(cx, |live, cx| live.reload(cx)),
-            |request| kit::fields("request-fields", words::details(request), cx).into_any_element(),
-            cx,
-        );
-        let placement = self.placement.clone();
-        let explained = kit::live(
-            "placement-data",
-            self.placement.read(cx).state(),
-            kit::LiveText {
-                loading: words::PLACEMENT_LOADING,
-                empty: Vec::new(),
-            },
-            move |_, _, cx| placement.update(cx, |live, cx| live.reload(cx)),
-            |placement| {
-                kit::paragraphs("placement-text", words::placement(placement), cx)
-                    .into_any_element()
+            move |_, _, cx| request.update(cx, |live, cx| live.try_again(cx)),
+            |request| {
+                let rows = words::details(request)
+                    .into_iter()
+                    .map(|(name, value)| kit::SettingRow::new(name, name, value))
+                    .collect();
+                kit::wide_section(
+                    "request-settings",
+                    words::SETTINGS_SECTION,
+                    kit::setting_rows("request-fields", words::SETTINGS_SECTION, rows, cx),
+                    cx,
+                )
+                .into_any_element()
             },
             cx,
         );
-        let mut content = div().flex().flex_col().gap_6();
-        let mut details_part = div().flex().flex_col().gap_3();
-        if !actions.is_empty() {
-            details_part = details_part.child(kit::row("request-actions", actions));
-        }
-        let wipe = read.as_ref().and_then(|request| {
-            let lease = request.lease.as_ref()?;
-            words::wipe(&request.state, lease)
-        });
-        if let Some(wipe) = wipe {
-            details_part = details_part.child(kit::paragraphs("wipe", vec![wipe], cx));
-        }
-        if let Some(screen) = screen {
-            content = content.child(kit::wide_section(
-                "simulator-screen",
-                words::SCREEN_SECTION,
-                screen,
-                cx,
-            ));
-        }
-        content = content.child(kit::section(
-            "details",
-            words::DETAILS_SECTION,
-            details_part.child(details),
-            cx,
-        ));
-        content = content.child(kit::section(
-            "placement",
-            words::PLACEMENT_SECTION,
-            explained,
-            cx,
-        ));
-        if let Some(lease) = lease {
-            content = content.child(kit::section("lease", words::LEASE_SECTION, lease, cx));
-        }
-        content.into_any_element()
+        kit::page("request-page")
+            .children(overview)
+            .children(screen.map(|screen| {
+                kit::wide_section("simulator-screen", words::SCREEN_SECTION, screen, cx)
+            }))
+            .child(details)
+            .children(technical)
+            .into_any_element()
     }
 }

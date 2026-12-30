@@ -2,6 +2,8 @@
 //! data. The same panel as a screen of its own is in `services`.
 
 mod common;
+#[path = "service_panel/deployments.rs"]
+mod deployments;
 #[path = "service_panel/logs.rs"]
 mod logs;
 #[path = "service_panel/volumes.rs"]
@@ -28,11 +30,12 @@ use canaveral_sdk::{
     types::{Id, ServiceResource},
 };
 use common::{
-    click, click_far, click_within, dialog_open, open, operations, press, settle, spoken,
-    window_options, Fixture, LAB, PROJECT, SERVICE,
+    click, click_within, dialog_open, open, operations, press, settle, spoken, window_options,
+    Fixture, LAB, PROJECT, SERVICE,
 };
 use gpui_kit::{
-    test::TestWindowExt as _, AnyWindowHandle, AppContext as _, ElementId, TestAppContext,
+    px, size, test::TestWindowExt as _, AnyWindowHandle, AppContext as _, ElementId,
+    InputEvent as _, TestAppContext, VisualTestContext,
 };
 use serde_json::{json, Value};
 
@@ -56,9 +59,13 @@ async fn beside(
 ) -> (AnyWindowHandle, Asked) {
     let answer = |operation: &str, body| fixture.api.reply(operation, FakeResponse::new(200, body));
     answer("listRoutes", common::routes());
-    answer("listVolumes", common::volumes());
+    fixture
+        .api
+        .reply_by("listVolumes", |_| FakeResponse::new(200, common::volumes()));
     fixture.answer_secrets();
-    answer("listServices", common::service_resources());
+    fixture.api.reply_by("listServices", |_| {
+        FakeResponse::new(200, common::service_resources())
+    });
     answer("getServiceMetrics", common::no_use());
     beside_project(cx, fixture, service).await
 }
@@ -131,6 +138,11 @@ fn expect(tree: &str, texts: &[&str]) {
     }
 }
 
+fn settings(cx: &mut TestAppContext, window: AnyWindowHandle, section: usize) {
+    click(cx, window, "Settings");
+    click(cx, window, ElementId::named_usize("setting-link", section));
+}
+
 #[gpui_kit::test]
 async fn the_panel_shows_a_service_without_technical_words(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
@@ -141,8 +153,6 @@ async fn the_panel_shows_a_service_without_technical_words(cx: &mut TestAppConte
         &[
             "example-api",
             "3 of 3 healthy",
-            "Processor: 0.5 CPU",
-            "Memory: 512 MB",
             // Each copy is on the card of its node.
             "Node One",
             "Copy 1: healthy. On Node One.",
@@ -152,6 +162,19 @@ async fn the_panel_shows_a_service_without_technical_words(cx: &mut TestAppConte
             "For everyone",
             "example-api:8080",
             "For this project",
+        ],
+    );
+    // The other route of the project leads elsewhere, and what only a few
+    // people need is closed.
+    for hidden in ["5432", common::UPLOADS, common::NODE_TWO] {
+        assert!(!tree.contains(hidden), "shows {hidden}: {tree}");
+    }
+    click(cx, window, "Metrics");
+    expect(&said(cx, window), &["Processor: 0.5 CPU", "Memory: 512 MB"]);
+    settings(cx, window, 4);
+    expect(
+        &said(cx, window),
+        &[
             "/var/lib/uploads",
             "10 GB",
             "In use",
@@ -159,12 +182,8 @@ async fn the_panel_shows_a_service_without_technical_words(cx: &mut TestAppConte
             "Being made",
         ],
     );
-    // The other route of the project leads elsewhere, and what only a few
-    // people need is closed.
-    for hidden in ["5432", common::IMAGE, common::UPLOADS, common::NODE_TWO] {
-        assert!(!tree.contains(hidden), "shows {hidden}: {tree}");
-    }
-    click_far(cx, window, "toggle");
+    settings(cx, window, 6);
+    click(cx, window, "toggle");
     expect(&said(cx, window), &[common::IMAGE, common::UPLOADS]);
 
     // They stay open over a moment in which the service cannot be read.
@@ -174,7 +193,7 @@ async fn the_panel_shows_a_service_without_technical_words(cx: &mut TestAppConte
     }
     let failed = FakeResponse::problem(503, "unavailable");
     // The first of these reads still gets the answer from before.
-    read_again_as(cx, &fixture, [failed]);
+    read_again_as(cx, &fixture, [failed], common::service_resources());
     read_again(cx, &fixture, common::healthy_service());
     let tree = said(cx, window);
     assert!(!tree.contains(common::IMAGE), "{tree}");
@@ -195,6 +214,44 @@ async fn the_panel_says_of_a_service_what_its_block_says(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
+async fn the_head_keeps_its_buttons_in_place_and_its_words_whole_at_large_text(
+    cx: &mut TestAppContext,
+) {
+    let fixture = Fixture::signed_in();
+    fixture.api.reply(
+        "getService",
+        FakeResponse::problem(503, "service_unavailable"),
+    );
+    fixture.api.reply(
+        "getOpenApi",
+        FakeResponse::new(200, common::contract(common::known(""))),
+    );
+    let (window, _) = beside(cx, &fixture, common::healthy_service()).await;
+    cx.update(|cx| canaveral_console::kit::text_size::set(200, cx));
+    VisualTestContext::from_window(window, cx).simulate_resize(size(px(720.), px(480.)));
+    let place = |cx: &mut TestAppContext, id: &'static str| {
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.find(id).bounds()
+        })
+        .unwrap()
+    };
+    let (own_screen, close) = (place(cx, "own-screen"), place(cx, "close"));
+    assert!(close.right() > px(660.), "{close:?}");
+
+    assert!(!said(cx, window).contains("example-api"));
+    click(cx, window, "reload");
+    settle(cx);
+    assert_eq!(place(cx, "own-screen"), own_screen);
+    assert_eq!(place(cx, "close"), close);
+    let (name, tabs) = (place(cx, "name"), place(cx, "service-views"));
+    assert!(name.right() <= own_screen.left(), "{name:?}");
+    // The tabs have the whole width, below the buttons.
+    assert!(tabs.top() >= close.bottom(), "{tabs:?}");
+    assert!(tabs.right() > own_screen.right(), "{tabs:?}");
+}
+
+#[gpui_kit::test]
 async fn an_address_is_copied_with_one_click(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, _) = beside(cx, &fixture, common::healthy_service()).await;
@@ -202,9 +259,77 @@ async fn an_address_is_copied_with_one_click(cx: &mut TestAppContext) {
         (0_usize, "https://app.example.com"),
         (1, "example-api:8080"),
     ] {
-        click_within(cx, window, ElementId::named_usize("address", row), "copy");
-        let copied = cx.read_from_clipboard().and_then(|item| item.text());
-        assert_eq!(copied.as_deref(), Some(address));
+        assert_eq!(copied(cx, window, row).as_deref(), Some(address));
+    }
+}
+
+/// What the copy button of an address copies. The button shows under the mouse.
+fn copied(cx: &mut TestAppContext, window: AnyWindowHandle, row: usize) -> Option<String> {
+    let id = ElementId::named_usize("address", row);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let position = window.find(id.clone()).bounds().center();
+        window.dispatch_event(
+            gpui_kit::MouseMoveEvent {
+                position,
+                pressed_button: None,
+                modifiers: gpui_kit::Modifiers::default(),
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.render_frame(cx);
+    })
+    .unwrap();
+    click_within(cx, window, id, "copy");
+    cx.read_from_clipboard().and_then(|item| item.text())
+}
+
+/// A port alone says too little, and an address that takes nobody in says so.
+#[gpui_kit::test]
+async fn a_published_port_says_when_it_takes_no_visitors(cx: &mut TestAppContext) {
+    for (state, reason, closed) in [
+        ("serving", "serving", None),
+        ("pending", "listener_unavailable", Some("Not open now")),
+        (
+            "serving",
+            "node_connection_limit_exhausted",
+            Some("Full, new visitors are refused"),
+        ),
+    ] {
+        let fixture = Fixture::signed_in();
+        let mut routes = common::routes();
+        let config = &mut routes["items"][1]["spec"]["workload"]["config"];
+        config["backend"] = json!({ "kind": "service", "serviceId": SERVICE, "port": "http" });
+        config["audience"] = json!("public");
+        fixture
+            .api
+            .reply("listRoutes", FakeResponse::new(200, routes));
+        let mut service = common::healthy_service();
+        let mut published = common::publication();
+        published["state"] = json!(state);
+        published["reason"] = json!(reason);
+        service["ingressRoutes"] = json!([published]);
+        let (window, _) = beside(cx, &fixture, service).await;
+        let tree = said(cx, window);
+        let count = |text: &str| tree.lines().filter(|line| line.contains(text)).count();
+        assert_eq!(count("TCP port 5432. For everyone"), 1, "{tree}");
+        for text in ["Not open now", "Full, new visitors are refused"] {
+            assert_eq!(count(text), usize::from(closed == Some(text)), "{tree}");
+        }
+        // The words stand below the port, so that neither pushes the other out.
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let row = ElementId::named_usize("address", 1);
+            if closed.is_some() {
+                let value = window.within(row.clone()).find("address-value").bounds();
+                let words = window.within(row).find("address-closed").bounds();
+                assert!(words.top() >= value.bottom(), "{value:?} {words:?}");
+                assert_eq!(words.left(), value.left());
+            }
+        })
+        .unwrap();
+        assert_eq!(copied(cx, window, 1).as_deref(), Some("5432"));
     }
 }
 
@@ -226,6 +351,7 @@ async fn the_panel_closes_and_leads_to_the_screen_of_the_service(cx: &mut TestAp
 async fn escape_closes_a_dialog_before_the_panel(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, asked) = beside(cx, &fixture, common::healthy_service()).await;
+    settings(cx, window, 2);
     click(cx, window, "change");
     expect(
         &said(cx, window),
@@ -253,6 +379,7 @@ async fn removing_the_service_closes_the_panel(cx: &mut TestAppContext) {
         "listServices",
         FakeResponse::new(200, common::service_resources()),
     );
+    settings(cx, window, 8);
     click(cx, window, "remove");
     click(cx, window, "submit");
     assert_eq!(*asked.closed.borrow(), 1);
@@ -273,6 +400,8 @@ async fn a_service_with_several_copies_cannot_have_a_volume(cx: &mut TestAppCont
         ],
     );
     // It has three copies, and says why it cannot have one.
+    settings(cx, window, 4);
+    let tree = said(cx, window);
     expect(&tree, &[words::VOLUMES, volume_words::ONE_COPY]);
     assert!(!tree.contains(volume_words::NEW), "{tree}");
     assert!(!operations(&fixture)
@@ -311,56 +440,71 @@ async fn what_could_not_be_read_is_said_and_read_again(cx: &mut TestAppContext) 
         "listServices",
         "getServiceMetrics",
     ] {
+        // Each part that opens again asks again.
         fixture
             .api
-            .reply(operation, FakeResponse::problem(403, "forbidden"));
+            .reply_by(operation, |_| FakeResponse::problem(403, "forbidden"));
     }
     fixture.answer_secrets();
     let (window, _) = beside_project(cx, &fixture, common::healthy_service()).await;
-    let tree = said(cx, window);
-    let unread = [
-        words::ROUTES_UNREAD,
-        words::NAME_UNREAD,
-        words::VOLUMES_UNREAD,
-        words::USE_UNREAD,
-    ];
-    expect(&tree, &unread);
-    let aloud = common::said_aloud(cx, window);
-    for text in unread {
-        assert!(aloud.iter().any(|said| said == text), "{aloud:?}");
+    for (tab, text) in [
+        ("Deployments", words::ROUTES_UNREAD),
+        ("Deployments", words::NAME_UNREAD),
+        ("Settings", words::VOLUMES_UNREAD),
+        ("Metrics", words::USE_UNREAD),
+    ] {
+        click(cx, window, tab);
+        expect(&said(cx, window), &[text]);
+        assert!(common::said_aloud(cx, window)
+            .iter()
+            .any(|said| said == text));
     }
-    // The volumes are in what the service asks for, so they are shown.
-    expect(&tree, &["/var/lib/uploads"]);
+    settings(cx, window, 4);
+    expect(&said(cx, window), &["/var/lib/uploads"]);
+    click(cx, window, "Deployments");
+    let tree = said(cx, window);
     for wrong in ["example-api:8080", words::NO_ADDRESS] {
         assert!(!tree.contains(wrong), "shows {wrong}: {tree}");
     }
-
-    let answer = |operation: &str, body| fixture.api.reply(operation, FakeResponse::new(200, body));
-    answer("listRoutes", common::routes());
-    answer("listVolumes", common::volumes());
     fixture.answer_secrets();
-    answer("listServices", common::service_resources());
-    answer("getServiceMetrics", common::healthy_use());
-    for part in [
-        "routes-unread",
-        "name-unread",
-        "volumes-unread",
-        "use-unread",
-    ] {
-        click_within(cx, window, ElementId::from(part), "again");
-    }
-    let tree = said(cx, window);
-    expect(
-        &tree,
-        &[
+    for (tab, part, operation, body, read) in [
+        (
+            "Deployments",
+            "routes-unread",
+            "listRoutes",
+            common::routes(),
             "https://app.example.com",
+        ),
+        (
+            "Deployments",
+            "name-unread",
+            "listServices",
+            common::service_resources(),
             "example-api:8080",
+        ),
+        (
+            "Settings",
+            "volumes-unread",
+            "listVolumes",
+            common::volumes(),
             "10 GB",
+        ),
+        (
+            "Metrics",
+            "use-unread",
+            "getServiceMetrics",
+            common::healthy_use(),
             "236 MB of 512 MB now",
-        ],
-    );
-    for gone in unread {
-        assert!(!tree.contains(gone), "shows {gone}: {tree}");
+        ),
+    ] {
+        click(cx, window, tab);
+        if tab == "Settings" {
+            settings(cx, window, 4);
+        }
+        assert!(!said(cx, window).contains(read), "{read} before Try again");
+        fixture.api.reply(operation, FakeResponse::new(200, body));
+        click_within(cx, window, ElementId::from(part), "again");
+        expect(&said(cx, window), &[read]);
     }
 }
 
@@ -393,6 +537,16 @@ async fn a_volume_that_fills_up_is_said_first(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let window = with_filling_volume(cx, &fixture, 0).await;
     let tree = said(cx, window);
+    let place = |text| {
+        tree.find(text)
+            .unwrap_or_else(|| panic!("missing {text}: {tree}"))
+    };
+    assert!(
+        place(words::VOLUME_WARNING) < place(words::ADDRESSES),
+        "{tree}"
+    );
+    click(cx, window, "view-volume");
+    let tree = said(cx, window);
     expect(
         &tree,
         &[
@@ -404,11 +558,6 @@ async fn a_volume_that_fills_up_is_said_first(cx: &mut TestAppContext) {
             "Make uploads larger",
         ],
     );
-    let place = |text: &str| tree.find(text).unwrap();
-    assert!(
-        place("/var/lib/uploads") < place(words::PROCESSOR),
-        "{tree}"
-    );
 }
 
 #[gpui_kit::test]
@@ -416,6 +565,7 @@ async fn a_volume_grows_while_its_machine_goes_on_reporting(cx: &mut TestAppCont
     let fixture = Fixture::signed_in();
     let answer = |operation: &str, body| fixture.api.reply(operation, FakeResponse::new(200, body));
     let window = with_filling_volume(cx, &fixture, 500 << 20).await;
+    settings(cx, window, 4);
     let grow = format!("grow-{}", common::UPLOADS);
     click(cx, window, grow.clone());
     expect(
@@ -458,6 +608,7 @@ async fn a_volume_grows_while_its_machine_goes_on_reporting(cx: &mut TestAppCont
 async fn a_volume_of_a_stack_is_made_larger_in_the_stack(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let window = with_filling_volume(cx, &fixture, 500 << 20).await;
+    settings(cx, window, 4);
     let mut volumes = common::filling_volumes(0, 3);
     let stack = json!({ "kind": "stack", "id": "3c000000-0000-4000-8000-000000000001" });
     volumes["items"][0]["managedBy"] = stack;
@@ -477,6 +628,7 @@ async fn a_volume_of_a_stack_is_made_larger_in_the_stack(cx: &mut TestAppContext
 async fn a_volume_that_may_not_grow_says_why(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let window = with_filling_volume(cx, &fixture, 500 << 20).await;
+    settings(cx, window, 4);
     click(cx, window, format!("grow-{}", common::UPLOADS));
     let refused = FakeResponse::problem(409, "volume_quota");
     fixture.api.reply("editVolume", refused);
@@ -501,13 +653,25 @@ async fn with_use(
     fixture.answer_secrets();
     answer("listServices", common::service_resources());
     answer("getServiceMetrics", used);
-    beside_project(cx, fixture, service).await.0
+    let window = beside_project(cx, fixture, service).await.0;
+    click(cx, window, "Metrics");
+    window
 }
 
 /// Waits until everything that the panel reads each 15 seconds was read again.
 fn read_again(cx: &mut TestAppContext, fixture: &Fixture, service: Value) {
+    let list = listed(&service);
     let answers = [service.clone(), service].map(|service| FakeResponse::new(200, service));
-    read_again_as(cx, fixture, answers);
+    read_again_as(cx, fixture, answers, list);
+}
+
+/// The services of the project, with `service` as its own read gives it.
+fn listed(service: &Value) -> Value {
+    let mut services = common::service_resources();
+    services["items"][0] = service.clone();
+    let listed = services["items"][0].as_object_mut().unwrap();
+    listed.remove("replicaSteps");
+    services
 }
 
 /// The same, with these answers for the service.
@@ -515,14 +679,16 @@ fn read_again_as<const N: usize>(
     cx: &mut TestAppContext,
     fixture: &Fixture,
     services: [FakeResponse; N],
+    list: Value,
 ) {
     let answer = |operation: &str, body| fixture.api.reply(operation, FakeResponse::new(200, body));
     for service in services {
+        fixture.answer_empty_history();
         fixture.answer_operator();
         answer("listRoutes", common::routes());
         answer("listVolumes", common::volumes());
         fixture.answer_secrets();
-        answer("listServices", common::service_resources());
+        answer("listServices", list.clone());
         answer("listNodes", common::nodes());
         fixture.api.reply("getService", service);
     }
@@ -591,6 +757,9 @@ async fn the_panel_charts_what_the_copies_use(cx: &mut TestAppContext) {
 async fn use_that_is_not_measured_is_never_a_number(cx: &mut TestAppContext) {
     // One machine measures and the other does not.
     let fixture = Fixture::signed_in();
+    fixture.api.reply_by("getService", |_| {
+        FakeResponse::new(200, common::starting_service())
+    });
     let used = common::first_use();
     let window = with_use(cx, &fixture, common::starting_service(), used.clone()).await;
     let why = format!("Copy 2: {}", common::NOT_MEASURED);
@@ -621,6 +790,8 @@ async fn use_that_is_not_measured_is_never_a_number(cx: &mut TestAppContext) {
     assert!(!tree.contains("9%"), "keeps numbers: {tree}");
 
     // Without any number there is no chart, only what a copy may use.
+    cx.update_window(window, |_, window, _| window.remove_window())
+        .unwrap();
     let fixture = Fixture::signed_in();
     let mut nothing = used;
     nothing["copies"].as_array_mut().unwrap().remove(0);
@@ -721,6 +892,7 @@ async fn a_cluster_that_does_not_measure_use_yet_says_so(cx: &mut TestAppContext
     let missing = FakeResponse::problem(404, "not_found");
     fixture.api.reply("getServiceMetrics", missing);
     let (window, _) = beside_project(cx, &fixture, common::healthy_service()).await;
+    click(cx, window, "Metrics");
     let tree = said(cx, window);
     let why = "This cluster doesn't measure what services use yet. Update it to see charts.";
     expect(&tree, &["Memory: 512 MB", why]);
@@ -761,7 +933,21 @@ async fn with_secrets(
         answer("getServiceMetrics", common::no_use());
     }
     fixture.api.reply("listSecrets", secrets);
-    beside_project(cx, fixture, service).await.0
+    let window = beside_project(cx, fixture, service).await.0;
+    for _ in 0..8 {
+        fixture.answer_empty_history();
+        fixture.api.reply(
+            "listDatabases",
+            FakeResponse::new(
+                200,
+                json!({
+                    "items": [], "nextCursor": null, "watchCursor": null
+                }),
+            ),
+        );
+    }
+    click(cx, window, "Variables");
+    window
 }
 
 /// Types into the field that has the focus.
@@ -786,7 +972,7 @@ fn change(cx: &mut TestAppContext, window: AnyWindowHandle, fixture: &Fixture, s
     let answer = |operation: &str, body| fixture.api.reply(operation, FakeResponse::new(200, body));
     answer("editService", service.clone());
     answer("getService", service.clone());
-    answer("listServices", common::service_resources());
+    answer("listServices", listed(&service));
     click(cx, window, "submit");
     assert!(!dialog_open(cx, window));
     // The first read after it can still get an answer from before.
@@ -798,11 +984,29 @@ fn change(cx: &mut TestAppContext, window: AnyWindowHandle, fixture: &Fixture, s
     read_again(cx, fixture, service);
 }
 
-/// Clicks a button of the first secret, which is far down in the panel.
-fn click_secret(cx: &mut TestAppContext, window: AnyWindowHandle, button: &'static str) {
-    common::scroll_to_end(cx, window);
-    let secret = gpui_kit::ElementId::named_usize("secret", 0);
-    common::click_within(cx, window, secret, button);
+/// Opens the actions of the first secret, which is far down in the panel.
+fn secret_menu(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    common::click_far(
+        cx,
+        window,
+        gpui_kit::ElementId::named_usize("secret-menu", 0),
+    );
+}
+
+fn click_secret(cx: &mut TestAppContext, window: AnyWindowHandle, name: &str) {
+    secret_menu(cx, window);
+    for _ in 0..4 {
+        if common::walk::Tree::read(cx, window)
+            .nodes
+            .iter()
+            .any(|node| node.role == "MenuItem" && node.name == name && node.selected)
+        {
+            press(cx, window, &["enter"]);
+            return;
+        }
+        press(cx, window, &["down"]);
+    }
+    panic!("secret menu did not offer {name}");
 }
 
 fn secrets_of(edit: &FakeRequest) -> &Value {
@@ -817,10 +1021,11 @@ async fn a_new_secret_is_given_to_the_service_and_never_shown(cx: &mut TestAppCo
     let none = FakeResponse::new(200, none);
     let window = with_secrets(cx, &fixture, service.clone(), none).await;
     let tree = said(cx, window);
-    expect(&tree, &[secret_words::NONE, secret_words::NEW]);
-    assert!(!tree.contains(secret_words::USE), "{tree}");
+    expect(&tree, &[secret_words::NONE, "Add a secret"]);
 
-    common::click_far(cx, window, "new-secret");
+    common::click_far(cx, window, "add-secret");
+    assert!(!said(cx, window).contains(secret_words::USE));
+    common::choose_menu_item(cx, window, secret_words::NEW);
     typed(cx, window, "database-password");
     press(cx, window, &["enter"]);
     expect(&said(cx, window), &[&errors::SECRET_VALUE_MISSING.what]);
@@ -865,10 +1070,12 @@ async fn a_new_secret_is_given_to_the_service_and_never_shown(cx: &mut TestAppCo
     assert_eq!(edits.len(), 1);
     assert_eq!(edits[0].expected_version, Some(6));
     assert_eq!(*secrets_of(&edits[0]), json!([{ "id": id }]));
-    expect(
-        &said(cx, window),
-        &["database-password", "/run/secrets/database-password"],
-    );
+    let tree = said(cx, window);
+    expect(&tree, &["database-password"]);
+    assert!(!tree.contains("/run/secrets/database-password"), "{tree}");
+    click_secret(cx, window, "Copy /run/secrets/database-password");
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("/run/secrets/database-password"));
 }
 
 #[gpui_kit::test]
@@ -879,18 +1086,20 @@ async fn a_new_value_keeps_the_lines_of_a_pasted_key(cx: &mut TestAppContext) {
     let secrets = FakeResponse::new(200, common::secrets(3));
     let window = with_secrets(cx, &fixture, service, secrets).await;
     let tree = said(cx, window);
+    expect(&tree, &["database-password", "Also used by"]);
+
+    assert!(!tree.contains("/run/secrets/database-password"), "{tree}");
+    secret_menu(cx, window);
     expect(
-        &tree,
+        &said(cx, window),
         &[
-            "database-password",
             "/run/secrets/database-password",
-            "Also used by",
             "New value: database-password",
             "Take away: database-password",
         ],
     );
-
-    click_secret(cx, window, "replace");
+    press(cx, window, &["escape"]);
+    click_secret(cx, window, "New value: database-password");
     expect(&said(cx, window), &[secret_words::REPLACE_INTRO]);
     click(cx, window, "submit");
     expect(&said(cx, window), &[&errors::SECRET_VALUE_MISSING.what]);
@@ -966,7 +1175,8 @@ async fn a_secret_of_the_project_is_given_and_taken_away(cx: &mut TestAppContext
     let service = common::healthy_service();
     let secrets = FakeResponse::new(200, common::secrets(3));
     let window = with_secrets(cx, &fixture, service.clone(), secrets).await;
-    common::click_far(cx, window, "use-secret");
+    common::click_far(cx, window, "add-secret");
+    common::choose_menu_item(cx, window, secret_words::USE);
     expect(&said(cx, window), &["database-password", "mail-key"]);
     click(cx, window, "submit");
     expect(&said(cx, window), &[&errors::SECRET_MISSING.what]);
@@ -976,7 +1186,7 @@ async fn a_secret_of_the_project_is_given_and_taken_away(cx: &mut TestAppContext
     let edits = sent(&fixture, "editService");
     assert_eq!(*secrets_of(&edits[0]), json!([{ "id": common::MAIL_KEY }]));
 
-    click_secret(cx, window, "take");
+    click_secret(cx, window, "Take away: mail-key");
     expect(&said(cx, window), &[secret_words::TAKE_INTRO]);
     change(cx, window, &fixture, service.clone());
     // Answers from before are still on their way.

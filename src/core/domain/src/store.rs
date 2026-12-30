@@ -11,6 +11,9 @@ use std::{
 };
 use uuid::Uuid;
 
+#[cfg(feature = "testing")]
+mod stack_fixture;
+
 pub const DEFAULT_PAGE_SIZE: u16 = 50;
 pub const MAX_PAGE_SIZE: u16 = 200;
 pub const PHASE_ZERO_CHANGE_RETENTION: usize = 4096;
@@ -137,6 +140,7 @@ pub struct EphemeralExpiryPage {
 pub enum QueryKind {
     Ingress(crate::IngressQuery),
     Hostname(crate::HostnameQuery),
+    Tunnel(crate::tunnel::TunnelQuery),
     ServicePlacement {
         object: Object,
         replica: u16,
@@ -214,6 +218,16 @@ pub enum QueryKind {
     /// The key every secret of this installation is sealed with, if one was
     /// ever used. Internal callers only.
     SecretsKey,
+    /// The keys referenced by a backup image, with the number of values under each.
+    SecretsBackupKeys,
+    /// The same for an operator.
+    SecretsKeyStatus,
+    /// Values that are not sealed with the newest key, after `after`. Internal
+    /// callers only.
+    OldSecretValues {
+        after: Option<Object>,
+        limit: u16,
+    },
     Get(Subject),
     /// The apps a project shows, as the caller may see them.
     ShownApps {
@@ -226,6 +240,18 @@ pub enum QueryKind {
     },
     /// The earlier settings that a service can go back to.
     ServiceVersions(Object),
+    ActiveStackReleases {
+        after: Option<Uuid>,
+    },
+    StackReleases {
+        project: ProjectScope,
+        name: String,
+    },
+    StackReleasePreview {
+        project: ProjectScope,
+        name: String,
+        action: Box<crate::StackReleaseAction>,
+    },
     /// The service, for a caller about to be shown its container output.
     ServiceOutput(Object),
     List {
@@ -239,6 +265,18 @@ pub enum QueryKind {
         limit: u16,
     },
     Me,
+    ClientDevices,
+    ClientHistory {
+        project: ProjectScope,
+        mine: bool,
+        before: Option<crate::ClientHistoryPosition>,
+        limit: u16,
+    },
+    ClientDeviceTarget {
+        object: Object,
+        port: String,
+        proof: crate::ClientDeviceProof,
+    },
     /// Validate an Actor::Setup credential before preparing a redemption.
     CheckSetup,
     /// Phase 0 has exactly one local node. Only internal actors may query it.
@@ -321,6 +359,16 @@ pub enum QueryKind {
     PlanEphemeralAdmission,
     /// The next request to admit among the nodes that made these offers.
     PlanOfferedEphemeral(Vec<crate::EphemeralOffer>),
+    /// The paused request that can start again under the current offers.
+    PlanOfferedResume(Vec<crate::EphemeralOffer>),
+    PlanPriorityPreemption(Vec<crate::EphemeralOffer>),
+    PlanPermanentPriorityPreemption {
+        object: Object,
+        replica: u16,
+        generation: Version,
+        time: crate::PlacementTime,
+        observed_at: Timestamp,
+    },
     /// What this project can ask for among the nodes that made these offers.
     EphemeralChoices {
         project: crate::ProjectScope,
@@ -464,6 +512,9 @@ pub struct GrantCandidatePage {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum View {
+    TunnelState(Box<crate::tunnel::TunnelState>),
+    TunnelCandidates(Vec<crate::NodeActor>),
+    TunnelStatus(Box<crate::tunnel::TunnelStatus>),
     IngressLimits(crate::IngressLimits),
     IngressAddresses(Vec<std::net::IpAddr>),
     IngressDelegation(Vec<crate::IngressPortRange>),
@@ -488,7 +539,10 @@ pub enum View {
         /// Seconds from the service clock to the time of day, once known.
         ahead: Option<i64>,
     },
-    SecretsKey(Option<crate::SecretsKeyId>),
+    SecretsKey(Option<crate::SecretsKeyState>),
+    SecretsBackupKeys(Vec<(crate::SecretsKeyId, u64)>),
+    SecretsKeyStatus(crate::SecretsRotationStatus),
+    OldSecretValues(Vec<crate::OldSecretValue>),
     RecoveryKey(crate::RecoveryKeyStatus),
     Settings(crate::settings::SettingList),
     HostnameIngressCertificate {
@@ -504,6 +558,12 @@ pub enum View {
     SharedWebListeners(crate::SharedWebListeners),
     ServiceArchitectures(std::collections::BTreeSet<String>),
     ServiceVersions(Box<crate::ServiceVersions>),
+    StackReleases(Box<Vec<crate::StackRelease>>),
+    StackReleasePreview(Box<crate::Applied>),
+    ActiveStackReleases {
+        items: Vec<crate::StackReleaseCursor>,
+        next_after: Option<Uuid>,
+    },
     ServicePlacement {
         images_pinned: bool,
         registry_allowed: bool,
@@ -520,6 +580,10 @@ pub enum View {
     },
     LocalVolumeCandidate {
         object: Option<Object>,
+        next: Option<LocalVolumeCursor>,
+    },
+    LocalVolumeConflict {
+        object: Object,
         next: Option<LocalVolumeCursor>,
     },
     VolumeAllocation(Option<crate::VolumeAllocation>),
@@ -554,6 +618,12 @@ pub enum View {
     Resource(Resource),
     ShownApps(crate::ShownApps),
     Me(Me),
+    ClientDevices(Vec<crate::ClientDevice>),
+    ClientHistory(crate::ClientHistoryPage),
+    ClientDeviceTarget {
+        target: crate::ClientTarget,
+        use_due: bool,
+    },
     SetupUsable,
     PermanentReconcile {
         items: Vec<crate::PermanentReconcileItem>,
@@ -594,9 +664,14 @@ pub enum View {
     EphemeralQueue(crate::EphemeralQueueSummary),
     EphemeralPlacement(crate::EphemeralPlacement),
     EphemeralAdmission(Option<crate::EphemeralAdmission>),
+    EphemeralResume(Option<EphemeralExpiryTarget>),
+    PriorityPreemption(bool),
     EphemeralExpiry(EphemeralExpiryPage),
     EphemeralChoices(Vec<crate::EphemeralChoice>),
-    NodeEphemerals(Vec<crate::EphemeralRequest>),
+    NodeEphemerals {
+        at: Timestamp,
+        leases: Vec<crate::EphemeralRequest>,
+    },
     Placement(crate::PlacementExplanation),
     WorkQueue(Box<canaveral_domain_cluster::WorkQueue>),
     ProjectPriority(Box<canaveral_domain_cluster::ProjectPriorityView>),

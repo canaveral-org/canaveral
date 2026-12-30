@@ -104,6 +104,7 @@ pub struct Shop {
     pub services: Vec<Value>,
     pub vms: Vec<Value>,
     pub volumes: Vec<Value>,
+    pub databases: Vec<Value>,
     pub routes: Vec<Value>,
     pub secrets: Vec<Value>,
     /// Where the project keeps its blocks.
@@ -123,7 +124,11 @@ impl Shop {
             }
             shop.add(index + 1, part, room);
         }
-        assert_eq!(shop.len(), blocks, "the shop has no more parts");
+        while shop.len() < blocks {
+            shop.service("worker", 1);
+            let number = shop.services.len();
+            shop.services.last_mut().unwrap()["spec"]["name"] = json!(format!("worker-{number}"));
+        }
         shop
     }
 
@@ -137,6 +142,18 @@ impl Shop {
             secret(DATABASE_PASSWORD, "database-password", 3),
             secret(MAIL_KEY, "mail-key", 1),
         ];
+        self
+    }
+
+    pub fn with_databases(mut self) -> Self {
+        let web = self.services[0]["id"].as_str().unwrap();
+        let mut orders = super::fixture::served_orders("running", "running", Some(web));
+        orders["status"]["address"] = json!("orders-primary.storage.example:5432");
+        let mut storage = self.volumes[0].clone();
+        storage["id"] = orders["id"].clone();
+        storage["spec"]["name"] = json!("orders-data");
+        self.volumes.push(storage);
+        self.databases = vec![orders, super::fixture::cache()];
         self
     }
 
@@ -288,43 +305,55 @@ impl Shop {
 
     /// Answers one read of everything in the shop.
     pub fn answer(&self, fixture: &Fixture) {
-        let page = |items: &[Value]| {
-            FakeResponse::new(
-                200,
-                json!({ "items": items, "nextCursor": null, "watchCursor": "c1" }),
-            )
-        };
-        fixture.api.reply("listRoutes", page(&self.routes));
-        // Each hostname works, which only its claim says.
-        for route in &self.routes {
-            let claim = json!({
-                "routeId": route["id"],
-                "hostname": route["spec"]["workload"]["config"]["listener"]["hostname"],
-                "generation": 1, "state": "active", "verification": null,
-                "txtName": "_canaveral.example.com", "txtValue": "proof-example-1",
-                "nodes": [NODE_ONE, NODE_TWO], "readyNodes": [NODE_ONE, NODE_TWO],
-                "certificate": { "state": "ready", "expiresAt": 1_796_515_200,
-                                 "failureReason": null, "lastAttemptAt": null,
-                                 "wrappingKeyIssue": null },
-            });
-            let claim = FakeResponse::new(200, claim);
-            fixture.api.reply("getHostname", claim);
-        }
-        // The list leaves out where the copies are and what is published.
-        let listed: Vec<_> = self.services.iter().cloned().map(without_details).collect();
-        fixture.api.reply("listServices", page(&listed));
-        for service in &self.services {
-            fixture
-                .api
-                .reply("getService", FakeResponse::new(200, service.clone()));
-        }
-        fixture.api.reply("listVms", page(&self.vms));
-        fixture.api.reply("listVolumes", page(&self.volumes));
-        fixture.api.reply("listSecrets", page(&self.secrets));
+        self.answer_without_places(fixture);
         let places = json!({ "places": self.places });
         fixture
             .api
             .reply("getProjectCanvas", FakeResponse::new(200, places));
+    }
+
+    /// Answers the shop's data when a test keeps the saved layout separately.
+    pub fn answer_without_places(&self, fixture: &Fixture) {
+        // Each hostname works, which only its claim says.
+        let routes = self.routes.clone();
+        fixture.api.reply_by("getHostname", move |request| {
+            let id = request
+                .path
+                .rsplit('/')
+                .nth(1)
+                .expect("a route in the path");
+            let route = routes.iter().find(|route| route["id"] == id);
+            match route {
+                Some(route) => FakeResponse::new(
+                    200,
+                    json!({
+                        "routeId": route["id"],
+                        "hostname": route["spec"]["workload"]["config"]["listener"]["hostname"],
+                        "generation": 1, "state": "active", "verification": null,
+                        "txtName": "_canaveral.example.com", "txtValue": "proof-example-1",
+                        "nodes": [NODE_ONE, NODE_TWO], "readyNodes": [NODE_ONE, NODE_TWO],
+                        "certificate": {
+                            "state": "ready", "expiresAt": 1_796_515_200,
+                            "failureReason": null, "lastAttemptAt": null, "wrappingKeyIssue": null,
+                        },
+                    }),
+                ),
+                None => FakeResponse::problem(404, "not_found"),
+            }
+        });
+        let services = self.services.clone();
+        fixture.api.reply_by("getService", move |request| {
+            let id = request
+                .path
+                .rsplit('/')
+                .next()
+                .expect("a service in the path");
+            match services.iter().find(|service| service["id"] == id) {
+                Some(service) => FakeResponse::new(200, service.clone()),
+                None => FakeResponse::problem(404, "not_found"),
+            }
+        });
+        self.answer_lists(fixture);
         self.answer_apps(fixture);
     }
 
@@ -334,7 +363,12 @@ impl Shop {
                 let apps = FakeResponse::new(200, apps.clone());
                 fixture.api.reply("listShownApps", apps);
             }
-            None => fixture.answer_no_choice(),
+            None => {
+                fixture.answer_empty_history();
+                fixture
+                    .api
+                    .reply_by("listShownApps", |_| FakeResponse::problem(403, "forbidden"));
+            }
         }
     }
 
@@ -365,7 +399,7 @@ impl Shop {
         });
         let service = self.take_in(&request.expect("a service is created"));
         self.answer(fixture);
-        self.answer_panel(fixture, self.services.len() - 1);
+        self.answer_panel(fixture);
         answer.send(FakeResponse::new(201, service));
     }
 
@@ -391,37 +425,33 @@ impl Shop {
     }
 
     /// Answers the reads of the panel of one service, which are its own.
-    pub fn answer_panel(&self, fixture: &Fixture, service: usize) {
-        let service = &self.services[service];
-        let copies = service["observed"].as_array().expect("a list of copies");
-        // One that is not well is read again for what its copies wrote.
-        let well = copies.iter().all(|copy| copy["state"] == "ready");
-        for _ in 0..if well { 1 } else { 2 } {
-            fixture
-                .api
-                .reply("getService", FakeResponse::new(200, service.clone()));
-        }
+    pub fn answer_panel(&self, fixture: &Fixture) {
+        fixture.answer_empty_history();
         // While the panel stays open its use is read again and again.
         for _ in 0..3 {
             let used = FakeResponse::new(200, no_use());
             fixture.api.reply("getServiceMetrics", used);
         }
-        self.answer_lists(fixture);
         self.answer_apps(fixture);
     }
 
     /// Answers the lists that the panel shares with other screens. The Console
     /// keeps them, so they are read again after the panel is gone.
     pub fn answer_lists(&self, fixture: &Fixture) {
+        // The list leaves out where the copies are and what is published.
+        let services: Vec<_> = self.services.iter().cloned().map(without_details).collect();
         for (operation, items) in [
-            ("listServices", &self.services),
+            ("listServices", &services),
             ("listRoutes", &self.routes),
             ("listVms", &self.vms),
             ("listVolumes", &self.volumes),
+            ("listDatabases", &self.databases),
             ("listSecrets", &self.secrets),
         ] {
             let page = json!({ "items": items, "nextCursor": null, "watchCursor": "c1" });
-            fixture.api.reply(operation, FakeResponse::new(200, page));
+            fixture
+                .api
+                .reply_by(operation, move |_| FakeResponse::new(200, page.clone()));
         }
     }
 }

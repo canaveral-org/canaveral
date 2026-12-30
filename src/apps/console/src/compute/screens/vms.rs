@@ -171,23 +171,19 @@ impl VmsScreen {
                     loading: words::LOADING,
                     empty: vec![words::EMPTY.into()],
                 },
-                move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
+                move |_, _, cx| reload.update(cx, |live, cx| live.try_again(cx)),
                 |vms| {
                     let cards = vms.iter().map(|vm| {
                         let navigate = navigate.clone();
                         let route = Route::Vm(organisation, project, vm.id);
-                        card(
-                            vm,
-                            Rc::new(move |window, cx| navigate(route, window, cx)),
-                            cx,
-                        )
+                        card(vm, Rc::new(move |window, cx| navigate(route, window, cx)))
                     });
                     let unrun = !words::any_reported(vms);
                     div()
                         .flex()
                         .flex_col()
                         .gap_4()
-                        .child(kit::cards("vms", words::LIST, cards.collect()))
+                        .child(kit::items("vms", words::LIST, cards.collect(), cx))
                         .children(unrun.then(|| {
                             kit::paragraphs("vms-not-run", vec![words::NONE_RUN.into()], cx)
                         }))
@@ -199,24 +195,22 @@ impl VmsScreen {
     }
 }
 
-/// A virtual machine by its name, what it runs, how it does and how large it is.
-fn card(vm: &VmResource, open: OnSelect, cx: &App) -> AnyElement {
-    let (tone, state) = words::standing(vm);
-    let id = |part: &str| ElementId::Name(format!("{part}-{}", vm.id).into());
-    let kind = Symbol::Kind(look::Kind::Vm);
-    kit::card(
-        id("open"),
-        words::card_name(vm),
-        Some(open),
-        vec![
-            kit::card_head(kind, vm.spec.name.clone(), words::runs(vm), cx).into_any_element(),
-            kit::facts(words::sizes(vm).into(), cx).into_any_element(),
-            kit::status(id("state"), tone, state, cx)
-                .wraps()
-                .into_any_element(),
-        ],
+/// A virtual machine by its name, what it runs and how it does.
+fn card(vm: &VmResource, open: OnSelect) -> kit::Item {
+    let state = words::standing(vm);
+    let detail = std::iter::once(words::runs(vm))
+        .chain(words::sizes(vm).into_iter().map(|(_, size)| size))
+        .collect::<Vec<_>>()
+        .join(" · ");
+    kit::Item::new(
+        ElementId::Name(format!("open-{}", vm.id).into()),
+        Symbol::Kind(look::Kind::Vm),
+        vm.spec.name.clone(),
+        detail,
     )
-    .into_any_element()
+    .named(words::card_name(vm))
+    .state(Some(state))
+    .open(open)
 }
 
 /// What the form of a virtual machine holds when it opens.

@@ -1,12 +1,9 @@
 //! The checks of the Databases forms, before anything is sent: a new
 //! database's name and engine, and the service a database is connected to.
 
-use canaveral_sdk::types::{DatabaseEngine, DatabaseResource, DatabaseRuntimeState, Id};
+use canaveral_sdk::types::{DatabaseResource, DatabaseRuntimeState, Id, Plugin};
 
-use crate::model::{
-    errors::{self, Wording},
-    text::databases::ENGINES,
-};
+use crate::model::errors::{self, Wording};
 
 /// A service of the project, as the Storage screen names it: by its ID and its
 /// name, with the volumes that its containers use.
@@ -71,7 +68,7 @@ impl ServiceName {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DatabaseEntry {
     pub name: String,
-    pub engine: DatabaseEngine,
+    pub engine: String,
 }
 
 /// The longest name the contract allows.
@@ -90,41 +87,50 @@ pub fn is_label(name: &str) -> bool {
         && name.ends_with(edge)
 }
 
+/// The plugins that a database can run on, in the order of the form.
+pub fn engines(plugins: &[Plugin]) -> impl Iterator<Item = &Plugin> {
+    plugins.iter().filter(|plugin| plugin.group == "database")
+}
+
 /// The form of a new database: a name that is a DNS label, and one of the
 /// engines offered.
-pub fn database(name: &str, engine: Option<usize>) -> Result<DatabaseEntry, Wording> {
+pub fn database(
+    name: &str,
+    engine: Option<usize>,
+    plugins: &[Plugin],
+) -> Result<DatabaseEntry, Wording> {
     let name = name.trim();
     if !is_label(name) {
         return Err(errors::DATABASE_NAME_INVALID);
     }
     let engine = engine
-        .and_then(|index| ENGINES.get(index))
-        .cloned()
+        .and_then(|index| engines(plugins).nth(index))
         .ok_or(errors::ENGINE_MISSING)?;
-    if engine == DatabaseEngine::Postgresql && !can_name_server(name) {
-        return Err(errors::DATABASE_NAME_LONG);
+    if name.len() as u64 > engine.longest_name {
+        return Err(errors::database_name_long(
+            &engine.title,
+            engine.longest_name,
+        ));
     }
     Ok(DatabaseEntry {
         name: name.to_owned(),
-        engine,
+        engine: engine.name.clone(),
     })
-}
-
-/// Whether a server can have its name after this database: the server is a
-/// service, with "-db" at the end.
-fn can_name_server(name: &str) -> bool {
-    name.len() <= NAME_MAX - "-db".len()
 }
 
 /// Whether the Console offers to start or to stop a database: `Some(true)` to
 /// start it, and nothing for one that cannot have a server or is being
-/// deleted. A PostgreSQL database that was saved before Canaveral ran servers
-/// gets one when it is started, unless its name is too long for a server.
-pub fn can_run(database: &DatabaseResource) -> Option<bool> {
+/// deleted. A database that was saved before Canaveral ran servers gets one
+/// when it is started, if its engine has one and its name leaves room for it.
+/// An older installation does not list its engines, and decides that itself.
+pub fn can_run(database: &DatabaseResource, plugins: &[Plugin]) -> Option<bool> {
     let Some(runtime) = &database.runtime else {
-        return (database.spec.engine == DatabaseEngine::Postgresql
-            && can_name_server(&database.spec.name))
-        .then_some(true);
+        let known = engines(plugins).any(|engine| {
+            engine.name == database.spec.engine
+                && engine.capacity.is_some()
+                && database.spec.name.len() as u64 <= engine.longest_name
+        });
+        return (known || plugins.is_empty()).then_some(true);
     };
     match runtime.state {
         DatabaseRuntimeState::Running => Some(false),
@@ -138,13 +144,6 @@ pub fn deleting(database: &DatabaseResource) -> bool {
         .runtime
         .as_ref()
         .is_some_and(|runtime| runtime.state == DatabaseRuntimeState::Deleting)
-}
-
-/// The confirmation of a deletion: the name of the database, typed out.
-pub fn confirmed(typed: &str, name: &str) -> Result<(), Wording> {
-    (typed.trim() == name)
-        .then_some(())
-        .ok_or(errors::DATABASE_NAME_DIFFERS)
 }
 
 /// The service chosen in the connect form, from the services it offered. A
@@ -165,9 +164,32 @@ pub fn binding(
     Ok(id)
 }
 
+/// Two made-up engines, one with a server and one without.
+#[cfg(test)]
+pub(crate) fn test_engines() -> Vec<Plugin> {
+    let room =
+        serde_json::json!({ "cpuMillicores": 1, "memoryBytes": 1, "sizeBytes": 10u64 << 30 });
+    serde_json::from_value(serde_json::json!([
+        { "name": "test_server", "title": "Test Server", "summary": "One with a server.",
+          "group": "database", "longestName": 60, "endpoints": [], "actions": ["stop"],
+          "cannot": [], "version": "2", "capacity": { "least": room, "usual": room } },
+        { "name": "test_file", "title": "Test File", "summary": "One without a server.",
+          "group": "database", "longestName": 63, "endpoints": [], "actions": [],
+          "cannot": [] },
+        { "name": "test_other", "title": "Other", "summary": "Not a database.",
+          "group": "other", "longestName": 63, "endpoints": [], "actions": [],
+          "cannot": [] },
+    ]))
+    .unwrap()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn database(name: &str, engine: Option<usize>) -> Result<DatabaseEntry, Wording> {
+        super::database(name, engine, &test_engines())
+    }
 
     #[test]
     fn a_database_name_is_a_dns_label() {
@@ -175,18 +197,18 @@ mod tests {
             database(" orders-2 ", Some(0)),
             Ok(DatabaseEntry {
                 name: "orders-2".into(),
-                engine: DatabaseEngine::Postgresql,
+                engine: "test_server".into(),
             })
         );
         assert_eq!(
             database("cache", Some(1)).map(|entry| entry.engine),
-            Ok(DatabaseEngine::Sqlite)
+            Ok("test_file".into())
         );
         assert!(database(&"a".repeat(63), Some(1)).is_ok());
         assert!(database(&"a".repeat(60), Some(0)).is_ok());
         assert_eq!(
             database(&"a".repeat(61), Some(0)),
-            Err(errors::DATABASE_NAME_LONG)
+            Err(errors::database_name_long("Test Server", 60))
         );
         for name in [
             "",
@@ -209,18 +231,6 @@ mod tests {
         );
         assert_eq!(database("orders", None), Err(errors::ENGINE_MISSING));
         assert_eq!(database("orders", Some(2)), Err(errors::ENGINE_MISSING));
-    }
-
-    #[test]
-    fn a_deletion_needs_the_name_typed_out() {
-        assert_eq!(confirmed(" orders ", "orders"), Ok(()));
-        for typed in ["", "order", "Orders", "orders-2"] {
-            assert_eq!(
-                confirmed(typed, "orders"),
-                Err(errors::DATABASE_NAME_DIFFERS),
-                "{typed}"
-            );
-        }
     }
 
     #[test]

@@ -1,4 +1,54 @@
 paths:
+  /installation/secrets-key:
+    get:
+      operationId: getSecretsKey
+      x-domain-binding: "QueryKind::SecretsKeyStatus"
+      summary: Read the progress of a secrets key replacement
+      x-authorization:
+        - action: read_installation
+          actors: [operator]
+          scope: installation
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      responses:
+        "200":
+          description: Progress
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SecretsRotationStatus"}
+        "400": {$ref: "#/components/responses/Problem400"}
+        "401": {$ref: "#/components/responses/Problem401"}
+        "403": {$ref: "#/components/responses/Problem403"}
+        "404": {$ref: "#/components/responses/Problem404"}
+        "408": {$ref: "#/components/responses/Problem408"}
+        "429": {$ref: "#/components/responses/Problem429"}
+        "500": {$ref: "#/components/responses/Problem500"}
+        "503": {$ref: "#/components/responses/Problem503"}
+    post:
+      operationId: replaceSecretsKey
+      x-domain-binding: "Mutation::ReplaceSecretsKey"
+      summary: Begin replacing the key that seals project secrets
+      x-authorization:
+        - action: edit_installation
+          actors: [operator]
+          scope: installation
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - {$ref: "#/components/parameters/OperationId"}
+      responses:
+        "204": {description: Replacement requested}
+        "400": {$ref: "#/components/responses/Problem400"}
+        "401": {$ref: "#/components/responses/Problem401"}
+        "403": {$ref: "#/components/responses/Problem403"}
+        "404": {$ref: "#/components/responses/Problem404"}
+        "408": {$ref: "#/components/responses/Problem408"}
+        "409": {$ref: "#/components/responses/Problem409"}
+        "429": {$ref: "#/components/responses/Problem429"}
+        "500": {$ref: "#/components/responses/Problem500"}
+        "503": {$ref: "#/components/responses/Problem503"}
   /models:
     get:
       operationId: listModels
@@ -288,7 +338,7 @@ paths:
       operationId: createDatabase
       x-domain-binding: "Mutation::CreateDatabase"
       summary: Create a database
-      description: Creates the database without a service binding. A PostgreSQL database gets a server with its own disk space on one node and starts. An SQLite database is only recorded.
+      description: Creates the database without a service binding. When listPlugins gives its engine a capacity, it gets a server with its own disk space on one node and starts. Otherwise it is only recorded.
       x-authorization:
         - action: write_database
           actors: [project_admin]
@@ -428,7 +478,7 @@ paths:
       operationId: setDatabaseRunning
       x-domain-binding: "Mutation::SetDatabaseRunning"
       summary: Start or stop a database
-      description: A stopped database keeps its data and disk space and gives back its memory and CPU. Starting a PostgreSQL database that was only declared gives it a server.
+      description: A stopped database keeps its data and disk space and gives back its memory and CPU. Starting a database that was only declared gives it a server when its engine has one.
       x-authorization:
         - action: write_database
           actors: [project_admin]
@@ -1536,6 +1586,57 @@ paths:
         "503": {$ref: "#/components/responses/Problem503"}
 components:
   schemas:
+    SecretsRotationStatus:
+      type: object
+      additionalProperties: false
+      required: [state, remaining, request, readyNodes, waitingNodes, reentry, oldKeyRetired, retirementScope, reason, reasonNode]
+      properties:
+        state: {type: string, enum: [idle, requested, distributing, sealing, retiring, complete]}
+        remaining: {type: [integer, "null"], minimum: 0}
+        request: {type: [string, "null"], format: uuid}
+        readyNodes:
+          type: array
+          items: {$ref: "#/components/schemas/SecretsRotationNode"}
+        waitingNodes:
+          type: array
+          items: {$ref: "#/components/schemas/SecretsRotationNode"}
+        reentry:
+          description: The project secrets that need re-entry because the earlier key was lost or the saved value could not be opened.
+          type: array
+          items: {$ref: "#/components/schemas/SecretReentry"}
+        oldKeyRetired:
+          description: Every voter confirmed retirement of its copy. Other control nodes clean up after applying the completion.
+          type: boolean
+        retirementScope: {type: string, enum: [every_voter]}
+        reason:
+          type: [string, "null"]
+          enum: [key_file_unwritable, key_unavailable_on_leader, previous_key_lost, unreadable_values, waiting_for_voters, null]
+        reasonNode:
+          anyOf:
+            - {$ref: "#/components/schemas/SecretsRotationNode"}
+            - {type: "null"}
+    SecretsRotationNode:
+      type: object
+      additionalProperties: false
+      required: [id, name]
+      properties:
+        id: {$ref: "#/components/schemas/Id"}
+        name: {type: string}
+    SecretReentry:
+      type: object
+      additionalProperties: false
+      required: [project, projectName, id, name]
+      properties:
+        projectName: {type: string}
+        project:
+          type: object
+          additionalProperties: false
+          required: [organisationId, projectId]
+          properties:
+            organisationId: {$ref: "#/components/schemas/Id"}
+            projectId: {$ref: "#/components/schemas/Id"}
+        id: {$ref: "#/components/schemas/Id"}
+        name: {type: string}
     ModelPut:
       type: object
       additionalProperties: false
@@ -1692,7 +1793,8 @@ components:
             - type: "null"
     DatabaseEngine:
       type: string
-      enum: [postgresql, sqlite]
+      description: The name of a plugin in the group `database` of listPlugins.
+      pattern: ^[a-z0-9_]{1,64}$
     DatabaseSpec:
       type: object
       additionalProperties: false
@@ -1707,7 +1809,7 @@ components:
         server: {$ref: '#/components/schemas/DatabaseServer'}
     DatabaseServer:
       type: object
-      description: What the server of a PostgreSQL database may use. Absent in a request selects 10 GiB of disk, 512 MiB of memory and half a CPU on any suitable node.
+      description: What the server of a database may use, for an engine that has one. Absent in a request selects the engine's usual capacity in listPlugins, on any suitable node.
       additionalProperties: false
       required: [sizeBytes, cpuMillicores, memoryBytes]
       properties:

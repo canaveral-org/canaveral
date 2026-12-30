@@ -19,7 +19,9 @@ use common::{
     click, dialog_open, open, operations, retype, settle, spoken, visit, Fixture, DATABASE, LAB,
     LEASED, NODE_ONE, PROJECT, SERVICE, WEB,
 };
-use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
+use gpui_kit::{
+    test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, TestAppContext,
+};
 use serde_json::{json, Value};
 
 /// Ada Example, signed in, on the Routes screen, which shows the routes of
@@ -55,6 +57,39 @@ async fn on_web(
     hostname: FakeResponse,
 ) -> (AnyWindowHandle, Entity<Shell>) {
     on_route(cx, fixture, (WEB, common::web()), ("getHostname", hostname)).await
+}
+
+#[gpui_kit::test]
+async fn a_pending_hostname_is_read_again_after_five_seconds(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let _ = on_web(cx, &fixture, FakeResponse::new(200, common::hostname())).await;
+    let reads = || {
+        operations(&fixture)
+            .into_iter()
+            .filter(|operation| operation == "getHostname")
+            .count()
+    };
+    let before = reads();
+    let mut active = common::hostname();
+    active["state"] = json!("active");
+    active["readyNodes"] = json!([NODE_ONE]);
+    active["certificate"]["state"] = json!("ready");
+    fixture
+        .api
+        .reply("getHostname", FakeResponse::new(200, active));
+    cx.executor().advance_clock(Duration::from_secs(4));
+    settle(cx);
+    assert_eq!(reads(), before);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    settle(cx);
+    assert_eq!(reads(), before + 1);
+    cx.executor().advance_clock(Duration::from_secs(5));
+    settle(cx);
+    assert_eq!(
+        reads(),
+        before + 1,
+        "an active hostname returns to ordinary polling"
+    );
 }
 
 async fn on_database(
@@ -219,6 +254,223 @@ async fn a_route_to_a_port_that_its_service_lacks_says_so(cx: &mut TestAppContex
     assert!(tree.contains(expected), "lacks {expected}: {tree}");
 }
 
+/// The claim of app.example.com with everything about it in order.
+fn working_claim() -> Value {
+    let mut claim = common::hostname();
+    claim["state"] = json!("active");
+    claim["certificate"]["state"] = json!("ready");
+    claim["readyNodes"] = claim["nodes"].clone();
+    claim
+}
+
+/// Example API after someone stopped it and its last copy went.
+fn stopped_services() -> Value {
+    let mut services = common::services();
+    services["items"][0]["spec"]["workload"]["config"]["stopped"] = json!(true);
+    services["items"][0]["conditions"] = json!([{ "type": "stopped" }]);
+    services
+}
+
+/// How a route does on its card and on its page. `services` are those of the
+/// project, and `published` answers `operation` for both. It is a Console of
+/// its own, since the screens share the lists that they read.
+async fn on_card_and_page(
+    cx: &TestAppContext,
+    (route_id, route): (&str, Value),
+    services: Value,
+    (operation, published): (&str, FakeResponse),
+) -> (String, String, String) {
+    let app = &mut cx.new_app();
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    let (window, shell) = open(app, fixture.connection()).await;
+    settle(app);
+    fixture.answer_projects();
+    let routes = json!({ "items": [route.clone()], "nextCursor": null, "watchCursor": "r1" });
+    for (operation, answer) in [
+        ("listRoutes", FakeResponse::new(200, routes)),
+        ("listServices", FakeResponse::new(200, services)),
+        ("getRoute", FakeResponse::new(200, route)),
+        (operation, published.clone()),
+        (operation, published),
+    ] {
+        fixture.api.reply(operation, answer);
+    }
+    visit(app, window, &shell, Route::Routes);
+    settle(app);
+    let list = spoken(app, window);
+    click(app, window, format!("open-{route_id}"));
+    settle(app);
+    let page = spoken(app, window);
+    let state = app
+        .update_window(window, |_, window, _| {
+            let state = window.find("detail-state");
+            state.label().expect("the page says how it does").to_owned()
+        })
+        .unwrap();
+    app.quit();
+    (list, page, state)
+}
+
+const RENEWS: &str = "The certificate renews itself.";
+
+#[gpui_kit::test]
+async fn an_address_without_a_ready_machine_is_not_said_to_work(cx: &mut TestAppContext) {
+    let mut claim = working_claim();
+    claim["readyNodes"] = json!([]);
+    let answer = ("getHostname", FakeResponse::new(200, claim));
+    let (_, page, state) =
+        on_card_and_page(cx, (WEB, common::web()), common::services(), answer).await;
+    assert_eq!(state, "No machine takes its traffic");
+    for claimed in ["Works", "Published", RENEWS] {
+        let claimed = format!(r#""{claimed}""#);
+        assert!(!page.contains(&claimed), "claims {claimed}: {page}");
+    }
+
+    let answer = ("getHostname", FakeResponse::new(200, working_claim()));
+    let (_, page, state) =
+        on_card_and_page(cx, (WEB, common::web()), common::services(), answer).await;
+    assert_eq!(state, "Published");
+    assert!(page.contains(RENEWS), "{page}");
+}
+
+#[gpui_kit::test]
+async fn an_address_of_a_stopped_service_is_not_said_to_work(cx: &mut TestAppContext) {
+    let answer = ("getHostname", FakeResponse::new(200, working_claim()));
+    let (_, page, state) =
+        on_card_and_page(cx, (WEB, common::web()), stopped_services(), answer).await;
+    assert_eq!(state, "Its service is stopped");
+    assert!(!page.contains(RENEWS), "{page}");
+}
+
+#[gpui_kit::test]
+async fn an_address_whose_claim_cannot_be_read_says_so(cx: &mut TestAppContext) {
+    let answer = ("getHostname", FakeResponse::problem(403, "forbidden"));
+    let (_, page, state) =
+        on_card_and_page(cx, (WEB, common::web()), common::services(), answer).await;
+    assert_eq!(state, words::STATE_UNREAD);
+    assert!(!page.contains(RENEWS), "{page}");
+}
+
+/// The page of a route never says something else than its card.
+#[gpui_kit::test]
+async fn a_route_does_the_same_on_its_card_and_on_its_page(cx: &mut TestAppContext) {
+    let claim = |change: &dyn Fn(&mut Value)| {
+        let mut claim = working_claim();
+        change(&mut claim);
+        FakeResponse::new(200, claim)
+    };
+    let mut hostnames = vec![
+        (claim(&|_| {}), "Published"),
+        (
+            claim(&|claim| claim["readyNodes"] = json!([])),
+            "No machine takes its traffic",
+        ),
+        (
+            claim(&|claim| claim["nodes"] = json!([NODE_ONE, common::NODE_TWO])),
+            "1 of 2 machines take its traffic",
+        ),
+        (
+            claim(&|claim| {
+                claim["state"] = json!("verified");
+                claim["readyNodes"] = json!([]);
+            }),
+            "Being opened",
+        ),
+        (
+            claim(&|claim| {
+                claim["state"] = json!("pending");
+                claim["verification"] = json!({
+                    "generation": 4, "observedAt": 1_765_756_000,
+                    "result": "hostname_unavailable",
+                    "verifier": { "nodeId": NODE_ONE, "incarnation": 1 },
+                });
+            }),
+            "Another project has this name",
+        ),
+        (
+            FakeResponse::new(200, common::hostname()),
+            "Waiting for its DNS record",
+        ),
+        (FakeResponse::problem(404, "not_found"), "Not published"),
+        (FakeResponse::problem(403, "forbidden"), words::STATE_UNREAD),
+    ];
+    for (state, expected) in [
+        ("withdrawing", "Being closed"),
+        ("released", "Not published"),
+    ] {
+        hostnames.push((claim(&|claim| claim["state"] = json!(state)), expected));
+    }
+    for (certificate, expected) in [
+        ("not_requested", "Getting its certificate"),
+        ("issuing", "Getting its certificate"),
+        ("renewing", "Published"),
+        ("expired", "Its certificate has expired"),
+        ("failed", "It could not get a certificate"),
+        ("withdrawing", "Being closed"),
+    ] {
+        let answer = claim(&|claim| claim["certificate"]["state"] = json!(certificate));
+        hostnames.push((answer, expected));
+    }
+    let mut cases = Vec::new();
+    for (answer, expected) in hostnames {
+        let read = ("getHostname", answer);
+        cases.push(((WEB, common::web()), common::services(), read, expected));
+    }
+
+    // What is behind it counts too.
+    let nothing = json!({ "items": [], "nextCursor": null, "watchCursor": null });
+    let mut elsewhere = common::services();
+    elsewhere["items"][0]["spec"]["workload"]["config"]["containers"][0]["ports"] =
+        json!([{ "name": "metrics" }]);
+    for (services, expected) in [
+        (stopped_services(), "Its service is stopped"),
+        (nothing, words::SERVICE_GONE),
+        (elsewhere, "Example API has no port http"),
+    ] {
+        let read = ("getHostname", claim(&|_| {}));
+        cases.push(((WEB, common::web()), services, read, expected));
+    }
+    let mut leaving = common::web();
+    leaving["state"] = json!("deleting");
+    let read = ("getHostname", claim(&|_| {}));
+    cases.push(((WEB, leaving), common::services(), read, "Being removed"));
+
+    for (state, reason, expected) in [
+        ("serving", "serving", "Published"),
+        (
+            "serving",
+            "node_connection_limit_exhausted",
+            "Full, new visitors are refused",
+        ),
+        ("inert", "publication_required", "Not published"),
+        ("pending", "listener_pending", "Being opened"),
+        ("pending", "no_ready_replica", "No healthy copy to send to"),
+        ("pending", "node_unavailable", "Its machine does not answer"),
+        (
+            "pending",
+            "listener_address_in_use",
+            "Its port is already in use",
+        ),
+        ("withdrawing", "withdrawal_pending", "Being closed"),
+    ] {
+        let mut publication = common::publication();
+        publication["state"] = json!(state);
+        publication["reason"] = json!(reason);
+        let read = ("getIngressPublication", FakeResponse::new(200, publication));
+        let route = (DATABASE, common::database());
+        cases.push((route, common::services(), read, expected));
+    }
+
+    for (route, services, read, expected) in cases {
+        let audience = if route.0 == WEB { "Anyone" } else { "" };
+        let (list, _, state) = on_card_and_page(cx, route, services, read).await;
+        assert_eq!(state, expected);
+        let card = format!(", {expected}, {audience}");
+        assert!(list.contains(&card), "lacks {card}: {list}");
+    }
+}
+
 /// What is read again on every screen, beside the lists on it.
 fn answer_again(fixture: &Fixture) {
     fixture
@@ -361,7 +613,7 @@ async fn a_route_with_all_its_connections_is_full(cx: &mut TestAppContext) {
     let tree = spoken(cx, window);
     for expected in [
         "Full, new visitors are refused",
-        "the machine's connections are used up",
+        "The machine's connections are used up.",
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
@@ -375,7 +627,7 @@ async fn an_https_route_shows_its_claim_and_the_proof_it_needs(cx: &mut TestAppC
         cx.update(|cx| shell.read(cx).route()),
         Route::RouteDetail(id(LAB), id(PROJECT), id(WEB))
     );
-    assert_eq!(common::screen_title(cx, window), "example-web");
+    assert_eq!(common::screen_title(cx, window), "app.example.com");
     // An HTTPS route has no TCP publication to read.
     // The cards of the list asked for the one of the other route.
     assert_eq!(count(&fixture, "getIngressPublication"), 1);
@@ -384,15 +636,31 @@ async fn an_https_route_shows_its_claim_and_the_proof_it_needs(cx: &mut TestAppC
     for expected in [
         r#""label": "Route""#,
         "Anyone",
-        "Publish a TXT record named _canaveral.app.example.com with the value proof-example-1, then choose Verify.",
-        "Pending: waiting for its proof",
-        "Not requested",
+        "Add this record where you manage DNS for app.example.com",
+        "Waiting for its DNS record",
+        "Copy record type",
+        "Copy record name",
+        "Copy record value",
         words::VERIFY,
-        words::WITHDRAW_HOSTNAME,
+        "More for app.example.com",
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
     assert!(!tree.contains(words::CLAIM), "{tree}");
+    assert!(!tree.contains(words::CLAIM_GENERATION), "{tree}");
+    assert!(!tree.contains(words::SERVING_NODES), "{tree}");
+    let tree = common::walk::Tree::read(cx, window);
+    let technical = tree
+        .nodes
+        .iter()
+        .find(|node| node.name == "Technical details")
+        .expect("the address has a technical details control");
+    assert_eq!(technical.expanded, Some(false));
+    assert!(common::walk::go_to(cx, window, technical));
+    common::press(cx, window, &["enter"]);
+    let tree = spoken(cx, window);
+    assert!(tree.contains(words::CLAIM_GENERATION), "{tree}");
+    assert!(tree.contains(words::SERVING_NODES), "{tree}");
 }
 
 #[gpui_kit::test]
@@ -490,7 +758,7 @@ async fn a_hostname_is_claimed_verified_and_withdrawn(cx: &mut TestAppContext) {
     assert!(!dialog_open(cx, window));
     assert!(spoken(cx, window).contains("the record matched"));
 
-    click(cx, window, "withdraw-hostname");
+    common::choose(cx, window, "address-more", words::WITHDRAW);
     fixture
         .api
         .reply("withdrawHostname", FakeResponse::new(204, Value::Null));
@@ -515,12 +783,12 @@ async fn a_tcp_publication_is_withdrawn_and_published(cx: &mut TestAppContext) {
     // The cards of the list asked for the one of the other route.
     assert_eq!(count(&fixture, "getHostname"), 1);
     let tree = spoken(cx, window);
-    for expected in ["Serving", "it serves", words::WITHDRAW_PUBLICATION] {
+    for expected in ["Published", "It serves", "More for TCP port 5432"] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
 
     // Withdrawal is on the claim's generation, not the route's.
-    click(cx, window, "withdraw-publication");
+    common::choose(cx, window, "address-more", words::WITHDRAW);
     let inert = json!({ "routeId": DATABASE, "state": "inert", "reason": "publication_required",
                         "port": null, "claimGeneration": null });
     fixture
@@ -675,9 +943,15 @@ async fn a_route_edited_meanwhile_is_read_again(cx: &mut TestAppContext) {
     fixture
         .api
         .reply("editRoute", FakeResponse::problem(412, "version_conflict"));
+    let mut newer = common::web();
+    newer["version"] = json!(3);
+    newer["spec"]["newSetting"] = json!("changed meanwhile");
+    fixture
+        .api
+        .reply("getRoute", FakeResponse::new(200, newer.clone()));
     answer_reload(
         &fixture,
-        common::web(),
+        newer,
         ("getHostname", FakeResponse::new(200, common::hostname())),
     );
     click(cx, window, "submit");
@@ -690,14 +964,20 @@ async fn a_route_edited_meanwhile_is_read_again(cx: &mut TestAppContext) {
         stage(cx, &edit),
         Stage::Editing(Some(errors::CHANGED_MEANWHILE))
     );
-    assert_eq!(count(&fixture, "getRoute"), 2);
+    assert_eq!(count(&fixture, "getRoute"), 3);
+    assert_eq!(count(&fixture, "editRoute"), 1);
 }
 
 #[gpui_kit::test]
 async fn a_route_is_managed_and_its_deletion_refused_while_published(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, shell) = on_database(cx, &fixture, common::publication()).await;
-    click(cx, window, "manage");
+    common::choose(
+        cx,
+        window,
+        "address-more",
+        canaveral_console::model::text::permanent::WHO_MANAGES,
+    );
     let manage = dialog(cx, &shell, DATABASE);
     cx.update(|cx| {
         assert!(!manage.read(cx).is_destructive());
@@ -727,11 +1007,24 @@ async fn a_route_is_managed_and_its_deletion_refused_while_published(cx: &mut Te
     assert_eq!(manage.body, json!({ "manager": { "kind": "direct" } }));
     assert!(!dialog_open(cx, window));
 
-    click(cx, window, "delete");
+    common::choose(
+        cx,
+        window,
+        "address-more",
+        canaveral_console::model::text::permanent::REMOVE,
+    );
     let delete = dialog(cx, &shell, DATABASE);
     cx.update(|cx| {
         assert!(delete.read(cx).is_destructive());
-        assert_eq!(delete.read(cx).note(), ["Example Database"]);
+        assert_eq!(
+            delete.read(cx).note(),
+            [
+                "Example Database".to_owned(),
+                format!("Lost. {}", words::DELETE_LOST),
+                format!("Kept. {}", words::DELETE_KEPT)
+            ]
+        );
+        assert!(delete.read(cx).fields().is_empty());
     });
     fixture.api.reply(
         "deleteRoute",
@@ -892,3 +1185,7 @@ async fn a_route_finds_its_service_by_name(cx: &mut TestAppContext) {
         json!({ "kind": "service", "serviceId": SERVICE, "port": "http" })
     );
 }
+
+#[cfg(feature = "daemon-integration")]
+#[path = "routes/installed.rs"]
+mod installed;

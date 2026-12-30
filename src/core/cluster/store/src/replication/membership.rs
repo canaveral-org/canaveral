@@ -141,6 +141,9 @@ pub enum MembershipError {
     EvidenceUnavailable,
     CheckpointRequired(LogPosition),
     LeafKeyInactive,
+    RenewalLeaderOff,
+    RenewalVoterModeUnknown(Uuid),
+    RenewalPromisesDraining,
 }
 
 /// The joint configuration a transition left pending, if any, and whether
@@ -506,6 +509,13 @@ impl Replication {
             .ok_or(MembershipError::PolicyRefused)
     }
 
+    pub(super) async fn membership_seal_required(&self) -> Result<bool, MembershipError> {
+        self.database
+            .snapshot(|rows| Ok(rows.control_state()?.seal_required))
+            .await
+            .map_err(|_| MembershipError::Unavailable)
+    }
+
     async fn append_config(
         self: &std::sync::Arc<Self>,
         old: &Membership,
@@ -513,13 +523,44 @@ impl Replication {
         step: MembershipStep,
         intent: Option<(&super::PendingMembership, Revision)>,
     ) -> Result<Revision, MembershipError> {
-        let seal = if step == MembershipStep::Final && self.options.gate.lease_aware_membership() {
+        if step == MembershipStep::Final && self.options.gate.automatic_ordinary_renewal() {
+            let authority = self
+                .command_authority()
+                .await
+                .map_err(|_| MembershipError::Unavailable)?;
+            if old.log_id().map(Revision::from_log_id) != Some(authority.membership) {
+                return Err(MembershipError::StaleRevision);
+            }
+            // Transfer an active roster's proof to the two joint majorities
+            // before a final entry can leave the old voters behind.
+            self.qualify_automatic_renewal(authority, true, None)
+                .await
+                .map_err(|_| MembershipError::Unavailable)?;
+        }
+        // The snapshot guides seal collection. Admission still checks the
+        // replicated seal requirements and the membership log precondition.
+        let sealing = match step {
+            MembershipStep::Joint => self.options.gate.requires_membership_seal(),
+            MembershipStep::Final => self.membership_seal_required().await?,
+            _ => false,
+        };
+        let seal = if step == MembershipStep::Final && sealing {
             if intent.is_none() {
                 return Err(MembershipError::PolicyRefused);
             }
             Some(self.collect_membership_seal(old).await?)
         } else {
             None
+        };
+        let progress = if step == MembershipStep::Joint {
+            let [_, target] = proposed.get_joint_config().as_slice() else {
+                return Err(MembershipError::InvalidConfiguration);
+            };
+            let progress = self.catch_up_sample(old, target).await?;
+            self.check_renewal_promotions(old, &proposed).await?;
+            progress
+        } else {
+            Vec::new()
         };
         self.certify_dispatch_promotions(old, &proposed).await?;
         let guard = deadline(self.clock(), RPC_TIMEOUT, async {
@@ -551,8 +592,7 @@ impl Replication {
                     .membership_domain_effect()
                     .map(|effect| effect.version().to_owned()),
                 lease_seal: seal.map(Box::new),
-                seal_required: step == MembershipStep::Joint
-                    && self.options.gate.lease_aware_membership(),
+                seal_required: step == MembershipStep::Joint && sealing,
             })
         });
         let entries = [GateEntry {
@@ -596,14 +636,6 @@ impl Replication {
                 _ => {}
             }
         }
-        let progress = if step == MembershipStep::Joint {
-            let [_, target] = proposed.get_joint_config().as_slice() else {
-                return Err(MembershipError::InvalidConfiguration);
-            };
-            self.catch_up_sample(old, target).await?
-        } else {
-            Vec::new()
-        };
         if let Some((pending, _)) = intent.filter(|_| step != MembershipStep::Final) {
             let request = pending.intent.clone();
             let database = self.database.clone();
@@ -1154,7 +1186,7 @@ impl SqliteStore {
         &self,
     ) -> Result<control::ControlState, MembershipError> {
         self.database
-            .run(|handle| control::control_state(&handle.connection))
+            .snapshot(|rows| rows.control_state())
             .await
             .map_err(|_| MembershipError::Unavailable)
     }
@@ -1229,6 +1261,9 @@ impl SqliteStore {
         }
         control::check_pin_change(&old, &state, &intent.change)?;
         let (_, proposed) = control::next_config(&old, &intent.change, cluster.local)?;
+        if old.get_joint_config() != proposed.get_joint_config() {
+            cluster.check_renewal_promotions(&old, &proposed).await?;
+        }
         cluster.check_membership_policy(
             MembershipStep::Prepare,
             Some(&old),
@@ -1417,6 +1452,49 @@ impl SqliteStore {
         })
     }
 
+    /// Read renewal readiness from a quorum-qualified leader.
+    pub async fn leader_ordinary_renewal(
+        &self,
+    ) -> StorageResult<Option<super::OrdinaryRenewalStatus>> {
+        Ok(self
+            .leader_ordinary_renewal_report()
+            .await?
+            .map(|report| report.status))
+    }
+
+    /// Attribute renewal readiness to the same leader that supplied it.
+    pub async fn leader_ordinary_renewal_report(
+        &self,
+    ) -> StorageResult<Option<super::LeaderOrdinaryRenewal>> {
+        use super::{LeaderOrdinaryRenewal, OrdinaryRenewalStatus};
+        let Some(cluster) = self.replication.as_ref() else {
+            return Ok(Some(LeaderOrdinaryRenewal {
+                status: OrdinaryRenewalStatus::RequiresReplication,
+                leader: None,
+            }));
+        };
+        let barrier = self
+            .leader_barrier()
+            .await
+            .map_err(|_| StoreError::Unavailable)?;
+        let status = if barrier.leader == cluster.local {
+            super::timeout(cluster, cluster.local_ordinary_renewal()).await?
+        } else {
+            match super::timeout(cluster, cluster.forward_renewal_status(barrier.leader)).await {
+                Ok(status) => status,
+                // Older leaders cannot answer the mode probe during an upgrade.
+                Err(_) if cluster.options.gate.automatic_ordinary_renewal() => {
+                    OrdinaryRenewalStatus::WaitingForVoters
+                }
+                Err(error) => return Err(error),
+            }
+        };
+        Ok(Some(LeaderOrdinaryRenewal {
+            status,
+            leader: Some(barrier.leader.node_id),
+        }))
+    }
+
     /// Returns local durable evidence for this exact applied membership entry.
     /// No evidence is synthesized from the effective membership or a log index alone.
     pub async fn committed_trust_evidence(
@@ -1424,13 +1502,9 @@ impl SqliteStore {
         position: LogPosition,
     ) -> Result<CommittedTrustEvidence, MembershipError> {
         self.database
-            .run(move |handle| {
-                let tx = handle
-                    .connection
-                    .transaction()
-                    .map_err(crate::database::sql_error)?;
-                let state = control::control_state(&tx)?;
-                let applied = crate::raft::last_applied(&tx)?;
+            .snapshot(move |rows| {
+                let state = rows.control_state()?;
+                let applied = rows.last_applied()?;
                 Ok(state
                     .evidence
                     .get(&position.index)

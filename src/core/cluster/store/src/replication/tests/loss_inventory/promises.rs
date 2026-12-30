@@ -126,6 +126,7 @@ async fn pin_target(store: &SqliteStore, authority: LeaderCommandAuthority, targ
                 payload: Payload::Normal(Prepared::LeaderConfirmation {
                     intent: predecessor.position,
                     request: Box::new(LeaderCommand {
+                        executor_slots: false,
                         authority,
                         command: leader_test_command(),
                     }),
@@ -325,8 +326,9 @@ async fn retiring_voter_cannot_reserve_in_an_unsealed_joint_transition() {
     let without_keys = retiring.reserve_promise(request.clone()).await.unwrap();
     *group.gates[1].seal_key.lock().unwrap() = Some(control_fixture_keys()[1].clone());
     let keys_without_seal = retiring.reserve_promise(request.clone()).await.unwrap();
-    // An older joint entry can leave a newly opted-in voter with a final
-    // entry to check. The voter still requires the retiring-list seal.
+    // Opting in after Joint does not rewrite the committed transition.
+    // The final entry can apply, while the retiring voter still cannot
+    // reserve a promise without the seal that Joint never requested.
     let database = retiring.database.clone();
     let admission = database.clone();
     let proof = database.run(move |handle| {
@@ -340,7 +342,7 @@ async fn retiring_voter_cannot_reserve_in_an_unsealed_joint_transition() {
     }).await.unwrap();
     assert_eq!(
         proof,
-        super::super::super::membership_seal::Admission::Refused
+        super::super::super::membership_seal::Admission::Allowed
     );
     *group.gates[1].seal_key.lock().unwrap() = None;
 
@@ -461,7 +463,7 @@ async fn restarted_voter_requires_a_seal_until_its_bound_hold_drains() {
         );
         group.stop(holder).await;
         for gate in &group.gates {
-            *gate.seal_key.lock().unwrap() = None;
+            gate.renewal_off.store(true, Ordering::Release);
         }
         group.restart(holder).await;
         assert_eq!(group.leader(usize::MAX).await, 0);
@@ -474,20 +476,28 @@ async fn restarted_voter_requires_a_seal_until_its_bound_hold_drains() {
                 departing: [(group.id(1), DepartingVoter::Remove)].into(),
             },
         };
-        let prepared = leader.prepare_membership(intent.clone()).await.unwrap();
-        group.applied(holder, prepared.index).await;
-
         let origin = 100 + holder as u128;
         let first = 20 + LEASE_DURATION_NS;
         loss_clock(&group.gates[holder], origin, first);
-        let result = leader
-            .apply_membership(intent.operation_id, authority.membership)
-            .await;
-        if holder == 0 {
-            assert_eq!(result, Err(MembershipError::InProgress));
-        } else {
-            assert_eq!(result, Err(MembershipError::Unavailable));
-        }
+        assert_eq!(
+            leader.prepare_membership(intent.clone()).await,
+            Err(MembershipError::RenewalPromisesDraining),
+        );
+        let write = crate::tests::command(
+            crate::tests::operator(),
+            55_545,
+            None,
+            canaveral_domain::Mutation::CreateOrganisation {
+                organisation_id: Uuid::from_u128(55_546),
+                name: "Writes while a promise drains".into(),
+                first_owner_id: Uuid::from_u128(55_547),
+                setup: None,
+            },
+        );
+        assert!(matches!(
+            leader.propose(write).await.unwrap(),
+            canaveral_domain::Outcome::V1(canaveral_domain::Applied::Resource(_))
+        ));
         assert_eq!(
             leader.view().await.unwrap().committed.voter_sets,
             vec![[group.id(0), group.id(1)].into()]
@@ -497,6 +507,8 @@ async fn restarted_voter_requires_a_seal_until_its_bound_hold_drains() {
         // The first preflight after restart rebases the original hold.
         // Advancing the clock is enough for Raft to drain it on the next append.
         loss_clock(&group.gates[holder], origin, first + LEASE_DURATION_NS + 1);
+        let prepared = leader.prepare_membership(intent.clone()).await.unwrap();
+        group.applied(holder, prepared.index).await;
         let receipt = tokio::time::timeout(TEST_TIMEOUT, async {
             loop {
                 let revision = leader.view().await.unwrap().committed.revision.unwrap();

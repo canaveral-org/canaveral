@@ -1,7 +1,10 @@
-use std::{collections::BTreeMap, fmt, num::NonZeroUsize};
+use std::{collections::BTreeMap, fmt, num::NonZeroUsize, rc::Rc};
 
 use super::{RemovalSubmissionId, Rgb, SubmissionId};
-use crate::model::palette::{Appearance, Contrast, Palette};
+use crate::model::{
+    look::Kind,
+    palette::{Appearance, Contrast, Palette},
+};
 
 /// A canvas-local identity supplied by the code that populates the canvas.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -51,22 +54,26 @@ pub struct BlockKind {
 /// What sets a kind apart: its icon, meters, charts and indicators have this
 /// colour. It never means a state.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct BlockColor {
-    pub light: Rgb,
-    pub dark: Rgb,
+pub enum BlockColor {
+    Fixed { light: Rgb, dark: Rgb },
+    Kind(Kind),
 }
 
 impl BlockColor {
     /// The colour as it is drawn beside those of the palette in use.
-    pub fn shown(self, appearance: Appearance, contrast: Contrast) -> Rgb {
-        let color = match appearance {
-            Appearance::Light => self.light,
-            Appearance::Dark => self.dark,
-        };
-        Palette::of(appearance, contrast).firm(contrast, color)
+    pub fn shown(self, appearance: Appearance, contrast: Contrast, palette: &Palette) -> Rgb {
+        match self {
+            Self::Fixed { light, dark } => {
+                let color = match appearance {
+                    Appearance::Light => light,
+                    Appearance::Dark => dark,
+                };
+                palette.firm(contrast, color)
+            }
+            Self::Kind(kind) => kind.color(palette),
+        }
     }
 }
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Action {
     Look,
@@ -111,10 +118,63 @@ pub struct BlockVisual {
     pub indicators: Vec<Tone>,
     /// Not real yet: the block gets a dashed edge.
     pub draft: bool,
+    pub decoration: Option<Rc<BlockDecoration>>,
 }
 
 impl BlockVisual {
     pub const MOST_INDICATORS: usize = 8;
+
+    pub(crate) fn canvas_height(&self) -> f32 {
+        super::scene::height(self)
+    }
+
+    pub fn decorate(&mut self) -> &mut BlockDecoration {
+        Rc::make_mut(self.decoration.get_or_insert_with(Default::default))
+    }
+
+    pub fn footer(&self) -> &[BlockFooter] {
+        self.decoration.as_ref().map_or(&[], |part| &part.footer)
+    }
+
+    pub fn change(&self) -> Option<&BlockChange> {
+        self.decoration.as_ref()?.change.as_ref()
+    }
+
+    pub fn detail_tail(&self) -> Option<&str> {
+        self.decoration.as_ref()?.detail_tail.as_deref()
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BlockDecoration {
+    /// The status of a part is kept whole when its name needs shortening.
+    pub part_state: Option<(String, String)>,
+    /// Attached resources, in the order they are visited in this block.
+    pub parts: Vec<BlockId>,
+    /// Compact rows presented below the state.
+    pub footer: Vec<BlockFooter>,
+    /// What the outline can describe in addition to the painted rows.
+    pub notes: Vec<String>,
+    /// What will change after this draft is applied.
+    pub change: Option<BlockChange>,
+    /// The end of the detail, kept visible when its beginning is long.
+    pub detail_tail: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BlockFooter {
+    pub part: Option<BlockId>,
+    pub icon: Option<&'static str>,
+    pub label: String,
+    pub value: String,
+    pub tone: Option<Tone>,
+    pub fill: Option<f32>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BlockChange {
+    pub label: String,
+    pub icon: &'static str,
 }
 
 #[derive(Clone, Debug)]
@@ -195,6 +255,11 @@ pub struct ConnectionRequest<'a> {
 pub trait Provider {
     fn visual(&self, block: BlockId, zoom: Zoom) -> BlockVisual;
 
+    /// The block that displays this one as a part.
+    fn parent(&self, _block: BlockId) -> Option<BlockId> {
+        None
+    }
+
     /// Whether this block offers the action at all. An offered action with
     /// no answer is disabled, while an unsupported action is omitted.
     fn offers(&self, _block: BlockId, _action: Action) -> bool {
@@ -224,6 +289,17 @@ pub trait Provider {
         _peer_type: PortType,
     ) -> Option<Result<(), Refusal>> {
         None
+    }
+
+    /// Whether this port can join another port on the same block.
+    fn connects_to_itself(&self, _: &Port) -> bool {
+        true
+    }
+
+    /// Whether a gesture can start here. Some ports only accept a line drawn
+    /// from its owner at the other end.
+    fn starts_connection(&self, block: BlockId, port: &Port) -> Option<Result<(), Refusal>> {
+        self.connection(block, port, port.kind)
     }
 
     /// An accepted request is busy until the provider reports its outcome.

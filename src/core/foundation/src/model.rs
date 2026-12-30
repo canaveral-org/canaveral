@@ -85,6 +85,10 @@ pub enum Collection {
         node_id: Uuid,
     },
     PermanentReconcile,
+    ActiveStackReleases,
+    ProjectStackReleases {
+        project: ProjectScope,
+    },
     HostnameReconcile,
     PermanentRuns {
         node: NodeActor,
@@ -99,6 +103,7 @@ pub enum Collection {
     EphemeralWaiting,
     EphemeralTerminal,
     EphemeralHoldDeadline,
+    EphemeralNoticeDeadline,
     EphemeralRank {
         organisation_id: Option<Uuid>,
     },
@@ -158,6 +163,7 @@ impl Collection {
             | Self::VolumeEngineFloors { .. }
             | Self::VolumeMoves
             | Self::VolumeSnapshotWork { .. }
+            | Self::ActiveStackReleases
             | Self::PermanentReconcile
             | Self::HostnameReconcile
             | Self::PermanentRuns { .. }
@@ -167,6 +173,7 @@ impl Collection {
             | Self::Models
             | Self::EphemeralWaiting
             | Self::EphemeralHoldDeadline
+            | Self::EphemeralNoticeDeadline
             | Self::EphemeralTerminal
             | Self::EphemeralRank { .. }
             | Self::EphemeralShapes { .. }
@@ -190,6 +197,7 @@ impl Collection {
             | Self::OwnImages { project }
             | Self::LiveVolumes { project }
             | Self::VolumeReferences { project, .. }
+            | Self::ProjectStackReleases { project }
             | Self::Ephemeral { project } => Some(project.organisation_id),
         }
     }
@@ -210,6 +218,7 @@ impl Collection {
             | Self::OwnImages { project }
             | Self::LiveVolumes { project }
             | Self::VolumeReferences { project, .. }
+            | Self::ProjectStackReleases { project }
             | Self::Ephemeral { project } => Some(project),
             Self::SettingChanges { project } => project,
             _ => None,
@@ -256,12 +265,13 @@ errors! {
     SecretInUse => ("secret_in_use", 409, "A service still names this secret"),
     SecretUnresolved => ("secret_unresolved", 409, "The project has no secret with an ID the service names"),
     SecretsSingleControl => ("secrets_single_control", 409, "Most control nodes must have the secrets key before the first secret"),
-    SecretsKeyUnavailable => ("secrets_key_unavailable", 409, "A control node does not have the secrets key"),
+    SecretsKeyUnavailable => ("secrets_key_unavailable", 409, "A control node does not have the project secrets key. Restore it on proposed voters or remove the absent voters in one membership change."),
     SettingUnknown => ("setting_unknown", 404, "There is no setting with this key"),
     SettingLevel => ("setting_level", 409, "This setting cannot be changed at this level"),
     SettingType => ("setting_type", 422, "This is not a value of the type of the setting"),
     SettingOutOfRange => ("setting_out_of_range", 422, "Value is outside the allowed range of the setting"),
     SettingOutsideLimits => ("setting_outside_limits", 422, "Value is outside the limits that the cluster allows"),
+    SecretsKeyChanging => ("secrets_key_changing", 409, "The secrets key is changing. Try again."),
     InvalidRequest => ("invalid_request", 400, "Invalid request"),
     Unauthenticated => ("unauthenticated", 401, "Authentication required"),
     InvalidCredentials => ("invalid_credentials", 401, "Invalid credentials"),
@@ -273,6 +283,9 @@ errors! {
     OperationConflict => ("operation_conflict", 409, "Operation ID already used for different intent"),
     ControlMembershipRequired => ("control_membership_required", 409, "Change control authority through membership"),
     ControlCheckpointRequired => ("control_checkpoint_required", 409, "Archive the required control checkpoint before applying"),
+    RenewalLeaderOff => ("renewal_leader_off", 409, "Enable sealed renewal on the leader or turn it off on the voter that requires seals"),
+    RenewalVoterModeUnknown => ("renewal_voter_mode_unknown", 503, "Verify the control voters are online and upgraded before changing the voter set"),
+    RenewalPromisesDraining => ("renewal_promises_draining", 409, "Existing renewal promises must expire before changing control voters"),
     ControlLeafKeyInactive => ("control_leaf_key_inactive", 409, "The replacement control key is inactive"),
     AlreadyExists => ("already_exists", 409, "Resource already exists"),
     FirstOwnerSetupComplete => ("first_owner_setup_complete", 409, "First owner setup is complete"),
@@ -339,10 +352,21 @@ errors! {
     PermanentReportStale => ("permanent_report_stale", 409, "Observation is outside the current generation or order"),
     PermanentPlacementStale => ("permanent_placement_stale", 409, "Placement no longer matches the live slot, generation or spec"),
     ServiceVersionNotKept => ("service_version_not_kept", 409, "This version of the service is not kept"),
+    StackHistoryFull => ("stack_history_full", 409, "This project has no room for another stack because every recorded stack is still in use"),
+    VolumeSwapUnsupported => ("volume_swap_unsupported", 409, "Two services cannot swap their volume writers in one release"),
+    ReleaseNoProgress => ("release_no_progress", 409, "The release stopped after ten minutes without progress"),
+    ReleaseNoRoom => ("release_no_room", 409, "The release stopped because no node had room for an extra copy"),
+    ServiceReleaseRequiresStop => ("service_release_requires_stop", 409, "This release needs confirmation before stopping or removing services"),
     ServiceVersionVolumeMissing => ("service_version_volume_missing", 409, "A volume of this version no longer exists"),
     ServiceClockUnavailable => ("service_clock_unavailable", 503, "Service clock unavailable"),
     ClientPortClosed => ("client_port_closed", 403, "This port is not open to clients"),
+    ClientHistoryUnavailable => ("client_history_unavailable", 503, "Connection history is unavailable on this control node"),
+    ClientDeviceRequired => ("client_device_required", 426, "Update this client to connect with an enrolled device"),
+    ClientDeviceLimit => ("client_device_limit", 409, "Remove a device first"),
+    ClientDeviceSignIn => ("client_device_sign_in", 401, "Sign in again before using this device"),
+    ClientDeviceRevoked => ("client_device_revoked", 401, "Sign in again to enrol this device"),
     ClientNoHealthyCopy => ("client_no_healthy_copy", 503, "No healthy copy is running"),
+    ReleaseServiceUnready => ("release_service_unready", 503, "The new service copies did not become ready"),
     ClientHostUnreachable => ("client_host_unreachable", 503, "The machine it runs on did not answer"),
     ClientCopyLost => ("client_copy_lost", 503, "The connection was lost"),
     ClientConnectionRefused => ("client_connection_refused", 502, "The connection was not accepted"),
@@ -402,6 +426,16 @@ errors! {
     HostnameReserved => ("hostname_reserved", 400, "The hostname belongs to a reserved DNS zone"),
     HostnameVerificationLimited => ("hostname_verification_limited", 429, "Hostname verification is temporarily rate limited"),
     HostnameAlreadyClaimed => ("hostname_already_claimed", 409, "The route or project already has a claim for this hostname"),
+    TunnelProviderKeyDenied => ("tunnel_provider_key_denied", 403, "Use an active provider token with tunnel edit, DNS edit and zone read access"),
+    TunnelProviderConfigurationInvalid => ("tunnel_provider_configuration_invalid", 400, "Check the account and zone of this provider token"),
+    TunnelProviderMissing => ("tunnel_provider_missing", 409, "Ask an installation operator to configure a tunnel provider"),
+    TunnelProviderInUse => ("tunnel_provider_in_use", 409, "Withdraw the hostnames using the provider before removing it"),
+    TunnelScopeChanged => ("tunnel_scope_changed", 409, "Use a replacement key for the same provider account and zone"),
+    TunnelHostnameNotDelegated => ("tunnel_hostname_not_delegated", 403, "Ask an installation operator to delegate this hostname to the project"),
+    TunnelDelegationConflict => ("tunnel_delegation_conflict", 409, "Another project already publishes this hostname or holds its exact delegation"),
+    TunnelOrganisationInactive => ("tunnel_organisation_inactive", 409, "The project's organisation is inactive. Ask an installation operator to reactivate it"),
+    TunnelNoEligibleNode => ("tunnel_no_eligible_node", 409, "No eligible Linux ingress node can serve this organisation"),
+    TunnelConnectorConflict => ("tunnel_connector_conflict", 409, "The connector nodes cannot serve this project alongside the published hostnames"),
     HostnameUnavailable => ("hostname_unavailable", 409, "The hostname is unavailable"),
     HostnameProofStale => ("hostname_proof_stale", 409, "Fresh DNS proof for this hostname generation is required"),
     HostnameLimit => ("hostname_limit", 409, "Project hostname limit reached"),
@@ -414,6 +448,11 @@ errors! {
     HostnameWrappingKeyUnavailable => ("hostname_wrapping_key_unavailable", 503, "Hostname wrapping key is unavailable"),
     SharedWebListenerRequired => ("shared_web_listener_required", 409, "The node needs a shared HTTPS listener reservation"),
     SharedWebListenerInUse => ("shared_web_listener_in_use", 409, "The shared web listener reservation is in use"),
+    HostnameAddressSourceUnconfirmed => ("hostname_address_source_unconfirmed", 409, "Remove the source node before moving its HTTPS address"),
+    HostnameAddressSourceMismatch => ("hostname_address_source_mismatch", 409, "The move needs the hostname and its original reservation for this single address on ports 80 and 443. If the reservation changed, withdraw the hostname, then claim it on the replacement"),
+    HostnameAddressTargetUnavailable => ("hostname_address_target_unavailable", 409, "The replacement must be an active Linux ingress node that accepts this organisation and can reserve ports 80 and 443 for this address"),
+    HostnameAddressTunnel => ("hostname_address_tunnel", 409, "A tunnel hostname has no host address to move"),
+    HostnameAddressInUse => ("hostname_address_in_use", 409, "A third node already holds or uses this address"),
     IngressClaimStale => ("ingress_claim_stale", 409, "Publication generation changed"),
     ModelInUse => ("model_in_use", 409, "A node still uses this model"),
     ModelRemoving => ("model_removing", 409, "This model is being removed"),

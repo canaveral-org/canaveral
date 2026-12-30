@@ -3,9 +3,9 @@
 use super::epoch::set_fixture_epoch;
 use super::*;
 use crate::format::{
-    before_client_ports, before_hostname_backends, before_service_inputs, before_service_stop,
-    before_startup as before_gate, before_volume_destinations, before_volume_names, ALPN,
-    RAFT_FORMAT, SCHEMA_VERSION, SNAPSHOT_FORMAT, VM_DISPATCH_ALPN,
+    before_client_ports, before_executor_slots, before_hostname_backends, before_service_inputs,
+    before_service_rollouts, before_service_stop, before_startup, before_volume_destinations,
+    before_volume_names, ALPN, RAFT_FORMAT, SCHEMA_VERSION, SNAPSHOT_FORMAT, VM_DISPATCH_ALPN,
 };
 use std::io::{Read, Seek};
 
@@ -17,24 +17,28 @@ const PROJECT: ProjectScope = ProjectScope {
 /// What a binary from before the gate does with a store's schema: the same
 /// check as this build's, against its own newest schema.
 fn earlier_binary_opens(version: u32) -> Result<(), OpenError> {
-    database::require_supported_schema(version, before_gate::SCHEMA_VERSION)
+    database::require_supported_schema(version, before_executor_slots::SCHEMA_VERSION)
 }
 
 /// What a binary from before the gate does with a snapshot or an offered
 /// protocol: it accepts only its exact marker and its own ALPNs.
 fn earlier_binary_installs(image: &[u8]) -> bool {
-    image.starts_with(before_gate::SNAPSHOT_FORMAT.as_bytes())
+    image.starts_with(before_executor_slots::SNAPSHOT_FORMAT.as_bytes())
 }
 
 fn earlier_binary_negotiates(offered: &[u8]) -> bool {
-    offered == before_gate::ALPN || offered == before_gate::VM_DISPATCH_ALPN
+    offered == before_executor_slots::ALPN || offered == before_executor_slots::VM_DISPATCH_ALPN
 }
 
 #[test]
 fn the_formats_change_together_at_the_old_reader_gate() {
-    assert_eq!(SCHEMA_VERSION, before_gate::SCHEMA_VERSION + 1);
-    assert_ne!(SNAPSHOT_FORMAT, before_gate::SNAPSHOT_FORMAT);
-    assert_eq!(SNAPSHOT_FORMAT.len(), before_gate::SNAPSHOT_FORMAT.len());
+    assert_eq!(SCHEMA_VERSION, 103);
+    const { assert!(SCHEMA_VERSION > before_executor_slots::SCHEMA_VERSION) };
+    assert_ne!(SNAPSHOT_FORMAT, before_executor_slots::SNAPSHOT_FORMAT);
+    assert_eq!(
+        SNAPSHOT_FORMAT.len(),
+        before_executor_slots::SNAPSHOT_FORMAT.len()
+    );
     for offered in [ALPN, VM_DISPATCH_ALPN] {
         assert!(!earlier_binary_negotiates(offered));
     }
@@ -44,7 +48,7 @@ fn the_formats_change_together_at_the_old_reader_gate() {
         earlier_binary_opens(SCHEMA_VERSION),
         Err(OpenError::NewerSchema {
             found: SCHEMA_VERSION,
-            supported: before_gate::SCHEMA_VERSION,
+            supported: before_executor_slots::SCHEMA_VERSION,
         })
     );
 }
@@ -151,7 +155,7 @@ async fn service_folder_and_command_edits_replay_the_rule_of_the_original_entry(
         |service| service.containers[0].command = Some(vec!["server".into()]),
     ];
     for change in changes {
-        service_edits_replay("settings", before_gate::SCHEMA_VERSION, change).await;
+        service_edits_replay("settings", before_startup::SCHEMA_VERSION, change).await;
     }
 }
 
@@ -179,9 +183,13 @@ async fn client_port_edits_replay_the_rule_of_the_original_entry() {
 /// The same for the internet access that schema 72 added.
 #[tokio::test]
 async fn service_internet_edits_replay_the_rule_of_the_original_entry() {
-    service_edits_replay("host_drain", before_gate::SCHEMA_VERSION, |service| {
-        service.internet_access = true;
-    })
+    service_edits_replay(
+        "host_drain",
+        before_service_rollouts::SCHEMA_VERSION,
+        |service| {
+            service.internet_access = true;
+        },
+    )
     .await;
 }
 
@@ -189,22 +197,27 @@ async fn service_internet_edits_replay_the_rule_of_the_original_entry() {
 /// same rule, and naming one needs a model.
 #[tokio::test]
 async fn service_health_path_edits_replay_the_rule_of_the_original_entry() {
-    service_edits_replay("service_folders", before_gate::SCHEMA_VERSION, |service| {
-        let container = &mut service.containers[0];
-        container.ports = vec![canaveral_domain::ServicePort {
-            name: "http".into(),
-            port: 8080,
-            clients: None,
-        }];
-        container.health_check = Some(canaveral_domain::HealthCheck {
-            port: "http".into(),
-            path: Some("/health".into()),
-            interval_seconds: 5,
-            timeout_seconds: 2,
-            failure_threshold: 3,
-            success_threshold: 1,
-        });
-    })
+    service_edits_replay(
+        "service_folders",
+        before_service_rollouts::SCHEMA_VERSION,
+        |service| {
+            let container = &mut service.containers[0];
+            container.ports = vec![canaveral_domain::ServicePort {
+                name: "http".into(),
+                port: 8080,
+                clients: None,
+            }];
+            container.health_check = Some(canaveral_domain::HealthCheck {
+                start_period_seconds: 0,
+                port: "http".into(),
+                path: Some("/health".into()),
+                interval_seconds: 5,
+                timeout_seconds: 2,
+                failure_threshold: 3,
+                success_threshold: 1,
+            });
+        },
+    )
     .await;
 }
 
@@ -522,7 +535,7 @@ async fn host_drains_replay_the_rule_of_the_original_entry() {
     store.shutdown().await.unwrap();
 
     keep_only_the_log(&lost, &source);
-    set_schema(&lost, before_gate::SCHEMA_VERSION);
+    set_schema(&lost, before_service_rollouts::SCHEMA_VERSION);
     let store = SqliteStore::open(&lost, marker).await.unwrap();
     store.barrier().await.unwrap();
     assert_eq!(committed_rows(&store).await, rejected);
@@ -591,7 +604,7 @@ async fn an_earlier_database_entry_still_only_declares_the_database() {
     store.shutdown().await.unwrap();
 
     keep_only_the_log(&replay, &source);
-    set_schema(&replay, before_gate::SCHEMA_VERSION);
+    set_schema(&replay, before_service_rollouts::SCHEMA_VERSION);
     let store = SqliteStore::open(&replay, marker).await.unwrap();
     store.barrier().await.unwrap();
     assert_eq!(committed_rows(&store).await, rows);
@@ -662,7 +675,7 @@ async fn service_edits_from_before_versions_replay_without_one() {
     store.shutdown().await.unwrap();
 
     keep_only_the_log(&replay, &source);
-    set_schema(&replay, before_gate::SCHEMA_VERSION);
+    set_schema(&replay, before_service_rollouts::SCHEMA_VERSION);
     let store = SqliteStore::open(&replay, marker).await.unwrap();
     store.barrier().await.unwrap();
     assert_eq!(committed_rows(&store).await, before);

@@ -4,7 +4,9 @@
 
 use super::*;
 use crate::apply::{
-    container::placement::supported, ports::ClusterReservations, storage::database as records,
+    container::placement::{has_executor_slot, supported},
+    ports::ClusterReservations,
+    storage::database as records,
 };
 use crate::{DatabaseLaunch, DatabaseStart, DatabaseStatus, ServiceImages};
 use canaveral_domain_cluster::{explain_node, PlacementDecision, PlacementNode};
@@ -47,18 +49,20 @@ fn service_name(database: &str) -> String {
 }
 
 /// The node that gets the data: one that can run the server and hold the
-/// volume now. The node with the fewest volumes wins, then the lowest ID.
+/// volume now. Prefer a free executor place, then the fewest volumes and lowest ID.
 /// The data never moves by itself, so this is decided once.
 fn choose_node(
     reader: &impl Reader,
     project: ProjectScope,
-    id: Uuid,
+    database: Object,
     spec: &DatabaseSpec,
     server: &DatabaseServer,
     launch: &DatabaseLaunch,
 ) -> Decision<Node> {
     let cluster = ClusterReservations::reading(reader);
-    let mut best: Option<(usize, Node)> = None;
+    let mut best: Option<((bool, usize), Node)> = None;
+    let service = service_object(project, database_service_id(database));
+    let assignment = permanent_assignment(service, 0);
     let mut after = None;
     loop {
         let page = reader.objects(Collection::Nodes, after, 128)?;
@@ -79,7 +83,7 @@ fn choose_node(
             {
                 continue;
             }
-            let request = server_spec(spec, id, server, launch, architecture);
+            let request = server_spec(spec, database.id, server, launch, architecture);
             // Earlier software would not know that this is a database.
             if !supported(&node, &request, true) {
                 continue;
@@ -95,11 +99,15 @@ fn choose_node(
                     ledger: &ledger,
                 },
             );
-            let volumes = ledger.volume_copies.len();
-            if matches!(fits.decision, PlacementDecision::Place { .. })
-                && best.as_ref().is_none_or(|(fewest, _)| volumes < *fewest)
-            {
-                best = Some((volumes, node));
+            if !matches!(fits.decision, PlacementDecision::Place { .. }) {
+                continue;
+            }
+            let rank = (
+                !has_executor_slot(reader, &ledger, &request, Some(service), assignment)?,
+                ledger.volume_copies.len(),
+            );
+            if best.as_ref().is_none_or(|(current, _)| rank < *current) {
+                best = Some((rank, node));
             }
         }
     }
@@ -122,10 +130,12 @@ fn project_of(object: Object) -> Decision<ProjectScope> {
     }
 }
 
-fn check_server(spec: &DatabaseSpec, server: &DatabaseServer) -> Decision<()> {
-    if !server.valid()
-        || spec.engine != DatabaseEngine::Postgresql
-        || spec.name.len() > MAX_SERVED_DATABASE_NAME
+fn check_server(
+    spec: &DatabaseSpec,
+    server: &DatabaseServer,
+    launch: &DatabaseLaunch,
+) -> Decision<()> {
+    if !server.valid() || spec.engine != launch.engine || spec.name.len() > MAX_SERVED_DATABASE_NAME
     {
         return Err(ErrorCode::InvalidRequest.into());
     }
@@ -140,7 +150,7 @@ pub(in crate::apply) fn create(
 ) -> Decision<Plan> {
     let project = project_of(object)?;
     let server = spec.server.ok_or(ErrorCode::InvalidRequest)?;
-    check_server(spec, &server)?;
+    check_server(spec, &server, launch)?;
     let (runtime, parts) = first_start(reader, object, project, spec, &server, launch)?;
     let mut plan = Plan::new(Applied::Empty);
     let record = records::create(reader, object, spec, Some(runtime))?;
@@ -161,7 +171,7 @@ fn first_start(
     server: &DatabaseServer,
     launch: &DatabaseLaunch,
 ) -> Decision<(DatabaseRuntime, [(Owner, Plan); 2])> {
-    let node = choose_node(reader, project, object.id, spec, server, launch)?;
+    let node = choose_node(reader, project, object, spec, server, launch)?;
     let volume = storage::create_data(
         reader,
         volume_object(project, object.id),
@@ -230,7 +240,7 @@ pub(in crate::apply) fn set_running(
             return unchanged(database);
         };
         let server = *database.spec.server.get_or_insert(start.server);
-        check_server(&database.spec, &server)?;
+        check_server(&database.spec, &server, &start.launch)?;
         let (runtime, parts) = first_start(
             reader,
             object,
@@ -262,6 +272,7 @@ pub(in crate::apply) fn set_running(
         // A start takes the recipe of today, which may be newer.
         (_, Some(DatabaseStart { launch, .. })) => {
             let server = database.spec.server.ok_or(StoreError::Corrupt)?;
+            check_server(&database.spec, &server, launch)?;
             let architecture = service.architecture.clone();
             spec = server_spec(&database.spec, object.id, &server, launch, &architecture);
             runtime.state = DatabaseState::Running;

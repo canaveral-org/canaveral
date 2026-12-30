@@ -7,7 +7,7 @@
 
 #![cfg_attr(rustfmt, rustfmt::skip)]
 
-use crate::generated::options::{ListOptions};
+use crate::generated::options::{ListOptions, RemoveTunnelProviderOptions};
 
 crate::operations::operations! {
     /// Read hostname limits.
@@ -33,6 +33,30 @@ crate::operations::operations! {
     /// `setIngressLimits`: `PUT /installation/ingress-limits`
     set_ingress_limits: SET_INGRESS_LIMITS
         () json [body: crate::types::IngressLimits]
+        -> ();
+    /// Read the tunnel provider, delegated names and status.
+    ///
+    /// `getTunnel`: `GET /installation/tunnel`
+    get_tunnel: GET_TUNNEL
+        ()
+        -> crate::types::ManagedTunnelStatus;
+    /// Configure the Cloudflare Tunnel provider or replace its API token.
+    ///
+    /// `configureTunnel`: `PUT /installation/tunnel`
+    configure_tunnel: CONFIGURE_TUNNEL
+        () json [body: crate::types::ConfigureTunnelInput]
+        -> ();
+    /// Remove a tunnel provider.
+    ///
+    /// `removeTunnelProvider`: `DELETE /installation/tunnel`
+    remove_tunnel_provider: REMOVE_TUNNEL_PROVIDER
+        () if_match [version] query [options: RemoveTunnelProviderOptions]
+        -> serde_json::Value;
+    /// Grant or revoke a tunnel hostname or suffix for a project.
+    ///
+    /// `setTunnelDelegation`: `PUT /installation/tunnel/delegations`
+    set_tunnel_delegation: SET_TUNNEL_DELEGATION
+        () json [body: crate::types::TunnelDelegationInput]
         -> ();
     /// Read ingress addresses.
     ///
@@ -130,6 +154,12 @@ crate::operations::operations! {
     withdraw_hostname: WITHDRAW_HOSTNAME
         (organisation_id, project_id, resource_id) if_match [version]
         -> ();
+    /// Move a hostname and its HTTPS address after source removal.
+    ///
+    /// `moveHostnameAddress`: `PUT /organisations/{organisationId}/projects/{projectId}/routes/{resourceId}/hostname/address-move`
+    move_hostname_address: MOVE_HOSTNAME_ADDRESS
+        (organisation_id, project_id, resource_id) if_match [version] json [body: crate::types::HostnameAddressMove]
+        -> ();
     /// Verify the TXT record at _canaveral.<hostname> and commit the result.
     ///
     /// `verifyHostname`: `POST /organisations/{organisationId}/projects/{projectId}/routes/{resourceId}/hostname/verification`
@@ -158,6 +188,24 @@ crate::operations::operations! {
     ///
     /// `withdrawIngress`: `DELETE /organisations/{organisationId}/projects/{projectId}/routes/{resourceId}/publication`
     withdraw_ingress: WITHDRAW_INGRESS
+        (organisation_id, project_id, resource_id) if_match [version]
+        -> ();
+    /// Read the tunnel publication status of a route.
+    ///
+    /// `getTunneledHostname`: `GET /organisations/{organisationId}/projects/{projectId}/routes/{resourceId}/tunnel`
+    get_tunneled_hostname: GET_TUNNELED_HOSTNAME
+        (organisation_id, project_id, resource_id)
+        -> crate::types::ManagedTunnelStatus;
+    /// Publish a public HTTPS route through the tunnel.
+    ///
+    /// `publishTunneledHostname`: `PUT /organisations/{organisationId}/projects/{projectId}/routes/{resourceId}/tunnel`
+    publish_tunneled_hostname: PUBLISH_TUNNELED_HOSTNAME
+        (organisation_id, project_id, resource_id) json [body: crate::types::PublishTunneledHostnameInput]
+        -> ();
+    /// Withdraw the tunnel publication of a route.
+    ///
+    /// `withdrawTunneledHostname`: `DELETE /organisations/{organisationId}/projects/{projectId}/routes/{resourceId}/tunnel`
+    withdraw_tunneled_hostname: WITHDRAW_TUNNELED_HOSTNAME
         (organisation_id, project_id, resource_id) if_match [version]
         -> ();
 }

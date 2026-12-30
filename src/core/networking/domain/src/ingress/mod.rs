@@ -231,12 +231,23 @@ pub struct IngressProjection {
     /// announced HTTPS.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hostname_upstreams: Vec<IngressPublication>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tunnel: Option<crate::tunnel::TunnelNodeGrant>,
 }
 
 impl IngressProjection {
-    /// Every route with backend access: TCP publications, then hostnames.
-    pub fn backend_routes(&self) -> impl Iterator<Item = &IngressPublication> {
+    /// The backend routes admitted by the policy for direct listeners.
+    pub fn direct_backend_routes(&self) -> impl Iterator<Item = &IngressPublication> {
         self.publications.iter().chain(&self.hostname_upstreams)
+    }
+
+    /// All backend routes, including the origins the connector admits separately.
+    pub fn backend_routes(&self) -> impl Iterator<Item = &IngressPublication> {
+        self.direct_backend_routes().chain(
+            self.tunnel
+                .iter()
+                .flat_map(|grant| grant.origins.iter().map(|origin| &origin.upstream)),
+        )
     }
 }
 

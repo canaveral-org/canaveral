@@ -12,6 +12,8 @@ mod api;
 mod auth;
 mod capability_store;
 #[doc(hidden)]
+pub mod client_history;
+#[doc(hidden)]
 pub mod client_stream;
 #[cfg(any(test, feature = "testing"))]
 #[doc(hidden)]
@@ -25,6 +27,8 @@ pub mod compute;
 pub mod container_output;
 pub mod control_features;
 pub mod control_membership;
+#[doc(hidden)]
+pub mod private_file;
 pub use control_membership::{ControlDomainEffect, ControlMembershipRequest, MembershipRefusal};
 pub mod control_proof;
 pub mod control_renewal;
@@ -77,6 +81,8 @@ mod secret_custody;
 #[doc(hidden)]
 pub mod software;
 mod transport;
+pub mod tunnel;
+
 mod unknown_callers;
 mod watch;
 #[cfg(feature = "testing")]
@@ -100,7 +106,10 @@ pub use api::{
     ImageInspection, ImageRegistry, TxtLookup,
 };
 
-pub use diagnostics::{ControlSetReport, Diagnostics, UnconfirmedMember};
+pub use diagnostics::{
+    container_renewal_problem, renewal_problem_message, ControlSetReport, Diagnostics,
+    UnconfirmedMember, CONTAINER_RENEWAL_DISABLED, CONTAINER_RENEWAL_REQUIRES_REPLICATION,
+};
 pub use host::{
     executor_features_beside, host_inventory, initialise, initialise_durable,
     initialise_durable_with_loss_policy, inventory, Bootstrap, LossBootstrap, NodeIdentity,

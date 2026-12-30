@@ -151,6 +151,11 @@ pub(crate) struct Shared {
 pub struct CanaveralClient {
     pub(crate) shared: Arc<Shared>,
     pub(crate) credentials: Credentials,
+    pub(crate) store_retry_window: Duration,
+    pub(crate) store_retry_notice: Option<fn(Option<Uuid>)>,
+    pub(crate) device: Option<crate::ClientDeviceCredential>,
+    #[cfg(all(unix, feature = "stored-credentials"))]
+    pub(crate) local_device: Option<crate::client_device::local::LocalDevice>,
 }
 
 impl fmt::Debug for CanaveralClient {
@@ -189,6 +194,11 @@ impl CanaveralClient {
                 mutation_retries: options.mutation_retries,
             }),
             credentials: options.credentials,
+            store_retry_window: Duration::ZERO,
+            store_retry_notice: None,
+            device: None,
+            #[cfg(all(unix, feature = "stored-credentials"))]
+            local_device: None,
         }
     }
 
@@ -198,10 +208,76 @@ impl CanaveralClient {
 
     /// The same client with other credentials, for example after sign-in.
     pub fn with_credentials(&self, credentials: Credentials) -> Self {
+        if self.credentials == credentials {
+            return self.clone();
+        }
         Self {
             shared: Arc::clone(&self.shared),
             credentials,
+            store_retry_window: self.store_retry_window,
+            store_retry_notice: self.store_retry_notice,
+            device: None,
+            #[cfg(all(unix, feature = "stored-credentials"))]
+            local_device: self.local_device.as_ref().map(|device| {
+                let mut local = crate::client_device::local::LocalDevice::new(device.store.clone());
+                local.name.clone_from(&device.name);
+                local
+            }),
         }
+    }
+
+    /// Use a device already bound by the caller in this session.
+    pub fn with_client_device(mut self, device: crate::ClientDeviceCredential) -> Self {
+        self.device = Some(device);
+        self
+    }
+
+    /// Register or bind a stored device before opening the first private service.
+    #[cfg(all(unix, feature = "stored-credentials"))]
+    pub fn with_client_device_store(mut self, store: crate::stored::SessionStore) -> Self {
+        self.local_device = Some(crate::client_device::local::LocalDevice::new(store));
+        self
+    }
+
+    /// Give a newly enrolled local device a name chosen by the user.
+    #[cfg(all(unix, feature = "stored-credentials"))]
+    pub fn with_client_device_name(mut self, name: String) -> Self {
+        if let Some(device) = &mut self.local_device {
+            device.name = Some(name);
+        }
+        self
+    }
+
+    /// Use the account ID already confirmed by this client's sign-in read.
+    #[cfg(all(unix, feature = "stored-credentials"))]
+    pub fn with_client_device_account(mut self, account: Uuid) -> Self {
+        if let Some(device) = &mut self.local_device {
+            device.account = Some(account);
+        }
+        self
+    }
+
+    /// Take the notification that this client enrolled a new device.
+    #[cfg(all(unix, feature = "stored-credentials"))]
+    pub fn take_client_device_enrolled(&self) -> bool {
+        self.local_device
+            .as_ref()
+            .is_some_and(|device| device.take_enrolled())
+    }
+
+    /// Retry reads and replayable, operation-ID mutations after a 503
+    /// `unavailable`. The window begins after the first failed call, with
+    /// the first call's normal retry options. Defaults to zero.
+    pub fn with_store_retry_window(mut self, window: Duration) -> Self {
+        self.store_retry_window = window;
+        self
+    }
+
+    /// Call `notice` once before the first automatic store-unavailable retry
+    /// of each request. Reads pass no operation ID.
+    pub fn with_store_retry_notice(mut self, notice: fn(Option<Uuid>)) -> Self {
+        self.store_retry_notice = Some(notice);
+        self
     }
 
     /// Open a WebSocket on a GET route.
@@ -211,7 +287,16 @@ impl CanaveralClient {
         protocol: &'static str,
         max_message_bytes: usize,
     ) -> Result<Socket, Error> {
-        let request = call.request();
+        self.connect_request(call.request(), protocol, max_message_bytes)
+            .await
+    }
+
+    pub(crate) async fn connect_request(
+        &self,
+        request: Request,
+        protocol: &'static str,
+        max_message_bytes: usize,
+    ) -> Result<Socket, Error> {
         let limit = self.shared.max_response_bytes;
         let transport = &self.shared.transport;
         match transport
@@ -481,6 +566,7 @@ impl<R> Call<R> {
             query: self.query.clone(),
             headers,
             authorization: self.client.credentials.authorization(),
+            client_device: None,
             body: self
                 .json_body()
                 .map(|body| Zeroizing::new(body.to_string().into_bytes())),
@@ -490,12 +576,9 @@ impl<R> Call<R> {
     /// Send the call.
     pub async fn send(self) -> Result<ApiResponse<R>, Error> {
         let call = self.untyped();
-        let response = if call.identity == Identity::Read {
-            mutation::read(&call).await
-        } else {
-            mutation::send(&call).await
-        };
-        response.map(ApiResponse::typed)
+        mutation::execute(&call, call.identity == Identity::Read)
+            .await
+            .map(ApiResponse::typed)
     }
 }
 

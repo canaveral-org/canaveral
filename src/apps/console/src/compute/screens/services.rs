@@ -12,9 +12,9 @@ use gpui_kit::{
 
 use crate::{
     api::{live, Kind, Live, Session},
-    kit::{self, MainAction, OnSelect, Symbol},
+    kit::{self, MainAction, OnSelect},
     model::{
-        errors, look,
+        errors,
         route::Route,
         text::{permanent as shared, services as words},
     },
@@ -147,21 +147,17 @@ impl ServicesScreen {
                 loading: words::LOADING,
                 empty: vec![words::EMPTY.into(), words::EMPTY_THEN.into()],
             },
-            move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
+            move |_, _, cx| reload.update(cx, |live, cx| live.try_again(cx)),
             |services| {
                 let cards = services
                     .iter()
                     .map(|service| {
                         let navigate = navigate.clone();
                         let to = Route::Service(organisation, project, service.id);
-                        card(
-                            service,
-                            Rc::new(move |window, cx| navigate(to, window, cx)),
-                            cx,
-                        )
+                        card(service, Rc::new(move |window, cx| navigate(to, window, cx)))
                     })
                     .collect();
-                kit::cards("services", words::LIST, cards).into_any_element()
+                kit::items("services", words::LIST, cards, cx).into_any_element()
             },
             cx,
         );
@@ -169,40 +165,18 @@ impl ServicesScreen {
     }
 }
 
-/// A service by its name, how it does, and a square for each of its copies.
-fn card(service: &ServiceResource, open: OnSelect, cx: &App) -> AnyElement {
-    let (tone, state, copies) = words::standing(service);
-    let id = |part: &str| ElementId::Name(format!("{part}-{}", service.id).into());
-    let ports = words::ports_of(service).unwrap_or_else(|| look::Kind::Service.word().into());
-    kit::card(
-        id("open"),
-        format!("{}, {}", words::open(service), words::status(service)),
-        Some(open),
-        vec![
-            kit::card_head(
-                Symbol::Kind(look::Kind::Service),
-                service.spec.name.clone(),
-                ports,
-                cx,
-            )
-            .into_any_element(),
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap_3()
-                .child(kit::status(id("state"), tone, state, cx))
-                .child(kit::copies(
-                    id("copies"),
-                    words::status(service),
-                    &copies,
-                    look::Kind::Service,
-                    cx,
-                ))
-                .into_any_element(),
-        ],
+/// A service by its name, its addresses and how its copies do.
+fn card(service: &ServiceResource, open: OnSelect) -> kit::Item {
+    kit::Item::described(
+        ElementId::Name(format!("open-{}", service.id).into()),
+        kit::Description::service(service),
     )
-    .into_any_element()
+    .named(format!(
+        "{}, {}",
+        words::open(service),
+        words::status(service)
+    ))
+    .open(open)
 }
 
 impl Render for ServicesScreen {

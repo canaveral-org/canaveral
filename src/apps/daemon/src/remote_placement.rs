@@ -1,6 +1,7 @@
 mod images;
 mod lost;
 mod routes;
+mod stack_releases;
 pub(crate) mod volume_moves;
 
 use crate::{local, local_cli::Failure};
@@ -276,6 +277,7 @@ pub(crate) async fn submit_at(
             time,
             action: Box::new(action),
             secret_files: true,
+            service_steps: true,
         },
     });
     let outcome = propose_command(store, replicated, command).await?;
@@ -302,6 +304,7 @@ pub(crate) struct PlacementReconciler {
     test_time: Option<PlacementTime>,
     backoff: BackoffHolds,
     lost: lost::LostNodes,
+    stale_moves: BTreeMap<Uuid, (ServiceMove, bool)>,
     /// Slots and generations this controller reserved a host for and has
     /// not yet offered a permit, for the offer milestone only.
     reserved: BTreeSet<(Object, u16, Version)>,
@@ -359,6 +362,7 @@ impl PlacementReconciler {
             current: None,
             backoff: BackoffHolds::default(),
             lost: lost::LostNodes::default(),
+            stale_moves: BTreeMap::new(),
             reserved: BTreeSet::new(),
             images: ImageResolutions::default(),
             #[cfg(test)]
@@ -582,8 +586,9 @@ impl PlacementReconciler {
                 slots.extend(0..item.replicas);
                 slots.extend(&item.standins);
                 if item.moving {
-                    self.move_service(store, replicated, signal, item.object)
-                        .await?;
+                    Box::pin(self.move_service(store, replicated, signal, item.object)).await?;
+                } else {
+                    self.stale_moves.remove(&item.object.id);
                 }
                 self.current = Some((item.object, slots));
             }
@@ -713,7 +718,7 @@ impl PlacementReconciler {
     /// slots it changes are visited as any other slot, in this pass or, for
     /// a new extra copy, in the next one.
     async fn move_service(
-        &self,
+        &mut self,
         store: &SqliteStore,
         replicated: bool,
         signal: Option<&ChangeSignal>,
@@ -732,6 +737,7 @@ impl PlacementReconciler {
             return Err(local("unexpected service move state"));
         };
         let Some(next) = next else {
+            self.stale_moves.remove(&object.id);
             return Ok(());
         };
         match self
@@ -743,22 +749,53 @@ impl PlacementReconciler {
             )
             .await
         {
-            Ok(_) => {}
-            // The state moved on since the read; the next pass looks again.
-            Err(Failure::Api(ErrorCode::PermanentReportStale)) => return Ok(()),
+            Ok(_) => {
+                self.stale_moves.remove(&object.id);
+            }
+            Err(Failure::Api(ErrorCode::PermanentReportStale)) => {
+                if let Some((previous, logged)) = self.stale_moves.get_mut(&object.id) {
+                    if *previous == next {
+                        if !*logged {
+                            tracing::warn!(service = %object.id, step = ?next,
+                                "the same service move was rejected on consecutive passes");
+                            *logged = true;
+                        }
+                        return Ok(());
+                    }
+                }
+                // A service can be deleted before the next pass sees it.
+                if self.stale_moves.len() >= 256 {
+                    self.stale_moves.clear();
+                }
+                self.stale_moves.insert(object.id, (next, false));
+                return Ok(());
+            }
             Err(error) => return Err(error),
         }
         let (step, replica) = match next {
             ServiceMove::Cover { home } => ("cover", home),
+            ServiceMove::Rehome { slot, .. } => ("rehome", slot),
             ServiceMove::Vacate { replica } => ("vacate", replica),
             ServiceMove::Retire { slot } => ("retire", slot),
+            ServiceMove::MakeRoom { slot, .. } => ("make_room", slot),
+            ServiceMove::Trial { slot } => ("trial", slot),
+            ServiceMove::TryHome { replica, .. } => ("try_home", replica),
+            ServiceMove::EndHomeTrial { replica } => ("end_home_trial", replica),
+            ServiceMove::RestoreHome { replica } => ("restore_home", replica),
+            ServiceMove::KeepHome { replica } => ("keep_home", replica),
+            ServiceMove::AbandonHomeTrial { replica } => ("abandon_home_trial", replica),
+            ServiceMove::StartNew { home } => ("start_new", home),
+            ServiceMove::Replace { replica } => ("replace", replica),
+            ServiceMove::TryReplace { replica } => ("try_replace", replica),
+            ServiceMove::AdoptExtra { home, .. } => ("adopt_extra", home),
+            ServiceMove::Settle { slot } => ("settle", slot),
         };
         tracing::info!(
             condition = SERVICE_MOVED,
             service = %object.id,
             replica,
             step,
-            "moving a service off a draining host"
+            "moving the copies of a service"
         );
         Ok(())
     }
@@ -837,6 +874,7 @@ impl PlacementReconciler {
         });
         if deleting
             || finished
+            || view.withdrawn
             || view
                 .reservation
                 .is_some_and(|slot| slot.generation != generation)
@@ -893,7 +931,9 @@ impl PlacementReconciler {
                         expected_revision,
                     },
                     View::PlacementDecision(PlacementDecision::Blocked { .. }) => {
-                        return Ok(Visit::Done)
+                        return self
+                            .make_room(store, true, signal, (object, replica, generation), first)
+                            .await;
                     }
                     _ => return Err(local("unexpected VM placement decision")),
                 }
@@ -901,6 +941,79 @@ impl PlacementReconciler {
         };
         self.submit_cluster_vm(store, signal, mutation).await?;
         Ok(Visit::Done)
+    }
+
+    async fn make_room(
+        &self,
+        store: &SqliteStore,
+        replicated: bool,
+        signal: Option<&ChangeSignal>,
+        (object, replica, generation): (Object, u16, u64),
+        first: bool,
+    ) -> Result<Visit, Failure> {
+        let time = self.placement_time()?;
+        let View::PriorityPreemption(possible) = self
+            .read(
+                store,
+                QueryKind::PlanPermanentPriorityPreemption {
+                    object,
+                    replica,
+                    generation,
+                    time,
+                    observed_at: crate::node_enrolment::now(),
+                },
+            )
+            .await?
+        else {
+            return Err(local("unexpected priority placement state"));
+        };
+        if !possible {
+            return Ok(Visit::Done);
+        }
+        if !first {
+            return Ok(Visit::HasRoom);
+        }
+        let id = Uuid::new_v4();
+        let command = Command::V2(CommandV2 {
+            actor: Actor::Node(self.controller),
+            at: 0,
+            operation: Some(Operation {
+                id,
+                fingerprint: Fingerprint::of(id.as_bytes()),
+            }),
+            if_match: None,
+            mutation: Mutation::SchedulePermanentPreemption {
+                object,
+                replica,
+                generation,
+                time: self.placement_time()?,
+                observed_at: crate::node_enrolment::now(),
+            },
+        });
+        let outcome = if replicated {
+            store
+                .propose_local_with_index(command)
+                .await
+                .map(|(_, outcome)| outcome)
+        } else {
+            store.propose(command).await
+        };
+        let Outcome::V1(applied) = outcome.map_err(|_| Failure::Network)?;
+        match applied {
+            Applied::EphemeralHold(Some(_)) => {
+                if let Some(signal) = signal {
+                    signal.notify();
+                    signal.notify_placement();
+                }
+                Ok(Visit::Done)
+            }
+            Applied::EphemeralHold(None)
+            | Applied::Rejected(ErrorCode::PermanentPlacementStale | ErrorCode::NotFound) => {
+                Ok(Visit::Done)
+            }
+            Applied::Rejected(code) => Err(Failure::Api(code)),
+            _ => Err(local("unexpected priority placement outcome")),
+        }
     }
 
     async fn release_cluster_vm(
@@ -1038,10 +1151,12 @@ impl PlacementReconciler {
         if resource.state != PermanentState::Desired {
             self.images.forget(object);
         }
-        let Some(withdrawing) = slot_withdrawing(&view, replica) else {
-            return Ok(Visit::Done);
-        };
-        if !withdrawing {
+        // A visit that only looks up images has no copy of its own.
+        let own = slot_withdrawing(&view, replica);
+        let withdrawing = own == Some(true);
+        if own.is_none() {
+            // The plan decides whether there is anything to look up.
+        } else if !withdrawing {
             let change = self.backoff.note(
                 (object, replica),
                 Hold::of(view.restart_blocked, view.restart_reserved),
@@ -1059,6 +1174,24 @@ impl PlacementReconciler {
         let mut placement = None;
         let action = loop {
             let action = match plan_visit(&view, placement.as_ref(), replica) {
+                VisitAction::Done
+                    if !withdrawing
+                        && view.reservation.is_none()
+                        && placement.as_ref().is_some_and(|placement| {
+                            placement.images_pinned
+                                && matches!(placement.decision, PlacementDecision::Blocked { .. })
+                        }) =>
+                {
+                    return self
+                        .make_room(
+                            store,
+                            replicated,
+                            signal,
+                            (object, replica, generation),
+                            first,
+                        )
+                        .await;
+                }
                 VisitAction::Done => return Ok(Visit::Done),
                 VisitAction::AwaitReport => {
                     let now = self.placement_time()?;
@@ -1136,7 +1269,7 @@ impl PlacementReconciler {
                         return Err(local("unexpected service placement state"));
                     };
                     if images_pinned {
-                        self.images.forget(object);
+                        self.images.pinned(object, generation);
                     }
                     placement = Some(VisitPlacement {
                         images_pinned,
@@ -1292,6 +1425,19 @@ impl ScanTurns {
 }
 
 pub(crate) async fn run(
+    store: &SqliteStore,
+    controller: NodeActor,
+    replicated: bool,
+    images: ImageResolver,
+    signal: Option<&ChangeSignal>,
+) {
+    tokio::join!(
+        run_placement(store, controller, replicated, images, signal),
+        stack_releases::run(store, replicated, signal),
+    );
+}
+
+async fn run_placement(
     store: &SqliteStore,
     controller: NodeActor,
     replicated: bool,

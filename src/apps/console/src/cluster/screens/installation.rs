@@ -4,13 +4,13 @@
 
 use canaveral_sdk::types::{Installation, InstallationDiagnostics};
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, Context, Entity, IntoElement, ParentElement as _, Render,
-    Styled as _, Subscription, WeakEntity, Window,
+    prelude::FluentBuilder as _, Context, Entity, IntoElement, ParentElement as _, Render,
+    Subscription, WeakEntity, Window,
 };
 
 use crate::{
     api::{self, live, Live, Session},
-    kit,
+    kit::{self, ButtonKind, ButtonState, Gap},
     model::{format, text},
 };
 
@@ -145,6 +145,12 @@ impl Render for InstallationScreen {
         if let Some(diagnostics) = reads.diagnostics.read(cx).state().loaded() {
             technical.extend(text::installation::technical(diagnostics));
         }
+        let rows = |values: Vec<(&'static str, String)>| -> Vec<_> {
+            values
+                .into_iter()
+                .map(|(name, value)| kit::SettingRow::new(name, name, value))
+                .collect()
+        };
         let installation = reads.installation.clone();
         let settings = kit::live(
             "settings-data",
@@ -153,25 +159,23 @@ impl Render for InstallationScreen {
                 loading: text::LOADING,
                 empty: Vec::new(),
             },
-            move |_, _, cx| installation.update(cx, |live, cx| live.reload(cx)),
+            move |_, _, cx| installation.update(cx, |live, cx| live.try_again(cx)),
             |installation| {
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_4()
-                    .child(kit::fields(
+                kit::column("installation-settings", Gap::Group)
+                    .child(kit::setting_rows(
                         "settings-fields",
-                        vec![
+                        text::installation::SETTINGS_SECTION,
+                        rows(vec![
                             (text::NAME, installation.name.clone()),
                             (text::CREATED, format::date(installation.created_at)),
-                        ],
+                        ]),
                         cx,
                     ))
-                    .child(kit::action(
+                    .child(kit::button_of(
                         "rename",
                         text::installation::RENAME,
-                        None,
-                        true,
+                        ButtonKind::Usual,
+                        ButtonState::Ready,
                         cx.listener(|this, _, window, cx| this.rename(window, cx)),
                     ))
                     .into_any_element()
@@ -186,21 +190,19 @@ impl Render for InstallationScreen {
                 loading: text::LOADING,
                 empty: Vec::new(),
             },
-            move |_, _, cx| diagnostics.update(cx, |live, cx| live.reload(cx)),
+            move |_, _, cx| diagnostics.update(cx, |live, cx| live.try_again(cx)),
             |diagnostics| {
-                kit::fields(
+                kit::setting_rows(
                     "diagnostics-fields",
-                    text::installation::status(diagnostics),
+                    text::installation::DIAGNOSTICS_SECTION,
+                    rows(text::installation::status(diagnostics)),
                     cx,
                 )
                 .into_any_element()
             },
             cx,
         );
-        div()
-            .flex()
-            .flex_col()
-            .gap_8()
+        kit::page("installation")
             .child(kit::section(
                 "settings",
                 text::installation::SETTINGS_SECTION,
@@ -210,10 +212,7 @@ impl Render for InstallationScreen {
             .child(kit::section(
                 "diagnostics",
                 text::installation::DIAGNOSTICS_SECTION,
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_4()
+                kit::column("installation-diagnostics", Gap::Group)
                     .child(kit::paragraphs(
                         "diagnostics-intro",
                         vec![text::installation::DIAGNOSTICS_INTRO.into()],

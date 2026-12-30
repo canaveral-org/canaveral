@@ -1,11 +1,11 @@
 //! The buttons that give a service a volume.
 
 use canaveral_sdk::types::{PermanentState, ServiceResource, VmResource, VolumeResource};
-use gpui_kit::{AnyElement, App, Context, IntoElement, Styled as _};
+use gpui_kit::{AnyElement, App, Context, IntoElement};
 
-use super::{view::said, ServicePanel};
+use super::ServicePanel;
 use crate::{
-    kit::{self, colors},
+    kit,
     model::{
         errors,
         errors::Wording,
@@ -23,12 +23,8 @@ impl ServicePanel {
         service: &ServiceResource,
         cx: &Context<Self>,
     ) -> Vec<AnyElement> {
-        let quiet = |id: &'static str, text: String| {
-            said(id, text)
-                .text_size(kit::points(12.))
-                .text_color(colors(cx).quiet)
-                .into_any_element()
-        };
+        let quiet =
+            |id: &'static str, text: String| kit::quiet_line(id, text, cx).into_any_element();
         if service.state == PermanentState::Deleting {
             return Vec::new();
         }
@@ -48,13 +44,20 @@ impl ServicePanel {
             parts.push(quiet("full", words::full(containers.len() > 1)));
             return parts;
         }
-        let enabled = self.service.read(cx).signed_in(cx);
+        let unavailable = self.edit_refusal(service, cx);
+        let enabled = unavailable.is_none();
+        let name = |label| {
+            unavailable
+                .as_ref()
+                .map(|why| super::model::text::disabled(label, why))
+        };
         let mut actions = Vec::new();
         match self.machine(service, volumes, cx) {
             Ok(_) => {
                 // Chosen again when it is pressed: the machines go on changing.
                 let create = cx.listener(|this, _, window, cx| this.new_volume(window, cx));
-                let create = kit::action("new-volume", words::NEW, None, enabled, create);
+                let create =
+                    kit::action("new-volume", words::NEW, name(words::NEW), enabled, create);
                 actions.push(create.into_any_element());
             }
             Err(why) => parts.push(quiet("no-machine", format!("{} {}", why.what, why.then))),
@@ -69,7 +72,7 @@ impl ServicePanel {
                 this.service
                     .update(cx, |service, cx| service.give_volume(offers, window, cx));
             });
-            let give = kit::action("use-volume", words::USE, None, enabled, give);
+            let give = kit::action("use-volume", words::USE, name(words::USE), enabled, give);
             actions.push(give.into_any_element());
         }
         if !actions.is_empty() {
@@ -98,7 +101,15 @@ impl ServicePanel {
             vms,
             nodes: self.service.read(cx).nodes(cx),
         };
-        around.offers(service)
+        let mut offers = around.offers(service);
+        match &self.database_volumes {
+            Some(Some(database_volumes)) => {
+                offers.retain(|offer| !database_volumes.contains(&offer.id))
+            }
+            Some(None) => offers.clear(),
+            None => (),
+        }
+        offers
     }
 
     /// The machine for a new volume, or those to choose from.
@@ -138,12 +149,31 @@ impl ServicePanel {
             return;
         };
         let (organisation, project, _) = self.place;
+        let reading = self.service.read(cx).service().clone();
         let service = self.service.downgrade();
         let made: new_volume::Made = Box::new(move |offer, window, cx| {
             let _ = service.update(cx, |service, cx| {
                 service.give_new_volume(offer, window, cx);
             });
         });
-        new_volume::create((organisation, project), machine, made, window, cx);
+        let dialog = new_volume::create((organisation, project), machine, made, window, cx);
+        let panel = cx.weak_entity();
+        dialog.update(cx, |dialog, cx| {
+            dialog.follow_empty_choice(
+                &reading,
+                "volume-machine",
+                move |read, cx| {
+                    let panel = panel.upgrade()?;
+                    let panel = panel.read(cx);
+                    let service = &read.state().loaded()?.resource;
+                    let volumes = panel.volumes.as_ref()?.read(cx).state().items()?;
+                    match panel.machine(service, volumes, cx).ok()? {
+                        Machine::Known(id, _) => Some(id.to_string()),
+                        Machine::Choose(_) => None,
+                    }
+                },
+                cx,
+            );
+        });
     }
 }

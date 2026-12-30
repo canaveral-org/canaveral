@@ -105,6 +105,7 @@ pub struct NewServiceScreen {
     width: Option<Pixels>,
     /// The canvas that this is beside, which shows the block by itself.
     plan: Option<Plan>,
+    canvas_changes: bool,
     /// Whose session ended before it was known whether their service was made.
     lost: Option<Id>,
     _subscriptions: Vec<Subscription>,
@@ -176,6 +177,7 @@ impl NewServiceScreen {
             showing: false,
             width: None,
             plan: None,
+            canvas_changes: true,
             lost: None,
         }
     }
@@ -184,6 +186,13 @@ impl NewServiceScreen {
     pub fn beside_canvas(mut self, plan: Plan) -> Self {
         self.plan = Some(plan);
         self
+    }
+
+    pub(crate) fn set_canvas_changes(&mut self, allowed: bool, cx: &mut Context<Self>) {
+        if self.canvas_changes != allowed {
+            self.canvas_changes = allowed;
+            cx.notify();
+        }
     }
 
     /// The service of the form waits with the other changes of its canvas.
@@ -539,7 +548,7 @@ impl NewServiceScreen {
     }
 
     fn create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.editing() {
+        if !self.editing() || !self.canvas_changes {
             return;
         }
         self.forget(cx);

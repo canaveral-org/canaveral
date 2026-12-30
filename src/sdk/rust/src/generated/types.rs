@@ -14,6 +14,41 @@ use serde::{Deserialize, Serialize};
 use crate::generated_support::{string_enum, union, Fits};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AbandonedTunnel {
+    #[serde(rename = "records")]
+    pub records: Vec<AbandonedTunnelRecordsItem>,
+    #[serde(rename = "tunnelId")]
+    pub tunnel_id: Option<String>,
+}
+
+impl Fits for AbandonedTunnel {
+    fn fits(&self) -> bool {
+        true
+            && self.records.fits()
+            && self.tunnel_id.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AbandonedTunnelRecordsItem {
+    #[serde(rename = "hostname")]
+    pub hostname: String,
+    #[serde(rename = "id")]
+    pub id: Option<String>,
+    #[serde(rename = "intent")]
+    pub intent: Id,
+}
+
+impl Fits for AbandonedTunnelRecordsItem {
+    fn fits(&self) -> bool {
+        true
+            && self.hostname.fits()
+            && self.id.fits()
+            && self.intent.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AccessibilityAct {
     #[serde(rename = "action")]
     pub action: String,
@@ -1944,6 +1979,184 @@ impl Fits for ClaimHostname {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClientDevice {
+    #[serde(rename = "createdAt")]
+    pub created_at: u64,
+    #[serde(rename = "expiresAt")]
+    pub expires_at: u64,
+    #[serde(rename = "id")]
+    pub id: Id,
+    #[serde(rename = "lastUsedAt")]
+    pub last_used_at: u64,
+    #[serde(rename = "name")]
+    pub name: String,
+    #[serde(rename = "platform")]
+    pub platform: String,
+}
+
+impl Fits for ClientDevice {
+    fn fits(&self) -> bool {
+        true
+            && self.created_at.fits()
+            && self.expires_at.fits()
+            && self.id.fits()
+            && self.last_used_at.fits()
+            && self.name.fits()
+            && self.platform.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClientDeviceList {
+    #[serde(rename = "items")]
+    pub items: Vec<ClientDevice>,
+}
+
+impl Fits for ClientDeviceList {
+    fn fits(&self) -> bool {
+        true
+            && self.items.fits()
+    }
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct ClientDeviceRegistration {
+    #[serde(rename = "name")]
+    pub name: String,
+    #[serde(rename = "newRegistration")]
+    pub new_registration: bool,
+    #[serde(rename = "platform")]
+    pub platform: String,
+    #[serde(rename = "token")]
+    pub token: String,
+}
+
+impl std::fmt::Debug for ClientDeviceRegistration {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ClientDeviceRegistration")
+            .field("name", &self.name)
+            .field("new_registration", &self.new_registration)
+            .field("platform", &self.platform)
+            .field("token", &"[redacted]")
+            .finish()
+    }
+}
+
+impl Fits for ClientDeviceRegistration {
+    fn fits(&self) -> bool {
+        true
+            && self.name.fits()
+            && self.new_registration.fits()
+            && self.platform.fits()
+            && self.token.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClientHistoryPage {
+    #[serde(rename = "historyTruncated")]
+    pub history_truncated: bool,
+    #[serde(rename = "items")]
+    pub items: Vec<ClientHistoryRow>,
+    #[serde(rename = "nextBefore")]
+    pub next_before: Option<ClientHistoryPosition>,
+}
+
+impl Fits for ClientHistoryPage {
+    fn fits(&self) -> bool {
+        true
+            && self.history_truncated.fits()
+            && self.items.fits()
+            && self.next_before.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClientHistoryPosition {
+    #[serde(rename = "at")]
+    pub at: u64,
+    #[serde(rename = "id")]
+    pub id: Id,
+}
+
+impl Fits for ClientHistoryPosition {
+    fn fits(&self) -> bool {
+        true
+            && self.at.fits()
+            && self.id.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClientHistoryRow {
+    #[serde(rename = "attempts", default, skip_serializing_if = "Option::is_none")]
+    pub attempts: Option<u64>,
+    #[serde(rename = "bytesFromClient")]
+    pub bytes_from_client: u64,
+    #[serde(rename = "bytesToClient")]
+    pub bytes_to_client: u64,
+    #[serde(rename = "deviceId")]
+    pub device_id: Option<Id>,
+    #[serde(rename = "endReason")]
+    pub end_reason: Option<String>,
+    #[serde(rename = "endedAt")]
+    pub ended_at: Option<u64>,
+    #[serde(rename = "id")]
+    pub id: Id,
+    #[serde(rename = "port")]
+    pub port: String,
+    #[serde(rename = "principal")]
+    pub principal: ClientHistoryRowPrincipal,
+    #[serde(rename = "project")]
+    pub project: ProjectScope,
+    #[serde(rename = "serviceId")]
+    pub service_id: Id,
+    #[serde(rename = "startedAt")]
+    pub started_at: u64,
+}
+
+impl Fits for ClientHistoryRow {
+    fn fits(&self) -> bool {
+        true
+            && self.attempts.fits()
+            && self.bytes_from_client.fits()
+            && self.bytes_to_client.fits()
+            && self.device_id.fits()
+            && self.end_reason.fits()
+            && self.ended_at.fits()
+            && self.id.fits()
+            && self.port.fits()
+            && self.principal.fits()
+            && self.project.fits()
+            && self.service_id.fits()
+            && self.started_at.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClientHistoryRowPrincipal {
+    #[serde(rename = "id")]
+    pub id: Id,
+    #[serde(rename = "kind")]
+    pub kind: ClientHistoryRowPrincipalKind,
+}
+
+impl Fits for ClientHistoryRowPrincipal {
+    fn fits(&self) -> bool {
+        true
+            && self.id.fits()
+            && self.kind.fits()
+    }
+}
+
+string_enum! {
+    ClientHistoryRowPrincipalKind {
+        Account => "account",
+        ProjectKey => "project_key",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CommandId {
     #[serde(rename = "command")]
     pub command: CapabilityHandle,
@@ -2038,6 +2251,35 @@ string_enum! {
         Cancelled => "cancelled",
         TimedOut => "timed_out",
         Failed => "failed",
+    }
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct ConfigureTunnelInput {
+    #[serde(rename = "account")]
+    pub account: TunnelAccount,
+    #[serde(rename = "expectedRevision")]
+    pub expected_revision: u64,
+    #[serde(rename = "key")]
+    pub key: String,
+}
+
+impl std::fmt::Debug for ConfigureTunnelInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConfigureTunnelInput")
+            .field("account", &self.account)
+            .field("expected_revision", &self.expected_revision)
+            .field("key", &"[redacted]")
+            .finish()
+    }
+}
+
+impl Fits for ConfigureTunnelInput {
+    fn fits(&self) -> bool {
+        true
+            && self.account.fits()
+            && self.expected_revision.fits()
+            && self.key.fits()
     }
 }
 
@@ -2610,12 +2852,7 @@ impl Fits for DatabaseDisk {
     }
 }
 
-string_enum! {
-    DatabaseEngine {
-        Postgresql => "postgresql",
-        Sqlite => "sqlite",
-    }
-}
+pub type DatabaseEngine = String;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DatabasePage {
@@ -3512,6 +3749,8 @@ pub struct EphemeralLease {
     pub notice_deadline: Option<Timestamp>,
     #[serde(rename = "pauseProblem", default, skip_serializing_if = "Option::is_none")]
     pub pause_problem: Option<EphemeralLeasePauseProblem>,
+    #[serde(rename = "priorityInterrupted", default, skip_serializing_if = "Option::is_none")]
+    pub priority_interrupted: Option<bool>,
     #[serde(rename = "resumedUntil", default, skip_serializing_if = "Option::is_none")]
     pub resumed_until: Option<u64>,
     #[serde(rename = "silentSince", default, skip_serializing_if = "Option::is_none")]
@@ -3532,6 +3771,7 @@ impl Fits for EphemeralLease {
             && self.max_deadline.fits()
             && self.notice_deadline.fits()
             && self.pause_problem.fits()
+            && self.priority_interrupted.fits()
             && self.resumed_until.fits()
             && self.silent_since.fits()
             && self.startup_millis.fits()
@@ -4245,6 +4485,25 @@ string_enum! {
         Share => "share",
         Ingress => "ingress",
         Relay => "relay",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HostnameAddressMove {
+    #[serde(rename = "address")]
+    pub address: String,
+    #[serde(rename = "sourceNodeId")]
+    pub source_node_id: Id,
+    #[serde(rename = "targetNodeId")]
+    pub target_node_id: Id,
+}
+
+impl Fits for HostnameAddressMove {
+    fn fits(&self) -> bool {
+        true
+            && self.address.fits()
+            && self.source_node_id.fits()
+            && self.target_node_id.fits()
     }
 }
 
@@ -5145,6 +5404,8 @@ impl Fits for LifecycleSnapshotId {
     }
 }
 
+pub type ListStackReleasesResponse = Vec<StackRelease>;
+
 string_enum! {
     MaintenanceBlockReason {
         OtherNodeDown => "other_node_down",
@@ -5171,6 +5432,132 @@ impl Fits for MaintenanceBlocker {
             && self.node_id.fits()
             && self.reason.fits()
             && self.work.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ManagedTunnelStatus {
+    #[serde(rename = "account", default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::generated_support::present")]
+    pub account: Option<Option<TunnelAccount>>,
+    #[serde(rename = "connectors")]
+    pub connectors: Vec<ManagedTunnelStatusConnectorsItem>,
+    #[serde(rename = "delegations")]
+    pub delegations: Vec<ManagedTunnelStatusDelegationsItem>,
+    #[serde(rename = "hostnames")]
+    pub hostnames: Vec<ManagedTunnelStatusHostnamesItem>,
+    #[serde(rename = "httpsEndsAtProvider")]
+    pub https_ends_at_provider: bool,
+    #[serde(rename = "keyRevision")]
+    pub key_revision: u64,
+    #[serde(rename = "securityNotice")]
+    pub security_notice: String,
+}
+
+impl Fits for ManagedTunnelStatus {
+    fn fits(&self) -> bool {
+        true
+            && self.account.fits()
+            && self.connectors.fits()
+            && self.delegations.fits()
+            && self.hostnames.fits()
+            && self.https_ends_at_provider.fits()
+            && self.key_revision.fits()
+            && self.security_notice.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ManagedTunnelStatusConnectorsItem {
+    #[serde(rename = "node")]
+    pub node: ManagedTunnelStatusConnectorsItemNode,
+    #[serde(rename = "ready")]
+    pub ready: bool,
+    #[serde(rename = "stopping")]
+    pub stopping: bool,
+    #[serde(rename = "until")]
+    pub until: u64,
+}
+
+impl Fits for ManagedTunnelStatusConnectorsItem {
+    fn fits(&self) -> bool {
+        true
+            && self.node.fits()
+            && self.ready.fits()
+            && self.stopping.fits()
+            && self.until.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ManagedTunnelStatusConnectorsItemNode {
+    #[serde(rename = "incarnation")]
+    pub incarnation: u64,
+    #[serde(rename = "nodeId")]
+    pub node_id: Id,
+}
+
+impl Fits for ManagedTunnelStatusConnectorsItemNode {
+    fn fits(&self) -> bool {
+        true
+            && self.incarnation.fits()
+            && self.node_id.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ManagedTunnelStatusDelegationsItem {
+    #[serde(rename = "name")]
+    pub name: String,
+    #[serde(rename = "project")]
+    pub project: ManagedTunnelStatusDelegationsItemProject,
+    #[serde(rename = "suffix")]
+    pub suffix: bool,
+}
+
+impl Fits for ManagedTunnelStatusDelegationsItem {
+    fn fits(&self) -> bool {
+        true
+            && self.name.fits()
+            && self.project.fits()
+            && self.suffix.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ManagedTunnelStatusDelegationsItemProject {
+    #[serde(rename = "organisationId")]
+    pub organisation_id: Id,
+    #[serde(rename = "projectId")]
+    pub project_id: Id,
+}
+
+impl Fits for ManagedTunnelStatusDelegationsItemProject {
+    fn fits(&self) -> bool {
+        true
+            && self.organisation_id.fits()
+            && self.project_id.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ManagedTunnelStatusHostnamesItem {
+    #[serde(rename = "generation")]
+    pub generation: u64,
+    #[serde(rename = "hostname")]
+    pub hostname: String,
+    #[serde(rename = "reason")]
+    pub reason: TunnelWait,
+    #[serde(rename = "routeId")]
+    pub route_id: Id,
+}
+
+impl Fits for ManagedTunnelStatusHostnamesItem {
+    fn fits(&self) -> bool {
+        true
+            && self.generation.fits()
+            && self.hostname.fits()
+            && self.reason.fits()
+            && self.route_id.fits()
     }
 }
 
@@ -7401,6 +7788,8 @@ string_enum! {
         Stopping => "stopping",
         Stopped => "stopped",
         PlacementBlocked => "placement_blocked",
+        Changing => "changing",
+        RenewalUnavailable => "renewal_unavailable",
     }
 }
 
@@ -7463,6 +7852,8 @@ pub struct PermanentHealthCheck {
     pub path: Option<String>,
     #[serde(rename = "port")]
     pub port: String,
+    #[serde(rename = "startPeriodSeconds", default, skip_serializing_if = "Option::is_none")]
+    pub start_period_seconds: Option<u64>,
     #[serde(rename = "successThreshold", default, skip_serializing_if = "Option::is_none")]
     pub success_threshold: Option<u64>,
     #[serde(rename = "timeoutSeconds")]
@@ -7476,6 +7867,7 @@ impl Fits for PermanentHealthCheck {
             && self.interval_seconds.fits()
             && self.path.fits()
             && self.port.fits()
+            && self.start_period_seconds.fits()
             && self.success_threshold.fits()
             && self.timeout_seconds.fits()
     }
@@ -7798,7 +8190,7 @@ pub struct PermanentServiceConfig {
     #[serde(rename = "containers")]
     pub containers: Vec<PermanentContainer>,
     #[serde(rename = "engine", default, skip_serializing_if = "Option::is_none")]
-    pub engine: Option<PermanentServiceConfigEngine>,
+    pub engine: Option<String>,
     #[serde(rename = "internetAccess", default, skip_serializing_if = "Option::is_none")]
     pub internet_access: Option<bool>,
     #[serde(rename = "replicas")]
@@ -7823,12 +8215,6 @@ string_enum! {
     PermanentServiceConfigArchitecture {
         Aarch64 => "aarch64",
         X8664 => "x86_64",
-    }
-}
-
-string_enum! {
-    PermanentServiceConfigEngine {
-        Postgresql => "postgresql",
     }
 }
 
@@ -8031,9 +8417,13 @@ string_enum! {
         CapacityHeld => "capacity_held",
         ArchitectureMismatch => "architecture_mismatch",
         InsufficientBudget => "insufficient_budget",
+        ExecutorCapacity => "executor_capacity",
         ImageSourceNotAllowed => "image_source_not_allowed",
         ImagesUnresolved => "images_unresolved",
         VolumeUnavailable => "volume_unavailable",
+        OrdinaryRenewalDisabled => "ordinary_renewal_disabled",
+        OrdinaryRenewalWaitingForVoters => "ordinary_renewal_waiting_for_voters",
+        OrdinaryRenewalRequiresReplication => "ordinary_renewal_requires_replication",
     }
 }
 
@@ -8211,6 +8601,131 @@ string_enum! {
         InsufficientFailoverReserve => "insufficient_failover_reserve",
         AssignmentAlreadyReserved => "assignment_already_reserved",
         ReservationLimitExceeded => "reservation_limit_exceeded",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Plugin {
+    #[serde(rename = "actions")]
+    pub actions: Vec<String>,
+    #[serde(rename = "cannot")]
+    pub cannot: Vec<PluginCannotItem>,
+    #[serde(rename = "capacity", default, skip_serializing_if = "Option::is_none")]
+    pub capacity: Option<PluginCapacity>,
+    #[serde(rename = "endpoints")]
+    pub endpoints: Vec<PluginEndpointsItem>,
+    #[serde(rename = "group")]
+    pub group: String,
+    #[serde(rename = "longestName")]
+    pub longest_name: u64,
+    #[serde(rename = "name")]
+    pub name: PluginName,
+    #[serde(rename = "summary")]
+    pub summary: String,
+    #[serde(rename = "title")]
+    pub title: String,
+    #[serde(rename = "version", default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+}
+
+impl Fits for Plugin {
+    fn fits(&self) -> bool {
+        true
+            && self.actions.fits()
+            && self.cannot.fits()
+            && self.capacity.fits()
+            && self.endpoints.fits()
+            && self.group.fits()
+            && self.longest_name.fits()
+            && self.name.fits()
+            && self.summary.fits()
+            && self.title.fits()
+            && self.version.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PluginCannotItem {
+    #[serde(rename = "action")]
+    pub action: String,
+    #[serde(rename = "reason")]
+    pub reason: String,
+}
+
+impl Fits for PluginCannotItem {
+    fn fits(&self) -> bool {
+        true
+            && self.action.fits()
+            && self.reason.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PluginCapacity {
+    #[serde(rename = "least")]
+    pub least: PluginRoom,
+    #[serde(rename = "usual")]
+    pub usual: PluginRoom,
+}
+
+impl Fits for PluginCapacity {
+    fn fits(&self) -> bool {
+        true
+            && self.least.fits()
+            && self.usual.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PluginEndpointsItem {
+    #[serde(rename = "name")]
+    pub name: String,
+    #[serde(rename = "port")]
+    pub port: u64,
+    #[serde(rename = "speaks")]
+    pub speaks: String,
+}
+
+impl Fits for PluginEndpointsItem {
+    fn fits(&self) -> bool {
+        true
+            && self.name.fits()
+            && self.port.fits()
+            && self.speaks.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PluginList {
+    #[serde(rename = "items")]
+    pub items: Vec<Plugin>,
+}
+
+impl Fits for PluginList {
+    fn fits(&self) -> bool {
+        true
+            && self.items.fits()
+    }
+}
+
+pub type PluginName = String;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PluginRoom {
+    #[serde(rename = "cpuMillicores")]
+    pub cpu_millicores: u64,
+    #[serde(rename = "memoryBytes")]
+    pub memory_bytes: u64,
+    #[serde(rename = "sizeBytes")]
+    pub size_bytes: u64,
+}
+
+impl Fits for PluginRoom {
+    fn fits(&self) -> bool {
+        true
+            && self.cpu_millicores.fits()
+            && self.memory_bytes.fits()
+            && self.size_bytes.fits()
     }
 }
 
@@ -8832,6 +9347,19 @@ impl Fits for PublicNodeIdentity {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PublishTunneledHostnameInput {
+    #[serde(rename = "routeGeneration")]
+    pub route_generation: u64,
+}
+
+impl Fits for PublishTunneledHostnameInput {
+    fn fits(&self) -> bool {
+        true
+            && self.route_generation.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RecoveryKeyRegistration {
     #[serde(rename = "publicKey")]
     pub public_key: RecoveryPublicKey,
@@ -9134,6 +9662,8 @@ impl Fits for RunningProgram {
 pub struct RunningWork {
     #[serde(rename = "nodeId", default, skip_serializing_if = "Option::is_none")]
     pub node_id: Option<Id>,
+    #[serde(rename = "priorityInterruption", default, skip_serializing_if = "Option::is_none")]
+    pub priority_interruption: Option<RunningWorkPriorityInterruption>,
     #[serde(rename = "until", default, skip_serializing_if = "Option::is_none")]
     pub until: Option<RunningWorkUntil>,
     #[serde(rename = "work")]
@@ -9144,8 +9674,19 @@ impl Fits for RunningWork {
     fn fits(&self) -> bool {
         true
             && self.node_id.fits()
+            && self.priority_interruption.fits()
             && self.until.fits()
             && self.work.fits()
+    }
+}
+
+string_enum! {
+    RunningWorkPriorityInterruption {
+        Notice => "notice",
+        Pausing => "pausing",
+        Paused => "paused",
+        Stopping => "stopping",
+        Stopped => "stopped",
     }
 }
 
@@ -9227,6 +9768,44 @@ impl Fits for SecretPut {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SecretReentry {
+    #[serde(rename = "id")]
+    pub id: Id,
+    #[serde(rename = "name")]
+    pub name: String,
+    #[serde(rename = "project")]
+    pub project: SecretReentryProject,
+    #[serde(rename = "projectName")]
+    pub project_name: String,
+}
+
+impl Fits for SecretReentry {
+    fn fits(&self) -> bool {
+        true
+            && self.id.fits()
+            && self.name.fits()
+            && self.project.fits()
+            && self.project_name.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SecretReentryProject {
+    #[serde(rename = "organisationId")]
+    pub organisation_id: Id,
+    #[serde(rename = "projectId")]
+    pub project_id: Id,
+}
+
+impl Fits for SecretReentryProject {
+    fn fits(&self) -> bool {
+        true
+            && self.organisation_id.fits()
+            && self.project_id.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SecretRef {
     #[serde(rename = "id")]
     pub id: Id,
@@ -9265,6 +9844,89 @@ impl Fits for SecretResource {
 }
 
 pub type SecretValue = String;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SecretsRotationNode {
+    #[serde(rename = "id")]
+    pub id: Id,
+    #[serde(rename = "name")]
+    pub name: String,
+}
+
+impl Fits for SecretsRotationNode {
+    fn fits(&self) -> bool {
+        true
+            && self.id.fits()
+            && self.name.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SecretsRotationStatus {
+    #[serde(rename = "oldKeyRetired")]
+    pub old_key_retired: bool,
+    #[serde(rename = "readyNodes")]
+    pub ready_nodes: Vec<SecretsRotationNode>,
+    #[serde(rename = "reason")]
+    pub reason: Option<Option<SecretsRotationStatusReason>>,
+    #[serde(rename = "reasonNode")]
+    pub reason_node: Option<SecretsRotationNode>,
+    #[serde(rename = "reentry")]
+    pub reentry: Vec<SecretReentry>,
+    #[serde(rename = "remaining")]
+    pub remaining: Option<u64>,
+    #[serde(rename = "request")]
+    pub request: Option<uuid::Uuid>,
+    #[serde(rename = "retirementScope")]
+    pub retirement_scope: SecretsRotationStatusRetirementScope,
+    #[serde(rename = "state")]
+    pub state: SecretsRotationStatusState,
+    #[serde(rename = "waitingNodes")]
+    pub waiting_nodes: Vec<SecretsRotationNode>,
+}
+
+impl Fits for SecretsRotationStatus {
+    fn fits(&self) -> bool {
+        true
+            && self.old_key_retired.fits()
+            && self.ready_nodes.fits()
+            && self.reason.fits()
+            && self.reason_node.fits()
+            && self.reentry.fits()
+            && self.remaining.fits()
+            && self.request.fits()
+            && self.retirement_scope.fits()
+            && self.state.fits()
+            && self.waiting_nodes.fits()
+    }
+}
+
+string_enum! {
+    SecretsRotationStatusReason {
+        KeyFileUnwritable => "key_file_unwritable",
+        KeyUnavailableOnLeader => "key_unavailable_on_leader",
+        PreviousKeyLost => "previous_key_lost",
+        UnreadableValues => "unreadable_values",
+        WaitingForVoters => "waiting_for_voters",
+    }
+}
+
+string_enum! {
+    SecretsRotationStatusRetirementScope {
+        EveryVoter => "every_voter",
+    }
+}
+
+string_enum! {
+    SecretsRotationStatusState {
+        Idle => "idle",
+        Requested => "requested",
+        Distributing => "distributing",
+        Sealing => "sealing",
+        Retiring => "retiring",
+        Complete => "complete",
+    }
+}
 
 union! {
     ServiceChangeActor {
@@ -10111,6 +10773,7 @@ string_enum! {
 string_enum! {
     SettingTakesEffect {
         NewJoins => "new_joins",
+        Live => "live",
         NotUsedYet => "not_used_yet",
     }
 }
@@ -10356,6 +11019,8 @@ pub struct ShownApp {
     pub name: String,
     #[serde(rename = "opens", default, skip_serializing_if = "Option::is_none")]
     pub opens: Option<AppTarget>,
+    #[serde(rename = "port", default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<String>,
     #[serde(rename = "reportedAt")]
     pub reported_at: Option<Timestamp>,
     #[serde(rename = "reportedBy", default, skip_serializing_if = "Option::is_none")]
@@ -10377,6 +11042,7 @@ impl Fits for ShownApp {
             && self.id.fits()
             && self.name.fits()
             && self.opens.fits()
+            && self.port.fits()
             && self.reported_at.fits()
             && self.reported_by.fits()
             && self.since.fits()
@@ -10404,6 +11070,344 @@ impl Fits for ShownApps {
             && self.clock.fits()
             && self.items.fits()
             && self.manages.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StackRelease {
+    #[serde(rename = "changedServices")]
+    pub changed_services: Vec<String>,
+    #[serde(rename = "createdAt")]
+    pub created_at: Timestamp,
+    #[serde(rename = "createdBy", default, skip_serializing_if = "Option::is_none")]
+    pub created_by: Option<ServiceChangeActor>,
+    #[serde(rename = "current", default, skip_serializing_if = "Option::is_none")]
+    pub current: Option<bool>,
+    #[serde(rename = "intent", default, skip_serializing_if = "Option::is_none")]
+    pub intent: Option<Id>,
+    #[serde(rename = "interruptedServices", default, skip_serializing_if = "Option::is_none")]
+    pub interrupted_services: Option<Vec<String>>,
+    #[serde(rename = "keptServices")]
+    pub kept_services: Vec<String>,
+    #[serde(rename = "number")]
+    pub number: StackReleaseNumber,
+    #[serde(rename = "pending", default, skip_serializing_if = "Option::is_none")]
+    pub pending: Option<StackReleasePending>,
+    #[serde(rename = "removedServices")]
+    pub removed_services: Vec<String>,
+    #[serde(rename = "restoredFrom", default, skip_serializing_if = "Option::is_none")]
+    pub restored_from: Option<StackReleaseNumber>,
+    #[serde(rename = "result")]
+    pub result: StackReleaseResult,
+    #[serde(rename = "rollbackOf", default, skip_serializing_if = "Option::is_none")]
+    pub rollback_of: Option<StackReleaseNumber>,
+    #[serde(rename = "rolledBack", default, skip_serializing_if = "Option::is_none")]
+    pub rolled_back: Option<bool>,
+    #[serde(rename = "roomRisks", default, skip_serializing_if = "Option::is_none")]
+    pub room_risks: Option<Vec<String>>,
+    #[serde(rename = "roomUnknown", default, skip_serializing_if = "Option::is_none")]
+    pub room_unknown: Option<Vec<String>>,
+    #[serde(rename = "services")]
+    pub services: Vec<StackReleaseMember>,
+    #[serde(rename = "stack")]
+    pub stack: String,
+    #[serde(rename = "steps")]
+    pub steps: Vec<StackReleaseStep>,
+}
+
+impl Fits for StackRelease {
+    fn fits(&self) -> bool {
+        true
+            && self.changed_services.fits()
+            && self.created_at.fits()
+            && self.created_by.fits()
+            && self.current.fits()
+            && self.intent.fits()
+            && self.interrupted_services.fits()
+            && self.kept_services.fits()
+            && self.number.fits()
+            && self.pending.fits()
+            && self.removed_services.fits()
+            && self.restored_from.fits()
+            && self.result.fits()
+            && self.rollback_of.fits()
+            && self.rolled_back.fits()
+            && self.room_risks.fits()
+            && self.room_unknown.fits()
+            && self.services.fits()
+            && self.stack.fits()
+            && self.steps.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StackReleaseApply {
+    #[serde(rename = "confirm", default, skip_serializing_if = "Option::is_none")]
+    pub confirm: Option<bool>,
+    #[serde(rename = "intent")]
+    pub intent: Id,
+    #[serde(rename = "kind")]
+    pub kind: String,
+    #[serde(rename = "preview", default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<bool>,
+    #[serde(rename = "removals")]
+    pub removals: Vec<String>,
+    #[serde(rename = "resources", default, skip_serializing_if = "Option::is_none")]
+    pub resources: Option<Vec<StackReleaseResource>>,
+    #[serde(rename = "services")]
+    pub services: Vec<StackReleaseTarget>,
+}
+
+impl Fits for StackReleaseApply {
+    fn fits(&self) -> bool {
+        true
+            && self.confirm.fits()
+            && self.intent.fits()
+            && crate::generated_support::is_const(&self.kind, "\"apply\"")
+            && self.preview.fits()
+            && self.removals.fits()
+            && self.resources.fits()
+            && self.services.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StackReleaseMember {
+    #[serde(rename = "adopt")]
+    pub adopt: bool,
+    #[serde(rename = "images", default, skip_serializing_if = "Option::is_none")]
+    pub images: Option<std::collections::BTreeMap<String, String>>,
+    #[serde(rename = "name")]
+    pub name: String,
+    #[serde(rename = "revision")]
+    pub revision: Version,
+    #[serde(rename = "service")]
+    pub service: Id,
+}
+
+impl Fits for StackReleaseMember {
+    fn fits(&self) -> bool {
+        true
+            && self.adopt.fits()
+            && self.images.fits()
+            && self.name.fits()
+            && self.revision.fits()
+            && self.service.fits()
+    }
+}
+
+pub type StackReleaseNumber = u64;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StackReleasePending {
+    #[serde(rename = "name", default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(rename = "reason")]
+    pub reason: StackReleasePendingReason,
+}
+
+impl Fits for StackReleasePending {
+    fn fits(&self) -> bool {
+        true
+            && self.name.fits()
+            && self.reason.fits()
+    }
+}
+
+string_enum! {
+    StackReleasePendingReason {
+        StartingStep => "starting_step",
+        StoppingCopies => "stopping_copies",
+        MovingVolume => "moving_volume",
+        PullingImages => "pulling_images",
+        StartingCopy => "starting_copy",
+        Readiness => "readiness",
+        ExtraCapacity => "extra_capacity",
+        ExecutorCapacity => "executor_capacity",
+        ExecutorSlotHeld => "executor_slot_held",
+        Removal => "removal",
+        Restoring => "restoring",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StackReleaseRequest {
+    #[serde(rename = "action")]
+    pub action: StackReleaseRequestAction,
+    #[serde(rename = "name")]
+    pub name: String,
+}
+
+impl Fits for StackReleaseRequest {
+    fn fits(&self) -> bool {
+        true
+            && self.action.fits()
+            && self.name.fits()
+    }
+}
+
+union! {
+    StackReleaseRequestAction {
+        StackReleaseApply(StackReleaseApply),
+        StackReleaseRollback(StackReleaseRollback),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StackReleaseResource {
+    #[serde(rename = "name")]
+    pub name: String,
+    #[serde(rename = "object")]
+    pub object: std::collections::BTreeMap<String, serde_json::Value>,
+    #[serde(rename = "operations")]
+    pub operations: Vec<std::collections::BTreeMap<String, serde_json::Value>>,
+}
+
+impl Fits for StackReleaseResource {
+    fn fits(&self) -> bool {
+        true
+            && self.name.fits()
+            && self.object.fits()
+            && self.operations.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StackReleaseResult {
+    #[serde(rename = "at", default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<Timestamp>,
+    #[serde(rename = "by", default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<ServiceChangeActor>,
+    #[serde(rename = "number", default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<StackReleaseNumber>,
+    #[serde(rename = "position", default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<u64>,
+    #[serde(rename = "reason", default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(rename = "recoveryError", default, skip_serializing_if = "Option::is_none")]
+    pub recovery_error: Option<String>,
+    #[serde(rename = "service", default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<String>,
+    #[serde(rename = "state")]
+    pub state: StackReleaseResultState,
+}
+
+impl Fits for StackReleaseResult {
+    fn fits(&self) -> bool {
+        true
+            && self.at.fits()
+            && self.by.fits()
+            && self.number.fits()
+            && self.position.fits()
+            && self.reason.fits()
+            && self.recovery_error.fits()
+            && self.service.fits()
+            && self.state.fits()
+    }
+}
+
+string_enum! {
+    StackReleaseResultState {
+        Installing => "installing",
+        Installed => "installed",
+        Stopped => "stopped",
+        Replaced => "replaced",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StackReleaseRollback {
+    #[serde(rename = "confirm", default, skip_serializing_if = "Option::is_none")]
+    pub confirm: Option<bool>,
+    #[serde(rename = "kind")]
+    pub kind: String,
+    #[serde(rename = "preview", default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<bool>,
+    #[serde(rename = "remove")]
+    pub remove: bool,
+    #[serde(rename = "to", default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<StackReleaseNumber>,
+}
+
+impl Fits for StackReleaseRollback {
+    fn fits(&self) -> bool {
+        true
+            && self.confirm.fits()
+            && crate::generated_support::is_const(&self.kind, "\"roll_back\"")
+            && self.preview.fits()
+            && self.remove.fits()
+            && self.to.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StackReleaseStep {
+    #[serde(rename = "action")]
+    pub action: StackReleaseStepAction,
+    #[serde(rename = "at")]
+    pub at: Timestamp,
+    #[serde(rename = "by", default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<ServiceChangeActor>,
+    #[serde(rename = "id", default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<Id>,
+    #[serde(rename = "kind", default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<StackReleaseStepKind>,
+    #[serde(rename = "service")]
+    pub service: String,
+}
+
+impl Fits for StackReleaseStep {
+    fn fits(&self) -> bool {
+        true
+            && self.action.fits()
+            && self.at.fits()
+            && self.by.fits()
+            && self.id.fits()
+            && self.kind.fits()
+            && self.service.fits()
+    }
+}
+
+string_enum! {
+    StackReleaseStepAction {
+        Started => "started",
+        Parking => "parking",
+        WaitingForRoom => "waiting_for_room",
+        Installed => "installed",
+        Removed => "removed",
+        DeletionPending => "deletion_pending",
+        Restoring => "restoring",
+        Restored => "restored",
+        Stopped => "stopped",
+    }
+}
+
+string_enum! {
+    StackReleaseStepKind {
+        Route => "route",
+        Volume => "volume",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StackReleaseTarget {
+    #[serde(rename = "adopt", default, skip_serializing_if = "Option::is_none")]
+    pub adopt: Option<bool>,
+    #[serde(rename = "overwrite", default, skip_serializing_if = "Option::is_none")]
+    pub overwrite: Option<bool>,
+    #[serde(rename = "service")]
+    pub service: Id,
+    #[serde(rename = "spec")]
+    pub spec: ServiceSpec,
+}
+
+impl Fits for StackReleaseTarget {
+    fn fits(&self) -> bool {
+        true
+            && self.adopt.fits()
+            && self.overwrite.fits()
+            && self.service.fits()
+            && self.spec.fits()
     }
 }
 
@@ -10757,6 +11761,81 @@ impl Fits for TransferReady {
         true
             && self.manifest.fits()
             && self.transfer.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TunnelAccount {
+    #[serde(rename = "accountId")]
+    pub account_id: String,
+    #[serde(rename = "keyKind")]
+    pub key_kind: TunnelAccountKeyKind,
+    #[serde(rename = "zoneId")]
+    pub zone_id: String,
+    #[serde(rename = "zoneName")]
+    pub zone_name: String,
+}
+
+impl Fits for TunnelAccount {
+    fn fits(&self) -> bool {
+        true
+            && self.account_id.fits()
+            && self.key_kind.fits()
+            && self.zone_id.fits()
+            && self.zone_name.fits()
+    }
+}
+
+string_enum! {
+    TunnelAccountKeyKind {
+        User => "user",
+        Account => "account",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TunnelDelegationInput {
+    #[serde(rename = "allowed")]
+    pub allowed: bool,
+    #[serde(rename = "name")]
+    pub name: String,
+    #[serde(rename = "organisationId")]
+    pub organisation_id: Id,
+    #[serde(rename = "projectId")]
+    pub project_id: Id,
+    #[serde(rename = "suffix")]
+    pub suffix: bool,
+}
+
+impl Fits for TunnelDelegationInput {
+    fn fits(&self) -> bool {
+        true
+            && self.allowed.fits()
+            && self.name.fits()
+            && self.organisation_id.fits()
+            && self.project_id.fits()
+            && self.suffix.fits()
+    }
+}
+
+string_enum! {
+    TunnelWait {
+        TunnelPending => "tunnel_pending",
+        TokenPending => "token_pending",
+        ConnectorPending => "connector_pending",
+        OnlyOneConnector => "only_one_connector",
+        OriginPending => "origin_pending",
+        RoutesPending => "routes_pending",
+        DnsPending => "dns_pending",
+        DnsOccupied => "dns_occupied",
+        ProviderUnavailable => "provider_unavailable",
+        ProviderRateLimited => "provider_rate_limited",
+        ProviderKeyDenied => "provider_key_denied",
+        ProviderOwnershipChanged => "provider_ownership_changed",
+        ProviderConfigurationInvalid => "provider_configuration_invalid",
+        SecretUnavailable => "secret_unavailable",
+        Withdrawing => "withdrawing",
+        Active => "active",
     }
 }
 
@@ -11583,8 +12662,12 @@ impl Fits for VolumeUsage {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WaitingWork {
+    #[serde(rename = "keptState", default, skip_serializing_if = "Option::is_none")]
+    pub kept_state: Option<WaitingWorkKeptState>,
     #[serde(rename = "position", default, skip_serializing_if = "Option::is_none")]
     pub position: Option<u64>,
+    #[serde(rename = "priorityInterruption", default, skip_serializing_if = "Option::is_none")]
+    pub priority_interruption: Option<WaitingWorkPriorityInterruption>,
     #[serde(rename = "reason")]
     pub reason: WaitingWorkReason,
     #[serde(rename = "room", default, skip_serializing_if = "Option::is_none")]
@@ -11598,11 +12681,31 @@ pub struct WaitingWork {
 impl Fits for WaitingWork {
     fn fits(&self) -> bool {
         true
+            && self.kept_state.fits()
             && self.position.fits()
+            && self.priority_interruption.fits()
             && self.reason.fits()
             && self.room.fits()
             && self.since.fits()
             && self.work.fits()
+    }
+}
+
+string_enum! {
+    WaitingWorkKeptState {
+        Paused => "paused",
+        Resuming => "resuming",
+        Stopped => "stopped",
+    }
+}
+
+string_enum! {
+    WaitingWorkPriorityInterruption {
+        Notice => "notice",
+        Pausing => "pausing",
+        Paused => "paused",
+        Stopping => "stopping",
+        Stopped => "stopped",
     }
 }
 
@@ -11612,6 +12715,7 @@ string_enum! {
         NotReady => "not_ready",
         Limit => "limit",
         Room => "room",
+        InterruptionSearchLimit => "interruption_search_limit",
         TooLarge => "too_large",
         Machine => "machine",
     }
@@ -12103,6 +13207,8 @@ pub fn round_trip(
         serde_json::to_value(&decoded).map(|encoded| (encoded, fits)).map_err(|e| e.to_string())
     }
     Some(match name {
+        "AbandonedTunnel" => again::<AbandonedTunnel>(value),
+        "AbandonedTunnelRecordsItem" => again::<AbandonedTunnelRecordsItem>(value),
         "AccessibilityAct" => again::<AccessibilityAct>(value),
         "AccessibilityNode" => again::<AccessibilityNode>(value),
         "AccessibilityPage" => again::<AccessibilityPage>(value),
@@ -12209,11 +13315,20 @@ pub fn round_trip(
         "CapabilityUnnumberedRequestTerminalAttach" => again::<CapabilityUnnumberedRequestTerminalAttach>(value),
         "CapabilityWritten" => again::<CapabilityWritten>(value),
         "ClaimHostname" => again::<ClaimHostname>(value),
+        "ClientDevice" => again::<ClientDevice>(value),
+        "ClientDeviceList" => again::<ClientDeviceList>(value),
+        "ClientDeviceRegistration" => again::<ClientDeviceRegistration>(value),
+        "ClientHistoryPage" => again::<ClientHistoryPage>(value),
+        "ClientHistoryPosition" => again::<ClientHistoryPosition>(value),
+        "ClientHistoryRow" => again::<ClientHistoryRow>(value),
+        "ClientHistoryRowPrincipal" => again::<ClientHistoryRowPrincipal>(value),
+        "ClientHistoryRowPrincipalKind" => again::<ClientHistoryRowPrincipalKind>(value),
         "CommandId" => again::<CommandId>(value),
         "CommandInspect" => again::<CommandInspect>(value),
         "CommandProcess" => again::<CommandProcess>(value),
         "CommandStatus" => again::<CommandStatus>(value),
         "CommandStatusState" => again::<CommandStatusState>(value),
+        "ConfigureTunnelInput" => again::<ConfigureTunnelInput>(value),
         "ControlCaIssuer" => again::<ControlCaIssuer>(value),
         "ControlEndpoints" => again::<ControlEndpoints>(value),
         "ControlLeafSpki" => again::<ControlLeafSpki>(value),
@@ -12362,6 +13477,7 @@ pub fn round_trip(
         "GrantCandidate" => again::<GrantCandidate>(value),
         "GrantCandidatePage" => again::<GrantCandidatePage>(value),
         "HostRoleV1" => again::<HostRoleV1>(value),
+        "HostnameAddressMove" => again::<HostnameAddressMove>(value),
         "HostnameCertificateStatus" => again::<HostnameCertificateStatus>(value),
         "HostnameCertificateStatusFailureReason" => again::<HostnameCertificateStatusFailureReason>(value),
         "HostnameCertificateStatusState" => again::<HostnameCertificateStatusState>(value),
@@ -12415,8 +13531,15 @@ pub fn round_trip(
         "LeavingWork" => again::<LeavingWork>(value),
         "LifecycleSnapshot" => again::<LifecycleSnapshot>(value),
         "LifecycleSnapshotId" => again::<LifecycleSnapshotId>(value),
+        "ListStackReleasesResponse" => again::<ListStackReleasesResponse>(value),
         "MaintenanceBlockReason" => again::<MaintenanceBlockReason>(value),
         "MaintenanceBlocker" => again::<MaintenanceBlocker>(value),
+        "ManagedTunnelStatus" => again::<ManagedTunnelStatus>(value),
+        "ManagedTunnelStatusConnectorsItem" => again::<ManagedTunnelStatusConnectorsItem>(value),
+        "ManagedTunnelStatusConnectorsItemNode" => again::<ManagedTunnelStatusConnectorsItemNode>(value),
+        "ManagedTunnelStatusDelegationsItem" => again::<ManagedTunnelStatusDelegationsItem>(value),
+        "ManagedTunnelStatusDelegationsItemProject" => again::<ManagedTunnelStatusDelegationsItemProject>(value),
+        "ManagedTunnelStatusHostnamesItem" => again::<ManagedTunnelStatusHostnamesItem>(value),
         "Me" => again::<Me>(value),
         "MetricsPoints" => again::<MetricsPoints>(value),
         "MetricsReason" => again::<MetricsReason>(value),
@@ -12565,7 +13688,6 @@ pub fn round_trip(
         "PermanentRouteConfigListenerTcp" => again::<PermanentRouteConfigListenerTcp>(value),
         "PermanentServiceConfig" => again::<PermanentServiceConfig>(value),
         "PermanentServiceConfigArchitecture" => again::<PermanentServiceConfigArchitecture>(value),
-        "PermanentServiceConfigEngine" => again::<PermanentServiceConfigEngine>(value),
         "PermanentServicePort" => again::<PermanentServicePort>(value),
         "PermanentState" => again::<PermanentState>(value),
         "PermanentVmBoot" => again::<PermanentVmBoot>(value),
@@ -12588,6 +13710,13 @@ pub fn round_trip(
         "PlacementNode" => again::<PlacementNode>(value),
         "PlacementProblem" => again::<PlacementProblem>(value),
         "PlacementProblemCode" => again::<PlacementProblemCode>(value),
+        "Plugin" => again::<Plugin>(value),
+        "PluginCannotItem" => again::<PluginCannotItem>(value),
+        "PluginCapacity" => again::<PluginCapacity>(value),
+        "PluginEndpointsItem" => again::<PluginEndpointsItem>(value),
+        "PluginList" => again::<PluginList>(value),
+        "PluginName" => again::<PluginName>(value),
+        "PluginRoom" => again::<PluginRoom>(value),
         "PriorityDefaults" => again::<PriorityDefaults>(value),
         "PriorityLevel" => again::<PriorityLevel>(value),
         "PriorityLevelId" => again::<PriorityLevelId>(value),
@@ -12622,6 +13751,7 @@ pub fn round_trip(
         "ProjectScope" => again::<ProjectScope>(value),
         "PublicControlCa" => again::<PublicControlCa>(value),
         "PublicNodeIdentity" => again::<PublicNodeIdentity>(value),
+        "PublishTunneledHostnameInput" => again::<PublishTunneledHostnameInput>(value),
         "RecoveryKeyRegistration" => again::<RecoveryKeyRegistration>(value),
         "RecoveryKeyRotation" => again::<RecoveryKeyRotation>(value),
         "RecoveryKeyStatus" => again::<RecoveryKeyStatus>(value),
@@ -12641,14 +13771,22 @@ pub fn round_trip(
         "RouteWrite" => again::<RouteWrite>(value),
         "RunningProgram" => again::<RunningProgram>(value),
         "RunningWork" => again::<RunningWork>(value),
+        "RunningWorkPriorityInterruption" => again::<RunningWorkPriorityInterruption>(value),
         "RunningWorkUntil" => again::<RunningWorkUntil>(value),
         "SecretName" => again::<SecretName>(value),
         "SecretPage" => again::<SecretPage>(value),
         "SecretPatch" => again::<SecretPatch>(value),
         "SecretPut" => again::<SecretPut>(value),
+        "SecretReentry" => again::<SecretReentry>(value),
+        "SecretReentryProject" => again::<SecretReentryProject>(value),
         "SecretRef" => again::<SecretRef>(value),
         "SecretResource" => again::<SecretResource>(value),
         "SecretValue" => again::<SecretValue>(value),
+        "SecretsRotationNode" => again::<SecretsRotationNode>(value),
+        "SecretsRotationStatus" => again::<SecretsRotationStatus>(value),
+        "SecretsRotationStatusReason" => again::<SecretsRotationStatusReason>(value),
+        "SecretsRotationStatusRetirementScope" => again::<SecretsRotationStatusRetirementScope>(value),
+        "SecretsRotationStatusState" => again::<SecretsRotationStatusState>(value),
         "ServiceChangeActor" => again::<ServiceChangeActor>(value),
         "ServiceChangeActorPerson" => again::<ServiceChangeActorPerson>(value),
         "ServiceChangeActorProjectKey" => again::<ServiceChangeActorProjectKey>(value),
@@ -12715,6 +13853,22 @@ pub fn round_trip(
         "SharedWebListeners" => again::<SharedWebListeners>(value),
         "ShownApp" => again::<ShownApp>(value),
         "ShownApps" => again::<ShownApps>(value),
+        "StackRelease" => again::<StackRelease>(value),
+        "StackReleaseApply" => again::<StackReleaseApply>(value),
+        "StackReleaseMember" => again::<StackReleaseMember>(value),
+        "StackReleaseNumber" => again::<StackReleaseNumber>(value),
+        "StackReleasePending" => again::<StackReleasePending>(value),
+        "StackReleasePendingReason" => again::<StackReleasePendingReason>(value),
+        "StackReleaseRequest" => again::<StackReleaseRequest>(value),
+        "StackReleaseRequestAction" => again::<StackReleaseRequestAction>(value),
+        "StackReleaseResource" => again::<StackReleaseResource>(value),
+        "StackReleaseResult" => again::<StackReleaseResult>(value),
+        "StackReleaseResultState" => again::<StackReleaseResultState>(value),
+        "StackReleaseRollback" => again::<StackReleaseRollback>(value),
+        "StackReleaseStep" => again::<StackReleaseStep>(value),
+        "StackReleaseStepAction" => again::<StackReleaseStepAction>(value),
+        "StackReleaseStepKind" => again::<StackReleaseStepKind>(value),
+        "StackReleaseTarget" => again::<StackReleaseTarget>(value),
         "StartVolumeMoveResponse" => again::<StartVolumeMoveResponse>(value),
         "SystemImage" => again::<SystemImage>(value),
         "SystemImageArchitecture" => again::<SystemImageArchitecture>(value),
@@ -12734,6 +13888,10 @@ pub fn round_trip(
         "TransferManifest" => again::<TransferManifest>(value),
         "TransferPosition" => again::<TransferPosition>(value),
         "TransferReady" => again::<TransferReady>(value),
+        "TunnelAccount" => again::<TunnelAccount>(value),
+        "TunnelAccountKeyKind" => again::<TunnelAccountKeyKind>(value),
+        "TunnelDelegationInput" => again::<TunnelDelegationInput>(value),
+        "TunnelWait" => again::<TunnelWait>(value),
         "UnwritableFolder" => again::<UnwritableFolder>(value),
         "Version" => again::<Version>(value),
         "VmPage" => again::<VmPage>(value),
@@ -12779,6 +13937,8 @@ pub fn round_trip(
         "VolumeState" => again::<VolumeState>(value),
         "VolumeUsage" => again::<VolumeUsage>(value),
         "WaitingWork" => again::<WaitingWork>(value),
+        "WaitingWorkKeptState" => again::<WaitingWorkKeptState>(value),
+        "WaitingWorkPriorityInterruption" => again::<WaitingWorkPriorityInterruption>(value),
         "WaitingWorkReason" => again::<WaitingWorkReason>(value),
         "WaitingWorkRoom" => again::<WaitingWorkRoom>(value),
         "WaitingWorkRoomMissing" => again::<WaitingWorkRoomMissing>(value),

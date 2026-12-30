@@ -1866,6 +1866,8 @@ fn managed_bootstrap_validates_and_writes_renewal_and_loss_policy() {
         },
         ..Deployment::default()
     };
+    deployment.validate().unwrap();
+    deployment.network.ordinary_renewal = Some(false);
     assert!(deployment.validate().is_err());
     deployment.network.ordinary_renewal = Some(true);
     deployment.validate().unwrap();
@@ -2107,9 +2109,11 @@ fn verifies_release_with_literal_0_10_0_manifest() {
     // and that installer named the group cnv-<marker>.
     host.state.borrow_mut().legacy_group = true;
     let fixture = include_str!("../fixtures/manifest-0.10.0.json");
-    // That release's service could swap. Its unit is otherwise this one.
+    // That release could swap and predated the tunnel origin directory.
     let current = host.layout.definition(true);
-    let released = current.replace("MemorySwapMax=0\n", "");
+    let released = current
+        .replace("MemorySwapMax=0\n", "")
+        .replace("ReadWritePaths=-/run/canaveral-tunnel/origin\n", "");
     let digest = hash(released.as_bytes());
     assert_ne!(released, current);
     assert!(fixture.contains(&digest));
@@ -2388,11 +2392,49 @@ fn interrupted_upgrade_and_purge_retry() {
                 let next = host.state.borrow().mutations + step;
                 host.state.borrow_mut().fail_after = Some(next);
                 assert!(run(&host).is_err(), "{context}");
+                if host
+                    .installer()
+                    .load()
+                    .unwrap()
+                    .is_some_and(|journal| journal.operation.is_some())
+                {
+                    let pending = format!("{}.pending", host.layout.manifest);
+                    assert_eq!(
+                        host.entry(&pending).unwrap(),
+                        Some(Entry {
+                            kind: Kind::File,
+                            mode: 0o644,
+                            uid: 0,
+                            gid: 0
+                        }),
+                        "{context}"
+                    );
+                }
                 assert_boot_consistent(&host, &releases, &context);
                 run(&host).unwrap_or_else(|error| panic!("{context}: {error}"));
                 assert!(host.snapshot() == snapshot, "{context} did not converge");
             }
         }
+    }
+}
+
+#[test]
+fn a_verified_install_clears_a_marker_left_after_journal_commit() {
+    for platform in PLATFORMS {
+        let host = Fake::new(platform);
+        let installer = host.installer();
+        assert_eq!(
+            installer.install("1.0.0").unwrap().change,
+            InstallChange::Installed
+        );
+        let pending = format!("{}.pending", host.layout.manifest);
+        assert!(host.entry(&pending).unwrap().is_none());
+        installer.sync_pending(true).unwrap();
+        assert_eq!(
+            installer.install("1.0.0").unwrap().change,
+            InstallChange::Verified
+        );
+        assert!(host.entry(&pending).unwrap().is_none());
     }
 }
 

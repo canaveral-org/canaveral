@@ -293,6 +293,10 @@ async fn ingress_forwards_only_retained_backends_after_expiry_and_complete_catch
     // The issuer is modelled as a local controller, so the grant depends
     // only on the worker's gate, deadline and revision.
     let controller = recipient.actor();
+    let successor = NodeActor {
+        node_id: Uuid::from_u128(9),
+        ..controller
+    };
     let time = Cell::new(Duration::from_secs(3));
     let machine = RefCell::new(Machine::fresh(mesh_state.path(), recipient, &time));
     let clock = Arc::new(SharedClock {
@@ -381,8 +385,9 @@ async fn ingress_forwards_only_retained_backends_after_expiry_and_complete_catch
         hostname_http: Vec::new(),
         hostname_https: Vec::new(),
         hostname_upstreams: Vec::new(),
+        tunnel: None,
     };
-    let snapshot = |nonce, mesh_revision, projection| {
+    let issued_by = |controller, nonce, mesh_revision, projection| {
         Ok(Reply {
             nonce,
             recipient,
@@ -390,8 +395,11 @@ async fn ingress_forwards_only_retained_backends_after_expiry_and_complete_catch
             projection: Some(Box::new(projection)),
             mesh_revision: Some(mesh_revision),
             certificate: None,
+            tunnel_token: None,
         })
     };
+    let snapshot =
+        |nonce, mesh_revision, projection| issued_by(controller, nonce, mesh_revision, projection);
 
     let (prepared_tx, mut prepared) = mpsc::unbounded_channel();
     let platform = Arc::new(MeshGatedPlatform {
@@ -405,6 +413,7 @@ async fn ingress_forwards_only_retained_backends_after_expiry_and_complete_catch
     let (requests_tx, mut requests) =
         mpsc::unbounded_channel::<(Request, oneshot::Sender<Result<Reply, Failure>>)>();
     let (probes_tx, mut probes) = mpsc::unbounded_channel();
+    let successor_reached = Cell::new(false);
     let driving = drive_platform(
         directory.path(),
         recipient,
@@ -413,8 +422,12 @@ async fn ingress_forwards_only_retained_backends_after_expiry_and_complete_catch
         // Simulate enough descriptors for the default limits.
         || Some(20_000),
         |node| {
-            assert_eq!(node, controller.node_id);
-            let grant = machine.borrow().grant();
+            let grant = if node == successor.node_id && !successor_reached.replace(true) {
+                None
+            } else {
+                assert!(node == controller.node_id || node == successor.node_id);
+                machine.borrow().grant()
+            };
             probes_tx.send(grant).unwrap();
             std::future::ready(grant)
         },
@@ -461,6 +474,48 @@ async fn ingress_forwards_only_retained_backends_after_expiry_and_complete_catch
         let mut reached: Vec<_> = streams.iter().map(|(_, _, index)| *index).collect();
         reached.sort_unstable();
         assert_eq!(reached, [0, 0, 1]);
+
+        assert!(respond.send(Err(Failure::Network)).is_ok());
+        let (request, respond) = step(&mut requests, "the retry after one missed refresh").await;
+        listening(&request, &[1, 2]);
+        assert!(respond
+            .send(issued_by(successor, request.nonce(), 10, projection(2, 10)))
+            .is_ok());
+        assert!(
+            step(&mut probes, "the missed probe after the leader changed")
+                .await
+                .is_none()
+        );
+        let (request, respond) = step(&mut requests, "the retry at the new leader").await;
+        listening(&request, &[1, 2]);
+        assert!(respond
+            .send(issued_by(successor, request.nonce(), 9, projection(3, 10)))
+            .is_ok());
+        assert_eq!(
+            step(&mut probes, "the probe with a newer mesh revision")
+                .await
+                .unwrap()
+                .revision,
+            Some(10)
+        );
+        let (request, respond) = step(&mut requests, "the retry after the stale snapshot").await;
+        listening(&request, &[1, 2]);
+        assert!(prepared.try_recv().is_err());
+        assert!(respond
+            .send(issued_by(successor, request.nonce(), 10, projection(4, 10)))
+            .is_ok());
+        let _ = step(&mut probes, "the successful probe at the new leader")
+            .await
+            .unwrap();
+        assert_eq!(
+            step(&mut prepared, "the new leader's preparation").await,
+            (4, Gated::from([(retained, 1), (retained, 2), (revoked, 3)]))
+        );
+        let (request, respond) = step(&mut requests, "the barrier at the new leader").await;
+        listening(&request, &[1, 2]);
+        for (client, server, _) in &mut streams {
+            relays(client, server, b"after the leader changed").await;
+        }
 
         // Control commits the revocation at index 12 while this host is cut
         // off. Its mesh renewal, sent just before expiry, stays unanswered.
@@ -511,7 +566,7 @@ async fn ingress_forwards_only_retained_backends_after_expiry_and_complete_catch
         assert!(respond.send(Err(Failure::Network)).is_ok());
         let (request, respond) = step(&mut requests, "the request for the held snapshot").await;
         assert!(respond
-            .send(snapshot(request.nonce(), 11, projection(2, 11)))
+            .send(issued_by(successor, request.nonce(), 11, projection(5, 11)))
             .is_ok());
         let current = step(&mut probes, "the probe for the held snapshot")
             .await
@@ -530,7 +585,7 @@ async fn ingress_forwards_only_retained_backends_after_expiry_and_complete_catch
 
         // Complete catch-up reopens only what current access allows.
         assert!(respond
-            .send(snapshot(request.nonce(), 12, projection(3, 12)))
+            .send(issued_by(successor, request.nonce(), 12, projection(6, 12)))
             .is_ok());
         assert_eq!(
             step(&mut probes, "the probe after catch-up")
@@ -541,9 +596,9 @@ async fn ingress_forwards_only_retained_backends_after_expiry_and_complete_catch
         );
         assert_eq!(
             step(&mut prepared, "the preparation after catch-up").await,
-            (3, Gated::from([(retained, 2)]))
+            (6, Gated::from([(retained, 2)]))
         );
-        let (request, _respond) = step(&mut requests, "the barrier after catch-up").await;
+        let (request, respond) = step(&mut requests, "the barrier after catch-up").await;
         listening(&request, &[1]);
         for tag in [b"caught up seq 1", b"caught up seq 2", b"caught up seq 3"] {
             let (_, _, index) = admit(retained_address, backends, tag).await;
@@ -551,6 +606,12 @@ async fn ingress_forwards_only_retained_backends_after_expiry_and_complete_catch
         }
         assert!(TcpStream::connect(revoked_address).await.is_err());
         silent(&revoked_backend).await;
+        assert!(respond
+            .send(Err(Failure::Api(ErrorCode::InvalidCredentials)))
+            .is_ok());
+        let (request, _respond) = step(&mut requests, "the barrier after suspension").await;
+        listening(&request, &[]);
+        assert!(TcpStream::connect(retained_address).await.is_err());
     };
     tokio::select! {
         _ = driving => panic!("ingress driver exited"),

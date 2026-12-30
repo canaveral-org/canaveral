@@ -1,5 +1,35 @@
 //! Coupled persistent and replication formats.
 //!
+//! Schema 103 gates executor slot admission and refusal reasons. New log
+//! entries carry the slot rule. Earlier entries retain their original decisions.
+//!
+//! Schema 102 records stack releases and the service versions they retain. An
+//! earlier reader cannot decode the release records or their commands.
+//!
+//! Schema 101 gates priority holds and automatic sandbox resumption.
+//!
+//! Schema 100 gates the command that moves a hostname's public address.
+//!
+//! Schema 99 gates provider-managed hostname state and its leader commands.
+//!
+//! Schema 98 gates replacing the copies of a service one by one. Earlier readers
+//! do not know which copies still run earlier settings and would stop them at once.
+//! A move records whether it uses rollout rules. A move without that flag keeps
+//! the earlier rules even when a new voter replays it. The move and rollout
+//! records also keep startup deadlines, confirmed failure streaks, which
+//! settings a copy proved, and homes still waiting for their first permit.
+//! Execution health keeps timed evidence of continued readiness or failure.
+//!
+//! Schema 97 gates client devices and durable connection history.
+//!
+//! Schema 96 records a secrets key replacement separately from the active
+//! key. Earlier readers would keep accepting writes under the previous key
+//! after the new key starts sealing. Existing commands do not introduce a
+//! replacement record and keep their original rules.
+//!
+//! Schema 95 gates the effective settings and pause start time of paused
+//! microVMs. Earlier pause commands keep their original defaults.
+//!
 //! Schema 92 records microVM start times and returns borrowed environments on
 //! forced node removal. Earlier removal commands keep their original rules.
 //!
@@ -124,13 +154,85 @@
 //! entry alone decides, so voters that applied different prefixes before the
 //! upgrade still agree. Older entries are read as they are, so the log keeps
 //! its format number.
-pub(crate) const SCHEMA_VERSION: u32 = 92;
+pub(crate) const SCHEMA_VERSION: u32 = 103;
 pub(crate) const RAFT_FORMAT: u32 = 47;
-pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP80";
+pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP91";
 pub(crate) const FRAME_MAGIC: &[u8; 4] = b"CNVV";
-pub(crate) const ALPN: &[u8] = b"canaveral-store/68";
+pub(crate) const ALPN: &[u8] = b"canaveral-store/79";
 /// The same protocol, offered by a peer that supports protected VM dispatch.
-pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/68-vm-dispatch";
+pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/79-vm-dispatch";
+
+#[cfg(test)]
+pub(crate) mod before_executor_slots {
+    pub(crate) const SCHEMA_VERSION: u32 = 102;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP90";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/78";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/78-vm-dispatch";
+}
+
+#[cfg(test)]
+pub(crate) mod before_stack_releases {
+    pub(crate) const SCHEMA_VERSION: u32 = 101;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP89";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/77";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/77-vm-dispatch";
+}
+
+#[cfg(test)]
+pub(crate) mod before_priority_preemption {
+    pub(crate) const SCHEMA_VERSION: u32 = 100;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP88";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/76";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/76-vm-dispatch";
+}
+
+#[cfg(test)]
+pub(crate) mod before_hostname_address_move {
+    pub(crate) const SCHEMA_VERSION: u32 = 99;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP87";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/75";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/75-vm-dispatch";
+}
+
+#[cfg(test)]
+pub(crate) mod before_tunnels {
+    pub(crate) const SCHEMA_VERSION: u32 = 98;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP86";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/74";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/74-vm-dispatch";
+}
+
+#[cfg(test)]
+pub(crate) mod before_service_rollouts {
+    pub(crate) const SCHEMA_VERSION: u32 = 97;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP85";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/73";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/73-vm-dispatch";
+}
+
+#[cfg(test)]
+pub(crate) mod before_secrets_rotation {
+    pub(crate) const SCHEMA_VERSION: u32 = 95;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP83";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/71";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/71-vm-dispatch";
+}
+
+#[cfg(test)]
+pub(crate) mod before_client_devices {
+    pub(crate) const SCHEMA_VERSION: u32 = 96;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP84";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/72";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/72-vm-dispatch";
+}
+
+#[cfg(test)]
+pub(crate) mod before_paused_settings {
+    pub(crate) const SCHEMA_VERSION: u32 = 92;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP80";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/68";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/68-vm-dispatch";
+}
 
 #[cfg(test)]
 pub(crate) mod before_startup {

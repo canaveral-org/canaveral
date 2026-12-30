@@ -44,10 +44,12 @@ pub const RUNS_HERE: &str = "Runs here";
 pub const STATE_UNKNOWN: &str = "The state of this machine is not known right now.";
 /// Without tiles, where that does not say that nothing runs.
 pub const NOT_KNOWN_HERE: &str = "What runs here is not known in full.";
-pub const WAITING: &str = "Waiting for a machine";
+pub const WAITING: &str = "Work without a machine";
 pub const ELSEWHERE: &str = "Machine not known";
 pub const ELSEWHERE_WHY: &str = "The cluster does not say yet on which machine these are.";
 pub const WORK_LOADING: &str = "Looking for what runs…";
+/// Back on the map, while it still shows what it said before.
+pub const CATCHING_UP: &str = "Shown as it was before. Looking again…";
 pub const WORK_FAILED: &str = "What runs on the machines could not be read.";
 pub const METRICS_FAILED: &str = "What the machines use could not be read.";
 pub const USAGE_FAILED: &str = "What is reserved on the machines could not be read.";
@@ -384,13 +386,36 @@ pub fn machine_name(machine: &Machine) -> String {
 
 /// Why something waits, in a sentence.
 pub fn reason(reason: &Reason) -> String {
-    let Reason::Blocked(reason) = reason else {
-        return "A machine is being chosen.".into();
-    };
-    let text = permanent::block_reason(reason);
+    let text = waiting_cause(reason);
     let mut letters = text.chars();
     let first = letters.next().map(|first| first.to_uppercase().to_string());
     format!("{}{}.", first.unwrap_or_default(), letters.as_str())
+}
+
+fn waiting_cause(reason: &Reason) -> String {
+    match reason {
+        Reason::Blocked(reason) => permanent::block_reason(reason),
+        Reason::Choosing => "choosing a machine".into(),
+    }
+}
+
+fn waiting_summary(waiting: &[Waiting]) -> impl Iterator<Item = (Tone, String)> {
+    let mut groups = BTreeMap::<_, BTreeMap<_, _>>::new();
+    for item in waiting {
+        groups
+            .entry((item.tile.tone, waiting_cause(&item.reason)))
+            .or_default()
+            .entry(item.tile.app)
+            .or_insert_with(|| tile(&item.tile));
+    }
+    groups.into_iter().map(|((tone, cause), names)| {
+        let subject = if names.len() == 1 {
+            names.into_values().next().unwrap()
+        } else {
+            format!("{} apps", names.len())
+        };
+        (tone, format!("{subject}: {cause}"))
+    })
 }
 
 pub fn waiting_name(waiting: &Waiting) -> String {
@@ -445,11 +470,7 @@ pub fn summary(map: &ClusterMap, work_known: bool) -> (Tone, String) {
     } else {
         |tone| tone == Tone::Idle
     };
-    let mut waiting: Vec<_> = map.waiting.iter().map(|waiting| waiting.tile.app).collect();
-    waiting.sort_unstable();
-    waiting.dedup();
     let mut parts = Vec::new();
-    let mut worst = Tone::Active;
     for (number, one, many, tone) in [
         (away, "machine is away", "machines are away", Tone::Danger),
         (
@@ -468,12 +489,6 @@ pub fn summary(map: &ClusterMap, work_known: bool) -> (Tone, String) {
             things(true, broken),
             "volume needs attention",
             "volumes need attention",
-            Tone::Warning,
-        ),
-        (
-            waiting.len(),
-            "app waits for a machine",
-            "apps wait for a machine",
             Tone::Warning,
         ),
         (
@@ -521,12 +536,20 @@ pub fn summary(map: &ClusterMap, work_known: bool) -> (Tone, String) {
         ),
     ] {
         if number > 0 {
-            parts.push(count(number, one, many));
-            worst = worst.max(tone);
+            parts.push((tone, count(number, one, many)));
         }
     }
-    if !parts.is_empty() {
-        return (worst, parts.join(" · "));
+    parts.extend(waiting_summary(&map.waiting));
+    parts.sort_by_key(|(tone, _)| std::cmp::Reverse(*tone));
+    if let Some((worst, _)) = parts.first() {
+        return (
+            *worst,
+            parts
+                .iter()
+                .map(|(_, words)| words.as_str())
+                .collect::<Vec<_>>()
+                .join(" · "),
+        );
     }
     let text = if machines(|condition| condition == Condition::Unheard) > 0 {
         NO_ATTENTION

@@ -2,8 +2,7 @@ use super::*;
 use canaveral_console::api::Session;
 use common::{log_copy, log_line, log_page, log_run, NODE_ONE, NODE_TWO};
 use gpui_kit::{
-    div, test::TestQueryExt as _, Context, Entity, IntoElement, ParentElement as _, Pixels, Render,
-    Role, Styled as _, Window,
+    div, Context, Entity, IntoElement, ParentElement as _, Pixels, Render, Styled as _, Window,
 };
 
 const AT: u64 = 1_798_500_000_000;
@@ -84,6 +83,26 @@ fn choose(cx: &mut TestAppContext, window: AnyWindowHandle, name: &str) {
 }
 
 #[gpui_kit::test]
+async fn service_log_gap_notices_wrap_in_the_smallest_window(cx: &mut TestAppContext) {
+    use gpui_kit::{px, size, VisualTestContext};
+
+    let fixture = Fixture::signed_in();
+    let (window, _) = beside(cx, &fixture, common::healthy_service()).await;
+    cx.update(|cx| canaveral_console::kit::text_size::set(200, cx));
+    VisualTestContext::from_window(window, cx).simulate_resize(size(px(720.), px(480.)));
+    let mut copy = copy_with(vec![output(0, "First")]);
+    copy["dropped"] = json!(true);
+    reply(&fixture, log_page("next", false, vec![copy]));
+    open_logs(cx, window);
+    common::assert_log_notice_fits(
+        cx,
+        window,
+        "log-lines",
+        "Copy 1: The machine keeps only the latest lines",
+    );
+}
+
+#[gpui_kit::test]
 async fn logs_drain_pages_and_read_only_in_the_logs_view(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, _) = beside(cx, &fixture, common::healthy_service()).await;
@@ -128,7 +147,7 @@ async fn logs_drain_pages_and_read_only_in_the_logs_view(cx: &mut TestAppContext
         [None, Some("first".into()), Some("second".into())]
     );
 
-    click(cx, window, "Overview");
+    click(cx, window, "Deployments");
     advance(cx, window, 2);
     assert_eq!(requests(&fixture).len(), 3);
     assert!(!said(cx, window).contains("Third page"));
@@ -155,7 +174,7 @@ async fn logs_follow_the_bottom_and_keep_the_anchor_when_scrolled_up(cx: &mut Te
     assert!(!said(cx, window).contains("Message 00000"));
 
     focus(cx, window, "Log lines");
-    press(cx, window, &["home", "pagedown", "pagedown", "pagedown"]);
+    press(cx, window, &["home", "pagedown"]);
     let before = first_visible_line(cx, window);
     assert!(
         !before.0.contains("Message 00000") && !before.0.contains("Message 00099"),
@@ -228,29 +247,7 @@ async fn logs_follow_the_bottom_and_keep_the_anchor_when_scrolled_up(cx: &mut Te
 }
 
 fn first_visible_line(cx: &mut TestAppContext, window: AnyWindowHandle) -> (String, Pixels) {
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        let elements = window.elements();
-        let viewport = elements
-            .iter()
-            .find(|it| it.label() == Some("Log lines"))
-            .unwrap()
-            .bounds();
-        let row = elements
-            .iter()
-            .filter(|it| {
-                it.role() == Some(Role::ListItem)
-                    && it.bounds().top() >= viewport.top()
-                    && it.bounds().bottom() <= viewport.bottom()
-            })
-            .min_by_key(|it| it.bounds().top())
-            .expect("a full log row is visible");
-        (
-            row.label().unwrap().to_string(),
-            row.bounds().top() - viewport.top(),
-        )
-    })
-    .unwrap()
+    common::first_visible_log_line(cx, window, "log-lines")
 }
 
 #[gpui_kit::test]
@@ -403,6 +400,19 @@ async fn logs_resume_after_a_failed_read_with_the_same_cursor(cx: &mut TestAppCo
 #[gpui_kit::test]
 async fn logs_forget_the_lines_on_refusal_and_missing_service(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
+    // Returning to Deployments can refresh data that aged while Logs was open.
+    fixture
+        .api
+        .reply_by("listNodes", |_| FakeResponse::new(200, common::nodes()));
+    fixture
+        .api
+        .reply_by("listRoutes", |_| FakeResponse::new(200, common::routes()));
+    fixture.api.reply_by("listServiceVersions", |_| {
+        FakeResponse::new(
+            200,
+            json!({ "generation": 3, "wasReady": false, "versions": [] }),
+        )
+    });
     let (window, _) = beside(cx, &fixture, common::healthy_service()).await;
     for (status, code, message) in [
         (
@@ -438,7 +448,7 @@ async fn logs_forget_the_lines_on_refusal_and_missing_service(cx: &mut TestAppCo
         let count = requests(&fixture).len();
         advance(cx, window, 2);
         assert_eq!(requests(&fixture).len(), count);
-        click(cx, window, "Overview");
+        click(cx, window, "Deployments");
     }
 }
 
@@ -459,6 +469,17 @@ async fn logs_forget_the_lines_when_the_account_changes(cx: &mut TestAppContext)
 
     let mut other = common::operator();
     other["account"]["id"] = "0b7d6c1e-3f2a-4c5d-8e9f-a0b1c2d3e4f6".into();
+    fixture.answer_no_choice();
+    fixture.answer_secrets();
+    for (operation, body) in [
+        ("listNodes", common::nodes()),
+        ("listRoutes", common::routes()),
+        ("listVolumes", common::volumes()),
+        ("listServices", common::service_resources()),
+        ("getServiceMetrics", common::no_use()),
+    ] {
+        fixture.api.reply(operation, FakeResponse::new(200, body));
+    }
     fixture.api.reply("getMe", FakeResponse::new(200, other));
     cx.update(|cx| Session::global(cx).update(cx, |session, cx| session.refresh_me(cx)));
     settle(cx);
@@ -800,7 +821,7 @@ async fn another_service_starts_in_overview_and_cannot_show_a_late_answer(cx: &m
     ));
     settle(cx);
     let overview = said(cx, window);
-    expect(&overview, &["Overview, shown now"]);
+    expect(&overview, &["Deployments"]);
     assert!(!overview.contains("Log lines"));
     open_logs(cx, window);
     assert!(!said(cx, window).contains("Late answer from another service"));

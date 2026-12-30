@@ -722,9 +722,13 @@ fn command(actor: Actor, seq: u64, version: Option<u64>, mutation: Mutation) -> 
 }
 
 fn run(tx: &mut MemoryTransaction, command: CommandV2) -> Applied {
+    run_under(tx, command, CommandRules::CURRENT)
+}
+
+fn run_under(tx: &mut MemoryTransaction, command: CommandV2, rules: CommandRules) -> Applied {
     let at = maintenance::clock(tx).unwrap().at.max(command.at);
     maintenance::advance(tx, at).unwrap();
-    let Outcome::V1(applied) = apply(tx, Command::V2(command)).unwrap();
+    let Outcome::V1(applied) = apply_under(tx, Command::V2(command), rules).unwrap();
     applied
 }
 
@@ -1815,7 +1819,8 @@ fn rejected_join_claims_use_equal_lookup_sequences() {
                 &mut counting,
                 &attempt,
                 CommandRules::OwnersBuild,
-                attempt.at
+                attempt.at,
+                false,
             )
             .unwrap_or_else(|error| match error {
                 Failure::Rejected(code) => Applied::Rejected(code).into(),
@@ -1987,6 +1992,10 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::AcceptSetup { .. }
         | Mutation::SignIn { .. }
         | Mutation::SignOut
+        | Mutation::BindClientDevice { .. }
+        | Mutation::UseClientDevice { .. }
+        | Mutation::RemoveClientDevice { .. }
+        | Mutation::RecordClientHistory { .. }
         | Mutation::ShowApp { .. }
         | Mutation::HideApp { .. }
         | Mutation::SetAppFavourite { .. }
@@ -2002,6 +2011,8 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::SetDatabaseRunning { .. }
         | Mutation::DeleteDatabase { .. }
         | Mutation::RegisterSecretsKey { .. }
+        | Mutation::ReplaceSecretsKey
+        | Mutation::ChangeSecretsKey { .. }
         | Mutation::CreateSecret { .. }
         | Mutation::ReplaceSecret { .. }
         | Mutation::DeleteSecret { .. }
@@ -2035,6 +2046,7 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::WithdrawUnadmittedVm { .. }
         | Mutation::EditPermanent { .. }
         | Mutation::RollBackService { .. }
+        | Mutation::StackRelease { .. }
         | Mutation::DeletePermanent { .. }
         | Mutation::ManagePermanent { .. }
         | Mutation::PermitPermanentReport { .. }
@@ -2058,6 +2070,8 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::RenewEphemeral { .. }
         | Mutation::ReleaseEphemeral { .. }
         | Mutation::ExpireEphemeral { .. }
+        | Mutation::SchedulePriorityPreemption { .. }
+        | Mutation::SchedulePermanentPreemption { .. }
         | Mutation::NoticeEphemeralPreemption { .. }
         | Mutation::CancelEphemeralPreemption { .. }
         | Mutation::FinishEphemeralPreemption { .. }
@@ -2068,8 +2082,10 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::AdmitResumedEphemeral { .. }
         | Mutation::IssueLeaseKey { .. }
         | Mutation::RemotePlacement { .. }
+        | Mutation::Tunnel { .. }
         | Mutation::SetHostnameLimits { .. }
         | Mutation::SetSharedWebListeners { .. }
+        | Mutation::MoveHostnameAddress { .. }
         | Mutation::ClaimHostname { .. }
         | Mutation::VerifyHostname { .. }
         | Mutation::RefreshHostnameProof { .. }
@@ -6309,7 +6325,7 @@ fn compose_fence_stages_the_parent_commit_sequence() {
             ]
             .map(String::from)
             .to_vec(),
-            2_946_897_387_233_041_738,
+            16_858_187_568_240_837_508,
         )
     );
 }
@@ -6336,7 +6352,7 @@ fn compose_assign_permanent_stages_the_parent_commit_sequence() {
 
 #[test]
 fn compose_unassign_and_removal_stage_the_parent_commit_sequence() {
-    let (tx, workload, lease) = compose_fenceable();
+    let (mut tx, workload, lease) = compose_fenceable();
     // The workload holds a project address; Network retires it from the
     // committed reservation, after Cluster prunes the assignment rows.
     let unassign = command(
@@ -6411,6 +6427,16 @@ fn compose_unassign_and_removal_stage_the_parent_commit_sequence() {
             "{key:?}"
         );
     }
+
+    tx.put(
+        RecordKey::TunnelPlatform(HOST),
+        Record::ExecutionRevision(10),
+    )
+    .unwrap();
+    let removal = staged(&tx, &remove);
+    assert!(removal
+        .writes
+        .contains(&(RecordKey::TunnelPlatform(HOST), Record::Pruned)));
 }
 
 #[test]

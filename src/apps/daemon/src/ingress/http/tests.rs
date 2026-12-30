@@ -79,6 +79,7 @@ impl Fixture {
             }],
             hostname_https: Vec::new(),
             hostname_upstreams: Vec::new(),
+            tunnel: None,
             hostname_challenges: vec![HostnameChallengeGrant {
                 listener,
                 attempt_id: Uuid::from_u128(6),

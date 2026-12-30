@@ -200,7 +200,12 @@ impl Reply {
     }
 
     fn assert_status(&self, status: u16) {
-        assert_eq!(self.status, status);
+        assert_eq!(
+            self.status,
+            status,
+            "{}",
+            String::from_utf8_lossy(&self.bytes)
+        );
     }
 
     fn code(&self, code: ErrorCode) {
@@ -231,10 +236,21 @@ impl Reply {
                     .iter()
                     .find(|code| value["code"] == code.code())
                     .unwrap();
-                assert!(
-                    value == json!(Problem::from(*code)),
-                    "problem response contains unexpected data"
-                );
+                let mut expected = json!(Problem::from(*code));
+                if op["operationId"] == "installStackRelease"
+                    && matches!(
+                        code,
+                        ErrorCode::ServiceVersionVolumeMissing
+                            | ErrorCode::SecretUnresolved
+                            | ErrorCode::ModelUnresolved
+                            | ErrorCode::ModelNotFound
+                            | ErrorCode::ModelRemoving
+                    )
+                    && value.get("detail").is_some()
+                {
+                    expected["detail"] = value["detail"].clone();
+                }
+                assert_eq!(value, expected, "problem response contains unexpected data");
             }
         } else {
             assert!(self.bytes.is_empty());
@@ -378,16 +394,19 @@ impl Server {
             panic!("no local fixture node")
         };
         Diagnostics {
+            container_renewal: None,
             node_id: node.id,
             incarnation: node.cluster.incarnation,
             acme_directory: canaverald::acme::Directory::default(),
             hostname_resolver,
+            tunnel_credentials: None,
             started: Instant::now(),
             host_enabled: node.inventory.health.is_some(),
             join_material: None,
             enrolment_address: None,
             output: None,
             clients: None,
+            client_history: None,
             secrets: Some(Arc::new(secret_cases::FixtureCustody::default())),
             metrics: Arc::default(),
             systems: Arc::default(),
@@ -458,11 +477,20 @@ impl Server {
     fn launch<S: Store + 'static>(
         listener: BoundListener,
         store: Arc<S>,
-        diagnostics: Option<Diagnostics<S>>,
+        mut diagnostics: Option<Diagnostics<S>>,
     ) -> Self {
+        let journal = diagnostics.as_mut().map(|local| {
+            let directory = tempfile::tempdir().unwrap();
+            local.client_history = Some(
+                canaverald::client_history::Journal::open(directory.path().join("client-history"))
+                    .unwrap(),
+            );
+            directory
+        });
         let address = listener.local_addr().unwrap();
         let (shutdown, stop) = oneshot::channel();
         let task = tokio::spawn(async move {
+            let _journal = journal;
             serve_ports(listener, refusing_ports(store, diagnostics), async {
                 let _ = stop.await;
             })
@@ -554,15 +582,42 @@ impl Server {
         self.checked(request, Method::GET, path).await
     }
 
+    async fn enrol_device(&self, auth: &Auth, id: Uuid) -> String {
+        let token = credential(CredentialKind::ClientDevice);
+        self.send(
+            Method::PUT,
+            &format!("/me/devices/{id}"),
+            auth,
+            Some(json!({
+                "name": "Fixture device", "platform": "linux",
+                "token": token, "newRegistration": true,
+            })),
+            None,
+        )
+        .await
+        .assert_status(204);
+        format!("{id} {token}")
+    }
+
     /// Asks for a connection to a service port that the API will refuse.
     async fn connect_request(&self, path: &str, auth: &Auth) -> Reply {
-        let request = self
+        self.connect_with_device(path, auth, None).await
+    }
+
+    async fn connect_with_device(&self, path: &str, auth: &Auth, device: Option<&str>) -> Reply {
+        let mut request = self
             .request(Method::GET, path, auth)
             .header("Connection", "upgrade")
             .header("Upgrade", "websocket")
             .header("Sec-WebSocket-Version", "13")
-            .header("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
-            .header("Sec-WebSocket-Protocol", "canaveral.connect.v1");
+            .header("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==");
+        if let Some(device) = device {
+            request = request
+                .header("Sec-WebSocket-Protocol", "canaveral.connect.device.v1")
+                .header("Canaveral-Client-Device", device);
+        } else {
+            request = request.header("Sec-WebSocket-Protocol", "canaveral.connect.v1");
+        }
         self.checked(request, Method::GET, path).await
     }
 
@@ -1857,6 +1912,8 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
         ("projectMemberId", id(53)),
         ("keyId", id(70)),
         ("sessionId", Uuid::new_v4()),
+        ("deviceId", Uuid::new_v4()),
+        ("accountId", f.operator_account),
         ("requestId", ephemeral_request_id(actor)),
         ("resourceId", id(995)),
         ("leaseId", id(2)),
@@ -1881,9 +1938,21 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
     };
     let name = || json!({"name": "Changed"});
     let body = match operation {
+        "configureTunnel" => Some(ingress_cases::tunnel_config(0)),
+        "setTunnelDelegation" => Some(ingress_cases::tunnel_delegation(f)),
+        "publishTunneledHostname" => {
+            ids.insert("resourceId", ingress_cases::actor_route(actor));
+            Some(json!({"routeGeneration": 1}))
+        }
         "setHostnameLimits" => Some(json!(HostnameLimits::default())),
         "setSharedWebListeners" => {
             Some(json!({"addresses": [ingress_cases::ADDRESS], "ports": [80, 443]}))
+        }
+        "moveHostnameAddress" => {
+            ids.insert("resourceId", id(995));
+            Some(
+                json!({"sourceNodeId": f.node, "targetNodeId": id(998), "address": ingress_cases::ADDRESS}),
+            )
         }
         "claimHostname" => {
             ids.insert("resourceId", ingress_cases::actor_route(actor));
@@ -2019,6 +2088,9 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
             }
             Some(json!({"generation": 1}))
         }
+        "installStackRelease" => Some(json!({
+            "name": "shop", "action": {"kind": "apply", "intent": id(1210), "services": [], "removals": []},
+        })),
         "manageVm" | "manageService" | "manageRoute" => {
             Some(json!({"manager": {"kind": "stack", "id": id(996)}}))
         }
@@ -2132,6 +2204,10 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
             Some(json!({"currentPassword": PASSWORD, "newPassword": "another long password"}))
         }
         "editMe" => Some(json!({"displayName": "New name"})),
+        "bindClientDevice" => Some(json!({
+            "name": "Fixture device", "platform": "linux",
+            "token": credential(CredentialKind::ClientDevice), "newRegistration": true,
+        })),
         "redeemSetup" => {
             let unknown;
             let token = match actor {
@@ -2148,7 +2224,7 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
         "signIn" => Some(login_body(f.operator_account, PASSWORD)),
         _ => None,
     };
-    let path = template
+    let mut path = template
         .split('/')
         .map(|segment| {
             segment
@@ -2164,6 +2240,9 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
         })
         .collect::<Vec<_>>()
         .join("/");
+    if operation == "listStackReleases" {
+        path.push_str("?name=shop");
+    }
     Case {
         path,
         body,
@@ -2255,11 +2334,13 @@ async fn discovery_serves_the_contract_to_signed_in_callers() {
     }
     let operation = contract()["paths"]["/openapi.json"]["get"].clone();
     assert_eq!(operation["operationId"], "getOpenApi");
-    assert!(operation.get("security").is_some_and(|security| security
-        .as_array()
-        .unwrap()
-        .iter()
-        .all(|scheme| scheme.as_object().is_some_and(|scheme| !scheme.is_empty()))));
+    assert!(operation.get("security").is_some_and(|security| {
+        security
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|scheme| scheme.as_object().is_some_and(|scheme| !scheme.is_empty()))
+    }));
     for (actor, code) in [
         ("unauthenticated", ErrorCode::Unauthenticated),
         ("revoked_session", ErrorCode::Unauthenticated),
@@ -2633,6 +2714,32 @@ async fn first_owner_setup_receipt_replays_after_redemption() {
 
 #[tokio::test]
 async fn tenant_matrix() {
+    check_tenant_matrix(|_| true).await;
+}
+
+#[tokio::test]
+async fn stack_release_access_matrix() {
+    check_tenant_matrix(|name| matches!(name, "listStackReleases" | "installStackRelease")).await;
+}
+
+#[tokio::test]
+async fn tunnel_tenant_matrix() {
+    check_tenant_matrix(|name| {
+        matches!(
+            name,
+            "configureTunnel"
+                | "getTunnel"
+                | "removeTunnelProvider"
+                | "setTunnelDelegation"
+                | "publishTunneledHostname"
+                | "getTunneledHostname"
+                | "withdrawTunneledHostname"
+        )
+    })
+    .await;
+}
+
+async fn check_tenant_matrix(select: impl Fn(&str) -> bool) {
     let mut answers = access_table::Answers::new();
     for (method, template, operation) in operations() {
         let name = operation["operationId"].as_str().unwrap();
@@ -2641,7 +2748,8 @@ async fn tenant_matrix() {
         // the current key, so recovery_key_routes checks those operations.
         // The access table checks who may use either. A volume moves between two
         // nodes, which volume_move sets up and checks against the table.
-        if access_table::SEPARATE.contains(&name)
+        if !select(name)
+            || access_table::SEPARATE.contains(&name)
             || volume_move::OPERATIONS.contains(&name)
             || uncovered_operations().contains(name)
         {
@@ -2652,23 +2760,37 @@ async fn tenant_matrix() {
         let hostname = matches!(
             name,
             "setSharedWebListeners"
+                | "moveHostnameAddress"
                 | "claimHostname"
                 | "getHostname"
                 | "verifyHostname"
                 | "withdrawHostname"
         );
-        let mut f = Fixture::build_with_ingress(ingress || hostname).await;
+        let tunnel = matches!(
+            name,
+            "getTunneledHostname" | "publishTunneledHostname" | "withdrawTunneledHostname"
+        );
+        let mut f = Fixture::build_with_ingress(ingress || hostname || tunnel).await;
         let kind = permanent_kind(template);
         if ingress {
             ingress_cases::seed(&f, name == "withdrawIngress").await;
         } else if hostname {
             ingress_cases::seed_hostnames(
                 &f,
-                matches!(name, "getHostname" | "verifyHostname" | "withdrawHostname"),
+                matches!(
+                    name,
+                    "getHostname" | "verifyHostname" | "withdrawHostname" | "moveHostnameAddress"
+                ),
             )
             .await;
+        } else if tunnel {
+            ingress_cases::seed_hostnames(&f, false).await;
+            ingress_cases::seed_tunnel(&f, name != "publishTunneledHostname").await;
         } else if let Some(kind) = kind {
             seed_permanent_matrix(&mut f, kind).await;
+        }
+        if name == "setTunnelDelegation" {
+            ingress_cases::seed_tunnel_provider(&f).await;
         }
         if name == "rollBackService" {
             seed_service_versions(&f).await;
@@ -2725,7 +2847,7 @@ async fn tenant_matrix() {
                             object: database_object(f.project, id(number)),
                             spec: DatabaseSpec {
                                 name: format!("database-{number}"),
-                                engine: DatabaseEngine::Sqlite,
+                                engine: PluginName::new("sqlite").unwrap(),
                                 server: None,
                             },
                             launch: None,
@@ -2888,7 +3010,23 @@ async fn tenant_matrix() {
         }
         seed_ephemeral_matrix(&f, name).await;
         access_table::add_callers(&mut f).await;
-        let server = f.serve().await;
+        let server = if name == "configureTunnel" {
+            let listener = BoundListener::bind(ListenConfig {
+                bind: ([127, 0, 0, 1], 0).into(),
+                ..ListenConfig::default()
+            })
+            .await
+            .unwrap();
+            let mut diagnostics = Server::fixture_diagnostics::<_, false>(
+                f.s.as_ref(),
+                Arc::new(hostname_cases::TxtFixture::default()),
+            )
+            .await;
+            diagnostics.tunnel_credentials = Some(Arc::new(ingress_cases::FixtureTunnelCustody));
+            Server::launch(listener, Arc::clone(&f.s), Some(diagnostics))
+        } else {
+            f.serve().await
+        };
         let method = Method::from_bytes(method.to_ascii_uppercase().as_bytes()).unwrap();
         let signup = if name == "redeemSetup" {
             let org = id(12);
@@ -2977,7 +3115,21 @@ async fn tenant_matrix() {
                     continue;
                 }
                 if ["connectService", "openVmScreen", "openVmSsh"].contains(&name) {
-                    let reply = server.connect_request(&case.path, f.auth(actor)).await;
+                    let auth = f.auth(actor);
+                    let device = if name == "connectService"
+                        && is_allowed(actor)
+                        && auth
+                            .0
+                            .as_deref()
+                            .is_some_and(|header| header.starts_with("Bearer "))
+                    {
+                        Some(server.enrol_device(auth, Uuid::new_v4()).await)
+                    } else {
+                        None
+                    };
+                    let reply = server
+                        .connect_with_device(&case.path, auth, device.as_deref())
+                        .await;
                     if is_allowed(actor) {
                         // The caller may have it and no copy runs.
                         reply.code(ErrorCode::ClientNoHealthyCopy);
@@ -2992,6 +3144,21 @@ async fn tenant_matrix() {
                         assert_ne!(reply.json()["code"], "client_port_closed", "{actor}");
                     }
                     continue;
+                }
+                if name == "configureTunnel" && is_allowed(actor) {
+                    let current = server
+                        .send(Method::GET, &case.path, f.auth(actor), None, None)
+                        .await;
+                    case.body = Some(ingress_cases::tunnel_config(
+                        current.json()["keyRevision"].as_u64().unwrap(),
+                    ));
+                }
+                if name == "removeTunnelProvider" {
+                    if is_allowed(actor) {
+                        // Each authorized session removes its own fresh setup.
+                        ingress_cases::seed_tunnel_provider(&f).await;
+                    }
+                    case.version = Some(1);
                 }
                 if name == "verifyHostname" {
                     case.version = Some(1);
@@ -3009,7 +3176,36 @@ async fn tenant_matrix() {
                         case.version = current.json()["generation"].as_u64();
                     }
                 }
-                if (matches!(method, Method::PATCH | Method::DELETE) && name != "signOut" && !shown)
+                if name == "moveHostnameAddress" {
+                    case.version = Some(1);
+                    let reply = server
+                        .send(
+                            method.clone(),
+                            &case.path,
+                            f.auth(actor),
+                            case.body,
+                            case.version,
+                        )
+                        .await;
+                    if is_allowed(actor) {
+                        // The caller can ask, but the live source cannot yield its address.
+                        reply.code(ErrorCode::HostnameAddressSourceUnconfirmed);
+                        answers.check(operation, policy, actor, 200);
+                    } else {
+                        answers.check(operation, policy, actor, reply.status);
+                        assert!(matches!(reply.status, 401 | 403 | 404));
+                    }
+                    continue;
+                }
+                if (matches!(method, Method::PATCH | Method::DELETE)
+                    && !matches!(
+                        name,
+                        "signOut"
+                            | "removeClientDevice"
+                            | "removeAccountClientDevice"
+                            | "removeTunnelProvider"
+                    )
+                    && !shown)
                     || matches!(
                         name,
                         "setDatabaseRunning"
@@ -3064,6 +3260,22 @@ async fn tenant_matrix() {
                         });
                     } else {
                         case.version = Some(1);
+                    }
+                }
+                if matches!(name, "removeClientDevice" | "removeAccountClientDevice")
+                    && is_allowed(actor)
+                {
+                    let device = Uuid::parse_str(case.path.rsplit('/').next().unwrap()).unwrap();
+                    let auth = f.auth(actor);
+                    if name == "removeAccountClientDevice" {
+                        server.enrol_device(auth, device).await;
+                        let account = server.send(Method::GET, "/me", auth, None, None).await;
+                        case.path = format!(
+                            "/accounts/{}/devices/{device}",
+                            account.json()["account"]["id"].as_str().unwrap()
+                        );
+                    } else {
+                        server.enrol_device(auth, device).await;
                     }
                 }
                 let reply = {
@@ -4112,13 +4324,22 @@ async fn cli_output(
     session: &std::path::Path,
     args: &[&str],
 ) -> std::process::Output {
+    cli_output_as(server, session, args, "json").await
+}
+
+async fn cli_output_as(
+    server: &Server,
+    session: &std::path::Path,
+    args: &[&str],
+    format: &'static str,
+) -> std::process::Output {
     let bin = common::client_binary();
     let base = server.base.clone();
     let session = session.to_owned();
     let args = args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>();
     tokio::task::spawn_blocking(move || {
         std::process::Command::new(bin)
-            .args(["--output", "json", "--api", &base])
+            .args(["--output", format, "--api", &base])
             .arg("--session-file")
             .arg(&session)
             .args(&args)
@@ -5159,7 +5380,8 @@ async fn request_deadlines_and_header_limits() {
     let mut stream = TcpStream::connect(address).await.unwrap();
     let headers = format!(
         "PUT /api/v1/auth/sessions/{} HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\nContent-Length: 100\r\nOperation-Id: {}\r\n\r\n{{",
-        Uuid::new_v4(), Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
     );
     stream.write_all(headers.as_bytes()).await.unwrap();
     let mut reply = Vec::new();
@@ -6977,6 +7199,7 @@ async fn service_read_shows_derived_placement_steps_to_project_readers() {
                             images: None,
                         }),
                         secret_files: true,
+                        service_steps: true,
                     },
                     None,
                     time(),
@@ -8429,6 +8652,8 @@ async fn database_cli_connects_and_disconnects_the_project_service() {
     let disconnected = invoke(call(&["disconnect", &object, "--version", "2"])).await;
     assert_eq!(disconnected["version"], 3);
     assert_eq!(disconnected["serviceId"], Value::Null);
+    let plugins = invoke(vec!["plugins".into()]).await;
+    assert_eq!(plugins["items"][0]["group"], "database");
 
     // A PostgreSQL database gets a server on a node that can hold it.
     let host = seed_database_host(&f).await.node_id.to_string();
@@ -8508,7 +8733,11 @@ async fn seed_database_host(f: &Fixture) -> NodeActor {
                     total_bytes: 64 << 30,
                     available_bytes: 64 << 30,
                 }),
-                features: SERVICE_FEATURES.map(String::from).into(),
+                features: SERVICE_FEATURES
+                    .into_iter()
+                    .chain(["postgresql"])
+                    .map(String::from)
+                    .collect(),
                 ..local.inventory
             },
             mesh_public_key: "database-fixture-key".into(),
@@ -8563,6 +8792,49 @@ async fn seed_database_host(f: &Fixture) -> NodeActor {
     )
     .await;
     host
+}
+
+#[tokio::test]
+async fn plugins_are_listed_and_only_a_listed_engine_makes_a_database() {
+    let f = Fixture::build().await;
+    let server = f.serve().await;
+    let owner = f.auth("project_admin");
+    let reply = server
+        .send(Method::GET, "/plugins", owner, None, None)
+        .await;
+    reply.assert_status(200);
+    let list = reply.json();
+    let listed: Vec<_> = list["items"].as_array().unwrap().iter().collect();
+    let built: Vec<_> = canaveral_plugins::registry().iter().collect();
+    assert_eq!(listed.len(), built.len());
+    for (index, (item, plugin)) in listed.iter().zip(built).enumerate() {
+        assert_eq!(item["name"], plugin.name);
+        assert_eq!(item["title"], plugin.title);
+        let served = item["capacity"].is_object();
+        assert_eq!(served, plugin.server.is_some());
+        // Without a machine, only one that needs a server is refused.
+        let path = format!(
+            "{}/databases/{}",
+            f.project_path(),
+            id(6090 + index as u128)
+        );
+        let body = json!({"name": format!("db-{index}"), "engine": plugin.name});
+        let made = server
+            .send(Method::PUT, &path, owner, Some(body), None)
+            .await;
+        if served {
+            made.code(ErrorCode::NoEligibleNode);
+        } else {
+            made.assert_status(201);
+        }
+    }
+    let path = format!("{}/databases/{}", f.project_path(), id(6099));
+    let unknown = json!({"name": "other", "engine": "not_plugged_in"});
+    server
+        .send(Method::PUT, &path, owner, Some(unknown), None)
+        .await
+        .code(ErrorCode::InvalidRequest);
+    server.stop().await;
 }
 
 #[tokio::test]
@@ -8637,15 +8909,24 @@ async fn database_http_creates_starts_stops_and_deletes_a_server() {
     stopped.assert_status(200);
     assert_eq!(stopped.json()["runtime"]["state"], "stopped");
     assert_eq!(read().await["status"]["phase"], "stopping");
-    let started = set(true, Some(2)).await;
+    let start = || {
+        let body = json!({"running": true});
+        server.send_id(Method::PUT, &running, owner, Some(body), Some(2), id(6071))
+    };
+    let started = start().await;
     started.assert_status(200);
-    assert_eq!(started.json()["runtime"], created["runtime"]);
+    let started = started.json();
+    assert_eq!(started["runtime"], created["runtime"]);
     let deleting = server
         .send(Method::DELETE, &path, owner, None, Some(3))
         .await;
     deleting.assert_status(200);
     assert_eq!(deleting.json()["runtime"]["state"], "deleting");
     assert_eq!(read().await["status"]["phase"], "deleting");
+    // The same start again is a receipt, whatever became of the database.
+    let again = start().await;
+    again.assert_status(200);
+    assert_eq!(again.json(), started);
     server.stop().await;
 }
 
@@ -9822,7 +10103,8 @@ async fn seed_volume_recovery(f: &Fixture, volumes: &[u128]) -> NodeActor {
             previous_incarnation: None,
             name: "Fixture volume host".into(),
             inventory: NodeInventory {
-                // The services of the fixture ask for it.
+                // The services of the fixture ask for both.
+                platform: HostPlatform::Linux,
                 architecture: "aarch64".into(),
                 disk: Some(DiskInventory {
                     total_bytes: 65536,

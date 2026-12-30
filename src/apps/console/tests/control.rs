@@ -96,7 +96,10 @@ async fn an_operator_reads_and_sets_the_defaults(cx: &mut TestAppContext) {
     for expected in [
         words::DEFAULTS_INTRO,
         "container",
-        "2 CPUs, 4 GB memory, 50 GB disk, 0 bytes GPU memory",
+        "Processor, 2 CPUs",
+        "Memory, 4 GB",
+        "Disk, 50 GB",
+        "GPU memory, None",
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }

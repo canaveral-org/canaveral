@@ -48,6 +48,10 @@ impl ProjectChoice {
         choice
     }
 
+    pub(crate) fn existing(cx: &App) -> Option<&Entity<Self>> {
+        cx.try_global::<Shared>().map(|shared| &shared.0)
+    }
+
     fn new(cx: &mut Context<Self>) -> Self {
         let session = Session::global(cx);
         let organisations = live::organisations(cx);
@@ -270,7 +274,7 @@ impl ProjectChoice {
                     loading: text::LOADING_ORGANISATIONS,
                     empty: Vec::new(),
                 },
-                move |_, _, cx| organisations.update(cx, |live, cx| live.reload(cx)),
+                move |_, _, cx| organisations.update(cx, |live, cx| live.try_again(cx)),
                 |_| div().into_any_element(),
                 cx,
             );
@@ -304,7 +308,7 @@ impl ProjectChoice {
                 loading: words::LOADING_PROJECTS,
                 empty: words::NO_PROJECT.map(Into::into).into(),
             },
-            move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
+            move |_, _, cx| reload.update(cx, |live, cx| live.try_again(cx)),
             |_| div().into_any_element(),
             cx,
         );

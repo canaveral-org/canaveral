@@ -150,8 +150,29 @@ impl ControlRenewalGate {
 }
 
 impl ConsensusGate for ControlRenewalGate {
+    fn ordinary_renewal_enabled(&self) -> bool {
+        self.feature.enabled()
+            && (self.feature != OrdinaryRenewal::Automatic || self.renewal_clock().is_some())
+    }
+
+    fn ordinary_renewal_opted_out(&self) -> bool {
+        self.feature == OrdinaryRenewal::Disabled
+    }
+
+    fn automatic_ordinary_renewal(&self) -> bool {
+        self.feature == OrdinaryRenewal::Automatic
+    }
+
     fn lease_aware_membership(&self) -> bool {
+        self.feature.follows_roster()
+    }
+
+    fn requires_membership_seal(&self) -> bool {
         self.feature == OrdinaryRenewal::LeaseAware
+    }
+
+    fn allows_unpinned_membership(&self) -> bool {
+        self.feature != OrdinaryRenewal::FixedEpoch
     }
 
     fn sign_membership_seal(&self, message: &[u8]) -> Option<Vec<u8>> {
@@ -219,9 +240,11 @@ impl ConsensusGate for ControlRenewalGate {
             || matches!(
                 body.mutation,
                 Mutation::RemotePlacement { .. }
+                    | Mutation::StackRelease { action: canaveral_domain::StackReleaseAction::Advance { .. }, .. }
                     // The voters that were asked to keep the key are the ones
                     // that this leader still has when it commits.
                     | Mutation::RegisterSecretsKey { .. }
+                    | Mutation::ChangeSecretsKey { .. }
                     | Mutation::CheckHostnameWrappingKey { .. }
                     | Mutation::SetCertificateClock { .. }
                     | Mutation::UpdateHostnameAcmeAccount { .. }
@@ -232,6 +255,7 @@ impl ConsensusGate for ControlRenewalGate {
                 &body.mutation,
                 Mutation::UpdateHostnameOrder { update, .. } if update.requires_local_order_leader()
             )
+            || matches!(&body.mutation, Mutation::Tunnel { command } if command.internal())
     }
 
     fn loss_subject(&self, Command::V2(body): &Command) -> Option<LossSubject> {
@@ -299,7 +323,7 @@ impl ConsensusGate for ControlRenewalGate {
         rows: &dyn Reader,
     ) -> io::Result<Option<LossTiming>> {
         let Some(execution) = request.execution.filter(|execution| {
-            self.lease_aware_membership() && self.epoch.admits(execution.epoch)
+            self.requires_membership_seal() && self.epoch.admits(execution.epoch)
         }) else {
             return Ok(None);
         };
@@ -859,9 +883,22 @@ mod tests {
             operation: None,
             if_match: None,
         });
-        assert!(gate.requires_leader_proof(&register));
-        assert!(!gate.requires_single_voter(&register));
-        assert!(!gate.clock_bound(&register));
+        let change = Command::V2(CommandV2 {
+            actor: Actor::Internal,
+            at: 0,
+            mutation: Mutation::ChangeSecretsKey {
+                step: canaveral_domain::SecretsKeyStep::Finish {
+                    to: canaveral_domain::SecretsKeyId([2; 32]),
+                },
+            },
+            operation: None,
+            if_match: None,
+        });
+        for command in [register, change] {
+            assert!(gate.requires_leader_proof(&command));
+            assert!(!gate.requires_single_voter(&command));
+            assert!(!gate.clock_bound(&command));
+        }
     }
 
     #[test]

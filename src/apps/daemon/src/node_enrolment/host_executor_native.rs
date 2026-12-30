@@ -1221,7 +1221,8 @@ impl DatabaseHost<'_> {
         registry: String,
     ) -> tokio::task::JoinHandle<Result<(), Failure>> {
         self.report_features(daemon).await;
-        let mut launch = postgresql_launch();
+        let plugin = canaveral_plugins::registry().get("postgresql").unwrap();
+        let mut launch = DatabaseLaunch::of(plugin).unwrap();
         for image in &mut launch.images {
             image.name.registry.clone_from(&registry);
         }
@@ -1246,7 +1247,7 @@ impl DatabaseHost<'_> {
             object,
             spec: DatabaseSpec {
                 name: "orders".into(),
-                engine: DatabaseEngine::Postgresql,
+                engine: launch.engine.clone(),
                 server: Some(server),
             },
             launch: Some(Box::new(launch.clone())),
@@ -1679,6 +1680,7 @@ async fn run(case: Case) {
                                 clients: None,
                             }],
                             health_check: volume.is_none().then_some(HealthCheck {
+                                start_period_seconds: 0,
                                 port: "http".into(),
                                 interval_seconds: 5,
                                 timeout_seconds: 1,
@@ -2216,12 +2218,11 @@ async fn run(case: Case) {
         });
         let passes = async {
             loop {
-                assert!(
-                    worker
-                        .as_ref()
-                        .is_none_or(|(worker, _)| !worker.is_finished()),
-                    "managed volume worker stopped"
-                );
+                if let Some((worker, _)) =
+                    worker.as_mut().filter(|(worker, _)| worker.is_finished())
+                {
+                    panic!("managed volume worker stopped: {:?}", worker.await);
+                }
                 // The service is not placed before the executor says that it
                 // passes variables and pulls an image named by digest.
                 let inventory = canaverald::inventory(&daemon, true).await.unwrap();
@@ -2479,7 +2480,9 @@ async fn run(case: Case) {
                         assert_eq!(work.object, object);
                         assert_eq!(work.node(), subject.actor());
                         match progress.result {
-                            RemoteResult::Accepted | RemoteResult::Started => {
+                            RemoteResult::Accepted
+                            | RemoteResult::Downloading { .. }
+                            | RemoteResult::Started => {
                                 assert!(copy
                                     .attachment
                                     .is_some_and(|a| a.attached && a.work == work));

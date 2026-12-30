@@ -160,6 +160,7 @@ pub async fn hostname_conformance(
                 observations: Default::default(),
                 challenge_ack: None,
                 serves_https: false,
+                connector_ready: None,
             }
         )
         .await,
@@ -217,6 +218,7 @@ pub async fn hostname_conformance(
                 observations: Default::default(),
                 challenge_ack: None,
                 serves_https: false,
+                connector_ready: None,
             },
         )
     };
@@ -1001,6 +1003,7 @@ pub async fn hostname_replay_transcript(
                 observations: Default::default(),
                 challenge_ack: None,
                 serves_https: false,
+                connector_ready: None,
             },
         )
         .await

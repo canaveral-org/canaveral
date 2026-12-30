@@ -13,7 +13,7 @@ use super::{
     Navigate,
 };
 use crate::{
-    api::{self, live, Kind, Place},
+    api::{self, live, Kind, Place, Revision},
     model::{errors::Wording, route::Route, specs, text::permanent as words},
 };
 
@@ -21,11 +21,11 @@ use crate::{
 pub type Reload = Rc<dyn Fn(&mut App)>;
 
 /// The version that a change is sent on, asked for when it is sent.
-pub type Version = Rc<dyn Fn(&App) -> Result<u64, Wording>>;
+pub type Version = Rc<dyn Fn(&App) -> Result<Revision, Wording>>;
 
 /// The version that was read when the dialog opened.
-pub fn fixed(version: u64) -> Version {
-    Rc::new(move |_| Ok(version))
+pub fn fixed(version: Revision) -> Version {
+    Rc::new(move |_| Ok(version.clone()))
 }
 
 /// A field of a form, with what it holds when the dialog opens.
@@ -138,6 +138,45 @@ pub fn manage(kind: Kind, place: Place, version: Version, reload: Reload) -> (Ch
         ..Form::default()
     };
     (change, form)
+}
+
+/// The same management write, with the direct choice fixed for confirmation.
+pub(crate) fn take_over(
+    target: ManagementTarget,
+    place: Place,
+    version: Version,
+    reload: Reload,
+) -> Change {
+    use crate::{model::specs::Manager, project_canvas::text};
+
+    Change::new(
+        text::TAKE_OVER,
+        text::TAKE_OVER_INTRO,
+        Vec::new(),
+        text::TAKE_OVER,
+        Box::new(move |_, cx| {
+            let (version, reload) = (version(cx)?, reload.clone());
+            match target {
+                ManagementTarget::Workload(kind) => api::manage(
+                    kind,
+                    place,
+                    version,
+                    Manager::Direct,
+                    move |cx| reload(cx),
+                    cx,
+                ),
+                ManagementTarget::Volume => {
+                    api::manage_volume(place, version, Manager::Direct, move |cx| reload(cx), cx)
+                }
+            }
+        }),
+    )
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum ManagementTarget {
+    Workload(Kind),
+    Volume,
 }
 
 /// The dialog that deletes a resource of `kind`, on `version`. Once it is

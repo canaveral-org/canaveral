@@ -529,3 +529,7 @@ async fn a_removal_says_why_it_was_refused(cx: &mut TestAppContext) {
     assert!(!dialog_open(cx, window));
     assert!(spoken(cx, window).contains("Removed"));
 }
+
+#[cfg(feature = "daemon-integration")]
+#[path = "nodes/installed.rs"]
+mod installed;

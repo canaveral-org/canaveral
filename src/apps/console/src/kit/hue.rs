@@ -25,7 +25,7 @@ const DARK: [Rgb; COLOURS] = [
     Rgb(0x5fc4d6),
     Rgb(0xc9bd5a),
 ];
-const FULL: [Rgb; 2] = [Rgb(0xb07608), Rgb(0xe2a64c)];
+const FULL: [Rgb; 2] = [Rgb(0xb07608), Rgb(0xffdfa0)];
 
 /// One of the colours for apps, counted round.
 pub fn hue(index: usize, cx: &App) -> Hsla {
@@ -98,6 +98,27 @@ mod tests {
                     let look = (appearance, contrast);
                     assert!(ratio >= least, "{look:?}: {hue:06x?} is {ratio:.2}");
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn chart_marks_keep_amber_distinct_from_warning() {
+        let light = Palette::of(Appearance::Light, Contrast::Usual);
+        assert_eq!(light.firm(Contrast::Usual, FULL[0]), FULL[0]);
+        assert!(FULL[0].contrast(light.raised) < 4.5);
+        assert!(FULL[0].contrast(light.raised) >= 3.);
+        for (appearance, seed) in [(Appearance::Light, FULL[0]), (Appearance::Dark, FULL[1])] {
+            for contrast in [Contrast::Usual, Contrast::More] {
+                let palette = Palette::of(appearance, contrast);
+                let amber = palette.firm(contrast, seed);
+                assert!(
+                    amber.distance(palette.warning) >= 0.065,
+                    "{} and {}",
+                    amber.hex(),
+                    palette.warning.hex()
+                );
+                assert!(palette.quiet.contrast(palette.raised) >= 4.5);
             }
         }
     }

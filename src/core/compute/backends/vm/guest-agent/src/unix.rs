@@ -177,7 +177,11 @@ impl Agent {
             FilesDelete => json(files.delete(&request.args::<Path>()?.path)?),
             CommandsRun => {
                 let spec: Process = request.args()?;
-                let directory = files.directory(&spec.cwd)?;
+                let directory = files.directory(&spec.cwd).inspect_err(|error| {
+                    if *error == Error::LimitExceeded {
+                        processes.report_command_limit(id, "workdir_would_block", limits);
+                    }
+                })?;
                 json(processes.run(spec, directory, limits, id)?)
             }
             CommandsInspect => json(processes.inspect(request.args()?, limits)?),

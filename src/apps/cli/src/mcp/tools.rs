@@ -196,12 +196,12 @@ fn build_list() -> Vec<Value> {
         ),
         tool(
             "environment_pause",
-            "Stop an environment and keep its files until lease.keptUntil. Its lease key ends.",
+            "Stop an environment and its programs. Keep its files until lease.keptUntil. Its lease key ends.",
             &[request_id(), operation(), generation()],
         ),
         tool(
             "environment_resume",
-            "Start a paused environment again with its files, once there is room.",
+            "Start a paused environment again with its files once there is room. Start any programs again after it boots.",
             &[request_id(), operation(), generation()],
         ),
         tool(

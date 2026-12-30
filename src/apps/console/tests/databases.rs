@@ -125,11 +125,19 @@ async fn the_databases_of_a_project_are_listed_with_their_service_by_name(cx: &m
         "cache, SQLite, Not connected",
         words::NEW,
         words::REFRESH_NAME,
-        "Change service orders",
-        "Disconnect orders",
-        "Connect cache",
-        "Delete cache",
     ] {
+        assert!(tree.contains(expected), "lacks {expected}: {tree}");
+    }
+    common::open_row_menu(cx, window, &format!("database-{ORDERS}"));
+    let orders = spoken(cx, window);
+    for expected in ["Change service orders", "Disconnect orders"] {
+        assert!(orders.contains(expected), "lacks {expected}: {orders}");
+    }
+    assert!(!orders.contains("Stop orders"), "{orders}");
+    common::press(cx, window, &["escape"]);
+    common::open_row_menu(cx, window, &format!("database-{CACHE}"));
+    let tree = spoken(cx, window);
+    for expected in ["Connect cache", "Delete cache"] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
     // A database that is not connected has nothing to disconnect.
@@ -269,7 +277,12 @@ async fn a_service_that_is_being_removed_keeps_its_volume_and_is_not_offered(
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
-    click(cx, window, format!("connect-{CACHE}"));
+    common::row_action(
+        cx,
+        window,
+        &format!("database-{CACHE}"),
+        &format!("connect-{CACHE}"),
+    );
     let form = spoken(cx, window);
     assert!(form.contains("Example Worker"), "{form}");
     cx.update_window(window, |_, window, cx| {
@@ -392,7 +405,12 @@ async fn same_named_services_on_different_pages_include_their_ids(cx: &mut TestA
         "{tree}"
     );
     assert!(tree.contains("cache, SQLite"), "{tree}");
-    click(cx, window, format!("connect-{ORDERS}"));
+    common::row_action(
+        cx,
+        window,
+        &format!("database-{ORDERS}"),
+        &format!("connect-{ORDERS}"),
+    );
     let picker = spoken(cx, window);
     for id in [SERVICE, WORKER] {
         assert!(picker.contains(&format!("Example API ({id})")), "{picker}");
@@ -453,10 +471,14 @@ async fn loading_empty_and_failed_reads_say_so_and_refresh_reads_again(cx: &mut 
         json!({ "items": [common::cache()], "nextCursor": null, "watchCursor": null }),
     ));
     settle(cx);
-    assert_eq!(
-        disabled(cx, window, &format!("connect-{CACHE}")),
-        Some(true)
-    );
+    common::open_row_menu(cx, window, &format!("database-{CACHE}"));
+    let menu = common::walk::Tree::read(cx, window);
+    let unavailable = menu
+        .nodes
+        .iter()
+        .find(|node| node.role == "MenuItem" && node.name.starts_with("Connect cache"));
+    assert!(unavailable.is_some_and(|node| !node.is_enabled()));
+    common::press(cx, window, &["escape"]);
 
     // Refresh reads all again; the project now keeps nothing, and its services
     // can be read.
@@ -502,10 +524,14 @@ async fn loading_empty_and_failed_reads_say_so_and_refresh_reads_again(cx: &mut 
     );
     click(cx, window, "refresh-databases");
     assert!(spoken(cx, window).contains(words::NO_SERVICE));
-    assert_eq!(
-        disabled(cx, window, &format!("connect-{CACHE}")),
-        Some(true)
-    );
+    common::open_row_menu(cx, window, &format!("database-{CACHE}"));
+    let menu = common::walk::Tree::read(cx, window);
+    let unavailable = menu
+        .nodes
+        .iter()
+        .find(|node| node.role == "MenuItem" && node.name.starts_with("Connect cache"));
+    assert!(unavailable.is_some_and(|node| !node.is_enabled()));
+    common::press(cx, window, &["escape"]);
 
     // A project without services says so.
     answer_volumes(&fixture, &[]);
@@ -521,15 +547,21 @@ async fn loading_empty_and_failed_reads_say_so_and_refresh_reads_again(cx: &mut 
     );
     click(cx, window, "refresh-databases");
     assert!(spoken(cx, window).contains(words::NO_SERVICE));
-    assert_eq!(
-        disabled(cx, window, &format!("connect-{CACHE}")),
-        Some(true)
-    );
+    common::open_row_menu(cx, window, &format!("database-{CACHE}"));
+    let menu = common::walk::Tree::read(cx, window);
+    let unavailable = menu
+        .nodes
+        .iter()
+        .find(|node| node.role == "MenuItem" && node.name.starts_with("Connect cache"));
+    assert!(unavailable.is_some_and(|node| !node.is_enabled()));
+    common::press(cx, window, &["escape"]);
     // Disconnecting needs no service list.
-    assert_ne!(
-        disabled(cx, window, &format!("disconnect-{ORDERS}")),
-        Some(true)
-    );
+    common::open_row_menu(cx, window, &format!("database-{ORDERS}"));
+    let menu = common::walk::Tree::read(cx, window);
+    assert!(menu
+        .nodes
+        .iter()
+        .any(|node| node.name == "Disconnect orders" && node.is_enabled()));
 }
 
 #[gpui_kit::test]
@@ -567,6 +599,10 @@ async fn a_database_is_created_from_the_form(cx: &mut TestAppContext) {
     // Before anything is created, the dialog says what it takes.
     let tree = spoken(cx, window);
     assert!(tree.contains(words::NEW_INTRO), "{tree}");
+    assert!(
+        tree.contains("A PostgreSQL database gets 10 GB of disk space"),
+        "{tree}"
+    );
     let name = cx.update(|cx| new.read(cx).fields()[0].clone());
 
     // A name that is not a DNS label is refused before anything is sent.
@@ -617,7 +653,12 @@ async fn a_database_is_created_from_the_form(cx: &mut TestAppContext) {
 async fn a_database_is_connected_to_a_chosen_service(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, shell) = on_databases(cx, &fixture, Fixture::answer_databases).await;
-    click(cx, window, format!("connect-{CACHE}"));
+    common::row_action(
+        cx,
+        window,
+        &format!("database-{CACHE}"),
+        &format!("connect-{CACHE}"),
+    );
     let _connect = dialog(cx, &shell);
     let tree = spoken(cx, window);
     for expected in [words::CONNECT_INTRO, "Example API", "Example Worker"] {
@@ -650,14 +691,21 @@ async fn a_database_is_connected_to_a_chosen_service(cx: &mut TestAppContext) {
         tree.contains("cache, SQLite, Connected to Example Worker"),
         "{tree}"
     );
-    assert!(tree.contains("Disconnect cache"), "{tree}");
+    common::open_row_menu(cx, window, &format!("database-{CACHE}"));
+    let menu = spoken(cx, window);
+    assert!(menu.contains("Disconnect cache"), "{menu}");
 }
 
 #[gpui_kit::test]
 async fn a_binding_conflict_requires_reopening_on_the_refreshed_version(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, shell) = on_databases(cx, &fixture, Fixture::answer_databases).await;
-    click(cx, window, format!("connect-{ORDERS}"));
+    common::row_action(
+        cx,
+        window,
+        &format!("database-{ORDERS}"),
+        &format!("connect-{ORDERS}"),
+    );
     let change = dialog(cx, &shell);
     // The service it is connected to is chosen first; sending it again
     // changes nothing.
@@ -688,7 +736,12 @@ async fn a_binding_conflict_requires_reopening_on_the_refreshed_version(cx: &mut
 
     // Reopening takes the current version. A second conflict must block
     // resubmission of Disconnect in exactly the same way.
-    click(cx, window, format!("disconnect-{ORDERS}"));
+    common::row_action(
+        cx,
+        window,
+        &format!("database-{ORDERS}"),
+        &format!("disconnect-{ORDERS}"),
+    );
     let disconnect = dialog(cx, &shell);
     fixture.api.reply(
         "bindDatabase",
@@ -705,7 +758,12 @@ async fn a_binding_conflict_requires_reopening_on_the_refreshed_version(cx: &mut
 async fn a_database_is_disconnected_with_an_explicit_null(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, shell) = on_databases(cx, &fixture, Fixture::answer_databases).await;
-    click(cx, window, format!("disconnect-{ORDERS}"));
+    common::row_action(
+        cx,
+        window,
+        &format!("database-{ORDERS}"),
+        &format!("disconnect-{ORDERS}"),
+    );
     let disconnect = dialog(cx, &shell);
     cx.update(|cx| {
         assert!(disconnect.read(cx).is_destructive());
@@ -781,7 +839,7 @@ async fn a_database_is_stopped_and_started_again(cx: &mut TestAppContext) {
     assert!(!tree.contains("Start orders"), "{tree}");
 
     let run = format!("run-{ORDERS}");
-    click(cx, window, run.clone());
+    common::row_action(cx, window, &format!("database-{ORDERS}"), &run);
     let stop = dialog(cx, &shell);
     cx.update(|cx| assert_eq!(stop.read(cx).note(), ["orders"]));
     assert!(spoken(cx, window).contains(words::STOP_INTRO));
@@ -820,7 +878,7 @@ async fn a_database_is_stopped_and_started_again(cx: &mut TestAppContext) {
         FakeResponse::new(200, starting.clone()),
     );
     answer_reload(&fixture, only(&starting));
-    click(cx, window, run);
+    common::row_action(cx, window, &format!("database-{ORDERS}"), &run);
     assert!(spoken(cx, window).contains(words::START_INTRO));
     click(cx, window, "submit");
     let sent = last(&fixture, "setDatabaseRunning");
@@ -834,13 +892,23 @@ async fn a_database_is_stopped_and_started_again(cx: &mut TestAppContext) {
 async fn a_database_from_before_servers_is_started_for_the_first_time(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, _) = on_databases(cx, &fixture, Fixture::answer_databases).await;
+    common::open_row_menu(cx, window, &format!("database-{ORDERS}"));
     let tree = spoken(cx, window);
     assert!(tree.contains("Start orders"), "{tree}");
-    assert!(!tree.contains("Start cache"), "{tree}");
+    common::press(cx, window, &["escape"]);
+    common::open_row_menu(cx, window, &format!("database-{CACHE}"));
+    assert!(!spoken(cx, window).contains("Start cache"));
+    common::press(cx, window, &["escape"]);
 
-    click(cx, window, format!("run-{ORDERS}"));
+    common::row_action(
+        cx,
+        window,
+        &format!("database-{ORDERS}"),
+        &format!("run-{ORDERS}"),
+    );
     let tree = spoken(cx, window);
     assert!(tree.contains(words::START_FIRST), "{tree}");
+    assert!(tree.contains("It takes 10 GB of disk space."), "{tree}");
     let starting = common::served_orders("running", "starting", Some(SERVICE));
     fixture.api.reply(
         "setDatabaseRunning",
@@ -859,28 +927,40 @@ async fn a_database_is_deleted_only_after_its_name_is_typed(cx: &mut TestAppCont
     let fixture = Fixture::signed_in();
     let running = common::served_orders("running", "running", Some(SERVICE));
     let (window, shell) = on_database(cx, &fixture, running).await;
-    click(cx, window, format!("delete-{ORDERS}"));
+    common::row_action(
+        cx,
+        window,
+        &format!("database-{ORDERS}"),
+        &format!("delete-{ORDERS}"),
+    );
     let delete = dialog(cx, &shell);
     cx.update(|cx| {
         assert!(delete.read(cx).is_destructive());
-        assert_eq!(delete.read(cx).note(), ["orders"]);
+        assert_eq!(
+            delete.read(cx).note(),
+            [
+                "orders".to_owned(),
+                format!("Lost. {}", words::DELETE_INTRO),
+                format!("Kept. {}", words::DELETE_KEPT)
+            ]
+        );
     });
     assert!(spoken(cx, window).contains(words::DELETE_INTRO));
     // Nothing is sent without the name, or with another one.
     let name = cx.update(|cx| delete.read(cx).fields()[0].clone());
-    for typed in ["", "order"] {
+    for typed in ["", "order", "Orders", "orders-2"] {
         retype(cx, window, &name, typed);
         click(cx, window, "submit");
         assert_eq!(
             stage(cx, &delete),
-            Stage::Editing(Some(errors::DATABASE_NAME_DIFFERS)),
+            Stage::Editing(Some(errors::REMOVAL_NAME_DIFFERS)),
             "{typed}"
         );
     }
     assert_eq!(count(&fixture, "deleteDatabase"), 0);
 
     // While a service uses it, the refusal says what to do first.
-    retype(cx, window, &name, "orders");
+    retype(cx, window, &name, " orders ");
     fixture.api.reply(
         "deleteDatabase",
         FakeResponse::problem(409, "parent_not_empty"),
@@ -922,10 +1002,56 @@ async fn a_database_warns_that_its_disk_is_nearly_full(cx: &mut TestAppContext) 
     let mut running = common::served_orders("running", "running", Some(SERVICE));
     running["status"]["disk"] =
         json!({ "usedBytes": 19u64 << 30, "availableBytes": 1u64 << 30, "nearlyFull": true });
-    let (window, _) = on_database(cx, &fixture, running).await;
+    let (window, shell) = on_database(cx, &fixture, running).await;
     let tree = spoken(cx, window);
     let shown = "Connected to Example API, 19 GB of disk used, 1 GB free. ";
-    for expected in [shown, words::NEARLY_FULL] {
+    for expected in [shown, words::DISK_NEARLY_FULL] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
+    click(cx, window, format!("database-{ORDERS}"));
+    let expected = Route::Database(
+        LAB.parse().unwrap(),
+        PROJECT.parse().unwrap(),
+        ORDERS.parse().unwrap(),
+    );
+    assert_eq!(cx.update(|cx| shell.read(cx).route()), expected);
+    let details = spoken(cx, window);
+    assert!(details.contains(words::NEARLY_FULL), "{details}");
+    assert_eq!(common::screen_title(cx, window), "orders");
+    assert!(!details.contains(r#""label": "Databases""#), "{details}");
 }
+
+#[gpui_kit::test]
+async fn a_full_disk_does_not_hide_why_a_database_cannot_be_used(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut database = common::served_orders("stopped", "stopped", Some(SERVICE));
+    database["status"]["disk"] = json!({
+        "usedBytes": 19u64 << 30, "availableBytes": 1u64 << 30, "nearlyFull": true
+    });
+    let (window, _) = on_database(cx, &fixture, database.clone()).await;
+    let check = |cx: &mut TestAppContext, state| {
+        let tree = spoken(cx, window);
+        assert!(tree.contains(state), "{tree}");
+        assert!(!tree.contains(words::DISK_NEARLY_FULL), "{tree}");
+        assert!(tree.contains("1 GB free"), "{tree}");
+    };
+    check(cx, "Stopped");
+    for (state, phase, label) in [
+        ("running", "not_ready", "Not ready"),
+        ("deleting", "deleting", "Being deleted"),
+    ] {
+        database["runtime"]["state"] = json!(state);
+        database["status"]["phase"] = json!(phase);
+        answer_reload(&fixture, only(&database));
+        answer_volumes(&fixture, &[]);
+        fixture
+            .api
+            .reply("listServices", FakeResponse::new(200, common::services()));
+        click(cx, window, "refresh-databases");
+        check(cx, label);
+    }
+}
+
+#[cfg(feature = "daemon-integration")]
+#[path = "databases/installed.rs"]
+mod installed;

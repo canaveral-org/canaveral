@@ -147,6 +147,35 @@ fn tile(port: &str) -> AppTile {
 }
 
 #[test]
+fn a_shown_app_lists_its_port_only_while_it_accepts_clients() {
+    let mut f = Shown::new();
+    f.show();
+    let PermanentConfig::Service(mut spec) = stored(&f.tx, f.work.object).spec.workload else {
+        unreachable!()
+    };
+    let (container, port) = spec
+        .containers
+        .iter()
+        .enumerate()
+        .find_map(|(container, spec)| {
+            spec.ports
+                .iter()
+                .position(|port| port.name == "tls")
+                .map(|port| (container, port))
+        })
+        .unwrap();
+    for (clients, listed) in [(Some(true), Some("tls")), (Some(false), None), (None, None)] {
+        spec.containers[container].ports[port].clients = clients;
+        f.edit(serde_json::json!({"containers": spec.containers}));
+        for actor in [f.member, f.admin] {
+            let apps = f.list(actor);
+            assert_eq!(apps.items[0].port.as_deref(), listed);
+            assert_eq!(apps.items[0].opens.is_some(), actor == f.admin);
+        }
+    }
+}
+
+#[test]
 fn an_app_works_until_its_service_stops_and_says_since_when() {
     let mut f = Shown::new();
     f.show();
